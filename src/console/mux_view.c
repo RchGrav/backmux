@@ -61,11 +61,14 @@ void mux_view_size_set(struct mux *m, int w, int h) {
     memcpy(old, m->edges.count ? m->edges.shown : m->part, sizeof(old));
     m->vw_want = w, m->vh_want = h;
     mux_view_size_fit(m);
-    if (m->active) mux_set_focus(m, m->active);
-    else mux_relayout(m);
+    if (m->active && m->active->visible) mux_set_focus(m, m->active);
+    else {
+        mux_relayout(m);
+        mux_focus_in_view(m);
+    }
     mux_animate_layout(m, old, n, LAYOUT_RESIZE);
     if (w > mux_view_w(m) || h > mux_view_h(m))
-        mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_w(m), mux_view_h(m)); /* short: a narrow name bar shows it */
+        mux_notice(m, "room for %d\xc3\x97%d at most", mux_view_w(m), mux_view_h(m));
 }
 
 /* A view's top-left quad, kept on the map and inside the zone that quad is

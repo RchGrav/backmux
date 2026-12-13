@@ -57,9 +57,10 @@ static int load_keys(const char *page, const char *pk, const char *dk) {
 }
 
 static void draw_help_lines(struct mux *m, const struct help_line *l, int n, int y, int x, int w, int keyw, int last) {
+    int gaps = last - y + 1 - n;
     for (int i = 0; i < n && y <= last; i++) { /* never past the frame: a short terminal shows what fits */
         if (!l[i].key) {
-            if (i > 0) y++; /* a blank line before each section but the first */
+            if (i > 0 && gaps-- > 0) y++; /* a blank line before each section but the first */
             if (y > last) break;
             mux_put(m, y++, x, w, l[i].what, &ST_HEAD);
             continue;

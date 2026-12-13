@@ -64,9 +64,7 @@ they go to it.
 3. The bar's Zoom button is replaced by a gray box at the far left of the
    bar that shows the view's size with a space on each side, such as
    ` 2x2 `. It is five characters wide, where the button was six.
-4. In the windows panel, the bottom-right corner of the view's box is a
-   drag handle, drawn as `◢` in place of the box's corner line, as on the
-   chat window. A drag on it changes the view's width and height.
+4. In the Windows panel, drag ▛ to move the view or ▟ to resize it.
 
 ## 5. The windows panel
 
@@ -83,7 +81,7 @@ they go to it.
 | `-` | Set the window's control to `[-]`. |
 | `]` | Cut the pane under the cursor. Its quad fills with halftone blocks; the process keeps running. |
 | `[` | Paste the cut pane at the cursor. The pane moves there, also into a zone that another terminal owns. |
-| `z` | Open the terminal panel (section 6). |
+| `z` | Open Terminal zones (section 6). |
 | Esc | With a cut held, cancel the cut. Otherwise close the panel. |
 
 The control keys act on the window typed just before them, or on the
@@ -98,11 +96,9 @@ Example: `]z23d[z1` cuts the pane under the cursor, switches the terminal
 to zone 2, moves the cursor to quad 3D, pastes the pane there, and returns
 the terminal to zone 1.
 
-## 6. The terminal panel
+## 6. Terminal zones
 
-Today's zone panel is renamed the **terminal panel**, because each zone it
-shows is owned by a terminal. `prefix T` opens it, and `z` opens it from
-the windows panel. `prefix 0` is removed.
+Press `prefix T` to open Terminal zones. From the Windows panel, press `z`.
 
 1. Arrows move the selection from zone to zone, and `1`–`9` select a zone
    directly. The terminal switches to the selected zone at once.
@@ -219,5 +215,5 @@ before the next one starts.
 5. Divider ratios kept for each view, banded dividers, and `prefix =`
    (section 8).
 6. The windows panel's keys, cut and paste, and the corner handle.
-7. The terminal panel and `prefix T`.
+7. Terminal zones and `prefix T`.
 8. The renaming of section 10.

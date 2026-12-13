@@ -32,7 +32,7 @@ void mux_notice(struct mux *m, const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(m->notice, sizeof(m->notice), fmt, ap);
     va_end(ap);
-    m->notice_until = m->now + 3000;
+    m->notice_until = m->now + 5000;
     m->dirty = true;
 }
 

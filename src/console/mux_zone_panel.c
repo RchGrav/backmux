@@ -1,4 +1,4 @@
-/* console/mux_zone_panel.c - the terminal panel, a floating window opened
+/* console/mux_zone_panel.c - Terminal zones, a floating window opened
  * from the right braille map on the bar or with the prefix then T
  * (mux_panels.c; docs/map-spec.md, section 10), and its magnifier. Each
  * zone it shows is owned by a terminal, so the panel is named for them.
@@ -6,9 +6,8 @@
  * The panel draws the 9 zones, 3 by 3, between light lines, with the zone
  * on screen in heavy lines. A zone is 6 columns by 3 rows: a column per
  * quad across, a row per window down, each cell's top half and bottom half
- * its two quads. The quads are drawn as the screen arranges them, as on the
- * windows panel: a pane's home light gray, the active pane's green, a free
- * quad dark, and the 4 quads on screen a shade lighter. A click on a
+ * its two quads. Occupied homes use the program colors from the Windows
+ * panel. Both panels mark the same selected quad. A click on a
  * zone's window shows that window, empty or not. Arrows go to the zone
  * beside, and 1-9 to that zone and back to the windows panel.
  *
@@ -32,6 +31,7 @@
  * the panel's left side, 1 past its right side, and up over its title
  * bar. */
 #include "mux.h"
+#include "mux_agent_color.h"
 
 #define ZW 6                   /* a zone's columns: one per quad across */
 #define ZH 3                   /* a zone's rows: one per window down */
@@ -43,9 +43,7 @@ _Static_assert(ZP_W == ZONE_PANEL_W && ZP_H == ZONE_PANEL_H, "mux_panel.h gives 
 #define CV_H (ZP_H + 2 * MG)
 #define FLASH_MS 250           /* a free quad under the pointer: on and off this long */
 
-/* A quad's color (256-color palette): free, free on screen, a home, a home
- * on screen, the active pane's home. */
-enum { Q_FREE = 236, Q_FREE_SEEN = 239, Q_HOME = 250, Q_HOME_SEEN = 255, Q_ACTIVE = 150 };
+enum { Q_FREE = 236, Q_FREE_SEEN = 239 };
 
 static int body_row(const struct mux *m) {
     return mux_panel_body_row(m, PANEL_ZONES);
@@ -121,8 +119,8 @@ static void put_cell(struct mux *m, int row, int col, uint32_t cp, const struct 
 static int quad_color(const struct mux *m, int x, int y) {
     const struct pane *p = m->base[y * MUX_MAP + x];
     bool seen = x >= m->vx && x < m->vx + mux_view_w(m) && y >= m->vy && y < m->vy + mux_view_h(m);
-    if (p && p == m->active) return Q_ACTIVE;
-    if (p) return seen ? Q_HOME_SEEN : Q_HOME;
+    if (y * MUX_MAP + x == mux_panel_selection(m)) return ST_SEL.bg;
+    if (p) return mux_agent_style(p->agent, true).bg;
     return seen ? Q_FREE_SEEN : Q_FREE;
 }
 
@@ -137,7 +135,7 @@ static void draw_box(struct mux *m, int row, int col, int q) {
     int f = flashing(m);
     bool lit = f >= 0 && (m->pn.mag.pane ? f == q : true) && (m->now / FLASH_MS) % 2 == 0;
     const struct pane *p = m->base[mux_rank_slot(m->pn.mag.at * 4 + q)];
-    struct comp_style st = {0, 16, p && p == m->pn.mag.pane ? Q_ACTIVE : p ? Q_HOME : Q_FREE};
+    struct comp_style st = {0, 16, p && p == m->pn.mag.pane ? ST_SEL.bg : p ? mux_agent_style(p->agent, true).bg : Q_FREE};
     for (int i = 0; i < 2; i++) put_cell(m, row, col + i, ' ', lit ? &ST_MAP_DROP : &st);
 }
 
@@ -160,7 +158,7 @@ void mux_zone_panel_draw(struct mux *m) {
     for (int y = 0; y < CV_H; y++)
         for (int x = 0; x < CV_W; x++) {
             int w = backmux_lines_weight(&l, x, y);
-            if (w) put_cell(m, r0 + y - MG, c0 + x - MG, backmux_lines_piece(&l, x, y), w == BACKMUX_LINE_HEAVY ? &ST_MAP_VIEW : &ST_MAP_LINE);
+            if (w) put_cell(m, r0 + y - MG, c0 + x - MG, backmux_lines_piece(&l, x, y), &ST_MAP_LINE);
         }
     for (int z = 0; z < MUX_ZONES; z++) {
         int zy = (z / 3) * (ZH + 1), zx = (z % 3) * (ZW + 1), px = (z % 3) * MUX_ZONE, py = (z / 3) * MUX_ZONE;

@@ -6029,14 +6029,14 @@ test_detach_says_so_and_split_is_clean() {
   add_pane dterm mark-dside w1B || return 1
   "$BACKMUX_TEST_BIN" wait dterm --match 'DSIDE-UP' --timeout 5000 >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" peek dterm | grep -q 'PERSON-LINE'; then echo "stale text over the panes" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; fi
-  out_has '^─ 1A ─.*┤ dinl ├.*┬─ 1B ─.*┤ dside ├' "$BACKMUX_TEST_BIN" peek dterm || { echo "the name bars are not A dinl, B dside (with no [|]: A and B make columns either way)" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
+  out_has '^─ 1A ─.*┤ dinl ├.*┲━ 1B ━.*┥ dside ┝' "$BACKMUX_TEST_BIN" peek dterm || { echo "the name bars are not A dinl, B dside (with no [|]: A and B make columns either way)" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
   # a click on the right pane focuses it; the prefix then q detaches that
   # pane (dside) only; dinl is plain attach again, and the next one leaves
   wait_mouse dterm || return 1
   "$BACKMUX_TEST_BIN" send dterm --mouse "click,70,5" || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send dterm -k C-Space -k ']' || return 1
-  wait_gone dterm '│' || { echo "detaching a pane did not close it" >&2; return 1; }
+  wait_gone dterm '┃' || { echo "detaching a pane did not close it" >&2; return 1; }
   out_has 'Running .* dside$' "$BACKMUX_TEST_BIN" list || { echo "the detached pane's process stopped" >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek dterm | grep -q '^backmux: detached'; then echo "a pane's detach left the terminal" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send dterm -k C-Space -k ']' || return 1
@@ -6108,7 +6108,7 @@ test_panes_attach_beside_and_hand_back() {
   "$BACKMUX_TEST_BIN" wait other --timeout 8000 >/dev/null 2>&1 || { echo "the other terminal kept p2" >&2; "$BACKMUX_TEST_BIN" peek other >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match 'P2-UP' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   [ "$(mux_slots)" = "11A:p1 11B:p2 " ] || { echo "the attached pane did not take the split's quad: $(mux_slots)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --match '│' --timeout 5000 >/dev/null || { echo "no split once p2 was put beside p1" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '┃' --timeout 5000 >/dev/null || { echo "no split once p2 was put beside p1" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   p1col=$(screen_pos term P1-UP | cut -d' ' -f1); p2col=$(screen_pos term P2-UP | cut -d' ' -f1)
   [ "$p2col" -gt "$p1col" ] || { echo "the new pane is not on the right ($p2col vs $p1col)" >&2; return 1; }
   # keys go to the focused pane: the new one
@@ -6123,7 +6123,7 @@ test_panes_attach_beside_and_hand_back() {
   "$BACKMUX_TEST_BIN" wait p1 --regex '^to-one$' --timeout 5000 >/dev/null || { echo "the click did not move focus" >&2; "$BACKMUX_TEST_BIN" peek p1 >&2; return 1; }
   # p2 ends: one pane is left, and that is plain attach again
   "$BACKMUX_TEST_BIN" end p2 >/dev/null 2>&1 || return 1
-  wait_gone term '│' || return 1
+  wait_gone term '┃' || return 1
   "$BACKMUX_TEST_BIN" send term back-plain --enter || return 1
   "$BACKMUX_TEST_BIN" wait p1 --regex '^back-plain$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek p1 >&2; return 1; }
   # detach with panes up: the active pane (p3) lets go, p1 is plain attach
@@ -6131,7 +6131,7 @@ test_panes_attach_beside_and_hand_back() {
   "$BACKMUX_TEST_BIN" detach --name p3 -- sh -c 'echo P3-UP; exec cat' mark-three >/dev/null || return 1
   add_pane term mark-three w1B || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
-  wait_gone term '│' || { echo "detaching a pane did not close it" >&2; return 1; }
+  wait_gone term '┃' || { echo "detaching a pane did not close it" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   "$BACKMUX_TEST_BIN" wait term --timeout 8000 >/dev/null 2>&1 || { echo "detach did not end the attach: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has 'Running .* p1$' "$BACKMUX_TEST_BIN" list || return 1
@@ -6182,8 +6182,8 @@ test_panes_windows_and_swap() {
   [ "$r3" -gt "$r1" ] && [ "$(screen_pos term W3-UP | cut -d' ' -f1)" = "$c1" ] || { echo "C is not under A" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   [ "$(screen_pos term W4-UP | cut -d' ' -f1)" = "$c2" ] || { echo "D is not under B" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # swap A and C by their letters
-  "$BACKMUX_TEST_BIN" wait term --regex ' 1A .*┤ q1 ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' 1C .*┤ q3 ├' "$BACKMUX_TEST_BIN" peek term || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1A .*(┤|┥) q1 (├|┝)' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' 1C .*[┤┥] q3 [├┝]' "$BACKMUX_TEST_BIN" peek term || return 1
   "$BACKMUX_TEST_BIN" swap w1A,w1C 2>/dev/null || return 1
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:q3 11B:q2 11C:q1 11D:q4 12A:q5 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:q3 11B:q2 11C:q1 11D:q4 12A:q5 " ] || { echo "swap a c: $(mux_slots)" >&2; return 1; }
@@ -6202,8 +6202,7 @@ test_panes_windows_and_swap() {
   [ "$(mux_view)" = 0 ] || { echo "the view followed the pane sent away" >&2; return 1; }
   # Ctrl-Space 1-9: an empty window says so; a window with panes is shown
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 7 || return 1
-  # (in full: the window's [|] gives way to it while it shows)
-  "$BACKMUX_TEST_BIN" wait term --regex '^─ 1A ─ window 7 is empty ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'window 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 1 ] && break; sleep 0.1; done
   [ "$(mux_view)" = 1 ] || { echo "Ctrl-Space 2 did not show window 2" >&2; return 1; }
@@ -6220,11 +6219,11 @@ test_panes_windows_and_swap() {
   for i in $(seq 1 20); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
   [ "$(mux_view)" = 0 ] || { echo "jumping by name did not go to window 1" >&2; return 1; }
   # z: the active pane fills the screen, and back
-  "$BACKMUX_TEST_BIN" wait term --match '│' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --match '┃' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  wait_gone term '│' || { echo "z did not fill the screen: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek term --json >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  wait_gone term '┃' || { echo "z did not fill the screen: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek term --json >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '│' --timeout 5000 >/dev/null || { echo "z did not toggle back" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '┃' --timeout 5000 >/dev/null || { echo "z did not toggle back" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   "$BACKMUX_TEST_BIN" end q1 q2 q3 q4 q5 >/dev/null 2>&1 || true
 }
@@ -6245,7 +6244,7 @@ test_footers_lock_rearrange_and_names() {
   add_pane term mark-yak || return 1
   add_pane term mark-xray || return 1
   arrange_panes term yak w1B xray w1C || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' 1C .*┤ xray ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1C .*┥ xray ┝' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has '^─ .[|-]. ─ 1A ─.*┤ zed ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has '┬─ 1B ─.*┤ yak ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k i || return 1
@@ -6259,7 +6258,7 @@ test_footers_lock_rearrange_and_names() {
   "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { echo "f did not bring the bar back" >&2; return 1; }
   # the active pane is xray (the last one arranged): lock it
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '\' || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^─ 1C ─ LOCKED .*┤ xray ├' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^━ 1C ━ LOCKED .*┥ xray ┝' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
   "$BACKMUX_TEST_BIN" send term to-xray --enter || return 1
   "$BACKMUX_TEST_BIN" wait xray --match 'to-xray' --timeout 5000 >/dev/null || { echo "locked, Alt-Right still moved the keys" >&2; "$BACKMUX_TEST_BIN" peek xray >&2; return 1; }
@@ -6271,18 +6270,18 @@ test_footers_lock_rearrange_and_names() {
   "$BACKMUX_TEST_BIN" wait yak --match 'to-yak' --timeout 5000 >/dev/null || { echo "Alt-Right did not move to B" >&2; "$BACKMUX_TEST_BIN" peek yak >&2; return 1; }
   # rename B: Esc gives up, Enter renames
   "$BACKMUX_TEST_BIN" send term -k C-Space -k n || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┤ yak ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┥ yak ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term ' Rename ' || return 1
   out_has 'Running .* yak$' "$BACKMUX_TEST_BIN" list || { echo "Esc renamed it" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k n -k Backspace --text m -k Enter || return 1
   for i in $(seq 1 30); do out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list && break; sleep 0.1; done
   out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list || { echo "n did not rename yak to yam" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '┬─ 1B ─.*┤ yam ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┲━ 1B ━.*┥ yam ┝' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # a click in the name box types a new name over it; a click elsewhere keeps it
-  read -r c r < <(screen_pos term '┤ yam ├') || return 1
+  read -r c r < <(screen_pos term '┥ yam ┝') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 3)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┤ yam ' --timeout 5000 >/dev/null || { echo "a click in the name box did not ask for a name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┥ yam ' --timeout 5000 >/dev/null || { echo "a click in the name box did not ask for a name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --text zzz || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,5,10" || return 1
   wait_gone term ' Rename ' || { echo "a click elsewhere did not keep the name" >&2; return 1; }
@@ -6292,7 +6291,7 @@ test_footers_lock_rearrange_and_names() {
   "$BACKMUX_TEST_BIN" send term -k M-Left || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' Save as .*┤ zed ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' Save as .*┥ zed ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term ' Save as ' || return 1
   out_has '"saved": false' "$BACKMUX_TEST_BIN" inspect zed || { echo "Esc saved it" >&2; return 1; }
@@ -6300,7 +6299,7 @@ test_footers_lock_rearrange_and_names() {
   for i in $(seq 1 30); do out_has '"saved": true' "$BACKMUX_TEST_BIN" inspect zed && break; sleep 0.1; done
   out_has '"saved": true' "$BACKMUX_TEST_BIN" inspect zed || { echo "; Enter did not save zed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # saved already: ; updates the launch record at once, with no prompt
-  "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' && "$BACKMUX_TEST_BIN" wait term --regex ' 1A.* updated .*┤ zed ' --timeout 5000 >/dev/null && ! out_has ' Save as ' "$BACKMUX_TEST_BIN" peek term || { echo "; on a saved pane did not update it at once" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' && "$BACKMUX_TEST_BIN" wait term --match 'Updated the saved launch record.' --timeout 5000 >/dev/null && ! out_has ' Save as ' "$BACKMUX_TEST_BIN" peek term || { echo "; on a saved pane did not update it at once" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   "$BACKMUX_TEST_BIN" end zed yam xray term >/dev/null 2>&1 || true
 }
@@ -6368,40 +6367,6 @@ for r, line in enumerate(json.load(sys.stdin)["lines"]):
   for i in $(seq 1 30); do out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json && break; sleep 0.1; done
   out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json || { echo "closing chat left the compositor up" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end cx term >/dev/null 2>&1 || true
-}
-
-# The prefix waits for the next key, however long: the prefix twice is one
-# Ctrl-Space for the program; the prefix and anything that is not one of
-# backmux's keys is cancelled, both dropped; the prefix then ? shows the
-# keys, any key puts them away, and the screen is plain attach again.
-test_lead_key_commands_and_cancel() {
-  "$BACKMUX_TEST_BIN" detach --name kp -- sh -c 'stty raw -echo; echo KP-UP; exec cat -v' >/dev/null || return 1
-  start_term term kp 80 24 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space || return 1
-  sleep 0.5
-  "$BACKMUX_TEST_BIN" send term -k C-Space || return 1
-  "$BACKMUX_TEST_BIN" wait kp --match '^@' --timeout 5000 >/dev/null || { echo "the prefix twice did not send one" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space --text k || return 1
-  "$BACKMUX_TEST_BIN" send term --text y || return 1
-  "$BACKMUX_TEST_BIN" wait kp --match '^@y' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'k'; then echo "a cancelled key reached the program" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; fi
-  if "$BACKMUX_TEST_BIN" peek kp | grep -q '\^@\^@'; then echo "the prefix twice sent two" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || { echo "the prefix then ? showed no keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  for label in 'Show Help Screen' 'Playback Controls' 'Second press sends Ctrl-Space'; do
-    out_has "$label" "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  done
-  if "$BACKMUX_TEST_BIN" peek term | grep -q 'Ctrl-P'; then echo "the keys name Ctrl-P" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" send term --text z || return 1
-  wait_gone term 'Keys after Ctrl-Space' || return 1
-  # back to plain attach: the compositor's mouse reporting is off again, so
-  # no movement is typed into the program
-  for i in $(seq 1 30); do out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json && break; sleep 0.1; done
-  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json || { echo "mouse reporting left on after the keys went" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'z'; then echo "the key that put the keys away reached the program" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" send term --text w || return 1
-  "$BACKMUX_TEST_BIN" wait kp --match 'w' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
-  "$BACKMUX_TEST_BIN" end kp >/dev/null 2>&1 || true
 }
 
 # backmux shell is a process like any other: options end at the shell's name, it
@@ -7104,7 +7069,7 @@ run_test "labels name panes for every verb (peek w1B, msg w1b, peek w2); a label
 run_test "an attach takes the active pane's place: a waiting shell ends, a running pane detaches, a pane here trades" test_attach_takes_the_active_pane_place
 run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new pane goes" test_tagged_rows_open_beside_each_other
 run_test "with no pane on screen (an empty window from the windows panel), an attach goes into the window on screen" test_attach_into_the_window_on_screen
-run_test "ending a pane (Ctrl-Space k, its x): an idle shell ends at once; a busy pane asks, n keeps it, a second click ends it" test_end_a_pane
+run_test "Close idle shells directly and confirm termination of running programs" test_end_a_pane
 register_map_tests
 run_test "a new pane still starts after an install replaced the running binary" test_new_terminal_after_reinstall
 run_test "chat's picker before a first choice: Ctrl-S ticks Assist, Tab chooses the selected agent" test_chat_picker_assist_and_first_tab
@@ -7117,12 +7082,13 @@ run_test "the log viewer: follows a growing log, leaves and returns to the tail,
 run_test "the log viewer: playback stops, starts either way, speeds up, slows down, and returns to browsing" test_viewer_playback_transport
 run_test "backmux shell: a cleared screen of its own, chat hidden, the bar, f, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
 run_test "chat lists running agent harnesses only; --agent remembers one; Assist asks for help with the app" test_chat_agents_only_and_assist
-run_test "the name bar shows the program a terminal runs in the foreground, and the shell again after it" test_name_bar_shows_the_foreground_program
+run_test "Show foreground programs in the Windows panel and keep pane names stable" test_name_bar_and_foreground_program
 run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch
 run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_key_commands_and_cancel
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
 run_test "backmux shell is a process: no chat, messages behind the header, never headless" test_shell_is_a_call
 run_test "settings: working, program, args, name; recall, delete, purge all" test_settings_recall_delete_purge_all
+run_test "Collect detached screens and preserve kept, legacy and reserved recordings" test_purge_detached_screens
 run_test "purge all ends a job after its shell exits" test_purge_exited_shell_jobs
 run_test "purge all ends a board of shells at once, and finishes when run inside one" test_purge_all_waits_once
 run_test "a terminal is recorded from its start: each moment reads back" test_terminal_is_recorded

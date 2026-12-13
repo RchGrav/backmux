@@ -9,7 +9,7 @@ panes), `src/console/mux_view.c` (the view's size and the screen's grid),
 `src/console/mux_panels.c` (the panels as floating windows, with
 `src/console/floatwin.c`), `src/console/mux_map_panel.c` (the windows
 panel), `src/console/mux_pane_menu.c` (its menu for a pane) and
-`src/console/mux_zone_panel.c` (the terminal panel and its magnifier). Both
+`src/console/mux_zone_panel.c` (Terminal zones and its magnifier). Both
 panels draw their lines with `src/screen/lines.c`. The map tests in
 `tests/test_map.sh`, `tests/test_pane_menu.sh`, `tests/test_view_size.sh`,
 `tests/test_backmux.sh` and `tests/test_screen.sh` exercise them. See [Interactive controls](backmux.md) for every key.
@@ -100,9 +100,7 @@ on screen shows the setting on its left, in a box of its own before the
 label: `[|]` for V and `[-]` for H. A click on it switches the setting. The
 setting shows only when that click would change the screen: when the
 setting decides how the window is divided (rule 3). Why only then: elsewhere a click on it
-would change nothing. The setting is also not shown while Info (the name
-bars) is off, or for the 3 seconds a message shows on that name bar when
-the message would not fit beside it. Why one setting per window: the screen
+would change nothing. The setting is hidden when Info is off. Why one setting per window: the screen
 can show parts of up to four windows, and each keeps its own shape.
 
 ## 5. The view
@@ -202,7 +200,7 @@ can show parts of up to four windows, and each keeps its own shape.
 3. **Ctrl-Space 1–9.** The view goes to that window of the zone on screen,
    and its first pane becomes active. For an empty window, a notice says
    "window N is empty".
-4. **Ctrl-Space T.** The terminal panel opens (section 10). Arrows go to
+4. **Ctrl-Space T.** Terminal zones opens (section 10). Arrows go to
    the zone beside, and 1–9 to that zone: to its lowest-numbered window
    with a pane, or for an empty zone to window 1, empty. Going to a zone
    starts no pane: only a launch or a split does.
@@ -297,7 +295,7 @@ it goes to.
 A move changes the current screen only. A saved layout changes when the
 person saves it.
 
-## 10. The windows panel and the terminal panel
+## 10. The windows panel and Terminal zones
 
 The bar shows two small braille maps after Info: the left one for the
 windows of the zone on screen, the right one for the zones. A click on a
@@ -308,7 +306,7 @@ chat's window is. Both can be open at once, beside chat. Why: the person
 can click through windows and zones and watch the screen follow, or drag
 a pane from one panel into the other.
 
-- Each panel has a title bar: "Windows panel · zone N" and "Zone panel". A
+- Each panel has a title bar: "Windows panel · zone N" and "Terminal zones". A
   drag on the title bar moves the panel. A click on the × at its right end
   closes it.
 - A panel closes only with a click on its map, a click on its ×, or Esc
@@ -323,7 +321,7 @@ a pane from one panel into the other.
   person is back at work in the pane.
 - The windows panel opens above the bar, its left edge under the left map.
   **(filled in)** It opens further left when that leaves no room for the
-  terminal panel beside it. The terminal panel opens to the right of the windows
+  Terminal zones beside it. Terminal zones opens to the right of the windows
   panel.
 - **(filled in)** A panel the person moved opens where it was put, until
   the terminal ends. A panel stays whole on the screen, above the bar.
@@ -336,13 +334,10 @@ a pane from one panel into the other.
 **The windows panel** draws the zone's 9 windows, each with its 4 quads,
 and a line wherever two panes or two windows meet. The view is drawn in
 heavy lines, as one closed box; while zoomed, the box goes around the
-zoomed pane's quads instead. The panel is gray, and the active pane's
-quads green. Text is centered.
-A pane shows what it runs on its top line, then its name: below an empty
-line with 3 rows or more, on the next line with 2 when the name fits on
-one line. An agent harness's top line is a strip in its selected style
-(docs/backmux.md, "Name bars and prompts"). A pane with no room for both
-shows only its name, and an agent's whole box is in its selected style. A generated name shows as its adjective over its noun
+zoomed pane's quads instead. A green cursor marks a single quad.
+The foreground program appears above the centered name when space permits.
+The program strip uses the same colors as the name bar.
+If only the name fits, the panel applies those colors to the pane. A generated name shows as its adjective over its noun
 when it does not fit on one line; a name too long for its space is cut
 with "…". **(filled in)** While a pane or window is dragged, each pane
 shows on its home, the quad it is placed at, with its name; the dragged
@@ -362,16 +357,15 @@ has a piece for every mix of light and heavy lines, so the box never
 breaks; double lines have no mixed corner pieces, and fonts draw their
 junctions with gaps.
 
-- A click on a pane shows its window and makes the pane active.
-  **(filled in)** A click on an empty window shows that window. Why: the
-  screen can show an empty part of a zone (section 5, rule 4).
+- Click a quad to select it. Press Enter to move the view to that quad.
+- Drag ▛ to move the view. Drag ▟ to resize it.
 - A pane dragged onto a quad moves there. A pane already there trades
   places with it.
 - A window dragged by its top border onto another window trades places
   with it: panes, quads and setting.
-- A drag into the terminal panel, or onto the right map on the bar, carries
-  the pane or window on to the terminal panel's magnifier, with the button
-  still held. The right map opens the terminal panel when it is closed.
+- A drag into Terminal zones, or onto the right map on the bar, carries
+  the pane or window on to the magnifier in Terminal zones, with the button
+  still held. The right map opens Terminal zones when it is closed.
 - A right click on a pane opens its menu at the pointer, titled with the
   pane's name. Each item acts on that pane, active or not:
   - **Zoom**: the pane alone on the screen, as Ctrl-Space z. On the
@@ -382,7 +376,7 @@ junctions with gaps.
     on the pane's name bar).
   - **Detach**: the pane lets go and its process runs on, as Ctrl-Space ].
   - **Kill**: the pane leaves and `backmux kill` sends SIGKILL at once,
-    with no question. Ctrl-Space k and the name bar's × end the process
+    with no question. Ctrl-Space k and the name bar's `[x]` end the process
     instead (SIGHUP or SIGTERM first), asking first when it is busy.
 
   Up and Down select an item, Enter runs it, and its first letter runs it.
@@ -397,20 +391,17 @@ junctions with gaps.
   Shift+arrows change the view's size; / toggles the window's [|] or [-],
   | or \ sets [|], - sets [-]; ] cuts the pane under the cursor (halftone
   blocks on its quad, its process running) and [ pastes it at the cursor;
-  z or t goes to the terminal panel; Esc cancels a cut, else closes the panel;
-  ? shows the panel's keys, as on the terminal panel (`keys/windows`,
+  z or t goes to Terminal zones; Esc cancels a cut, else closes the panel;
+  ? shows the panel's keys, as on Terminal zones (`keys/windows`,
   `keys/terminal`; `src/console/mux_map_keys.c`). The title bar holds
-  "(?) Help" left of the close control, "(?)" on the narrower terminal
-  panel, where the zoom slider was; a click on it shows the same keys. The view's lower-right corner is a
-  handle, drawn ◢: a drag on it moves that corner to the nearest quad
-  boundary, the top-left corner staying.
+  "(?) Help" in the Windows panel and "(?)" in Terminal zones.
 
-**The terminal panel** opens with a click on the right map, with
+**Terminal zones** opens with a click on the right map, with
 Ctrl-Space T, with z or t on the windows panel, or from a drag (above).
 Each zone is owned by one terminal, so the panel is named for them.
 Ctrl-Space w and Ctrl-Space T toggle a panel as its map on the bar does.
 The keys between the panels (z or t on the windows panel; 1–9, Enter or w
-on the terminal panel) open a closed panel as a temporary one: its map
+on Terminal zones) open a closed panel as a temporary one: its map
 stays dark, and it closes when the keys go back. An open panel only takes
 the keys. A click on a temporary panel or its map pins it. Why: a panel the
 person opened is a reference and a drop target, and stays; one a key
@@ -419,11 +410,8 @@ opened for a quick pick goes away after it (`mux_panel_switch` in
 between light lines, with no numbers. The zone on screen is drawn in heavy
 lines. A zone is 6 columns by 3 rows: a column for each quad across, a row
 for each window down. A cell's top half is a quad of its window's top row
-(A or B), and its bottom half a quad of the bottom row (C or D). The quads
-show the panes as the screen arranges them, as on the windows panel. The
-panel is dark; a pane's home is light gray, and the active pane's home is
-green. **(filled in)** The 4 quads on screen are a shade lighter. Why: the
-panel then shows where the screen is within its zone.
+(A or B), and its bottom half a quad of the bottom row (C or D). Each occupied home uses the program color from the Windows panel.
+The green cursor marks the selected quad. Empty quads inside the view have a lighter background.
 
 - A click on a window shows that window, empty or not: the view's top-left
   quad goes to the window's quad A. Why: the person browses by clicking,
@@ -507,13 +495,11 @@ and only Z has traded with X.
 
 ## 13. Ending a pane's process
 
-1. Ctrl-Space k ends the active pane's process. The × at the right end of
+1. Ctrl-Space k ends the active pane's process. The `[x]` control at the right end of
    a pane's name bar does the same for that pane.
 2. A shell waiting at its prompt (section 8, rule 1) ends at once.
-3. Any other program asks first: the name box reads "End NAME? y/n". y,
-   or a second click on the ×, ends it; any other key or click keeps it,
-   and a notice says "not ended". Why ask: a stray click on a small × would
-   otherwise end running work, such as an agent's session.
+3. For running programs, Backmux opens a centered dialog. Enter or Terminate confirms.
+   Esc or Cancel dismisses the dialog. Clicking the close control again leaves the dialog open.
 4. Ending is `backmux end`: a hang-up, then SIGKILL after five seconds.
    The pane closes at once, and the next pane on screen becomes active.
    The process record stays. The terminal does not wait for the process

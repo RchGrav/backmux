@@ -44,3 +44,26 @@ test_purge_exited_shell_jobs() {
   ! ps -p "$job" -o stat= | grep -q '^[^Z]' || return 1
   ! out_has jobowner "$BACKMUX_TEST_BIN" ps -a
 }
+
+test_purge_detached_screens() {
+  local dir="$HOME/.local/state/backmux" ext id
+  ensure_user_fixture_store || return 1
+  for id in aaaaaaaaaaaa bbbbbbbbbbbb cccccccccccc dddddddddddd eeeeeeeeeeee; do
+    for ext in th5 th5.tail th5.closing; do
+      echo screen >"$dir/$id.$ext" || return 1
+    done
+  done
+  echo archive >"$dir/bbbbbbbbbbbb.thst"
+  echo '{"log_protected":false,"recording_protected":true}' >"$dir/cccccccccccc.history"
+  echo '{"log_protected":false,"recording_protected":false}' >"$dir/dddddddddddd.history"
+  touch "$dir/.eeeeeeeeeeee.reserve"
+  actor_chown "$dir" || return 1
+  "$BACKMUX_TEST_BIN" purge all </dev/null || return 1
+  for ext in th5 th5.tail th5.closing; do
+    for id in bbbbbbbbbbbb cccccccccccc eeeeeeeeeeee; do
+      [ -s "$dir/$id.$ext" ] || return 1
+    done
+    [ ! -e "$dir/aaaaaaaaaaaa.$ext" ] && [ ! -e "$dir/dddddddddddd.$ext" ] || return 1
+  done
+  [ -s "$dir/bbbbbbbbbbbb.thst" ] && [ -s "$dir/cccccccccccc.history" ] && [ ! -e "$dir/dddddddddddd.history" ]
+}

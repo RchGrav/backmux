@@ -191,7 +191,7 @@ test_view_fill() {
   "$BACKMUX_TEST_BIN" layout load gap3 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
   [ "$(pane_cols ga)/$(pane_cols gb)/$(pane_cols gc)" = 39/39/40 ] && [ "$(pane_rows ga)/$(pane_rows gc)" = 34/34 ] || { echo "at 5B: window 1 did not take window 4: ga $(pane_cols ga)x$(pane_rows ga), gc $(pane_cols gc)x$(pane_rows gc)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  [ "$("$BACKMUX_TEST_BIN" peek term | grep -c '\[[|-]\]')" = 1 ] && out_has '\[|\] ─ 1A ─' "$BACKMUX_TEST_BIN" peek term || { echo "at 5B: the control is not on window 1 alone" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" peek term | grep -c '\[[|-]\]')" = 1 ] && out_has '\[|\] ━ 1A ━' "$BACKMUX_TEST_BIN" peek term || { echo "at 5B: the control is not on window 1 alone" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ga gb gc gsh term >/dev/null 2>&1 || true
 }
 
@@ -249,6 +249,12 @@ test_windows_panel_keys() {
   x=$((c + 40)) y=$((r + 8)) # 1-based: the title is at (c, r) from 0, the body a row under it
   "$BACKMUX_TEST_BIN" send term --text $'\033[<0;'"$x;$y"$'M\033[<32;'"$((x + 4));$((y + 2))"$'M\033[<32;'"$((x + 8));$((y + 3))"$'M\033[<0;'"$((x + 8));$((y + 3))"'m' || return 1
   wait_viewsize "4 3" || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  # Move the view one quad left by its upper-left handle.
+  read -r c r < <(screen_pos term '▛') || return 1
+  x=$((c + 1)) y=$((r + 1))
+  "$BACKMUX_TEST_BIN" send term --text "$(printf '\033[<0;%d;%dM\033[<32;%d;%dM\033[<0;%d;%dm' "$x" "$y" "$((x-8))" "$y" "$((x-8))" "$y")" || return 1
+  "$BACKMUX_TEST_BIN" wait term --idle 180 --timeout 5000 || return 1
+  [ "$(mux_viewport)" = "1 0" ] && [ "$(mux_viewsize)" = "4 3" ] || return 1
   # 1- sets window 1 to [-], and 1| back to [|]: its control shows which
   "$BACKMUX_TEST_BIN" send term 1 '-' || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[-]' --timeout 5000 >/dev/null || { echo "1- did not set window 1 to [-]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -269,12 +275,13 @@ test_windows_panel_cursor_keeps_names() {
   start_term term solo 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k w || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Windows panel' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '┌ +(sh|cat) ' --timeout 5000 >/dev/null || { echo "no cursor, or its corners cover the program's name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┃ +(sh|cat) ' --timeout 5000 >/dev/null || { echo "no cursor, or its corners cover the program's name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end solo term >/dev/null 2>&1 || true
 }
 
 register_view_size_tests() {
   run_test "Divider motion, diagonal travel and view resizing follow the pane geometry" test_motion_geometry
+  run_test "A pane expands during travel and the departing pane resumes its full width" test_motion_overlap
   run_test "A view keeps independent divider sizes for each combination of window orientations" test_motion_orientations
   run_test "The active pane passes over its neighbor when they swap" test_motion_swap
   run_test "Window dividers preserve the split inside each window across resizes" test_motion_ratios

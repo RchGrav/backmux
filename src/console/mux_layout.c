@@ -136,8 +136,7 @@ void mux_place_parts(struct mux *m) {
 }
 
 /* Tells each pane in view the size it has now, if that is not the size its
- * program has. Only settled views and moving dividers send sizes.
- * A view passing over a pane leaves its program and recording alone. */
+ * program has. During travel, mux_travel_frame fits the moving panes. */
 void mux_panes_fit(struct mux *m) {
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
@@ -182,7 +181,10 @@ void mux_set_focus(struct mux *m, struct pane *p) {
     mux_base_cells(m, base);
     if (!mux_cells_have(m, base, p)) {
         int s = mux_base_slot(m, p);
-        if (s >= 0) mux_view_to(m, (s % MUX_MAP) & ~1, (s / MUX_MAP) & ~1);
+        if (s >= 0) {
+            int x = s % MUX_MAP, y = s / MUX_MAP;
+            mux_view_to(m, mux_view_w(m) == 1 ? x : x & ~1, mux_view_h(m) == 1 ? y : y & ~1);
+        }
     } else {
         mux_relayout(m);
         if (moved) mux_chat_avoid(m, p, false); /* the pane in focus is the one being used: chat out of its way */

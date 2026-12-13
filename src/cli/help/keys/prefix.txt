@@ -5,14 +5,14 @@ Open and leave
   [           Attach a pane
   ]           Detach, keeps running
   k           End process
-  x           Exit, keeps all running
+  x           Exit and keep processes
 
 Select
   arrows      Select adjacent pane
   g           Select a pane by name
   1-9         Show that window
   w           Toggle windows panel
-  T           Toggle terminal panel
+  T           Toggle Terminal zones
 
 Arrange
   m           Move pane with arrows
@@ -24,13 +24,14 @@ View
   z           Zoom
   Z           View size
   V           Stop terminal sharing
-  =           Toggle equal and custom splits
+  =           Toggle equal or custom splits
   f           Toggle the bar
   i           Toggle name bars
   p           Cycle pane animation speed
   e           Open Effects menu
 
 This pane
+  v           Send Ctrl-V to the program
   n           Rename process
   ;           Save, or update if saved
   \           Toggle pane key passthrough

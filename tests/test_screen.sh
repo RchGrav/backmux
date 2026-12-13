@@ -43,17 +43,17 @@ test_grid_new_terminals() {
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "1 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "1 0" ] || { echo "Alt-Right did not slide half a window: $(mux_viewport)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '┤ g2 ├.*┤ g5 ├' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┤ g2 ├.*┥ g5 ┝' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term to-g5 --enter || return 1
   "$BACKMUX_TEST_BIN" wait g5 --match 'to-g5' --timeout 5000 >/dev/null || { echo "the pane that came in is not the active one" >&2; return 1; }
   # a click in g4, below g2, selects it
-  read -r c r < <(screen_pos term '┤ g4 ├') || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r c r < <(screen_pos term ' g4 ') || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$((r + 2))" || return 1
   "$BACKMUX_TEST_BIN" send term to-g4 --enter || return 1
   "$BACKMUX_TEST_BIN" wait g4 --match 'to-g4' --timeout 5000 >/dev/null || { echo "a click did not select the pane" >&2; return 1; }
+  read -r c r < <(screen_pos term ' g2 ') || return 1
   # help shown: a click on g2 closes help and g4 stays active; ? on the bar closes help too
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' && "$BACKMUX_TEST_BIN" wait term --match 'click closes' --timeout 5000 >/dev/null || return 1
-  read -r c r < <(screen_pos term '┤ g2 ├') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$c,$((r + 2))" && wait_gone term 'click closes' || { echo "a click did not close help" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term still-g4 --enter || return 1
   "$BACKMUX_TEST_BIN" wait g4 --match 'still-g4' --timeout 5000 >/dev/null || { echo "a click that closed help selected a pane" >&2; return 1; }
@@ -88,7 +88,7 @@ test_shell_is_the_persons_screen() {
   if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'chat ->'; then echo "chat opened over the shell on start" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
   if "$BACKMUX_TEST_BIN" peek sterm | grep -q 'BEFORE-LINE'; then echo "the shell did not start on a clear screen" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; fi
   out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" peek sterm --json || { echo "the shell is not on the alternate screen" >&2; return 1; }
-  out_has '^─ 1A ─.*┤ sh1 ├' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
+  out_has '^━ 1A ━.*┥ sh1 ┝' "$BACKMUX_TEST_BIN" peek sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" peek sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" peek sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait sterm --match 'Keyboard shortcuts' --timeout 5000 >/dev/null || return 1
   out_has 'Enter  New shell' "$BACKMUX_TEST_BIN" peek sterm || return 1
@@ -192,7 +192,7 @@ test_bar_counters_launch() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),29" || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Enter Open output' --timeout 5000 >/dev/null || { echo "the blue counter did not select a process without a terminal" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '┤ srv-log ├' --timeout 8000 >/dev/null || { echo "the log did not open in a pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '[┤┥] srv-log [├┝]' --timeout 8000 >/dev/null || { echo "the log did not open in a pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --regex 'SRV-[0-9]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # red: the third counter - r relaunches the ended process, as a pane
   line=$("$BACKMUX_TEST_BIN" peek term | tail -1)
@@ -201,7 +201,7 @@ test_bar_counters_launch() {
   "$BACKMUX_TEST_BIN" wait term --match 'Enter Launch' --timeout 5000 >/dev/null || { echo "the red counter did not select an ended process" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   for r in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep '  in ' | grep -q 'mark-gone1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send term r || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '┤ gone1 ├' --timeout 8000 >/dev/null || { echo "the ended process did not come back as a pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '[┤┥] gone1 [├┝]' --timeout 8000 >/dev/null || { echo "the ended process did not come back as a pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has 'Running .* gone1$' "$BACKMUX_TEST_BIN" list || { echo "gone1 is not running again" >&2; return 1; }
   # the viewer leaves no record once it is closed
   "$BACKMUX_TEST_BIN" end srv-log >/dev/null 2>&1 || true
@@ -223,7 +223,7 @@ test_slide_shows_frames_between() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^L1-UP' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' +X1-UP' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex '^.+(│|┃)X1-UP' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^X1-UP' --timeout 5000 || return 1
   [ "$(mux_viewport)" = "2 0" ] || { echo "the slide did not settle on window 2: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end l1 x1 term >/dev/null 2>&1 || true
@@ -465,26 +465,17 @@ test_dragging_a_line_is_kept() {
   "$BACKMUX_TEST_BIN" end dlterm dl >/dev/null 2>&1 || true
 }
 
-# The name bar names what a terminal runs in the foreground: sleep started
-# from bash shows sleep (grey, as it is no agent), and bash again once it
-# ends. An agent shows the same way, in gold; only agents are listed in chat.
-fgsh_bar_shows() { # program: fgsh's part of its name bar names it, within 8 s
-  local n
-  for n in $(seq 1 80); do
-    "$BACKMUX_TEST_BIN" peek fgterm | grep -m1 '┤ fgsh ├' | sed 's/.*┤ fgsh ├//; s/┬.*//' | grep -q " $1 " && return 0
-    sleep 0.1
-  done
-  echo "fgsh's name bar does not show $1" >&2; "$BACKMUX_TEST_BIN" peek fgterm >&2; return 1
-}
-test_name_bar_shows_the_foreground_program() {
-  command -v bash >/dev/null 2>&1 || { skip "no bash"; return; }
-  "$BACKMUX_TEST_BIN" detach --name fgsh -- bash --norc >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait fgsh --match '$' --timeout 5000 >/dev/null || return 1
-  start_term fgterm fgsh 100 24 || return 1
-  # a second pane opens the terminal, which draws name bars
-  "$BACKMUX_TEST_BIN" send fgterm -k C-Space -k Enter && fgsh_bar_shows bash || return 1
-  "$BACKMUX_TEST_BIN" send fgsh 'sleep 30' --enter && fgsh_bar_shows sleep || return 1
-  "$BACKMUX_TEST_BIN" send fgsh -k C-c && fgsh_bar_shows bash || return 1
+test_name_bar_and_foreground_program() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" -dt --name fgterm --size 120 32 -- "$BACKMUX_TEST_REAL_BIN" shell --name fgsh bash --norc || return 1
+  "$b" wait fgterm --match '┥ fgsh ┝' --timeout 5000 || return 1
+  "$b" send fgterm -k C-Space -k w || return 1
+  "$b" wait fgterm --match ' bash ' --timeout 5000 || return 1
+  "$b" send fgsh 'sleep 30' --enter || return 1
+  "$b" wait fgterm --regex '┃ +sleep ' --timeout 8000 || return 1
+  "$b" peek fgterm | head -1 | grep -q '┥ fgsh ┝━*\[x\]━' || return 1
+  "$b" send fgsh -k C-c || return 1
+  "$b" wait fgterm --regex '┃ +bash ' --timeout 8000 || return 1
   "$BACKMUX_TEST_BIN" end fgterm fgsh >/dev/null 2>&1 || true
 }
 
@@ -494,16 +485,16 @@ test_bash_divider_reflow() {
   "$b" -dt --name dragview --size 100 24 -- "$BACKMUX_TEST_REAL_BIN" shell --name dragsh bash --norc >/dev/null || return 1
   "$b" wait dragview --match dragsh --timeout 5000 || return 1
   "$b" send dragview -k C-Space -k Enter || return 1
-  "$b" wait dragview --match '┬' --timeout 5000 || return 1
+  "$b" wait dragview --regex '[┲┱]' --timeout 5000 || return 1
   "$b" send dragsh 'PS1="dragtest$ "; clear; for i in {01..17}; do echo "$i-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; done' --enter || return 1
   "$b" wait dragview --match 17-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 --timeout 5000 || return 1
   "$b" wait dragsh --idle 150 --timeout 5000 || return 1
   before=$("$b" peek dragsh) || return 1
   "$b" send dragview --text $'\033[<0;50;6M\033[<32;23;6M\033[<0;23;6m' || return 1
-  "$b" wait dragview --match '17-ABCDEFGHIJKLMNOPQRS│' --timeout 5000 || return 1
+  "$b" wait dragview --regex '17-ABCDEFGHIJKLMNOPQRS[│┃]' --timeout 5000 || return 1
   "$b" wait dragsh --regex '^TUVWXYZ0123456789$' --timeout 5000 || return 1
   "$b" send dragview --text $'\033[<0;23;6M\033[<32;16;6M\033[<0;16;6m' || return 1
-  "$b" wait dragview --match '17-ABCDEFGHIJKL│' --timeout 5000 || return 1
+  "$b" wait dragview --regex '17-ABCDEFGHIJKL[│┃]' --timeout 5000 || return 1
   "$b" send dragview --text $'\033[<0;16;6M\033[<32;50;6M\033[<0;50;6m' || return 1
   "$b" wait dragview --match 01-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 --timeout 5000 || return 1
   "$b" wait dragsh --idle 150 --timeout 5000 || return 1

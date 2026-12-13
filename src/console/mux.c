@@ -238,7 +238,7 @@ int backmux_mux_run(const struct backmux_store *store, const char *chat_name, co
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
     if (m->resident && m->chat) chat_put_away(m->chat);
     /* First start (setup pending): arm config watch BEFORE checking state so no
-     * write between check and poll is missed, and show the name-bar hint. */
+     * write between check and poll is missed, and show the setup hint. */
     if (m->resident) {
         const char *home = backmux_console_home();
         arm_config_watch(m, home);
@@ -470,6 +470,7 @@ out:
     mux_play_leave(m);
     mux_manager_close(m);
     mux_export_forget(m);
+    mux_slide_stop(m);
     mux_scroll_leave(m);
     mux_link_wait_drop(m);
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);
@@ -486,7 +487,7 @@ out:
         unlink(mux_path);
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d.lock", store->base, (int)getpid()) == 0)
         unlink(mux_path);
-    mux_slide_stop(m);
+    free(m->borders.cell);
     for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
     free(m);
     if (rc > 128 && !*handed_back) {

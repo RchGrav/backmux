@@ -10,7 +10,7 @@
  * cursor, | or \ sets it to [|], and - to [-]. ] cuts the pane under the
  * cursor: its quad shows halftone blocks and its process keeps running;
  * [ pastes it at the cursor, into a zone another terminal shows too. z
- * or t goes to the terminal panel (mux_panel_switch). Esc cancels a cut, or else closes the panel
+ * or t goes to Terminal zones (mux_panel_switch). Esc cancels a cut, or else closes the panel
  * (mux_panels.c). Why keys on the panel: every move the mouse makes there
  * can be typed, and a sequence such as 1/5/ reads as what it does. */
 #include "mux.h"
@@ -26,6 +26,12 @@ static int zone_y(const struct mux *m) {
 /* The place under the cursor. */
 static int cursor_slot(const struct mux *m) {
     return (zone_y(m) + m->pn.cy) * MUX_MAP + zone_x(m) + m->pn.cx;
+}
+
+/* Both maps select one placement, even when a pane spans several quads. */
+int mux_panel_selection(const struct mux *m) {
+    if (m->pn.keys == PANEL_WINDOWS) return cursor_slot(m);
+    return m->active ? mux_base_slot(m, m->active) : -1;
 }
 
 /* The window under the cursor, zone * 9 + window. */
@@ -129,7 +135,7 @@ bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     case '-': set_wide(m, cursor_window(m), true); return true;
     case ']': cut(m); return true;
     case '[': paste(m); return true;
-    case 'z': case 't': mux_panel_switch(m, PANEL_WINDOWS, PANEL_ZONES); return true; /* the terminal panel */
+    case 'z': case 't': mux_panel_switch(m, PANEL_WINDOWS, PANEL_ZONES); return true; /* Terminal zones */
     default: return false;
     }
 }

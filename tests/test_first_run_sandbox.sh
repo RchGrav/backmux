@@ -284,7 +284,7 @@ fi
 end_case "$h1r" sb-root-unavail
 
 # 2. `default-agent` set (even with `wizard` unset) means setup is done:
-#    no name-bar hint in bare `backmux`, and `backmux interface` skips setup and starts the agent.
+#    no bottom bar hint in bare `backmux`, and `backmux interface` skips setup and starts the agent.
 h2="$TEST_ROOT/case-default-done"
 mkdir -p "$h2/bin"
 cat >"$h2/bin/agy" <<EOF
@@ -332,6 +332,10 @@ expect "$h3" sb-hint 'Ctrl-Space /: agents and setup'
 send_case "$h3" sb-hint -k C-Space -k '/'
 expect "$h3" sb-hint 'No agent harnesses found'
 send_case "$h3" sb-hint -k C-d -k C-d
+# The bottom bar remains visible while the interface closes. Wait for the
+# shell to own the whole row before sending its next command.
+HOME="$h3" XDG_STATE_HOME="$h3/.local/state" XDG_CONFIG_HOME="$h3/.config" \
+  "$BM" wait sb-hint --regex '^━ 1A .*┥ .*┝.*\[x\]━$' --timeout 8000 >/dev/null || fail "Shell did not regain focus"
 expect "$h3" sb-hint 'Ctrl-Space /: agents and setup'
 # Unrelated file writes in $HOME must not disturb the hint; setting
 # `default-agent` creates ~/.config/backmux/config from scratch and clears it.

@@ -190,7 +190,7 @@ standard input is /dev/null, and its output appears in the transcript.
 
 First-run setup: bare backmux opens a shell prompt by default. While wizard
 and default-agent are unset and agent-features is on, chat stays hidden and
-the shell's name bar shows a hint for Ctrl-Space / (using the configured
+the bottom bar shows a hint for Ctrl-Space / (using the configured
 prefix key) to open backmux interface. When backmux interface opens with
 wizard and default-agent unset and agent-features on, it checks installed
 built-in harnesses and cached ACP registry agents on PATH and in

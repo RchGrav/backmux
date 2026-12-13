@@ -127,9 +127,9 @@ test_connect_in_workspace() {
   n=$(other_pane) || return 1
   id=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' "$n") || return 1
   grep -q '"host": "lab-box"' "$(record_path "$id")" || { echo "$n does not run on lab-box" >&2; return 1; }
-  wait_screen term "┤ $n ├" || return 1
+  wait_screen term "┥ $n ┝" || return 1
   "$BACKMUX_TEST_BIN" end "$n" >/dev/null || return 1
-  wait_screen term '┤ myshell ├' || return 1
+  wait_screen term '┥ myshell ┝' || return 1
   wait_screen term "Saved lab.example as remote machine lab-box." || return 1
   "$BACKMUX_TEST_BIN" end term myshell >/dev/null 2>&1 || true
 }

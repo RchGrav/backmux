@@ -109,7 +109,7 @@ link_layouts_steps() {
   "$BACKMUX_TEST_BIN" send lyws -k Escape || return 1
   wait_gone lyws 'Edit layout' || return 1
   "$BACKMUX_TEST_BIN" send lyws -k Enter || return 1
-  wait_screen lyws '┤ farsh@there ├' || return 1
+  wait_screen lyws '┥ farsh@there ┝' || return 1
   wait_screen lyws '┤ fartwo@there ├' || return 1
   # backmux layout load NAME@MACHINE: the panes shown here are taken, and nothing starts
   out=$("$BACKMUX_TEST_BIN" layout load farlay@there 2>&1) && { echo "a load with a missing pane succeeded" >&2; return 1; }
@@ -129,7 +129,7 @@ link_layouts_steps() {
   wait_gone lyws 'Record Manager' || return 1
   out=$("$BACKMUX_TEST_BIN" layout load mine 2>&1) || { echo "$out" >&2; return 1; }
   [[ "$out" == *'Taken 0, attached 0, started 0, new 2, detached 2, failed 0.'* ]] || { echo "$out" >&2; return 1; }
-  wait_screen lyws '┤ farsh ├' || return 1
+  wait_screen lyws '┥ farsh ┝' || return 1
   [ "$(link_there inspect --format '{{.State.Status}}' farsh)" = running ] || { echo "farsh there did not keep running" >&2; return 1; }
 }
 
@@ -287,7 +287,7 @@ link_rename_steps() {
   [ "$(link_there remote rename "$host" near)" = "Renamed $host to near." ] || return 1
   link_wait_file "$(link_store_there)/near.list" "p $nid tty 0 nearsh " || return 1
   [ ! -e "$(link_store_there)/$host.list" ] || { echo "the list is still kept under the old name" >&2; return 1; }
-  link_there wait tws --match '┤ nearsh@near ├' --timeout 5000 >/dev/null || { echo "the pane did not take the new name" >&2; link_there peek tws >&2; return 1; }
+  link_there wait tws --match '┥ nearsh@near ┝' --timeout 5000 >/dev/null || { echo "the pane did not take the new name" >&2; link_there peek tws >&2; return 1; }
   link_there send tws --text RENAMED-TYPED -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait nearsh --match RENAMED-TYPED --timeout 5000 >/dev/null || { echo "the stream did not last through the rename" >&2; return 1; }
   link_there peek nearsh@near | grep -q RENAMED-TYPED || { echo "peek nearsh@near did not run here" >&2; return 1; }

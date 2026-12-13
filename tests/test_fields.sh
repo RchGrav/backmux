@@ -20,17 +20,17 @@ test_fields_edit_in_place() {
   pick_pane fterm mark-fld2 || return 1
   # fld2 is the active pane; its name shows as it is until a key edits it
   "$BACKMUX_TEST_BIN" send fterm -k C-Space -k n || return 1
-  "$BACKMUX_TEST_BIN" wait fterm --regex ' Rename .*┤ fld2 ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait fterm --regex ' Rename .*┥ fld2 ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
   c1=$(cursor_col fterm) || return 1
   "$BACKMUX_TEST_BIN" send fterm -k Home || return 1
   for i in $(seq 1 30); do c0=$(cursor_col fterm) && [ "$c0" = $((c1 - 4)) ] && break; sleep 0.1; done
   [ "$c0" = $((c1 - 4)) ] || { echo "Home did not put the cursor at the start of the name: $c1 then $c0" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
   # Home kept the name: a then goes before it
   "$BACKMUX_TEST_BIN" send fterm --text a || return 1
-  "$BACKMUX_TEST_BIN" wait fterm --match '┤ afld2 ' --timeout 5000 >/dev/null || { echo "text typed after Home did not go in at the start" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait fterm --match '┥ afld2 ' --timeout 5000 >/dev/null || { echo "text typed after Home did not go in at the start" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
   # afld2 -> End, Backspace: afld -> Left, Left, Delete: afd -> Ctrl-Left: the start -> z: zafd
   "$BACKMUX_TEST_BIN" send fterm -k End -k Backspace -k Left -k Left -k Delete -k C-Left --text z || return 1
-  "$BACKMUX_TEST_BIN" wait fterm --match '┤ zafd ' --timeout 5000 >/dev/null || { echo "the name was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait fterm --match '┥ zafd ' --timeout 5000 >/dev/null || { echo "the name was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send fterm -k Enter || return 1
   for i in $(seq 1 30); do out_has 'Running .* zafd$' "$BACKMUX_TEST_BIN" list && break; sleep 0.1; done
   out_has 'Running .* zafd$' "$BACKMUX_TEST_BIN" list || { echo "the edited name was not saved" >&2; "$BACKMUX_TEST_BIN" peek fterm >&2; return 1; }

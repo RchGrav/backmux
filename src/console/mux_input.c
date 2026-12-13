@@ -67,14 +67,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         return;
     }
     if (m->prompt != PROMPT_NONE) {
-        /* typing a name: a click in its box keeps typing; anywhere else keeps
-         * the name as it was. Asked to end a process: a second click on the
-         * x ends it, any other click keeps it */
         struct pane *pp = m->prompt_pane;
-        if (m->prompt == PROMPT_END) {
-            if (press) mux_end_answer(m, pp && row == pp->brow && pp->close_col >= 0 && col >= pp->close_col - 1 && col <= pp->close_col + 1);
-            return;
-        }
         bool in_box = pp && row == pp->brow && col >= pp->box_col && col < pp->box_col + pp->box_w;
         if (press && !in_box) {
             m->prompt = PROMPT_NONE;
@@ -311,6 +304,14 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 (void)mux_fx_on_osc(m, s, k);
                 continue;
             }
+            if (m->end_paste) {
+                if (k == 6 && !memcmp(s, "\033[201~", 6)) m->end_paste = false;
+                continue;
+            }
+            if (m->prompt == PROMPT_END && k == 6 && !memcmp(s, "\033[200~", 6)) {
+                m->end_paste = true;
+                continue;
+            }
             /* a pointer report: always ours to route, and never the key the
              * prefix waits for */
             if (k > 3 && s[1] == '[' && s[2] == '<') {
@@ -323,6 +324,10 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     flush_keys(m);
                     bool release = s[k - 1] == 'm';
                     if (!release && !(mb & 32) && mux_sliding(m)) mux_slide_stop(m);
+                    if (m->prompt == PROMPT_END) {
+                        if (!release && (mb & 99) == 0) mux_end_click(m, my - 1, mx - 1);
+                        continue;
+                    }
                     /* help is drawn over chat: a press that closes it is not chat's either */
                     if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (mux_approval_mouse(m, mb, my - 1, mx - 1, release)) continue;
@@ -342,7 +347,13 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 }
                 continue;
             }
-            if (mux_sliding(m)) mux_slide_stop(m);
+            if (m->prompt == PROMPT_END) {
+                mux_prompt_key(m, s, k);
+                continue;
+            }
+            int arrow_mod = 0;
+            if (mux_sliding(m) && !(m->cam && mux_arrow_of(s, k, &arrow_mod, false) && arrow_mod == 3))
+                mux_slide_stop(m);
             if (m->prefix == KEY_PREFIX && !m->panel &&
                 ((k == 7 && memcmp(s, "\x1b[32;5u", 7) == 0) || (k == 10 && memcmp(s, "\x1b[27;5;32~", 10) == 0))) {
                 if (m->lead) {
@@ -395,6 +406,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             key_in(m, s, k);
             continue;
         }
+        if (m->end_paste) { i++; continue; }
         if (mux_sliding(m)) mux_slide_stop(m);
         size_t k = 1;
         if (b >= 0xc0) { /* a UTF-8 character, whole */
@@ -403,6 +415,10 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
         }
         const unsigned char *s = all + i;
         i += k;
+        if (m->prompt == PROMPT_END) {
+            mux_prompt_key(m, s, k);
+            continue;
+        }
         if (m->lead) {
             m->lead = false;
             m->dirty = true;

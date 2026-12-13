@@ -156,6 +156,7 @@ static void joined(struct mux *m) {
     } else {
         mux_relayout(m); /* settling would follow another terminal's pane out of this zone */
     }
+    if (!again) mux_slide_stop(m);
     mux_approval_scan(m);
 }
 

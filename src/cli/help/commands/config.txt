@@ -74,7 +74,7 @@ Read or change user defaults in ~/.config/backmux/config.
   wizard done|skipped
     Whether first-run setup was saved or declined. While wizard and
     default-agent are unset (unless agent-features is off), bare backmux
-    hides chat, shows a Ctrl-Space / hint on the shell's name bar, and
+    hides chat, shows a Ctrl-Space / hint on the bottom bar, and
     backmux interface runs first-run setup. Unset both to run first-run setup
     again; /wizard runs the full setup questions at any time.
 

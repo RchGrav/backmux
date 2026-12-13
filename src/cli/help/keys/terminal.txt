@@ -1,4 +1,4 @@
-Terminal panel
+Terminal zones
   Arrows        Go to the zone beside
   1-9           Go to that zone; back to the windows panel
   Enter w       Back to the windows panel

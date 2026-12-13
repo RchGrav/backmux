@@ -22,8 +22,10 @@ NEW PANES AND ZONES
                     next zone no other terminal shows
   Ctrl-Space /      New pane running backmux interface, placed the same
                     way in the active pane's working directory
+  Ctrl-Space v      Send Ctrl-V to the active program. Programs with
+                    image paste support read their own clipboard.
   Ctrl-Space V      Stop sharing the terminal with the operator agent
-  Ctrl-Space T      Open or close the terminal panel: arrows and 1-9 go
+  Ctrl-Space T      Open or close Terminal zones: arrows and 1-9 go
                     to a zone
   Ctrl-Space w      Open or close the windows panel
   Ctrl-Space Alt-1 to Alt-5
@@ -143,18 +145,18 @@ MOUSE
                           the Record Manager
   Click [|] or [-]        Switch the window between columns (V) and rows
                           (H)
-  Click the × of a pane   End its process; a busy pane asks first (y/n)
+  Click [x]               Close an idle shell. For running programs,
+                          press Enter to terminate or Esc to cancel.
   Click the size box      Open or close the zoom bar
-  Click the left map      Open or close the windows panel: click a window
-                          to show it; drag a pane onto a quad, or a window
-                          by its top border onto another window (with no
-                          view on); drag the view's corner to resize it
+  Click the left map      Open or close the Windows panel
+  Click a quad            Select it. Enter moves the view there.
+  Drag ▛ or ▟             Move or resize the view
   Right-click a pane in   Its menu: Zoom, Info (the Record Manager), Edit,
   the windows panel       Save, Detach, Kill (SIGKILL at once)
-  Click the right map     Open or close the terminal panel: click a window
+  Click the right map     Open or close Terminal zones: click a window
                           to show it, double-click it to open the
                           windows panel there. Ctrl-Space T also opens it
-  Drag into the zones     From the windows panel into the terminal panel, or
+  Drag into the zones     From the windows panel into Terminal zones, or
                           onto the right map: in the magnifier,
                           left-click a free quad to move the pane there;
                           right-click to follow it

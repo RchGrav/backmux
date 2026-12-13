@@ -43,7 +43,7 @@ static void save_pane(struct mux *m, struct pane *p, bool again) {
     mux_links_target(p, target, sizeof(target)); /* another machine's is saved there */
     char *args[] = {"save", target, NULL};
     if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) mux_notice(m, "not saved: %s", err[0] ? err : "backmux save failed");
-    else if (again) mux_notice(m, "updated"); /* short: the name bar's blank space is all it has */
+    else if (again) mux_notice(m, "Updated the saved launch record.");
     else mux_notice(m, "saved");
 }
 
@@ -82,7 +82,6 @@ static void prompt_done(struct mux *m) {
         if (m->chat && p == m->active) chat_set_screen(m->chat, p->scr, p->name);
         m->advertise = true;
         if (kind != PROMPT_SAVE) {
-            mux_notice(m, "Renamed to %s", p->name);
             return;
         }
     }
@@ -104,8 +103,9 @@ static bool chat_byte(unsigned char b) {
  * and the other keys of a field (Backspace, the arrows) edit it in place. */
 void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n) {
     m->dirty = true;
-    if (m->prompt == PROMPT_END) { /* "End NAME? y/n": y ends it, any other key keeps it */
-        mux_end_answer(m, n == 1 && (k[0] == 'y' || k[0] == 'Y'));
+    if (m->prompt == PROMPT_END) {
+        if (n == 1 && (k[0] == '\r' || k[0] == '\n')) mux_end_answer(m, true);
+        else if (n == 1 && (k[0] == 27 || k[0] == 3)) mux_end_answer(m, false);
         return;
     }
     if (n == 1 && k[0] == 0x1b) { /* Esc: nothing renamed, nothing saved */
@@ -294,6 +294,12 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     }
     switch (key) {
+    case 'v': /* A terminal emulator can consume Ctrl-V before it reaches the program. */
+        if (f && !mux_play_on(m, f) && !mux_scroll_on(m, f)) {
+            const unsigned char paste = 0x16;
+            (void)mux_pane_send(f, &paste, 1);
+        }
+        return 0;
     case 'V':
         m->view_session[0] = 0;
         m->pointer_on = false;
@@ -380,7 +386,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case '/': /* a new pane: backmux interface, placed as prefix Enter places a shell */
         mux_new_interface(m, -1);
         return 0;
-    case 'T': /* the terminal panel on or off, as its map on the bar */
+    case 'T': /* Terminal zones on or off, as its map on the bar */
         mux_panel_toggle(m, PANEL_ZONES);
         return 0;
     case 'n':

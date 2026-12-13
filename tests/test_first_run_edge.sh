@@ -442,7 +442,7 @@ HOME="$h9" XDG_STATE_HOME="$h9/.local/state" XDG_CONFIG_HOME="$h9/.config" \
 [ ! -e "$STALE_LEGACY" ] || fail "purge did not sweep stale legacy browser-shim dir"
 
 # 10. 80x24 split via `Ctrl-Space /` with `start` unset wraps setup lines cleanly
-#     without clipping, and finishing/skipping setup clears the shell name-bar hint.
+#     without clipping, and finishing/skipping setup clears the shell bottom bar hint.
 h10="$TEST_ROOT/case-split80"
 mkdir -p "$h10"
 (cd "$WORK" && HOME="$h10" XDG_STATE_HOME="$h10/.local/state" XDG_CONFIG_HOME="$h10/.config" \
@@ -467,7 +467,7 @@ HOME="$h10" XDG_STATE_HOME="$h10/.local/state" XDG_CONFIG_HOME="$h10/.config" \
 send_case "$h10" edge-split80 -k Escape
 expect "$h10" edge-split80 'Setup skipped'
 if peek_case "$h10" edge-split80 | grep -q 'agents and setup'; then
-  fail "shell name-bar hint stayed visible after setup was skipped: $(peek_case "$h10" edge-split80)"
+  fail "shell bottom bar hint stayed visible after setup was skipped: $(peek_case "$h10" edge-split80)"
 fi
 end_case "$h10" edge-split80
 

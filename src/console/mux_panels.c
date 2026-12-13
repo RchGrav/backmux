@@ -36,7 +36,7 @@ int mux_panel_body_col(const struct mux *m, int which) {
 /* Where a panel opens, unless the person moved it before: above the bar,
  * the windows panel's left edge under the left map on the bar, the zone
  * panel right of the windows panel, and the zoom bar at the right edge.
- * The windows panel opens further left when that leaves the terminal panel no
+ * The windows panel opens further left when that leaves Terminal zones no
  * room beside it. */
 static void open_at(const struct mux *m, int which, int *x, int *y) {
     int wx = 1;
@@ -81,7 +81,7 @@ void mux_panel_open(struct mux *m, int which) {
 }
 
 /* A key on one map panel that goes to the other (z or t on the windows
- * panel, w, Enter or a digit on the terminal panel). A panel the keys
+ * panel, w, Enter or a digit on Terminal zones). A panel the keys
  * leave closes if this opened it; one already open stays, as the person
  * put it there, and only gets the keys. */
 void mux_panel_switch(struct mux *m, int from, int to) {
@@ -188,7 +188,7 @@ bool mux_panels_first(struct mux *m, int b, int row, int col, bool release) {
 }
 
 /* The help control on a map panel's title bar, left of its close control:
- * "(?) Help", or "(?)" on the terminal panel, which has room for no more.
+ * "(?) Help", or "(?)" on Terminal zones, which has room for no more.
  * A click on it shows the panel's keys, as ? does (mux_help.c). */
 static const char *help_label(int which) {
     return which == PANEL_WINDOWS ? "(?) Help" : which == PANEL_ZONES ? "(?)" : NULL;
@@ -258,7 +258,7 @@ static void draw_one(struct mux *m, int which) {
     float_fit(f, body_w(which), body_h(which) + 1, m->arows, m->tcols);
     char title[48];
     if (which == PANEL_WINDOWS) snprintf(title, sizeof(title), "Windows panel \xc2\xb7 zone %d", mux_view_zone(m) + 1);
-    else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Terminal panel" : "Zoom bar");
+    else snprintf(title, sizeof(title), which == PANEL_ZONES ? "Terminal zones" : "Zoom bar");
     float_draw_title(f, m->comp, title, m->pn.keys == which);
     const char *help = help_label(which);
     if (help)
@@ -268,7 +268,7 @@ static void draw_one(struct mux *m, int which) {
     else mux_zoom_panel_draw(m);
 }
 
-/* Every panel, the one on top last; the terminal panel last while its
+/* Every panel, the one on top last; Terminal zones last while its
  * magnifier is out, which reaches past its edges. */
 void mux_panels_draw(struct mux *m, struct comp_want *want) {
     if (m->fl != FL_NONE) return;

@@ -92,7 +92,7 @@ PY
 start_shell_workspace() {
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   wait_mux_slots has ':myshell' 15 || { echo "the terminal did not start" >&2; return 1; }
-  wait_screen term '┤ myshell ├' || return 1
+  wait_screen term '┥ myshell ┝' || return 1
   "$BACKMUX_TEST_BIN" wait myshell --regex '[$#]' --timeout 8000 >/dev/null || { echo "myshell prompt never appeared" >&2; return 1; }
 }
 
@@ -118,23 +118,23 @@ test_pane_open_program_and_record() {
   "$BACKMUX_TEST_BIN" send term --text "cd '$d' && echo CD-READY" -k Enter || return 1
   wait_screen myshell 'CD-READY' || { echo "myshell never ran cd" >&2; return 1; }
   type_backmux "--name pw sh -c 'echo PW-UP; pwd; exec cat'" || return 1
-  wait_screen term '┤ pw ├' || return 1
+  wait_screen term '┥ pw ┝' || return 1
   wait_screen pw "$d" || { echo "pw did not start in the shell's folder" >&2; return 1; }
   mux_slots | grep -q '11A:myshell' || { echo "the shell lost its pane: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end pw >/dev/null || return 1
   wait_mux_slots absent ':pw' 15 || { echo "pw pane stayed: $(mux_slots)" >&2; return 1; }
-  wait_screen term '┤ myshell ├' || { echo "the focus did not go back to the shell" >&2; return 1; }
+  wait_screen term '┥ myshell ┝' || { echo "the focus did not go back to the shell" >&2; return 1; }
   # a running record: shown in a new pane
   type_backmux porec || return 1
-  wait_screen term '┤ porec ├' || return 1
+  wait_screen term '┥ porec ┝' || return 1
   wait_screen term 'POREC-UP' || return 1
   "$BACKMUX_TEST_BIN" end porec >/dev/null || return 1
   wait_mux_slots absent ':porec' 15 || { echo "porec pane stayed: $(mux_slots)" >&2; return 1; }
-  wait_screen term '┤ myshell ├' || { echo "the focus did not go back to the shell" >&2; return 1; }
+  wait_screen term '┥ myshell ┝' || { echo "the focus did not go back to the shell" >&2; return 1; }
   record_ended_soon "$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' porec)" || return 1
   # an ended record: launched, then shown
   type_backmux porec || return 1
-  wait_screen term '┤ porec ├' || return 1
+  wait_screen term '┥ porec ┝' || return 1
   n=$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' porec)
   [ "$n" = running ] || { echo "porec was not launched again: $n" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end porec term myshell >/dev/null 2>&1 || true
@@ -152,10 +152,10 @@ test_pane_open_machine() {
   n=$(other_pane) || return 1
   id=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' "$n") || return 1
   grep -q '"host": "box"' "$(record_path "$id")" || { echo "$n does not run on box" >&2; cat "$(record_path "$id")" >&2; return 1; }
-  wait_screen term "┤ $n ├" || return 1
+  wait_screen term "┥ $n ┝" || return 1
   "$BACKMUX_TEST_BIN" end "$n" >/dev/null || return 1
   wait_mux_slots absent ":$n" 15 || { echo "$n pane stayed: $(mux_slots)" >&2; return 1; }
-  wait_screen term '┤ myshell ├' || return 1
+  wait_screen term '┥ myshell ┝' || return 1
   type_backmux cat || return 1
   n=$(other_pane) || return 1
   id=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' "$n") || return 1
@@ -179,17 +179,17 @@ pane_open_linked_steps() {
   link_wait_file "$(link_store_here)/there.list" " porec2 " || return 1
   start_shell_workspace || return 1
   type_backmux farsh || return 1
-  wait_screen term '┤ farsh@there ├' || return 1
+  wait_screen term '┥ farsh@there ┝' || return 1
   mux_slots | grep -q '11A:myshell' || { echo "farsh took the shell's pane: $(mux_slots)" >&2; return 1; }
   # in farsh, on the other machine
   "$BACKMUX_TEST_BIN" send term --text "cd '$d'" -k Enter || return 1
   "$BACKMUX_TEST_BIN" send term --text "'$BACKMUX_TEST_REAL_BIN' porec2" -k Enter || return 1
-  wait_screen term '┤ porec2@there ├' || return 1
+  wait_screen term '┥ porec2@there ┝' || return 1
   wait_screen term 'POREC2-UP' || return 1
   link_there end porec2 >/dev/null || return 1
   wait_mux_slots absent ':porec2' 15 || { echo "porec2's pane stayed: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --text "'$BACKMUX_TEST_REAL_BIN' --name po2 sh -c 'echo PO2-UP; pwd; exec cat'" -k Enter || return 1
-  wait_screen term '┤ po2@there ├' || return 1
+  wait_screen term '┥ po2@there ┝' || return 1
   wait_screen term "$d" || { echo "po2 did not start in farsh's folder" >&2; return 1; }
   mux_slots | grep -q ':farsh' || { echo "farsh lost its pane: $(mux_slots)" >&2; return 1; }
   link_there end po2 >/dev/null || return 1

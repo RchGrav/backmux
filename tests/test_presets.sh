@@ -45,7 +45,7 @@ test_presets_arrange_the_window() {
   for i in $(seq 1 30); do
     "$BACKMUX_TEST_BIN" peek term | python3 -c 'import sys
 bars = [l for l in sys.stdin.read().split("\n") if " 1C " in l]
-sys.exit(0 if bars and bars[0].rfind("\u00d7") > 100 else 1)' && { wide=1; break; }
+sys.exit(0 if bars and bars[0].rfind("[x]") > 100 else 1)' && { wide=1; break; }
     sleep 0.1
   done
   [ -n "$wide" ] || { echo "tiled did not give quad D to 1C" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }

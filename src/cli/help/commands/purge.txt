@@ -34,7 +34,8 @@ for a running process with p in the Record Manager, or with backmux
 manager protect|unprotect <target> session. Run inside a managed
 terminal, purge all ends that terminal last. The summary reports the
 processes stopped, records removed, processes left running, and saved
-records kept.
+records kept. Cleanup also removes detached screen files when the process
+has ended and both the recording archive and protection metadata are absent.
 
 The aliases are prune and drop. Use backmux end to stop a process and keep
 its record. Use backmux delete for explicit removal by target.

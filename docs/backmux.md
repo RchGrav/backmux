@@ -30,7 +30,8 @@ sending either byte to the program.
 | Task | Keys | Result |
 | --- | --- | --- |
 | Detach pane | Ctrl-Space ] | Detach the active pane and leave its process running. Detaching the last pane returns to the invoking terminal. |
-| End process | Ctrl-Space k | End the active pane's process (`backmux end`) and close its pane; the process record stays. A shell waiting at its prompt ends at once. Any other program asks "End NAME? y/n" in the name box first. The × at the right end of a pane's name bar does the same for that pane. |
+| Send Ctrl-V | Ctrl-Space v | Send Ctrl-V to the active program when the terminal emulator intercepts that key. The program handles clipboard access. |
+| End process | Ctrl-Space k | Close the active pane and end its process. Click `[x]` for a specific pane. An idle shell exits immediately. For running programs, Enter confirms and Esc cancels. The process record stays. |
 | Leave the panes | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running; Backmux lists the ones it detached. |
 | Open or hide chat | Ctrl-Space c | Open chat, focus it if visible, or hide it when it already has keyboard focus. Esc also hides it. |
 | New pane (shell) | Ctrl-Space Enter | Start your shell in the active pane's directory, in the active pane's window at its first free quad in the order A, D, B, C, else in the next window, else in the next zone no other terminal shows (see Placement). |
@@ -44,14 +45,14 @@ sending either byte to the program.
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move pane | Ctrl-Space m | The arrows move the active pane one quad, into the next zone at a zone's edge, and 1–9 send it to a window, until Enter, Esc, or another key. |
 | Show a window | Ctrl-Space 1–9 | Show that window of the zone on screen, if it has panes. |
-| Select a zone | Ctrl-Space T | Open or close the terminal panel; arrows go to the zone beside, and 1–9 to that zone. A click on a window shows it. |
+| Select a zone | Ctrl-Space T | Open or close Terminal zones; arrows go to the zone beside, and 1–9 to that zone. A click on a window shows it. |
 | Go to a pane | Ctrl-Space g | Open the list of panes and go to one by name. |
 | Open a pane | `backmux open [--name N] [--cwd DIR] CMD` or `backmux open TARGET` | Launch a terminal process or attach/relaunch an existing terminal record into the next free pane slot of the active terminal (works outside a pane too, targeting the only or primary terminal). |
 | Swap places | `backmux swap A,B` | Two labels, names or ids. There is no key: Ctrl-Alt-arrows and the windows panel move panes on the screen. |
 | Zoom | Ctrl-Space z | Toggle zoom: the active pane alone on the screen (its name bar shows ZOOM), and back to the view. Selecting another pane zooms that pane, and moving a pane keeps it on. Zoom turns off when one pane is left. |
 | View size | Ctrl-Space Z | Open or close the zoom bar, a small floating window in the lower right: Left and Right change the view's width, Up and Down its height, each 1 to 6 quads; Esc closes it, and a drag on its title bar moves it. A change of size ends zoom. A terminal too small for the size chosen shows the largest view that fits and says "room for W×H at most". The bar's size box shows the size, such as ` 2x2 `. |
 | Bottom bar | Ctrl-Space f | Hide or show the bar along the bottom. |
-| Info | Ctrl-Space i | Hide or show every pane's name bar and stats. |
+| Info | Ctrl-Space i | Hide or show every pane's name bar. |
 | Animation speed | Ctrl-Space p | Cycle pane animation speed for the current terminal and save `fx-speed` for future terminals (Medium 600 ms, Fast 300 ms, Slow 1200 ms), displaying the speed for 1500 ms. |
 | Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), active-pane `ripple`/`storm`, animation speed, or one-shot pane previews. Use the wheel to select a row. Click a setting to change it. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
@@ -265,7 +266,7 @@ program directly, so your terminal's own link handling applies
 | Ctrl-Space, then arrows | Select as Alt-arrows do, until Enter, Esc, or another key. |
 | Ctrl-Space m, then arrows | Move as Ctrl-Alt-arrows do, until Enter, Esc, or another key. 1–9 send the pane to that window of the zone on screen, if it has a free quad. |
 | Ctrl-Space 1–9 | Show that window of the zone on screen. An empty window is not shown. |
-| Ctrl-Space T | Open or close the terminal panel, as its map on the bar does; arrows and 1–9 go to a zone, and Esc closes the panel. |
+| Ctrl-Space T | Open or close Terminal zones, as its map on the bar does; arrows and 1–9 go to a zone, and Esc closes the panel. |
 | Ctrl-Space w | Open or close the windows panel, as its map on the bar does. |
 
 Selecting also works with zoom on.
@@ -402,30 +403,24 @@ quad makes it its home. `backmux swap` takes labels, names or ids (see
 below).
 
 **The map panels.** The two braille maps on the bar open the windows panel
-(left) and the terminal panel (right); a second click closes a panel. Both are
+(left) and Terminal zones (right); a second click closes a panel. Both are
 floating windows with a title bar, as chat is, and both can be open at
 once beside chat. Drag a title bar to move a panel, and click its × to
 close it. A moved panel opens where it was put until the terminal ends.
-Clicks inside a panel leave it open, so you can click through windows and
-zones and watch the screen follow. A press on a panel draws it on top and
-gives it the keyboard: 1–9 and Esc are then the panel's, and any other key
-goes to the active pane, which takes the keyboard back.
+Click a panel to give it the keyboard. Both panels can stay open.
 
-**The windows panel.** The zone's windows and quads, with the screen's part
-boxed in heavy lines. The panel is gray, and the active pane is green. A
-pane shows what it runs on its top line, an agent harness as a strip in
-its colors, then its name; a pane with no room for both shows its name,
-an agent's whole box in its colors.
+**Windows panel.** Heavy lines outline the view. The green cursor selects one quad.
+The top row of each pane shows the foreground program in its assigned colors.
+If only the name fits, the name uses those colors.
 While a pane is dragged, each pane shows with its name on the quad it is
 placed at, the dragged pane's own quad shaded, and the dragged pane on
 the quad it would land on.
 A window's `[|]` or `[-]` shows on its top border
 where it shows on the name bar: where a click on it changes how the panes
-are divided. A click on a pane shows its window and makes the pane active;
-a click on an empty window shows that window. A pane dragged onto a quad
-moves there, and a window dragged by its top border trades places with
-another window. A drag on the view's lower-right corner (◢) changes the
-view's width and height. While zoomed, the heavy box goes around the
+are divided. Click a quad to select it. Press Enter to move the view there.
+Drag ▛ to move the view or ▟ to resize it. Drag a pane onto a quad to move it.
+Drag a window by its top border onto another window to swap them.
+While zoomed, the heavy box goes around the
 zoomed pane.
 
 The windows panel's keys move a cursor over the quads:
@@ -441,9 +436,9 @@ The windows panel's keys move a cursor over the quads:
 | `-` | Set the window's control to `[-]`. |
 | `]` | Cut the pane under the cursor. Its quad shows halftone blocks; the process keeps running. |
 | `[` | Paste the cut pane at the cursor; a pane there trades places with it. |
-| `z` or `t` | Go to the terminal panel. |
+| `z` or `t` | Go to Terminal zones. |
 | Esc | With a cut held, cancel the cut. Otherwise close the panel. |
-| `?` | Show the panel's keys. On the terminal panel, `?` shows its keys too. A click on **(?) Help** on the windows panel's title bar, or **(?)** on the terminal panel's, does the same. |
+| `?` | Show the panel's keys. On Terminal zones, `?` shows its keys too. A click on **(?) Help** on the windows panel's title bar, or **(?)** in Terminal zones, does the same. |
 
 The control keys act on the window under the cursor: `1/5/` toggles
 windows 1 and 5, and `1|5-` sets window 1 to `[|]` and window 5 to `[-]`.
@@ -456,13 +451,13 @@ Ctrl-Space ]), and **Kill**, which sends SIGKILL at once with no question;
 Ctrl-Space k ends the process more gently. Up, Down and Enter, or an
 item's first letter, also choose; Esc or a press off the menu closes it.
 
-**The terminal panel.** Ctrl-Space T, a click on the right braille map, or
+**Terminal zones.** Ctrl-Space T, a click on the right braille map, or
 `z` or `t` on the windows panel opens it to the right of the windows panel.
 Each zone shows as 6 columns by
 3 rows: a column per quad across, a row per window down, each cell's halves
-the two quads above each other. A pane's home is light gray, the active
-pane's green, and the quads on screen a shade lighter; the zone on screen
-is boxed in heavy lines. A click on a window shows it, empty or not, and
+the two quads above each other. Each occupied home uses the program color from the Windows panel.
+The bright green half block marks the selected quad. Heavy lines outline the current zone.
+A click on a window shows it, and
 a double click also opens the windows panel. Each zone is owned by one
 terminal, so the panel is named for them. Arrows go to the zone beside the
 one on screen, at once. 1–9 goes to that zone and returns the keys to the
@@ -473,13 +468,13 @@ there.
 **Switching between the panels.** Ctrl-Space w and Ctrl-Space T turn a
 panel on and off, as its map on the bar does. The keys that go from one
 panel to the other (`z` or `t` on the windows panel; 1–9, Enter or `w` on
-the terminal panel) open the other panel as a temporary one if it is
+Terminal zones) open the other panel as a temporary one if it is
 closed: its map on the bar stays dark, and it closes when the keys go back.
 A panel that is already open only takes the keys, and stays open. A click
 on a temporary panel, or on its map, keeps it open.
 
 **The magnifier.** Drag a pane, or a window by its top border, from the
-windows panel into the terminal panel, or onto the right map, which opens it.
+windows panel into Terminal zones, or onto the right map, which opens it.
 The magnifier shows the window under the pointer as four quads, A and B
 over C and D, and follows the pointer while the button is held. Let go over
 it and it stays; let go elsewhere and nothing moves. A left click on a free
@@ -628,25 +623,13 @@ what is not built yet, is in
 
 ## Name bars and prompts
 
-With Info on (Ctrl-Space i, or Info on the bar), each pane has a name bar on
-the line above it: the window's `[|]` or `[-]` (on the window's first pane
-on screen, when a click on it changes the screen; in a view larger than 2
-by 2, the view's, on the first pane on screen), its label in the base (`1A` - the same in every view) and state (LOCKED, ZOOM, the active mode)
-at the left, its name in a box in the middle, and at the right what it runs,
-with its CPU and memory (its terminal's foreground job: a harness started
-from a shell is what is busy, not the shell). What it runs is the agent
-harness, in its color (below); else the program its terminal runs in the foreground, in
-grey (`nano` started from bash shows `nano`, and `bash` again when it exits);
-else the program it was launched with. The bar sits on the split line where there is one, so it costs a row
-only at the top of the screen. Why: the name is what `msg`, `attach` and every
-agent take, and status belongs in one steady place per pane; nothing else
-puts names on the screen (no names on attach, focus or click).
+Press Ctrl-Space i to toggle name bars. Each bar shows the pane label and state on the left.
+The window split control appears when it can change the layout.
+The process name sits in the center. The close control is on the right.
+A heavier gray line marks the active pane.
 
-An agent harness's name shows in its color; on the active pane's name
-bar it shows in its selected style, bold on its color. The windows panel
-uses the selected style for an agent pane's top line, or for its whole box
-when it has room only for its name (`src/console/mux_agent_color.c`). A program that
-is not an agent keeps the default colors.
+The name uses the program colors from the Windows panel. Ordinary programs use white on dark green.
+The table lists agent colors from `src/console/mux_agent_color.c`.
 
 | Agent harness | Text color | Selected (text on background) |
 |---|---|---|
@@ -662,10 +645,10 @@ is not an agent keeps the default colors.
 
 The colors are indexes in the 256-color palette.
 
-The × at the right end of a name bar ends that pane's process, as
-Ctrl-Space k does for the active pane. A shell waiting at its prompt ends
-at once. Any other program asks "End NAME? y/n" in the name box first: y,
-or a second click on the ×, ends it, and any other key or click keeps it.
+Click `[x]` or press Ctrl-Space k to end the process and close its pane.
+An idle shell exits immediately. For running programs, Backmux shows a confirmation in the pane.
+The dialog lists available program names. Press Enter or click Terminate to confirm.
+Press Esc or click Cancel to keep the processes running.
 
 Click the name box or press Ctrl-Space n to edit the process name. The
 name shows as it is: a character typed first replaces it, and the keys of
@@ -704,13 +687,8 @@ the keys do. From the left:
 | `?` | Highlighted while keyboard help is shown | Show or close keyboard help |
 | CPU, MEM, time | The machine's load and memory | |
 
-Nothing passing is printed on or above the bar, so its layout never
-changes: a notice (an error, or a result
-with nothing else to show it) shows for three seconds in the blank part of
-the active pane's name bar. Toggles print nothing: their button's colour
-shows on or off. Why: printed text re-centered and shortened the buttons
-each time it came and went, and a button's colour says the same thing
-without moving anything.
+Backmux shows notices for five seconds near the bottom of the active pane.
+The bar keeps its layout while a notice is visible.
 
 Toggles have two looks, on and off. When the terminal is narrow, items take
 short forms (the least useful first), then the least useful go (the clock,

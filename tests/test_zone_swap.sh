@@ -6,7 +6,7 @@
 
 # The column of the first line between two panes on row 10 of a terminal.
 divider_col() {
-  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["lines"][10].find("│"))'
+  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["lines"][10].replace("┃","│").find("│"))'
 }
 
 test_zone_swap_keeps_sizes_and_layout() {
@@ -31,7 +31,7 @@ test_zone_swap_keeps_sizes_and_layout() {
   for i in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == *" 21A:zs2 21D:"* ]] && break; sleep 0.1; done
   # the second terminal goes to zone 1: it takes it, and the first gets zone 2
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term1 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not go to zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
@@ -43,7 +43,7 @@ test_zone_swap_keeps_sizes_and_layout() {
   layout_row_shows term2 'Zone 1: zl  ' zl || { echo "the second terminal does not know zone 1's layout" >&2; return 1; }
   # and back: the first terminal takes zone 1 again
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k T || return 1
-  "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term1 1 || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not take zone 1 back" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term2 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not go back to zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
@@ -65,14 +65,14 @@ test_terminal_on_an_empty_zone_stays() {
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k T || return 1
-  "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term1 3 || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'Windows panel · zone 3' --timeout 5000 >/dev/null || { echo "the first terminal did not show empty zone 3" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   start_term term2 ez2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal panel' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'EZ1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not show zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
   sleep 1

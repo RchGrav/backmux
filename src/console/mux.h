@@ -101,7 +101,7 @@ enum pick_cat { PK_TTY, PK_SCROLL, PK_ENDED, PK_CATS };
 enum mode { MODE_NONE, MODE_NAV, MODE_MOVE };
 
 /* Profile name prompt in the active pane's footer: Enter confirms, Esc cancels. */
-/* CHAT: the person's chat name, on the bar; END: "End NAME? y/n" in a pane's name box (mux_end.c) */
+/* CHAT: the person's chat name, on the bar; END: a pane confirmation (mux_end.c) */
 enum prompt { PROMPT_NONE, PROMPT_RENAME, PROMPT_SAVE, PROMPT_CHAT, PROMPT_END };
 
 struct pick {
@@ -136,7 +136,7 @@ struct mux_copy_buffer {
 };
 
 /* All panes in a layout share one clock for each phase. */
-enum mux_layout_motion { LAYOUT_RESIZE, LAYOUT_ROTATE, LAYOUT_MOVE, LAYOUT_ARRIVE };
+enum mux_layout_motion { LAYOUT_RESIZE, LAYOUT_ROTATE, LAYOUT_MOVE };
 struct mux_transition {
     struct mux_part small[MUX_VIEW_CELLS], moved[MUX_VIEW_CELLS];
     struct mux_part before[MUX_VIEW_CELLS], after[MUX_VIEW_CELLS];
@@ -199,20 +199,20 @@ struct mux {
     int64_t adj_press_ms;
     /* the slide (mux_slide.c): the frame before the view moved, the one
      * after, how far it moved (quadrants) and since when */
+    struct backmux_lines borders;
     struct backmux_snapshot slide_from, slide_to;
     struct {
         struct mux_part from[MUX_VIEW_CELLS], to[MUX_VIEW_CELLS];
         struct mux_part shown[MUX_VIEW_CELLS];
         int count, target, rows, cols, shown_count;
         enum mux_layout_motion kind;
-        struct mux_part clip[MUX_VIEW_CELLS];
         struct mux_transition motion;
     } edges;
     struct {
-        struct mux_part from[MUX_VIEW_CELLS], to[MUX_VIEW_CELLS], shown[MUX_VIEW_CELLS];
+        struct mux_part from[2 * MUX_VIEW_CELLS], to[2 * MUX_VIEW_CELLS], shown[2 * MUX_VIEW_CELLS];
         int count, rows, cols;
-        struct mux_transition motion;
-    } departure;
+        bool ready;
+    } travel;
     bool slide_pending; /* the frame after is still to be composed */
     int slide_dx, slide_dy;
     int64_t slide_start;
@@ -228,6 +228,9 @@ struct mux {
     bool dismiss_press; /* the press that closed help or the Record Manager is held: its motion and release are dropped */
     enum prompt prompt;
     struct pane *prompt_pane;
+    char end_programs[256];
+    int end_row, cancel_x, terminate_x;
+    bool end_paste;
     char in[ALIAS_MAX_LEN + 1];
     size_t in_cur; /* where typing goes in in (mux_field.h) */
     int64_t fifo_probe_at; /* the next read of FIFO panes poll said nothing of */
@@ -276,7 +279,7 @@ struct mux {
     struct pane *app; /* the pane Assist asks about: the last one in focus that is not an agent */
     char notice[160];
     int64_t notice_until;
-    bool first_run_hint; /* shown in active name bar on first start until setup finishes/skips */
+    bool first_run_hint; /* shown in the bottom bar on first start until setup finishes/skips */
     struct backmux_event_watch cfg_watch; /* event-driven watch on config file/dir while hint is active */
     bool link_click; /* a Ctrl-click opened a link: its release is not the program's */
     /* The user's chat window, floating over the panes. */
@@ -310,10 +313,7 @@ extern char g_locked[MUX_MAX_PANES][ID_STR_LEN];
 
 /* ---- drawing ----------------------------------------------------------- */
 
-/* Plain gray, not dim: a dim line all but disappears on many terminals.
- * The stretch beside the focused pane is green, to say where keys go. */
 static const struct comp_style ST_SEP = {0, 244, -1};
-static const struct comp_style ST_SEP_FOCUS = {BACKMUX_ATTR_BOLD, 2, -1};
 /* floating windows: a framed panel, keys in amber, headings in blue */
 static const struct comp_style ST_BOX = {0, 252, 236};
 static const struct comp_style ST_BOX_DIM = {0, 245, 236};
@@ -327,12 +327,8 @@ static const struct comp_style ST_LETTER = {BACKMUX_ATTR_BOLD, 16, 220};
 /* the map panels: light lines, the heavy lines of where the screen is,
  * and the quad a drop would land in */
 static const struct comp_style ST_MAP_LINE = {0, 250, 236};
-static const struct comp_style ST_MAP_VIEW = {BACKMUX_ATTR_BOLD, 231, 236};
 static const struct comp_style ST_MAP_DROP = {BACKMUX_ATTR_BOLD, 16, 220};
-/* name bars: the line, the boxed name (green when focused), flags, stats */
-static const struct comp_style ST_NB_LINE = {0, 240, -1};
-static const struct comp_style ST_NB_NAME = {BACKMUX_ATTR_BOLD, 252, 237};
-static const struct comp_style ST_NB_NAME_F = {BACKMUX_ATTR_BOLD, 231, 22};
+/* Name fields, labels, controls and state flags. */
 static const struct comp_style ST_NB_EDIT = {BACKMUX_ATTR_UNDERLINE, 231, 24};
 static const struct comp_style ST_NB_FRESH = {BACKMUX_ATTR_BOLD, 16, 152};
 static const struct comp_style ST_NB_LETTER = {0, 250, 238};
@@ -460,10 +456,11 @@ void mux_serve_requests(struct mux *m);
 void mux_place_parts(struct mux *m);
 void mux_animate_layout(struct mux *m, const struct mux_part *old, int n, enum mux_layout_motion kind);
 void mux_change_edges(struct mux *m, int window);
-void mux_depart(struct mux *m);
-void mux_depart_tick(struct mux *m);
-void mux_arrive(struct mux *m);
 bool mux_edge_frame(struct mux *m, struct comp_want *want);
+void mux_travel_begin(struct mux *m);
+bool mux_travel_frame(struct mux *m, double progress, struct comp_want *want);
+void mux_draw_travel(struct mux *m, struct mux_part *parts, int count, struct comp_want *want);
+void mux_travel_finish(struct mux *m);
 void mux_slide_begin(struct mux *m, int nx, int ny);
 void mux_move_layout(struct mux *m);
 void mux_zoom_begin(struct mux *m);
@@ -526,6 +523,9 @@ void mux_answer(struct mux *m, int ok, const char *why);
 int mux_control(struct mux *m, const char *id, const char *action, char *why, size_t n);
 void mux_render(struct mux *m);
 void mux_compose_panes(struct mux *m, struct comp_want *want);
+void mux_end_describe(struct mux *m, struct pane *p);
+void mux_end_draw(struct mux *m, struct comp_want *want);
+void mux_end_click(struct mux *m, int row, int col);
 void mux_finish_frame(struct mux *m, struct comp_want *want);
 /* mux_help.c */
 void mux_draw_help(struct mux *m);

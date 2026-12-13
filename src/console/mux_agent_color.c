@@ -18,7 +18,7 @@ static const struct agent_colors colors[] = {
     {"opencode", 203, 231, 160},   {"goose", 51, 16, 51},         {"cline", 51, 16, 51},
 };
 static const struct agent_colors other_agent = {"", 226, 16, 220}; /* no colors of its own */
-static const struct agent_colors plain = {"", 255, 16, 255};       /* not an agent */
+static const struct agent_colors plain = {"", 255, 231, 22};       /* not an agent */
 
 static const struct agent_colors *find(const char *agent) {
     if (!agent || !agent[0]) return &plain;

@@ -142,7 +142,7 @@ mkdir -p "$TMP/open-cwd"
 WORKDIR="$(cd "$TMP/open-cwd" && pwd -P)"
 "$BM" -dt --size 120 30 --name term -- "$BM" shell --name myshell /bin/sh </dev/null >/dev/null ||
   fail "failed to start workspace terminal"
-expect term '┤ myshell ├'
+expect term '┥ myshell ┝'
 if "$BM" peek term | grep -q 'Chat'; then
   "$BM" send term -k C-Space c >/dev/null || true
 fi
@@ -159,7 +159,7 @@ fi
 OPEN_ID="$(env -u BACKMUX_PANE -u BACKMUX_ID "$BM" open --name opened --cwd "$WORKDIR" -- /bin/sh -c 'echo OPEN-OK; [ "$(pwd -P)" = "$1" ] && echo CWD-OK; exec cat' sh "$WORKDIR")" ||
   fail "backmux open failed"
 [ -n "$OPEN_ID" ] || fail "backmux open printed no ID"
-expect term '┤ opened ├'
+expect term '┥ opened ┝'
 expect opened 'OPEN-OK'
 expect opened 'CWD-OK'
 
@@ -177,7 +177,7 @@ grep -q -- '--cwd cannot be used' "$TMP/open_cwd_run.err" ||
 REOPEN_ID="$(env -u BACKMUX_PANE -u BACKMUX_ID "$BM" open opened)" ||
   fail "backmux open <ended_record> failed"
 [ "$REOPEN_ID" = "$OPEN_ID" ] || fail "reopened ID mismatch: got $REOPEN_ID want $OPEN_ID"
-expect term '┤ opened ├'
+expect term '┥ opened ┝'
 st="$("$BM" inspect --format '{{.State.Status}}' opened)"
 [ "$st" = running ] || fail "reopened record is not running: $st"
 

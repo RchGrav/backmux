@@ -177,7 +177,7 @@ void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int ro
             struct backmux_cell cell = snap->cells[(size_t)r * snap->cols + k];
             if (cell.width > 2) cell.width = 1;
             if (cell.ch == 0 && cell.width != 0) cell.ch = ' ';
-            bool cut = (cell.width == 2 && (k == cols - 1 || fc == c->cols - 1)) || (cell.width == 0 && k == 0);
+            bool cut = (cell.width == 2 && (k == cols - 1 || fc == c->cols - 1)) || (cell.width == 0 && (k == 0 || fc == 0));
             if (cut) {
                 cell.ch = ' ';
                 cell.marks = 0;
@@ -246,15 +246,11 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
     }
 }
 
-/* Put cp on a blank cell in the cell's own colors, adding attrs; a cell
- * with a character keeps it. Marks a place without hiding text or
- * changing the colors under it. */
-void comp_mark_blank(struct compositor *c, int row, int col, uint32_t cp, uint8_t attrs) {
-    if (!c->frame || row < 0 || row >= c->rows || col < 0 || col >= c->cols) return;
-    struct backmux_cell *cell = c->frame + (size_t)row * c->cols + col;
-    if (cell->width != 1 || (cell->ch != ' ' && cell->ch != 0)) return;
-    cell->ch = cp;
-    cell->attrs |= attrs;
+/* Recolor the selected quad without replacing the text underneath. */
+void comp_restyle(struct compositor *c, int row, int col, int width, const struct comp_style *st) {
+    if (!c->frame || row < 0 || row >= c->rows) return;
+    for (int x = col; x < col + width && x < c->cols; x++)
+        if (x >= 0) style_cell(c->frame + (size_t)row * c->cols + x, st);
 }
 
 /* Keep the glyph at the edge of a full row, including both cells of a

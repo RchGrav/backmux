@@ -1,5 +1,5 @@
 # tests/test_pane_menu.sh - the map panels' mouse actions (docs/map-spec.md,
-# section 10): a double click on a window in the terminal panel opens the
+# section 10): a double click on a window in Terminal zones opens the
 # windows panel, and a right click on a pane in the windows panel opens its
 # menu (Zoom, Info, Edit, Save, Detach, Kill). Sourced by test_backmux.sh;
 # its helpers (start_term, add_pane, mux_slots, wait_gone, screen_pos,
@@ -103,6 +103,6 @@ test_windows_panel_menu() {
 }
 
 register_pane_menu_tests() {
-  run_test "the terminal panel: a double click on a window opens the windows panel there; two slow clicks do not" test_zone_panel_double_click
+  run_test "Terminal zones: a double click on a window opens the windows panel there; two slow clicks do not" test_zone_panel_double_click
   run_test "the windows panel: a right click on a pane opens its menu: Zoom, Info, Edit, Save, Detach, Kill" test_windows_panel_menu
 }

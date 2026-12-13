@@ -82,9 +82,11 @@ test_attach_into_the_window_on_screen() {
   for i in $(seq 1 30); do panel_rows term | grep -q ewone && break; sleep 0.1; done
   read -r ac ar < <(screen_pos_last term ewone) || { echo "the windows panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   # window 2, 16 columns right of window 1's quad A
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$((ac + 16)),$ar" || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((ac + 16)),$((ar - 1))" || return 1
+  [ "$(mux_viewport)" = "0 0" ] || return 1
+  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
-  [ "$(mux_viewport)" = "2 0" ] || { echo "a click on empty window 2 did not show it: $(mux_viewport)" >&2; return 1; }
+  [ "$(mux_viewport)" = "2 0" ] || { echo "Enter on empty window 2 did not show it: $(mux_viewport)" >&2; return 1; }
   pick_pane term mark-ewtwo || return 1
   wait_slots "11A:ewone 11D:$shell 12A:ewtwo " || { echo "the attach did not go into window 2 on screen" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   [ "$(mux_viewport)" = "2 0" ] || { echo "the screen left window 2: $(mux_viewport)" >&2; return 1; }

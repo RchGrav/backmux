@@ -82,7 +82,7 @@ loaded, a pane that was only passed over goes back to its home. For
 terminals that do not send those keys, Ctrl-Space then an arrow selects the
 adjacent pane, and Ctrl-Space m makes the arrows move the active pane.
 Either lasts until Enter, Esc, or another key. Ctrl-Space 1-9 shows that
-window of the zone on screen, and Ctrl-Space T toggles the terminal panel,
+window of the zone on screen, and Ctrl-Space T toggles Terminal zones,
 where arrows and 1-9 go to a zone. Zoom (Ctrl-Space z) shows the active
 pane alone and stays on until you turn it off: selecting another pane zooms
 that pane.
@@ -100,13 +100,10 @@ inside a panel leave it open. A press on a panel draws it on top and gives
 it the keyboard: 1-9 and Esc are then the panel's, and any other key goes
 to the active pane, which takes the keyboard back.
 
-The windows panel shows the zone's windows and quads, with the screen's
-part boxed in heavy lines. A pane shows what it runs on its top line, an
-agent in its colors, then its name; an agent pane with room only for its
-name is all in its colors. The active pane is green. A window's [|] or [-]
-shows on its top border where it shows on the name bar. A click on a pane
-shows its window and makes the pane active; a click on an empty window
-shows it. Drag a pane onto a quad to move it there: while it is dragged,
+The Windows panel outlines the view with heavy lines. The green cursor
+selects one quad. Program colors match the pane's name bar. Click a quad
+to select it. Press Enter to move the view there. Drag ▛ to move the view
+or ▟ to resize it. Drag a pane to another quad to move it. During a drag,
 each pane shows with its name on the quad it is placed at, and the dragged
 pane shows where it would land. Drag a window by its top border onto
 another window to trade them. Drag the view's lower-right corner to change
@@ -114,7 +111,7 @@ its size. The panel's keys move a cursor over the quads: arrows, or a
 window number and then a quad letter, as a label reads (3d). Enter moves
 the view to the cursor, Shift-arrows change its size, / | \ and - set the
 window's control, ] cuts the pane under the cursor and [ pastes it, t or z
-goes to the terminal panel, Esc cancels a cut or closes the panel, and ?,
+goes to Terminal zones, Esc cancels a cut or closes the panel, and ?,
 or a click on (?) on the title bar, shows the panel's keys. While zoomed,
 the heavy box goes around the zoomed pane. With a view on, the panel shows
 the panes as the view arranges them, and a drop on a quad is refused.
@@ -126,9 +123,9 @@ Save (as Ctrl-Space ;), Detach (as Ctrl-Space ]), and Kill, which sends
 SIGKILL at once with no question. Up, Down and Enter, or an item's first
 letter, also choose; Esc or a press off the menu closes it.
 
-The terminal panel (also Ctrl-Space T, or z or t on the windows panel) shows
-every zone's quads: a pane's home light gray, the active pane's green, and
-the zone on screen boxed in heavy lines. A click on a window shows it,
+Terminal zones shows one half block per quad. Program colors mark occupied
+homes. The green cursor matches the selection in the Windows panel.
+Heavy lines outline the current zone. A click on a window shows it,
 empty or not, and a double click also opens the windows panel. Arrows go
 to the zone beside at once; 1-9 goes to that zone and returns the keys to
 the windows panel, as Enter and w do. An empty zone shows empty:
@@ -142,7 +139,7 @@ keeps it open.
 
 THE MAGNIFIER
 Drag a pane, or a window by its top border, from the windows panel into
-the terminal panel, or onto the right map, which opens it. The magnifier shows
+Terminal zones, or onto the right map, which opens it. The magnifier shows
 the window under the pointer as four quads, A and B over C and D, and
 follows the pointer while the button is held. Let go over it and it stays.
 Left-click a free quad to move the pane there, or right-click to move it
@@ -188,9 +185,10 @@ Tab and Shift-Tab switch tabs. Enter attaches a running terminal in the
 active pane's place, or opens a running process without a terminal (a
 server, a pipe-input process) in a viewer pane that leaves no record. r
 relaunches an ended process, and a comma plays a recording. With Info on,
-each pane's name bar shows its label and state, its name (click it to
-rename), what it runs with its CPU and memory, and an × that ends the
-process, as Ctrl-Space k does: a busy pane asks "End NAME? y/n" first. The
+each name bar shows the pane label, state, process name and [x].
+Click the name to rename the process. Click [x] to end it.
+An idle shell exits immediately. For running programs, Enter confirms
+and Esc cancels. Ctrl-Space k closes the active pane the same way. The
 bar shows the size box, the counters, your chat name, Info, the window and
 zone maps, the windows, view toggles, Move, Lock, Slide, ?, load and the
 clock; on a narrow terminal items shorten, then the least useful go.
@@ -236,7 +234,7 @@ Special effects are off by default
 and never alter recordings, output logs, or program input. Pane effects
 draw behind floating windows; full-screen transitions cover the terminal.
 When fx is on: every pane attach plays crt-on (local) or decrypt (remote),
-every pane detach plays crt-off, End process (k, x on the name bar) and
+every pane detach plays crt-off, End process (k, [x] on the name bar) and
 Kill play vortex, and every pane has weather: its output fills a cloud that
 rains for minutes, its CPU load adds lightning, rain leaves puddles that
 ripple under typing, a full-screen program starting on bone-dry ground

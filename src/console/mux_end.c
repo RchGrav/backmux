@@ -1,14 +1,3 @@
-/* console/mux_end.c - ending a pane's process from the terminal: the
- * prefix then k, or a click on the x at the right end of its name bar
- * (docs/map-spec.md, section 13). Also used when an attach takes the place
- * of a shell waiting at its prompt (mux_take.c).
- *
- * A shell waiting at its prompt ends at once: it holds no work. Anything
- * else asks first, in its name box: "End NAME? y/n". y, or a second click
- * on the x, ends it; any other key or click keeps it. Why ask: a
- * stray click on a small x would otherwise end running work, such as an
- * agent's session. Ending is backmux end (a hang-up, then SIGKILL after
- * five seconds); the process record stays. */
 #include "mux.h"
 #include "mux_links.h"
 #include "mux_fx.h"
@@ -22,7 +11,7 @@ static int count_child(pid_t child, void *ctx) {
 
 bool mux_pane_idle_shell(struct mux *m, struct pane *p) {
     mux_pane_identify(m, p);
-    if (p->pid <= 0) return false;
+    if (p->machine[0] || p->pid <= 0) return false;
     char **argv = NULL, state = 0;
     int argc = 0, kids = 0;
     pid_t fg = 0, pgid = 0, sid = 0;
@@ -78,14 +67,12 @@ void mux_end_pane(struct mux *m, struct pane *p) {
 /* The windows panel menu's Kill: the pane leaves, and backmux kill sends
  * SIGKILL at once (mux_pane_menu.c). */
 void mux_kill_pane(struct mux *m, struct pane *p) {
-    char id[ID_STR_LEN + ALIAS_MAX_LEN + 2], name[ALIAS_MAX_LEN + 1];
+    char id[ID_STR_LEN + ALIAS_MAX_LEN + 2];
     mux_links_target(p, id, sizeof(id)); /* another machine's is killed there */
-    snprintf(name, sizeof(name), "%s", p->name);
     mux_fx_on_close(m, p);
     mux_pane_let_go(m, p);
     if (id[0]) run_apart("kill", id);
     mux_settle(m); /* the next pane on screen becomes active */
-    mux_notice(m, "killed %s", name);
 }
 
 void mux_end_ask(struct mux *m, struct pane *p) {
@@ -95,33 +82,27 @@ void mux_end_ask(struct mux *m, struct pane *p) {
         return;
     }
     if (mux_pane_idle_shell(m, p)) {
-        char name[ALIAS_MAX_LEN + 1];
-        snprintf(name, sizeof(name), "%s", p->name);
         mux_fx_on_close(m, p);
         mux_end_pane(m, p);
         mux_settle(m); /* the next pane on screen becomes active */
-        mux_notice(m, "ended %s", name);
         return;
     }
+    mux_end_describe(m, p);
+    m->end_row = -1;
     m->prompt = PROMPT_END;
     m->prompt_pane = p;
     m->dirty = true;
 }
 
-/* The answer to "End NAME? y/n" (mux_prompt_key, and a click on the x). */
 void mux_end_answer(struct mux *m, bool yes) {
     struct pane *p = m->prompt_pane;
     m->prompt = PROMPT_NONE;
     m->prompt_pane = NULL;
     m->dirty = true;
     if (!yes || !p || mux_base_slot(m, p) < 0) {
-        mux_notice(m, "not ended");
         return;
     }
-    char name[ALIAS_MAX_LEN + 1];
-    snprintf(name, sizeof(name), "%s", p->name);
     mux_fx_on_close(m, p);
     mux_end_pane(m, p);
     mux_settle(m);
-    mux_notice(m, "ended %s", name);
 }

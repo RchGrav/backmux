@@ -77,7 +77,7 @@ struct backmux_term_detach {
      * other key after the lead key cancels - both are dropped - and an
      * escape sequence (a mouse report) passes through while the lead key
      * goes on waiting. */
-    unsigned char commands[16];
+    unsigned char commands[32];
     size_t ncommands;
     unsigned char command;
     int esc_pass; /* 0 none, 1 after ESC, 2 inside CSI */

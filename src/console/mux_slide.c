@@ -1,6 +1,5 @@
-/* The viewport travels across live views of the map. Compose each
- * visible tile once per frame without resizing its programs. Zoom uses the composed
- * start and end frames. */
+/* Nearby views interpolate pane rectangles. Distant views also draw
+ * intermediate windows. Zoom uses the composed start and end frames. */
 #include "mux.h"
 #include "motion.h"
 
@@ -13,6 +12,7 @@ void mux_slide_stop(struct mux *m) {
     free(m->slide_to.cells);
     memset(&m->slide_from, 0, sizeof(m->slide_from));
     memset(&m->slide_to, 0, sizeof(m->slide_to));
+    if (m->cam) mux_travel_finish(m);
     m->cam = false;
     m->edges.count = 0;
     m->slide_pending = false;
@@ -24,13 +24,20 @@ void mux_slide_stop(struct mux *m) {
 /* Called before the view moves to (nx, ny): the frame it leaves. */
 void mux_slide_begin(struct mux *m, int nx, int ny) {
     int dx = nx - m->vx, dy = ny - m->vy;
-    if (mux_sliding(m)) mux_slide_stop(m); /* a move mid-slide: from where the last one lands */
+    if (m->cam && m->travel.ready && !m->zoom && (dx || dy)) {
+        /* Retarget from the last displayed rectangles, including a reversal. */
+        memcpy(m->travel.from, m->travel.shown, sizeof(m->travel.from));
+        m->travel.ready = false;
+        m->cam_fx = m->vx, m->cam_fy = m->vy, m->cam_tx = nx, m->cam_ty = ny;
+        m->slide_pending = m->dirty = true;
+        return;
+    }
+    if (mux_sliding(m)) mux_slide_stop(m);
     if (!g_slide || (!dx && !dy) || m->tcols < 20 || m->arows < 6) return; /* on a screen worth it */
     m->slide_dx = dx, m->slide_dy = dy;
     m->cam_fx = m->vx, m->cam_fy = m->vy, m->cam_tx = nx, m->cam_ty = ny;
-    m->departure.count = 0;
     if (!m->zoom) {
-        mux_depart(m);
+        mux_travel_begin(m);
         m->cam = true;
         m->slide_pending = true;
         m->dirty = true;
@@ -75,6 +82,8 @@ static void blank_cell(struct backmux_cell *cell) {
 static void edge_cell(struct backmux_cell *cell, uint32_t line) {
     blank_cell(cell);
     cell->ch = line;
+    cell->flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_DEFAULT;
+    cell->fg_idx = ST_SEP.fg;
 }
 
 /* Zoom at e (0 to 1) of the way: the pane's rectangle between its place
@@ -98,15 +107,15 @@ static void zoom_frame(struct mux *m, struct backmux_snapshot *frame, double e) 
         }
     /* its edges, where they are not the screen's: the lines that travel */
     for (int r = r0; r < r0 + h && r < rows; r++) {
-        if (c0 > 0) edge_cell(&frame->cells[(size_t)r * cols + (size_t)(c0 - 1)], 0x2502);
-        if (c0 + w < cols) edge_cell(&frame->cells[(size_t)r * cols + (size_t)(c0 + w)], 0x2502);
+        if (c0 > 0) edge_cell(&frame->cells[(size_t)r * cols + (size_t)(c0 - 1)], 0x2503);
+        if (c0 + w < cols) edge_cell(&frame->cells[(size_t)r * cols + (size_t)(c0 + w)], 0x2503);
     }
     for (int c = c0; c < c0 + w && c < cols && r0 + h < rows; c++)
-        edge_cell(&frame->cells[(size_t)(r0 + h) * cols + (size_t)c], 0x2500);
+        edge_cell(&frame->cells[(size_t)(r0 + h) * cols + (size_t)c], 0x2501);
 }
 
 /* Draw a live section of the map without sending resize events. */
-static bool window_tile(struct mux *m, int wx, int wy, bool leaving, struct backmux_snapshot *tile) {
+static bool window_tile(struct mux *m, int wx, int wy, struct backmux_snapshot *tile) {
     struct geometry {
         bool visible;
         int row, col, rows, cols, brow, box_col, box_w, mark_col, close_col;
@@ -127,11 +136,6 @@ static bool window_tile(struct mux *m, int wx, int wy, bool leaving, struct back
     m->dry = true;
     m->vx = wx, m->vy = wy, m->zoom = false;
     mux_relayout(m);
-    if (leaving) {
-        m->nparts = m->departure.count;
-        memcpy(m->part, m->departure.shown, (size_t)m->nparts * sizeof(*m->part));
-        mux_place_parts(m);
-    }
     struct comp_want want;
     mux_compose_panes(m, &want);
     bool taken = comp_take_frame(m->comp, tile) == 0;
@@ -182,7 +186,7 @@ static bool travel_frame(struct mux *m, struct backmux_snapshot *frame, double e
             struct strip x = strip_at(x0 + c, cols, w);
             if (x.length <= 0) return false;
             struct backmux_snapshot tile;
-            if (!window_tile(m, x.quad, y.quad, false, &tile)) return false;
+            if (!window_tile(m, x.quad, y.quad, &tile)) return false;
             if (tile.rows < rows || tile.cols < cols) {
                 free(tile.cells);
                 return false;
@@ -195,18 +199,6 @@ static bool travel_frame(struct mux *m, struct backmux_snapshot *frame, double e
             c += width;
         }
         r += y.length;
-    }
-    /* A stretched pane can cross a tile boundary. Draw the part of the
-     * departing view still on screen as one continuous rectangle. */
-    int dx = x0 - fx, dy = y0 - fy;
-    if (m->departure.count && abs(dx) < cols && abs(dy) < rows) {
-        struct backmux_snapshot source;
-        if (!window_tile(m, m->cam_fx, m->cam_fy, true, &source)) return false;
-        int c = dx < 0 ? -dx : 0;
-        for (int r = dy < 0 ? -dy : 0; r < rows && r + dy < rows; r++)
-            memcpy(frame->cells + (size_t)r * cols + c, cell_at(&source, r + dy, c + dx),
-                   (size_t)(cols - abs(dx)) * sizeof(*frame->cells));
-        free(source.cells);
     }
     return true;
 }
@@ -256,11 +248,10 @@ bool mux_slide_frame(struct mux *m, struct comp_want *want) {
     }
     double t = (double)(m->now - m->slide_start) / travel_ms(m);
     if (t >= 1.0 || (!m->cam && (m->slide_from.rows != m->slide_to.rows || m->slide_from.cols != m->slide_to.cols))) {
-        bool arriving = m->cam && t >= 1.0;
         mux_slide_stop(m);
-        if (arriving) mux_arrive(m);
-        return m->edges.count && mux_edge_frame(m, want);
+        return false;
     }
+    if (m->cam && mux_travel_frame(m, motion_ease(t), want)) return true;
     int rows = m->cam || m->arows < m->slide_from.rows ? m->arows : m->slide_from.rows, cols = m->cam ? m->tcols : m->slide_from.cols;
     /* how far the content travels on each axis: half the screen for one
      * place, a whole screen for more */

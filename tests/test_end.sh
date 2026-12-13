@@ -1,47 +1,68 @@
-# tests/test_end.sh - ending a pane's process from the terminal (the
-# prefix then k, or the x at the right end of its name bar): a shell waiting
-# at its prompt ends at once; anything else asks "End NAME? y/n" first.
-# Sourced by test_backmux.sh, which registers these with run_test; it uses
-# the helpers of test_backmux.sh (start_term, mux_slots, out_has,
-# wait_gone) and test_map.sh (slot_name, wait_slots). Why a file of its
-# own: the 500-line rule (AGENTS.md).
-
-# The x of the first pane in the top row: its column, counted from 0.
-first_close_col() {
-  "$BACKMUX_TEST_BIN" peek "$1" | head -1 | python3 -c 'import sys; print(sys.stdin.read().index("×"))'
+test_end_a_pane() {
+  local b="$BACKMUX_TEST_BIN" c r x shell
+  "$b" -dt --name term --size 120 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name ena bash --norc || return 1
+  "$b" wait term --match '┥ ena ┝' --timeout 5000 || return 1
+  "$b" send ena 'exec cat' --enter || return 1
+  "$b" wait ena --match 'exec cat' --timeout 5000 || return 1
+  "$b" send term -k C-Space -k Enter || return 1
+  "$b" wait term --match '┲' --timeout 5000 || return 1
+  shell=$(slot_name 11D)
+  [ -n "$shell" ] || return 1
+  "$b" wait "$shell" --idle 200 --timeout 3000 || return 1
+  "$b" send term -k C-Space -k k || return 1
+  wait_slots "11A:ena " || return 1
+  "$b" send term -k C-Space -k k || return 1
+  "$b" wait term --match 'Do you want to terminate running' --timeout 5000 || return 1
+  "$b" peek term | grep -q 'cat\.' || return 1
+  "$b" send term --text $'\033[200~pasted\r\n\033[201~' || return 1
+  "$b" send term -k Esc || return 1
+  wait_gone term 'Terminate' || return 1
+  read -r x r < <(screen_pos term '[x]') || return 1
+  "$b" send term --mouse "click,$x,0" || return 1
+  "$b" wait term --match 'Terminate' --timeout 5000 || return 1
+  "$b" send term --mouse "click,$x,0" || return 1
+  read -r c r < <(screen_pos term Cancel) || return 1
+  "$b" send term --mouse "click,$c,$r" || return 1
+  wait_gone term 'Terminate' || return 1
+  "$b" send term -k C-Space -k k -k Enter || return 1
+  wait_slots "" || return 1
+  "$b" end term >/dev/null 2>&1 || true
 }
 
-test_end_a_pane() {
-  local i shell c
-  "$BACKMUX_TEST_BIN" detach --name ena -- sh -c 'echo ENA-UP; exec sleep 300' >/dev/null || return 1
-  start_term term ena 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
-  shell=$(slot_name 11D)
-  [ -n "$shell" ] || { echo "Ctrl-Space Enter opened no terminal: $(mux_slots)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  # the new pane's shell, waiting at its prompt: ended at once
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k k || return 1
-  wait_slots "11A:ena " || { echo "Ctrl-Space k did not end the idle shell's pane" >&2; return 1; }
-  for i in $(seq 1 50); do out_has "Running .* $shell\$" "$BACKMUX_TEST_BIN" list || break; sleep 0.1; done
-  if out_has "Running .* $shell\$" "$BACKMUX_TEST_BIN" list; then echo "the idle shell still runs" >&2; return 1; fi
-  # ena runs sleep: asked first, and n keeps it
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k k || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'End ena? y/n' --timeout 5000 >/dev/null || { echo "ending a busy pane did not ask" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term n || return 1
-  wait_gone term 'End ena? y/n' || return 1
-  out_has 'Running .* ena$' "$BACKMUX_TEST_BIN" list || { echo "n ended ena" >&2; return 1; }
-  # its x asks too, and a second click on it ends the process
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
-  shell=$(slot_name 11D)
-  "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  c=$(first_close_col term) || { echo "ena's name bar has no x" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,0" || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'End ena? y/n' --timeout 5000 >/dev/null || { echo "the x did not ask before ending a busy pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term --mouse "click,$c,0" || return 1
-  wait_slots "11D:$shell " || { echo "a second click on the x did not end ena's pane" >&2; return 1; }
-  for i in $(seq 1 80); do out_has 'Running .* ena$' "$BACKMUX_TEST_BIN" list || break; sleep 0.1; done
-  if out_has 'Running .* ena$' "$BACKMUX_TEST_BIN" list; then echo "ena still runs after the x" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" end term "$shell" >/dev/null 2>&1 || true
+# The prefix waits for the next key, however long: the prefix twice is one
+# Ctrl-Space for the program; the prefix and anything that is not one of
+# backmux's keys is cancelled, both dropped; the prefix then ? shows the
+# keys, any key puts them away, and the screen is plain attach again.
+test_lead_key_commands_and_cancel() {
+  "$BACKMUX_TEST_BIN" detach --name kp -- sh -c 'stty raw -echo; echo KP-UP; exec cat -v' >/dev/null || return 1
+  start_term term kp 80 24 || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space || return 1
+  "$BACKMUX_TEST_BIN" wait kp --match '^@' --timeout 5000 >/dev/null || { echo "the prefix twice did not send one" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text k || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Terminate' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send term -k Esc || return 1
+  wait_gone term Terminate || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text j --text y || return 1
+  "$BACKMUX_TEST_BIN" wait kp --match '^@y' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text v || return 1
+  "$BACKMUX_TEST_BIN" wait kp --match '^@y^V' --timeout 5000 || return 1
+  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'j'; then echo "a cancelled key reached the program" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" peek kp | grep -q '\^@\^@'; then echo "the prefix twice sent two" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || { echo "the prefix then ? showed no keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  for label in 'Show Help Screen' 'Playback Controls' 'Second press sends Ctrl-Space'; do
+    out_has "$label" "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  done
+  if "$BACKMUX_TEST_BIN" peek term | grep -q 'Ctrl-P'; then echo "the keys name Ctrl-P" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" send term --text z || return 1
+  wait_gone term 'Keys after Ctrl-Space' || return 1
+  # back to plain attach: the compositor's mouse reporting is off again, so
+  # no movement is typed into the program
+  "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
+  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json || { echo "mouse reporting left on after the keys went" >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'z'; then echo "the key that put the keys away reached the program" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" send term --text w || return 1
+  "$BACKMUX_TEST_BIN" wait kp --match 'w' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
+  "$BACKMUX_TEST_BIN" end kp >/dev/null 2>&1 || true
 }

@@ -90,3 +90,10 @@ none exists, add one.
   comment at the poll.
 - A timeout that limits a wait (`--timeout`, a deadline for a remote host)
   is allowed. It limits the wait; it does not replace the event.
+
+# Terminal verification
+
+Use the coordinate rulers for Backmux screenshots. Keep the default ruler
+when running `backmux peek <target> --image <file>`. Use `--ruler` for a
+text capture when checking pointer coordinates. Follow [DESIGN.md](DESIGN.md)
+for pane controls, line weights, map colors and motion.

@@ -67,11 +67,11 @@ void mux_draw_bar(struct mux *m) {
     }
     b = ITEM(0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO);
     snprintf(b->full, sizeof(b->full), " Info ");
-    snprintf(b->brief, sizeof(b->brief), " i ");
+    if (!m->first_run_hint) snprintf(b->brief, sizeof(b->brief), " i ");
     /* Where the view is, pinned next to Info so changing windows or load
      * never shifts it: two 3x3 braille maps, the windows in view on the left
      * and the zone on the right. A click on the left one opens or closes
-     * the windows panel, on the right one the terminal panel (mux_panels.c);
+     * the windows panel, on the right one Terminal zones (mux_panels.c);
      * a map is lit while its panel is open. */
     int zone = mux_view_zone(m);
     bool z_view[9] = {false}, in_view[MUX_MAX_WINDOWS] = {false};
@@ -100,10 +100,16 @@ void mux_draw_bar(struct mux *m) {
         snprintf(b->full, sizeof(b->full), " %s %.24s ", at, m->active->name);
         snprintf(b->brief, sizeof(b->brief), " %s ", at);
     }
+    if (m->first_run_hint) {
+        char key[16];
+        mux_key_label(m->prefix, key);
+        b = ITEM(1, 11, &ST_WIN_CUR, BA_NONE);
+        snprintf(b->full, sizeof(b->full), "%s /: agents and setup", key);
+    }
     /* the Record Manager: highlighted while it is open */
     b = ITEM(1, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS);
     snprintf(b->full, sizeof(b->full), " Records ");
-    snprintf(b->brief, sizeof(b->brief), " R ");
+    if (!m->first_run_hint) snprintf(b->brief, sizeof(b->brief), " R ");
     /* right: the toggles that act on the focused pane, help, the machine */
     /* Move (Ctrl-Space m): lit while the arrows move the active pane. Why a
      * button and not only the lit ?: the arrows then do not reach the
@@ -125,12 +131,12 @@ void mux_draw_bar(struct mux *m) {
         snprintf(b->full, sizeof(b->full), " Stop sharing ");
         snprintf(b->brief, sizeof(b->brief), " Stop share ");
     }
-    if (m->sys_cpu >= 0) {
+    if (!m->first_run_hint && m->sys_cpu >= 0) {
         b = ITEM(2, 5, &ST_BAR, BA_NONE);
         snprintf(b->full, sizeof(b->full), "CPU %2d%%", m->sys_cpu);
         snprintf(b->brief, sizeof(b->brief), "%d%%", m->sys_cpu);
     }
-    if (m->mem_total) {
+    if (!m->first_run_hint && m->mem_total) {
         char used[16], total[16];
         mux_human_bytes(m->mem_used, used, sizeof(used));
         mux_human_bytes(m->mem_total, total, sizeof(total));
@@ -183,8 +189,6 @@ void mux_draw_bar(struct mux *m) {
             m->hits[m->nhits++] = (struct bar_hit){x[g], x[g] + w, it[i].act};
         x[g] += w + 1;
     }
-    /* A notice is never drawn here: it goes in the blank space of the active
-     * pane's name bar (mux_draw.c), so the bar's layout never changes. */
 }
 
 /* A button on the bar: what its key does. */

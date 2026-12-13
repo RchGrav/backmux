@@ -161,7 +161,7 @@ static void last_window_extra(const struct band *b, struct region r, bool across
  * grid they end on its quad boundaries. */
 static void share(const struct band *b, struct region r, bool across, const int *k, int n, int s0, int s1, int *from,
                   int *to) {
-    long w[MUX_ZONE + 1], sum = 0;
+    long w[MUX_ZONE + 1] = {0}, sum = 0;
     int sizes[MUX_ZONE + 1];
     int mn[MUX_ZONE + 1], need = 0, avail = s1 - s0 - n;
     for (int i = 0; i <= n; i++) {

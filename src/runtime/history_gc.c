@@ -57,13 +57,31 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
         if (lock < 0) { result = -1; break; }
         struct backmux_history h;
         if (backmux_history_read(store, id, &h) == 0 && ended(store, id, boot, include_lost)) {
-            if (metadata) {
-                if (!backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output") &&
-                    !backmux_media_exists(store, id, ".thst") && unlinkat(fd, name, 0) != 0 && errno != ENOENT)
-                    result = -1;
-            } else if ((log && !h.log_protected) || (recording && !h.recording_protected)) {
+            /* Older collection passes could remove metadata between the
+             * archive and its screens. Keep legacy archives and explicit
+             * protection. Only collect detached screen files without either. */
+            if (recording && strcmp(ext, ".thst") && h.recording_protected) {
+                char meta[ID_STR_LEN + 10], archive[ID_STR_LEN + 8];
+                snprintf(meta, sizeof(meta), "%s.history", id);
+                snprintf(archive, sizeof(archive), "%s.thst", id);
+                struct stat st;
+                if (fstatat(fd, meta, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT &&
+                    fstatat(fd, archive, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT)
+                    h.recording_protected = false;
+            }
+            bool remove = (log && !h.log_protected) || (recording && !h.recording_protected);
+            if (remove) {
                 if (unlinkat(fd, name, 0) == 0) (*removed)++;
                 else if (errno != ENOENT) result = -1;
+            }
+            /* The directory can return the metadata before the last file. */
+            if ((metadata || remove) &&
+                !backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output") &&
+                !backmux_media_exists(store, id, ".thst") && !backmux_media_exists(store, id, ".th5") &&
+                !backmux_media_exists(store, id, ".th5.tail") && !backmux_media_exists(store, id, ".th5.closing")) {
+                char meta[ID_STR_LEN + 10];
+                snprintf(meta, sizeof(meta), "%s.history", id);
+                if (unlinkat(fd, meta, 0) != 0 && errno != ENOENT) result = -1;
             }
         }
         backmux_store_unlock(lock);
