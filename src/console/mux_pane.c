@@ -232,13 +232,12 @@ struct pane *mux_pane_open(const char *id, const char *name, const char *sock, i
     return NULL;
 }
 
-/* The name of the program a terminal runs in the foreground (a shell's
- * job, such as nano), when that is not the terminal's own program. */
+/* A shell can replace itself with exec while keeping its foreground PID. */
 static bool foreground_program(pid_t pid, char *out, size_t n) {
     pid_t fg = 0;
     char **argv = NULL;
     int argc = 0;
-    if (backmux_proc_foreground_group(pid, &fg) != 0 || fg <= 0 || fg == pid) return false;
+    if (backmux_proc_foreground_group(pid, &fg) != 0 || fg <= 0) return false;
     if (backmux_proc_argv(fg, &argv, &argc) != 0) return false;
     bool named = argc > 0 && argv[0] && argv[0][0];
     if (named) {
@@ -250,9 +249,8 @@ static bool foreground_program(pid_t pid, char *out, size_t n) {
     return named;
 }
 
-/* A pane's process, from its record: the pid its load is read from, and
- * what it runs. The name bar shows the agent (chat talks only to agents),
- * else the terminal's foreground program, else the program it launched. */
+/* The Windows panel shows the foreground program or the launch name
+ * when the terminal has no foreground job. */
 void mux_pane_identify(struct mux *m, struct pane *p) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
@@ -261,10 +259,7 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     p->interface = false;
     p->agent[0] = '\0';
     (void)backmux_agent_of_record(&r, p->agent, sizeof(p->agent));
-    char fg[sizeof(p->program)];
-    if (!p->agent[0] && r.pid > 0 && !r.has_exit_code && foreground_program(r.pid, fg, sizeof(fg))) {
-        snprintf(p->program, sizeof(p->program), "%s", fg);
-    } else if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
+    if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
         const char *b = strrchr(r.recipe.argv[0], '/');
         snprintf(p->program, sizeof(p->program), "%s", b ? b + 1 : r.recipe.argv[0]);
         p->interface = !r.has_exit_code && r.recipe.argc > 1 &&
@@ -272,6 +267,8 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
              !strcmp(r.recipe.argv[0], "/proc/self/exe")) &&
             !strcmp(r.recipe.argv[1], "interface");
     }
+    if (!p->interface && !p->agent[0] && r.pid > 0 && !r.has_exit_code)
+        (void)foreground_program(r.pid, p->program, sizeof(p->program));
     if (r.has_name && r.name[0]) snprintf(p->name, sizeof(p->name), "%s", r.name); /* renamed elsewhere */
     backmux_free_run_record(&r);
 }

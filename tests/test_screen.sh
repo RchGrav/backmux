@@ -476,6 +476,8 @@ test_name_bar_and_foreground_program() {
   "$b" peek fgterm | head -1 | grep -q '┥ fgsh ┝━*\[x\]━' || return 1
   "$b" send fgsh -k C-c || return 1
   "$b" wait fgterm --regex '┃ +bash ' --timeout 8000 || return 1
+  "$b" send fgsh 'exec cat' --enter || return 1
+  "$b" wait fgterm --regex '┃ +cat ' --timeout 8000 || return 1
   "$BACKMUX_TEST_BIN" end fgterm fgsh >/dev/null 2>&1 || true
 }
 

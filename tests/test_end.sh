@@ -24,6 +24,11 @@ test_end_a_pane() {
   read -r c r < <(screen_pos term Cancel) || return 1
   "$b" send term --mouse "click,$c,$r" || return 1
   wait_gone term 'Terminate' || return 1
+  "$b" resize term 80 24 || return 1
+  "$b" send term -k C-Space --text '?' || return 1
+  "$b" wait term --match 'Show Help Screen' --timeout 5000 || return 1
+  "$b" send term -k Escape || return 1
+  wait_gone term 'Keys after' || return 1
   "$b" send term -k C-Space -k k -k Enter || return 1
   wait_slots "" || return 1
   "$b" end term >/dev/null 2>&1 || true
