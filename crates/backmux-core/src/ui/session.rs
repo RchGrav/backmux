@@ -93,7 +93,7 @@ impl Session {
             );
         }
         Self {
-            routed_model: crate::bmux::gateway::model_label(&target.broker_id),
+            routed_model: None,
             target,
             protocol: 1,
             session_id: String::new(),
@@ -457,6 +457,8 @@ impl Session {
             }
             Pending::Join => {
                 self.joined = true;
+                // The broker writes its route after the interface begins connecting.
+                self.routed_model = crate::bmux::gateway::model_label(self.broker_id());
                 self.controlling = meta["role"] == "controller";
                 self.apply_backmux_meta(meta);
                 self.config.replace_from_result(result);

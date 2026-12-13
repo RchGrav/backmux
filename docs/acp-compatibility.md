@@ -131,9 +131,9 @@ The fixture does not measure live inference quality.
 
 ## Usage and limits
 
-The local usage log recorded 4,086,228 input tokens and 33,633 output tokens across development runs.
-Recorded costs totalled approximately $1.249. Three additional DeepSeek replies lacked a cost field.
-Applying catalog prices to those token counts brings the estimate to $1.256.
+The local usage log recorded 4,127,031 input tokens and 33,834 output tokens across development runs.
+Recorded costs totalled approximately $1.263. Three additional DeepSeek replies lacked a cost field.
+Applying catalog prices to those token counts brings the estimate to $1.269.
 This estimate includes earlier model trials. It excludes any unreported provider charges.
 Only the provider account can establish actual expenditure.
 
