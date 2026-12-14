@@ -84,6 +84,9 @@ Later checks cover changes made after that build.
 | 22:01–22:05 | Checked the execution change with 167 selected shell tests. All passed. Verified the libth tests, Clippy and the WebAssembly build. |
 | 22:06–22:10 | Fixed five libth Clippy diagnostics on Rust 1.100. The [hosted checks](https://github.com/RchGrav/libth/actions/runs/49405381566) passed at `9251f4c`. |
 | 22:12–22:24 | Separated the build profiles. Checked five selections and compared each executable with its local shim. Verified the four prebuilt shims separately. |
+| 22:24–22:31 | Fixed the standalone profile test's compiler path for Cargo dependencies. The clean five-build check passed in 345 seconds. Removed the empty archive that the macOS linker rejected. |
+| 22:25 | Paused the broker during exit. A screen wait missed the final output. After recall, the same wait could match the preceding execution's screen. |
+| 22:26–22:31 | Fixed test file ownership and MCP driver identity. All eight root-runner cases passed under Podman and as a local user. The local container used a temporary machine ID. |
 
 ## Build profile selection
 
