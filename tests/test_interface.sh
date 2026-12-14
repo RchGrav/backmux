@@ -98,14 +98,14 @@ grep -q 'ui-test' <<<"$screen" || fail "/list missing ui-test in peek: $screen"
 
 # 4d. `/` opens the filtered command menu; Tab completes `/list` and closes the menu.
 "$BM" send ui-test --text '/li' || fail "send /li failed"
-"$BM" wait ui-test --match 'Backmux commands' --timeout 5000 >/dev/null || fail "/ menu did not open"
+"$BM" wait ui-test --match 'Backmux commands (' --timeout 5000 >/dev/null || fail "/ menu did not open"
 screen="$("$BM" peek ui-test)"
 grep -q 'List processes' <<<"$screen" || fail "/ menu missing List processes: $screen"
 "$BM" send ui-test -k Tab || fail "send Tab in / menu failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
 screen="$("$BM" peek ui-test)"
 grep -q '> /list' <<<"$screen" || fail "Tab did not complete /list: $screen"
-if grep -q 'Backmux commands' <<<"$screen"; then
+if grep -q 'Backmux commands (' <<<"$screen"; then
   fail "/ menu stayed open after Tab: $screen"
 fi
 "$BM" send ui-test -k Enter || fail "send Enter after Tab completion failed"
@@ -321,7 +321,7 @@ fi
 "$BM" send ui-mux -k C-Space -k '?' || fail "send Ctrl-Space ? failed"
 "$BM" wait ui-mux --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || fail "help overlay did not open"
 help_screen="$("$BM" peek ui-mux)"
-grep -q 'New pane (interface)' <<<"$help_screen" || fail "80x24 help overlay missing interface key: $help_screen"
+grep -Eq '/ +Open the interface' <<<"$help_screen" || fail "80x24 help overlay missing interface key: $help_screen"
 grep -q 'Apply tmux layout' <<<"$help_screen" || fail "80x24 help overlay clipped bottom line: $help_screen"
 "$BM" send ui-mux -k Escape || fail "dismiss help failed"
 # Hide chat so the right panes are unobstructed.

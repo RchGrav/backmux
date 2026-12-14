@@ -1,6 +1,5 @@
-/* Record Manager placement. Pulling an offscreen process uses a free
- * home. An ordinary local attach can replace an idle shell, detach a
- * running process, or swap with another visible process. */
+/* Record Manager attachments use free homes. An existing pane keeps its
+ * home when selected in the current window. */
 #include "mux.h"
 
 static bool in_window(const struct mux *m, int slot) {
@@ -60,32 +59,17 @@ static int place_on_screen(const struct mux *m) {
     return -1;
 }
 
-bool mux_take_adds(const struct mux *m) {
-    return !m->active || m->add_new || mux_base_slot(m, m->active) < 0 || place_on_screen(m) >= 0;
-}
-
 int mux_take_place(struct mux *m, struct pane *np, struct pane *known) {
-    struct pane *here = m->active;
-    int slot = mux_base_slot(m, here), shown = m->add_new ? -1 : place_on_screen(m);
     if (known) {
         if (!known->visible) return mux_pull_place(m, known, mux_pull_slot(m));
-        if (known != here && shown >= 0) {
-            (void)mux_base_send(m, known, shown);
-        } else if (known != here && slot >= 0 && !m->add_new) {
-            if (mux_pane_idle_shell(m, here)) mux_end_pane(m, here);
-            (void)mux_base_send(m, known, slot); /* a trade, or into the place the shell left */
-        }
-        mux_relayout(m);
         mux_set_focus(m, known);
         return 0;
     }
+    /* An explicitly opened empty window can still have an offscreen
+     * active process. Only the window itself matters, never a panel cursor. */
+    int shown = place_on_screen(m);
     if (shown >= 0) return mux_add_pane_at(m, np, shown);
-    if (slot < 0 || m->add_new) { /* no place to take: where a new pane goes */
-        if (mux_add_pane(m, np) == 0) return 0;
-        mux_notice(m, MUX_ZONES_FULL);
-        return -1;
-    }
-    if (mux_pane_idle_shell(m, here)) mux_end_pane(m, here);
-    else mux_pane_let_go(m, here);
-    return mux_add_pane_at(m, np, slot);
+    if (mux_add_pane(m, np) == 0) return 0;
+    mux_notice(m, MUX_ZONES_FULL);
+    return -1;
 }

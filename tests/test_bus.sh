@@ -81,7 +81,7 @@ test_bus_one_map() {
   wait_map_of "$p2" "$map" || return 1
   out_has '┤ om1 ├' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first terminal does not show om1" >&2; return 1; }
   out_has '┤ om2 ├' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second terminal does not show om2" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
@@ -90,12 +90,12 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not get zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k Escape || return 1
   wait_gone term2 'Window Panel' || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1 # Terminal zones off
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
   wait_gone term2 'Terminal zones' || return 1
   "$BACKMUX_TEST_BIN" kill term1 >/dev/null || return 1
   wait_bus_holder "$p2" || { echo "the second terminal did not take the bus" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1
-  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 2 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not connect to om2 in zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }

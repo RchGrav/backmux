@@ -210,26 +210,40 @@ int backmux_settings_each(const char *home, const char *prefix, backmux_setting_
     return rc;
 }
 
+int backmux_fx_percent(const char *value, bool saved) {
+    if (!strcmp(value, "fast")) return 100;
+    if (!strcmp(value, "slow") || (saved && !strcmp(value, "medium"))) return 50;
+    if (!*value || strspn(value, "0123456789") != strlen(value)) return 0;
+    long percent = strtol(value, NULL, 10);
+    if (saved && percent >= 10 && percent < BACKMUX_FX_MIN_PERCENT) return BACKMUX_FX_MIN_PERCENT;
+    return percent >= BACKMUX_FX_MIN_PERCENT && percent <= 100 ? (int)percent : 0;
+}
+
+/* Older terminals wrote autoload-Z on every save and load. Those entries
+ * cannot establish whether the user requested a default. */
 int backmux_autoload_get(const char *home, int zone, char *name, size_t n) {
-    char key[16];
+    char key[24];
     if (zone < 1 || zone > 9) return -1;
-    snprintf(key, sizeof(key), "autoload-%d", zone);
+    snprintf(key, sizeof(key), "layout-default-%d", zone);
     return backmux_settings_get(home, key, name, n);
 }
 
 int backmux_autoload_set(const char *home, const char *name, int zone) {
-    if (zone < 0 || zone > 9) return -1;
+    char keys[9][24];
+    const char *names[9], *values[9];
+    size_t count = 0;
+    if (zone < 0 || zone > 9 || !backmux_valid_alias(name)) return -1;
     for (int z = 1; z <= 9; z++) {
-        char key[16], was[256];
-        snprintf(key, sizeof(key), "autoload-%d", z);
-        int got = backmux_settings_get(home, key, was, sizeof(was));
+        char was[256];
+        int got = backmux_autoload_get(home, z, was, sizeof(was));
         if (got < 0) return -1;
-        if (got == 0 && (z == zone || !strcmp(was, name)) && backmux_settings_put(home, key, NULL) != 0) return -1;
+        bool matches = got == 0 && !strcmp(was, name);
+        if (matches == (z == zone)) continue;
+        snprintf(keys[count], sizeof(keys[count]), "layout-default-%d", z);
+        names[count] = keys[count];
+        values[count++] = z == zone ? name : NULL;
     }
-    if (!zone) return 0;
-    char key[16];
-    snprintf(key, sizeof(key), "autoload-%d", zone);
-    return backmux_settings_put(home, key, name);
+    return count ? backmux_settings_put_many(home, names, values, count) : 0;
 }
 
 bool backmux_export_crt_default(const char *home) {

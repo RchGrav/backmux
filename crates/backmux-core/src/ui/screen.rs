@@ -162,7 +162,7 @@ pub fn render_entries(
                 *last_was_sep = false;
                 lines.push(Line::from(Span::styled(
                     sanitize_agent_text(text),
-                    Style::default().add_modifier(Modifier::BOLD),
+                    Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
                 )));
             }
             TranscriptEntry::Plain(text) | TranscriptEntry::Agent(text) => {
@@ -193,15 +193,27 @@ pub fn render_entries(
     lines
 }
 
+fn transcript_margin(width: u16) -> u16 {
+    match width {
+        0..=47 => 0,
+        48..=89 => 1,
+        _ => 2,
+    }
+}
+
+pub(super) fn transcript_width(width: u16) -> u16 {
+    width - 2 * transcript_margin(width)
+}
+
 /// Pre-wraps `lines` to exact `width` display columns so buffer height matches
 /// rendered rows 1-to-1 and no agent message or replay tail is ever clipped.
 pub fn prepare_transcript_lines(lines: &[Line<'static>], width: u16) -> Vec<Line<'static>> {
-    wrap_styled_lines(lines, width)
+    wrap_styled_lines(lines, transcript_width(width))
 }
 
 /// Renders pre-wrapped `lines` into a `Buffer` (used inside `insert_before`).
 pub fn render_lines_into_buffer(lines: Vec<Line<'static>>, buf: &mut Buffer) {
-    let area = buf.area;
+    let area = buf.area.inner(ratatui::layout::Margin::new(transcript_margin(buf.area.width), 0));
     Paragraph::new(lines).render(area, buf);
 }
 
@@ -216,6 +228,9 @@ fn input_rows_for(input: &InputState, term_width: u16, term_height: u16) -> u16 
 pub fn desired_viewport_height(chrome: &ChromeView<'_>, term_width: u16) -> u16 {
     let term_h = chrome.term_height.max(1);
     let working_rows = u16::from(chrome.working.is_some());
+    if let InlinePopup::AgentPicker(picker) = chrome.popup {
+        return (picker.desired_height(term_h) + working_rows + 1).min(term_h);
+    }
     let input_rows = input_rows_for(chrome.input, term_width, term_h);
     // working (0..1) + top rule (1) + input_rows + bottom rule (1) + status (1)
     let base_rows = working_rows.saturating_add(input_rows).saturating_add(3);
@@ -237,6 +252,16 @@ pub fn render_inline_chrome(frame: &mut Frame<'_>, chrome: &ChromeView<'_>) {
         return;
     }
 
+    if let InlinePopup::AgentPicker(picker) = chrome.popup {
+        // The selector owns input until dismissed. Leave the draft untouched.
+        let [panel, working, status] = Layout::vertical([
+            Constraint::Fill(1), Constraint::Length(u16::from(chrome.working.is_some())), Constraint::Length(1),
+        ]).areas(area);
+        render_agent_picker(frame, panel, picker);
+        if let Some(line) = chrome.working { frame.render_widget(Paragraph::new(line.clone()), working); }
+        render_status_line(frame, status, chrome.status);
+        return;
+    }
     let want_input = input_rows_for(chrome.input, area.width, chrome.term_height);
     let input_rows = want_input.min(area.height.saturating_sub(3).max(1));
     let working_rows = u16::from(
@@ -300,10 +325,7 @@ fn render_popup(frame: &mut Frame<'_>, area: Rect, popup: &InlinePopup<'_>) -> O
             None
         }
         InlinePopup::Wizard(w) => render_wizard(frame, area, w),
-        InlinePopup::AgentPicker(p) => {
-            render_agent_picker(frame, area, p);
-            None
-        }
+        InlinePopup::AgentPicker(_) => unreachable!("picker owns the input area"),
         InlinePopup::InstallPrompt(p) => {
             render_install_prompt(frame, area, p);
             None

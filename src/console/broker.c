@@ -105,7 +105,7 @@ struct broker {
     int sender_fd;
     struct chat *chat;  /* optional broker-hosted chat (options->chat) */
     off_t log_start;
-    uint64_t log_offset;
+    struct backmux_log_capture capture;
     /* A program on pipes: input waiting for room in its stdin pipe. The
      * broker never blocks on that pipe - its one loop also drains the
      * program's output, and a program that prints more than it reads (or
@@ -123,7 +123,7 @@ struct broker {
 };
 
 static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
-    backmux_broker_log_flush_all(b->logfd, b->output_index, &b->log_offset, b->log_mask, b->ep.pty);
+    backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
     backmux_broker_mask_cleanup(&b->secret_masker, b->log_mask);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     backmux_shell_exec_free(b->shell_exec);
@@ -1215,7 +1215,7 @@ static void deliver_initial_input(struct broker *b, int64_t now) {
     if (program_write(b, b->initial_input, strlen(b->initial_input)) != 0) {
         char message[256];
         snprintf(message, sizeof(message), "Backmux could not submit terminal restoration input. %s\n", strerror(errno));
-        backmux_broker_log_write(b->logfd, b->output_index, &b->log_offset, b->secret_masker, &b->log_mask[1], BACKMUX_OUTPUT_STDERR, message, strlen(message));
+        backmux_broker_log_write(b->logfd, b->output_index, &b->capture, b->secret_masker, &b->log_mask[1], BACKMUX_OUTPUT_STDERR, message, strlen(message));
     }
     b->initial_input = NULL;
 }
@@ -1639,7 +1639,7 @@ static void broker_serve(struct broker *b) {
             ssize_t n = backmux_term_pump_master_filtered(pfds[stream].fd, buf, sizeof(buf),
                                                        b->eof_echo ? strip_eof_echo : NULL, b);
             if (n > 0) {
-                backmux_broker_log_write(b->logfd, b->output_index, &b->log_offset, b->secret_masker,
+                backmux_broker_log_write(b->logfd, b->output_index, &b->capture, b->secret_masker,
                                          &b->log_mask[stream], channel, buf, (size_t)n);
                 b->output_seq += (uint64_t)n;
                 b->last_output_ms = now_ms();
@@ -1668,7 +1668,7 @@ static void broker_serve(struct broker *b) {
                     }
                 }
             } else if (n == 0) {
-                backmux_broker_log_flush(b->logfd, b->output_index, &b->log_offset, &b->log_mask[stream], channel);
+                backmux_broker_log_flush(b->logfd, b->output_index, &b->capture, &b->log_mask[stream], channel);
                 if (!b->ep.pty) {
                     close(pfds[stream].fd);
                     *(stream ? &b->ep.err_fd : &b->ep.out_fd) = -1;
@@ -1726,7 +1726,7 @@ static void broker_serve(struct broker *b) {
 
     reap_target(b, true);
     write_final_screen(b);
-    backmux_broker_log_flush_all(b->logfd, b->output_index, &b->log_offset, b->log_mask, b->ep.pty);
+    backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     close(b->output_index);
     b->output_index = -1;
@@ -1830,7 +1830,7 @@ void backmux_run_console_broker(int parent_pipe,
     if (b.log_start < 0 || (b.output_index = backmux_output_index_for_writer(log_path, b.logfd)) < 0)
         broker_fail_errno(&b, errno);
     (void)flock(b.output_index, LOCK_SH | LOCK_NB);
-    b.log_offset = (uint64_t)b.log_start;
+    b.capture = (struct backmux_log_capture){.path = log_path, .offset = (uint64_t)b.log_start};
     if (options && options->pipe) {
         int in_w = -1, out_r = -1, err_r = -1;
         b.split_output = options->split_output;

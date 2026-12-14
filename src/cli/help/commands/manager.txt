@@ -2,6 +2,10 @@ usage: backmux manager [list | show <target> | <operation> <target> ...]
 
 Manage sessions and recordings
 
+Recording size includes allocated line and screen history, including
+live screen data. Log size includes the output index. Incomplete history
+appears with the affected process.
+
 List process records, logs, and recordings in the user store. Root with
 no invoking user uses the system store. Root can select it with --system.
 Use --json with list, show, or runs for structured output. The show JSON
@@ -53,9 +57,14 @@ process runs now, such as a shell's foreground workload), and columns Launch
 Recipe (saved), Logs and Recordings (kept), and Keep Running. The rows are
 on tabs: Running, Ended, Saved (running or ended), and in the terminal
 Layouts and Remotes (the remote machines). Tab and Shift-Tab switch tabs.
-Left and Right select a cell, and Space toggles it. Space on the name tags
-the row, and a toggle on a tagged row applies to every tagged row. A toggle
-deletes nothing. Inside Backmux, Enter attaches a running terminal.
+On the Layouts tab, Enter loads the selected layout. Press a to set or
+clear a local layout's startup default. Space changes the zone. Enter saves.
+
+On process tabs, Left and Right select a cell. Space toggles it.
+Space on the name tags the row, and a toggle on a tagged row applies to
+every tagged row. A toggle deletes nothing. Inside Backmux, Enter attaches
+a running terminal in a free subquad. Backmux tries A, D, B, C, then
+the next pane. Enter selects a visible process in its current pane.
 Pulling a process from another zone or machine checks free subquads
 inside your window first, then the rest of the zone. Both passes use
 pane order 1-9 and subquad order A, D, B, C. Offscreen placement leaves

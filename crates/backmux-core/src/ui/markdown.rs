@@ -10,7 +10,7 @@ use ratatui::text::{Line, Span};
 
 use super::markdown_table::{is_table_candidate, is_table_separator, StreamingTable};
 
-const CODE_COLOR: Color = Color::Cyan;
+const CODE_COLOR: Color = Color::LightBlue;
 const LINK_COLOR: Color = Color::Cyan;
 const RULE_COLOR: Color = Color::DarkGray;
 
@@ -204,8 +204,11 @@ fn render_block_line(line: &str, max_width: usize) -> Line<'static> {
         if (1..=6).contains(&hashes) {
             let rest = &trimmed[hashes..];
             if rest.is_empty() || rest.starts_with(' ') {
-                let heading = rest.trim_start_matches(' ').trim_end_matches('#').trim_end();
-                let style = Style::default().add_modifier(Modifier::BOLD);
+                let rest = rest.trim();
+                let stem = rest.trim_end_matches('#');
+                let heading = if stem.ends_with(' ') { stem.trim_end() } else { rest };
+                let color = if hashes <= 2 { Color::Green } else { Color::Cyan };
+                let style = Style::new().fg(color).add_modifier(Modifier::BOLD);
                 return Line::from(render_inline(heading, style));
             }
         }
@@ -223,6 +226,17 @@ fn render_block_line(line: &str, max_width: usize) -> Line<'static> {
             "─".repeat(max_width.clamp(16, 72)),
             Style::default().fg(RULE_COLOR),
         ));
+    }
+    let indent = &line[..line.len() - trimmed.len()];
+    if let Some(body) = trimmed.strip_prefix("> ") {
+        let mut spans = vec![Span::styled(format!("{indent}│ "), Style::new().fg(Color::Cyan))];
+        spans.extend(render_inline(body, Style::new().fg(Color::Gray)));
+        return Line::from(spans);
+    }
+    if ["- ", "* ", "+ "].iter().any(|marker| trimmed.starts_with(marker)) {
+        let mut spans = vec![Span::styled(format!("{indent}• "), Style::new().fg(Color::Cyan))];
+        spans.extend(render_inline(&trimmed[2..], Style::default()));
+        return Line::from(spans);
     }
     Line::from(render_inline(line, Style::default()))
 }

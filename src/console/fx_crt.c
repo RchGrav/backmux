@@ -92,11 +92,16 @@ static void beam_line(struct fx_pixels *px, float y, float half_w, float level) 
         float edge = fx_smoothstep(half_w + 0.5f, half_w - 3.0f, fabsf((float)x + 0.5f - cx));
         if (edge <= 0.0f) continue;
         int yi = (int)floorf(y);
-        fx_pixel(px, x, yi, BEAM, level * edge);
-        for (int k = 1; k <= 3; k++) {
-            float g = level * edge * 0.55f / (float)(k * k);
-            fx_pixel(px, x, yi - k, BEAM, g);
-            fx_pixel(px, x, yi + k, BEAM, g);
+        float offset = y - yi;
+        float power = level * edge;
+        /* Split the core between scan lines. The blue and green phosphors
+         * leave different fringes as the beam crosses a row. */
+        for (int k = -4; k <= 5; k++) {
+            float dy = k - offset;
+            float core = fmaxf(0, 1 - fabsf(dy));
+            float halo = 0.60f / (1 + 1.65f * dy * dy);
+            struct fx_rgb tint = dy < 0 ? (struct fx_rgb){104, 145, 255} : (struct fx_rgb){65, 255, 194};
+            fx_pixel(px, x, yi + k, fx_lerp(tint, BEAM, core), power * (core + (1 - core) * halo));
         }
     }
 }
@@ -183,11 +188,11 @@ static void crt_on_paint(struct fx *f, const struct backmux_snapshot *in, const 
                 struct backmux_cell *d = fx_at(out, r, c);
                 if (r % 2) fx_ramp_cell(f, &lines, d);
                 fx_light(f, d, PHOSPHOR, lit, 0.0f); /* the bar too: a band of lit background reads as a box */
-                if (snow > 0.0f && fx_randf(f) < snow) {
-                    float v = fx_randf(f);
-                    fx_glyph(out, r, c, (uint32_t[]){0x2591, 0x00b7, 0x2027, 0x2591}[fx_randi(f, 0, 3)],
-                             fx_lerp(GLASS, WHITE, 0.25f + 0.5f * v), NULL);
-                }
+                if (snow <= 0.0f) continue;
+                uint32_t signal = fx_hash3(0x3175u, c, r, (int)(t * 45));
+                if ((signal & 65535) < snow * 65535)
+                    fx_glyph(out, r, c, 0x2801u + (signal >> 16 & 127),
+                             fx_lerp(GLASS, WHITE, 0.25f + 0.5f * (signal >> 24) / 255), NULL);
             }
         }
     }
@@ -242,6 +247,9 @@ static void crt_off_paint(struct fx *f, const struct backmux_snapshot *in, const
     } else if (t < OFF_END) { /* the phosphor's afterglow: bright, then a long dim tail */
         float u = (t - OFF_LINE) / (OFF_END - OFF_LINE);
         float level = 0.75f * expf(-u * 5.0f) + 0.25f * (1.0f - u);
+        float trail = expf(-u * 8);
+        beam_line(&s->px, f->rows, 1 + trail * f->cols * 0.45f, 0.24f * trail);
+        beam_dot(&s->px, 4.8f - 2.5f * u, 0.22f * level, PHOSPHOR);
         beam_dot(&s->px, 2.5f - 1.6f * u, level, fx_lerp(BEAM, PHOSPHOR, u));
     }
     fx_pixels_paint(f, &s->px, out);

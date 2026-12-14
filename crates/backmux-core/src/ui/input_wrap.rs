@@ -300,7 +300,7 @@ fn list_hanging_indent(chars: &[(char, usize, Style)]) -> usize {
         return 0;
     }
     // Bullet list: `- ` or `* `
-    if matches!(chars[i].0, '-' | '*') && i + 1 < chars.len() && chars[i + 1].0 == ' ' {
+    if matches!(chars[i].0, '-' | '*' | '•' | '│') && i + 1 < chars.len() && chars[i + 1].0 == ' ' {
         return i + 2;
     }
     // Numbered list: `1. ` or `12. `

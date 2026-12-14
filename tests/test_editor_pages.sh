@@ -58,6 +58,8 @@ test_layout_page() {
   printf '# Backmux layout 7\nview 0 0\npane 1A lpc\n' >"$d/lr2" && actor_chown "$HOME/.config" || return 1
   pages_workspace || return 1
   "$BACKMUX_TEST_BIN" layout load lr1 >/dev/null 2>&1 || return 1
+  out_has ' - *lr1$' "$BACKMUX_TEST_BIN" layout list || return 1
+  "$BACKMUX_TEST_BIN" layout default lr1 1 || return 1
   "$BACKMUX_TEST_BIN" layout rename lr1 lr3 2>"$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   grep -q '^Renamed layout lr1 to lr3\.$' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   [ -e "$d/lr3" ] && [ ! -e "$d/lr1" ] || { echo "the layout file did not move" >&2; ls "$d" >&2; return 1; }
@@ -78,6 +80,20 @@ test_layout_page() {
   wait_screen pgws 'Saved layout lrn.' || return 1
   [ -e "$d/lrn" ] && [ ! -e "$d/lr3" ] || { echo "the page did not rename the layout" >&2; ls "$d" >&2; return 1; }
   out_has 'zone 1 *lrn$' "$BACKMUX_TEST_BIN" layout list || { echo "the zone did not move with the page's rename" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pgws -k Escape || return 1
+  wait_gone pgws 'filter lr3' || return 1
+  "$BACKMUX_TEST_BIN" send pgws / lrn -k Enter || return 1
+  wait_screen pgws 'Clear default' || return 1
+  "$BACKMUX_TEST_BIN" send pgws a || return 1
+  wait_screen pgws 'Startup default' || return 1
+  "$BACKMUX_TEST_BIN" send pgws -k Escape || return 1
+  wait_screen pgws 'Clear default' || return 1
+  "$BACKMUX_TEST_BIN" send pgws a -k Enter || return 1
+  wait_screen pgws 'Set default' || return 1
+  out_has ' - *lrn$' "$BACKMUX_TEST_BIN" layout list || return 1
+  "$BACKMUX_TEST_BIN" send pgws a --text ' ' -k Enter || return 1
+  wait_screen pgws 'default for zone 2' || return 1
+  out_has 'zone 2 *lrn$' "$BACKMUX_TEST_BIN" layout list || return 1
   "$BACKMUX_TEST_BIN" end pgws >/dev/null 2>&1 || true
 }
 

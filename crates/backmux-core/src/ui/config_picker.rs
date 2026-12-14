@@ -135,15 +135,15 @@ impl ConfigPicker {
     }
 
     /// Opens the `/permissions` picker (`ask`, `allow-all`, and named policies).
-    /// `sandboxed` is `true` on a sandboxed running agent and `false` on an
-    /// unsandboxed running agent (where policies cannot add a sandbox, and a
-    /// named policy's `allow` rules ask instead unless it sets `sandbox off`).
+    /// Only describe sandbox behavior when the broker supplied that state.
     pub fn permissions(
         current: &PolicyChoice,
-        sandboxed: bool,
+        sandboxed: Option<bool>,
         policies: Vec<PolicyPickerItem>,
     ) -> Self {
-        let allow_desc = if sandboxed {
+        let allow_desc = if sandboxed.is_none() {
+            "Allow every tool call. Sandbox status unknown."
+        } else if sandboxed == Some(true) {
             "Allow every tool call (sandboxed)"
         } else {
             "Allows every tool call; this agent is not sandboxed"
@@ -161,7 +161,9 @@ impl ConfigPicker {
             ),
         ];
         for pol in policies {
-            let desc = if sandboxed {
+            let desc = if sandboxed.is_none() {
+                "Sandbox status unknown".to_string()
+            } else if sandboxed == Some(true) {
                 if pol.name == "default" {
                     "Default policy (sandboxed)".to_string()
                 } else if pol.builtin {

@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::agent_cmd::capture_startup_self_bin;
 use super::agent_conn::{ConnEvent, Connection};
 use super::agent_pane::client_name;
 use super::agent_tasks::resolve_default_start;
@@ -61,7 +60,8 @@ impl BrokerGuard {
 
 /// Runs `backmux interface -p/--print` non-interactively.
 pub fn run_print_mode(mut cfg: InterfaceConfig) -> Result<(), UiError> {
-    capture_startup_self_bin();
+    #[cfg(not(target_os = "linux"))]
+    super::agent_cmd::capture_startup_self_bin();
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }

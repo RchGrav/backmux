@@ -89,6 +89,10 @@ struct backmux_screen_meta {
     bool size_by_agent;   /* the current size was set by backmux resize */
 };
 
+/* Write an 8 by 16 bitmap for each half of a glyph into caller storage.
+ * Bit 0 is the left pixel. The second bitmap is empty for narrow glyphs. */
+void backmux_glyph_pixels(const struct backmux_cell *cell, uint8_t ink[2][16]);
+
 struct backmux_snapshot {
     uint16_t rows, cols;
     uint16_t cursor_row, cursor_col;

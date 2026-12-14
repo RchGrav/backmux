@@ -1,5 +1,6 @@
 //! Selection and event handling for the agent connection screen.
 mod render;
+mod agents;
 use super::{agent_picker::PickerAction, wakeup::WakeSender};
 use crate::{
     acp::{probe_io::CancelPipe, registry::AgentEntry},
@@ -66,6 +67,7 @@ pub struct Browser {
     fields: [String; 3],
     field: usize,
     pub(super) area: Cell<ratatui::layout::Rect>,
+    pub(super) list_width: Cell<u16>,
     row: Cell<(usize, usize, usize)>,
 }
 impl std::fmt::Debug for Browser {

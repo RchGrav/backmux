@@ -1,6 +1,6 @@
 /* runtime/layout_cmd.c - backmux layout: the saved layouts
  * (~/.config/backmux/layouts/NAME), each one zone's panes by name. list,
- * rm and rename work on the files and the config; save and load ask the
+ * rm, rename and default work on the files and the config. Save and load ask the
  * terminal (backmux_ask_terminal), which holds the map. */
 #include "backmux/config.h"
 #include "backmux/types.h"
@@ -12,7 +12,8 @@
 #include "backmux/store.h"
 
 static const char usage[] =
-    "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | rename <name> <new-name>\n";
+    "usage: backmux layout list | save <name> | load <name>[@<machine>]\n"
+    "       backmux layout default <name> <1-9|off> | rm <name> | rename <name> <new-name>\n";
 
 /* The zone (1-9) that loads NAME at start, 0 for none. */
 static int autoload_zone(const char *home, const char *name) {
@@ -155,9 +156,37 @@ static int rename_layout(const struct backmux_invocation *inv, const char *home,
                 errno == EEXIST ? "another layout has the new name" : strerror(errno));
         return 1;
     }
-    if (zone && strcmp(old, name) && (backmux_autoload_set(home, old, 0) != 0 || backmux_autoload_set(home, name, zone) != 0))
+    if (zone && strcmp(old, name) && backmux_autoload_set(home, name, zone) != 0)
         fprintf(stderr, "backmux: layout %s was renamed, but its zone could not be moved: %s\n", name, strerror(errno));
     backmux_sig_note(inv, "Renamed layout %s to %s.\n", old, name);
+    return 0;
+}
+
+static int layout_default(const struct backmux_invocation *inv, const char *home, const char *dir,
+                          const char *name, const char *value) {
+    int zone = !strcmp(value, "off") ? 0 : -1;
+    if (value[0] >= '1' && value[0] <= '9' && !value[1]) zone = value[0] - '0';
+    if (zone < 0 || !backmux_valid_alias(name)) {
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
+    if (zone) {
+        char path[BACKMUX_PATH_MAX];
+        struct stat st;
+        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0) return 1;
+        int fd = backmux_open_owned_file_no_symlink(path, &st);
+        if (fd >= 0) close(fd);
+        if (fd < 0 || st.st_size > MAX_LAYOUT_BYTES) {
+            fprintf(stderr, "backmux: error: cannot read layout %s\n", name);
+            return 1;
+        }
+    }
+    if (backmux_autoload_set(home, name, zone) != 0) {
+        fprintf(stderr, "backmux: error: cannot update the default layout: %s\n", strerror(errno));
+        return 1;
+    }
+    if (zone) backmux_sig_note(inv, "%s is the default layout for zone %d.\n", name, zone);
+    else backmux_sig_note(inv, "%s is not a default layout.\n", name);
     return 0;
 }
 
@@ -186,6 +215,7 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
     if ((argc == 2 || argc == 3) && !strcmp(verb, "_start"))
         return start_again(inv, user_store, home, dir, name, argc == 3 ? argv[2] : NULL);
     if (argc == 3 && !strcmp(verb, "rename")) return rename_layout(inv, home, dir, argv[1], argv[2]);
+    if (argc == 3 && !strcmp(verb, "default")) return layout_default(inv, home, dir, name, argv[2]);
     if (!strcmp(verb, "list") && !name) {
         list_layouts(dir, home);
         return ferror(stdout) ? 1 : 0;

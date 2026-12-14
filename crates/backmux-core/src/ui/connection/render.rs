@@ -47,8 +47,60 @@ fn item(name: &str, value: impl Into<String>) -> Line<'static> {
         Span::raw(clean(&value.into())),
     ])
 }
+pub(super) fn hint(text: &str) -> Line<'static> {
+    let mut spans = vec![Span::raw(" ")];
+    for (i, group) in text.split("   ").enumerate() {
+        if i > 0 {
+            spans.push(Span::raw("   "));
+        }
+        if let Some((key, action)) = group.split_once(' ') {
+            spans.push(Span::styled(
+                key.to_owned(),
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(
+                format!(" {action}"),
+                Style::new().fg(Color::Gray),
+            ));
+        } else {
+            spans.push(Span::raw(group.to_owned()));
+        }
+    }
+    Line::from(spans)
+}
 impl Browser {
-    fn latest(&self, id: &str) -> Option<&Value> {
+    pub(super) fn tabs(&self) -> Line<'static> {
+        let active = |yes| {
+            if yes {
+                Style::new()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else {
+                Style::default()
+            }
+        };
+        let mut tabs = vec![Span::styled(" Agents ", active(self.agents()))];
+        for (i, p) in self.providers.iter().enumerate() {
+            tabs.push(Span::styled(
+                format!(" {} ", clean(&p.name)),
+                active(!self.agents() && i == self.provider),
+            ));
+        }
+        Line::from(tabs)
+    }
+    pub(super) fn search_line(&self, width: usize) -> Line<'static> {
+        let mut query = self.query();
+        while !query.is_empty()
+            && crate::ui::input_wrap::display_width(query) > width.saturating_sub(12)
+        {
+            query = &query[query.chars().next().unwrap().len_utf8()..];
+        }
+        Line::styled(
+            format!(" Search   {query}{}", if self.editing { "▏" } else { "" }),
+            Color::Cyan,
+        )
+    }
+    pub(super) fn latest(&self, id: &str) -> Option<&Value> {
         self.history.iter().find(|v| {
             v["id"] == id
                 && (self.page != Page::Matrix || v["route"]["offline"] == self.offline_matrix)
@@ -60,7 +112,7 @@ impl Browser {
     pub fn mouse(&self, e: MouseEvent, current: usize) -> Vec<KeyCode> {
         use KeyCode::*;
         let a = self.area.get();
-        if e.row < a.y || e.row >= a.bottom() {
+        if e.row < a.y || e.row >= a.bottom() || e.column < a.x || e.column >= a.right() {
             return vec![];
         }
         match e.kind {
@@ -70,9 +122,10 @@ impl Browser {
             _ => return vec![],
         }
         let y = (e.row - a.y) as usize;
+        let x = e.column - a.x;
         if self.confirm.is_some() {
             return if y + 1 == a.height as usize {
-                match e.column {
+                match x {
                     1..=9 => vec![Char('y')],
                     13..=22 => vec![Esc],
                     _ => vec![],
@@ -82,7 +135,7 @@ impl Browser {
             };
         }
         if y == 0 && matches!(self.page, Page::Agents | Page::Models) {
-            if e.column < 8 {
+            if x < 8 {
                 return if self.agents() { vec![] } else { vec![Esc] };
             }
             let mut edge = 8;
@@ -90,8 +143,8 @@ impl Browser {
                 .providers
                 .iter()
                 .position(|p| {
-                    edge += p.name.chars().count() + 2;
-                    (e.column as usize) < edge
+                    edge += crate::ui::input_wrap::display_width(&clean(&p.name)) + 2;
+                    (x as usize) < edge
                 })
                 .map(|i| i + 1)
             else {
@@ -107,7 +160,7 @@ impl Browser {
         }
         if self.page == Page::Review {
             if y == a.height.saturating_sub(2) as usize {
-                return match e.column {
+                return match x {
                     1..=14 => vec![Char('t')],
                     18..=28 => vec![Char('l')],
                     32..=44 => vec![Enter],
@@ -123,7 +176,7 @@ impl Browser {
             };
         }
         let (top, start, end) = self.row.get();
-        if y < top || y >= end {
+        if y < top || y >= end || x >= self.list_width.get() {
             return vec![];
         }
         let target = start + y - top;
@@ -139,7 +192,6 @@ impl Browser {
     }
     pub fn lines(
         &self,
-        agents: Vec<Line<'static>>,
         entries: &[&AgentEntry],
         selected: usize,
         width: u16,
@@ -148,7 +200,6 @@ impl Browser {
         let accent = Style::default()
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD);
-        let dim = Style::default().fg(Color::Gray);
         let selected_style = accent.add_modifier(Modifier::REVERSED);
         let mut head = vec![];
         let mut body = vec![];
@@ -156,15 +207,7 @@ impl Browser {
         let mut index = 0;
         let entry = entries.get(selected);
         let id = entry.map(|a| a.agent.id.as_str()).unwrap_or_default();
-        let active = |yes: bool| {
-            if yes {
-                selected_style
-            } else {
-                Style::default()
-            }
-        };
         let title = |s: &str| Line::styled(format!(" {s} "), selected_style);
-        let hint = |s: &str| Line::styled(format!(" {s}"), dim);
         let note = if !self.note.is_empty() {
             Some(Line::styled(
                 format!(" {}", clean(&self.note)),
@@ -173,20 +216,10 @@ impl Browser {
         } else {
             None
         };
-        if matches!(self.page, Page::Agents | Page::Models) {
-            let mut tabs = vec![Span::styled(" Agents ", active(self.agents()))];
-            for (i, p) in self.providers.iter().enumerate() {
-                tabs.push(Span::styled(
-                    format!(" {} ", p.name),
-                    active(!self.agents() && i == self.provider),
-                ))
-            }
-            head.push(Line::from(tabs));
+        if self.page == Page::Models {
+            head.push(self.tabs());
             if self.editing || !self.query().is_empty() {
-                head.push(Line::styled(
-                    format!(" / {}{}", self.query(), if self.editing { "▏" } else { "" }),
-                    accent,
-                ))
+                head.push(self.search_line(width.into()));
             }
         }
         let mark_row = |s: String, on: bool| {
@@ -196,24 +229,7 @@ impl Browser {
             )
         };
         match self.page {
-            Page::Agents => {
-                index = selected;
-                body = agents;
-                let installed = entries.iter().filter(|a| a.is_installed()).count();
-                let available = entries.iter().filter(|a| a.is_available()).count();
-                head.push(hint(&format!(
-                    "Installed {installed}   Available to install {available}"
-                )));
-                if let Some(r) = &self.route {
-                    foot.push(item("Last model", &r.model))
-                }
-                foot.push(hint(if width >= 58 {
-                    "Enter Native   c Connect   v Results   h Resume   u Usage"
-                } else {
-                    "Enter Native   c Connect   v Results"
-                }));
-                foot.push(hint("Tab Models   / Search   ? Help   Esc close"));
-            }
+            Page::Agents => unreachable!("agent list has its own layout"),
             Page::Models => {
                 index = self.index;
                 let rows = self.rows();
@@ -342,12 +358,9 @@ impl Browser {
                                 "a Agent   p Provider   m Model   k Credential   b Budget",
                             ))
                         }
-                        foot.push(Line::styled(
-                            " t Offline test   l Live test   Enter Connect",
-                            accent,
-                        ));
+                        foot.push(hint("t Offline test   l Live test   Enter Connect"));
                         foot.push(hint(
-                            "o Simulate   i Prepare adapter   v Results   Esc Agents",
+                            "o Simulate   i Prepare adapter   v Compatibility   Esc Agents",
                         ))
                     }
                 }
@@ -368,8 +381,8 @@ impl Browser {
                         i == self.field,
                     ))
                 }
-                foot.push(hint(
-                    "Use a vault name, never a key. Local endpoints may omit it.",
+                foot.push(Line::from(
+                    " Use a vault name, never a key. Local endpoints may omit it.",
                 ));
                 foot.push(hint("Enter Next / Save   Esc Cancel"))
             }
@@ -388,8 +401,8 @@ impl Browser {
                 if let Some(r) = &self.route {
                     head.push(item(&r.provider, &r.model))
                 }
-                head.push(hint(
-                    "Agent                 ACP  Text Read Edit MCP    Method",
+                head.push(Line::from(
+                    " Agent                 ACP  Text Read Edit MCP    Method",
                 ));
                 for (i, e) in entries.iter().enumerate() {
                     let v = self.latest(&e.agent.id).unwrap_or(&Value::Null);
@@ -438,19 +451,31 @@ impl Browser {
             }
             Page::Help => {
                 head.push(title("Agent connections"));
-                for s in [
-                    "Agents     / Search   Enter Native   c Review last model",
-                    "Models     Tab Next provider   / Search   Enter Apply",
-                    "           t Filter tools   s Sort by price   r Refresh",
-                    "           Enter Select model and review connection",
-                    "Review     k Change credential   b Set test budget",
-                    "           t Offline test   l Paid test   o Simulate",
-                    "           Enter Connect live   y Confirm   Esc Cancel",
-                    "Results    v Compatibility   u Usage   — No result",
-                    "Sessions   h Resume   Esc Return to agents",
+                for (page, keys) in [
+                    (
+                        "Agents",
+                        "/ Search   Enter Start with agent settings or install",
+                    ),
+                    ("", "c Review connection   h Resume session"),
+                    ("Models", "Tab Next tab   p Providers   / Search"),
+                    ("", "t Filter tools   s Sort by price   r Refresh"),
+                    ("", "Enter Select model and review connection"),
+                    ("Review", "k Change credential   b Set test budget"),
+                    ("", "t Offline test   l Paid test   o Simulate"),
+                    ("", "Enter Connect live   y Confirm   Esc Cancel"),
+                    ("Tests", "v Compatibility   u Usage   — No result"),
                 ] {
-                    body.push(Line::from(format!(" {s}")))
+                    let mut line = hint(keys);
+                    line.spans.insert(
+                        0,
+                        Span::styled(
+                            format!(" {page:<9}"),
+                            Style::new().add_modifier(Modifier::BOLD),
+                        ),
+                    );
+                    body.push(line);
                 }
+                foot.push(hint("Esc Back to agents"));
             }
         }
         if self.editing {
@@ -460,7 +485,7 @@ impl Browser {
             foot.insert(0, n)
         }
         if body.is_empty() && self.pending.is_none() {
-            body.push(hint("No matching entries."))
+            body.push(Line::from(" No matching entries."))
         }
         while head.len() + foot.len() >= height && foot.len() > 1 {
             foot.pop();

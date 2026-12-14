@@ -358,7 +358,7 @@ int backmux_cmd_info_action(const struct backmux_invocation *inv,
     }
     enum run_state st = backmux_eval_state(&r, boot_id);
     if (json) {
-        rc = backmux_write_process_json(stdout, &r, st, false) == 0 ? 0 : 3;
+        rc = backmux_write_process_json(stdout, &r, st, false, &target.store) == 0 ? 0 : 3;
         putchar('\n');
         backmux_free_run_record(&r);
         return rc;
@@ -369,8 +369,10 @@ int backmux_cmd_info_action(const struct backmux_invocation *inv,
     printf("name:      %s\n", r.has_name ? r.name : "-");
     printf("id:        %s\n", r.id);
     struct backmux_passwd_entry owner;
-    if (backmux_lookup_passwd_by_uid(r.uid, &owner) == 0) printf("owner:     %s (%u)\n", owner.name, (unsigned)r.uid);
-    else printf("owner:     %u\n", (unsigned)r.uid);
+    printf("%s UID: ", r.has_started_at ? "local launch" : "recorded");
+    if (backmux_lookup_passwd_by_uid(r.uid, &owner) == 0) printf("%s (%u)\n", owner.name, (unsigned)r.uid);
+    else printf("%u\n", (unsigned)r.uid);
+    if (r.has_invocation) printf("invoking UID: %u\n", (unsigned)r.invoked_by_uid);
     printf("type:      %s\n", backmux_record_execution_type(&r));
     printf("saved:     %s\n", r.saved ? "yes" : "no");
     if (r.has_created_at) printf("created:   %s\n", r.created_at);
@@ -413,11 +415,21 @@ int backmux_cmd_info_action(const struct backmux_invocation *inv,
     print_initial_launch(&r);
     print_resources(&r, st);
     puts("\nLOG AND STORE");
+    struct backmux_coverage coverage = backmux_coverage_read(&target.store, r.id);
+    backmux_coverage_print(stdout, &coverage);
+    struct stat dir;
+    if (lstat(path, &dir) == 0 && S_ISREG(dir.st_mode))
+        printf("record file UID: %u\n", (unsigned)dir.st_uid);
+    if (lstat(target.store.base, &dir) == 0 && S_ISDIR(dir.st_mode))
+        printf("store directory UID: %u\n", (unsigned)dir.st_uid);
+    if (lstat(target.store.log_dir, &dir) == 0 && S_ISDIR(dir.st_mode))
+        printf("history directory UID: %u\n", (unsigned)dir.st_uid);
     if (r.has_log) {
         struct stat log;
         printf("log:       %s\n", r.log_path);
         int fd = backmux_open_owned_file_no_symlink(r.log_path, &log);
         if (fd >= 0) {
+            printf("log file UID: %u\n", (unsigned)log.st_uid);
             printf("log size:  %jd bytes\n", (intmax_t)log.st_size);
             close(fd);
         } else puts("log size:  unavailable");

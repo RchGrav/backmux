@@ -331,13 +331,48 @@ test_windows_panel_keys() {
   "$BACKMUX_TEST_BIN" end va vb vc vd term >/dev/null 2>&1 || true
 }
 
-# Reversing a subquad must preserve the foreground program name.
+# The selected subquad keeps the program name and the same green as the other map.
 test_windows_panel_cursor_keeps_names() {
-  "$BACKMUX_TEST_BIN" detach --name solo -- sh -c 'echo SOLO-UP; exec cat' >/dev/null || return 1
-  start_term term solo 120 30 || return 1
+  local dir
+  "$BACKMUX_TEST_BIN" -dt --name term --size 120 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name solo /bin/sh || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'solo' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k w || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '┃ +(sh|cat) ' --timeout 5000 >/dev/null || { echo "missing program name in the selected subquad" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┃ +sh ' --timeout 5000 >/dev/null || { echo "missing program name in the selected subquad" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
+  dir=$(actor_dir) || return 1
+  "$BACKMUX_TEST_BIN" peek term --image "$dir/maps.png" --scale 1 --no-footer || return 1
+  "$BACKMUX_TEST_BIN" peek term --json >"$dir/maps.json" || return 1
+  python3 - "$dir/maps.png" "$dir/maps.json" <<'PY' || return 1
+import json, struct, sys, zlib
+screen = json.load(open(sys.argv[2]))
+data = open(sys.argv[1], "rb").read()
+w, h = struct.unpack(">II", data[16:24])
+pos, idat = 8, bytearray()
+while pos < len(data):
+    n, = struct.unpack_from(">I", data, pos)
+    if data[pos + 4:pos + 8] == b"IDAT":
+        idat.extend(data[pos + 8:pos + 8 + n])
+    pos += n + 12
+raw = zlib.decompress(idat)
+
+def color(label, dy, dx=0):
+    row, col = next((i, line.index(label)) for i, line in enumerate(screen["lines"]) if label in line)
+    # Sample the top of the cell, allowing for the ruler and the PNG Sub filter.
+    y = h - (screen["rows"] - row - dy) * 16 + 1
+    x = w - (screen["cols"] - col - dx) * 8 + 1
+    start = y * (3 * w + 1)
+    assert raw[start] == 1
+    return tuple(sum(raw[start + 1 + k:start + 1 + 3 * (x + 1):3]) % 256 for k in range(3))
+
+green = color("Terminal zones", 2)
+assert green[1] > max(green[0], green[2]), green
+for dy in (2, 3):
+    assert all(color("Window Panel", dy, dx) == green for dx in range(7)), "Window Panel selection differs"
+# The second cell of each button is blank when only 1A is occupied.
+assert color("⠁⠀ ⠁⠀", 0, 1) == green == color("⠁⠀ ⠁⠀", 0, 4), "Map buttons differ"
+PY
   "$BACKMUX_TEST_BIN" end solo term >/dev/null 2>&1 || true
 }
 
@@ -433,6 +468,7 @@ register_view_size_tests() {
   run_test "A full-height lead shares the window with five or six evenly stacked workers" test_view_worker_stack
   run_test "Window Panel moves from the center and resizes from every corner" test_windows_panel_handles
   run_test "Zoom sends one resize before the pane edges finish moving" test_motion_zoom
+  run_test "Resizing the terminal keeps the zoomed pane visible and receiving input" test_zoomed_terminal_resize
   run_test "Switching zones skips the slide in both directions" test_motion_zone
   run_test "Resizing an attached alternate screen preserves each row" test_motion_alt_resize
   run_test "Divider motion, diagonal travel and view resizing follow the pane geometry" test_motion_geometry

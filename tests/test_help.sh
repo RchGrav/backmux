@@ -116,6 +116,7 @@ for line in lines(pages / "keys" / "prefix.txt"):
         for k in key.split():
             listed.add("\r" if k == "Enter" else k)
 assert listed == handled, ("panel and prefix code differ", sorted(listed ^ handled))
+assert "t" in listed and "T" not in listed, "Terminal zones uses only lowercase t after the prefix"
 
 # Every command page starts, under its usage, with the line help all shows.
 purpose = {}

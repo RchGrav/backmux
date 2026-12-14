@@ -13,7 +13,7 @@ Select
   g           Select a process by name
   1-9         Show that pane
   w           Toggle Window Panel
-  T           Toggle Terminal zones
+  t           Toggle Terminal zones
 
 Arrange
   m           Move process with arrows
@@ -28,7 +28,7 @@ View
   =           Toggle equal or custom splits
   f           Toggle the bar
   i           Toggle name bars
-  p           Switch between Fast and Slow
+  p           Open the animation speed slider
   e           Open Effects menu
 
 Active process

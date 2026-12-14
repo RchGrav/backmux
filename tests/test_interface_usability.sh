@@ -99,7 +99,7 @@ rows, tag, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 screen = pathlib.Path(path).read_text()
 lines = screen.splitlines()
 assert len(lines) == rows, f"{tag} start: expected {rows} rows, got {len(lines)}"
-assert lines[0].startswith("Backmux "), f"{tag} start: welcome not at row 0:\n{screen}"
+assert lines[0].startswith(" " * (2 if len(lines[-2]) >= 90 else 1) + "Backmux "), f"{tag} start: welcome not at row 0:\n{screen}"
 assert lines[-1].startswith("idle · no agent"), f"{tag} start: status not pinned at bottom row:\n{screen}"
 assert lines[-2].startswith("────") and lines[-4].startswith("────"), f"{tag} start: rules not pinned at bottom:\n{screen}"
 PY
@@ -366,7 +366,7 @@ assert lines[-1].startswith("idle · controller"), f"2c wide: status stuck above
 assert lines[-2].startswith("────") and lines[-4].startswith("────"), f"2c wide: input rules misplaced:\n{screen}"
 assert "That is everything." in screen, f"2c wide: missing final line:\n{screen}"
 assert "must scrol\n" not in screen, f"2c wide: stale 70-col clipped text after widen:\n{screen}"
-assert "- Detail line 045: the answer keeps going so the transcript must scroll." in screen, \
+assert "  • Detail line 045: the answer keeps going so the transcript must scroll." in screen, \
     f"2c wide: lines not reflowed to 140 cols:\n{screen}"
 PY
 

@@ -1,4 +1,5 @@
 usage: backmux layout list | save <name> | load <name>[@<machine>]
+       backmux layout default <name> <1-9|off>
        backmux layout rm <name> | rename <name> <new-name>
 
 Save and load pane layouts
@@ -11,7 +12,10 @@ in ~/.config/backmux/layouts/.
   list             Show occupied panes, process count, save time and
                    the zone that loads each layout at startup.
   save <name>      keep the zone in view as NAME
-  load <name>      load NAME into the zone in view; no other zone changes
+  load <name>      Load NAME into the zone in view.
+  default <name> <1-9|off>
+                   Set a local layout as the default for a zone.
+                   Use off to clear its default without deleting it.
   load <name>@<machine>
                    load a linked machine's layout: its running terminals
                    are attached here, and nothing starts
@@ -40,18 +44,22 @@ starts a second copy of a process, except for a record with multi=on:
     active pane's directory.
 Processes missing from the layout detach and keep running.
 
-Each zone remembers the layout last loaded or saved in it. When backmux
-shell starts as the machine's first terminal, it loads each zone's
-layout into that zone, and its own shell joins the layout of its zone. A
-terminal that starts later loads no layout. A zone holds one layout, and
-loading another there replaces it.
+Startup defaults
+Backmux starts with a shell. Saving or loading a layout leaves startup
+unchanged. Only the first terminal on this machine loads defaults.
+Its shell joins the layout in its zone. Each zone can have one default.
+Assigning a layout to another zone moves its default there.
+
+1. Press Ctrl-Space r to open the Record Manager.
+2. Open Layouts and select a local layout.
+3. Press a to set or clear its default. Space cycles through zones and Off.
+4. Press Enter to save or Esc to cancel.
 
 In the terminal, Ctrl-Space s saves the zone in view over its layout. In a
 zone with no layout of this machine, it asks for a name, as Ctrl-Space S
-does. The Record
-Manager (Ctrl-Space r) lists the layouts on its Layouts tab: Enter loads
-one into the zone in view, s saves over it, and d or Delete, pressed
-twice, deletes it as backmux layout rm does.
+does. On the Layouts tab, Enter loads a layout and s saves over it.
+Press e to edit its name or default zone. Press d or Delete twice to
+delete the layout.
 
 A linked machine's layouts (backmux help remote) follow this machine's, as
 name@machine. A load of one takes that machine's running terminals and
@@ -60,8 +68,12 @@ such a pane is this machine's own pane of that name, and the file keeps a
 from line that names the process it came from. A load of that layout takes
 nothing from the other machine.
 
-To keep zone 1 as it is and have it come back at the next start, go to
-zone 1 and run backmux layout save work.
+Example
+  backmux layout save work
+  backmux layout default work 1
+  backmux layout list
+  backmux layout default work off
+
 See backmux help panes.
 [agent]
 An agent's tasks don't need this command; backmux help lists them.

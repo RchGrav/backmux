@@ -108,7 +108,7 @@ fn wizard_opens_the_wizard_and_help_lists_it() {
     };
     assert!(help
         .iter()
-        .any(|e| matches!(e, TranscriptEntry::Plain(s) if s.contains("/wizard"))));
+        .any(|e| matches!(e, TranscriptEntry::Styled(line) if line.to_string().contains("/wizard"))));
 }
 
 #[test]

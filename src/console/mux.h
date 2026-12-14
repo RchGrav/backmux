@@ -159,7 +159,6 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
-    bool add_new;   /* opening tagged rows: after the first, each pane goes where a new pane goes (mux_take.c) */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
@@ -168,6 +167,8 @@ struct mux {
      * fewer where the terminal has no room), its top-left place (vx, vy)
      * always in one zone: even = on a window, odd = between two */
     int vw, vh, vw_want, vh_want, vx, vy;
+    /* View origins before and after fitting a zoomed pane to a smaller terminal. */
+    struct { int saved, fitted; bool valid; } zoom_fit;
     /* the screen as laid out last (mux_band.c): the pane on each quad in
      * view (row * vw + column), the screen's parts and its dividers */
     struct pane *cell[MUX_VIEW_CELLS];
@@ -419,7 +420,7 @@ struct pane *mux_find(const struct mux *m, const char *word, int *slot, const ch
 /* mux_layouts.c: a layout is one zone's panes. save keeps the zone in
  * view; load replaces zone z (-1: the zone in view), and keep, the
  * terminal's own shell, joins it. autoload loads each zone's marked layout
- * (backmux layout autoload) when the machine's first terminal starts. */
+ * (backmux layout default) when the machine's first terminal starts. */
 bool mux_layout_save_zone(struct mux *m, const char *name, int zone, const char **why);
 bool mux_layout_save(struct mux *m, const char *name, const char **why);
 bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z, struct pane *keep, const char **why);
@@ -469,9 +470,8 @@ struct pane *mux_back_of(const struct mux *m, const struct pane *p);
  * the terminal's program; for an ended process, its launch command. */
 int mux_record_look(const struct mux *m, const char *id, char *command, size_t n);
 /* Attach a running terminal as a pane, open a process without a terminal
- * in a viewer pane, or start an ended process again: the pane takes the
- * active pane's place (mux_take.c). False, with a notice, when nothing was
- * opened. */
+ * in a viewer pane, or start an ended process again. New panes use
+ * free subquads. A failed launch returns false with a notice. */
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat);
 void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */

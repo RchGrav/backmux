@@ -1,0 +1,161 @@
+/* Isolated recording and relay fixtures. Run in a fresh directory. */
+#include "backmux/config.h"
+#include "backmux/types.h"
+#include "backmux/core.h"
+#include "backmux/store.h"
+#include "backmux/screen.h"
+#include "backmux/console_internal.h"
+#include "backmux/output.h"
+#include "shim_relay.h"
+#include <assert.h>
+
+#define ID "012345abcdef"
+#define LOG ID ".log"
+
+static struct backmux_store store = {.log_dir = ".", .record_dir = "records"};
+
+static int sync_error;
+
+int history_test_sync(int fd) {
+    if (!sync_error) return fsync(fd);
+    errno = sync_error;
+    sync_error = 0;
+    return -1;
+}
+
+static int create(const char *name) {
+    int fd = open(name, O_RDWR | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0);
+    return fd;
+}
+
+static uint64_t allocated(const char *name) {
+    struct stat st;
+    assert(!stat(name, &st));
+    return (uint64_t)st.st_blocks * 512;
+}
+
+static void check_sizes(uint64_t recording) {
+    uint64_t total;
+    struct backmux_session_item *list;
+    size_t count;
+    assert(!backmux_recording_disk_bytes(&store, &total) && total == recording);
+    assert(!backmux_session_list(&store, &list, &count) && count == 1);
+    assert(list[0].recording_bytes == total && list[0].recording);
+    assert(list[0].log_bytes == allocated(LOG) + allocated(ID ".output"));
+    free(list);
+}
+
+static void captures(void) {
+    int log = create(LOG), index = create(ID ".output");
+    struct backmux_log_capture c = {.path = LOG};
+    backmux_broker_log_write(log, index, &c, NULL, NULL, BACKMUX_OUTPUT_TERMINAL, "ok", 2);
+    assert(!c.failed && c.offset);
+    struct backmux_screen *s = backmux_screen_new(24, 80);
+    assert(s);
+    struct backmux_recorder *r = backmux_recorder_open(LOG, log, s, true, false);
+    assert(r);
+    uint64_t active = allocated(ID ".thst") + allocated(ID ".th5");
+    if (!access(ID ".th5.tail", F_OK)) active += allocated(ID ".th5.tail");
+    check_sizes(active);
+    backmux_broker_log_write(-1, index, &c, NULL, NULL, BACKMUX_OUTPUT_TERMINAL, "bad", 3);
+    assert(c.failed);
+    backmux_broker_log_write(log, index, &c, NULL, NULL, BACKMUX_OUTPUT_TERMINAL, "skip", 4);
+    assert(backmux_recorder_close(&r, s, true, 0));
+    struct backmux_coverage g = backmux_coverage_read(&store, ID);
+    assert(g.log_gap && g.log_end == c.offset && !g.line_gap && !g.screen_gap);
+    uint64_t ended = allocated(ID ".thst") + allocated(ID ".th5");
+    check_sizes(ended);
+    struct backmux_session_item *list;
+    size_t count;
+    assert(!backmux_session_list(&store, &list, &count) && count == 1);
+    assert(list->coverage.log_gap && list->coverage.log_end == c.offset);
+    free(list);
+    int tail = create(ID ".th5.tail");
+    assert(write(tail, "tail", 4) == 4);
+    close(tail);
+    assert(!link(ID ".th5.tail", ID ".th5.closing"));
+    check_sizes(ended + allocated(ID ".th5.tail"));
+    assert(!unlink(ID ".th5.closing") && !unlink(ID ".th5.tail"));
+    assert(!rename(ID ".th5", "screens") && !mkdir(ID ".th5", 0700));
+    r = backmux_recorder_open(LOG, log, s, true, false);
+    assert(r && backmux_recorder_close(&r, s, true, 0));
+    g = backmux_coverage_read(&store, ID);
+    assert(g.screen_gap && !g.line_gap);
+    assert(!rename(ID ".thst", "archive") && !mkdir(ID ".thst", 0700));
+    assert(!backmux_recorder_open(LOG, log, s, false, false));
+    assert(backmux_coverage_read(&store, ID).line_gap);
+    backmux_screen_free(s);
+    close(log);
+    close(index);
+}
+
+static void relay(void) {
+    struct shim_apply a;
+    int out = create("out");
+    close(create("remote.log"));
+    close(create("remote.output"));
+    assert(!shim_apply_open(&a, "remote.log", out));
+    shim_apply_state(&a, 9, 0, false);
+    unsigned char data[SHIM_REC_HEAD + 1] = {SHIM_REC_OUTPUT};
+    remote_put_u32(data + 1, 1);
+    data[SHIM_REC_HEAD] = 'a';
+    assert(!shim_apply_log(&a, 0, data, 2));
+    assert(!a.applied);
+    assert(!shim_apply_log(&a, 0, data, sizeof(data)));
+    assert(!shim_apply_log(&a, 0, data, sizeof(data)));
+    assert(lseek(out, 0, SEEK_CUR) == 1);
+    sync_error = EINTR;
+    assert(!shim_apply_keep_place(&a) && !sync_error);
+    assert(a.durable == sizeof(data));
+    assert(!shim_apply_log(&a, sizeof(data), data, sizeof(data)));
+    assert(!symlink("out", "remote.th5.closing"));
+    assert(shim_apply_keep_place(&a) < 0 && a.durable == sizeof(data));
+    assert(!unlink("remote.th5.closing"));
+    assert(!unlink("remote.output"));
+    assert(shim_apply_keep_place(&a) < 0 && a.durable == sizeof(data));
+    shim_apply_close(&a);
+    assert(shim_apply_open(&a, "remote.log", out) < 0 && !a.durable);
+    shim_apply_close(&a);
+    close(create("remote.output"));
+    assert(!shim_apply_open(&a, "remote.log", out));
+    assert(a.durable_run == 9 && a.applied == sizeof(data) && !a.replay);
+    data[0] = SHIM_REC_CALLS;
+    assert(!shim_apply_log(&a, a.applied, data, sizeof(data)));
+    assert(a.gap && !access("remote.thst.gap", F_OK));
+    data[0] = SHIM_REC_RUN;
+    remote_put_u32(data + 1, 0);
+    assert(!shim_apply_log(&a, a.applied, data, SHIM_REC_HEAD) && a.replay);
+    unsigned char end[SHIM_REC_HEAD + 4] = {SHIM_REC_EXIT};
+    remote_put_u32(end + 1, 4);
+    assert(!shim_apply_log(&a, a.applied, end, sizeof(end)) && a.exited);
+    struct remote_link link = {0};
+    sync_error = EIO;
+    assert(shim_relay_checkpoint(&a, &link) < 0);
+    assert(!remote_link_queued(&link) && a.durable == sizeof(data));
+    assert(!shim_relay_checkpoint(&a, &link));
+    assert(remote_link_queued(&link) && a.durable == a.applied);
+    remote_link_free(&link);
+    assert(shim_apply_log(&a, a.applied + 1, data, sizeof(data)) < 0);
+    shim_apply_close(&a);
+    /* Pre-upgrade positions did not carry screen flags. */
+    FILE *legacy = fopen("remote.place", "w");
+    assert(legacy);
+    assert(fprintf(legacy, "run %016x applied %020zu ended 0 status %011d\n", 9, sizeof(data), 0) > 0);
+    assert(!fclose(legacy));
+    assert(!shim_apply_open(&a, "remote.log", out));
+    assert(a.durable_run == 9 && a.durable == sizeof(data));
+    shim_apply_close(&a);
+    assert(!unlink("remote.thst"));
+    assert(shim_apply_open(&a, "remote.log", out) < 0 && !a.durable);
+    assert(access("remote.thst", F_OK) < 0);
+    shim_apply_close(&a);
+    close(out);
+}
+
+int main(void) {
+    assert(!mkdir("records", 0700));
+    captures();
+    relay();
+    return 0;
+}

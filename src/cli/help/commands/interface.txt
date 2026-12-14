@@ -94,7 +94,8 @@ Keys:
 
 Agent, configuration, and process selectors
   Use Up and Down to select an item. Press Enter to confirm.
-  Typing or pasting closes the selector and returns to the prompt.
+  In the agent selector, press / to search and Enter to apply the filter.
+  Press ? for connection controls. Esc clears a filter or closes the list.
   In the resume selector, typing filters the sessions.
 
 Agent access
@@ -237,7 +238,7 @@ default-agent, start, and wizard settings.
 
 Agent connections
   Open /agent list. Select an agent with the arrow keys. Enter uses its
-  native settings. Press c to review the last model or Tab to browse models.
+  own settings. Press c to review a saved model or Tab to browse models.
   Press / to search and Enter to apply. Press t to filter for tool support,
   s to sort by input price or r to refresh. Enter selects the model.
 
@@ -283,10 +284,11 @@ reasoning, and tool calls. Enter sends the input as a prompt. The agent's
 text appears as it arrives, and its reasoning appears as one dimmed
 "Thinking…" line. The status line shows idle, running, or "waiting
 for you", controller or watching, the active policy or "skipping permissions",
-and "sandboxed" or "not sandboxed"; on the right, the harness, the model,
-the thinking level, and the machine when it is not this one. Esc interrupts a
-turn that this pane started and sends the next queued prompt when one is
-waiting. An ACP v1 agent takes one prompt at a time: a prompt sent during a
+and the sandbox state when reported. The right side lists the harness,
+the model, the thinking level, and the machine when it is not this one.
+Esc interrupts a turn that this pane started and sends the next queued
+prompt when one is waiting.
+An ACP v1 agent takes one prompt at a time: a prompt sent during a
 turn is queued and sent when the turn ends. Pressing Up on empty input pulls
 queued prompts back into the input for editing; Ctrl-Enter sends queued
 prompts immediately when the terminal reports Ctrl-Enter. A watching pane

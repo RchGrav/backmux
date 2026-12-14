@@ -267,6 +267,8 @@ test_manager_click_selects_and_attaches() {
   out_has 'Enter Attach' "$BACKMUX_TEST_BIN" peek lkterm || { echo "the keys do not offer to attach" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lkterm --mouse "click,$((c + 1)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait lkterm --match 'LKONE-UP' --timeout 5000 >/dev/null || { echo "a click on the selected entry did not attach it" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lkterm --match 'LK0-UP' --timeout 5000 >/dev/null || return 1
+  wait_slots "11A:lk0 11D:lkone " || return 1
   wait_gone lkterm 'Record Manager' || { echo "the Record Manager stayed up after attaching" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill lk0 lkone lkterm >/dev/null 2>&1 || true
 }
@@ -365,7 +367,7 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 1 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM1-UP' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || return 1
-  out_has 'Info  ⠁⠀ ⠁⠀' "$BACKMUX_TEST_BIN" peek zmterm ||
+  out_has 'Info  ⠁⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" peek zmterm ||
     { echo "braille maps not pinned next to Info" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
   map_col=$(screen_pos zmterm '⠁⠀ ⠁⠀' | cut -d' ' -f1)
 
@@ -389,7 +391,7 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 2 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM3-UP' --timeout 5000 >/dev/null || return 1
   # Window 2 in Zone 1: left map is window 2 (⠈⠀), right map is zone 1 (⠁⠀), column unchanged.
-  out_has 'Info  ⠈⠀ ⠁⠀' "$BACKMUX_TEST_BIN" peek zmterm ||
+  out_has 'Info  ⠈⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" peek zmterm ||
     { echo "window/zone braille order wrong" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
   [ "$(screen_pos zmterm '⠈⠀ ⠁⠀' | cut -d' ' -f1)" = "$map_col" ] ||
     { echo "braille maps shifted horizontally" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }

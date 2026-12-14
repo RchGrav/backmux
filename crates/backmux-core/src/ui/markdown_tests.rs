@@ -86,3 +86,14 @@ fn box_drawn_table_streams_rows_incrementally() {
     assert_eq!(end.len(), 1);
     assert!(end[0].starts_with('└') && end[0].contains('┴') && end[0].ends_with('┘'));
 }
+
+#[test]
+fn headings_lists_and_quotes_preserve_code_and_literal_hashes() {
+    let mut md = MarkdownStream::default();
+    assert_eq!(md.push_line("## C#")[0].to_string(), "C#");
+    assert_eq!(md.push_line("### Notes ###")[0].to_string(), "Notes");
+    assert_eq!(md.push_line("  - **Run** `tests`")[0].to_string(), "  • Run tests");
+    assert_eq!(md.push_line("> Read *this*")[0].to_string(), "│ Read this");
+    md.push_line("```");
+    assert_eq!(md.push_line("- literal")[0].to_string(), "  - literal");
+}

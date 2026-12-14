@@ -19,6 +19,11 @@ static const struct fx_ops *const kinds[FX_KINDS] = {
     [FX_DECRYPT] = &fx_decrypt_ops,
     [FX_MELT] = &fx_melt_ops,
     [FX_AURORA] = &fx_aurora_ops,
+    [FX_SNOW] = &fx_snow_ops,
+    [FX_SAND] = &fx_sand_ops,
+    [FX_SUN] = &fx_sun_ops,
+    [FX_FLOCK] = &fx_flock_ops,
+    [FX_DUST] = &fx_dust_ops,
 };
 
 struct fx *fx_new(enum fx_kind kind, uint32_t seed) {

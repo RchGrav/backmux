@@ -1,13 +1,11 @@
-/* console/mux_form_layout.c - the layout page (Layouts: e; mux_page.h):
- * the layout's name, and its panes and the zone that loads it at start,
- * which are shown and not changed here. A save runs backmux layout
- * rename. A linked machine's layout (name@machine) opens with every field
- * shown and none changed. */
+/* Layouts: e edits the name and startup default. The a shortcut proposes
+ * a change to the default and waits for confirmation. Linked layouts
+ * are read-only. */
 #include "mux_page.h"
 #include "link_lists.h"
 
 enum { L_NAME, L_ZONE, L_PANES, L_FIELDS };
-static const char *const labels[L_FIELDS] = {"Name", "Loads at start", "Panes"};
+static const char *const labels[L_FIELDS] = {"Name", "Startup default", "Panes"};
 
 static int count(const struct mux_manager *g) {
     (void)g;
@@ -20,12 +18,25 @@ static const char *label(const struct mux_manager *g, int f) {
 }
 
 static enum page_field_kind kind(const struct mux_manager *g, int f) {
-    return f != L_NAME || g->page_fixed ? PAGE_FIXED : PAGE_TEXT;
+    if (g->page_fixed || f == L_PANES) return PAGE_FIXED;
+    return f == L_ZONE ? PAGE_CHOICE : PAGE_TEXT;
 }
 
 static const char *empty(int f) { return f == L_PANES ? "None" : NULL; }
 
-static void next(struct mux *m, int f, char *value) { (void)m, (void)f, (void)value; }
+static int zone_of(const char *value) {
+    return !strncmp(value, "Zone ", 5) ? value[5] - '0' : 0;
+}
+
+static void set_zone(char *value, int z) {
+    if (z) snprintf(value, BACKMUX_PATH_MAX, "Zone %d", z);
+    else snprintf(value, BACKMUX_PATH_MAX, "Off");
+}
+
+static void next(struct mux *m, int f, char *value) {
+    (void)m, (void)f;
+    set_zone(value, (zone_of(value) + 1) % (MUX_ZONES + 1));
+}
 
 static bool layout_exists(const char *name) {
     char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX];
@@ -44,8 +55,13 @@ static bool check(struct mux *m, int f, char *why, size_t n) {
 }
 
 static const char *hint(struct mux *m, int f, char *buf, size_t n) {
-    (void)m, (void)buf, (void)n;
-    return f == L_ZONE ? "The zone this layout was last loaded or saved in loads it when the first terminal starts." : NULL;
+    if (f != L_ZONE || m->manager->page_fixed) return NULL;
+    int z = zone_of(m->manager->form_value[L_ZONE]);
+    if (!z) return "Load this layout manually.";
+    const char *was = m->lay_autoload[z - 1];
+    if (!was[0] || !strcmp(was, m->manager->page_of)) return "The first terminal loads this layout.";
+    snprintf(buf, n, "Replaces the zone %d default, %s.", z, was);
+    return buf;
 }
 
 static bool save(struct mux *m) {
@@ -58,6 +74,11 @@ static bool save(struct mux *m) {
         if (!mux_page_run(m, L_NAME, args)) return false;
         snprintf(g->page_of, sizeof(g->page_of), "%s", name);
         mux_layouts_read(m); /* its zone moved with it */
+    }
+    char *zone = g->form_value[L_ZONE];
+    if (!g->page_fixed && strcmp(zone, g->form_before[L_ZONE])) {
+        char *args[] = {"layout", "default", name, zone_of(zone) ? zone + 5 : "off", NULL};
+        if (!mux_page_run(m, L_ZONE, args)) return false;
     }
     snprintf(g->status, sizeof(g->status), g->page_fixed ? "A layout of another machine: nothing here changes it." : "Saved layout %s.",
              name);
@@ -80,7 +101,7 @@ static void panes_of(const char *text, char *out, size_t n) {
     }
 }
 
-void mux_form_layout_open(struct mux *m) {
+void mux_form_layout_open(struct mux *m, bool change_default) {
     struct mux_manager *g = m->manager;
     const struct backmux_session_item *item = &g->items[g->selected];
     char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX], *text = NULL;
@@ -89,8 +110,7 @@ void mux_form_layout_open(struct mux *m) {
     snprintf(g->page_of, sizeof(g->page_of), "%s", item->name);
     snprintf(g->form_value[L_NAME], sizeof(g->form_value[L_NAME]), "%s%s%s", item->name, g->page_fixed ? "@" : "", item->machine);
     int z = g->page_fixed ? 0 : mux_layout_autoload_zone(m, item->name);
-    if (z) snprintf(g->form_value[L_ZONE], sizeof(g->form_value[L_ZONE]), "Zone %d", z);
-    else snprintf(g->form_value[L_ZONE], sizeof(g->form_value[L_ZONE]), "No");
+    set_zone(g->form_value[L_ZONE], z);
     const char *home = backmux_console_home();
     bool read = g->page_fixed ? link_lists_layout(m->store, home, item->machine, item->name, &text) == 0
                               : home && backmux_layouts_dir(home, dir, sizeof(dir)) == 0 &&
@@ -101,4 +121,8 @@ void mux_form_layout_open(struct mux *m) {
     snprintf(g->page_state, sizeof(g->page_state), "%s", g->page_fixed ? "Read-only" : "");
     g->form_count = L_FIELDS;
     mux_page_opened(m, PAGE_LAYOUT);
+    if (change_default && !g->page_fixed) {
+        g->form_field = L_ZONE;
+        set_zone(g->form_value[L_ZONE], z ? 0 : mux_view_zone(m) + 1);
+    }
 }

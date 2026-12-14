@@ -145,7 +145,8 @@ void mux_draw_bar(struct mux *m) {
         b = ITEM(2, 5, &ST_BAR, BA_NONE);
         if (m->sys_cpu >= 0) snprintf(b->brief, sizeof(b->brief), "%3d%%", m->sys_cpu);
         else snprintf(b->brief, sizeof(b->brief), "  --");
-        snprintf(b->full, sizeof(b->full), "CPU %s", b->brief);
+        memcpy(b->full, "CPU ", 4);
+        memcpy(b->full + 4, b->brief, strlen(b->brief) + 1);
     }
     if (!m->first_run_hint && m->mem_total) {
         char used[16], total[16];

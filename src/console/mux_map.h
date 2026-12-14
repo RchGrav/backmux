@@ -4,8 +4,8 @@
 /* console/mux_map.h - the map of zones, windows and quads, and the view
  * over it (docs/map-spec.md). Included by mux.h; the functions are in
  * mux_shape.c (the base and placement), mux_layout.c (the view), mux_nav.c
- * (selection and moves) and mux_take.c (attach into the active pane's
- * place). */
+ * (selection and moves) and mux_take.c (attachment in free subquads).
+ */
 
 /* The map: 3 by 3 zones, each 3 by 3 windows, each 2 by 2 quads (A B over
  * C D). A quad is a place; a place's index is y * MUX_MAP + x, counted from
@@ -67,6 +67,7 @@ int mux_view_h(const struct mux *m);                   /* quads down the view: 1
 void mux_view_fit(const struct mux *m, int *w, int *h); /* the most the terminal has room for */
 void mux_view_wanted(const struct mux *m, int *w, int *h); /* the size chosen */
 void mux_view_size_fit(struct mux *m);                  /* the size shown: the chosen one where it fits */
+void mux_fit_zoom_on_resize(struct mux *m);
 void mux_view_size_set(struct mux *m, int w, int h);
 void mux_view_resize_corner(struct mux *m, int w, int h, bool left, bool top);
 void mux_view_to(struct mux *m, int x, int y); /* mux_layout.c: the view's top-left place, clamped */
@@ -129,17 +130,14 @@ struct pane *mux_pane_at(const struct mux *m, int row, int col);
 struct pane *mux_neighbor(const struct mux *m, char dir);
 bool mux_shift(struct mux *m, char dir);
 bool mux_move_pane(struct mux *m, char dir);
-/* A pull needs a free home. A normal attach can take the active
- * process's place. np is a new attachment, known an existing one. */
+/* np is a new attachment. known is a process already on the map. */
 int mux_pull_slot(struct mux *m);
 int mux_pull_place(struct mux *m, struct pane *p, int slot);
 int mux_take_place(struct mux *m, struct pane *np, struct pane *known);
-/* Whether mux_take_place adds a pane rather than taking one's place. */
-bool mux_take_adds(const struct mux *m);
 /* mux_end.c: ending a pane's process (the prefix then k, its name bar's x). */
 bool mux_pane_idle_shell(struct mux *m, struct pane *p);
 void mux_pane_let_go(struct mux *m, struct pane *p);    /* it leaves; its process runs on */
-void mux_end_pane(struct mux *m, struct pane *p);       /* direct end (mux_take_place); backmux end, not waited for */
+void mux_end_pane(struct mux *m, struct pane *p);       /* direct end without waiting for backmux end */
 void mux_end_ask(struct mux *m, struct pane *p);        /* idle shell ends (with vortex if fx and fx-kill are on); else asks */
 void mux_end_answer(struct mux *m, bool yes);
 void mux_kill_pane(struct mux *m, struct pane *p);      /* leaves (with vortex if fx and fx-kill are on); backmux kill */

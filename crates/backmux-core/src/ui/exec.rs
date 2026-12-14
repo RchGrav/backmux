@@ -94,7 +94,7 @@ pub fn resolve_user_shell(env_shell: Option<&str>) -> String {
         .unwrap_or_else(|| "/bin/sh".to_string())
 }
 
-/// Runs a Backmux CLI subcommand directly via `current_exe()` without a shell.
+/// Runs a Backmux CLI subcommand using the interface executable without a shell.
 #[cfg(not(test))]
 pub fn run_backmux_cli(
     raw_input: &str,

@@ -439,50 +439,55 @@ fn protocol_command_guidance(cmd: &str, args: &[String]) -> Option<&'static str>
 }
 
 /// Keep the main index readable in a split pane.
+fn help_row(key: &str, action: &str, width: usize) -> TranscriptEntry {
+    use ratatui::{style::{Color, Modifier, Style}, text::{Line, Span}};
+    let key_style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    TranscriptEntry::Styled(Line::from(vec![
+        Span::styled(format!("  {key:<width$}"), key_style),
+        Span::raw(action.to_owned()),
+    ]))
+}
+
 pub fn build_help_entries() -> Vec<TranscriptEntry> {
-    use TranscriptEntry::{Heading, Plain};
-    vec![
-        Heading("Interface help".into()),
-        Plain("PgUp / PgDn   Scroll output".into()),
-        Plain("End or Esc    Return to live output".into()),
-        Plain("/agent        Choose an agent or test a provider".into()),
-        Plain("/resume       Reopen a session".into()),
-        Plain("/model        Choose a model".into()),
-        Plain("/permissions  Change access".into()),
-        Plain("/changes      Review changes by agent".into()),
-        Plain("/clear        Start a new session".into()),
-        Plain("/wizard       Change setup".into()),
-        Plain("/exit         Leave the interface".into()),
-        Heading("Input".into()),
-        Plain("Enter sends. Use Tab to complete.".into()),
-        Plain("Ctrl-J / Shift-Enter inserts a line.".into()),
-        Plain("Esc cancels. Esc Esc clears input.".into()),
-        Plain("/ (at start) lists commands.".into()),
-        Plain(". (at start) lists built-in commands.".into()),
-        Plain("!<command> runs a shell command.".into()),
-        Plain("/help keys · /help commands · /help cli".into()),
-    ]
+    use TranscriptEntry::{Heading, Separator};
+    let mut out = vec![Heading("Interface help".into())];
+    for (key, action) in [
+        ("PgUp / PgDn", "Scroll output. End or Esc returns to live output."),
+        ("/agent", "Choose an agent or test a connection"),
+        ("/resume", "Reopen a session"),
+        ("/model", "Choose a model"),
+        ("/permissions", "Change access"),
+        ("/changes", "Review changes by agent"),
+        ("/clear", "Start a new session"),
+        ("/wizard", "Change setup"),
+        ("/exit", "Leave the interface"),
+    ] {
+        out.push(help_row(key, action, 15));
+    }
+    out.extend([Separator, Heading("Input".into())]);
+    for (key, action) in [
+        ("Enter / Tab", "Send input / Accept a completion"),
+        ("Ctrl-J / Shift-Enter", "Insert a line"),
+        ("Esc / Esc Esc", "Cancel / Clear input"),
+        ("/ (at start)", "List commands"),
+        (". (at start)", "List Backmux commands"),
+        ("!<command>", "Run a shell command"),
+    ] {
+        out.push(help_row(key, action, 23));
+    }
+    out.push(help_row("/help keys    /help commands    /help cli", "", 0));
+    out
 }
 
 pub(super) fn key_reference() -> Vec<TranscriptEntry> {
     let mut out = vec![TranscriptEntry::Heading("Keys".into())];
-    for row in KEY_HELP_ROWS {
-        out.push(TranscriptEntry::Plain(format!(
-            "  {:<22} {}",
-            row.key, row.action
-        )));
-    }
+    out.extend(KEY_HELP_ROWS.iter().map(|row| help_row(row.key, row.action, 23)));
     out
 }
 
 pub(super) fn command_reference() -> Vec<TranscriptEntry> {
     let mut out = vec![TranscriptEntry::Heading("Interface commands".into())];
-    for row in COMMAND_HELP_ROWS {
-        out.push(TranscriptEntry::Plain(format!(
-            "  {:<22} {}",
-            row.name, row.description
-        )));
-    }
+    out.extend(COMMAND_HELP_ROWS.iter().map(|row| help_row(row.name, row.description, 23)));
     out
 }
 

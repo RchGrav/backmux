@@ -21,10 +21,19 @@ static void prepare_exit_stdin(void) {
     }
 }
 
+/* Continuous pane effects use the simulation's native clock at 100%.
+ * Navigation and one-shot transitions retain their previous top rate. */
+#define RATE_UNIT 400 /* quarter percentages preserve the ripple rate at low speeds */
+static int effect_rate(const struct mux_fx_slot *s) {
+    if (s->kind == FX_RIPPLE) return 3 * g_motion_percent;
+    if (s->role == MUX_FX_PANE || s->role == MUX_FX_WEATHER) return 4 * g_motion_percent;
+    return 16 * g_motion_percent;
+}
+
 int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now) {
     int64_t dt = real_now - s->real_anchor;
     if (dt < 0) dt = 0;
-    return s->virt_anchor + dt * motion_rate();
+    return s->virt_anchor + dt * effect_rate(s) / RATE_UNIT;
 }
 
 void mux_fx_slot_clear(struct mux_fx_slot *s) {
@@ -83,7 +92,7 @@ static bool read_on_off(const char *home, const char *key, bool def_val) {
 }
 
 void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
-    g_motion_fast = true;
+    g_motion_percent = 100;
     f->fx_enabled = false;
     f->fx_attach = true;
     f->fx_detach = true;
@@ -92,8 +101,10 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
     f->fx_weather = true;
     if (!home || !*home) return;
     char val[64];
-    if (backmux_settings_get(home, "fx-speed", val, sizeof(val)) == 0)
-        g_motion_fast = strcmp(val, "slow") && strcmp(val, "medium");
+    if (backmux_settings_get(home, "fx-speed", val, sizeof(val)) == 0) {
+        int percent = backmux_fx_percent(val, true);
+        if (percent) g_motion_percent = percent;
+    }
     f->fx_enabled = read_on_off(home, "fx", false);
     f->fx_attach = read_on_off(home, "fx-attach", true);
     f->fx_detach = read_on_off(home, "fx-detach", true);
@@ -125,7 +136,7 @@ void mux_fx_free(struct mux_fx *f) {
     free(f);
 }
 
-void mux_fx_toggle_speed(struct mux *m, bool show) {
+void mux_fx_set_speed(struct mux *m, int percent, bool save) {
     struct mux_fx *f = m->fx;
     if (!f) return;
     int64_t now = m->now;
@@ -138,9 +149,14 @@ void mux_fx_toggle_speed(struct mux *m, bool show) {
         f->screen.virt_anchor = mux_fx_virt_now(&f->screen, now);
         f->screen.real_anchor = now;
     }
-    g_motion_fast = !g_motion_fast;
-    mux_fx_save_key("fx-speed", g_motion_fast ? "fast" : "slow");
-    f->speed_osd_until = show ? now + MUX_FX_OSD_MS : 0;
+    g_motion_percent = percent < BACKMUX_FX_MIN_PERCENT ? BACKMUX_FX_MIN_PERCENT : percent > 100 ? 100 : percent;
+    if (save) {
+        const char *home = backmux_console_home();
+        char value[8];
+        snprintf(value, sizeof(value), "%d", g_motion_percent);
+        if (!home || backmux_settings_put(home, "fx-speed", value) != 0)
+            mux_notice(m, "Could not save the speed. It applies only to this terminal.");
+    }
     m->dirty = true;
 }
 
@@ -306,7 +322,7 @@ void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
     if (!p || p->rows < 2 || p->cols < 4) return;
     struct mux_fx_slot *s = mux_fx_slot_alloc(f, p->id);
     snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
-    if (kind == FX_MELT || kind == FX_BURN || kind == FX_VORTEX || kind == FX_CRT_OFF) {
+    if (kind == FX_DUST || kind == FX_MELT || kind == FX_BURN || kind == FX_VORTEX || kind == FX_CRT_OFF) {
         if (!mux_fx_capture_rect(m, true, p->row, p->col, p->rows, p->cols, &s->snap_from)) return;
     }
     if (!mux_fx_slot_start(m, s, kind, MUX_FX_PREVIEW)) mux_fx_slot_clear(s);
@@ -334,14 +350,14 @@ void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_fx *f = m->fx;
     if (!f || !m->active || !m->active->visible) return;
     struct mux_fx_slot *s = mux_fx_slot_for_pane(f, m->active->id);
-    if (!s || !s->fx || (s->role != MUX_FX_PANE && s->role != MUX_FX_WEATHER) || s->kind != FX_RIPPLE) return;
+    if (!s || !s->fx || (s->role != MUX_FX_PANE && s->role != MUX_FX_WEATHER) ||
+        (s->kind != FX_RIPPLE && s->kind != FX_STORM)) return;
     if (fx_phase(s->fx) != FX_RUNNING) return;
     bool printable = (n == 1 && k[0] >= 0x20 && k[0] < 0x7f) || (n > 1 && k[0] >= 0xc0);
     if (!printable) return;
-    struct backmux_snapshot snap;
-    if (backmux_screen_snapshot(m->active->scr, &snap) != 0) return;
-    fx_key(s->fx, snap.cursor_row, snap.cursor_col);
-    backmux_snapshot_free(&snap);
+    int row, col;
+    backmux_screen_cursor(m->active->scr, &row, &col);
+    fx_key(s->fx, row, col);
     m->dirty = true;
 }
 
@@ -367,7 +383,7 @@ bool mux_fx_keeps_mux(const struct mux *m) {
     if (!m) return false;
     if (m->fl == FL_FX) return true;
     if (!m->fx) return false;
-    if (m->fx->screen.fx || m->fx->speed_osd_until > 0) return true;
+    if (m->fx->screen.fx) return true;
     for (int i = 0; i < MUX_FX_SLOTS; i++)
         if (m->fx->panes[i].fx) return true;
     return false;
@@ -376,8 +392,9 @@ bool mux_fx_keeps_mux(const struct mux *m) {
 static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
     if (!s->fx) return -1;
     int64_t due = fx_due_in(s->fx, mux_fx_virt_now(s, now));
-    if (due > 0 && motion_rate() > 1) {
-        due = (due + motion_rate() - 1) / motion_rate();
+    if (due > 0) {
+        int rate = effect_rate(s);
+        due = (due * RATE_UNIT + rate - 1) / rate;
         if (due < MUX_FRAME_MS) due = MUX_FRAME_MS;
     }
     if (s->stop_at_ms > 0) {
@@ -388,7 +405,7 @@ static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
     return due;
 }
 
-/* When the next frame is due for an effect or the speed display. */
+/* When the next frame is due for an effect. */
 static int64_t frames_due(const struct mux *m) {
     if (!m || !m->fx) return -1;
     const struct mux_fx *f = m->fx;
@@ -398,11 +415,6 @@ static int64_t frames_due(const struct mux *m) {
             int64_t d = slot_due(&f->panes[i], m->now);
             if (d >= 0 && (best < 0 || d < best)) best = d;
         }
-    }
-    if (f->speed_osd_until > 0) {
-        int64_t d = f->speed_osd_until - m->now;
-        if (d < 0) d = 0;
-        if (best < 0 || d < best) best = d;
     }
     return best;
 }
@@ -415,6 +427,5 @@ int64_t mux_fx_due_in(const struct mux *m) {
 /* Why not mux_fx_due_in: the weather's tick changes numbers, not the screen. */
 bool mux_fx_needs_frame(const struct mux *m) {
     if (!m || !m->fx) return false;
-    if (m->fx->speed_osd_until > 0 && m->now >= m->fx->speed_osd_until) return true;
     return frames_due(m) == 0;
 }

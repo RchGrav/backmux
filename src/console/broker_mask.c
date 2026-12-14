@@ -3,58 +3,68 @@
 #include "backmux/config.h"
 #include "backmux/console_internal.h"
 #include "backmux/output.h"
+#include "backmux/core.h"
 #include "backmux/screen.h"
 #include "backmux_core.h"
 
-static void write_compressed_chunked(int logfd, int output_index, uint64_t *log_offset,
+static void log_failed(struct backmux_log_capture *capture) {
+    if (capture->failed) return;
+    capture->failed = true;
+    (void)backmux_capture_gap(capture->path, ".log", capture->offset);
+}
+
+static void write_compressed_chunked(int logfd, int output_index, struct backmux_log_capture *capture,
                                      unsigned channel, const uint8_t *data, size_t len) {
-    for (size_t off = 0; off < len; off += BACKMUX_OUTPUT_BLOCK_SIZE) {
+    for (size_t off = 0; off < len && !capture->failed; off += BACKMUX_OUTPUT_BLOCK_SIZE) {
         size_t chunk = len - off;
         if (chunk > BACKMUX_OUTPUT_BLOCK_SIZE) chunk = BACKMUX_OUTPUT_BLOCK_SIZE;
-        (void)backmux_output_write_compressed(logfd, output_index, log_offset, channel,
-                                              (const char *)data + off, chunk);
+        uint64_t next = capture->offset;
+        if (backmux_output_write_compressed(logfd, output_index, &next, channel, (const char *)data + off, chunk))
+            log_failed(capture);
+        else capture->offset = next;
     }
 }
 
-void backmux_broker_log_write(int logfd, int output_index, uint64_t *log_offset,
+void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_capture *capture,
                               struct bm_masker *masker, struct bm_mask_stream **stream,
                               unsigned channel, const char *buf, size_t len) {
-    if (len == 0) return;
+    if (len == 0 || capture->failed) return;
     if (!masker) {
-        (void)backmux_output_write_compressed(logfd, output_index, log_offset, channel, buf, len);
+        write_compressed_chunked(logfd, output_index, capture, channel, (const uint8_t *)buf, len);
         return;
     }
     char err[128] = {0};
     if (!*stream) {
         *stream = bm_mask_stream_new(masker, err, sizeof(err));
-        if (!*stream) return; /* fail closed: never write raw secret */
+        if (!*stream) { log_failed(capture); return; }
     }
     uint8_t *out = NULL;
     size_t out_len = 0;
     if (bm_mask_stream_push(*stream, (const uint8_t *)buf, len, &out, &out_len, err, sizeof(err)) != BM_OK)
-        return;
-    if (out_len > 0) write_compressed_chunked(logfd, output_index, log_offset, channel, out, out_len);
+        log_failed(capture);
+    else if (out_len > 0) write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
     bm_bytes_free(out, out_len);
 }
 
-void backmux_broker_log_flush(int logfd, int output_index, uint64_t *log_offset,
+void backmux_broker_log_flush(int logfd, int output_index, struct backmux_log_capture *capture,
                               struct bm_mask_stream **stream, unsigned channel) {
     if (!stream || !*stream) return;
     uint8_t *out = NULL;
     size_t out_len = 0;
     char err[128] = {0};
-    if (bm_mask_stream_finish(*stream, &out, &out_len, err, sizeof(err)) == BM_OK && out_len > 0)
-        write_compressed_chunked(logfd, output_index, log_offset, channel, out, out_len);
+    if (bm_mask_stream_finish(*stream, &out, &out_len, err, sizeof(err)) != BM_OK)
+        log_failed(capture);
+    else if (out_len > 0) write_compressed_chunked(logfd, output_index, capture, channel, out, out_len);
     bm_bytes_free(out, out_len);
     bm_mask_stream_free(*stream);
     *stream = NULL;
 }
 
-void backmux_broker_log_flush_all(int logfd, int output_index, uint64_t *log_offset,
+void backmux_broker_log_flush_all(int logfd, int output_index, struct backmux_log_capture *capture,
                                   struct bm_mask_stream *streams[2], bool pty) {
-    backmux_broker_log_flush(logfd, output_index, log_offset, &streams[0],
+    backmux_broker_log_flush(logfd, output_index, capture, &streams[0],
                              pty ? BACKMUX_OUTPUT_TERMINAL : BACKMUX_OUTPUT_STDOUT);
-    backmux_broker_log_flush(logfd, output_index, log_offset, &streams[1], BACKMUX_OUTPUT_STDERR);
+    backmux_broker_log_flush(logfd, output_index, capture, &streams[1], BACKMUX_OUTPUT_STDERR);
 }
 
 int backmux_broker_replay_pending(int output, bool split_output,

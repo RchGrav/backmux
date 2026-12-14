@@ -192,6 +192,7 @@ pub fn attach(
     store: &Path,
     broker: &str,
     id: &str,
+    backmux_bin: Option<&str>,
     bridge: Option<&str>,
     route: Route,
     argv: &mut Vec<String>,
@@ -225,11 +226,11 @@ pub fn attach(
         socket.to_string_lossy().into_owned()
     };
     let gateway = Gateway::start(store, &socket, broker, route.clone(), None, false)?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = backmux_bin.ok_or("Missing local Backmux executable.")?;
     argv.splice(
         0..0,
         [
-            exe.to_string_lossy().into_owned(),
+            exe.to_string(),
             RELAY.into(),
             local,
             id.into(),

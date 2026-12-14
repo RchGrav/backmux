@@ -177,7 +177,7 @@ pub(crate) fn run_with_credentials(
 
     let _gateway = route.map(|route| crate::bmux::gateway::harness::attach(
         &config.store_dir, &config.id, config.harness.as_deref().unwrap_or(""),
-        bridge_dir_str.as_deref(), route, &mut argv, &mut env_pairs,
+        config.backmux_bin.as_deref(), bridge_dir_str.as_deref(), route, &mut argv, &mut env_pairs,
     )).transpose().map_err(|e|remove_sock(AcpError::Protocol(e)))?;
     let spawned =
         spawn_agent_process(config, &argv, &env_pairs, bridge_dir_str.as_deref()).map_err(remove_sock)?;

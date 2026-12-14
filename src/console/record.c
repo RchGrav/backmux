@@ -142,7 +142,10 @@ static void record_free(struct backmux_recorder *r) {
 /* A failed recorder stops and lets go: the terminal goes on unrecorded.
  * What it wrote and committed before stays readable. */
 static void record_stop(struct backmux_recorder **rp) {
-    record_free(*rp);
+    struct backmux_recorder *r = *rp;
+    (void)backmux_capture_gap(r->log_path, ".thst", r->archive_through);
+    if (r->moves) (void)backmux_capture_gap(r->log_path, ".th5", r->moves_through);
+    record_free(r);
     *rp = NULL;
 }
 
@@ -215,6 +218,7 @@ static int recorder_start(struct backmux_recorder *r, uint64_t through, const ch
     if (r->pty) record_moves_open(r, th5, now, spool);
     if (th_begin_run(r->w, now, r->pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) return -1;
     if (text_start(r, now) != 0 || th_commit(r->w) != TH_OK) return -1;
+    r->archive_through = now;
     r->idle_marker_interval_ns = idle_marker_interval();
     r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
     return 0;
@@ -229,7 +233,12 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
         backmux_checked_snprintf(th5, sizeof(th5), "%.*s.th5", (int)(ll - 4), log_path) != 0)
         return NULL;
     struct backmux_recorder *r = recorder_new(screen, pty, split_output);
-    if (!r) return NULL;
+    if (!r) {
+        (void)backmux_capture_gap(log_path, ".thst", 0);
+        if (pty) (void)backmux_capture_gap(log_path, ".th5", 0);
+        return NULL;
+    }
+    memcpy(r->log_path, log_path, ll + 1);
     r->fd = open(path, O_RDWR | O_NONBLOCK | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     struct stat archive_stat;
     if (r->fd < 0 || fstat(r->fd, &archive_stat) != 0 || !S_ISREG(archive_stat.st_mode)) goto fail;
@@ -240,10 +249,13 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
         if (fchown(r->fd, st.st_uid, st.st_gid) != 0) { /* best effort: the file stays root's */ }
     /* A relaunch begins no earlier than the archive already reaches. */
     uint64_t through = archive_through(&r->fd);
+    r->archive_through = through;
     th_io io = io_of(&r->fd);
     if (th_writer_open(&r->w, &io, NULL) != TH_OK || recorder_start(r, through, th5, false) != 0) goto fail;
     return r;
 fail:
+    (void)backmux_capture_gap(log_path, ".thst", r->archive_through);
+    if (pty) (void)backmux_capture_gap(log_path, ".th5", r->moves_through);
     record_free(r);
     return NULL;
 }
@@ -370,6 +382,7 @@ static int publish_recording(struct backmux_recorder *r, uint64_t now) {
         (th_end_span(r->w, now) != TH_OK || th_begin_spatial_span(r->w, now, r->state, NULL) != TH_OK))
         return -1;
     if (th_commit(r->w) != TH_OK) return -1;
+    r->archive_through = now;
     r->dirty_since = 0;
     r->lines_since_commit = 0;
     r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
@@ -421,9 +434,14 @@ uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backm
         value = WTERMSIG(wait_status);
     }
     int ended_span = r->text.active ? text_stop(r, now, TH_ENDING_RUN_EOF) : (th_end_span(r->w, now) == TH_OK ? 0 : -1);
-    if (ended_span == 0) (void)th_end_run(r->w, now, kind, value);
+    bool complete = ended_span == 0 && th_end_run(r->w, now, kind, value) == TH_OK;
+    if (th_writer_close(r->w) != TH_OK) complete = false;
+    r->w = NULL;
+    if (!complete) (void)backmux_capture_gap(r->log_path, ".thst", r->archive_through);
     uint64_t reached = r->last_ns > now ? r->last_ns : now;
-    record_stop(rp);
+    if (!complete) reached = r->archive_through;
+    record_free(r);
+    *rp = NULL;
     return reached;
 }
 

@@ -148,23 +148,17 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 ## 6. Launching
 
 1. Enter on a row:
-   - `Pane w1A`, on the active pane: selects it and closes the
-     Record Manager. On another pane: moves that pane to the active pane's
-     place (the hint reads "Move here"). What happens to the pane that
-     was there is in [map-spec.md](map-spec.md), section 8. With no pane
-     on screen, that pane moves into the window on screen instead
-     (section 8, item 4).
-   - `Running`: attaches the process in the active pane's place, or in the
-     window on screen when no pane is on screen.
-   - `Ended` or `Lost` with a launch recipe: launches it, as a pane in the
-     active pane's place (or the window on screen) when it has a
-     terminal.
-   - `No record`: plays the latest recorded run.
-   - `Layout`: loads the layout.
-2. Enter with rows tagged opens or launches every tagged row, as rule 1
-   does for one. **(filled in)** Only the first pane takes the active
-   pane's place; the rest go where a new pane goes, so none detaches
-   another.
+   - A visible process gets keyboard focus in its current pane.
+   - An offscreen process moves to a free subquad as described in
+     [map-spec.md](map-spec.md), section 8.
+   - `Running` attaches a terminal in the first free subquad in A, D, B, C
+     order. A full pane sends the attachment to the next pane.
+   - `Ended` or `Lost` with a launch recipe starts the process again.
+     A terminal takes a free subquad in the same order.
+   - `No record` plays the latest recorded run.
+   - `Layout` loads the layout.
+2. Enter opens or launches each tagged row in turn. Existing processes
+   and idle shells keep their places.
 3. **Working folder.** A launch starts in the active pane's current folder,
    read at the moment of launch from the pane process's `/proc/<pid>/cwd`.
    The workflow: `cd` in a shell, open the Record Manager, launch.

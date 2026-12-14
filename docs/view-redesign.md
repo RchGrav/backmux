@@ -98,7 +98,7 @@ the terminal to zone 1.
 
 ## 6. Terminal zones
 
-Press `prefix T` to open Terminal zones. From the Window Panel, press `z`.
+Press `prefix t` to open Terminal zones. From the Window Panel, press `z`.
 
 1. Arrows move the selection from zone to zone, and `1`–`9` select a zone
    directly. The terminal switches to the selected zone at once.
@@ -172,5 +172,5 @@ before the next one starts.
 5. Divider ratios kept for each view, banded dividers, and `prefix =`
    (section 8).
 6. The Window Panel's keys, cut and paste, and the corner handle.
-7. Terminal zones and `prefix T`.
+7. Terminal zones and `prefix t`.
 8. The renaming of section 10.

@@ -491,6 +491,7 @@ impl AgentPane {
         status.policy = self.active_status_policy();
         if self.pending.is_some() {
             status.session = SessionState::Connecting;
+            status.agent = None;
             status.sandboxed = None;
             return;
         }
@@ -498,8 +499,11 @@ impl AgentPane {
             Some((session, _)) => {
                 status.session = session.state();
                 status.agent = Some(session.agent_status());
-                status.sandboxed = (status.session != SessionState::Connecting)
-                    .then(|| session.is_sandboxed());
+                status.sandboxed = if status.session == SessionState::Connecting {
+                    None
+                } else {
+                    session.sandboxed
+                };
                 if let Some(commands) = session.take_commands() {
                     menu.set_harness_commands(commands);
                 }

@@ -45,9 +45,11 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
         const char *ext = name + ID_HEX_LEN;
         bool log = !strcmp(ext, ".log") || !strcmp(ext, ".output");
         /* A recording is its archive and, beside it, its screens. */
-        bool recording = !strcmp(ext, ".thst") || !strcmp(ext, ".th5") || !strcmp(ext, ".th5.tail") || !strcmp(ext, ".th5.closing");
+        bool recording = backmux_recording_suffix(ext);
+        bool log_gap = !strcmp(ext, ".log.gap");
+        bool rec_gap = !strcmp(ext, ".thst.gap") || !strcmp(ext, ".th5.gap");
         bool metadata = !strcmp(ext, ".history");
-        if (!log && !recording && !metadata) continue;
+        if (!log && !recording && !metadata && !log_gap && !rec_gap) continue;
         char id[ID_STR_LEN];
         memcpy(id, name, ID_HEX_LEN);
         id[ID_HEX_LEN] = '\0';
@@ -69,7 +71,7 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
                     fstatat(fd, archive, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT)
                     h.recording_protected = false;
             }
-            bool remove = (log && !h.log_protected) || (recording && !h.recording_protected);
+            bool remove = ((log || log_gap) && !h.log_protected) || ((recording || rec_gap) && !h.recording_protected);
             if (remove) {
                 if (unlinkat(fd, name, 0) == 0) (*removed)++;
                 else if (errno != ENOENT) result = -1;
@@ -77,8 +79,8 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
             /* The directory can return the metadata before the last file. */
             if ((metadata || remove) &&
                 !backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output") &&
-                !backmux_media_exists(store, id, ".thst") && !backmux_media_exists(store, id, ".th5") &&
-                !backmux_media_exists(store, id, ".th5.tail") && !backmux_media_exists(store, id, ".th5.closing")) {
+                !backmux_recording_exists(store, id) && !backmux_media_exists(store, id, ".log.gap") &&
+                !backmux_media_exists(store, id, ".thst.gap") && !backmux_media_exists(store, id, ".th5.gap")) {
                 char meta[ID_STR_LEN + 10];
                 snprintf(meta, sizeof(meta), "%s.history", id);
                 if (unlinkat(fd, meta, 0) != 0 && errno != ENOENT) result = -1;

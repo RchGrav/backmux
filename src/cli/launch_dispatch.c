@@ -265,6 +265,19 @@ int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
     opts.shell = ctx->shell_mode;
     opts.split_output = ctx->docker;
     opts.working = ctx->workdir;
+#ifdef __linux__
+    /* acp --serve records an ordinary executable path for later starts.
+     * The current launch must not follow a replacement at that path. */
+    char self[BACKMUX_PATH_MAX];
+    char *pinned[] = {"/proc/self/exe", NULL};
+    if (!opts.console_mode && !opts.host && !ctx->create &&
+        backmux_argv_is_acp_broker(opts.argc, opts.argv) &&
+        backmux_resolve_self_executable_path(NULL, self, sizeof(self)) == 0 &&
+        !strcmp(opts.argv[0], self) && !backmux_self_exe_unchanged()) {
+        opts.exec_argv = pinned;
+        opts.exec_argc = 1;
+    }
+#endif
     if (run->agent) backmux_remember_agent(ctx->inv, ctx->cmd_argc, ctx->cmd_argv);
     int rc = ctx->create ? backmux_create_process(ctx->inv, &start_store, &opts)
                          : backmux_perform_start_options(ctx->inv, &start_store, &opts);

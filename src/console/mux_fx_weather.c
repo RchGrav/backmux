@@ -6,6 +6,7 @@
  *   rain, and lightning from its charge   storm, its level the rain
  *   a bolt from a dry sky                 storm at level 0, for a moment
  *   puddles                               ripple under typed keys
+ *   intervals between storms              sun, snow or a flock of birds
  *   bone-dry ground, a program starting   burn: the shell burns away
  *   damp ground, a program ending         melt: the program sinks away
  * A program here is a full-screen one: the alternate screen begins and ends
@@ -156,9 +157,19 @@ static struct mux_fx_slot *weather_start(struct mux *m, struct pane *p, enum fx_
 }
 
 /* What a pane's sky shows on it after a tick. */
-static void show(struct mux *m, struct pane *p, const struct sky_pane *sp) {
+static void show(struct mux *m, struct pane *p, struct sky_pane *sp) {
     struct mux_fx *f = m->fx;
     struct mux_fx_slot *s = mux_fx_slot_for_pane(f, p->id);
+    if (s && fx_storm_drying(s->fx)) {
+        // Let the pool fade before this pane can develop another storm.
+        s->stop_at_ms = 0;
+        sp->storm_s = sp->storm_len = sp->rain = sp->puddle = 0;
+        sp->cloud = sp->charge = 0;
+        sp->strikes = 0;
+        sp->event = SKY_CLEAR;
+        sp->event_left = 0;
+        return;
+    }
     if (s && s->role != MUX_FX_WEATHER) return;
     if (!p->visible || p->rows < 2 || p->cols < 4) return;
     if (sp->storm_len > 0.0f || sp->strikes > 0) {
@@ -175,7 +186,18 @@ static void show(struct mux *m, struct pane *p, const struct sky_pane *sp) {
         if (!s->stop_at_ms && fx_phase(s->fx) == FX_RUNNING) fx_stop(s->fx, mux_fx_virt_now(s, m->now));
         return; /* the last rain falls; ripples wait for it */
     }
-    if (sky_ground(sp) == SKY_PUDDLED) {
+    bool puddled = sky_ground(sp) == SKY_PUDDLED;
+    enum fx_kind event = sp->event == SKY_SUN ? FX_SUN : sp->event == SKY_SNOW ? FX_SNOW : FX_FLOCK;
+    bool calm = !puddled && sp->event != SKY_CLEAR;
+    if (s && s->kind != FX_RIPPLE && (!calm || s->kind != event)) {
+        mux_fx_slot_clear(s);
+        s = NULL;
+        m->dirty = true;
+    }
+    if (calm && (!s || s->kind == event)) {
+        if (!s) s = weather_start(m, p, event);
+        if (s) fx_set_level(s->fx, sp->event_left / 3.0f);
+    } else if (puddled) {
         if (!s) s = weather_start(m, p, FX_RIPPLE);
         if (s) fx_set_level(s->fx, sp->puddle);
     } else if (s && s->kind == FX_RIPPLE && fx_phase(s->fx) == FX_RUNNING) {

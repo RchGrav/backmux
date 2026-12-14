@@ -22,7 +22,8 @@ TEST_UID=""
 TEST_GID=""
 USER_ACTOR_NEEDS_SUDO=0
 ROOT_ACTOR_AVAILABLE=0
-SUDO_BIN="$(command -v sudo || true)"
+SUDO_BIN=""
+if [ "${BACKMUX_TEST_NO_SUDO:-0}" != 1 ]; then SUDO_BIN="$(command -v sudo || true)"; fi
 USER_CREATED=0
 ROOT_SAFE_BACKMUX_DIR=""
 BACKMUX_TEST_TIMEOUT="${BACKMUX_TEST_TIMEOUT:-25}"
@@ -5841,7 +5842,7 @@ wait_launched() {
 # (in its command), then Enter: the process joins as a pane and the manager closes.
 pick_pane() {
   local term="$1" mark="$2" i
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k "${3:-r}" || return 1
   "$BACKMUX_TEST_BIN" wait "$term" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
   # the list opens on the active pane's entry: start from the top
   "$BACKMUX_TEST_BIN" send "$term" -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up || return 1
@@ -5862,27 +5863,18 @@ pick_pane() {
   return 1
 }
 
-# The process with MARK as a new pane, the way a person adds one: a new
-# terminal (the prefix then Enter, in the active pane's window), then the
-# Record Manager attaches the process into it. The new shell waits at its
-# prompt, so the attach ends it and the process takes its quad. With
-# TARGET (a label, w2A), the pane is then sent there with backmux swap.
+# Attach MARK in a free subquad. Some layout tests then move it to TARGET.
 add_pane() {
-  local term="$1" mark="$2" target="${3:-}" before i at
-  before=$(mux_slots)
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k Enter || return 1
-  for i in $(seq 1 80); do [ "$(wc -w <<<"$(mux_slots)")" -gt "$(wc -w <<<"$before")" ] && break; sleep 0.1; done
-  [ "$(wc -w <<<"$(mux_slots)")" -gt "$(wc -w <<<"$before")" ] || { echo "Ctrl-Space Enter opened no terminal" >&2; "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 3000 >/dev/null 2>&1 || true
+  local term="$1" mark="$2" target="${3:-}" before at
   before=$(mux_slots)
   pick_pane "$term" "$mark" || return 1
   [ -n "$target" ] || return 0
-  # the attached pane's quad: the entry that changed ("11D:p2" -> label w1D)
-  for i in $(seq 1 50); do
-    at=$(comm -13 <(tr ' ' '\n' <<<"$before" | sort) <(mux_slots | tr ' ' '\n' | sort) | grep . | head -1 | cut -d: -f1)
-    [ -n "$at" ] && break
-    sleep 0.1
-  done
+  # A plain attach first publishes both A and the incoming D.
+  if [ -z "$before" ]; then at=11D
+  else at=$(comm -13 <(tr ' ' '\n' <<<"$before" | sort) <(mux_slots | tr ' ' '\n' | sort) | grep . | head -1 | cut -d: -f1)
+  fi
+  [ -n "$at" ] || { echo "No new subquad for $mark: $(mux_slots)" >&2; return 1; }
+  [ "w${at:1}" != "$target" ] || return 0
   "$BACKMUX_TEST_BIN" swap "w${at:1}" "$target" 2>/dev/null || { echo "could not send w${at:1} to $target: $(mux_slots)" >&2; return 1; }
 }
 
@@ -6103,7 +6095,7 @@ test_panes_attach_beside_and_hand_back() {
   start_term other p2 || return 1
   start_term term p1 || return 1
   if "$BACKMUX_TEST_BIN" peek term | grep -q '│'; then echo "a lone process was split" >&2; return 1; fi
-  # Ctrl-Space | splits p1's window; p2 is attached into the split
+  # Move the attachment to B to test a vertical divider.
   add_pane term mark-two w1B || return 1
   "$BACKMUX_TEST_BIN" wait other --timeout 8000 >/dev/null 2>&1 || { echo "the other terminal kept p2" >&2; "$BACKMUX_TEST_BIN" peek other >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match 'P2-UP' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -6167,7 +6159,7 @@ test_panes_windows_and_swap() {
   done
   start_term term q1 120 30 || return 1
   for i in 2 3 4 5; do add_pane term "mark-q$i" "w${i}A" || return 1; done
-  # each new pane took quad A of the first empty window, and the attach its place
+  # Each attachment was moved to A in a separate pane.
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:q1 12A:q2 13A:q3 14A:q4 15A:q5 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:q1 12A:q2 13A:q3 14A:q4 15A:q5 " ] || { echo "attaches not one to a window: $(mux_slots)" >&2; return 1; }
   arrange_panes term q2 w1B q3 w1C q4 w1D q5 w2A || return 1
@@ -7054,7 +7046,7 @@ run_test "peek --image writes a well-formed PNG" test_peek_image_png
 run_test "--size is the terminal the program first sees; redial replays it" test_size_flag_sets_first_size
 run_test "initial size: --size, saved detach-size, invoking terminal, 80x24" test_detach_size_default_and_precedence
 run_test "an invalid size starts nothing and replaces nothing" test_invalid_sizes_start_nothing
-run_test "panes: a split, then the Record Manager attaches a process into it; keys and clicks; one pane is plain attach again" test_panes_attach_beside_and_hand_back
+run_test "Record Manager splits the pane and transfers input focus to the attached process" test_panes_attach_beside_and_hand_back
 run_test "kill -9 of the client: a guard gives the terminal back" test_kill_9_gives_the_terminal_back
 run_test "the attach list holds only living processes" test_attach_list_only_living
 run_test "detach says so, one pane at a time; a second pane is clean; left panes named at the left" test_detach_says_so_and_split_is_clean
@@ -7066,9 +7058,9 @@ run_test "the grid: half-window slides, o and O, a new pane in the next window w
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
 register_layout_tests
 run_test "labels name panes for every verb (peek w1B, msg w1b, peek w2); a label that is also a name is refused" test_places_name_panes_for_every_verb
-run_test "an attach takes the active pane's place: a waiting shell ends, a running pane detaches, a pane here trades" test_attach_takes_the_active_pane_place
-run_test "Enter on tagged rows: the first takes the active pane's place, the rest open where a new pane goes" test_tagged_rows_open_beside_each_other
-run_test "attaching with an empty pane selected in the Window Panel places the process in that pane" test_attach_into_the_window_on_screen
+run_test "Record Manager attaches in A, D, B, C order and preserves the other panes" test_attach_preserves_existing_panes
+run_test "Enter opens tagged rows in separate free subquads" test_tagged_rows_open_beside_each_other
+run_test "Attaching after opening an empty pane places the process in that pane" test_attach_into_the_window_on_screen
 run_test "Close idle shells directly and confirm termination of running programs" test_end_a_pane
 register_map_tests
 run_test "a new pane still starts after an install replaced the running binary" test_new_terminal_after_reinstall

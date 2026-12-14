@@ -248,7 +248,7 @@ impl AgentPane {
                 "No agent is attached. Run /agent to start one.".into(),
             )];
         };
-        let sandboxed = session.is_sandboxed();
+        let sandboxed = session.sandboxed;
         let home = match resolve_home_dir() {
             Ok(h) => h,
             Err(e) => return vec![TranscriptEntry::Notice(e)],

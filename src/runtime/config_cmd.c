@@ -20,7 +20,7 @@ static const char config_usage[] =
     "          wizard done|skipped, export-crt on|off, export-dest DIR,\n"
     "          export-speed N, export-font-size fit|8..128,\n"
     "          export-autoplay on|off, export-loop on|off,\n"
-    "          export-controls 0..127, fx on|off, fx-speed slow|fast,\n"
+    "          export-controls 0..127, fx on|off, fx-speed 20..100,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB\n";
 
@@ -219,7 +219,14 @@ static int parse_fx_value(int argc, char **argv, char *out, size_t n) {
 }
 
 static int parse_fx_speed_value(int argc, char **argv, char *out, size_t n) {
-    return parse_one_of("fx-speed", "slow", "fast", argc, argv, out, n);
+    int percent = argc == 1 ? backmux_fx_percent(argv[0], false) : 0;
+    if (!percent) {
+        fprintf(stderr, "backmux: error: fx-speed must be a percentage from 20 to 100, slow or fast\n");
+        return -1;
+    }
+    if (!strcmp(argv[0], "fast") || !strcmp(argv[0], "slow")) snprintf(out, n, "%s", argv[0]);
+    else snprintf(out, n, "%d", percent);
+    return 0;
 }
 
 static int parse_fx_attach_value(int argc, char **argv, char *out, size_t n) {
@@ -323,7 +330,7 @@ static const struct setting {
     {"export-loop", parse_export_loop_value, "export-loop is unset: Save Export starts with loop off"},
     {"export-controls", parse_export_controls_value, "export-controls is unset: all 7 HTML player controls are shown (127)"},
     {"fx", parse_fx_value, "fx is unset: special visual effects are off"},
-    {"fx-speed", parse_fx_speed_value, "fx-speed is unset: pane animation speed is fast"},
+    {"fx-speed", parse_fx_speed_value, "fx-speed is unset: animation speed is 100%"},
     {"fx-attach", parse_fx_attach_value, "fx-attach is unset: attach effects (crt-on/decrypt) run when fx is on"},
     {"fx-detach", parse_fx_detach_value, "fx-detach is unset: detach effect (crt-off) runs when fx is on"},
     {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
@@ -399,8 +406,11 @@ int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct
             backmux_sig_note(inv, "backmux: %s\n", s->unset_note);
             return 1;
         }
-        /* The former Medium setting has the same duration as Slow. */
-        if (!strcmp(s->name, "fx-speed") && !strcmp(value, "medium")) strcpy(value, "slow");
+        if (!strcmp(s->name, "fx-speed")) {
+            if (!strcmp(value, "medium")) strcpy(value, "slow");
+            int percent = backmux_fx_percent(value, true);
+            if (percent && isdigit((unsigned char)value[0])) snprintf(value, sizeof(value), "%d", percent);
+        }
         if (!strcmp(s->name, "export-controls")) {
             char *end = NULL;
             errno = 0;

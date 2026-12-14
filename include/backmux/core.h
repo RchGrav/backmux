@@ -5,6 +5,8 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 
+int backmux_capture_gap(const char *log_path, const char *suffix, uint64_t through);
+
 struct sha256_ctx {
     uint32_t h[8];
     uint64_t len;

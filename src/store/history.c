@@ -54,10 +54,47 @@ bool backmux_media_exists(const struct backmux_store *store, const char *id, con
 /* The caller holds the process-store lock until the launch record is removed. */
 int backmux_history_retain_name(const struct backmux_store *store, const struct backmux_run_record *r) {
     if (!backmux_media_exists(store, r->id, ".log") && !backmux_media_exists(store, r->id, ".output") &&
-        !backmux_media_exists(store, r->id, ".thst")) return 0;
+        !backmux_recording_exists(store, r->id)) return 0;
     struct backmux_history history;
     if (backmux_history_read(store, r->id, &history) != 0) return -1;
     if (r->has_name) snprintf(history.name, sizeof(history.name), "%s", r->name);
     history.created_ns = r->created_unix_ns;
     return backmux_history_write(store, r->id, &history);
+}
+
+static bool gap(const struct backmux_store *store, const char *id, const char *suffix, uint64_t *through) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s%s.gap", store->log_dir, id, suffix) != 0) return false;
+    struct stat st;
+    if (lstat(path, &st) || !S_ISREG(st.st_mode)) return false;
+    if (backmux_read_owned_file_capped(path, 32, &text, NULL) != 0) return true;
+    char *end = NULL;
+    errno = 0;
+    uint64_t n = strtoull(text, &end, 10);
+    if (!errno && *text >= '0' && *text <= '9' && !strcmp(end, "\n")) *through = n;
+    free(text);
+    return true;
+}
+
+struct backmux_coverage backmux_coverage_read(const struct backmux_store *store, const char *id) {
+    struct backmux_coverage c = {0};
+    if (!backmux_valid_id(id)) return c;
+    c.log_gap = gap(store, id, ".log", &c.log_end);
+    c.line_gap = gap(store, id, ".thst", &c.line_ns);
+    c.screen_gap = gap(store, id, ".th5", &c.screen_ns);
+    return c;
+}
+
+void backmux_coverage_print(FILE *out, const struct backmux_coverage *c) {
+    if (c->log_gap) fprintf(out, "Incomplete log. Last indexed offset %" PRIu64 " bytes.\n", c->log_end);
+    if (c->line_gap) {
+        fputs("Incomplete line history.", out);
+        if (c->line_ns) fprintf(out, " Last confirmed commit at %" PRIu64 " ns.", c->line_ns);
+        fputc('\n', out);
+    }
+    if (c->screen_gap) {
+        fputs("Incomplete screen history.", out);
+        if (c->screen_ns) fprintf(out, " Last confirmed flush at %" PRIu64 " ns.", c->screen_ns);
+        fputc('\n', out);
+    }
 }

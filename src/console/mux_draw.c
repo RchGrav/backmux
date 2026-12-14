@@ -209,7 +209,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
         rend -= 3;
     }
     if (p->machine[0] && mux_links_reconnecting(m, p->id)) {
-        static const char state[] = " RECONNECTING ";
+        static const char state[] = " RECONNECTING · INPUT DROPPED ";
         int tl = mux_text_cols(state);
         mux_put(m, row, rend - tl < rstart ? rstart : rend - tl, rend - rstart, state, &ST_NB_FLAG);
         return;
@@ -410,7 +410,6 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         want->cursor_visible = false;
     }
     mux_approval_draw(m);
-    mux_fx_osd_draw(m);
     if (!coming_on) {
         draw_bar_line(m, want);
         mux_fx_apply_screen(m, want);

@@ -20,6 +20,7 @@
 #define FALL_S 0.85f /* how long a column takes to leave the screen, at level 1 */
 
 struct melt {
+    struct fx_dots drops;
     float *start; /* one per column */
     float fall;   /* FALL_S for this level */
 };
@@ -29,6 +30,10 @@ static int melt_begin(struct fx *f, const struct backmux_snapshot *in) {
     struct melt *s = f->st;
     s->start = calloc((size_t)f->cols, sizeof(float));
     if (!s->start) return -1;
+    if (fx_dots_init(&s->drops, f->rows, f->cols)) {
+        free(s->start);
+        return -1;
+    }
     uint32_t seed = fx_rand(f);
     float lo = 1e9f, hi = -1e9f;
     for (int c = 0; c < f->cols;) {
@@ -45,7 +50,9 @@ static int melt_begin(struct fx *f, const struct backmux_snapshot *in) {
 }
 
 static void melt_release(struct fx *f) {
-    free(((struct melt *)f->st)->start);
+    struct melt *s = f->st;
+    free(s->start);
+    fx_dots_free(&s->drops);
 }
 
 static void melt_step(struct fx *f, const struct backmux_snapshot *in) {
@@ -56,27 +63,45 @@ static void melt_step(struct fx *f, const struct backmux_snapshot *in) {
 
 static void melt_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
                        struct backmux_snapshot *out) {
-    const struct melt *s = f->st;
+    struct melt *s = f->st;
     if (f->phase == FX_COVERED) {
         fx_fill_under(out, under);
         return;
     }
     const struct backmux_cell *below = fx_under_cells(under, out);
+    fx_dots_clear(&s->drops);
     for (int c = 0; c < f->cols; c++) {
         float u = fx_clamp01((f->t - s->start[c]) / s->fall);
-        int drop = (int)floorf(fx_ease_in_cubic(u) * (float)(f->rows + 1));
+        float distance = fx_ease_in_cubic(u) * (f->rows + 1);
+        int drop = (int)floorf(distance);
+        float fraction = distance - drop;
+        uint32_t h = fx_hash3(0x4215u, c, 0, 0);
         for (int r = 0; r < f->rows; r++) {
             struct backmux_cell *d = fx_at(out, r, c);
             int from = r - drop;
             if (from >= 0) {
                 *d = *fx_get(in, from, c);
-                if (drop > 0 && from < 2) fx_tint(f, d, (struct fx_rgb){0, 0, 0}, 0.0f, 0.25f * (float)(2 - from)); /* the falling edge's shade */
+                if (drop && from == 0)
+                    fx_light(f, d, (struct fx_rgb){104, 200, 255}, 0.5f, 0.04f * (1 - u));
+                /* A moving glyph pulls a tapered strand of its own color
+                 * through the gap above it. Gravity separates the tip. */
+                if (drop && fx_has_text(d) && d->width == 1 && (from == 0 || !fx_has_text(fx_get(in, from - 1, c)))) {
+                    struct fx_rgb color = fx_fg_of(f, d);
+                    float length = u * u * (6 + (h & 15));
+                    float bottom = r * 4 + fraction * 4;
+                    float x = c * 2 + ((h >> 4) & 1);
+                    for (int j = 1; j < length; j++) {
+                        float q = j / length;
+                        if (q > 0.62f && q < 0.9f && length > 7) continue;
+                        fx_dot(&s->drops, x, bottom - j, color, 0.85f - q * 0.63f);
+                    }
+                }
             } else {
                 *d = below ? below[(size_t)r * f->cols + c] : fx_blank();
-                if (r == drop - 1) fx_tint(f, d, (struct fx_rgb){0, 0, 0}, 0.3f, 0.35f); /* the shadow it drops on under */
             }
         }
     }
+    fx_dots_paint(f, &s->drops, out, 0, 1.01f);
 }
 
 /* Why: once the frame has gone, only under shows, and the effect changes nothing in it. */

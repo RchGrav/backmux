@@ -61,16 +61,22 @@ static int add_media(const struct backmux_store *store, struct inventory *items)
         if (strlen(entry->d_name) <= ID_HEX_LEN) continue;
         const char *suffix = entry->d_name + ID_HEX_LEN;
         bool log = !strcmp(suffix, ".log") || !strcmp(suffix, ".output");
-        bool recording = !strcmp(suffix, ".thst");
-        if (!log && !recording) continue;
+        bool recording = backmux_recording_suffix(suffix);
+        bool gap = !strcmp(suffix, ".log.gap") || !strcmp(suffix, ".thst.gap") || !strcmp(suffix, ".th5.gap");
+        if (!log && !recording && !gap) continue;
         struct stat st;
         if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (recording && backmux_recording_duplicate(dirfd(dir), entry->d_name, &st)) continue;
         char id[ID_STR_LEN];
         memcpy(id, entry->d_name, ID_HEX_LEN);
         id[ID_HEX_LEN] = '\0';
         if (!backmux_valid_id(id)) continue;
         struct backmux_session_item *item = append(items, id);
         if (!item) { rc = -1; break; }
+        if (gap) {
+            item->coverage = backmux_coverage_read(store, id);
+            continue;
+        }
         item->log = log;
         item->recording = recording;
         uint64_t bytes = st.st_blocks > 0 && (uint64_t)st.st_blocks <= UINT64_MAX / 512 ? (uint64_t)st.st_blocks * 512 : 0;
@@ -112,7 +118,12 @@ int backmux_session_list(const struct backmux_store *store, struct backmux_sessi
             struct backmux_session_item next = items.items[i++];
             bool log = item.log || next.log, recording = item.recording || next.recording;
             uint64_t log_bytes = item.log_bytes + next.log_bytes, recording_bytes = item.recording_bytes + next.recording_bytes;
-            if (next.has_record || (!item.has_record && next.created_ns < item.created_ns)) item = next;
+            struct backmux_coverage coverage = item.coverage;
+            if (next.coverage.log_gap || next.coverage.line_gap || next.coverage.screen_gap)
+                coverage = next.coverage;
+            if (next.has_record || (!item.has_record && (next.log || next.recording) &&
+                (!(item.log || item.recording) || next.created_ns < item.created_ns))) item = next;
+            item.coverage = coverage;
             item.log = log;
             item.recording = recording;
             item.log_bytes = log_bytes;
@@ -126,6 +137,7 @@ int backmux_session_list(const struct backmux_store *store, struct backmux_sessi
             if (history.name[0]) snprintf(item.name, sizeof(item.name), "%s", history.name);
             if (history.created_ns > 0) item.created_ns = history.created_ns;
         }
+        if (!item.has_record && !item.log && !item.recording) continue;
         items.items[final++] = item;
     }
     qsort(items.items, final, sizeof(*items.items), newest_first);

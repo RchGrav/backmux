@@ -8,6 +8,10 @@ timestamps, and log paths. For a terminal, show the observed program,
 working directory, size, and any hosting shell or foreground workload.
 For a running process, show process group resources when available.
 
+The local launch UID identifies the account that started the process
+or its local relay. The text view lists file and directory owners when
+available. Incomplete history includes the last known coverage when saved.
+
 Use --json for process details as a JSON object. The text view shows
 environment override names. Inspect also reports stored override values.
 [agent]

@@ -21,6 +21,9 @@ Only give --control to a trusted client. It can run programs as your
 account, use vault credentials and change process records and panes.
 Add --policy system to manage sandbox policies and networks. This requires
 the built-in system policy. A file named system.txt overrides that policy.
+The system policy does not grant root privileges. In access.self, mcp_euid
+identifies the server's effective user. The control field reports access
+to MCP controls. The interface shows who controls the ACP session.
 
 Find and run actions
 

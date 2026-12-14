@@ -302,7 +302,8 @@ def credentials():
 
 def administration():
     admin = Client("--control", "--policy", "system")
-    assert admin.action("access.self")["data"]["sandbox_admin"]
+    identity = admin.action("access.self")["data"]
+    assert identity["sandbox_admin"] and identity["mcp_euid"] == os.geteuid()
     assert admin.action("policy.show", name="system")["data"]["origin"] == "builtin"
     admin.action("policy.save", name="demo", text="sandbox on\npermission default allow\n")
     assert admin.action("policy.show", name="demo")["data"]["origin"] == "file"

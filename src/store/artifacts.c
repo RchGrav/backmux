@@ -4,7 +4,7 @@
 
 void backmux_unlink_log_artifacts(const char *log_path) {
     static const char *const suffixes[] = {
-        ".log", ".screen", ".altscreen", ".msgs", ".thst", ".th5", ".th5.tail",
+        ".log.gap", ".thst.gap", ".th5.gap", ".log", ".screen", ".altscreen", ".msgs", ".thst", ".th5", ".th5.tail",
         ".th5.closing", ".output", ".history", ".acp.queue", ".acp.queue.lock", ".acp.name"
     };
     size_t len = strlen(log_path);
@@ -13,6 +13,35 @@ void backmux_unlink_log_artifacts(const char *log_path) {
     for (size_t i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++)
         if (backmux_checked_snprintf(path, sizeof(path), "%.*s%s", (int)(len - 4), log_path, suffixes[i]) == 0)
             unlink(path);
+}
+
+static const char *const recording_parts[] = {".thst", ".th5", ".th5.tail", ".th5.closing"};
+
+bool backmux_recording_suffix(const char *suffix) {
+    for (size_t i = 0; i < sizeof(recording_parts) / sizeof(*recording_parts); i++)
+        if (!strcmp(suffix, recording_parts[i])) return true;
+    return false;
+}
+
+/* During a handoff two names may refer to one allocation. Count it
+ * under the first recording suffix, independent of directory order. */
+bool backmux_recording_duplicate(int dir, const char *name, const struct stat *st) {
+    if (st->st_nlink < 2) return false;
+    for (size_t i = 0; i < sizeof(recording_parts) / sizeof(*recording_parts); i++) {
+        if (!strcmp(name + ID_HEX_LEN, recording_parts[i])) break;
+        char other[ID_STR_LEN + 16];
+        struct stat prev;
+        snprintf(other, sizeof(other), "%.*s%s", ID_HEX_LEN, name, recording_parts[i]);
+        if (!fstatat(dir, other, &prev, AT_SYMLINK_NOFOLLOW) &&
+            prev.st_dev == st->st_dev && prev.st_ino == st->st_ino) return true;
+    }
+    return false;
+}
+
+bool backmux_recording_exists(const struct backmux_store *store, const char *id) {
+    for (size_t i = 0; i < sizeof(recording_parts) / sizeof(*recording_parts); i++)
+        if (backmux_media_exists(store, id, recording_parts[i])) return true;
+    return false;
 }
 
 /* st_blocks reports allocated space in 512-byte units. */
@@ -27,7 +56,7 @@ int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *by
         if (!entry) break;
         const char *name = entry->d_name;
         /* The archive, and the screens beside it. */
-        if (strlen(name) <= ID_HEX_LEN || (strcmp(name + ID_HEX_LEN, ".thst") && strcmp(name + ID_HEX_LEN, ".th5"))) continue;
+        if (strlen(name) <= ID_HEX_LEN || !backmux_recording_suffix(name + ID_HEX_LEN)) continue;
         char id[ID_STR_LEN];
         memcpy(id, name, ID_HEX_LEN);
         id[ID_HEX_LEN] = '\0';
@@ -37,7 +66,7 @@ int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *by
             if (errno == ENOENT) continue;
             break;
         }
-        if (!S_ISREG(st.st_mode) || st.st_blocks <= 0) continue;
+        if (!S_ISREG(st.st_mode) || st.st_blocks <= 0 || backmux_recording_duplicate(fd, name, &st)) continue;
         uint64_t blocks = (uint64_t)st.st_blocks;
         if (blocks > (UINT64_MAX - total) / 512) {
             errno = EOVERFLOW;

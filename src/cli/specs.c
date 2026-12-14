@@ -68,7 +68,8 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"unset", NULL, 2, 2, SPEC_OWN_HELP, "usage: backmux unset <target> <setting>"},
     {"swap", NULL, 1, 2, SPEC_STRICT, "usage: backmux swap <target>,<target>"},
     {"open", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux open [--name <name>] [--cwd <dir>] [--] <cmd...> | <target>"},
-    {"layout", NULL, 1, 3, SPEC_STRICT, "usage: backmux layout list | save <name> | load <name>[@<machine>] | rm <name> | rename <name> <new-name>"},
+    {"layout", NULL, 1, 3, SPEC_STRICT, "usage: backmux layout list | save <name> | load <name>[@<machine>]\n"
+      "       backmux layout default <name> <1-9|off> | rm <name> | rename <name> <new-name>"},
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
     {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
     {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
@@ -121,7 +122,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "settings: detach-size COLS ROWS, chat-name NAME, agents NAME...,\n"
      "          slide on|off, autokey on|off, agent-features on|off,\n"
      "          default-agent ID, start shell|interface, wizard done|skipped,\n"
-     "          export-crt on|off, fx on|off, fx-speed slow|fast,\n"
+     "          export-crt on|off, fx on|off, fx-speed 20..100,\n"
      "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
      "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,

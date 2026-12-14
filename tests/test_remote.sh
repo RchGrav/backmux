@@ -198,6 +198,13 @@ test_remote_reconnect_after_lost_relay() {
   last=$(tail -1 "$TEST_ROOT/lines")
   [ "$last" -gt 25 ] && seq 1 "$last" | cmp -s - "$TEST_ROOT/lines" ||
     { echo "the output is not whole and once (to N $last):" >&2; tr '\n' ' ' <"$TEST_ROOT/lines" >&2; echo >&2; return 1; }
+  "$BACKMUX_TEST_BIN" info lost --json | python3 -c '
+import json, sys
+record = json.load(sys.stdin)
+assert record["local_launch_uid"] == record["uid"]
+assert record["store"] in ("user", "system")
+assert record["lines_incomplete"] and not record["log_incomplete"] and not record["screens_incomplete"]
+' || return 1
   "$BACKMUX_TEST_BIN" end lost >/dev/null || return 1
   wait_status lost 'Exited (129)' || return 1
 }

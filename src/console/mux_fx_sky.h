@@ -41,7 +41,11 @@ enum sky_ground {
     SKY_PUDDLED, /* standing water: keys typed here ripple */
 };
 
+enum sky_event { SKY_CLEAR, SKY_SUN, SKY_FLOCK, SKY_SNOW };
+
 struct sky_pane {
+    enum sky_event event;
+    float event_left; /* seconds until the event or the interval between events ends */
     /* Filled in by the host before each sky_tick. */
     bool used;
     bool shown;                 /* on screen at row, col: it has neighbors */

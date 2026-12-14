@@ -77,6 +77,12 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             return;
         }
     }
+    if (scoped && s->snap_from.cells && (s->snap_from.rows != rows || s->snap_from.cols != cols)) {
+        /* The captured image can extend into an adjacent pane after a split. */
+        mux_fx_slot_clear(s);
+        free(sub_live.cells);
+        return;
+    }
     const struct backmux_snapshot *live = scoped ? &sub_live : &full_live;
     int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);

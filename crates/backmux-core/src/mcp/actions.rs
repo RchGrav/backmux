@@ -195,7 +195,7 @@ impl Runner<'_> {
                         }
                     });
                 return Ok(Reply::ok(
-                    json!({"broker":cfg.session_id,"machine":"local","control":cfg.control,"operator":cfg.caller_sandbox.operator,"sandboxed":cfg.caller_sandbox.sandboxed,"launch_policy":if cfg.sandbox_admin{Some("system")}else{cfg.caller_sandbox.launch_policy_name.as_deref()},"live_policy":live,"sandbox_admin":cfg.admin()}),
+                    json!({"broker":cfg.session_id,"machine":"local","mcp_euid":unsafe { libc::geteuid() },"control":cfg.control,"operator":cfg.caller_sandbox.operator,"sandboxed":cfg.caller_sandbox.sandboxed,"launch_policy":if cfg.sandbox_admin{Some("system")}else{cfg.caller_sandbox.launch_policy_name.as_deref()},"live_policy":live,"sandbox_admin":cfg.admin()}),
                 ));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),

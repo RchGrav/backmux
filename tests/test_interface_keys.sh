@@ -239,7 +239,7 @@ expect host 'myshell'
 "$BM" send host -k C-Space /
 expect host 'idle · controller'
 "$BM" send host '/agent' -k Enter
-expect host 'Esc close'
+expect host 'Esc Close'
 "$BM" send host -k Esc
 "$BM" send host '!seq 7000 7060' -k Enter
 expect host '7059'

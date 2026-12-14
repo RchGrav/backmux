@@ -84,15 +84,17 @@ test_new_pane_fills_the_window_then_the_next() {
 # terminal. A digit goes to that zone and opens the Window Panel as a
 # temporary one: Terminal zones, opened with the prefix, stays. t goes
 # back, and the temporary Window Panel closes; w opens it again. The
-# prefix then T closes Terminal zones.
+# prefix then t closes Terminal zones.
 test_zone_panel_and_an_empty_zone() {
   local i x y zc zr
   "$BACKMUX_TEST_BIN" detach --name zn -- sh -c 'echo ZN-UP; exec cat' >/dev/null || return 1
   start_term term zn 120 30 || return 1
+  "$BACKMUX_TEST_BIN" send term -k t -k T -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait zn --match tT --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
   for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   wait_mouse term || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   read -r zc zr < <(wait_zone_panel term) || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┏━━━━━━┱──────┬──────┐' --timeout 5000 >/dev/null || { echo "zone 1 is not in heavy lines" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   read -r x y < <(zone_cell 1 3 "$zc" "$zr")
@@ -114,7 +116,7 @@ test_zone_panel_and_an_empty_zone() {
   wait_gone term 'Window Panel' || { echo "t did not close the temporary Window Panel" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term w || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "w did not open the Window Panel" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   wait_gone term 'Terminal zones' || return 1
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Window Panel' || return 1
@@ -167,7 +169,7 @@ test_zone_panel_drop() {
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   read -r zc zr < <(wait_zone_panel term) || return 1
   read -r c r < <(screen_pos_last term mb) || return 1
   read -r x y < <(zone_cell 5 1 "$zc" "$zr")
@@ -202,7 +204,7 @@ test_map_panels_float() {
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   read -r c r < <(wait_zone_panel term) || return 1
   read -r wc wr < <(screen_pos_last term 'Window Panel') || { echo "opening Terminal zones closed the Window Panel" >&2; return 1; }
   [ "$c" = "$((wc + 49))" ] || { echo "Terminal zones is not beside the Window Panel: $c, $wc" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -212,7 +214,7 @@ test_map_panels_float() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 10)),$((r - 6))" || return 1
   wait_gone term 'Terminal zones' || return 1
   out_has 'Window Panel' "$BACKMUX_TEST_BIN" peek term || { echo "closing Terminal zones closed the Window Panel" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   for i in $(seq 1 30); do [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] && break; sleep 0.1; done
   [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] || { echo "Terminal zones did not open where it was put" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end fa term "$(slot_name 11B)" >/dev/null 2>&1 || true

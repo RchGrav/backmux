@@ -60,6 +60,7 @@ static void moves_cell(const struct backmux_cell *c, char *text, th_rec_cell *ou
 /* A failed recorder lets go: the terminal goes on, and what reached the
  * file stays readable. */
 static void moves_fail(struct backmux_recorder *r) {
+    (void)backmux_capture_gap(r->log_path, ".th5", r->moves_through);
     if (r->moves) th_rec_abort(r->moves);
     r->moves = NULL;
 }
@@ -67,10 +68,11 @@ static void moves_fail(struct backmux_recorder *r) {
 void record_moves_open(struct backmux_recorder *r, const char *th5, uint64_t now, bool spool) {
     int rows = 0, cols = 0;
     backmux_screen_size(r->screen, &rows, &cols);
-    if (rows <= 0 || cols <= 0) return;
+    if (rows <= 0 || cols <= 0) { moves_fail(r); return; }
     if ((spool ? th_rec_create_spool(th5, (uint16_t)rows, (uint16_t)cols, now, &r->moves)
                : th_rec_append(th5, (uint16_t)rows, (uint16_t)cols, now, BACKMUX_MOVES_LEVEL, &r->moves)) != TH_OK) {
         r->moves = NULL;
+        moves_fail(r);
         return;
     }
     r->moves_rows = rows;
@@ -305,6 +307,7 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
         !moves_metadata(r, screen, now, modes.mouse != BACKMUX_MOUSE_NONE) ||
         th_rec_flush(r->moves) != TH_OK)
         moves_fail(r);
+    else r->moves_through = now;
 }
 
 /* A program that draws a synchronized update (DEC mode 2026) asks that the
@@ -369,7 +372,10 @@ void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish) {
     if (!r->moves) return;
     if (finish && r->moves_held_until_ns) record_moves_hold(r, now, false);
     if (!r->moves) return;
-    if (finish) (void)th_rec_finish(r->moves, now);
+    if (finish) {
+        if (th_rec_finish(r->moves, now) != TH_OK)
+            (void)backmux_capture_gap(r->log_path, ".th5", r->moves_through);
+    }
     else th_rec_abort(r->moves);
     r->moves = NULL;
 }

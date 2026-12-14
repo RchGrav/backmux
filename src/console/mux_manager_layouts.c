@@ -81,7 +81,7 @@ static bool name_byte(unsigned char b) {
 }
 
 /* The keys of a layout's name while it is typed (a text field,
- * mux_field.h), n on any row, and Enter, e, s and d (or Delete, twice) on
+ * mux_field.h), n on any row, and Enter, e, a, s and d (or Delete, twice) on
  * a layout's row. True when the key was a layout's. */
 bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
@@ -130,8 +130,8 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         m->fl = FL_NONE; /* the list closes so the layout shows */
         if (mux_layout_load(m, machine[0] ? machine : NULL, name, -1, NULL, &why)) mux_notice(m, "%s", m->layout_result);
         else mux_notice(m, "%s", why ? why : "cannot load the layout");
-    } else if (key[0] == 'e') { /* the layout page (mux_form_layout.c) */
-        mux_form_layout_open(m);
+    } else if (key[0] == 'e' || (key[0] == 'a' && !machine[0])) {
+        mux_form_layout_open(m, key[0] == 'a');
     } else if (machine[0] && key[0] == 's') { /* section 8, rule 12 */
         snprintf(manager->status, sizeof(manager->status), "A layout of %.64s: n saves the zone in view as a layout here.",
                  machine);
@@ -168,10 +168,10 @@ void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *s
     snprintf(label, sizeof(label), "%s%s%s", name, machine[0] ? "@" : "", machine);
     for (int z = 0; z < MUX_ZONES; z++)
         if (!strcmp(m->zone_layout[z], label))
-            snprintf(in + strlen(in), sizeof(in) - strlen(in), "%s%d", in[0] ? ", " : ", loaded in zone ", z + 1);
+            snprintf(in + strlen(in), sizeof(in) - strlen(in), "%s%d", in[0] ? ", " : ", in zone ", z + 1);
     int az = machine[0] ? 0 : mux_layout_autoload_zone(m, name);
-    if (az && strcmp(m->zone_layout[az - 1], label)) /* a zone it is loaded in loads it at start: no need to say */
-        snprintf(auto_in, sizeof(auto_in), "; zone %d loads it at start", az);
+    if (az) snprintf(auto_in, sizeof(auto_in), ", default for zone %d", az);
+    else snprintf(auto_in, sizeof(auto_in), ", manual load");
     if (!machine[0]) came_from(name, from, sizeof(from));
     if (machine[0]) snprintf(what, wn, "Layout of %s%s: Enter attaches its running terminals here", machine, in);
     else snprintf(what, wn, "Saved layout%s%s%s%s", in, auto_in, from[0] ? "; panes saved from " : "", from);

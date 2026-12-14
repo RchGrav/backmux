@@ -190,6 +190,7 @@ static void draw_disk(const struct fx *f, struct vortex *s, float rs, float brig
         const struct mote *m = &s->disk[i];
         float co = cosf(m->phase), si = sinf(m->phase);
         float x = m->radius * k * co, y = m->radius * k * si * DISK_TILT;
+        y -= x * 0.18f;
         float doppler = 1.0f - 0.55f * co; /* the side moving toward the viewer is brighter */
         struct fx_rgb c = fx_heat(fx_clamp01(0.35f + 0.6f * m->heat * doppler));
         if (hypotf(x, y) < rs * 0.98f && (si < 0.0f || m->radius * k < rs)) continue; /* inside, or behind, the hole */
@@ -197,7 +198,21 @@ static void draw_disk(const struct fx *f, struct vortex *s, float rs, float brig
         if (si < 0.0f && m->radius * k > rs) { /* the far side, bent up over the top */
             float rl = rs * (1.25f + 0.22f * (m->radius - 1.45f));
             float lx = rl * co, ly = -sqrtf(fmaxf(0.0f, rl * rl - lx * lx));
-            fx_dot(d, (s->cx + lx) * 2.0f, (s->cy + ly / FX_ASPECT) * 4.0f, c, bright * fx_clamp01(0.4f * doppler));
+            fx_dot(d, (s->cx + lx) * 2.0f, (s->cy + (ly - lx * 0.18f) / FX_ASPECT) * 4.0f, c, bright * fx_clamp01(0.64f * doppler));
+        }
+    }
+    /* The two images of the far rim bend around opposite sides of the shadow. */
+    if (rs < k * 1.8f) {
+        int steps = (int)(rs * 11) + 12;
+        for (int i = 0; i <= steps; i++) {
+            float a = FX_PI * i / steps, u = cosf(a), v = sinf(a);
+            float x = 1.65f * u * rs;
+            struct fx_rgb rim = fx_lerp((struct fx_rgb){179,215,255}, (struct fx_rgb){255,113,45}, 0.5f + u * 0.5f);
+            for (int side = -1; side <= 1; side += 2) {
+                float y = rs * v * (side < 0 ? -1.36f : 1.14f) - x * 0.18f;
+                fx_dot(d, (s->cx + x) * 2, (s->cy + y / FX_ASPECT) * 4, rim,
+                       bright * (side < 0 ? 0.85f : 0.50f) * (1 - 0.25f * u));
+            }
         }
     }
     int n = (int)(rs * 14.0f) + 24; /* the photon ring */
@@ -248,12 +263,18 @@ static void paint_swallow(struct fx *f, struct vortex *s, const struct backmux_s
                 else fx_tint(f, d, VOID, fade, fx_max(fade, dusk));
             }
             float z = fx_smoothstep(rs * 3.0f, rs * 1.02f, r); /* redshift toward the edge */
-            fx_tint(f, d, REDSHIFT, 0.85f * z, 0.3f * z * z);
+            fx_tint(f, d, REDSHIFT, 0.85f * z, 0.16f * z * z);
+            if (rs > 0.3f && z > 0) {
+                float x = col + 0.5f - s->cx;
+                float y = (row + 0.5f - s->cy) * FX_ASPECT + x * 0.18f;
+                float band = 1 - fx_smoothstep(0, rs * 0.82f, fabsf(y));
+                fx_light(f, d, RING, 0, z * (0.10f + band * 0.22f));
+            }
         }
     fx_dots_clear(&s->dots);
     float bright = fx_smoothstep(0.15f, 1.2f, f->t);
     if (rs > 0.3f) draw_disk(f, s, rs, bright);
-    fx_dots_paint(f, &s->dots, out, 0.25f, 0.0f);
+    fx_dots_paint(f, &s->dots, out, 0.04f, 0.0f);
     if (f->t > T_SWALLOW) { /* the collapse: a point pulsing as it shrinks */
         static const uint32_t pulse[] = {0x25e6, 0x25ce, 0x25c9, 0x25cf, 0x25c9, 0x25ce};
         float u = (f->t - T_SWALLOW) / T_COLLAPSE;

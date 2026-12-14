@@ -22,7 +22,7 @@ test_zone_panel_double_click() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1 # a second pane: the terminal reports the mouse
   for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   wait_mouse term || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   read -r zc zr < <(wait_zone_panel term) || return 1
   read -r x y < <(zone_cell 1 3 "$zc" "$zr")
   "$BACKMUX_TEST_BIN" send term --mouse "click,$x,$y" || return 1

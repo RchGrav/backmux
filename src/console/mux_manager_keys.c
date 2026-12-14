@@ -264,6 +264,14 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
         if (row < manager->list_top || row >= manager->list_top + manager->list_rows || col < manager->list_x ||
             col >= manager->list_x + manager->list_w || at >= manager->count) return;
         m->dirty = true;
+        if (manager->tab == TAB_LAYOUTS && col >= manager->layout_default_x) {
+            if (!busy && !manager->filtering && !manager->items[at].machine[0]) {
+                manager->selected = at;
+                mux_manager_selected(m);
+                (void)mux_manager_layout_key(m, (const unsigned char *)"a", 1);
+            }
+            return;
+        }
         int column = column_at(manager, col);
         if (column < 0) column = COL_NAME;
         if (b & 16) {

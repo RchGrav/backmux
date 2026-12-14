@@ -244,6 +244,45 @@ PY
   [ "$(cat "$HOME/sizes")" = $'50 28\n101 28\n50 28' ] || { cat "$HOME/sizes" >&2; return 1; }
 }
 
+test_zoomed_terminal_resize() {
+  local b="$BACKMUX_TEST_BIN" dir="$HOME/.config/backmux/layouts" pair width height
+  mkdir -p "$dir" || return 1
+  printf '# Backmux layout 7\nview 0 0 6 6\npane 1A one\npane 9A nine\npane 9D target\n' >"$dir/full" || return 1
+  cat >"$HOME/size.py" <<'PY'
+import os, signal, sys
+
+def resized(*args):
+    cols, rows = os.get_terminal_size()
+    print(f"\033[2J\033[H9D size {cols}x{rows}", flush=True)
+
+signal.signal(signal.SIGWINCH, resized)
+resized()
+for line in sys.stdin:
+    print("Received", line.strip(), flush=True)
+PY
+  actor_chown "$HOME/.config" || return 1
+  "$b" config set slide off || return 1
+  "$b" -dt --name host --size 156 48 -- "$BACKMUX_TEST_REAL_BIN" shell --name first /bin/sh || return 1
+  "$b" wait host --match first --timeout 5000 || return 1
+  "$b" layout load full || return 1
+  "$b" wait host --match target --timeout 4000 || return 1
+  "$b" send host --mouse 'press,148,43' --mouse 'release,148,43' -k C-Space -k z || return 1
+  "$b" wait host --regex '9D .*ZOOM.*target' --timeout 4000 || return 1
+  "$b" send target 'exec python3 ~/size.py' --enter || return 1
+  "$b" wait host --match '9D size 156x46' --timeout 4000 || return 1
+  for pair in 84x27 156x48 35x10 155x50; do
+    width=${pair%x*}
+    height=${pair#*x}
+    "$b" resize host "$width" "$height" || return 1
+    "$b" wait host --match "9D size ${width}x$((height - 2))" --timeout 4000 || return 1
+    "$b" peek host | grep -q '9D .*target' || { "$b" peek host >&2; return 1; }
+    "$b" send host "$pair" --enter || return 1
+    "$b" wait host --match "Received $pair" --timeout 3000 || return 1
+  done
+  "$b" send host -k C-Space -k z || return 1
+  "$b" wait host --regex '1A .*one.*9A .*nine.*9D .*target' --timeout 4000 || return 1
+}
+
 test_motion_zone() {
   local b="$BACKMUX_TEST_BIN"
   "$b" config set slide on || return 1
@@ -253,7 +292,7 @@ test_motion_zone() {
   "$b" wait host --match first --timeout 5000 || return 1
   "$b" send first "echo ZONE'_READY'" --enter || return 1
   "$b" wait host --match ZONE_READY --timeout 5000 || return 1
-  "$b" send host -k C-Space -k T || return 1
+  "$b" send host -k C-Space -k t || return 1
   "$b" wait host --match 'Terminal zones' --timeout 5000 || return 1
   "$b" send host -k Right || return 1
   "$b" wait host --match 'No processes here' --timeout 2000 || { "$b" peek host >&2; return 1; }

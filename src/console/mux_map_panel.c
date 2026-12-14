@@ -256,7 +256,7 @@ void mux_windows_panel_draw(struct mux *m) {
     if (!dragging && sel >= 0 && mux_slot_rank(sel) / 36 == mux_view_zone(m)) {
         int cy = r0 + (sel / MUX_MAP - zy) * (QH + 1) + 1;
         int cx = c0 + (sel % MUX_MAP - zx) * (QW + 1) + 1;
-        for (int j = 0; j < QH; j++) comp_invert(m->comp, cy + j, cx, QW);
+        for (int j = 0; j < QH; j++) comp_restyle(m->comp, cy + j, cx, QW, &ST_SEL);
     }
     /* each window that its H or V divides: its [|] or [-] on its top border */
     for (int w = 0; w < MUX_MAX_WINDOWS; w++) {

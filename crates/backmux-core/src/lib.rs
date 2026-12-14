@@ -20,6 +20,7 @@ pub mod sandbox;
 mod settings;
 pub mod ui;
 pub mod vault;
+mod weather;
 
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).
 pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;

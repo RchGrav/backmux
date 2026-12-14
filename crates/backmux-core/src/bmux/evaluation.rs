@@ -118,10 +118,15 @@ fn sandbox(entry: &AgentEntry, root: &Path, token: &str) -> Result<Command> {
     }
     let mut argv = argv.clone();
     harness::resolve_package(id, &cache, Path::new("/work"), &mut argv)?;
+    // Bubblewrap resolves its mount sources in a separate process.
+    #[cfg(target_os = "linux")]
+    let exe = format!("/proc/{}/exe", std::process::id());
+    #[cfg(not(target_os = "linux"))]
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     cmd.envs(env.iter().map(|(k, v)| (k, v)))
         .env("BMUX_SESSION_TOKEN", token)
         .arg("--ro-bind")
-        .arg(std::env::current_exe().map_err(|e| e.to_string())?)
+        .arg(exe)
         .arg("/tools/backmux")
         .arg("--ro-bind")
         .arg(root.join("model"))

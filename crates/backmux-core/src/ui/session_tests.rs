@@ -488,3 +488,14 @@ fn watcher_buffers_commands_for_new_session_and_sanitizes_stop_reason_and_option
     })));
     assert!(end.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m == "The turn ended: weird.")));
 }
+
+#[test]
+fn sandbox_status_requires_broker_evidence() {
+    let mut s = Session::new(target(true));
+    s.apply_backmux_meta(&json!({"role": "controller"}));
+    assert_eq!(s.sandboxed, None);
+    s.apply_backmux_meta(&json!({"sandboxed": false}));
+    assert_eq!(s.sandboxed, Some(false));
+    s.apply_backmux_meta(&json!({"sandboxed": true}));
+    assert_eq!(s.sandboxed, Some(true));
+}

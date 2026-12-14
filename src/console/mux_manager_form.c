@@ -210,7 +210,22 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
     mux_put(m, y + h - 3, x + 2, w - 4, g->status[0] ? g->status : about ? about : "", g->status[0] ? &ST_BAD : &ST_BOX_DIM);
     int used = 0;
     const char *keys[][2] = {{"Up/Down", "Field"}, {"Space", "Change"}, {"Ctrl-O", "Browse"}, {"Ctrl-U", "Clear"}, {"Enter", "Save"}, {"Esc", "Cancel"}};
+    if (g->page == PAGE_LAYOUT) {
+        bool choice = d->kind(g, g->form_field) == PAGE_CHOICE;
+        if (g->page_fixed) {
+            mux_put(m, y + h - 2, x + 2, w - 4, "Esc Close", &ST_KEY);
+            return;
+        }
+        if (w < 40) {
+            mux_put(m, y + h - 2, x + 2, w - 4, choice ? "Space  Enter Save  Esc" : "Tab  Enter Save  Esc", &ST_KEY);
+            return;
+        }
+        if (w < 55) keys[0][0] = "Tab";
+        if (choice) keys[1][1] = "Zone";
+        choices = choice;
+    }
     for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        if (g->page == PAGE_LAYOUT && ((i == 0 && choices && w < 52) || (i == 3 && (choices || w < 55)))) continue;
         if (i == 1 && !choices) continue;
         if (i == 2 && !(g->page == PAGE_PROCESS && g->form_field == FORM_WORKING)) continue;
         used += mux_put(m, y + h - 2, x + 2 + used, w - 4 - used, keys[i][0], &ST_KEY) + 1;

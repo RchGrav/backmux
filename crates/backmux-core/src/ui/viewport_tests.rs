@@ -194,8 +194,8 @@ fn startup_pins_footer_to_bottom_and_transcript_flows_downward_from_row_zero() {
     draw_chrome(&mut term, 0, "", 24);
 
     assert_eq!(term.get_frame().area(), Rect::new(0, 20, 80, 4));
-    assert_eq!(shared.row_text(0), "welcome 00");
-    assert_eq!(shared.row_text(3), "welcome 03");
+    assert_eq!(shared.row_text(0), " welcome 00");
+    assert_eq!(shared.row_text(3), " welcome 03");
     for y in 4..20 {
         assert_eq!(shared.row_text(y), "", "unexpected content on row {y}");
     }
@@ -212,37 +212,37 @@ fn popup_shrink_repaints_transcript_with_zero_blank_gap_and_zero_scrollback_dupl
     push_numbered(&mut term, &mut history, 25, "tx");
     draw_chrome(&mut term, 0, "", 24);
 
-    assert_eq!(shared.scrollback(), ["tx 00", "tx 01", "tx 02", "tx 03", "tx 04"]);
-    assert_eq!(shared.row_text(0), "tx 05");
-    assert_eq!(shared.row_text(19), "tx 24");
+    assert_eq!(shared.scrollback(), [" tx 00", " tx 01", " tx 02", " tx 03", " tx 04"]);
+    assert_eq!(shared.row_text(0), " tx 05");
+    assert_eq!(shared.row_text(19), " tx 24");
 
     // Grow for 9-row permission box/menu: overlays rows 11..20, shows latest tx above it,
     // does NOT push duplicate rows into scrollback.
     assert!(term.resize_if_needed(13, 24, &history, || shared.clone()).unwrap());
     draw_chrome(&mut term, 9, "PERM", 24);
     assert_eq!(shared.scrollback().len(), 5);
-    assert_eq!(shared.row_text(0), "tx 14");
-    assert_eq!(shared.row_text(10), "tx 24");
+    assert_eq!(shared.row_text(0), " tx 14");
+    assert_eq!(shared.row_text(10), " tx 24");
 
     // Shrink back to 4: repaints tx 05..tx 24 across rows 0..20 with ZERO blank gap!
     assert!(term.resize_if_needed(4, 24, &history, || shared.clone()).unwrap());
     draw_chrome(&mut term, 0, "", 24);
     assert_eq!(term.get_frame().area(), Rect::new(0, 20, 80, 4));
-    assert_eq!(shared.row_text(0), "tx 05");
-    assert_eq!(shared.row_text(19), "tx 24");
+    assert_eq!(shared.row_text(0), " tx 05");
+    assert_eq!(shared.row_text(19), " tx 24");
     assert!(shared.row_text(20).starts_with("────"));
-    assert_eq!(shared.scrollback(), ["tx 00", "tx 01", "tx 02", "tx 03", "tx 04"]);
+    assert_eq!(shared.scrollback(), [" tx 00", " tx 01", " tx 02", " tx 03", " tx 04"]);
 
     // Subsequent lines continue seamlessly without duplicating any scrollback row.
     let more = vec![Line::from("NEW_A"), Line::from("NEW_B")];
     history.extend(more.iter().cloned());
     term.append_transcript(&more, &history).unwrap();
-    assert_eq!(shared.row_text(17), "tx 24");
-    assert_eq!(shared.row_text(18), "NEW_A");
-    assert_eq!(shared.row_text(19), "NEW_B");
+    assert_eq!(shared.row_text(17), " tx 24");
+    assert_eq!(shared.row_text(18), " NEW_A");
+    assert_eq!(shared.row_text(19), " NEW_B");
     assert_eq!(
         shared.scrollback(),
-        ["tx 00", "tx 01", "tx 02", "tx 03", "tx 04", "tx 05", "tx 06"]
+        [" tx 00", " tx 01", " tx 02", " tx 03", " tx 04", " tx 05", " tx 06"]
     );
 }
 
@@ -263,21 +263,21 @@ fn reflow_on_resize_reprints_once_with_zero_scrollback_duplication_and_no_old_ru
         .unwrap();
     draw_chrome(&mut term, 0, "", 20);
     assert_eq!(term.get_frame().area(), Rect::new(0, 16, 60, 4));
-    assert_eq!(shared.row_text(15), "That is everything.");
+    assert_eq!(shared.row_text(15), " That is everything.");
 
     shared.resize(100, 30);
     term.reflow_on_resize(100, 30, 4, &history, || shared.clone())
         .unwrap();
     draw_chrome(&mut term, 0, "", 30);
     assert_eq!(term.get_frame().area(), Rect::new(0, 26, 100, 4));
-    assert_eq!(shared.row_text(25), "That is everything.");
+    assert_eq!(shared.row_text(25), "  That is everything.");
     assert!(shared.row_text(29).starts_with("idle · no agent"));
 
     // Scrollback + visible transcript contains EVERY line exactly ONCE and zero footer rules!
     let all = shared.all_transcript_lines(26);
     assert_eq!(all.iter().filter(|l| l.contains("Detail line 001")).count(), 1, "{all:?}");
     assert_eq!(all.iter().filter(|l| l.contains("Detail line 040")).count(), 1, "{all:?}");
-    assert_eq!(all.iter().filter(|l| *l == "That is everything.").count(), 1, "{all:?}");
+    assert_eq!(all.iter().filter(|l| *l == "  That is everything.").count(), 1, "{all:?}");
     assert!(!all.iter().any(|l| l.starts_with("────")), "old rule in scrollback: {all:?}");
     assert!(!all.iter().any(|l| l == ">"), "old prompt in scrollback: {all:?}");
 
@@ -285,7 +285,7 @@ fn reflow_on_resize_reprints_once_with_zero_scrollback_duplication_and_no_old_ru
     let tail = vec![Line::from("AFTER_RESIZE")];
     history.extend(tail.iter().cloned());
     term.append_transcript(&tail, &history).unwrap();
-    assert_eq!(shared.row_text(25), "AFTER_RESIZE");
+    assert_eq!(shared.row_text(25), "  AFTER_RESIZE");
 }
 
 #[test]
@@ -299,12 +299,12 @@ fn scrollback_keeps_its_place_through_output_and_resize_then_returns_to_live_tex
     let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
     assert!(term.scroll_event(&key(KeyCode::PageUp), &history).unwrap());
     let first = shared.row_text(0);
-    assert_eq!(first, "line 21");
+    assert_eq!(first, " line 21");
     push_numbered(&mut term, &mut history, 5, "new");
     assert_eq!(shared.row_text(0), first);
     shared.resize(40, 18);
     term.reflow_on_resize(40, 18, 4, &history, || shared.clone()).unwrap();
-    assert_eq!(shared.row_text(0), first);
+    assert_eq!(shared.row_text(0), first.trim_start());
     assert!(!term.scroll_event(&key(KeyCode::Char('q')), &history).unwrap());
     assert_eq!(shared.row_text(13), "new 04");
     assert_eq!(term.reading_hint(), None);

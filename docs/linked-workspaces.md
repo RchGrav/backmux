@@ -389,10 +389,9 @@ when they are built.
    prefix key such as Ctrl-Space |, and returns to a plain attach when one
    pane remains (`src/console/attach.c`, `src/console/mux.c`).
 7. Ctrl-Space x exits: every pane detaches and its process keeps running.
-   A terminal starts with its own shell and loads no layout. A layout
-   holds one zone and loads into the zone in view; each zone loads the
-   layout last loaded or saved in it when `backmux shell` starts as the
-   machine's first terminal (`src/console/mux_layouts.c`).
+   Each terminal starts with its own shell. Only the first terminal loads
+   the default layouts set for this machine’s zones. Saving or loading a
+   layout leaves startup unchanged (`src/console/mux_layouts.c`).
 8. Opening chat in another terminal moves the chat window there, with its
    unsent draft ([Interactive controls](backmux.md)). The chat window writes both sides
    of the conversation to `chat/<name>.log` (`src/console/mux_chat.c`).

@@ -1,51 +1,33 @@
-# tests/test_attach.sh - where an attach or launch from the Record Manager
-# puts its pane (docs/map-spec.md, section 8): the active pane's place, the
-# rest of several tagged rows where a new pane goes, and with no pane
-# on screen the window on screen. Sourced by test_backmux.sh, which
-# registers these with run_test; it uses the helpers of test_backmux.sh
-# (start_term, pick_pane, add_pane, mux_slots, wait_mouse), test_screen.sh
-# (mux_viewport) and test_map.sh (slot_name, wait_slots, panel_rows,
-# open_windows_panel, screen_pos_last). Why a file of its own: the 500-line
-# rule (AGENTS.md).
-
-# An attach takes the active pane's place: a shell waiting at its prompt
-# there is ended (its record stays), a running pane is detached and runs
-# on, and a process already on the screen trades places with the pane.
-test_attach_takes_the_active_pane_place() {
-  local shell n i
-  for n in ta tb tc; do "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1; done
+# Record Manager placement. The map lists subquads alphabetically.
+test_attach_preserves_existing_panes() {
+  local n ac ar
+  for n in ta tb tc td te; do
+    "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1
+  done
   start_term term ta 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
-  shell=$(slot_name 11D)
-  [ -n "$shell" ] || { echo "Ctrl-Space Enter opened no terminal: $(mux_slots)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  # into the new pane's shell: ended, and its record kept
-  pick_pane term mark-tb || return 1
-  wait_slots "11A:ta 11D:tb " || return 1
-  for i in $(seq 1 30); do out_has "Running .* $shell\$" "$BACKMUX_TEST_BIN" list || break; sleep 0.1; done
-  if out_has "Running .* $shell\$" "$BACKMUX_TEST_BIN" list; then echo "the shell taken over still runs" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" inspect "$shell" >/dev/null 2>&1 || { echo "the shell's record is gone" >&2; return 1; }
-  # onto a running pane: it is detached and runs on
-  pick_pane term mark-tc || return 1
-  wait_slots "11A:ta 11D:tc " || return 1
-  out_has 'Running .* tb$' "$BACKMUX_TEST_BIN" list || { echo "the detached pane's process stopped" >&2; return 1; }
-  # a process already on the screen: the two trade places
+  pick_pane term mark-tb "[" && wait_slots "11A:ta 11D:tb " || return 1
+  # Leave the Window Panel cursor on 2A without opening pane 2.
+  open_windows_panel term 30 || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || return 1
+  read -r ac ar < <(screen_pos_last term 'ta ') || return 1
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((ac + 16)),$((ar - 1))" || return 1
+  pick_pane term mark-tc && wait_slots "11A:ta 11B:tc 11D:tb " || return 1
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
+  wait_gone term 'Window Panel' || return 1
+  pick_pane term mark-td && wait_slots "11A:ta 11B:tc 11C:td 11D:tb " || return 1
   pick_pane term mark-ta || return 1
-  wait_slots "11A:tc 11D:ta " || return 1
-  out_has 'Running .* tc$' "$BACKMUX_TEST_BIN" list || return 1
-  "$BACKMUX_TEST_BIN" end ta tb tc term "$shell" >/dev/null 2>&1 || true
+  "$BACKMUX_TEST_BIN" send term still-here --enter || return 1
+  "$BACKMUX_TEST_BIN" wait ta --match still-here --timeout 5000 >/dev/null || return 1
+  wait_slots "11A:ta 11B:tc 11C:td 11D:tb " || return 1
+  pick_pane term mark-te && wait_slots "11A:ta 11B:tc 11C:td 11D:tb 12A:te " || return 1
+  "$BACKMUX_TEST_BIN" end ta tb tc td te term >/dev/null 2>&1 || true
 }
 
-# Enter on several tagged rows: the first takes the active pane's place,
-# the rest go where a new pane goes, so none detaches another.
 test_tagged_rows_open_beside_each_other() {
   local i n
-  for n in ua ub uc; do "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1; done
+  "$BACKMUX_TEST_BIN" detach --name ua -- /bin/sh >/dev/null || return 1
+  for n in ub uc; do "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c "echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1; done
   start_term term ua 120 30 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
-  "$BACKMUX_TEST_BIN" wait term --idle 300 --timeout 3000 >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   for n in ub uc; do
@@ -61,9 +43,10 @@ test_tagged_rows_open_beside_each_other() {
   "$BACKMUX_TEST_BIN" wait term --match '2 tagged' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   wait_gone term 'Record Manager' || return 1
-  for i in $(seq 1 50); do mux_slots | grep -Eq '^11A:ua 11B:u[bc] 11D:u[bc] $' && break; sleep 0.1; done
   mux_slots | grep -Eq '^11A:ua 11B:u[bc] 11D:u[bc] $' || { echo "tagged rows: $(mux_slots)" >&2; return 1; }
   [ "$(slot_name 11B)" != "$(slot_name 11D)" ] || return 1
+  "$BACKMUX_TEST_BIN" send ua 'printf "SURVIVED-%s\n" ATTACH' --enter || return 1
+  "$BACKMUX_TEST_BIN" wait ua --match SURVIVED-ATTACH --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" end ua ub uc term >/dev/null 2>&1 || true
 }
 

@@ -242,7 +242,7 @@ check the sizes received by processes.
 3. **Ctrl-Space 1–9.** The window goes to that pane of the zone on screen,
    and its first process becomes active. For an empty pane, a notice says
    "pane N is empty".
-4. **Ctrl-Space T.** Terminal zones opens (section 10). Arrows select
+4. **Ctrl-Space t.** Terminal zones opens (section 10). Arrows select
    an adjacent zone. Digits select a numbered zone. Switching restores
    that zone’s window, or keeps the current window on a first visit.
 
@@ -291,25 +291,13 @@ panes 1–9 and tries A, D, B, C in each. An offscreen placement displays
 its address and preserves window position and focus. A full zone refuses
 the pull. A linked stream checks for room again when it connects.
 
-For an ordinary local attach or launch, placement depends on the active
-process.
+A local attachment or launch uses the same free subquads as a new
+terminal (section 7). Each tagged process that opens a pane follows
+the same order. Existing processes and idle shells keep their places.
+Selecting a visible process gives it keyboard focus in its current pane.
 
-1. A shell waiting at its prompt is ended (`backmux end`). Its process
-   record and launch recipe stay. Backmux reads this from the kernel: the
-   process is a shell started without a command, its terminal's foreground
-   process group is the shell's own, and it has no child processes. Why:
-   that shell holds no work, and it is what a new process leaves; a new
-   terminal and then an attach puts the process where it was.
-2. Any other process keeps running. When the incoming process is already
-   attached to this terminal, the two trade places. Otherwise the process that
-   was there detaches and keeps running.
-3. With no active process, the incoming process goes where a new process goes
-   (section 7).
-4. With no process on screen (an empty pane shown from a map panel, or the
-   window moved onto empty subquads), the incoming process goes into the first
-   free subquad on screen, and the active process, out of sight, stays where it
-   is. A process already attached here moves there. Why: the
-   person is looking at that empty pane, so it is the place they chose.
+The Window Panel cursor does not set the destination. If you open an
+empty window before attaching, Backmux uses its first free subquad.
 
 When a process leaves, its home becomes free and its pane is divided again
 by section 4.
@@ -379,7 +367,7 @@ a process from one panel into the other.
 
 **The Window Panel** shows the nine panes of a zone. Each pane contains
 four subquads. Heavy lines outline the window or the zoomed process.
-Selection reverses the colors of one full subquad, including blank cells.
+The green selection covers one full subquad, including blank cells.
 The program strip and name stay within the window outline when it
 crosses a process area. When only the name fits, the program color fills
 that clipped area, including the space after the name.
@@ -442,9 +430,9 @@ pane border to leave room for the window handles.
   "(?) Help" in the Window Panel and "(?)" in Terminal zones.
 
 **Terminal zones** opens with a click on the right map, with
-Ctrl-Space T, with z or t on the Window Panel, or from a drag (above).
+Ctrl-Space t, with z or t on the Window Panel, or from a drag (above).
 Each zone is owned by one terminal, so the panel is named for them.
-Ctrl-Space w and Ctrl-Space T toggle a panel as its map on the bar does.
+Ctrl-Space w and Ctrl-Space t toggle a panel as its map on the bar does.
 The keys between the panels (z or t on the Window Panel; 1–9, Enter or w
 on Terminal zones) open a closed panel as a temporary one: its map
 stays dark, and it closes when the keys go back. An open panel only takes
@@ -512,7 +500,7 @@ and only Z has traded with X.
 
 1. Ctrl-Space k ends the active process. The `[x]` control at the right end of
    a process's name bar does the same for that process.
-2. A shell waiting at its prompt (section 8, rule 1) ends at once.
+2. A shell waiting at its prompt ends at once.
 3. For running programs, Backmux opens a centered dialog. Enter or Terminate confirms.
    Esc or Cancel dismisses the dialog. Clicking the close control again leaves the dialog open.
 4. Ending is `backmux end`: a hang-up, then SIGKILL after five seconds.

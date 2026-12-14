@@ -7,7 +7,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           wizard done|skipped, export-crt on|off, export-dest <dir>,
           export-speed <n>, export-font-size fit|8..128,
           export-autoplay on|off, export-loop on|off,
-          export-controls 0..127, fx on|off, fx-speed slow|fast,
+          export-controls 0..127, fx on|off, fx-speed 20..100,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB
 
@@ -110,9 +110,13 @@ Read or change user defaults in ~/.config/backmux/config.
     Ctrl-Space e opens the Effects menu to toggle fx, its triggers, active
     pane effects, and previews.
 
-  fx-speed slow|fast
-    Choose Fast (default) or Slow for future terminals. Ctrl-Space p
-    changes the speed in the current terminal and saves the choice.
+  fx-speed 20..100
+    Set animation speed as a percentage from 20 to 100 (default 100).
+    Backmux accepts slow for 50 and fast for 100. It treats saved
+    values from 10 to 19 as 20.
+    Press Ctrl-Space p to open the slider. Drag it or use Left and Right.
+    The logarithmic scale gives finer control at lower speeds.
+    Changes apply immediately and persist for future terminals.
     The setting affects pane and view movement, zoom, chat movement,
     the agent pointer and visual effects.
 
@@ -125,8 +129,7 @@ Read or change user defaults in ~/.config/backmux/config.
 
   fx-kill on|off
     Whether End process (k, x on the name bar) and Kill play vortex while
-    fx is on (on when unset). Does not run when Record Manager attach
-    replaces an idle shell.
+    fx is on (on when unset).
 
   fx-tui on|off
     Whether burn runs when a full-screen program starts and melt when one
@@ -139,13 +142,14 @@ Read or change user defaults in ~/.config/backmux/config.
     a cloud that rains for 5 to 15 minutes, heat adds lightning, rain
     leaves puddles that ripple under typing, and the ground dries over an
     hour or two. Wind carries rain to a quieter neighbor. The Effects menu
-    shows the active pane's weather.
+    shows the active pane's weather. Between storms, panes without
+    puddles can briefly show sun, snow or a flock of birds.
 
   fx-bg #RRGGBB
     The terminal's background color, for effects that fade into it. When
-    unset, backmux asks the terminal; one that does not answer (Windows
-    Terminal before 1.22) is taken to be black, and the storm draws no
-    clouds. Set it when the effects end on another shade than the screen.
+    unset, Backmux asks the terminal. If it does not reply, effects
+    use the default Backmux palette and the storm uses dots for clouds.
+    Set fx-bg if an effect fades to a different background color.
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

@@ -184,7 +184,7 @@ pub fn render_command_menu(frame: &mut Frame<'_>, area: Rect, menu: &CommandMenu
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn truncate_width(s: &str, max_w: usize) -> String {
+pub(super) fn truncate_width(s: &str, max_w: usize) -> String {
     if display_width(s) <= max_w {
         return s.to_string();
     }

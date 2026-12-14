@@ -38,7 +38,11 @@ struct BrowserWrapGuard {
 
 impl BrowserWrapGuard {
     fn create(store_dir: Option<&Path>) -> Option<Self> {
-        let exe = std::env::current_exe().ok()?;
+        // The wrapper runs under a shell. Name this interface explicitly.
+        #[cfg(target_os = "linux")]
+        let exe = PathBuf::from(format!("/proc/{}/exe", std::process::id()));
+        #[cfg(not(target_os = "linux"))]
+        let exe = super::agent_cmd::resolve_unchanged_self_exe().ok()?;
         let orig_path = std::env::var("PATH").unwrap_or_default();
         cleanup_stale_browser_wraps(store_dir);
         Self::create_with(&exe, &orig_path, store_dir)

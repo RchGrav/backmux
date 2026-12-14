@@ -14,6 +14,41 @@
 #include "backmux_core.h"
 
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/sendfile.h>
+
+/* A harness starts the MCP server itself. /proc/self/exe there would be
+ * the harness. Give it a private, named copy only for an unlinked broker. */
+static int broker_helper(char *dir, char *bin, size_t size) {
+    if (!mkdtemp(dir)) return -1;
+    if (backmux_checked_snprintf(bin, size, "%s/backmux", dir) != 0) goto fail_dir;
+    struct stat st;
+    int src = backmux_get_self_exe_fd(&st);
+    if (src < 0) {
+        errno = backmux_get_self_exe_errno();
+        goto fail_dir;
+    }
+    int dst = open(bin, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0500);
+    if (dst < 0) goto fail_dir;
+    off_t off = 0;
+    while (off < st.st_size) {
+        ssize_t n = sendfile(dst, src, &off, (size_t)(st.st_size - off));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            int err = n == 0 ? EIO : errno;
+            close(dst);
+            errno = err;
+            goto fail_file;
+        }
+    }
+    if (close(dst) == 0) return 0;
+fail_file:
+    (void)unlink(bin);
+fail_dir:
+    (void)rmdir(dir);
+    return -1;
+}
+#endif
 
 #define NO_SOCKETS_NOTE "backmux: sockets are unavailable; this agent runs without sharing or replay\n"
 
@@ -264,7 +299,18 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     }
     (void)signal(SIGPIPE, SIG_IGN); /* a client that goes away is a failed write, not the broker's end */
     char self[BACKMUX_PATH_MAX] = "backmux";
-#ifdef __APPLE__
+#ifdef __linux__
+    char helper[] = "/tmp/backmux-acp.XXXXXX";
+    bool private_bin = !host && !backmux_self_exe_unchanged();
+    if (private_bin) {
+        if (broker_helper(helper, self, sizeof(self)) != 0) {
+            fprintf(stderr, "backmux: cannot prepare the agent helper: %s\n", strerror(errno));
+            return 1;
+        }
+    } else {
+        (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
+    }
+#elif defined(__APPLE__)
     if (!host && sandbox_mode != 0 && store->base[0]) {
         if (backmux_sandbox_get_private_self_bin(store->base, self, sizeof(self), NULL, 0) != 0) {
             return 1;
@@ -310,6 +356,12 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     char err[512] = {0};
     int exit_code = 0;
     int rc = bm_acp_serve(&cfg, &exit_code, err, sizeof(err));
+#ifdef __linux__
+    if (private_bin) {
+        (void)unlink(self);
+        (void)rmdir(helper);
+    }
+#endif
     if (rc != BM_OK) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "ACP broker server failed");
         return exit_code > 0 ? exit_code : 1;
@@ -423,10 +475,12 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
         }
         free(sb);
     }
+#ifndef __linux__
     if (!backmux_self_exe_unchanged()) {
         fputs("backmux: error: the backmux binary changed since this process started; restart it\n", stderr);
         return 1;
     }
+#endif
     char self[BACKMUX_PATH_MAX];
     const char **args = calloc((size_t)argc + (size_t)(add_dir_count + ref_count) * 2 + 30, sizeof(*args));
     if (!args || backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
@@ -453,7 +507,13 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
     if (argc > 0) args[n++] = "--";
     for (int i = 0; i < argc; i++) args[n++] = argv[i];
     args[n] = NULL;
+#ifdef __linux__
+    /* Both execs use the running image. Keep the installed name in argv
+     * so the saved launch can still be used after this process exits. */
+    execv("/proc/self/exe", (char *const *)args);
+#else
     execv(self, (char *const *)args);
+#endif
     fprintf(stderr, "backmux: error: cannot run %s: %s\n", self, strerror(errno));
     for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
     free(args);

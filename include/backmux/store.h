@@ -95,7 +95,14 @@ int backmux_history_read(const struct backmux_store *store, const char *id, stru
 int backmux_history_write(const struct backmux_store *store, const char *id, const struct backmux_history *history);
 int backmux_history_retain_name(const struct backmux_store *store, const struct backmux_run_record *r);
 bool backmux_media_exists(const struct backmux_store *store, const char *id, const char *suffix);
+struct backmux_coverage {
+    bool log_gap, line_gap, screen_gap;
+    uint64_t log_end, line_ns, screen_ns;
+};
+struct backmux_coverage backmux_coverage_read(const struct backmux_store *store, const char *id);
+void backmux_coverage_print(FILE *out, const struct backmux_coverage *c);
 struct backmux_session_item {
+    struct backmux_coverage coverage;
     char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
     char machine[ALIAS_MAX_LEN + 1]; /* a linked machine's process: that machine's name; "" here */
     int64_t created_ns;
@@ -103,6 +110,9 @@ struct backmux_session_item {
     bool has_record, saved, protected, lost, log, recording, log_protected, recording_protected;
 };
 int backmux_session_list(const struct backmux_store *store, struct backmux_session_item **out, size_t *count);
+bool backmux_recording_duplicate(int dir, const char *name, const struct stat *st);
+bool backmux_recording_suffix(const char *suffix);
+bool backmux_recording_exists(const struct backmux_store *store, const char *id);
 int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *bytes);
 /* Choose a name shared by processes and operator inboxes, honoring records,
  * pending launch reservations and live inboxes. The caller holds the store
@@ -193,9 +203,12 @@ void backmux_layouts_put_record(const char *home, const char *record_dir, const 
 /* Takes the process out of every layout, its pane lines and its record
  * line; the layouts changed go into names ("a, b"). Returns how many. */
 int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap);
+#define BACKMUX_FX_MIN_PERCENT 20
+/* Return 0 for invalid input. Saved settings may use the older speed range. */
+int backmux_fx_percent(const char *value, bool saved);
 /* The layout that loads into zone Z (1-9) when the machine's first
- * workspace starts: the setting "autoload-Z NAME" (backmux layout
- * autoload). A layout autoloads into one zone at most, and a zone has one
+ * terminal starts: the setting "layout-default-Z NAME" (backmux layout
+ * default). A layout autoloads into one zone at most, and a zone has one
  * layout. get: 0 with the name, 1 when none, -1 on error. set with zone 0
  * clears NAME's zone; with 1-9 it moves NAME there and replaces the zone's
  * layout. */

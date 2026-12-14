@@ -1,7 +1,12 @@
 # Connect an agent to a model
 
 Open `backmux interface` in the project directory. Use `/agent list` to choose an agent.
-Enter on the Agents tab uses the agent's native configuration.
+Enter on the Agents tab uses the agent's own configuration. Press c to
+review the saved provider and model. Press / to filter the list, then
+Enter to apply the filter. Esc clears the filter or closes the list.
+
+On Linux, an open interface keeps using its running build after an update.
+Open another interface with Ctrl-Space / to use the installed build.
 
 ## Select a provider
 

@@ -82,7 +82,8 @@ static bool shown(const struct mux_manager *manager, const struct backmux_sessio
 static uint64_t purge_frees(const struct backmux_session_item *items, const int *kinds, size_t count) {
     uint64_t bytes = 0;
     for (size_t i = 0; i < count; i++) {
-        if (kinds[i] == PK_TTY || kinds[i] == PK_SCROLL || kinds[i] <= MUX_MANAGER_LAYOUT) continue;
+        if (kinds[i] == PK_TTY || kinds[i] == PK_SCROLL || kinds[i] <= MUX_MANAGER_LAYOUT ||
+            items[i].machine[0] || items[i].lost) continue;
         if (items[i].log && !items[i].log_protected) bytes += items[i].log_bytes;
         if (items[i].recording && !items[i].recording_protected) bytes += items[i].recording_bytes;
     }
@@ -411,8 +412,7 @@ void mux_manager_launch(struct mux *m) {
 }
 
 /* Enter with tagged rows: each running one opens as a pane and each ended
- * one launches. The first pane takes the active pane's place and the rest
- * go where a new pane goes. A row with no process record is skipped. */
+ * one launches. A row with no process record is skipped. */
 static void enter_tagged(struct mux *m) {
     struct mux_manager *manager = m->manager;
     size_t n = 0;
@@ -435,9 +435,7 @@ static void enter_tagged(struct mux *m) {
         else if (kinds[i] == PK_ENDED) launched++;
         else opened++;
         any_pane = any_pane || paned;
-        m->add_new = any_pane;
     }
-    m->add_new = false;
     free(ids);
     free(kinds);
     if (any_pane && !failed) {

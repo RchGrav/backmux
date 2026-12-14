@@ -96,7 +96,10 @@ THE SHIM
 Backmux copies a small program, the shim, to ~/.cache/backmux/remote/ on
 the machine. The shim runs the process and records it. It keeps the output
 until this machine has it. After a lost connection, Backmux connects again
-and receives the rest. Input sent meanwhile arrives once.
+and receives the rest. The relay queues up to 1 MiB of unacknowledged
+input. It reports dropped input if it cannot queue a write. A replacement
+relay may lose line history before the next recording run. Use backmux
+info to check for reported gaps.
 
 The process gets TERM, COLORTERM, LANG, LC_*, and the variables set with -e
 or --env-file. The rest of its environment is the machine's own.
@@ -141,7 +144,8 @@ again after the connection is lost. A terminal starts it when it is not
 running. ls shows linked, connecting, unreachable, or needs sign-in.
 
 When the connection of an attached pane drops, the pane stays, its name bar
-shows RECONNECTING, and it connects again for up to 60 seconds. On its
+shows RECONNECTING, and it connects again for up to 60 seconds. A linked
+pane drops input while reconnecting. On its
 machine, the process stays held for this machine meanwhile. After that,
 the pane closes, and the process returns to the place it left on its
 machine if that place is free.

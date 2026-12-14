@@ -98,6 +98,7 @@ struct mux_manager {
     int list_x, list_w, list_top, list_rows;
     size_t list_first;
     int col_x[COL_COUNT], col_w[COL_COUNT]; /* col_w 0: the column does not fit */
+    int layout_default_x; /* first column of the startup default on the Layouts tab */
 };
 
 /* The list (mux_manager.c). refresh reads it again and keeps `selected` (an

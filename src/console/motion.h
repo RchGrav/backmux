@@ -6,11 +6,11 @@
 #include <math.h>
 #include <stdbool.h>
 
-/* The compositor uses the same rate for panes, chat, pointer and effects. */
-extern bool g_motion_fast;
+/* One slider controls navigation, chat, the pointer and visual effects. */
+extern int g_motion_percent;
 
-static inline int motion_rate(void) {
-    return g_motion_fast ? 4 : 1;
+static inline double motion_rate(void) {
+    return g_motion_percent / 25.0;
 }
 
 static inline double motion_scaled_ms(void) {

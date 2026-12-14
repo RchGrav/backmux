@@ -32,9 +32,10 @@ struct shim_apply {
     bool had_exit;     /* the place says an earlier relay applied the run's exit, */
     int had_status;    /* with this status */
     char place[BACKMUX_PATH_MAX]; /* NAME.place: run and applied, kept for the next relay */
-    int place_fd;
+    uint64_t durable_run, durable; /* the only position a hello may acknowledge */
+    bool has_screens, has_tail, calls_dirty, gap, output_pending;
     char log_path[BACKMUX_PATH_MAX];
-    uint64_t not_before_ns;
+    uint64_t not_before_ns, archive_ns;
     bool exited;
     int status;
     char why[256]; /* what failed, once something did */
@@ -47,12 +48,12 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out);
  * there has ended; when the place says its exit was applied here, it is
  * exited again. */
 void shim_apply_state(struct shim_apply *a, uint64_t run, uint64_t first, bool ended);
-/* Writes the place: after each frame applied, so a relay that is killed
- * leaves the place it reached (shim_apply_keep_place makes it durable). */
-void shim_apply_note_place(struct shim_apply *a);
 /* Makes what is applied durable, then the place: what may be
  * acknowledged. -1 when the place could not be kept. */
 int shim_apply_keep_place(struct shim_apply *a);
+/* Optional ACK after a durable checkpoint. Returns -1 for storage failure,
+ * 1 for transport failure, 0 on success. */
+int shim_relay_checkpoint(struct shim_apply *a, struct remote_link *ack);
 /* The run ended here: no place is kept for it. */
 void shim_apply_drop_place(struct shim_apply *a);
 /* Bytes of the log from offset. -1 when the log or a file here failed. */

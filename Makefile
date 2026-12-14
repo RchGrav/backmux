@@ -330,6 +330,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run_sandbox.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
+	@$(MAKE) history-test
 	@$(MAKE) shim-oauth-test
 	@$(MAKE) home-test
 	@$(MAKE) screen-test
@@ -361,14 +362,22 @@ folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c sr
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o folder-browser-test tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/mux_field.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c
 	@./folder-browser-test
 
-FX_SRCS := $(wildcard src/console/fx*.c)
-fx-test: tests/fx_test.c $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c $(FX_SRCS) -lm
+FX_SRCS := $(wildcard src/console/fx*.c) src/console/mux_fx_sky.c
+FX_SCREEN := obj-test/screen/render.o obj-test/screen/render_png.o $(patsubst src/%.c,obj-test/%.o,$(SCREEN_TEST_SRCS)) $(VTERM_OBJS)
+fx-test: tests/fx_test.c tests/fx_water_test.c src/console/mux_fx_sky.h $(FX_SCREEN) $(CORE_LIB) crates/backmux-core/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c tests/fx_water_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
 	@./fx-test
 
 network-test: tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN) include/backmux/network.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o network-test tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c $(DEFAULT_ALLOW_GEN)
 	@./network-test
+
+obj-test/history-sync.o: src/runtime/shim_apply.c
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -Dfsync=history_test_sync -c -o $@ $<
+
+history-test: tests/history_test.c obj-test/history-sync.o $(TEST_OBJS) $(CORE_LIB) $(TH_LIB)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o obj-test/history-test $< obj-test/history-sync.o $(filter-out obj-test/runtime/shim_apply.o,$(TEST_OBJS)) $(CORE_LIB) $(TH_LIBS)
+	@bin="$$PWD/obj-test/history-test"; dir=$$(mktemp -d) || exit 1; trap 'rm -rf "$$dir"' EXIT; (cd "$$dir" && "$$bin")
 
 shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o shim-oauth-test tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB) $(TH_SYSLIBS)
@@ -421,6 +430,6 @@ clean:
 	rm -f backmux backmux-dynamic backmux-test screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test viewer-demo shim-oauth-test home-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test shim-oauth-test home-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test shim-oauth-test history-test home-test print-version
 
 obj/cli/main.o obj/runtime/commands.o obj-test/cli/main.o obj-test/runtime/commands.o: $(VERSION_STAMP)

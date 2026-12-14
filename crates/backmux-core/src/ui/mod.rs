@@ -227,6 +227,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     if cfg.print_mode {
         return print_mode::run_print_mode(cfg);
     }
+    #[cfg(not(target_os = "linux"))]
     agent_cmd::capture_startup_self_bin();
     if !io::stdin().is_tty() || !io::stdout().is_tty() {
         return Err(UiError::NotATty);
@@ -336,7 +337,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             dirty = true;
         }
         dirty |= agent.pump_changes(&mut diff);
-        agent.set_width(last_w);
+        agent.set_width(screen::transcript_width(last_w));
         if let Some(printed) = agent.pump() {
             print_session(&mut terminal, &mut history, &mut last_was_sep, &printed)?;
             dirty = true;

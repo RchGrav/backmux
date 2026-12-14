@@ -55,9 +55,9 @@ rest of the zone. Each pass checks panes 1-9 and subquads A, D, B, C.
 An offscreen placement shows its address and leaves the window and
 keyboard focus in place. A full zone leaves the process where it was.
 
-An ordinary local attach replaces the active process. An idle shell
-closes, a process already on screen trades places with it, and other
-processes detach and keep running.
+A local attachment uses the first free subquad in A, D, B, C order,
+then tries the next pane. Other processes and shells keep their places.
+Selecting a visible process gives it keyboard focus where it is.
 
 SELECT AND MOVE
 Alt-arrows select an adjacent process or shell. At the window edge,
@@ -71,16 +71,16 @@ starts move mode. Use the arrows until Enter, Esc or another key ends
 the mode. Ctrl-Space 1-9 shows the numbered pane in the current zone.
 
 Ctrl-Space z zooms the active process or shell. Zoom follows selection.
+Resizing the terminal keeps the zoomed pane in view.
 Ctrl-Space Z opens the zoom bar. Left and Right change the window width.
 Up and Down change its height. Each dimension ranges from one to six
-subquads. Resizing the window ends zoom. Click the size box on the bar
-to open or close the zoom bar.
+subquads. Changing the size in the zoom bar ends zoom. Click the size box
+on the bar to open or close the zoom bar.
 
 WINDOW PANEL
 Ctrl-Space w or the left map on the bar opens the Window Panel.
 The heavy outline marks the window. During zoom it marks the zoomed
-area. The selected subquad reverses the colors of the text and background
-inside it. A short label leaves the rest of the subquad highlighted.
+area. Green marks the entire selected subquad, including blank cells.
 
 Click a subquad or select it with the arrows. You can also type a pane
 number and a subquad letter, such as 3d. Press Enter to move the window
@@ -98,8 +98,9 @@ Kill. Kill sends SIGKILL immediately. Info opens the Record Manager at
 the process record. Edit opens its launch settings.
 
 TERMINAL ZONES
-Ctrl-Space T or the right map opens Terminal zones. Each half block
-represents a subquad. Green marks the same selection as the Window Panel.
+Ctrl-Space t toggles Terminal zones, as does the right map.
+Each half block represents a subquad. Green marks the same selection
+as the Window Panel.
 Click a zone to switch. Clicking in the current zone moves the cursor.
 Double-click to open the Window Panel. Enter there moves the window.
 Arrows change zones. A digit selects a zone and opens the Window Panel.
@@ -138,9 +139,10 @@ twice, deletes it; no process is touched.
 
 Loading a layout can move running processes from other zones.
 Processes in the current zone that are absent from the layout detach
-and keep running. Each zone remembers the
-layout last loaded or saved in it, and the machine's first terminal
-loads it there when it starts. See backmux help layout.
+and keep running. Saving or loading a layout leaves startup unchanged.
+Only the first terminal loads default layouts. On the Layouts tab, press
+a to set or clear a default. Space changes the zone. Enter saves.
+See backmux help layout.
 
 THE RECORD MANAGER, NAME BARS AND THE BAR
 The Record Manager (Ctrl-Space r, or a counter on the bar) lists every
@@ -181,28 +183,54 @@ With Slide on, Backmux sets each process's final size before moving it.
 This includes zoom. Hidden processes keep their last size.
 Switching zones is immediate.
 
-Ctrl-Space p switches between Fast (default) and Slow. Backmux saves
-the choice as fx-speed. The setting also affects zoom, chat movement,
-the agent pointer and visual effects.
+Ctrl-Space p opens the animation speed slider. Drag it or press Left
+or Right. Backmux saves the percentage (20 to 100) as fx-speed.
+The slider gives finer control at lower speeds. The midpoint is 45%.
+The setting also affects zoom, chat movement, the agent pointer
+and visual effects.
 
-Ctrl-Space e opens the Effects menu. Use Up and Down to select a setting.
-Use Left and Right to change it. On Preview, press Enter to play the
-selected effect. Click a setting to change it or use the wheel to select
-a row. Click < or > to change the preview and its name to play it.
-Aurora sweeps two bands of color across the pane.
-Special effects are off by default
-(backmux config set fx on|off), render over a copy of the composed frame,
-and never alter recordings, output logs, or program input. Pane effects
-draw behind floating windows; full-screen transitions cover the terminal.
-When fx is on: every pane attach plays crt-on (local) or decrypt (remote),
-every pane detach plays crt-off, End process (k, [x] on the name bar) and
-Kill play vortex, and every pane has weather: its output fills a cloud that
-rains for minutes, its CPU load adds lightning, rain leaves puddles that
-ripple under typing, a full-screen program starting on bone-dry ground
-burns the screen away, and one ending on damp ground melts away. Wind blows
-rain from busier panes onto quieter neighbors. The Effects menu shows the
-active pane's weather. Non-blocking effects skip on key input and pass
-every key to the program; terminal exit transitions leave stdin intact for
-the outer shell.
+Effects menu
+
+Ctrl-Space e opens the Effects menu. Special effects are off by default.
+Select Special effects and press Enter to enable them. Use Up and Down
+to select a row. Use Left and Right to change the setting.
+
+  Active pane   Choose ripple, storm, snow, sand, sun, flock or Off.
+  Preview       Press Enter to play the selected effect once.
+  Weather       Toggle automatic weather for this terminal.
+  Weather here  Check the active pane's simulated weather.
+
+Use the wheel to select a row. Click a setting to change it.
+Click < or > to change the preview. Click its name to play it.
+The narrowest menus label Active pane as Pane and Preview as Play.
+
+Rain varies in intensity. Only splashing drops add water. Text and
+reversed spaces hold water, snow and sand. Drag a divider to make waves.
+Submerged text takes on the blue background. Type underwater to make
+ripples. When the pane fills, the storm ends. The blue background and
+the ripples fade together.
+
+Sand slides down slopes. Snow sticks to ledges.
+In flock, each arrowhead points in the direction of flight. Nearby
+birds turn together and spread out when they get too close.
+
+The disintegrate preview scatters the letters into colored dots and
+reassembles them. Aurora sweeps two bands of color across the pane.
+Typing skips a preview and sends the input to the program.
+
+Automatic effects
+
+Each trigger has its own switch. Local and remote attachments use
+crt-on and decrypt respectively. Detach uses crt-off. End process
+and Kill use vortex.
+
+With Weather on, output builds clouds and processor load adds lightning.
+Wind carries rain between panes. Typing makes ripples in puddles.
+Sun, snow or birds can appear between storms. A full-screen program
+triggers burn when it starts on dry ground and melt when it ends on
+damp ground. With Weather off, both transitions ignore ground conditions.
+
+Pane effects appear behind floating windows. Effects leave recordings
+and output logs unchanged.
 
 See backmux help keys, layout, swap, attach, shell, and config.

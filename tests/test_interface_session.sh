@@ -60,14 +60,30 @@ if "$BM" acp --serve 2>"$TMP/serve.err"; then fail "acp --serve ran with no harn
 grep -q 'acp --serve' "$TMP/serve.err" || fail "acp --serve usage missing: $(cat "$TMP/serve.err")"
 
 # 2. /agent starts the fake agent's broker and attaches as controller.
-"$BM" detach --name ui-a --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-a failed"
+# Replace only a disposable install. The interface and broker must keep
+# running their own image even if the pathname now runs a different program.
+ui="$TMP/backmux"
+cp "$BM" "$ui"
+"$BM" detach --name ui-a --size 80 24 -- "$ui" interface >/dev/null || fail "detach ui-a failed"
 expect ui-a 'idle · no agent'
+if [ "$(uname -s)" = Linux ]; then
+  cp /bin/false "$TMP/new"
+  mv "$TMP/new" "$ui"
+  "$BM" send ui-a '/list' --enter
+  expect ui-a 'BACKMUX ID'
+fi
 "$BM" send ui-a "/agent fake -- python3 $FAKE" --enter || fail "send /agent failed"
 expect ui-a 'idle · controller'
 expect ui-a 'fake · opus · thinking: high'
 "$BM" list | grep -q 'Service.*Running' || fail "the broker is not a running server record: $("$BM" list)"
 
 # 3. A prompt: the reply, the folded reasoning, and the status line.
+if [ "$(uname -s)" = Linux ]; then
+  cp "$BM" "$TMP/new"
+  mv "$TMP/new" "$ui"
+  "$BM" send ui-a '/rename after-install' --enter
+  expect ui-a 'Renamed session to after-install.'
+fi
 "$BM" send ui-a 'What is two plus two?' --enter || fail "send prompt failed"
 expect ui-a 'Fake reply to What is two plus two?.'
 screen="$("$BM" peek ui-a)"
@@ -92,8 +108,12 @@ expect ui-a 'Weighing the question before answering it'
 expect ui-a 'Mode: Plan'
 
 # 6. A second interface watches; its input sends nothing; Ctrl-T takes control.
-"$BM" detach --name ui-b --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-b failed"
+"$BM" detach --name ui-b --size 80 24 -- "$ui" interface >/dev/null || fail "detach ui-b failed"
 expect ui-b 'idle · no agent'
+if [ "$(uname -s)" = Linux ]; then
+  cp "$BM" "$TMP/new"
+  mv "$TMP/new" "$ui"
+fi
 "$BM" send ui-b '/agent' --enter || fail "send /agent to ui-b failed"
 expect ui-b 'This pane is watching'
 expect ui-b 'idle · watching'

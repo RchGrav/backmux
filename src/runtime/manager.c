@@ -36,7 +36,11 @@ static void show_session(const struct backmux_session_item *item, bool json) {
     if (json) {
         printf("{\"id\":\"%s\",\"name\":\"", item->id);
         backmux_json_escape(stdout, item->name);
-        printf("\",\"created_ns\":%" PRId64 ",\"has_record\":%s,\"saved\":%s,\"protected\":%s,"
+        const struct backmux_coverage *c = &item->coverage;
+        printf("\",\"log_incomplete\":%s,\"lines_incomplete\":%s,\"screens_incomplete\":%s,"
+               "\"log_good_bytes\":%" PRIu64 ",\"lines_good_ns\":%" PRIu64 ",\"screens_good_ns\":%" PRIu64,
+               flag(c->log_gap), flag(c->line_gap), flag(c->screen_gap), c->log_end, c->line_ns, c->screen_ns);
+        printf(",\"created_ns\":%" PRId64 ",\"has_record\":%s,\"saved\":%s,\"protected\":%s,"
                "\"log\":%s,\"log_protected\":%s,\"recording\":%s,\"recording_protected\":%s,"
                "\"log_bytes\":%" PRIu64 ",\"recording_bytes\":%" PRIu64 "}",
                item->created_ns, flag(item->has_record), flag(item->saved), flag(item->protected),
@@ -49,10 +53,11 @@ static void show_session(const struct backmux_session_item *item, bool json) {
            item->saved ? "Yes" : "", !item->has_record ? "No record" : item->protected ? "Keep" : "Purge allowed",
            !item->log ? "" : item->log_protected ? "Keep" : "Purge allowed",
            !item->recording ? "" : item->recording_protected ? "Keep" : "Purge allowed");
+    backmux_coverage_print(stdout, &item->coverage);
 }
 
 static int update_history(const struct backmux_store *store, const char *id, bool recording, bool protect) {
-    if (recording ? !backmux_media_exists(store, id, ".thst") :
+    if (recording ? !backmux_recording_exists(store, id) :
         !backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output")) {
         errno = ENOENT;
         return -1;

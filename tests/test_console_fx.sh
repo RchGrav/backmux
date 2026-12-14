@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise console visual effects and pane animation speed:
-# - config validation & defaults (fx, fx-speed slow|fast, fx-attach/detach/kill/tui/weather)
-# - Ctrl-Space p toggles between Fast and Slow
+# - config validation & defaults (fx, fx-speed 20..100, fx-attach/detach/kill/tui/weather)
+# - Ctrl-Space p opens the speed slider
 # - prefix + e Effects menu (single-key persistence, never touching slide, Active pane gated by fx)
 # - pane-scoped ripple + resize + formatted output (printf, never matching command echo)
 # - separate altscreen enter (burn) and leave (melt) transitions
@@ -53,19 +53,33 @@ if "$BM" config set fx-weather storm >/dev/null 2>&1; then fail "fx-weather acce
 if "$BM" config set fx-speed medium >/dev/null 2>&1; then fail "fx-speed accepted medium"; fi
 printf 'fx-speed medium\n' >>"$HOME/.config/backmux/config"
 [ "$("$BM" config get fx-speed)" = slow ] || fail "Saved medium should read as slow"
+printf 'fx-speed 10\n' >>"$HOME/.config/backmux/config"
+[ "$("$BM" config get fx-speed)" = 20 ] || fail "Saved minimum should use the new floor"
+grep -qx 'fx-speed 10' "$HOME/.config/backmux/config" || fail "Reading the speed changed the file"
 "$BM" config unset fx-speed >/dev/null || fail "Cannot clear the saved speed"
 
-# 2. Fast is the default. Verify both directions and the saved setting.
+# 2. Test the slider independently of the Slide setting.
 "$BM" detach --name fxhost --size 100 30 -- "$BM" shell /bin/sh >/dev/null || fail "launch fxhost failed"
 "$BM" wait fxhost --match 'Records' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
 
-for speed in Slow Fast Slow; do
-  seq="$("$BM" send fxhost --seq -k C-Space p)" || fail "Ctrl-Space p failed"
-  "$BM" wait fxhost --since "$seq" --match "Pane animation speed: $speed" --timeout 5000 >/dev/null ||
-    { "$BM" peek fxhost >&2; fail "Missing speed label for $speed"; }
-  if "$BM" peek fxhost | grep -Eq 'Pane animation speed: .*ms'; then fail "Speed label includes a duration"; fi
-  [ "$("$BM" config get fx-speed)" = "$(printf %s "$speed" | tr '[:upper:]' '[:lower:]')" ] || fail "Cannot save $speed"
+for value in 0 9 10 19 101 -1 25.5; do
+  if "$BM" config set fx-speed "$value" >/dev/null 2>&1; then fail "fx-speed accepted $value"; fi
 done
+"$BM" send fxhost -k C-Space p
+"$BM" wait fxhost --regex 'Animation speed +100%' --timeout 5000 >/dev/null || fail "Missing speed slider"
+"$BM" send fxhost --mouse press,62,16 --mouse release,62,16
+"$BM" wait fxhost --regex 'Animation speed +45%' --timeout 5000 >/dev/null || fail "Logarithmic midpoint"
+"$BM" send fxhost -k Right
+"$BM" wait fxhost --match '48% ━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Step above the midpoint"
+"$BM" send fxhost -k Left
+"$BM" wait fxhost --match '45% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Midpoint knob"
+"$BM" send fxhost --mouse press,75,16 --mouse drag,49,16 --mouse release,49,16
+"$BM" wait fxhost --regex 'Animation speed +20%' --timeout 5000 >/dev/null || fail "Speed slider drag"
+[ "$("$BM" config get fx-speed)" = 20 ] || fail "Speed drag did not persist"
+"$BM" send fxhost --keys 'Left Right Right Right'
+"$BM" wait fxhost --regex 'Animation speed +24%' --timeout 5000 >/dev/null || fail "Speed keys"
+"$BM" send fxhost -k Enter
+[ "$("$BM" config get fx-speed)" = 24 ] || fail "Speed keys"
 if "$BM" config get slide >/dev/null 2>&1; then fail "Ctrl-Space p changed slide"; fi
 
 # 3. Effects menu (prefix + e): Active pane gated by Special effects Off -> On.
@@ -75,8 +89,8 @@ seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
 
 "$BM" wait fxhost --match 'aurora' --timeout 5000 >/dev/null || fail "missing aurora preview"
 seq="$("$BM" send fxhost --seq --keys "Up Right")"
-"$BM" wait fxhost --since "$seq" --regex 'Animation speed +Fast' --timeout 5000 >/dev/null || fail "speed menu"
-[ "$("$BM" config get fx-speed)" = fast ] || fail "speed menu did not save the change"
+"$BM" wait fxhost --since "$seq" --regex 'Animation speed +26%' --timeout 5000 >/dev/null || fail "speed menu"
+[ "$("$BM" config get fx-speed)" = 26 ] || fail "speed menu did not save the change"
 "$BM" send fxhost --keys "Left Down"
 # Attempting to enable ripple while Special effects is Off must keep Active pane off.
 "$BM" send fxhost --keys "Down Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
@@ -92,6 +106,15 @@ if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wr
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
 "$BM" wait fxhost --since "$seq" --regex 'Active pane[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Active pane did not switch to ripple"; }
+for effect in storm snow sand sun flock Off ripple; do
+  seq="$("$BM" send fxhost --seq -k Right)"
+  "$BM" wait fxhost --since "$seq" --regex "Active pane[[:space:]]+$effect" --timeout 5000 >/dev/null ||
+    fail "Active pane did not switch to $effect"
+done
+seq="$("$BM" send fxhost --seq --keys "Down Left")"
+"$BM" wait fxhost --since "$seq" --match disintegrate --timeout 5000 >/dev/null || fail "missing disintegrate preview"
+"$BM" send fxhost --keys "Right Up"
+
 
 "$BM" send fxhost -k Escape >/dev/null || fail "Esc close failed"
 "$BM" send fxhost --text "printf '%s_%s\n' FMT RIPPLE1" -k Enter >/dev/null || fail "send printf under ripple failed"

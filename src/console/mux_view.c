@@ -47,6 +47,32 @@ void mux_view_size_fit(struct mux *m) {
     mux_view_clamp(m, &m->vx, &m->vy);
 }
 
+/* A terminal resize changes which quads fit, without selecting a different
+ * pane. Keep a quad owned by the zoomed pane in the fitted view. Restore
+ * the original origin as space returns, unless the user moved the view. */
+void mux_fit_zoom_on_resize(struct mux *m) {
+    if (!m->zoom || !m->active || !m->active->visible) return;
+    int home = mux_base_slot(m, m->active);
+    if (home < 0 || mux_slot_rank(home) / 36 != mux_view_zone(m)) return;
+    int origin = m->vy * MUX_MAP + m->vx;
+    if (!m->zoom_fit.valid || origin != m->zoom_fit.fitted)
+        m->zoom_fit.saved = origin;
+    m->vx = m->zoom_fit.saved % MUX_MAP;
+    m->vy = m->zoom_fit.saved / MUX_MAP;
+    mux_view_size_fit(m);
+    struct pane *cell[MUX_VIEW_CELLS];
+    mux_base_cells(m, cell);
+    if (!mux_cells_have(m, cell, m->active)) {
+        int x = home % MUX_MAP, y = home / MUX_MAP;
+        if (x < m->vx) m->vx = x;
+        if (x >= m->vx + m->vw) m->vx = x - m->vw + 1;
+        if (y < m->vy) m->vy = y;
+        if (y >= m->vy + m->vh) m->vy = y - m->vh + 1;
+    }
+    m->zoom_fit.fitted = m->vy * MUX_MAP + m->vx;
+    m->zoom_fit.valid = m->zoom_fit.saved != m->zoom_fit.fitted;
+}
+
 /* Fit the requested size before positioning the window so the opposite
  * corner stays fixed even when the terminal limits the drag. */
 static void resize_window(struct mux *m, int w, int h, bool drag, bool left, bool top) {

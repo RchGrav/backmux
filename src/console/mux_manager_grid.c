@@ -175,7 +175,7 @@ void mux_manager_cell_text(const struct mux *m, char *text, size_t size) {
         if (strlen(stamp) >= 19) snprintf(created, sizeof(created), ", created %.10s", stamp);
         if (tagged) snprintf(tags, sizeof(tags), " · %zu tagged", tagged);
         mux_human_bytes(g->purge_frees, bytes, sizeof(bytes));
-        if (g->purge_frees) snprintf(frees, sizeof(frees), " · Next purge frees %s", bytes);
+        if (g->purge_frees) snprintf(frees, sizeof(frees), " · Estimated purge size %s", bytes);
         snprintf(text, size, "%s%s%s%s", runs, created, tags, frees);
         return;
     }

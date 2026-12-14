@@ -309,10 +309,10 @@ int mux_command(struct mux *m, unsigned char key) {
         if (mux_fx_begin_detach(m)) return 0;
         return 1;
     case 'e': /* Effects menu */
-        mux_fx_menu_open(m);
+        mux_fx_menu_open(m, false);
         return 0;
     case 'p':
-        mux_fx_toggle_speed(m, true);
+        mux_fx_menu_open(m, true);
         return 0;
     case 'c':
         mux_chat_key_pressed(m);
@@ -386,7 +386,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case '/': /* a new pane: backmux interface, placed as prefix Enter places a shell */
         mux_new_interface(m, -1);
         return 0;
-    case 'T': /* Terminal zones on or off, as its map on the bar */
+    case 't':
         mux_panel_toggle(m, PANEL_ZONES);
         return 0;
     case 'n':

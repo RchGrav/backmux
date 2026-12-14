@@ -78,12 +78,12 @@ process on a remote machine shows Shell as a field that cannot change.
 | Field | Check while typing | Saved with |
 | --- | --- | --- |
 | Name | the name rule; not taken by another layout | `layout rename OLD NEW` |
-| Autoload zone | a choice: None, 1-9; a zone another layout autoloads says which, and that the mark moves | the autoload mark, as `a` sets it |
+| Startup default | Off or Zone 1–9. The page names any default the new choice would replace. | `layout default NAME ZONE` or `layout default NAME off` |
 | Panes | shown: each pane's place and name | no setting |
 
-A layout of another machine (`name@machine`) opens with every field shown
-and none changed. `backmux layout rename` moves the file and its autoload
-mark; a terminal that shows the layout keeps its panes.
+Press `a` on a local layout to propose the current zone or clear an existing default.
+Press Space to change the choice and Enter to save it.
+Linked layouts are read-only. Renaming a local layout preserves its default zone.
 
 ### Remote machine (Remotes: `e`, and `n` for a new one)
 

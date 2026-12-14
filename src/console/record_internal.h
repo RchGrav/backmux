@@ -37,6 +37,8 @@ struct text_rec {
 };
 
 struct backmux_recorder {
+    char log_path[BACKMUX_PATH_MAX];
+    uint64_t archive_through, moves_through;
     int fd;                 /* the archive, NAME.thst; -1 for a call log (backmux_recorder_open_spool) */
     th_writer *w;
     int (*calls_append)(void *ctx, const void *data, size_t len); /* where a call log's frames go */

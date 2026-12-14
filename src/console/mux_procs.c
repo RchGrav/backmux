@@ -226,8 +226,6 @@ static bool open_pane_id(struct mux *m, const char *id, const char *fallback_nam
     return true;
 }
 
-/* An opened pane takes the active pane's place, or goes into the window on
- * screen when no pane is on screen (mux_take.c). */
 static bool take_id(struct mux *m, const char *id, const char *fallback_name) {
     struct pane *np = mux_open_id(m, id, fallback_name);
     if (!np) return false;
@@ -239,9 +237,7 @@ static bool take_id(struct mux *m, const char *id, const char *fallback_name) {
     return true;
 }
 
-/* Attach or launch in the terminal: the process's pane takes the active
- * pane's place, or with no pane on screen goes into the window on screen
- * (mux_take.c). A terminal is attached as a pane. A process
+/* Attach or launch in a free subquad (mux_take.c). A process
  * without a terminal is opened in a pane of its own: a terminal process
  * that runs backmux attach (a program on pipes: its input too) or backmux
  * logs --view -f (a service), with --rm so it leaves no record once
@@ -251,7 +247,7 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
     if (cat == PK_TTY)
         for (int s = 0; s < MUX_SLOTS; s++)
             if (m->base[s] && !strcmp(m->base[s]->id, p->id)) return mux_take_place(m, NULL, m->base[s]) == 0;
-    if (mux_pane_total(m) >= MUX_MAX_PANES && (cat != PK_ENDED || p->tty) && mux_take_adds(m)) {
+    if (mux_pane_total(m) >= MUX_MAX_PANES && (cat != PK_ENDED || p->tty)) {
         mux_notice(m, MUX_PANES_FULL);
         return false;
     }
@@ -259,10 +255,6 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
     if (cat == PK_TTY) {
         char machine[ALIAS_MAX_LEN + 1], addr[64];
         bool pull = mux_links_held(m, p->id, machine, sizeof(machine), addr, sizeof(addr), NULL);
-        if (pull && mux_pane_total(m) >= MUX_MAX_PANES) {
-            mux_notice(m, MUX_PANES_FULL);
-            return false;
-        }
         int slot = pull ? mux_pull_slot(m) : -1;
         if (pull && slot < 0) return false;
         const char *why = NULL;

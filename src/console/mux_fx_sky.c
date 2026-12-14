@@ -153,6 +153,21 @@ static void step_pane(struct sky *s, int i, float dt) {
         if (p->puddle <= 0.0f)
             p->soil -= dt / DRY_S * (1.0f + 1.5f * p->heat + 0.5f * fabsf(p->wind)) * (1.0f - 0.5f * p->hum);
     }
+    if (!p->shown || p->storm_len > 0 || p->strikes || p->puddle > 0.05f) {
+        p->event = SKY_CLEAR;
+        p->event_left = 0;
+    } else if (p->event_left > dt) {
+        p->event_left -= dt;
+    } else {
+        if (p->event != SKY_CLEAR || p->event_left <= 0) {
+            p->event = SKY_CLEAR;
+            p->event_left = 65 + randf(s) * 145;
+        } else {
+            float choice = randf(s);
+            p->event = choice < 0.33f && p->heat < 0.15f ? SKY_SNOW : choice < 0.66f ? SKY_FLOCK : SKY_SUN;
+            p->event_left = 10 + randf(s) * 12;
+        }
+    }
     p->film -= dt / FILM_DRY_S * (1.0f + p->heat);
     p->puddle = clamp01(p->puddle), p->soil = clamp01(p->soil), p->film = clamp01(p->film);
 }

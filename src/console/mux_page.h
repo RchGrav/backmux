@@ -50,8 +50,8 @@ bool mux_page_name_ok(const char *value, char *why, size_t n);
 /* Runs backmux ARGS for field: false, with its refusal under the field. */
 bool mux_page_run(struct mux *m, int field, char *const args[]);
 /* The remote machine page (Remotes: e on a machine, n for a new one) and
- * the layout page (Layouts: e). */
+ * the layout page (Layouts: e to edit, a to set or clear the default). */
 void mux_form_remote_open(struct mux *m, bool new_machine);
-void mux_form_layout_open(struct mux *m);
+void mux_form_layout_open(struct mux *m, bool change_default);
 
 #endif

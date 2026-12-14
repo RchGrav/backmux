@@ -78,7 +78,7 @@ pub(super) fn submit_input_with(
                 attached,
                 ctx.menu.harness_commands(),
                 force_backmux,
-                ctx.term_width,
+                super::screen::transcript_width(ctx.term_width),
             )
         };
         match action {
@@ -149,9 +149,9 @@ pub(super) fn submit_input_with(
                 };
                 let entries = if let Some(id) = target {
                     super::exec::run_backmux_cli(trimmed, "send",
-                        &["--mux".into(), "--share".into(), id], ctx.cwd, ctx.term_width)
+                        &["--mux".into(), "--share".into(), id], ctx.cwd, super::screen::transcript_width(ctx.term_width))
                 } else {
-                    super::help_topics::build_topic_help(trimmed, &["view".into()], ctx.cwd, ctx.term_width)
+                    super::help_topics::build_topic_help(trimmed, &["view".into()], ctx.cwd, super::screen::transcript_width(ctx.term_width))
                 };
                 print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
@@ -255,7 +255,7 @@ pub(super) fn handle_target_picker_key(
         if needs_tty {
             run_in_terminal(ctx, terminal, echo, &cmd, &args)?;
         } else {
-            let entries = super::exec::run_backmux_cli(&echo, &cmd, &args, ctx.cwd, ctx.term_width);
+            let entries = super::exec::run_backmux_cli(&echo, &cmd, &args, ctx.cwd, super::screen::transcript_width(ctx.term_width));
             print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
         }
     }

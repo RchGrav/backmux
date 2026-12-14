@@ -371,6 +371,21 @@ static void draw_cell(struct fb *fb, const struct backmux_snapshot *snap, int r,
     if (cursor == 3) fill(fb, x, y, 2 * s, ch, fg);
 }
 
+void backmux_glyph_pixels(const struct backmux_cell *cell, uint8_t ink[2][16]) {
+    struct backmux_cell glyph = *cell;
+    glyph.flags = 0;
+    memset(glyph.fg, 255, 3);
+    memset(glyph.bg, 0, 3);
+    struct backmux_snapshot snap = {.rows = 1, .cols = 2, .cells = &glyph};
+    uint8_t pixels[16 * 16 * 3] = {0};
+    struct fb fb = {.w = 16, .h = 16, .stride = 48, .px = pixels};
+    draw_cell(&fb, &snap, 0, 0, 0, 0, 1, 0);
+    memset(ink, 0, 32);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++)
+            if (fb_row(&fb, y)[3 * x]) ink[x / 8][y] |= 1u << (x % 8);
+}
+
 /* ---- overlays --------------------------------------------------------------- */
 
 /* Anti-aliased ring: radius 0.75 x cell height, stroke ~2.5 px x scale. */

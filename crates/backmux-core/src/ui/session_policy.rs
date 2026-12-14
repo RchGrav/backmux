@@ -50,13 +50,13 @@ impl Session {
     }
 
     pub fn is_sandboxed(&self) -> bool {
-        self.sandboxed
+        self.sandboxed == Some(true)
     }
 
     pub(crate) fn apply_backmux_meta(&mut self, meta: &Value) {
         self.policy = parse_policy_meta(meta);
         if let Some(sb) = meta["sandboxed"].as_bool() {
-            self.sandboxed = sb;
+            self.sandboxed = Some(sb);
         }
     }
 
@@ -142,7 +142,7 @@ impl Session {
 
     pub(crate) fn on_set_policy_response(&mut self, result: &Value) -> Vec<Effect> {
         if let Some(sb) = result["sandboxed"].as_bool() {
-            self.sandboxed = sb;
+            self.sandboxed = Some(sb);
         }
         let next = match result["mode"].as_str() {
             Some("allow_all") => PolicyChoice::AllowAll,
@@ -162,7 +162,7 @@ impl Session {
         replayed: bool,
     ) -> Vec<TranscriptEntry> {
         if let Some(sb) = event["sandboxed"].as_bool() {
-            self.sandboxed = sb;
+            self.sandboxed = Some(sb);
         }
         let next = match event["mode"].as_str() {
             Some("allow_all") => PolicyChoice::AllowAll,
@@ -183,12 +183,15 @@ impl Session {
             ))];
         }
         let msg = match next {
+            _ if self.sandboxed.is_none() => {
+                format!("Permissions: {}. Sandbox status unknown.", next.label())
+            }
             PolicyChoice::Ask => "Permissions: ask.".to_string(),
-            PolicyChoice::AllowAll if self.sandboxed => "Permissions: allow-all.".to_string(),
+            PolicyChoice::AllowAll if self.is_sandboxed() => "Permissions: allow-all.".to_string(),
             PolicyChoice::AllowAll => {
                 "Permissions: allow-all. Warning: this agent is not sandboxed.".to_string()
             }
-            PolicyChoice::Named(name) if self.sandboxed => format!("Permissions: policy {name}."),
+            PolicyChoice::Named(name) if self.is_sandboxed() => format!("Permissions: policy {name}."),
             PolicyChoice::Named(name) => {
                 let spec = resolve_home_dir()
                     .ok()

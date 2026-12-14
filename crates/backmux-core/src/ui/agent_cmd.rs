@@ -162,7 +162,6 @@ pub fn running_brokers(store: &Path) -> Vec<String> {
 /// Check live socket IDs against their records without launching one
 /// inspect process per broker. Explicit /agent <id> can cross folders.
 pub fn live_brokers(store: &Path, cwd: &Path) -> Result<Vec<BrokerRecord>, String> {
-    check_self_binary_unchanged()?;
     let folder = cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned());
     Ok(live_brokers_from(&running_brokers(store), |id| {
         let socket = store.join("console").join(format!("{id}.acp.sock"));
@@ -181,6 +180,14 @@ where
     ids.iter().filter_map(|id| inspect(id).ok()).collect()
 }
 
+// A direct child can execute this interface's image even after an install
+// unlinks it. Never pass /proc/self/exe to another program as a command path.
+#[cfg(target_os = "linux")]
+pub(crate) fn resolve_unchanged_self_exe() -> Result<std::path::PathBuf, String> {
+    Ok("/proc/self/exe".into())
+}
+
+#[cfg(not(target_os = "linux"))]
 #[derive(Debug, Clone)]
 struct StartupSelfBin {
     path: std::path::PathBuf,
@@ -191,9 +198,10 @@ struct StartupSelfBin {
     ctime_nsec: i64,
 }
 
+#[cfg(not(target_os = "linux"))]
 static STARTUP_SELF_BIN: std::sync::OnceLock<Option<StartupSelfBin>> = std::sync::OnceLock::new();
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "linux")))]
 fn stat_self_bin(path: &Path) -> Option<StartupSelfBin> {
     use std::os::unix::fs::MetadataExt;
     let md = std::fs::metadata(path).ok()?;
@@ -212,6 +220,7 @@ fn stat_self_bin(_path: &Path) -> Option<StartupSelfBin> {
     None
 }
 
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn capture_startup_self_bin() {
     let _ = STARTUP_SELF_BIN.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
@@ -219,6 +228,7 @@ pub(crate) fn capture_startup_self_bin() {
     });
 }
 
+#[cfg(not(target_os = "linux"))]
 fn check_self_binary_unchanged() -> Result<(), String> {
     capture_startup_self_bin();
     let Some(Some(orig)) = STARTUP_SELF_BIN.get() else {
@@ -237,8 +247,7 @@ fn check_self_binary_unchanged() -> Result<(), String> {
     Ok(())
 }
 
-/// Shared exec-self helper for all interface child spawns: verifies that the
-/// running `backmux` binary has not changed since startup before returning its path.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn resolve_unchanged_self_exe() -> Result<std::path::PathBuf, String> {
     check_self_binary_unchanged()?;
     std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))

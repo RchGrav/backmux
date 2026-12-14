@@ -74,20 +74,12 @@ bool mux_layout_changed(const struct mux *m, int z) {
     return z >= 0 && z < MUX_ZONES && m->zone_layout[z][0] && zone_print(m, z) != m->zone_print[z];
 }
 
-/* Zone z holds layout NAME now, loaded or saved there; the zone loads it
- * again when the machine's first terminal starts (mux_layout_autoload).
- * A linked machine's layout (NAME@MACHINE) is not loaded at start. Why:
- * the person goes to a zone and loads a layout there, so the zone, not a
- * setting of the layout, says where it goes. */
+/* Ctrl-Space s and change tracking use the layout in the live zone.
+ * Only an explicit default controls startup. */
 static void mark_zone(struct mux *m, int z, const char *name) {
     if (name != m->zone_layout[z]) snprintf(m->zone_layout[z], sizeof(m->zone_layout[z]), "%s", name);
     m->zone_print[z] = zone_print(m, z);
-    const char *home = home_dir();
-    char was[ALIAS_MAX_LEN + 1];
-    if (!home || m->dry) return;
-    if (backmux_autoload_get(home, z + 1, was, sizeof(was)) == 0 && strcmp(was, name)) (void)backmux_autoload_set(home, was, 0);
-    if (name[0] && !strchr(name, '@')) (void)backmux_autoload_set(home, name, z + 1);
-    mux_layouts_read(m);
+    if (!m->dry) mux_layouts_read(m);
 }
 
 /* ---- save ------------------------------------------------------------------- */
@@ -333,8 +325,7 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
     return true;
 }
 
-/* Each zone's layout, the one last loaded or saved there (mark_zone), when
- * the machine's first terminal starts. */
+/* Only the first terminal loads the configured defaults. */
 void mux_layout_autoload(struct mux *m, struct pane *first) {
     const char *home = backmux_console_home();
     int here = mux_view_zone(m);

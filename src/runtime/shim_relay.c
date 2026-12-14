@@ -59,7 +59,7 @@ struct relay {
     struct transport t;
     struct remote_link link;
     struct shim_oauth oauth;
-    bool up;
+    bool up, sync_warned, input_warned, gap_warned, reconnecting;
     bool reached;  /* the shim answered a hello */
     bool attached; /* to this run of the process there: a hello no longer asks to start it */
     bool collect;  /* the run there is an earlier one: applied to its end, then the process starts */
@@ -134,8 +134,8 @@ static int hello(struct relay *r) {
     size_t len = 0, cap = 0;
     head[0] = SHIM_PROTOCOL;
     remote_put_u64(head + 1, r->session);
-    remote_put_u64(head + 9, r->a.run);
-    remote_put_u64(head + 17, r->a.applied);
+    remote_put_u64(head + 9, r->a.durable_run);
+    remote_put_u64(head + 17, r->a.durable);
     bool ok = put(&b, &len, &cap, head, sizeof(head)) && put(&b, &len, &cap, r->id, strlen(r->id) + 1);
     if (ok && !r->attached && !r->collect) {
         struct winsize ws = {.ws_col = 80, .ws_row = 24};
@@ -160,7 +160,8 @@ static void disconnect(struct relay *r) {
     transport_stop(&r->t);
     r->up = false;
     shim_apply_reconnect(&r->a);
-    r->acked = r->a.applied;
+    r->reconnecting = r->attached;
+    r->acked = r->a.durable;
     r->retry_at = backmux_monotonic_ms() + r->backoff_ms;
     r->backoff_ms = r->backoff_ms * 2 > RETRY_MAX_MS ? RETRY_MAX_MS : r->backoff_ms * 2;
 }
@@ -218,13 +219,31 @@ static int exit_code(int status) {
     return 1;
 }
 
-/* The run there ended and its log is applied: the last acknowledgment
- * lets the shim leave the machine, and no place is kept for the run. */
-static void last_ack(struct relay *r) {
+/* A failed checkpoint must not enqueue an ACK, even at exit. */
+int shim_relay_checkpoint(struct shim_apply *a, struct remote_link *ack) {
+    if (shim_apply_keep_place(a) != 0) return -1;
+    if (!ack) return 0;
     unsigned char at[8];
-    remote_put_u64(at, r->a.applied);
-    shim_apply_drop_place(&r->a);
-    if (!r->up || remote_link_send(&r->link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) != 0) return;
+    remote_put_u64(at, a->durable);
+    return remote_link_send(ack, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0 ? 0 : 1;
+}
+
+static bool checkpoint(struct relay *r, bool acknowledge) {
+    if (r->a.held_len) return false;
+    int rc = shim_relay_checkpoint(&r->a, acknowledge && r->up ? &r->link : NULL);
+    if (rc >= 0) {
+        r->sync_warned = false;
+        if (rc > 0) r->link.closed = true;
+        return rc == 0;
+    }
+    if (!r->sync_warned) say("Cannot sync history. Withholding the acknowledgment to %s.", r->machine);
+    r->sync_warned = true;
+    return false;
+}
+
+/* Keep the exit checkpoint until the holder closes the connection. */
+static void last_ack(struct relay *r) {
+    if (!checkpoint(r, true) || !r->up) return;
     int64_t until = backmux_monotonic_ms() + 3000, left;
     while (remote_link_queued(&r->link) && remote_link_flush(&r->link) == 0 && remote_link_queued(&r->link) &&
            (left = until - backmux_monotonic_ms()) > 0) {
@@ -232,13 +251,15 @@ static void last_ack(struct relay *r) {
         int ready = poll(&p, 1, (int)left);
         if (ready == 0 || (ready < 0 && errno != EINTR)) break;
     }
+    if (remote_link_queued(&r->link)) return;
     for (struct pollfd p = {.fd = r->t.out, .events = POLLIN}; (left = until - backmux_monotonic_ms()) > 0;) {
         int ready = poll(&p, 1, (int)left);
         if (ready == 0 || (ready < 0 && errno != EINTR)) break;
         if (ready < 0) continue;
         char buf[4096];
         ssize_t n = read(r->t.out, buf, sizeof(buf));
-        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) break;
+        if (n == 0) { shim_apply_drop_place(&r->a); break; }
+        if (n < 0 && errno != EAGAIN && errno != EINTR) break;
     }
 }
 
@@ -255,7 +276,9 @@ static int finish(struct relay *r) {
  * the process there may run on, and a later relay goes on with it. */
 static _Noreturn void lost(struct relay *r, const char *fmt, bool keep) {
     if (fmt) say(fmt, r->machine);
-    if (keep) (void)shim_apply_keep_place(&r->a);
+    if (keep) {
+        if (!r->sync_warned && !r->a.why[0]) (void)checkpoint(r, false);
+    }
     else shim_apply_drop_place(&r->a);
     transport_stop(&r->t);
     (void)kill(getpid(), SIGKILL);
@@ -269,6 +292,7 @@ static void collected(struct relay *r) {
     snprintf(status, sizeof(status), "%d", exit_code(r->a.status));
     say("the earlier process there ended with exit status %s", status);
     last_ack(r);
+    if (r->sync_warned) lost(r, NULL, true);
     r->a.exited = false;
     r->collect = r->attached = false;
     r->ending = r->kills = 0, r->killed = false;
@@ -293,6 +317,8 @@ static void state(struct relay *r, const unsigned char *p) {
     }
     if (!run) lost(r, "the process on %s is gone: the machine restarted, or the shim's holder there was stopped; how it ended is not known", false);
     shim_apply_state(&r->a, run, remote_get_u64(p + 8), flags & SHIM_STATE_ENDED);
+    if (r->a.durable_run != run) r->acked = 0;
+    r->reconnecting = false;
     if (r->attached) return;
     if (flags & SHIM_STATE_LOST) say("the process that ran on %s before ended with its holder; it was started again", r->machine);
     if (r->collect) {
@@ -318,13 +344,17 @@ static void frame(struct relay *r, const struct remote_frame *f) {
             if (r->attached) lost(r, NULL, true);
             _exit(1);
         }
-        shim_apply_note_place(&r->a);
+        if (r->a.gap && !r->gap_warned) {
+            say("Line history from %s is incomplete after relay replacement.", r->machine);
+            r->gap_warned = true;
+        }
     } else if (f->type == SHIM_INPUT_ACK && f->len >= 8) {
         uint64_t to = remote_get_u64(f->payload);
         if (to > r->held_at && to <= r->held_at + r->held_len) {
             size_t done = (size_t)(to - r->held_at);
             memmove(r->held, r->held + done, r->held_len - done);
             r->held_len -= done, r->held_at = to;
+            if (!r->held_len) r->input_warned = false;
         }
     } else if (f->type == SHIM_GONE) {
         char why[300];
@@ -340,10 +370,19 @@ static void frame(struct relay *r, const struct remote_frame *f) {
 static void input(struct relay *r) {
     char buf[16384];
     ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
-    /* Past INPUT_HELD unacknowledged, the process is not reading: more is dropped. */
-    if (n > 0 && !r->ending && r->held_len + (size_t)n <= INPUT_HELD) {
+    if (n > 0) {
         uint64_t at = r->held_at + r->held_len;
-        if (put(&r->held, &r->held_len, &r->held_cap, buf, (size_t)n)) send_input(r, at, (unsigned char *)buf, (size_t)n);
+        if (!r->ending && r->held_len + (size_t)n <= INPUT_HELD &&
+            put(&r->held, &r->held_len, &r->held_cap, buf, (size_t)n)) {
+            if (r->reconnecting) {
+                say("Reconnecting to %s. Input queued up to 1 MiB.", r->machine);
+                r->reconnecting = false;
+            }
+            send_input(r, at, (unsigned char *)buf, (size_t)n);
+        } else if (!r->input_warned) {
+            say("Input dropped. The queue for %s is unavailable or full.", r->machine);
+            r->input_warned = true;
+        }
     }
     if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) r->hung_up = true;
 }
@@ -372,13 +411,13 @@ static void signals(struct relay *r) {
  * asks for an answer when the connection has been quiet. */
 static void timers(struct relay *r) {
     int64_t now = backmux_monotonic_ms();
-    if (r->a.applied > r->acked && (r->a.applied - r->acked >= ACK_BYTES || now - r->ack_ms >= ACK_MS)) {
-        unsigned char at[8];
-        remote_put_u64(at, r->a.applied);
+    if (r->a.applied > r->acked && ((!r->sync_warned && r->a.applied - r->acked >= ACK_BYTES) || now - r->ack_ms >= ACK_MS)) {
         r->ack_ms = now;
-        /* Acknowledged bytes are deleted there: they must be kept here first. */
-        if (shim_apply_keep_place(&r->a) == 0 && remote_link_send(&r->link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0)
-            r->acked = r->a.applied;
+        if (checkpoint(r, true)) r->acked = r->a.durable;
+    } else if (r->a.output_pending && !r->sync_warned) {
+        /* A replacement relay needs the output position before the next
+         * batched acknowledgment can release the remote spool. */
+        (void)checkpoint(r, false);
     }
     if (now - r->ping_ms >= PING_MS) {
         (void)remote_link_send(&r->link, SHIM_PING, 0, NULL, 0, NULL, 0);

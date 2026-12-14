@@ -1,5 +1,6 @@
-/* tests/fx_test.c - unit tests for all eight console visual effects. */
+/* tests/fx_test.c - unit tests for console visual effects. */
 #include "fx.h"
+#include "mux_fx_sky.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,11 @@ static void test_names(void) {
         [FX_DECRYPT] = "decrypt",
         [FX_MELT] = "melt",
         [FX_AURORA] = "aurora",
+        [FX_SNOW] = "snow",
+        [FX_SAND] = "sand",
+        [FX_SUN] = "sun",
+        [FX_FLOCK] = "flock",
+        [FX_DUST] = "disintegrate",
     };
     for (int k = 0; k < FX_KINDS; k++) {
         const char *name = fx_kind_name((enum fx_kind)k);
@@ -92,11 +98,25 @@ static void test_transition(enum fx_kind kind, bool bursts_out) {
     while (fx_phase(f) == FX_RUNNING && steps < 500) {
         assert(fx_draw(f, &in, &under, &out, now) == 0);
         assert(out.rows == in.rows && out.cols == in.cols);
+        if (kind == FX_BURN) {
+            for (size_t i = 0; i < (size_t)out.rows * out.cols; i++) {
+                uint32_t ch = out.cells[i].ch;
+                assert(ch == 'X' || ch == 'Y' || (ch > 0x2800 && ch <= 0x28ff));
+            }
+        }
         free(out.cells);
         now += FX_STEP_MS;
         steps++;
     }
     assert(fx_phase(f) == FX_COVERED);
+    if (kind == FX_BURN) {
+        for (int i = 0; i < 100; i++) {
+            assert(fx_draw(f, &in, &under, &out, now) == 0);
+            if (i == 99) assert(!memcmp(out.cells, under.cells, (size_t)in.rows * in.cols * sizeof(*out.cells)));
+            free(out.cells);
+            now += FX_STEP_MS;
+        }
+    }
 
     fx_stop(f, now);
     if (bursts_out) {
@@ -131,6 +151,14 @@ static void test_ripple(void) {
     /* Still water before any key: idle (-1). */
     assert(fx_due_in(f, now) == -1);
 
+    for (int row = 0; row < in.rows; row++) {
+        size_t edge = (size_t)(row + 1) * in.cols - 1;
+        in.cells[edge - 1].ch = 0x4e2d;
+        in.cells[edge - 1].width = 2;
+        in.cells[edge].ch = 0;
+        in.cells[edge].width = 0;
+    }
+    for (int i = 0; i < 64; i++) fx_key(f, 10, in.cols - 3);
     fx_key(f, 12, 40);
     assert(fx_due_in(f, now) >= 0);
 
@@ -295,7 +323,7 @@ static void test_resize_behavior(void) {
     struct backmux_snapshot out;
 
     /* Per-cell effects end cleanly in FX_OFF on resize. */
-    enum fx_kind per_cell[] = {FX_CRT_ON, FX_CRT_OFF, FX_BURN, FX_MELT};
+    enum fx_kind per_cell[] = {FX_DUST, FX_CRT_ON, FX_CRT_OFF, FX_BURN, FX_MELT};
     for (size_t i = 0; i < sizeof(per_cell) / sizeof(per_cell[0]); i++) {
         struct fx *f = fx_new(per_cell[i], 11);
         assert(f != NULL);
@@ -311,7 +339,7 @@ static void test_resize_behavior(void) {
     }
 
     /* Non-per-cell effects follow the new size without failing. */
-    enum fx_kind flex[] = {FX_RIPPLE, FX_STORM, FX_VORTEX, FX_DECRYPT};
+    enum fx_kind flex[] = {FX_RIPPLE, FX_STORM, FX_VORTEX, FX_DECRYPT, FX_SAND, FX_SUN, FX_SNOW, FX_FLOCK};
     for (size_t i = 0; i < sizeof(flex) / sizeof(flex[0]); i++) {
         struct fx *f = fx_new(flex[i], 13);
         assert(f != NULL);
@@ -398,11 +426,143 @@ static void test_wide_chars(void) {
     free(in.cells);
 }
 
+float fx_test_impact(struct fx *, const struct backmux_snapshot *, int, bool);
+
+float fx_test_rain_band(struct fx *, bool *);
+
+static void test_storm_bands(void) {
+    struct backmux_snapshot in = make_snap(12, 40, ' '), out;
+    struct fx *f = fx_new(FX_STORM, 42);
+    fx_start(f, 0);
+    bool light = false, heavy = false, cloud = false, ground = false;
+    for (int frame = 0; frame < 1600; frame++) {
+        assert(fx_draw(f, &in, NULL, &out, frame * FX_STEP_MS * 5) == 0);
+        bool sheet;
+        float band = fx_test_rain_band(f, &sheet);
+        light |= band < 0.30f;
+        heavy |= band > 1.1f;
+        cloud |= sheet;
+        ground |= !sheet && frame > 50;
+        free(out.cells);
+    }
+    assert(light && heavy && cloud && ground);
+    fx_free(f);
+    free(in.cells);
+}
+
+static void test_glyph_pixels(void) {
+    struct backmux_cell c = {.ch = 'A', .width = 1};
+    uint8_t ink[2][16], second[2][16], empty[16] = {0};
+    backmux_glyph_pixels(&c, ink);
+    assert(memcmp(ink[0], empty, 16) && !memcmp(ink[1], empty, 16));
+    c.ch = 'B';
+    backmux_glyph_pixels(&c, second);
+    assert(memcmp(ink, second, sizeof(ink)));
+    c.ch = 0x4e2d;
+    c.width = 2;
+    backmux_glyph_pixels(&c, ink);
+    assert(memcmp(ink[0], empty, 16) && memcmp(ink[1], empty, 16));
+    c.attrs = BACKMUX_ATTR_CONCEAL;
+    backmux_glyph_pixels(&c, ink);
+    assert(!memcmp(ink[0], empty, 16) && !memcmp(ink[1], empty, 16));
+    c.width = 1;
+    c.ch = ' ';
+    c.attrs = BACKMUX_ATTR_REVERSE;
+    backmux_glyph_pixels(&c, ink);
+    for (int i = 0; i < 16; i++) assert(ink[0][i] == 255 && !ink[1][i]);
+}
+
+static void test_splash_source(void) {
+    struct backmux_snapshot in = make_snap(2, 8, ' ');
+    in.cells[9].attrs = BACKMUX_ATTR_REVERSE;
+    int splashes = 0;
+    for (int i = 0; i < 64; i++) {
+        struct fx *f = fx_new(FX_STORM, 73u + i * 1234567u);
+        fx_start(f, 0);
+        struct backmux_snapshot out;
+        fx_draw(f, &in, NULL, &out, 0);
+        free(out.cells);
+        int layer = i % 3;
+        bool full = i % 2;
+        float volume = fx_test_impact(f, &in, layer, full);
+        if (layer < 2 || full) assert(volume == 0);
+        else if (volume > 0) splashes++;
+        fx_free(f);
+    }
+    assert(splashes > 0 && splashes < 11);
+    free(in.cells);
+}
+
+void fx_test_fill(struct fx *, float);
+
+static void test_wet_resize_between_steps(void) {
+    struct backmux_snapshot a = make_snap(8, 32, ' '), b = make_snap(8, 48, ' '), out;
+    struct fx *f = fx_new(FX_STORM, 65);
+    fx_start(f, 0);
+    fx_set_level(f, 0);
+    assert(fx_draw(f, &a, NULL, &out, 0) == 0);
+    free(out.cells);
+    assert(fx_draw(f, &a, NULL, &out, FX_STEP_MS) == 0);
+    free(out.cells);
+    fx_test_fill(f, 2);
+    struct backmux_snapshot calm;
+    assert(fx_draw(f, &a, NULL, &calm, FX_STEP_MS) == 0);
+    for (int tick = 2; tick <= 32; tick++) {
+        assert(fx_draw(f, &a, NULL, &out, tick * FX_STEP_MS) == 0);
+        assert(!memcmp(out.cells + 7 * 32, calm.cells + 7 * 32, 32 * sizeof(*out.cells)));
+        free(out.cells);
+    }
+    free(calm.cells);
+    assert(fx_draw(f, &b, NULL, &out, 32 * FX_STEP_MS + 1) == 0);
+    int wet = 0;
+    for (int i = 7 * 48; i < 8 * 48; i++)
+        if (!(out.cells[i].flags & BACKMUX_CELL_BG_DEFAULT)) wet++;
+    assert(wet == 48);
+    free(out.cells);
+    free(a.cells);
+    free(b.cells);
+    fx_free(f);
+}
+
+static void test_calm_weather(void) {
+    struct sky s = {.rng = 12};
+    struct sky_pane *p = &s.p[0];
+    p->used = p->shown = true;
+    sky_tick(&s, 1);
+    assert(p->event == SKY_CLEAR && p->event_left > 60);
+    sky_tick(&s, p->event_left + 1);
+    assert(p->event != SKY_CLEAR);
+    unsigned events = 0;
+    for (int k = 0; k < 32; k++) {
+        p->event = SKY_CLEAR;
+        p->event_left = 0.5f;
+        sky_tick(&s, 1);
+        events |= 1u << p->event;
+    }
+    assert(events == ((1u << SKY_SNOW) | (1u << SKY_FLOCK) | (1u << SKY_SUN)));
+    p->puddle = 1;
+    sky_tick(&s, 1);
+    assert(p->event == SKY_CLEAR);
+    p->puddle = 0;
+    p->shown = false;
+    sky_tick(&s, 300);
+    assert(p->event == SKY_CLEAR && p->event_left == 0);
+}
+
+void test_storm_water(void);
+
 int main(void) {
+    test_storm_water();
+    test_wet_resize_between_steps();
+    test_calm_weather();
+    test_splash_source();
+    test_storm_bands();
+    test_glyph_pixels();
     test_names();
     test_self_ending(FX_CRT_ON);
     test_self_ending(FX_DECRYPT);
     test_self_ending(FX_AURORA);
+    test_self_ending(FX_DUST);
     test_transition(FX_CRT_OFF, false);
     test_transition(FX_MELT, false);
     test_transition(FX_BURN, false);

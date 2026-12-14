@@ -187,7 +187,7 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
 bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name, bool pull) {
     for (int s = 0; s < MUX_SLOTS; s++)
         if (m->base[s] && !strcmp(m->base[s]->id, id)) return mux_take_place(m, NULL, m->base[s]) == 0;
-    if (mux_pane_total(m) >= MUX_MAX_PANES && (pull || mux_take_adds(m))) {
+    if (mux_pane_total(m) >= MUX_MAX_PANES) {
         mux_notice(m, MUX_PANES_FULL);
         return false;
     }

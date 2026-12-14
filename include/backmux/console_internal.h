@@ -228,12 +228,13 @@ const char *backmux_console_kv_get(const char *line, const char *key);
 struct bm_masker;
 struct bm_mask_stream;
 struct backmux_snapshot;
-void backmux_broker_log_write(int logfd, int output_index, uint64_t *log_offset,
+struct backmux_log_capture { const char *path; uint64_t offset; bool failed; };
+void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_capture *capture,
                               struct bm_masker *masker, struct bm_mask_stream **stream,
                               unsigned channel, const char *buf, size_t len);
-void backmux_broker_log_flush(int logfd, int output_index, uint64_t *log_offset,
+void backmux_broker_log_flush(int logfd, int output_index, struct backmux_log_capture *capture,
                               struct bm_mask_stream **stream, unsigned channel);
-void backmux_broker_log_flush_all(int logfd, int output_index, uint64_t *log_offset,
+void backmux_broker_log_flush_all(int logfd, int output_index, struct backmux_log_capture *capture,
                                   struct bm_mask_stream *streams[2], bool pty);
 int backmux_broker_replay_pending(int output, bool split_output,
                                   struct bm_mask_stream *const streams[2], bool pty);

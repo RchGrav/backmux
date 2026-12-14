@@ -118,7 +118,7 @@ void mux_panel_close(struct mux *m, int which) {
     m->dirty = true;
 }
 
-/* Its map on the bar, or the prefix then w or T: a temporary panel is
+/* Its map on the bar, or the prefix then w or t: a temporary panel is
  * pinned, an open one closes, a closed one opens. */
 void mux_panel_toggle(struct mux *m, int which) {
     if (m->pn.f[which].open && !m->pn.temp[which]) mux_panel_close(m, which);

@@ -68,7 +68,7 @@ Use `backmux peek demo --image demo.png` to capture a color PNG snapshot with ze
 
 Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens one from inside a managed process). Press **Ctrl-Space**, then **Enter** to open another shell pane. Press **Ctrl-Space**, then **?** to see available controls.
 
-- **Window Panel** — Press **Ctrl-Space w** to move or resize the window within a zone. Press **Ctrl-Space T** to open Terminal zones.
+- **Window Panel** — Press **Ctrl-Space w** to move or resize the window within a zone. Press **Ctrl-Space t** to open Terminal zones.
 - **Playback and export:** Press **Ctrl-Space**, then **,** to open playback paused for the active pane. Drag on the progress bar to seek, trim an export range, or export standalone HTML (with reflowing Agent split-screen scrollback) or MP4 video (requires FFmpeg with `libx264`).
 - **Record Manager and logs:** Press **Ctrl-Space**, then **r**, or run `backmux manager`, to browse Running, Ended, Saved, Layouts, and Remotes tabs, edit records on live-validated editor pages, and play or export runs. Run `backmux logs --view TARGET` to filter logs interactively.
 - **Links:** Hold **Ctrl** and click a web address or OSC 8 link in a pane to open it in your browser (including Windows interop on WSL).
@@ -93,9 +93,9 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | --- | --- |
 | Map of 9 zones | Each zone has 9 panes. Each pane has 4 subquads (A–D). A process or shell has one home subquad and can use additional space. |
 | Window and dividers | Resize the window from `1x1` to `6x6` subquads with `Ctrl-Space Z`, zoom the active process with `Ctrl-Space z`, apply tmux presets with `Ctrl-Space Alt-1` to `Alt-5`, or toggle the pure grid with `Ctrl-Space =`. |
-| Map panels | Select a subquad, cut (`]`) and paste (`[`) a process or shell across zones, or drag a pane from the Window Panel (`Ctrl-Space w`) into Terminal zones (`Ctrl-Space T`). |
+| Map panels | Select a subquad, cut (`]`) and paste (`[`) a process or shell across zones, or drag a pane from the Window Panel (`Ctrl-Space w`) into Terminal zones (`Ctrl-Space t`). |
 | Record Manager | `Ctrl-Space r` or `backmux manager` toggles Saved, Logs, Recordings, and Keep Running on single or tagged rows, edits process records, layouts, and remotes on validated editor pages, and launches or plays runs. |
-| Layouts and autoload | Save and load named layouts with each pane's launch recipe. Each zone reloads its last saved or loaded layout on startup. |
+| Layouts and autoload | Save and load named layouts with each pane's launch recipe. Choose a startup default for each zone on the Layouts tab. Saving or loading a layout leaves startup unchanged. |
 
 ### Recording and playback
 

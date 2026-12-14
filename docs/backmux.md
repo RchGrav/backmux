@@ -40,21 +40,21 @@ sending either byte to the program.
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
 | Save under a name | Ctrl-Space S | Save the zone in view as a new layout. |
-| Layouts | Ctrl-Space r, or Records on the bar | Layouts are rows on the Record Manager's Layouts tab: Enter loads one into the zone in view, s saves the zone in view over it, n saves the zone in view as a new layout, and d or Delete, pressed twice, deletes it (as `backmux layout rm`; no process is touched). |
+| Layouts | Ctrl-Space r, or Records on the bar | On the Layouts tab, Enter loads a layout, a sets or clears a startup default, and e edits a layout. Press s to save over it or n to save a new layout. Press d or Delete twice to delete the layout. |
 | Command help | Ctrl-Space ? | Display the prefix-command reference. |
 | Select adjacent pane | Ctrl-Space, then an arrow | Select the pane that way. The arrows keep selecting until Enter, Esc, or another key. |
 | Move process | Ctrl-Space m | The arrows move the active process one subquad, into the next zone at a zone's edge, and 1–9 send it to a pane, until Enter, Esc, or another key. |
 | Show a pane | Ctrl-Space 1–9 | Show that pane of the zone on screen, if it has processes. |
-| Select a zone | Ctrl-Space T | Open or close Terminal zones; arrows go to the zone beside, and 1–9 to that zone. Click a zone to switch. An occupied zone asks for confirmation. |
+| Select a zone | Ctrl-Space t | Open or close Terminal zones; arrows go to the zone beside, and 1–9 to that zone. Click a zone to switch. An occupied zone asks for confirmation. |
 | Go to a pane | Ctrl-Space g | Open the list of panes and go to one by name. |
 | Open a pane | `backmux open [--name N] [--cwd DIR] CMD` or `backmux open TARGET` | Launch a terminal process or attach/relaunch an existing terminal record into the next free pane slot of the active terminal (works outside a pane too, targeting the only or primary terminal). |
 | Swap places | `backmux swap A,B` | Two labels, names or ids. There is no key: Ctrl-Alt-arrows and the Window Panel move processes on the screen. |
-| Zoom | Ctrl-Space z | Toggle zoom: the active pane alone on the screen (its name bar shows ZOOM), and back to the view. Selecting another pane zooms that pane, and moving a pane keeps it on. Zoom turns off when one pane is left. |
+| Zoom | Ctrl-Space z | Toggle between the active pane alone and the full view. Resizing the terminal keeps the zoomed pane in view. Zoom follows selection and stays on when you move a pane. Zoom turns off when one pane is left. |
 | Window size | Ctrl-Space Z | Open or close the zoom bar, a small floating window in the lower right: Left and Right change the window's width, Up and Down its height, each 1 to 6 subquads; Esc closes it, and a drag on its title bar moves it. A change of size ends zoom. A terminal too small for the size chosen shows the largest window that fits and says "room for W×H at most". The bar's size box shows the size, such as ` 2x2 `. |
 | Bottom bar | Ctrl-Space f | Hide or show the bar along the bottom. |
 | Info | Ctrl-Space i | Hide or show every pane's name bar. |
-| Animation speed | Ctrl-Space p | Switch between Fast (default) and Slow. Backmux saves the choice in `fx-speed` for future terminals. |
-| Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), active-pane `ripple`/`storm`, animation speed, or one-shot pane previews. Use the wheel to select a row. Click a setting to change it. |
+| Animation speed | Ctrl-Space p | Drag the slider or use Left and Right. Backmux saves the percentage in `fx-speed` for future terminals. |
+| Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), animation speed, or one-shot pane previews such as `disintegrate`. Active pane offers `ripple`, `storm`, `snow`, `sand`, `sun` and `flock`. In `sun`, gulls glide independently. In `flock`, arrowheads turn and adjust their speed as they approach other birds. Use the wheel to select a row. Click a setting to change it. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
 | tmux layouts | Ctrl-Space Alt-1 to Alt-5 | Arrange the active process’s pane as tmux's preset layouts do, with the active process as the main one: Alt-1 even-horizontal (2 processes side by side), Alt-2 even-vertical (2 stacked), Alt-3 main-horizontal (the main process across the top, up to 2 below), Alt-4 main-vertical (the main process on the left, up to 2 stacked on the right), Alt-5 tiled (up to 4). The pane's dividers go to its middle. A process stays in its pane, so a pane with more processes than the layout shows is left as it is, with a notice. Zoom turns off. |
@@ -81,7 +81,7 @@ for each log or recording with no process record, on five tabs:
 | Running | Running terminals and running processes without a terminal. |
 | Ended | Ended processes, and logs and recordings with no process record. |
 | Saved | Saved processes, running or ended; each also shows on Running or Ended. |
-| Layouts | Named layouts, each with the state `Layout`. `backmux manager` has no Layouts tab. |
+| Layouts | Saved layouts and their default zones. `backmux manager` has no Layouts tab. |
 | Remotes | The remote machines (`backmux remote add`), then the machines that link this one, each with the state `Linked` or `Remote` and its command. Enter lists the machine's processes on Running; n and e open the remote machine page (below), l links or unlinks it, c checks it, o sets its next color, r renames it, and d, pressed twice, removes it. `backmux manager` has no Remotes tab. |
 
 The tab row at the top shows how many rows of each tab the filter shows.
@@ -276,7 +276,7 @@ program directly, so your terminal's own link handling applies
 | Ctrl-Space, then arrows | Select as Alt-arrows do, until Enter, Esc, or another key. |
 | Ctrl-Space m, then arrows | Move as Ctrl-Alt-arrows do, until Enter, Esc, or another key. 1–9 send the process to that pane of the zone on screen, if it has a free subquad. |
 | Ctrl-Space 1–9 | Show that pane of the zone on screen. An empty pane is not shown. |
-| Ctrl-Space T | Open or close Terminal zones, as its map on the bar does; arrows and 1–9 go to a zone, and Esc closes the panel. |
+| Ctrl-Space t | Open or close Terminal zones, as its map on the bar does; arrows and 1–9 go to a zone, and Esc closes the panel. |
 | Ctrl-Space w | Open or close the Window Panel, as its map on the bar does. |
 
 Selecting also works with zoom on.
@@ -387,10 +387,11 @@ try A, D, B, C in each pane. An offscreen placement shows the address
 and leaves your window and keyboard focus in place. If all 36 homes
 are occupied, the process stays where it was.
 
-**Local attachments.** An ordinary local attach takes the active
-process’s place. An idle shell closes. A running program detaches and
-continues running. A process already visible trades places with the
-active process. When the window is empty, the attachment goes there.
+**Local attachments.** Backmux checks free subquads in the active
+pane in A, D, B, C order, then tries the next pane. Existing processes
+and shells keep their places. If you open an empty window, the new
+attachment goes there. Selecting a visible process gives it keyboard
+focus in its current pane.
 
 **Moving a process.** Ctrl-Alt-arrows (or the arrows after Ctrl-Space m)
 move the active process one subquad. At a zone's edge the process crosses into the
@@ -413,7 +414,7 @@ close it. A moved panel opens where it was put until the terminal ends.
 Click a panel to give it the keyboard. Both panels can stay open.
 
 **Window Panel.** Heavy lines outline the window or the zoomed process.
-Click a subquad to reverse its colors across the entire selection.
+Click a subquad to highlight it in green.
 The program strip and name stay inside the outline when it crosses a
 process area. When only the name fits, the program color fills that
 area even for a short name.
@@ -451,7 +452,7 @@ Ctrl-Space ]), and **Kill**, which sends SIGKILL at once with no question;
 Ctrl-Space k ends the process more gently. Up, Down and Enter, or an
 item's first letter, also choose; Esc or a press off the menu closes it.
 
-**Terminal zones.** Ctrl-Space T, a click on the right braille map, or
+**Terminal zones.** Ctrl-Space t, a click on the right braille map, or
 `z` or `t` on the Window Panel opens it to the right of the Window Panel.
 Each zone shows as 6 columns by
 3 rows: a column per subquad across, a row per pane down, each cell's halves
@@ -468,7 +469,7 @@ the terminal dimensions. Press Y to swap or N or Esc to cancel. Enter
 accepts the highlighted choice. A known local terminal defaults to Yes.
 If its dimensions are unavailable, the default is No.
 
-**Switching between the panels.** Ctrl-Space w and Ctrl-Space T turn a
+**Switching between the panels.** Ctrl-Space w and Ctrl-Space t turn a
 panel on and off, as its map on the bar does. The keys that go from one
 panel to the other (`z` or `t` on the Window Panel; 1–9, Enter or `w` on
 Terminal zones) open the other panel as a temporary one if it is
@@ -494,7 +495,13 @@ moving the processes. This also applies to zoom, rotation and switching between
 equal and custom splits. Hidden processes keep their last size. Dragging a
 divider resizes the processes as you drag.
 
-Ctrl-Space p switches between Fast and Slow. Use Slide on the bar or
+Ctrl-Space p opens the animation speed slider. Drag it or press Left and
+Right to change the speed in the current terminal. Backmux saves the
+percentage for future terminals. The logarithmic slider runs from
+20% to 100%. The midpoint is 45%, and the default is 100%.
+The older names `slow` and `fast` select 50% and 100%. Backmux treats
+saved values from 10 to 19 as 20 without rewriting the file.
+Typing ripples run at three quarters of the storm speed. Use Slide on the bar or
 `backmux config set slide off` to make changes immediate.
 
 **Layouts.** A layout stores the current zone’s process names, IDs and
@@ -533,18 +540,26 @@ another zone shows starts a new process from its launch recipe, named
 with no process becomes a new shell with that name. Processes in the zone that
 are not in the layout detach and keep running.
 
-Each zone remembers the layout last loaded or saved in it. When `backmux
-shell` starts as the machine's first terminal, it loads each zone's
-layout into that zone, and that shell joins the layout of its zone. A
-terminal that starts later loads no layout. Why: a second terminal that
-loaded a layout would take the first terminal's processes or start
-copies of them. Why the zone and not a setting: the person loads a layout
-by going to a zone and loading it there, so the zone says where it goes
-(2026-12-08).
+**Startup defaults.** Backmux starts with a shell. Saving or loading a layout
+leaves the startup settings unchanged. Only the first terminal on this machine
+loads the default layouts. Its shell joins the layout in its zone.
+Each zone can have one default. Choosing another layout replaces that
+default. A layout can be the default for only one zone.
 
-The Record Manager (Ctrl-Space r, or Records on the bar) lists the layouts
-on its Layouts tab, with the zone each one is loaded in, and the zone that
-loads it at start when that zone shows another layout now. A linked machine's layouts follow, as `name@machine`:
+1. Press Ctrl-Space r to open the Record Manager.
+2. Open Layouts and select a local layout.
+3. Press a or click the Default column. Backmux proposes the current zone for a new default or Off for an existing default.
+4. To choose a different zone, press Space until the zone appears.
+5. Press Enter to save or Esc to cancel.
+
+Run `backmux layout default work 1` to set the default for zone 1.
+Run `backmux layout default work off` to clear it. Both commands leave
+the current panes in place. Check the AT START column in `backmux layout list`.
+
+Older versions wrote `autoload-<zone>` whenever you saved or loaded a layout.
+Backmux ignores those entries. Select any intended defaults again after upgrading.
+
+A linked machine's layouts follow, as `name@machine`:
 Enter or `backmux layout load <name>@<machine>` attaches that machine's
 running terminals into the zone in view and starts nothing. Saved here,
 such a pane is this machine's own pane of that name, and the layout file

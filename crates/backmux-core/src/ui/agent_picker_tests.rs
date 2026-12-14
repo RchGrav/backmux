@@ -12,6 +12,14 @@ use crate::acp::registry::{
     InstallMethod, InstallSource, PackageDist, Platform, RegistryAgent,
 };
 
+fn render(picker: &AgentPicker, w: u16, h: u16) -> String {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+    term.draw(|f| super::agent_picker::render_agent_picker(f, f.area(), picker)).unwrap();
+    let buf = term.backend().buffer();
+    (0..h).map(|y| (0..w).map(|x|buf[(x,y)].symbol()).collect::<String>())
+        .collect::<Vec<_>>().join("\n")
+}
+
 fn mk_agent(id: &str, name: &str) -> RegistryAgent {
     RegistryAgent {
         id: id.into(),
@@ -52,14 +60,13 @@ fn picker_groups_installed_before_available_and_marks_default() {
         },
     ];
     let mut picker = AgentPicker::new(entries, Some("agy".into()), false);
-    let (lines, _) = picker.display_lines();
-    let text: String = lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
-    let idx_inst = text.find("Installed").unwrap();
-    let idx_avail = text.find("Available to install").unwrap();
-    assert!(idx_inst < idx_avail);
-    assert!(text.contains("Google Antigravity  installed · default"));
-    assert!(text.contains("Claude Agent  available · npx"));
-    assert!(text.contains("plain-id  available · npx"));
+    let text = render(&picker, 140, 35);
+    let rows = text.lines().collect::<Vec<_>>();
+    assert!(rows[4].contains("Google Antigravity") && rows[4].contains("installed · default"), "{text}");
+    assert!(rows[5].contains("Claude Agent") && rows[5].contains("available · npx"));
+    assert!(rows[6].contains("plain-id") && rows[6].contains("available · npx"));
+    let col = |line:&str, needle:&str|line.split_once(needle).unwrap().0.chars().count();
+    assert_eq!(col(rows[4],"installed"), col(rows[5],"available"));
     assert!(!text.contains("antigravity-acp (Google Antigravity)"));
     assert!(!text.contains("claude-acp (Claude Agent)"));
 
@@ -92,11 +99,9 @@ fn cli_on_path_without_adapter_shows_under_installed_in_picker() {
         },
     ];
     let picker = AgentPicker::new(entries, None, false);
-    let text: String = picker.display_lines().0.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
-    let idx_inst = text.find("Installed").unwrap();
-    let idx_claude = text.find("Claude Code  installed · downloads its adapter when started").unwrap();
-    let idx_avail = text.find("Available to install").unwrap();
-    assert!(idx_inst < idx_claude && idx_claude < idx_avail, "{text}");
+    let text = render(&picker, 140, 32);
+    assert!(text.find("Claude Code").unwrap() < text.find("Other").unwrap(), "{text}");
+    assert!(text.contains("needs adapter") && text.contains("Downloads its adapter"), "{text}");
     assert!(!text.contains("Claude Agent"), "installed CLI should use harness name: {text}");
 }
 
@@ -163,7 +168,7 @@ fn picker_and_install_prompt_sanitize_registry_fields() {
     let plat = Platform { os: "linux".into(), arch: "x86_64".into() };
     let entries = detect_registry_agents(&reg, "", Path::new("/nonexistent"), &plat);
     let picker = AgentPicker::new(entries, None, false);
-    let rendered: String = picker.display_lines().0.iter().map(ToString::to_string).collect();
+    let rendered = render(&picker, 100, 22);
     assert!(!rendered.contains('\x1b') && !rendered.contains('\x07') && !rendered.contains('\u{009B}'));
     assert!(rendered.contains("Evil Agent"), "{rendered:?}");
 
@@ -209,4 +214,40 @@ fn search_by_id_preserves_launch_and_hides_private_configuration() {
     assert_eq!(picker.selected_entry().unwrap().agent.id,"second");
     picker.handle_key(KeyCode::Enter,Path::new("/"));
     assert!(matches!(picker.handle_key(KeyCode::Enter,Path::new("/")),PickerAction::Start{harness,..} if harness=="second"));
+}
+
+#[test]
+fn agent_list_scrolls_to_the_last_row_and_clicks_ignore_the_detail_column() {
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    let entries = (1..=47)
+        .map(|i| AgentEntry {
+            agent: mk_agent(&format!("example-{i}"), &format!("Example {i}")),
+            availability: AgentAvailability::Installed {
+                source: InstallSource::ApprovedPackage,
+                argv: vec![],
+                env: vec![],
+                registry_changed: false,
+            },
+        })
+        .collect();
+    let mut picker = AgentPicker::new(entries, None, false);
+    let click = |column, row| MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    let text = render(&picker, 140, 39);
+    assert!(text.contains("1/47") && text.contains("Enter Start with agent settings"));
+    assert!(picker.mouse(click(79, 5)).is_empty());
+    assert!(picker.mouse(click(0, 5)).is_empty());
+    assert_eq!(picker.mouse(click(7, 5)), vec![KeyCode::Down]);
+    picker.handle_key(KeyCode::End, Path::new("/"));
+    for (w, h) in [(140, 39), (80, 23), (54, 15)] {
+        let text = render(&picker, w, h);
+        assert!(text.contains("47/47") && text.contains("▸ Example 47"), "{text}");
+        assert!(text.contains("Esc Close"));
+        let row = text.lines().position(|s| s.contains("▸ Example 47")).unwrap();
+        assert_eq!(picker.mouse(click(7, row as u16 - 1)), vec![KeyCode::Up]);
+    }
 }

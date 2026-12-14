@@ -99,6 +99,7 @@ void mux_relayout(struct mux *m) {
      * turn zoom off, so it follows the selection from pane to pane; with
      * one pane left there is nothing to zoom from. */
     if (m->zoom && mux_pane_total(m) <= 1) m->zoom = false;
+    if (!m->zoom || m->vy * MUX_MAP + m->vx != m->zoom_fit.fitted) m->zoom_fit.valid = false;
     if (m->zoom) {
         struct pane *zp = NULL;
         for (int c = 0; c < cells && !zp; c++)

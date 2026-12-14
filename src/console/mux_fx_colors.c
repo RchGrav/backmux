@@ -1,12 +1,7 @@
 /* console/mux_fx_colors.c - the terminal's default colors, for the effects.
  *
- * Effects light and shade cells in the terminal's default colors, so they
- * need to know them. backmux asks the terminal (OSC 10 and 11) and takes
- * the answer from its input. A terminal that does not answer, such as
- * Windows Terminal before 1.22, leaves a guess: black, or the background
- * fx-bg names. A guess is enough for effects that fade back to the
- * background; looks that only shade it, such as the storm's clouds, wait
- * for a color that is known (fx.h). */
+ * Use fx-bg when configured, otherwise ask the terminal through OSC 10
+ * and 11. Until it replies, use the same palette as screen captures. */
 #include "mux.h"
 #include "mux_fx.h"
 #include <stdlib.h>
@@ -26,7 +21,8 @@ void mux_fx_load_colors(struct mux_fx *f, const char *home) {
     memcpy(f->term_fg, (uint8_t[3]){0xd8, 0xda, 0xdf}, 3); /* fx.c's, for a terminal that answers 11 and not 10 */
     f->term_bg_set = home && *home && backmux_settings_get(home, "fx-bg", val, sizeof(val)) == 0 && parse_hex(val, f->term_bg);
     if (f->term_bg_set) f->term_known = true;
-    else if (!f->term_known) memset(f->term_bg, 0, 3); /* Why black: most terminals' default background is black or near it */
+    else if (!f->term_known)
+        memcpy(f->term_bg, (uint8_t[3]){BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B}, 3);
 }
 
 void mux_fx_give_colors(const struct mux_fx *f, struct fx *fx) {

@@ -24,13 +24,16 @@
  *   vortex   switching views: a black hole swallows the frame; after
  *            fx_stop the frame it is given bursts out of it.
  *   ripple   while typing: each fx_key drops a pebble in water.
- *   storm    for fun: rain and lightning over the frame.
+ *   storm    drifting clouds, lightning and rain that collects on text.
+ *   snow and sand settle on text and fall through gaps.
+ *   sun and flock animate birds over a live pane.
+ *   disintegrate scatters a captured frame into Braille dots.
  *
  * A transition (crt-off, melt, burn, vortex) ends in FX_COVERED: the frame
  * is gone and the effect waits, and the host changes what it shows and
  * calls fx_stop. While a transition runs from one view to another, in is
  * the view being left, as it was when the transition began, and under is
- * the view arriving. crt-on and decrypt end by themselves. */
+ * the view arriving. crt-on, decrypt, aurora and disintegrate end by themselves. */
 
 #include "backmux/screen.h"
 #include <stdbool.h>
@@ -38,7 +41,8 @@
 
 #define FX_STEP_MS 16
 
-enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA, FX_KINDS };
+enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA,
+               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_KINDS };
 
 enum fx_phase {
     FX_OFF,     /* not running: fx_draw copies the frame unchanged */
@@ -57,9 +61,8 @@ void fx_free(struct fx *f);
  * Effects need them to light or tint a cell in the default colors. Until
  * this is called they are #d8dadf and BACKMUX_THEME_BG (#16181d), the
  * colors backmux's exports use. A host that learns the terminal's colors
- * (OSC 10 and 11) passes them here. Some looks, such as the storm's clouds,
- * shade the default background and are drawn only once it is known: on a
- * guess, their edges would show as boxes of the guessed color. */
+ * (OSC 10 and 11) passes them here. The storm uses background shading
+ * for clouds when the colors are known and dots otherwise. */
 void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]);
 /* The same colors as a host's best guess, not known: they stand in for the
  * default colors, but the looks that need the real ones are left out. */
@@ -79,12 +82,13 @@ void fx_start(struct fx *f, int64_t now);
 void fx_stop(struct fx *f, int64_t now);
 /* A key typed at (row, col) of the frame: ripple drops a pebble there. The
  * host decides which keys count, for example printable characters, at the
- * cursor. Other effects ignore keys. */
+ * cursor. Storm also accepts keys where water covers the cursor. */
 void fx_key(struct fx *f, int row, int col);
 /* For the effects a weather drives, which keep these across fx_start:
  * how strong it is, 0 to 1 (1 until set): storm's rain, where 0 is
  * lightning from a dry sky; ripple's water depth; how soft melt's ground
- * is, softer falling sooner and faster. It may change while it runs. */
+ * is, softer falling sooner and faster. For sun, flock, sand and snow,
+ * the level controls opacity. */
 void fx_set_level(struct fx *f, float level);
 /* Storm's wind, -1 (to the left) to 1 (to the right). Until it is set the
  * storm's wind gusts by itself. */
@@ -92,6 +96,7 @@ void fx_set_wind(struct fx *f, float wind);
 /* Storm: lightning strikes at the next step. From the first call the
  * storm strikes only when asked. */
 void fx_strike(struct fx *f);
+bool fx_storm_drying(const struct fx *f);
 
 enum fx_phase fx_phase(const struct fx *f);
 /* Milliseconds until the effect needs another frame, 0 if it needs one now,

@@ -3,7 +3,7 @@
 #define BACKMUX_CONSOLE_MUX_FX_H
 
 /* console/mux_fx.h - console visual effects, living weather ecosystem,
- * prefix + p pane animation speed OSD, and prefix + e Effects menu. */
+ * prefix + p animation speed slider, and prefix + e Effects menu. */
 
 #include "backmux/types.h"
 #include "fx.h"
@@ -17,7 +17,6 @@ struct pane;
 struct comp_want;
 
 #define MUX_FX_SLOTS 8
-#define MUX_FX_OSD_MS 1500
 
 enum mux_fx_role {
     MUX_FX_NONE,
@@ -77,13 +76,11 @@ struct mux_fx {
     bool term_asked, term_known, term_bg_set; /* term_bg_set: from fx-bg */
     uint8_t term_fg[3], term_bg[3];
 
-    /* prefix + p speed OSD (event-driven 1500 ms deadline; 0 when inactive). */
-    int64_t speed_osd_until;
-
     /* Effects menu (prefix + e) UI state. */
     int menu_sel;
     int menu_left, menu_top, menu_width, menu_rows, menu_first, menu_value;
-    bool preview_pressed;
+    bool preview_pressed, speed_drag;
+    int speed_x, speed_width;
     int preview_idx;
 };
 
@@ -141,18 +138,17 @@ struct mux_fx_slot *mux_fx_slot_for_pane(struct mux_fx *f, const char *pane_id);
 struct mux_fx_slot *mux_fx_slot_alloc(struct mux_fx *f, const char *pane_id);
 bool mux_fx_slot_start(struct mux *m, struct mux_fx_slot *s, enum fx_kind kind, enum mux_fx_role role);
 int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now);
-void mux_fx_toggle_speed(struct mux *m, bool show);
+void mux_fx_set_speed(struct mux *m, int percent, bool save);
 void mux_fx_start_pane_effect(struct mux *m, int kind);
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind);
 void mux_fx_stop_all(struct mux *m);
 void mux_fx_save_key(const char *key, const char *val);
 int mux_fx_active_pane_kind(const struct mux *m);
 
-/* Effects menu (prefix + e) and speed OSD (prefix + p) in mux_fx_menu.c. */
-void mux_fx_menu_open(struct mux *m);
+/* Effects menu (prefix + e) and speed slider (prefix + p) in mux_fx_menu.c. */
+void mux_fx_menu_open(struct mux *m, bool speed);
 void mux_fx_menu_draw(struct mux *m);
 void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release);
 void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n);
-void mux_fx_osd_draw(struct mux *m);
 
 #endif /* BACKMUX_CONSOLE_MUX_FX_H */

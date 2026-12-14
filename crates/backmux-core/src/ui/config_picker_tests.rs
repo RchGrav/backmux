@@ -57,7 +57,7 @@ fn policy_item(name: &str, any: bool, all: bool, sandbox_off: bool) -> PolicyPic
 fn permissions_picker_is_honest_when_unsandboxed() {
     let mut p = ConfigPicker::permissions(
         &PolicyChoice::Ask,
-        false,
+        Some(false),
         vec![
             policy_item("default", true, true, false),
             policy_item("strict", true, false, false),
@@ -120,4 +120,11 @@ fn long_option_names_align_detail_column_dynamically() {
     assert_eq!(char_col(&narrow[1], "opus"), char_col(&narrow[2], "gemini-pro"));
     assert_eq!(char_col(&narrow[2], "gemini-pro"), char_col(&narrow[3], "gemini-2.5"));
     assert!(narrow[3].contains('…'), "expected ellipsis on narrow width: {}", narrow[3]);
+}
+
+#[test]
+fn missing_sandbox_metadata_is_unknown() {
+    let picker = ConfigPicker::permissions(&PolicyChoice::Ask, None, vec![]);
+    let lines: Vec<_> = picker.lines(10, 120).iter().map(ToString::to_string).collect();
+    assert!(lines.join(" ").contains("Sandbox status unknown"));
 }

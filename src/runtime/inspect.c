@@ -130,7 +130,8 @@ static void write_initial_launch(FILE *f, bool *first, const struct backmux_init
     fputs("\n  }", f);
 }
 
-int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker) {
+int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker,
+                               const struct backmux_store *store) {
     bool first = true, in;
     const char *status = backmux_state_str(state);
     const struct backmux_recipe *recipe = &r->recipe;
@@ -140,6 +141,21 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
     key_string(f, &first, "type", backmux_record_execution_type(r));
     key_number(f, &first, "uid", r->uid, true);
     key_number(f, &first, "gid", r->gid, true);
+    key_number(f, &first, "local_launch_uid", r->uid, r->has_started_at);
+    key_number(f, &first, "invoking_uid", r->invoked_by_uid, r->has_invocation);
+    key_string(f, &first, "store", store->kind == STORE_SYSTEM_MANAGED ? "system" : "user");
+    struct stat dir;
+    if (!lstat(store->base, &dir) && S_ISDIR(dir.st_mode))
+        key_number(f, &first, "store_directory_uid", dir.st_uid, true);
+    if (!lstat(store->log_dir, &dir) && S_ISDIR(dir.st_mode))
+        key_number(f, &first, "history_directory_uid", dir.st_uid, true);
+    struct backmux_coverage c = backmux_coverage_read(store, r->id);
+    key_bool(f, &first, "log_incomplete", c.log_gap);
+    key_bool(f, &first, "lines_incomplete", c.line_gap);
+    key_bool(f, &first, "screens_incomplete", c.screen_gap);
+    if (c.log_gap) key_number(f, &first, "log_good_bytes", c.log_end, true);
+    if (c.line_gap) key_number(f, &first, "lines_good_ns", c.line_ns, c.line_ns != 0);
+    if (c.screen_gap) key_number(f, &first, "screens_good_ns", c.screen_ns, c.screen_ns != 0);
     key_string(f, &first, "state", status);
     if (r->has_state && strcmp(r->state, status)) key_string(f, &first, "recorded_state", r->state);
     key_number(f, &first, "pid", r->pid, r->pid > 1);
@@ -259,7 +275,7 @@ int backmux_cmd_inspect_action(const struct backmux_invocation *inv, const struc
                     FILE *mem = open_memstream(&json, &length);
                     if (!mem) rc = 3;
                     else {
-                        rc = backmux_write_process_json(mem, &r, state, true) == 0 ? 0 : 3;
+                        rc = backmux_write_process_json(mem, &r, state, true, &target.store) == 0 ? 0 : 3;
                         if (fclose(mem) != 0) rc = 3;
                         if (!rc && (!backmux_render_json_format(NULL, format, json) || !backmux_render_json_format(stdout, format, json))) {
                             fprintf(stderr, "backmux inspect: %s: format field unavailable\n", argv[i]);
@@ -271,7 +287,7 @@ int backmux_cmd_inspect_action(const struct backmux_invocation *inv, const struc
                 } else {
                     if (!first) fputs(",\n", stdout);
                     first = false;
-                    rc = backmux_write_process_json(stdout, &r, state, true) == 0 ? 0 : 3;
+                    rc = backmux_write_process_json(stdout, &r, state, true, &target.store) == 0 ? 0 : 3;
                 }
                 backmux_free_run_record(&r);
             }

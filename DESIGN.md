@@ -41,9 +41,10 @@ outline the window. Keep the program strip and name inside the portion
 of the process area bounded by that outline. When only the name fits,
 fill that portion with the program color, including blank cells.
 
-Reverse the colors of the selected subquad, including spaces. Preserve
-the text. Terminal zones marks the selection with a bright green half
-block. Use the same program colors in both maps.
+Use the same green for the selected subquad, the half block in Terminal
+zones and the active map buttons on the bar. Preserve the label and
+highlight the entire subquad, including spaces. Use the same program
+colors in both maps.
 
 Click a subquad to select it. Enter moves the window to the selection.
 A cut leaves the process or shell running.

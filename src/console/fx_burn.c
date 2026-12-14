@@ -1,20 +1,6 @@
-/* console/fx_burn.c - the frame burns like paper, and under shows through
- * the holes.
- *
- * Fire starts at two points low on the screen and spreads, faster upward
- * than downward, along a ragged edge. Ahead of the edge the heat browns the
- * text; at the edge the paper glows orange and white; behind it the char
- * turns to ash that crumbles away and shows under. Flames rise from the
- * glowing edge over the text above it, and sparks drift up from it. About
- * 3.5 s. When nothing of the frame is left the phase is FX_COVERED; the
- * last flames and sparks die down over under.
- *
- * How: when each cell catches is fixed at the start (a burn-time field):
- * its distance from the nearest start point, with rows upward counted as
- * shorter, plus fractal noise. The look of a cell follows from how long
- * ago it caught. The flames are a heat field on the pixel canvas: each
- * step, the glowing edge heats the pixels on it, and each pixel takes the
- * heat of a pixel below it, less some, so heat climbs and fades. */
+/* Two ignition points spread upward across a noise field. The leading
+ * edge heats a half-row grid that carries the flames upward. Cells behind
+ * the edge reveal the incoming frame as the last sparks cool. */
 #include "fx_internal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -22,11 +8,11 @@
 #define BURN_S 2.8f   /* the last cell catches */
 #define SCORCH_S 0.55f /* how long before a cell catches its text browns */
 #define GLOW_S 0.30f  /* how long a cell glows after it catches */
-#define ASH_S 0.55f   /* how long its ash takes to crumble */
+#define ASH_S 0.55f   /* how long the heat tint lasts */
 #define SPARKS 160
 #define COOLING 0.16f /* the heat a flame pixel loses each step, at most */
 
-static const struct fx_rgb SCORCH = {0x6a, 0x3c, 0x14}, CHAR_BG = {0x24, 0x18, 0x10}, ASH = {0x0c, 0x0a, 0x09},
+static const struct fx_rgb SCORCH = {0x6a, 0x3c, 0x14},
                            PAPER_HOT = {0xff, 0xd2, 0x7a};
 
 struct spark {
@@ -36,7 +22,6 @@ struct spark {
 struct burn {
     float *at;   /* rows * cols: when each cell catches, in seconds */
     float *heat; /* rows * 2 * cols: the flames */
-    struct fx_pixels px;
     struct fx_dots dots;
     struct spark spark[SPARKS];
     bool done;
@@ -49,7 +34,7 @@ static int burn_begin(struct fx *f, const struct backmux_snapshot *in) {
     size_t n = (size_t)f->rows * f->cols;
     s->at = calloc(n, sizeof(float));
     s->heat = calloc(n * 2, sizeof(float));
-    if (!s->at || !s->heat || fx_pixels_init(&s->px, f->rows, f->cols) || fx_dots_init(&s->dots, f->rows, f->cols))
+    if (!s->at || !s->heat || fx_dots_init(&s->dots, f->rows, f->cols))
         return -1;
     float sx[2], sy[2];
     for (int k = 0; k < 2; k++) { /* low on the screen, one in each half */
@@ -81,7 +66,6 @@ static void burn_release(struct fx *f) {
     struct burn *s = f->st;
     free(s->at);
     free(s->heat);
-    fx_pixels_free(&s->px);
     fx_dots_free(&s->dots);
 }
 
@@ -96,15 +80,22 @@ static void flames_step(struct fx *f, struct burn *s) {
             *p = fx_max(*p, hot * fx_randr(f, 0.7f, 1.0f));
         }
     float wind = (fx_noise3(0x3171u, f->t * 0.7f, 0.0f, 0.0f) - 0.5f) * 1.6f;
-    for (int y = 0; y < h - 1; y++) /* each pixel takes the heat below it, less some, pushed by the wind */
+    for (int y = 0; y < h - 1; y++) {
+        float curl = sinf(y * 0.53f + f->t * 9);
+        const float *below = &s->heat[(size_t)(y + 1) * w];
+        float *row = &s->heat[(size_t)y * w];
         for (int x = 0; x < w; x++) {
-            int from = x + fx_round(fx_randr(f, -1.0f, 1.0f) + wind * fx_randf(f));
-            if (from < 0) from = 0;
-            if (from >= w) from = w - 1;
-            float below = s->heat[(size_t)(y + 1) * w + from];
-            float *p = &s->heat[(size_t)y * w + x];
-            *p = fx_max(*p * 0.3f, below - fx_randf(f) * COOLING);
+            int left = x ? x - 1 : x, right = x + 1 < w ? x + 1 : x;
+            if (below[x] + below[left] + below[right] + row[x] < 0.04f) {
+                row[x] = 0;
+                continue;
+            }
+            float drift = wind * 0.5f + curl * 0.28f + fx_randr(f, -0.18f, 0.18f);
+            float side = below[drift > 0 ? left : right];
+            float carried = below[x] + (side - below[x]) * fabsf(drift);
+            row[x] = fx_max(row[x] * 0.48f, carried - fx_randr(f, 0.03f, COOLING * 0.75f));
         }
+    }
     for (int x = 0; x < w; x++) s->heat[(size_t)(h - 1) * w + x] *= 0.5f;
 }
 
@@ -148,35 +139,22 @@ static void burn_step(struct fx *f, const struct backmux_snapshot *in) {
 }
 
 /* One cell, by how long ago it caught (negative: it has not yet). */
-static void burn_cell(const struct fx *f, struct backmux_cell *d, const struct backmux_cell *under, float age, uint32_t h) {
+static void burn_cell(const struct fx *f, struct backmux_cell *d, const struct backmux_cell *under, float age) {
     if (age < -SCORCH_S) return;
+    bool bg = f->theme_known || !(d->flags & BACKMUX_CELL_BG_DEFAULT);
     if (age < 0.0f) { /* the heat ahead of the edge */
         float k = fx_smoothstep(-SCORCH_S, 0.0f, age);
-        fx_tint(f, d, SCORCH, 0.75f * k, 0.35f * k * k);
+        fx_tint(f, d, SCORCH, 0.75f * k, bg * 0.35f * k * k);
         return;
     }
-    if (age < GLOW_S) { /* the glowing edge: the text's shape, dark, on a bright ground */
+    if (age < GLOW_S) {
         float k = age / GLOW_S;
-        struct fx_rgb ground = fx_lerp(PAPER_HOT, fx_heat(0.35f), k);
-        if (!fx_has_text(d)) d->ch = (h & 3) ? ' ' : 0x2591;
-        fx_set_fg(d, fx_heat(0.15f * (1.0f - k)));
-        fx_set_bg(d, ground);
-        d->attrs = 0;
+        fx_tint(f, d, fx_lerp(PAPER_HOT, SCORCH, k), 0.94f, bg * 0.16f * (1 - k));
         return;
     }
-    float k = fx_clamp01((age - GLOW_S) / ASH_S); /* the char, crumbling */
-    float gone = (float)(h & 0xff) / 255.0f * 0.7f + 0.15f; /* each cell falls away at its own moment */
-    if (k > gone) {
-        *d = *under;
-        float lift = fx_smoothstep(gone, gone + 0.35f, k); /* the last of the soot clears from under */
-        fx_tint(f, d, ASH, 0.6f * (1.0f - lift), 0.6f * (1.0f - lift));
-        return;
-    }
-    static const uint32_t crumbs[] = {' ', 0x2591, 0x00b7, ' ', 0x2592, ' '};
-    *d = fx_blank();
-    d->ch = crumbs[(h >> 8) % 6];
-    fx_set_bg(d, fx_lerp(CHAR_BG, ASH, k));
-    fx_set_fg(d, fx_lerp(fx_heat(0.3f), (struct fx_rgb){0x3a, 0x36, 0x33}, fx_smoothstep(0.0f, 0.5f, k)));
+    *d = *under;
+    float k = 1 - fx_smoothstep(GLOW_S, GLOW_S + ASH_S, age);
+    if (k > 0) fx_tint(f, d, SCORCH, k * 0.35f, f->theme_known ? k * 0.10f : 0);
 }
 
 static void burn_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
@@ -188,22 +166,32 @@ static void burn_paint(struct fx *f, const struct backmux_snapshot *in, const st
         for (int c = 0; c < f->cols; c++) {
             size_t i = (size_t)r * f->cols + c;
             float age = f->t - s->at[i];
-            if (age < -SCORCH_S) continue; /* the fire is not near this cell yet */
-            burn_cell(f, &out->cells[i], below ? &below[i] : &blank, age, fx_hash3(0xb12u, c, r, 0));
+            if (age >= -SCORCH_S)
+                burn_cell(f, &out->cells[i], below ? &below[i] : &blank, age);
+            /* Spread heat across adjacent columns to light the rising plume. */
+            const float *row = &s->heat[(size_t)(r * 2) * f->cols];
+            float heat = row[c] + row[c + f->cols];
+            if (c) heat += row[c - 1];
+            if (c + 1 < f->cols) heat += row[c + 1];
+            if (heat > 0.1f)
+                fx_light(f, &out->cells[i], (struct fx_rgb){255, 83, 12}, heat * 0.11f, heat * 0.092f);
         }
-    fx_pixels_clear(&s->px);
-    for (int y = 0; y < f->rows * 2; y++)
+    fx_dots_clear(&s->dots);
+    for (int y = 0; y < f->rows * 2; y++) {
+        float sway = sinf(y * 0.43f + f->t * 9);
         for (int x = 0; x < f->cols; x++) {
             float h = s->heat[(size_t)y * f->cols + x];
-            if (h > 0.08f) fx_pixel(&s->px, x, y, fx_heat(0.15f + h * 0.8f), 0.85f * fx_smoothstep(0.1f, 0.75f, h));
+            if (h < 0.12f) continue;
+            float u = x * 2 + (fx_hash3(0xb12u, x, y / 4, 0) & 1);
+            fx_dot_line(&s->dots, u, y * 2 + 1, u + sway, y * 2 - h,
+                        fx_heat(0.15f + h * 0.85f), fx_smoothstep(0.1f, 0.7f, h));
         }
-    fx_pixels_paint(f, &s->px, out);
-    fx_dots_clear(&s->dots);
+    }
     for (int i = 0; i < SPARKS; i++) {
         const struct spark *p = &s->spark[i];
         if (p->life > 0.0f) fx_dot(&s->dots, p->x, p->y, fx_heat(0.45f + 0.5f * fx_clamp01(p->life)), fx_clamp01(p->life * 1.5f));
     }
-    fx_dots_paint(f, &s->dots, out, 0.2f, 0.55f);
+    fx_dots_paint(f, &s->dots, out, f->theme_known ? 0.055f : 0, 0.55f);
 }
 
 static bool burn_busy(const struct fx *f) {

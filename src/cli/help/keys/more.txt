@@ -24,7 +24,7 @@ SHELLS AND ZONES
   Ctrl-Space v      Send Ctrl-V to the active program. Programs with
                     image paste support read their own clipboard.
   Ctrl-Space V      Stop sharing the terminal with the operator agent
-  Ctrl-Space T      Open or close Terminal zones: arrows and 1-9 go
+  Ctrl-Space t      Open or close Terminal zones: arrows and 1-9 go
                     to a zone
   Ctrl-Space w      Open or close the Window Panel
   Ctrl-Space Alt-1 to Alt-5

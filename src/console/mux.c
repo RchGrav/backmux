@@ -11,7 +11,7 @@
 bool g_bar = true;  /* prefix f: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
 bool g_slide = true; /* pane slides and movements; config slide off or Bar Slide turns them off */
-bool g_motion_fast = true;
+int g_motion_percent = 100;
 
 void backmux_console_set_slide(bool on) {
     g_slide = on;
@@ -218,7 +218,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         return 3;
     }
     *out = console;
-    *fd_cap = 7 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     (void)mux_add_pane(m, first);
     mux_pane_identify(m, first);
@@ -239,9 +239,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     }
     if (cmd == BACKMUX_MUX_CMD_SCROLLBACK) mux_scroll_enter(m, -1); /* handed over by Shift-PgUp or the prefix then PgUp */
     else if (cmd && mux_command(m, cmd) == 1) return BM_DETACH;
-    /* A terminal starts with its own shell. Only the machine's first
-     * terminal loads into each zone the layout last loaded or saved there;
-     * its shell joins the one in its zone. */
+    /* The first terminal's shell joins its zone's default layout, if any. */
     if (m->resident && mux_share_first(m)) mux_layout_autoload(m, first);
     mux_links_start(m); /* the links to linked machines run while any terminal does (one each) */
     if (m->resident && m->chat) chat_put_away(m->chat);
@@ -275,6 +273,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         m->trows = ws.ws_row;
         m->tcols = ws.ws_col;
         comp_set_size(m->comp, m->trows, m->tcols);
+        mux_fit_zoom_on_resize(m);
         mux_relayout(m); /* chat too, clear of the bar */
         mux_fx_on_resize(m);
     }
@@ -335,6 +334,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     pfds[nf++] = (struct pollfd){.fd = mux_manager_search_fd(m), .events = POLLIN};
     pfds[nf++] = (struct pollfd){.fd = mux_play_watch_fd(m), .events = POLLIN};
     pfds[nf++] = (struct pollfd){.fd = mux_manager_watch_fd(m), .events = POLLIN};
+    /* A resize during rendering has already interrupted the compositor
+     * before it starts waiting. The pipe keeps that notification pending. */
+    pfds[nf++] = (struct pollfd){.fd = backmux_term_signal_fd(&console->signals), .events = POLLIN};
     console->input = -1;
     if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
         console->input = (int)nf;
@@ -385,6 +387,7 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     m->now = now;
     if (ready && pfds[2].revents) mux_play_growth(m);
     if (ready && pfds[3].revents) mux_manager_growth(m);
+    if (ready && pfds[4].revents) backmux_term_signal_drain(&console->signals);
     if (ready && (pfds[0].revents || pfds[1].revents)) m->dirty = true;
     bus_poll_done(m->bus, pfds + console->bus_start, ready ? console->bus_count : 0, m->now);
     if (ready && console->requests >= 0 && pfds[console->requests].revents) {

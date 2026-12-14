@@ -1,6 +1,6 @@
 # tests/test_layouts.sh - layouts: one zone's panes by name, saved and
-# loaded into the zone in view; each zone's layout loaded again when the
-# machine's first terminal starts; the layout rows of the Record Manager. Sourced by
+# loaded into the zone in view, explicit defaults for the first terminal,
+# and the layout rows of the Record Manager. Sourced by
 # test_backmux.sh, which calls register_layout_tests; its helpers
 # (start_term, add_pane, arrange_panes, mux_slots, wait_gone) are used here.
 # Why a file of its own: the 500-line rule (AGENTS.md).
@@ -59,7 +59,7 @@ test_layouts_one_zone_by_name() {
   # unsaved since, a process goes back into the layout with its whole record
   "$BACKMUX_TEST_BIN" manager unsave uc >/dev/null 2>&1 && "$BACKMUX_TEST_BIN" manager unsave ush >/dev/null 2>&1 || return 1
   [ "$(grep -c '^record ' "$f")" = 2 ] && grep -q "^record $ush {" "$f" && grep -q "^record $uc {.*UC-UP" "$f" || { echo "unsave did not put the record lines in the layout" >&2; cat "$f" >&2; return 1; }
-  out_has '^ *2 *5 .* zone 1 *work$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
+  out_has '^ *2 *5 .* - *work$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   printf 'pane 2B fresh1\n' >>"$f" || return 1
   layout_row_shows term 'Zone 1: work  ' || { echo "the zone is not shown as its layout, unchanged" >&2; return 1; }
   "$BACKMUX_TEST_BIN" swap y1 y3 2>/dev/null || return 1
@@ -70,17 +70,17 @@ test_layouts_one_zone_by_name() {
   local before_zone_change
   before_zone_change=$(mux_viewport)
   "$BACKMUX_TEST_BIN" swap extra w1Az2 2>/dev/null || return 1
-  # the view followed extra: Terminal zones (Ctrl-Space T), then 1, goes
+  # the view followed extra: Terminal zones (Ctrl-Space t), then 1, goes
   # back and opens a temporary Window Panel; Esc closes that, and
-  # Ctrl-Space T Terminal zones
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  # Ctrl-Space t Terminal zones
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term 1 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel · zone 1' --timeout 5000 || return 1
   [ "$(mux_viewport)" = "$before_zone_change" ] || { echo "zone 1 lost its window position" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Window Panel' || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   wait_gone term 'Terminal zones' || return 1
   "$BACKMUX_TEST_BIN" end y2 ush uc >/dev/null || { echo "end failed" >&2; return 1; }
   for i in $(seq 1 30); do mux_slots | grep -q 'y2\|ush\|uc' || break; sleep 0.1; done
@@ -125,13 +125,13 @@ test_layouts_multi_copies() {
   start_term term m1 120 30 || return 1
   add_pane term mark-m0 || return 1
   "$BACKMUX_TEST_BIN" swap m1 w1Az2 2>/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Window Panel' || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k T || return 1
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   wait_gone term 'Terminal zones' || return 1
   out=$("$BACKMUX_TEST_BIN" layout load two 2>&1) || { echo "$out" >&2; return 1; }
   [[ "$out" == *'Taken 0, attached 0, started 1, new 0, detached 1, failed 0.'* ]] || { echo "$out" >&2; return 1; }
@@ -144,10 +144,39 @@ test_layouts_multi_copies() {
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
-# The zone a layout was last loaded in loads it again when the machine's
-# first terminal starts; a zone holds one layout, and loading another
-# there moves it. A terminal that starts later loads nothing, and a
-# deleted layout leaves its zone.
+# An older terminal wrote autoload-1 even when the user only saved a layout.
+test_layouts_clean_start() {
+  local d="$HOME/.config/backmux" f
+  mkdir -p "$d/layouts" || return 1
+  printf 'autoload-1 old\n' >>"$d/config" || return 1
+  printf '# Backmux layout 7\nview 0 0\npane 1A unwanted\n' >"$d/layouts/old" && actor_chown "$d" || return 1
+  "$BACKMUX_TEST_BIN" -dt --size 100 28 --name host -- "$BACKMUX_TEST_REAL_BIN" shell --name clean /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait host --match Records --timeout 5000 || return 1
+  wait_slots '11A:clean ' || return 1
+  "$BACKMUX_TEST_BIN" layout save Demo >/dev/null || return 1
+  f="$d/layouts/Demo"
+  cp "$f" "$TEST_ROOT/saved" || return 1
+  out_has ' - *Demo$' "$BACKMUX_TEST_BIN" layout list || return 1
+  "$BACKMUX_TEST_BIN" send host -k C-Space x || return 1
+  "$BACKMUX_TEST_BIN" wait host --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" -dt --size 100 28 --name again -- "$BACKMUX_TEST_REAL_BIN" shell --name fresh /bin/sh >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait again --match Records --timeout 5000 || return 1
+  wait_slots '11A:fresh ' || return 1
+  for value in 10 -1 0 abc; do
+    if "$BACKMUX_TEST_BIN" layout default Demo "$value" 2>/dev/null; then return 1; fi
+  done
+  if "$BACKMUX_TEST_BIN" layout default missing 1 2>/dev/null; then return 1; fi
+  "$BACKMUX_TEST_BIN" layout default Demo 9 || return 1
+  out_has 'zone 9 *Demo$' "$BACKMUX_TEST_BIN" layout list || return 1
+  "$BACKMUX_TEST_BIN" layout default Demo 2 || return 1
+  out_has 'zone 2 *Demo$' "$BACKMUX_TEST_BIN" layout list || return 1
+  "$BACKMUX_TEST_BIN" layout default Demo off || return 1
+  ! grep -q '^layout-default-' "$d/config" && cmp "$f" "$TEST_ROOT/saved" || return 1
+  wait_slots '11A:fresh '
+}
+
+# Only the first terminal loads defaults. Replacing or deleting a default
+# leaves other zones alone.
 test_layouts_autoload() {
   local a1 layouts count i
   layouts="$HOME/.config/backmux/layouts"
@@ -158,12 +187,15 @@ test_layouts_autoload() {
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q myshell && break; sleep 0.1; done
   ! "$BACKMUX_TEST_BIN" layout list | grep -q 'zone ' || { echo "a layout loads at start before any was loaded" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
-  # the zone a layout is loaded in loads it at start; one layout to a zone
+  "$BACKMUX_TEST_BIN" layout default auto3 1 || return 1
   "$BACKMUX_TEST_BIN" layout load auto3 >/dev/null 2>&1 || return 1
   out_has 'zone 1 *auto3$' "$BACKMUX_TEST_BIN" layout list || { "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout load auto1 >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" layout save snapshot >/dev/null 2>&1 || return 1
+  out_has 'zone 1 *auto3$' "$BACKMUX_TEST_BIN" layout list || return 1
+  "$BACKMUX_TEST_BIN" layout default auto1 1 || return 1
   out_has 'zone 1 *auto1$' "$BACKMUX_TEST_BIN" layout list && out_has ' - *auto3$' "$BACKMUX_TEST_BIN" layout list || { echo "zone 1 did not move from auto3 to auto1" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
-  layout_row_shows sterm 'Saved layout, loaded in zone 1' auto1 || return 1
+  layout_row_shows sterm 'Saved layout, default for zone 1' auto1 || return 1
   # the next first terminal loads it into zone 1
   "$BACKMUX_TEST_BIN" end sterm >/dev/null 2>&1 || return 1
   for i in $(seq 1 80); do mux_slots | grep -q . || break; sleep 0.1; done
@@ -239,5 +271,6 @@ register_layout_tests() {
   run_test "layouts: a record with multi on, shown in another zone, loads as a numbered copy" test_layouts_multi_copies
   run_test "layouts: rm and delete take a process out of every layout, its panes and its record copy" test_layouts_rm_everywhere
   run_test "layouts: d or Delete twice on the Layouts tab deletes a layout; Esc between keeps it" test_layouts_delete_key
-  run_test "layouts: a zone loads the layout last loaded there when the machine's first terminal starts" test_layouts_autoload
+  run_test "layouts: the first terminal starts clean after saving a layout or upgrading" test_layouts_clean_start
+  run_test "layouts: only the first terminal loads explicitly selected defaults" test_layouts_autoload
 }

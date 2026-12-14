@@ -9,7 +9,6 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::format_ui::sanitize_agent_text;
-use crate::acp::harnesses::same_harness_or_id;
 use crate::acp::install::{install_agent, InstallConfirm, InstallOutcome};
 use crate::acp::registry::{AgentAvailability, AgentEntry, InstallMethod, RegistryAgent};
 
@@ -195,173 +194,38 @@ impl AgentPicker {
         }
     }
 
-    /// Builds the display lines and returns `(lines, selected_row_index)`.
-    pub fn display_lines(&self) -> (Vec<Line<'static>>, usize) {
-        let dim = Style::default().fg(Color::DarkGray);
-        let bold = Style::default().add_modifier(Modifier::BOLD);
-        let sel_style = Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD);
-        let green = Style::default().fg(Color::Green);
-        let yellow = Style::default().fg(Color::Yellow);
-
-        let mut lines = vec![Line::from(vec![
-            Span::styled("Agents", bold),
-            Span::styled(" · Up/Down select · Enter choose · Esc close", dim),
-        ])];
-
-        if self.visible.is_empty() {
-            lines.push(Line::from(Span::styled("  No agents in registry.", dim)));
-            return (lines, 0);
-        }
-
-        let mut last_group: Option<u8> = None;
-        let mut selected_row = 0usize;
-
-        for (idx, &i) in self.visible.iter().enumerate() {
-            let entry = &self.entries[i];
-            let group = match &entry.availability {
-                AgentAvailability::Installed { .. }
-                | AgentAvailability::InstalledNeedsAdapter { .. } => 0u8,
-                AgentAvailability::Available(_) => 1u8,
-                AgentAvailability::Unsupported(_) => 2u8,
-            };
-            if last_group != Some(group) {
-                last_group = Some(group);
-                let heading = match group {
-                    0 => "Installed",
-                    1 => "Available to install",
-                    _ => "Unsupported",
-                };
-                lines.push(Line::from(Span::styled(
-                    format!(" {heading}"),
-                    dim.add_modifier(Modifier::BOLD),
-                )));
-            }
-
-            if idx == self.selected {
-                selected_row = lines.len();
-            }
-
-            let is_default = self
-                .default_agent
-                .as_deref()
-                .is_some_and(|d| same_harness_or_id(d, &entry.agent.id));
-            let prefix = if idx == self.selected { "▸ " } else { "  " };
-            let name_part = sanitize_agent_text(entry.display_name());
-
-            let name_style = if idx == self.selected {
-                sel_style
-            } else if group == 2 {
-                dim
-            } else {
-                Style::default()
-            };
-
-            let mut spans = vec![
-                Span::styled(prefix, name_style),
-                Span::styled(name_part, name_style),
-                Span::styled("  ", dim),
-            ];
-            match &entry.availability {
-                AgentAvailability::Installed { .. } => {
-                    spans.push(Span::styled("installed".to_string(), green));
-                }
-                AgentAvailability::InstalledNeedsAdapter { .. } => {
-                    spans.push(Span::styled("installed".to_string(), green));
-                    spans.push(Span::styled(
-                        " · downloads its adapter when started".to_string(),
-                        dim,
-                    ));
-                }
-                AgentAvailability::Available(m) => {
-                    let kind = match m {
-                        InstallMethod::Binary(_) => "binary",
-                        InstallMethod::Npx(_) => "npx",
-                        InstallMethod::Uvx(_) => "uvx",
-                    };
-                    spans.push(Span::styled(format!("available · {kind}"), yellow));
-                }
-                AgentAvailability::Unsupported(why) => {
-                    spans.push(Span::styled(sanitize_agent_text(why), dim));
-                }
-            }
-            if is_default {
-                spans.push(Span::styled(" · default", Style::default().fg(Color::Cyan)));
-            }
-            lines.push(Line::from(spans));
-        }
-
-        (lines, selected_row)
-    }
-
-    pub fn mouse(&self,event:crossterm::event::MouseEvent)->Vec<KeyCode>{
-        self.browser.mouse(event,self.selected)
+    pub fn mouse(&self, event: crossterm::event::MouseEvent) -> Vec<KeyCode> {
+        self.browser.mouse(event, self.selected)
     }
     pub fn desired_height(&self, max_rows: u16) -> u16 {
-        max_rows.min(self.browser.height())
+        let mut wanted = self.browser.height() + 2;
+        if self.browser.agents() {
+            wanted = wanted.max(self.entries.len().min(100) as u16 + 8);
+        }
+        max_rows.min(wanted)
     }
 }
 
 pub fn render_agent_picker(frame: &mut Frame<'_>, area: Rect, picker: &AgentPicker) {
-    let (mut lines, _) = picker.display_lines();
-    picker.browser.area.set(area);
-    if picker.visible.is_empty() {
-        lines.clear();
-    }
-    let wide = area.width >= 94 && area.height >= 9 && picker.browser.agents();
-    let (list, details) = if wide {
-        use ratatui::layout::{Constraint, Layout};
-        let [list, details] =
-            Layout::horizontal([Constraint::Percentage(66), Constraint::Fill(1)]).areas(area);
-        (list, Some(details))
+    use ratatui::widgets::{Block, Padding};
+    let panel = Block::bordered().border_style(Color::DarkGray).padding(Padding::horizontal(1));
+    let inner = if area.height > 5 && area.width > 16 {
+        let inner = panel.inner(area);
+        frame.render_widget(panel, area);
+        inner
     } else {
-        (area, None)
+        area
     };
-    if let (Some(rect), Some(entry)) = (details, picker.selected_entry()) {
-        use ratatui::widgets::{Block, Borders, Wrap};
-        let dim = Style::default().fg(Color::DarkGray);
-        let accent = Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD);
-        let mut info = vec![
-            Line::styled(sanitize_agent_text(entry.display_name()), accent),
-            Line::styled(
-                format!(
-                    "Registry version {}",
-                    sanitize_agent_text(&entry.agent.version)
-                ),
-                dim,
-            ),
-            Line::default(),
-            Line::from(sanitize_agent_text(&entry.agent.description)),
-        ];
-        if entry.registry_changed() {
-            info.insert(
-                2,
-                Line::styled(
-                    "Registry launch settings changed",
-                    Style::default().fg(Color::Yellow),
-                ),
-            );
-        }
-        let block = Block::default()
-            .borders(Borders::LEFT)
-            .border_style(dim)
-            .padding(ratatui::widgets::Padding::horizontal(1));
-        frame.render_widget(
-            Paragraph::new(info).block(block).wrap(Wrap { trim: true }),
-            rect,
-        );
+    let browser = &picker.browser;
+    browser.area.set(inner);
+    browser.list_width.set(inner.width);
+    let entries = picker.visible.iter().map(|&i| &picker.entries[i]).collect::<Vec<_>>();
+    if browser.agents() {
+        browser.render_agents(frame, inner, &entries, picker.selected, picker.default_agent.as_deref());
+    } else {
+        let lines = browser.lines(&entries, picker.selected, inner.width, inner.height.into());
+        frame.render_widget(Paragraph::new(lines), inner);
     }
-    let visible = picker.browser.lines(
-        lines.into_iter().skip(1).filter(|l|l.spans.len()>1).collect(),
-        &picker.visible.iter().map(|i|&picker.entries[*i]).collect::<Vec<_>>(),
-        picker.selected,
-        list.width,
-        area.height.into(),
-    );
-    frame.render_widget(Paragraph::new(visible), list);
 }
 
 /// First-install confirmation prompt showing host, digest status, argv, and env.
