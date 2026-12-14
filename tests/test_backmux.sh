@@ -7140,6 +7140,7 @@ run_test "another PID namespace: unknown exit waits time out without inventing a
 run_test "another PID namespace: unreachable console is not reported as ended" test_foreign_namespace_unreachable_console_is_not_ended
 run_test "the FIFO console keeps full capability" test_fifo_console_full_capability
 run_test "a closed terminal is reported at once, in both console modes" test_console_closed_terminal_is_reported
+run_test "wait reads the final screen from the requested execution" test_wait_final_screen
 run_test "send --wait is let go when the program closes its terminal" test_send_wait_lets_go_when_the_terminal_closes
 run_test "a restarted process keeps its console while the previous run's broker finishes, in both console modes" test_restart_keeps_its_console
 register_signal_wait_tests; register_event_wait_tests

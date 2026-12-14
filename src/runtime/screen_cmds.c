@@ -11,7 +11,7 @@
 #include "backmux/screen.h"
 
 #include <ctype.h>
-#include <regex.h>
+#include "screen_saved.h"
 
 /* The screen verbs: backmux peek / send / wait / resize. Each resolves one process,
  * then talks to its console broker over the control protocol. An ended process's
@@ -151,21 +151,6 @@ static int reply_error(const struct screen_target *t, const unsigned char *reply
     return 1;
 }
 
-static int read_saved_frame(const struct screen_target *t, const char *suffix, struct backmux_snapshot *snap) {
-    char path[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s%s", t->target.store.log_dir, t->r.id, suffix) != 0) return -1;
-    char *buf = NULL;
-    size_t len = 0;
-    if (backmux_read_owned_file_capped(path, MAX_SCREEN_FILE_BYTES, &buf, &len) != 0 || !buf) return -1;
-    int rc = backmux_snapshot_parse((unsigned char *)buf, len, snap);
-    free(buf);
-    return rc;
-}
-
-static int read_saved_screen(const struct screen_target *t, struct backmux_snapshot *snap) {
-    return read_saved_frame(t, ".screen", snap);
-}
-
 /* Live screen from the broker, else the saved final frame. With last_alt,
  * the last full-screen (alternate) frame the program left instead. */
 static int load_snapshot(const struct screen_target *t, struct backmux_snapshot *snap, bool last_alt) {
@@ -205,14 +190,18 @@ static int load_snapshot(const struct screen_target *t, struct backmux_snapshot 
                         t->label);
         }
     }
+    if (t->st == STATE_EXITED && backmux_await_final_frame(&t->target.store, &t->r, 0, -1) == ESTALE) {
+        fputs("backmux: the console changed during the operation\n", stderr);
+        return 11;
+    }
     if (last_alt) {
-        if (read_saved_frame(t, ".altscreen", snap) == 0) return 0;
+        if (backmux_saved_frame(&t->target.store, &t->r, true, snap) == 0) return 0;
         fprintf(stderr, "backmux: %s has no saved alternate-screen frame\n", t->label);
         return 5;
     }
-    if (read_saved_screen(t, snap) == 0) {
+    if (backmux_saved_frame(&t->target.store, &t->r, false, snap) == 0) {
         struct backmux_snapshot alt;
-        if (read_saved_frame(t, ".altscreen", &alt) == 0) {
+        if (backmux_saved_frame(&t->target.store, &t->r, true, &alt) == 0) {
             backmux_snapshot_free(&alt);
             fprintf(stderr, "backmux: note: view %s's saved alternate-screen frame with backmux peek %s --last-alt\n",
                     t->label, t->label);
@@ -664,29 +653,41 @@ static int run_wait(const struct screen_target *t, const char *args, bool after_
     return rc;
 }
 
-/* Does the saved final screen show TEXT (or match RE)? */
-static bool saved_screen_matches(const struct screen_target *t, const char *match, bool regex) {
-    struct backmux_snapshot snap;
-    if (read_saved_screen(t, &snap) != 0) return false;
-    bool hit = false;
-    char *text = NULL;
-    size_t n = 0;
-    FILE *f = open_memstream(&text, &n);
-    if (f) {
-        backmux_snapshot_write_text(&snap, f, false);
-        fclose(f);
-        if (!regex && text && strstr(text, match)) hit = true;
-        if (regex && text) {
-            regex_t re;
-            if (regcomp(&re, match, REG_EXTENDED | REG_NOSUB | REG_NEWLINE) == 0) {
-                hit = regexec(&re, text, 0, NULL, 0) == 0;
-                regfree(&re);
-            }
-        }
+static int final_wait(const struct screen_target *t, const char *match, bool regex,
+                      const char *since, bool want_exit, long timeout, enum run_state state) {
+    int err = state == STATE_EXITED && match ?
+              backmux_await_final_frame(&t->target.store, &t->r, timeout, -1) : 0;
+    if (err == ETIMEDOUT) {
+        fprintf(stderr, "backmux: %s: wait timed out\n", t->label);
+        return WAIT_EXIT_TIMEOUT;
     }
-    free(text);
-    backmux_snapshot_free(&snap);
-    return hit;
+    struct backmux_snapshot snap;
+    if (!err) err = backmux_saved_frame(&t->target.store, &t->r, false, &snap);
+    if (err == ESTALE) {
+        fputs("backmux: the console changed during the operation\n", stderr);
+        return 11;
+    }
+    bool hit = !err && backmux_saved_match(&snap, match, regex, since);
+    bool exited = state == STATE_EXITED;
+    int rc = hit || (want_exit && exited) ? 0 : state == STATE_UNKNOWN ? 3 : WAIT_EXIT_ENDED;
+    if (!err) {
+        if (getenv("BACKMUX_MCP_WAIT_RESULT") && (hit || exited)) {
+            printf("%s reason=%s seq=%llu", rc ? "ended" : "ok", hit ? "match" : "exit",
+                   (unsigned long long)snap.meta.output_seq);
+            if (!hit && snap.meta.has_exit_code) printf(" exit_code=%d", snap.meta.exit_code);
+            putchar('\n');
+        }
+        backmux_snapshot_free(&snap);
+    }
+    if (rc && state == STATE_RUNNING)
+        fprintf(stderr, "backmux: %s closed its terminal before the condition held (the program is still running)\n", t->label);
+    else if (rc && state == STATE_UNKNOWN)
+        fprintf(stderr, "backmux: cannot reach %s's console before the condition held; its process state is unknown\n", t->label);
+    else if (rc && state_ended(t->st))
+        fprintf(stderr, "backmux: %s has already ended\n", t->label);
+    else if (rc)
+        fprintf(stderr, "backmux: %s ended before the condition held\n", t->label);
+    return rc;
 }
 
 static const char wait_usage[] =
@@ -775,9 +776,7 @@ static int wait_action_impl(const struct backmux_invocation *inv,
         return rc;
     }
     if (state_ended(t.st)) {
-        /* Ended: a match may still hold on the final frame. */
-        rc = match && saved_screen_matches(&t, match, regex) ? 0 : WAIT_EXIT_ENDED;
-        if (rc != 0) fprintf(stderr, "backmux: %s has already ended\n", t.label);
+        rc = final_wait(&t, match, regex, since, want_exit, timeout, t.st);
         close_screen_target(&t);
         return rc;
     }
@@ -796,23 +795,15 @@ static int wait_action_impl(const struct backmux_invocation *inv,
     if (want_exit) rc |= rb_str(&b, " exit=1");
     snprintf(num, sizeof(num), " timeout=%ld", timeout);
     rc |= rb_str(&b, num);
+    int64_t start = backmux_monotonic_ms();
     rc = rc ? 1 : run_wait(&t, b.p, false);
     free(b.p);
     if (rc == WAIT_CONSOLE_CLOSED) {
-        if (match && saved_screen_matches(&t, match, regex)) {
-            rc = 0; /* the last screen is final, and it shows the text */
-        } else {
-            enum run_state st = current_state(&t);
-            if (st == STATE_RUNNING)
-                fprintf(stderr, "backmux: %s closed its terminal before the condition held (the program is still running)\n",
-                        t.label);
-            else if (st == STATE_UNKNOWN)
-                fprintf(stderr, "backmux: cannot reach %s's console before the condition held; its process state is unknown\n",
-                        t.label);
-            else
-                fprintf(stderr, "backmux: %s ended before the condition held\n", t.label);
-            rc = st == STATE_UNKNOWN ? 3 : WAIT_EXIT_ENDED;
+        if (timeout > 0) {
+            timeout -= backmux_monotonic_ms() - start;
+            if (timeout <= 0) timeout = 1;
         }
+        rc = final_wait(&t, match, regex, since, want_exit, timeout, current_state(&t));
     }
     close_screen_target(&t);
     return rc;

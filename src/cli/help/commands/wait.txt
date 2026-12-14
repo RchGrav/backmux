@@ -15,8 +15,8 @@ SCREEN CONDITIONS
                    never produced output does not meet this condition.
   --match <text>   succeed when TEXT appears on screen; existing text counts
   --regex <re>     match a POSIX extended regular expression on screen
-  --since <seq>    require output after SEQ before testing screen conditions
-                   on a running process; obtain SEQ with send --seq
+  --since <seq>    require output after SEQ on live and saved screens.
+                   Get SEQ with send --seq.
 
 PROCESS EXIT AND TIMEOUT
   --exit           wait for process exit. An exit-only wait prints each

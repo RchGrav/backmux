@@ -66,3 +66,51 @@ test_restart_keeps_its_console() {
     "$BACKMUX_TEST_BIN" end "rc$mode" >/dev/null || return 1
   done
 }
+
+# Hold the broker while the program exits. An exit notification can
+# arrive before the broker reads the last PTY output.
+test_wait_final_screen() {
+  [ "$(uname -s)" = Linux ] || skip_tool "this test observes exit with a Linux pidfd"
+  python3 -c 'import os; os.close(os.pidfd_open(os.getpid()))' 2>/dev/null || skip_tool "pidfd_open unavailable"
+  local gate
+  gate="$(actor_dir)/gate" || return 1
+  as_user mkfifo "$gate" || return 1
+  python3 - "$BACKMUX_TEST_BIN" "$gate" <<'PY'
+import json, os, select, signal, subprocess, sys
+from pathlib import Path
+
+binary, gate = sys.argv[1:]
+
+def run(*args, expect=0):
+    p = subprocess.run([binary, *args], text=True, capture_output=True, timeout=8)
+    assert p.returncode == expect, (args, p.returncode, p.stdout, p.stderr)
+    return p.stdout.strip()
+
+target = run("detach", "--name", "lastframe", "--", "sh", "-c",
+             'echo BEGIN; read word <"$1"; echo "END-$word"; exit 19', "sh", gate)
+for word in ("first", "second"):
+    if word == "second":
+        run("recall", target)
+    run("wait", target, "--match", "BEGIN", "--timeout", "5s")
+    current = json.loads(run("info", "--json", target))
+    broker = current["broker_pid"]
+    pidfd = os.pidfd_open(current["pid"])
+    os.kill(broker, signal.SIGSTOP)
+    try:
+        Path(gate).write_text(word + "\n")
+        assert select.select([pidfd], [], [], 5)[0], "The program did not exit."
+        run("wait", target, "--match", "END-first", "--timeout", "150", expect=7)
+    finally:
+        os.kill(broker, signal.SIGCONT)
+        os.close(pidfd)
+    run("wait", target, "--regex", "^END-" + word + "$", "--timeout", "5s")
+    assert run("wait", target, "--exit", "--timeout", "5s") == "19"
+    frame = json.loads(run("peek", target, "--json"))
+    seq = frame["output_seq"]
+    run("wait", target, "--match", "END-" + word, "--since", str(seq - 1))
+    run("wait", target, "--match", "END-" + word, "--since", str(seq), expect=8)
+    run("wait", target, "--match", "OTHER", "--exit")
+    if word == "second":
+        assert "END-first" not in frame["lines"]
+PY
+}

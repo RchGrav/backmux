@@ -85,7 +85,7 @@ pid_t backmux_record_watch_pid(const struct backmux_run_record *r);
 bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid);
 /* Waits up to left_ms (< 0: no limit) for a change, or at most 100 ms
  * where the system gives no event for the folder or the pid. */
-void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms);
+unsigned backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms);
 void backmux_record_watch_close(struct backmux_record_watch *rw);
 int backmux_wait_record_exit(const struct backmux_store *store, const struct backmux_run_record *wanted,
                              const char *label, long timeout_ms);

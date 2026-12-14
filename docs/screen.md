@@ -66,6 +66,18 @@ output never counts. Without `--since`, silence counts from the later of the
 wait's start and the last output, so a reply to input sent just before the
 wait is still awaited.
 
+### Final screens
+
+After a terminal program exits, its broker drains the remaining output before recording the exit status.
+A process exit event can arrive before the broker saves the final screen.
+In that interval, `wait` and `peek` watch the process record and broker for up to two seconds.
+A shorter `wait --timeout` still applies.
+The sequence check for `wait --since` applies to the saved screen too.
+
+A relaunch replaces the process record and clears the previous normal and alternate screens under the same store lock.
+A reader checks the execution ID before using a saved screen.
+Use the Record Manager to view earlier recordings.
+
 ## The size a process starts at
 
 Sizes are `COLS ROWS` in character cells everywhere — `--size`, `backmux config

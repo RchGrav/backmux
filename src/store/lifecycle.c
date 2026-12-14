@@ -299,21 +299,12 @@ int backmux_mark_run_finished(const struct backmux_store *store, const char *id,
     return rc;
 }
 
-int backmux_mark_run_finished_wait(const struct backmux_store *store, const char *id, int status, pid_t pid,
-                                   int timeout_ms) {
-    /* Set before the first try: a record written between a try and the wait
-     * still wakes the wait. */
-    struct backmux_event_watch w;
-    backmux_event_watch_init(&w);
-    bool watched = store && backmux_event_watch_add_dir(&w, store->record_dir);
-    int rc;
-    for (int64_t until = backmux_monotonic_ms() + timeout_ms;;) {
-        rc = backmux_mark_run_finished(store, id, status, pid);
-        int64_t left = until - backmux_monotonic_ms();
-        if (rc == 0 || rc == 1 || left <= 0) break;
-        /* A record folder the system cannot watch: try again every 100 ms. */
-        (void)backmux_event_watch_wait(&w, !watched && left > 100 ? 100 : (int)left);
-    }
-    backmux_event_watch_close(&w);
-    return rc;
+void backmux_wait_record_ready(int fd) {
+    if (fd < 0) return;
+    char b;
+    ssize_t n;
+    do n = read(fd, &b, 1); while (n < 0 && errno == EINTR);
+    /* EOF can mean the launcher died after publishing the record.
+     * Writers still check the identity in the store under its lock. */
+    close(fd);
 }

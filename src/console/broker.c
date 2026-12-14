@@ -1297,7 +1297,8 @@ static void write_beside_log(const struct broker *b, const char *suffix, const u
     if (lock < 0) return;
     struct stat named, opened;
     int fd = -1;
-    if (lstat(b->log_path, &named) == 0 && fstat(b->logfd, &opened) == 0 &&
+    if (backmux_owns_console(b->store, b->run_id, getpid()) &&
+        lstat(b->log_path, &named) == 0 && fstat(b->logfd, &opened) == 0 &&
         named.st_dev == opened.st_dev && named.st_ino == opened.st_ino)
         fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd >= 0) {
@@ -1706,7 +1707,7 @@ static void broker_serve(struct broker *b) {
      * run on). A request on its way in was read first, for at most BROKER_SNIFF_MS.
      * The screen is saved at once. An exiting program is reaped on its exit event
      * (at most 500 ms), and its exit is recorded before the console closes. */
-    write_final_screen(b);
+    if (!b->target_done) write_final_screen(b);
     backmux_event_watch_close(&b->sender_watch);
     bool armed = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target); /* armed before the check */
     reap_target(b, false);
@@ -1731,11 +1732,8 @@ static void broker_serve(struct broker *b) {
     close(b->output_index);
     b->output_index = -1;
     if (b->target_done && b->store && b->run_id && *b->run_id) {
-        /* The exit stamp must not be lost to the launch race: it waits up to
-         * 5 s for the parent's record. A record purged while the process was
-         * exiting stays gone. */
         int status = b->relay && WIFSIGNALED(b->target_status) ? BACKMUX_STATUS_LOST : b->target_status;
-        (void)backmux_mark_run_finished_wait(b->store, b->run_id, status, b->program_pid, 5000);
+        (void)backmux_mark_run_finished(b->store, b->run_id, status, b->program_pid);
     }
     close_console(b); /* after the exit is recorded */
     /* Pending waiters learn the outcome: their condition may still hold on
@@ -1758,7 +1756,7 @@ static void broker_serve(struct broker *b) {
 /* ---- entry point --------------------------------------------------------- */
 
 void backmux_run_console_broker(int parent_pipe,
-                               int target_pid_fd,
+                               int target_pid_fd, int record_ready_fd,
                                const struct backmux_store *store,
                                const char *run_id,
                                const char *log_path,
@@ -1872,6 +1870,7 @@ void backmux_run_console_broker(int parent_pipe,
     }
     close(parent_pipe);
     b.parent_pipe = -1;
+    backmux_wait_record_ready(record_ready_fd);
     if (options && options->initial_input && options->initial_input[0]) {
         b.initial_input = options->initial_input;
         b.initial_due_ms = now_ms() + BROKER_INITIAL_INPUT_MS;

@@ -88,14 +88,16 @@ void backmux_console_set_inline(bool on);
 bool backmux_console_was_inline(void);
 /* Whether the last attach stopped because its stdout reader went away. */
 bool backmux_console_reader_gone(void);
-/* target_pid_fd: -1 = do not report; otherwise the broker writes its forked
+/* The broker consumes record_ready_fd after closing the exec handshake.
+ * It publishes the final screen and exit only after the record is ready.
+ * target_pid_fd: -1 = do not report; otherwise the broker writes its forked
  * target pid exactly once after exec-handshake success, then closes the fd. The
  * write precedes closing parent_pipe so a pid-write failure still reaches the
  * parent's handshake read as an errno; the ordering also guarantees that
  * handshake EOF at the parent implies the pid was already written (or the broker
  * died), so the parent's unbounded pid read cannot deadlock. */
 void backmux_run_console_broker(int parent_pipe,
-                        int target_pid_fd,
+                        int target_pid_fd, int record_ready_fd,
                         const struct backmux_store *store,
                         const char *run_id,
                         const char *log_path,

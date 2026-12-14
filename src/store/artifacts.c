@@ -2,6 +2,23 @@
 #include "backmux/core.h"
 #include "backmux/store.h"
 
+void backmux_unlink_saved_frames(const struct backmux_store *store, const char *id) {
+    static const char *const suffixes[] = {".screen", ".altscreen"};
+    char path[BACKMUX_PATH_MAX];
+    for (size_t i = 0; i < sizeof(suffixes) / sizeof(*suffixes); i++)
+        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s%s", store->log_dir, id, suffixes[i]) == 0)
+            unlink(path);
+}
+
+bool backmux_owns_console(const struct backmux_store *store, const char *id, pid_t broker) {
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return false;
+    bool same = r.has_console && r.has_broker && r.broker_pid == broker;
+    backmux_free_run_record(&r);
+    return same;
+}
+
 void backmux_unlink_log_artifacts(const char *log_path) {
     static const char *const suffixes[] = {
         ".log.gap", ".thst.gap", ".th5.gap", ".log", ".screen", ".altscreen", ".msgs", ".thst", ".th5", ".th5.tail",

@@ -485,7 +485,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     if (!restart_enabled && (brokered || waiter) && backmux_cloexec_pipe(io + TP_R) != 0) {
         launch_die(&u, "backmux: pipe failed");
     }
-    if (waiter && backmux_signal_pipe_open(io + RR_R) != 0) {
+    if ((brokered || waiter) && backmux_signal_pipe_open(io + RR_R) != 0) {
         launch_die(&u, "backmux: pipe failed");
     }
     if (waiter && tail && backmux_cloexec_pipe(io + DONE_R) != 0) {
@@ -616,7 +616,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             if (nullfd < 0 || dup2(nullfd, STDIN_FILENO) < 0 || dup2(nullfd, STDOUT_FILENO) < 0 || dup2(nullfd, STDERR_FILENO) < 0)
                 child_fail_errno(io[HS_W]);
             if (nullfd > STDERR_FILENO) close(nullfd);
-            backmux_run_console_broker(io[HS_W], io[TP_W], store, id, log_path, console_sock, console_owner_uid,
+            backmux_run_console_broker(io[HS_W], io[TP_W], io[RR_R], store, id, log_path, console_sock, console_owner_uid,
                                        console_have_allowed_peer_uid, console_allowed_peer_uid,
                                        opts->exec_argv ? opts->exec_argc : argc, opts->exec_argv ? opts->exec_argv : launch_argv,
                                        resolved_exec_path, &console_options);
@@ -833,6 +833,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     }
     int write_rc = backmux_write_record_atomic(store->record_dir, &r, recipe_argc, recipe_argv,
                                             record_path, sizeof(record_path));
+    if (!write_rc && restarting_existing) backmux_unlink_saved_frames(store, id);
     backmux_store_unlock(record_lock);
     if (write_rc != 0) {
         launch_die(&u, "backmux: failed to write record");

@@ -34,12 +34,12 @@ bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid) {
     return true;
 }
 
-void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms) {
+unsigned backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms) {
     int ms = left_ms < 0 || left_ms > INT_MAX ? -1 : (int)left_ms;
     /* A record folder the system cannot watch, or a pid it cannot (Linux
      * before 5.3 has no pidfd): look again every 100 ms. */
     if ((!rw->w.watching_path || rw->pid_unwatched) && (ms < 0 || ms > 100)) ms = 100;
-    (void)backmux_event_watch_wait(&rw->w, ms);
+    return backmux_event_watch_wait(&rw->w, ms);
 }
 
 /* Returns once the program has exited and every other process of its session
@@ -263,10 +263,7 @@ void backmux_signal_pipe_send(int fd, char b) {
 void backmux_mark_finished_and_notify(const struct backmux_store *store, const char *id, int status, pid_t pid,
                                       int record_ready_fd, int done_fd) {
     if (record_ready_fd >= 0) {
-        char b = 0;
-        ssize_t n;
-        do n = read(record_ready_fd, &b, 1); while (n < 0 && errno == EINTR);
-        close(record_ready_fd);
+        backmux_wait_record_ready(record_ready_fd);
         /* On 'R', the parent has already atomically written the record (and
          * public index). On EOF without 'R', the parent aborted or died before
          * signaling; a single attempt stamps the record if it was written and

@@ -20,11 +20,8 @@ int backmux_write_public_index_atomic(const struct backmux_store *store, const s
  * caller retries; 1 when it was purged (final). */
 #define BACKMUX_STATUS_LOST (-1)
 int backmux_mark_run_finished(const struct backmux_store *store, const char *id, int status, pid_t pid);
-/* backmux_mark_run_finished, waiting up to timeout_ms for a record not yet
- * written (a program can exit before its launcher writes the record): each
- * change to the record folder starts a new try. Returns the last result. */
-int backmux_mark_run_finished_wait(const struct backmux_store *store, const char *id, int status, pid_t pid,
-                                   int timeout_ms);
+/* Consume the launcher's publication signal or EOF and close the descriptor. */
+void backmux_wait_record_ready(int fd);
 /* Prior-boot reconciliation for local unstamped records (src/store/reconcile.c).
  * Stamps state="lost" without fabricating an exit code, updates the public
  * index if present, and unlinks the dead console socket inside console_dir.
@@ -85,6 +82,9 @@ void backmux_free_run_record(struct backmux_run_record *r);
 /* Initialize launch history from borrowed launch arguments and settings. */
 void backmux_record_initial_launch(struct backmux_run_record *r, int argc, char **argv, const char *cwd);
 void backmux_unlink_log_artifacts(const char *log_path);
+/* The caller holds the store lock while replacing the record or its saved frames. */
+void backmux_unlink_saved_frames(const struct backmux_store *store, const char *id);
+bool backmux_owns_console(const struct backmux_store *store, const char *id, pid_t broker);
 void backmux_sweep_auth_wraps(const char *store_base);
 struct backmux_history {
     char name[ALIAS_MAX_LEN + 1];
