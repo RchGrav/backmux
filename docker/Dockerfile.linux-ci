@@ -34,6 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       whiptail \
       vim-tiny \
       micro \
+      nodejs \
       python3 \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 

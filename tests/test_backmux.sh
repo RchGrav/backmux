@@ -4684,10 +4684,12 @@ test_tty_call_defaults_term() {
 
 # Arrow keys and mouse events move a real program's cursor (vim, mouse=a).
 test_cursor_control_keys_and_mouse() {
-  command -v vim >/dev/null 2>&1 || skip_tool "vim not installed"
+  local editor=vim
+  command -v vim >/dev/null 2>&1 || editor=vim.tiny
+  command -v "$editor" >/dev/null 2>&1 || skip_tool "vim not installed"
   W=$(actor_dir) || return 1
   seq -f 'line %g of a file long enough to click anywhere on it' 1 60 >"$W/f.txt"
-  "$BACKMUX_TEST_BIN" -dt --name v -- vim -u NONE -N -i NONE -c 'set mouse=a' -c 'set ttymouse=sgr' "$W/f.txt" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --name v -- "$editor" -u NONE -N -i NONE -c 'set mouse=a' -c 'set ttymouse=sgr' "$W/f.txt" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait v --idle 400 --timeout 8000 || return 1
   "$BACKMUX_TEST_BIN" peek v --json | grep -q '"mouse": "drag"' || { "$BACKMUX_TEST_BIN" peek v --json >&2; return 1; }
   "$BACKMUX_TEST_BIN" send v -k Down -k Down -k Right -k Right -k Right --wait 200 || return 1
