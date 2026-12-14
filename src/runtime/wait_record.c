@@ -70,7 +70,9 @@ void backmux_record_watch_close(struct backmux_record_watch *rw) {
 
 /* docker wait for any process (no console needed): read the record again when
  * it changes or its program exits. */
-int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms) {
+int backmux_wait_record_exit(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                             const char *label, long timeout_ms) {
+    const char *id = wanted->id;
     int64_t start = backmux_monotonic_ms(), unstamped_since = -1;
     struct backmux_record_watch rw;
     backmux_record_watch_init(&rw, store->record_dir);
@@ -92,14 +94,20 @@ int backmux_wait_record_exit(const struct backmux_store *store, const char *id, 
         }
         char boot[128];
         enum run_state st = backmux_eval_state(&cur, backmux_boot_id_or_null(boot));
-        bool has = cur.has_exit_code || cur.has_term_signal;
-        int code = cur.has_exit_code ? cur.exit_code : 128 + cur.term_signal;
+        int code;
+        bool has = backmux_execution_code(&cur, wanted, &code);
+        bool replaced = !backmux_same_execution(&cur, wanted);
         bool records = backmux_call_records_exit(&cur);
         pid_t pid = backmux_record_watch_pid(&cur);
         backmux_free_run_record(&cur);
         if (has) {
             printf("%d\n", code);
             rc = 0;
+            break;
+        }
+        if (replaced) {
+            fprintf(stderr, "backmux wait: %s: another execution started and the previous exit status is unavailable\n", label);
+            rc = 1;
             break;
         }
         if (st == STATE_STALE || st == STATE_FAILED || st == STATE_CREATED) {
@@ -210,7 +218,7 @@ int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct b
     }
     if (r.has_name && r.name[0]) snprintf(label, sizeof(label), "%s", r.name);
     else snprintf(label, sizeof(label), "%.12s", r.id);
-    rc = backmux_wait_record_exit(&t.store, r.id, label, timeout_ms);
+    rc = backmux_wait_record_exit(&t.store, &r, label, timeout_ms);
     if (rc == 0) backmux_auto_remove_settle(&t.store, r.id, 2000);
     backmux_free_run_record(&r);
     return rc;

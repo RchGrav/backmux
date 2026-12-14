@@ -1,6 +1,7 @@
 #include <stddef.h>
 
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/store.h"
 #include "backmux/core.h"
@@ -42,6 +43,8 @@ const struct backmux_record_field backmux_record_fields[] = {
     SH("executable", RF_ABS, recipe.executable, recipe.has_executable),
     F("version", RF_INT, RF_REQ, version),
     S("id", RF_REQ, id),
+    S("execution_id", 0, execution_id),
+    S("execution_results", 0, execution_results),
     S("run_id", RF_WRONLY, run_id),               /* reader defaults run_id <- id */
     F("pid", RF_PID, RF_REQ, pid),
     F("pgid", RF_PID, RF_REQ, pgid),
@@ -83,7 +86,36 @@ const struct backmux_record_field backmux_record_fields[] = {
 };
 const size_t backmux_record_field_count = sizeof(backmux_record_fields) / sizeof(backmux_record_fields[0]);
 
-/* Initialize common launch fields; the table above defines the schema. */
+void backmux_record_continue(struct backmux_run_record *next, const struct backmux_run_record *prior) {
+    next->saved = prior->saved;
+    next->recipe.allow_multi = prior->recipe.allow_multi;
+    next->dynamic_home = prior->dynamic_home;
+    next->has_name = prior->has_name;
+    snprintf(next->name, sizeof(next->name), "%s", prior->has_name ? prior->name : "");
+    int signal = prior->has_term_signal ? prior->term_signal : 0;
+    int code = prior->has_exit_code ? prior->exit_code : signal ? 128 + signal : -1;
+    if (!bm_execution_remember(prior->execution_id, prior->execution_results, code, signal,
+                               next->execution_results, sizeof(next->execution_results)))
+        memcpy(next->execution_results, prior->execution_results, sizeof(next->execution_results));
+}
+
+bool backmux_same_execution(const struct backmux_run_record *a, const struct backmux_run_record *b) {
+    if (strcmp(a->id, b->id) != 0) return false;
+    if (*a->execution_id || *b->execution_id) return strcmp(a->execution_id, b->execution_id) == 0;
+    /* Records written before execution IDs can only identify the observed process. */
+    return a->start_unix_ns == b->start_unix_ns && a->pid == b->pid &&
+           a->proc_starttime_ticks == b->proc_starttime_ticks && !strcmp(a->boot_id, b->boot_id);
+}
+
+bool backmux_execution_code(const struct backmux_run_record *current, const struct backmux_run_record *wanted, int *code) {
+    if (strcmp(current->id, wanted->id) != 0) return false;
+    if (!backmux_same_execution(current, wanted))
+        return bm_execution_exit(wanted->execution_id, current->execution_results, code);
+    if (!current->has_exit_code && !current->has_term_signal) return false;
+    *code = current->has_exit_code ? current->exit_code : 128 + current->term_signal;
+    return true;
+}
+
 void backmux_record_init_running(struct backmux_run_record *r,
                               const char *id,
                               const char *log_path,

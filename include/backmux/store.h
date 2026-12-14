@@ -73,6 +73,10 @@ void backmux_record_init_running(struct backmux_run_record *r,
                               pid_t pid, pid_t pgid, pid_t sid,
                               int64_t start_unix_ns,
                               int64_t created_unix_ns);
+/* Keep process settings and recent outcomes when replacing a launch. */
+void backmux_record_continue(struct backmux_run_record *next, const struct backmux_run_record *prior);
+bool backmux_same_execution(const struct backmux_run_record *a, const struct backmux_run_record *b);
+bool backmux_execution_code(const struct backmux_run_record *current, const struct backmux_run_record *wanted, int *code);
 int backmux_load_record(const char *path, struct backmux_run_record *r);
 /* A record from its JSON text, as backmux_load_record reads a file: 0, or
  * -1 when the text is not a record. */

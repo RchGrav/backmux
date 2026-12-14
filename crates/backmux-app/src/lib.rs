@@ -5,6 +5,7 @@ extern crate backmux_core;
 
 mod changes;
 mod compositor;
+mod execution;
 mod fill;
 mod help;
 #[cfg(not(test))]

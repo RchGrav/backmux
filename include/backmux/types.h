@@ -91,6 +91,8 @@ struct backmux_initial_launch {
 struct backmux_run_record {
     int version;
     char id[ID_STR_LEN];
+    char execution_id[33];
+    char execution_results[32 * 41]; /* 32 entries of at most 40 bytes and a separator */
     char run_id[ID_STR_LEN];
     char name[ALIAS_MAX_LEN + 1];
     char console_sock[BACKMUX_PATH_MAX];

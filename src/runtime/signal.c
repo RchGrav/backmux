@@ -432,7 +432,7 @@ static bool record_stamped_or_gone(const struct backmux_store *store, const stru
     struct backmux_run_record current;
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, r->id, &current, path, sizeof(path)) != 0) return true;
-    bool published = current.has_exit_code || current.has_term_signal || strcmp(current.run_id, r->run_id) != 0;
+    bool published = current.has_exit_code || current.has_term_signal || !backmux_same_execution(&current, r);
     backmux_free_run_record(&current);
     *dev = st.st_dev;
     *ino = st.st_ino;

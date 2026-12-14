@@ -87,7 +87,8 @@ bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid);
  * where the system gives no event for the folder or the pid. */
 void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms);
 void backmux_record_watch_close(struct backmux_record_watch *rw);
-int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms);
+int backmux_wait_record_exit(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                             const char *label, long timeout_ms);
 int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                             const struct backmux_store *system_store, const char *token, long timeout_ms);
 /* SIGPIPE-safe 1-byte signaling channel (Unix stream socketpair with

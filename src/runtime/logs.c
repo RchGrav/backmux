@@ -68,7 +68,7 @@ static int is_done(void *data, int *deadline_ms) {
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(log->store->record_dir, log->record->id, &current, path, sizeof(path)) != 0)
         return BACKMUX_FILE_DONE;
-    bool published = current.has_exit_code || current.has_term_signal || strcmp(current.run_id, log->record->run_id) != 0;
+    bool published = current.has_exit_code || current.has_term_signal || !backmux_same_execution(&current, log->record);
     backmux_free_run_record(&current);
     if (published) return BACKMUX_FILE_DONE;
     int64_t now = backmux_monotonic_ms();

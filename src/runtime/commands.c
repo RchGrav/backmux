@@ -152,8 +152,7 @@ static int attach_exit_status(const struct backmux_store *store, const struct ba
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, attached->id, &r, path, sizeof(path)) == 0) {
-        bool known = r.has_exit_code && !strcmp(r.run_id, attached->run_id);
-        code = r.exit_code;
+        bool known = backmux_execution_code(&r, attached, &code);
         backmux_free_run_record(&r);
         if (known) return code;
     }

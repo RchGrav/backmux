@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -372,6 +373,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     char **observed_argv = u.observed_argv;
     char **launch_argv = u.launch_argv;
 
+    char execution[sizeof(((struct backmux_run_record *)0)->execution_id)];
+    if (!bm_execution_begin(execution, sizeof(execution))) launch_die(&u, "backmux: cannot assign an execution ID");
     struct timespec start_ts;
     clock_gettime(CLOCK_REALTIME, &start_ts);
     int64_t start_unix_ns = (int64_t)start_ts.tv_sec * 1000000000LL + start_ts.tv_nsec;
@@ -739,6 +742,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     r.recipe.has_executable = launch_executable != NULL;
     if (launch_executable) snprintf(r.recipe.executable, sizeof(r.recipe.executable), "%s", launch_executable);
     r.recipe.allow_multi = false;
+    memcpy(r.execution_id, execution, sizeof(execution));
     r.log_start = run_log_start;
     r.recipe.mode_chat = opts->chat || opts->user_mode;
     r.recipe.mode_shell = opts->shell || (prior && prior->mode_shell);
@@ -819,12 +823,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         struct backmux_run_record cur;
         char cur_path[BACKMUX_PATH_MAX];
         if (backmux_load_record_by_id(store->record_dir, id, &cur, cur_path, sizeof(cur_path)) == 0) {
-            r.saved = cur.saved;
-            r.recipe.allow_multi = cur.recipe.allow_multi;
-            r.dynamic_home = cur.dynamic_home;
-            r.has_name = cur.has_name;
-            r.name[0] = '\0';
-            if (cur.has_name) snprintf(r.name, sizeof(r.name), "%s", cur.name);
+            backmux_record_continue(&r, &cur);
             backmux_free_run_record(&cur);
         }
     }

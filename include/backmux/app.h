@@ -29,6 +29,13 @@ typedef bool (*bm_log_sink)(void *ctx, bool stderr_stream, const unsigned char *
 int bm_log_open(const char *directory, const char *id, struct bm_log_snapshot **out);
 int bm_log_visit(const struct bm_log_snapshot *snapshot, bm_log_sink sink, void *ctx);
 void bm_log_close(struct bm_log_snapshot *snapshot);
+/* The caller owns all buffers. Input strings are NUL-terminated and
+ * borrowed for one call. On success begin and remember write one
+ * NUL-terminated string, and exit writes one recorded status. A negative
+ * code in remember means no exit status was available at replacement. */
+bool bm_execution_begin(char *out, size_t cap);
+bool bm_execution_remember(const char *id, const char *prior, int code, int signal, char *out, size_t cap);
+bool bm_execution_exit(const char *id, const char *prior, int *code);
 /* Probe the local console transport for a new process. */
 bool bm_console_use_fifo(void);
 struct bm_console;

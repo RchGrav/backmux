@@ -15,6 +15,7 @@ pub(crate) mod catalog;
 mod collaboration;
 mod console;
 mod dispatch;
+mod execution;
 mod history;
 mod logs;
 mod masking;
@@ -42,6 +43,7 @@ pub use catalog::{install_command_help, CommandHelp};
 pub use console::ConsoleProbe;
 pub(crate) use dispatch::CommandResult;
 pub use dispatch::{EventReader, PendingRead, Subscription};
+pub use execution::{Completion, ExecutionId, ExecutionRef, StoreRef};
 pub use recording::{
     install_renderer, RecordedRun, RecordedRuns, RecordingView, RenderFormat, Renderer,
     ScreenHandle, SearchBookmark, ViewLease, ViewRequest,
