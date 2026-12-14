@@ -83,9 +83,13 @@ int backmux_make_fifo_listener(const char *path, int *writer) {
 }
 
 int backmux_open_channel(const char *path, char kind, int *output) {
+    return backmux_open_control_channel(path, kind, output, NULL);
+}
+
+int backmux_open_control_channel(const char *path, char kind, int *output, const struct backmux_control *ctl) {
     struct stat st;
     if (lstat(path, &st) != 0 || !S_ISFIFO(st.st_mode)) {
-        *output = backmux_connect_console_socket(path);
+        *output = backmux_control_socket(path, ctl);
         return *output;
     }
     /* Mutual authentication, as with the socket: the endpoint must belong to
@@ -126,36 +130,16 @@ int backmux_open_channel(const char *path, char kind, int *output) {
     }
     /* The broker may exit between our open and write: surface EPIPE as the
      * framed writers do, not a signal. */
-    struct sigaction old, ignore;
-    memset(&ignore, 0, sizeof(ignore));
-    ignore.sa_handler = SIG_IGN;
-    sigemptyset(&ignore.sa_mask);
-    if (sigaction(SIGPIPE, &ignore, &old) != 0) goto done;
     ssize_t written;
     do {
-        written = write(listener, intro, FIFO_INTRO_LEN);
+        written = backmux_channel_write(listener, intro, FIFO_INTRO_LEN);
     } while (written < 0 && errno == EINTR);
-    int write_error = errno;
-    sigaction(SIGPIPE, &old, NULL);
-    if (written != FIFO_INTRO_LEN) {
-        errno = write_error;
-        goto done;
-    }
-    /* Up to 5 s for the answer, looking every 100 ms whether the endpoint is
-     * still there: a broker that exits after our introduction (its program
-     * ended at once) never answers, and that is a console gone, not a
-     * timeout. */
-    struct pollfd p = {.fd = response, .events = POLLIN};
-    int ready = 0;
-    for (int waited = 0; waited < 5000 && ready == 0; waited += 100) {
-        do {
-            ready = poll(&p, 1, 100);
-        } while (ready < 0 && errno == EINTR);
-        struct stat now_st;
-        if (ready == 0 && lstat(path, &now_st) != 0 && errno == ENOENT) goto done;
-    }
-    if (ready == 0) errno = ETIMEDOUT;
-    if (ready <= 0) goto done;
+    if (written != FIFO_INTRO_LEN) goto done;
+    /* Losing the listener's reader signals POLLERR on our writer. This
+     * also wakes a client if the broker exits before opening its response. */
+    int64_t until = backmux_monotonic_ms() + 5000;
+    if (ctl && ctl->deadline > 0 && ctl->deadline < until) until = ctl->deadline;
+    if (backmux_channel_ready(response, POLLIN, listener, ctl ? ctl->wake : -1, until)) goto done;
     char ack = 0;
     if (read(response, &ack, 1) != 1 || ack != 'R') {
         if (ack == 'B' && kind == 'A') {
@@ -173,7 +157,7 @@ int backmux_open_channel(const char *path, char kind, int *output) {
         errno = ack == 'B' ? EBUSY : ack == 'D' ? EACCES : ECONNREFUSED;
         goto done;
     }
-    if (blocking(request) != 0 || blocking(response) != 0) goto done;
+    if (!ctl && (blocking(request) != 0 || blocking(response) != 0)) goto done;
     *output = request;
     result = response;
 done: {

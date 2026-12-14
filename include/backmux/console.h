@@ -120,6 +120,21 @@ void backmux_run_console_broker(int parent_pipe,
 int backmux_console_request(const char *sock_path, const char *request, size_t request_len,
                          unsigned char **reply, size_t *reply_len);
 
+/* The application borrows this request context for one exchange.
+ * A positive deadline uses the monotonic clock. A readable wake descriptor
+ * cancels a blocked exchange. confirm checks identity after connection,
+ * before sending any input. submitted means the entire request was written.
+ * The broker may have acted even when reading the response failed. */
+struct backmux_control {
+    int wake;
+    int64_t deadline;
+    int (*confirm)(void *);
+    void *context;
+    bool submitted;
+};
+int backmux_console_exchange(const char *path, const char *request, size_t len, unsigned char **reply,
+                             size_t *reply_len, struct backmux_control *control);
+
 /* Whether backmux's fallback is selected: BACKMUX_CONSOLE_TRANSPORT=fifo, or Unix
  * sockets are denied (some sandboxes refuse them). Only then do processes carry
  * the cross-shell machinery (supervisor lock, -d control FIFO); otherwise the

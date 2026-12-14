@@ -1,12 +1,14 @@
 #include "backmux/config.h"
 #include "render_png.h"
 
+#include <pthread.h>
+
 /* Self-contained PNG encoder (fixed-Huffman deflate with greedy LZ77). */
 
 static uint32_t crc_table[256];
+static pthread_once_t crc_once = PTHREAD_ONCE_INIT;
 
 static void crc_init(void) {
-    if (crc_table[1]) return;
     for (uint32_t n = 0; n < 256; n++) {
         uint32_t c = n;
         for (int k = 0; k < 8; k++) c = (c & 1) ? 0xedb88320u ^ (c >> 1) : c >> 1;
@@ -170,7 +172,7 @@ static int write_chunk(FILE *f, const char *type, const uint8_t *data, size_t n)
 /* Filters the framebuffer in place (laid out as PNG scanlines), so the image
  * is held once, not twice: a 1000x1000 screen is 384 MB of pixels. */
 int backmux_render_write_png_scanlines(uint8_t *px, int w, int h, FILE *f) {
-    crc_init();
+    pthread_once(&crc_once, crc_init);
     size_t stride = (size_t)w * 3 + 1;
     for (int y = 0; y < h; y++) {
         uint8_t *row = px + (size_t)y * stride + 1;

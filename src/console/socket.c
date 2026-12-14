@@ -18,21 +18,14 @@ int backmux_format_console_sock_path(const struct backmux_store *store,
                                     size_t n) {
     /* The console socket always lives inside the store's 0700-owned console
      * directory; access is gated by that directory's permissions, and the
-     * relative bind/connect below keeps the directory's absolute length out of
-     * the sun_path limit, so no world-writable fallback location is needed. */
+     * long paths stay inside the same directory. */
     return backmux_checked_snprintf(out, n, "%s/%s.sock", store->console_dir, id);
 }
 
-/* AF_UNIX paths are limited to sun_path bytes (104 on macOS, 108 on Linux),
- * far shorter than a normal filesystem path. To keep the console socket inside
- * its store-owned directory regardless of that directory's length, bind and
- * connect chdir into the directory and use the short trailing "<id>.sock"
- * name; only bind()/connect() are subject to the limit, so unlink/stat/record
- * keep using the absolute path. The working directory is restored before
- * returning — the broker forks and execs the target after this call, and that
- * process must run in the caller's original cwd, so fchdir failure is fatal
- * (never launch the target in the wrong directory). */
-static int console_socket_in_dir(const char *sock_path, bool bind_listener) {
+/* Clients can connect from any thread. Short paths need no directory
+ * switch. Linux also accepts a short descriptor path for a deep store.
+ * Only the isolated launcher or a legacy command can change directory. */
+static int console_socket_in_dir(const char *sock_path, bool bind_listener, const struct backmux_control *ctl) {
     struct sockaddr_un addr;
     char dir[BACKMUX_PATH_MAX];
     const char *slash = strrchr(sock_path, '/');
@@ -53,7 +46,7 @@ static int console_socket_in_dir(const char *sock_path, bool bind_listener) {
     memcpy(addr.sun_path, slash + 1, namelen + 1);
 
     int err = 0;
-    int cwd_fd = -1;
+    int cwd_fd = -1, dir_fd = -1;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         return -1;
@@ -64,6 +57,35 @@ static int console_socket_in_dir(const char *sock_path, bool bind_listener) {
         goto out;
     }
 #endif
+    if (!bind_listener) {
+        if (strlen(sock_path) < sizeof(addr.sun_path)) {
+            memcpy(addr.sun_path, sock_path, strlen(sock_path) + 1);
+        } else {
+            bool indirect = false;
+#ifdef __linux__
+            /* Keep the directory open until connect completes. */
+            dir_fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            indirect = dir_fd >= 0 && backmux_checked_snprintf(addr.sun_path, sizeof(addr.sun_path),
+                       "/proc/self/fd/%d/%s", dir_fd, slash + 1) == 0 && access("/proc/self/fd", X_OK) == 0;
+#endif
+            if (!indirect) {
+                if (ctl) { err = ENAMETOOLONG; goto out; }
+                memcpy(addr.sun_path, slash + 1, namelen + 1);
+                goto relative;
+            }
+        }
+        if (ctl && fcntl(fd, F_SETFL, O_NONBLOCK) < 0) { err = errno; goto out; }
+        if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+            err = errno;
+            if (ctl && err == EINPROGRESS) {
+                socklen_t n = sizeof(err);
+                if (backmux_channel_ready(fd, POLLOUT, -1, ctl->wake, ctl->deadline) != 0 ||
+                    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &n) != 0) err = errno;
+            }
+        }
+        goto out;
+    }
+relative:
     cwd_fd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (cwd_fd < 0) {
         err = errno;
@@ -102,6 +124,7 @@ static int console_socket_in_dir(const char *sock_path, bool bind_listener) {
         }
     }
 out:
+    if (dir_fd >= 0) close(dir_fd);
     if (cwd_fd >= 0) close(cwd_fd);
     if (err) {
         close(fd);
@@ -129,7 +152,7 @@ static bool console_endpoint_served(const char *sock_path) {
     if (lstat(sock_path, &st) != 0) return false;
     int fd = -1;
     if (S_ISFIFO(st.st_mode)) fd = open(sock_path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-    else if (S_ISSOCK(st.st_mode)) fd = console_socket_in_dir(sock_path, false);
+    else if (S_ISSOCK(st.st_mode)) fd = console_socket_in_dir(sock_path, false, NULL);
     if (fd < 0) return false;
     close(fd);
     return true;
@@ -185,22 +208,26 @@ int backmux_make_console_listener(const char *sock_path, int *fifo_writer) {
     *fifo_writer = -1;
     const char *want = getenv("BACKMUX_CONSOLE_TRANSPORT");
     if (!(want && !strcmp(want, "fifo"))) {
-        int fd = console_socket_in_dir(sock_path, true);
+        int fd = console_socket_in_dir(sock_path, true, NULL);
         if (fd >= 0 || !sockets_denied(errno)) return fd;
     }
     return backmux_make_fifo_listener(sock_path, fifo_writer);
 }
 
 int backmux_connect_console_socket(const char *sock_path) {
+    return backmux_control_socket(sock_path, NULL);
+}
+
+int backmux_control_socket(const char *sock_path, const struct backmux_control *ctl) {
     struct stat st;
     if (stat(sock_path, &st) != 0) return -1; /* ENOENT: the console has closed */
     if (!S_ISSOCK(st.st_mode)) {
         errno = ENOTSOCK;
         return -1;
     }
-    int fd = console_socket_in_dir(sock_path, false);
+    int fd = console_socket_in_dir(sock_path, false, ctl);
     if (fd < 0) {
-        if (errno == ENAMETOOLONG) {
+        if (!ctl && errno == ENAMETOOLONG) {
             fprintf(stderr, "backmux: console socket path is too long\n");
         }
         return -1;

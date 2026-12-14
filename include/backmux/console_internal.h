@@ -131,6 +131,10 @@ static inline void backmux_test_console_close_delay(void) {}
  * is a read fd (returned) and a write fd (*output; the same fd for a socket). */
 int backmux_make_fifo_listener(const char *path, int *writer);
 int backmux_open_channel(const char *path, char kind, int *output);
+int backmux_open_control_channel(const char *path, char kind, int *output, const struct backmux_control *ctl);
+int backmux_control_socket(const char *path, const struct backmux_control *ctl);
+int backmux_channel_ready(int fd, short events, int listener, int wake, int64_t deadline);
+ssize_t backmux_channel_write(int fd, const void *bytes, size_t len);
 
 /* Whether a recorded process is alive, as far as this shell can see: its
  * program and its broker both exist. Why: a record and a console file can
