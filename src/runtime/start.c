@@ -135,7 +135,7 @@ static void spawn_auto_remove_watcher(const struct backmux_store *store, const s
             /* The process can be gone a moment before its reaper stamps the
              * exit code; settle waits for the stamp so the exit note left
              * for `backmux wait` carries it. */
-            backmux_auto_remove_settle(&watch_store, watch_record.id, 2000);
+            backmux_auto_remove_settle(&watch_store, watch_record.id, watch_record.execution_id, 2000);
             _exit(0);
         }
         backmux_wait_program_gone(&watch_record);
@@ -957,12 +957,12 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
              * An ended process's exit status is backmux's own, as for a launch
              * without -t. */
             if (tail_rc == 0 && backmux_after_attach(inv, store, &r, r.has_name ? r.name : display_id, unseen))
-                tail_rc = backmux_foreground_exit_status(store, r.id);
+                tail_rc = backmux_foreground_exit_status(store, &r);
         } else {
             tail_rc = backmux_follow_launched_call(inv, store, &r, r.has_name ? r.name : display_id, io[DONE_R], io[LIVE_R]);
             if (io[DONE_R] >= 0) { close(io[DONE_R]); io[DONE_R] = -1; }
             if (io[LIVE_R] >= 0) { close(io[LIVE_R]); io[LIVE_R] = -1; }
-            if (tail_rc == 0) tail_rc = backmux_foreground_exit_status(store, r.id);
+            if (tail_rc == 0) tail_rc = backmux_foreground_exit_status(store, &r);
         }
         if (opts->auto_remove && backmux_call_still_running(store, r.id)) {
             /* Detached (Ctrl-Space ]) or interrupted while it runs on: it
@@ -972,7 +972,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             char boot[128];
             const char *watch_boot = backmux_boot_id_or_null(boot);
             bool removed = false;
-            int prune_rc = backmux_prune_one_run(store, r.id, watch_boot, true, &removed);
+            int prune_rc = backmux_prune_execution(store, &r, watch_boot, &removed);
             /* 5: already gone (removed meanwhile) - what --rm wanted */
             if (tail_rc == 0 && prune_rc != 0 && prune_rc != 5) tail_rc = prune_rc;
         }

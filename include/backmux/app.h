@@ -36,6 +36,34 @@ void bm_log_close(struct bm_log_snapshot *snapshot);
 bool bm_execution_begin(char *out, size_t cap);
 bool bm_execution_remember(const char *id, const char *prior, int code, int signal, char *out, size_t cap);
 bool bm_execution_exit(const char *id, const char *prior, int *code);
+/* Observe a process in the host's local user store. Inputs are borrowed
+ * for one call. On success the caller owns the snapshot and borrows all
+ * strings until bm_process_close. The optional details string contains
+ * the same unmasked private JSON as info. An absent exit code is -1.
+ * The watch borrows the wake descriptor until close. The application
+ * reads the record again after arming. Calls return zero or an errno. */
+struct bm_process_snapshot;
+struct bm_process_watch;
+struct bm_process_fields {
+    const char *store, *id, *name, *execution, *recent, *state, *type, *details;
+    int64_t start_ns;
+    int pid, broker_pid, watch_pid, exit_code, term_signal;
+    bool records_exit, auto_remove, console;
+};
+int bm_process_open(const char *directory, const char *token, bool details, struct bm_process_snapshot **out,
+                    struct bm_process_fields *fields);
+void bm_process_close(struct bm_process_snapshot *snapshot);
+int bm_process_watch_open(const char *directory, int pid, int wake, struct bm_process_watch **out);
+int bm_process_watch_wait(struct bm_process_watch *watch, int timeout_ms);
+void bm_process_watch_close(struct bm_process_watch *watch);
+int bm_process_store_id(const char *directory, char *out, size_t cap);
+/* Complete --rm after observing a known exit. Borrow all inputs for
+ * this call. Ignore a missing record or a replacement execution. */
+void bm_process_settle(const char *directory, const char *id, const char *execution);
+/* Read a recent --rm receipt. All pointers are borrowed for this call.
+ * No matching execution returns ENOENT. Success writes the exit code
+ * and terminating signal (zero for an ordinary exit). */
+int bm_process_removed(const char *directory, const char *id, const char *execution, int *code, int *term_signal);
 /* Probe the local console transport for a new process. */
 bool bm_console_use_fifo(void);
 struct bm_console;

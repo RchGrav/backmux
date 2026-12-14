@@ -239,6 +239,21 @@ impl Host {
                 .collect::<std::collections::BTreeMap<_, _>>();
             return Ok(Reply::ok(json!({"names":names, "masked":masked})));
         }
+        if name == "wait" && background == Some(true) {
+            // Bind the launch before accepting the operation. A rename or
+            // recall can happen before the worker begins to run.
+            let runner = Runner::new(&self.config, Some(&self.masker));
+            match runner.bind_exit(&args) {
+                Ok(Some(wait)) => {
+                    let execution = wait.wanted.clone();
+                    let mut reply = self.background(move |job| Ok(job.finish_exit(wait)))?;
+                    reply.body["data"]["execution"] = json!(execution);
+                    return Ok(reply);
+                }
+                Ok(None) => {}
+                Err(err) => return Ok(err),
+            }
+        }
         if name == "message.monitor"
             || args["follow"] == true
             || background.unwrap_or(name == "agent.auth")

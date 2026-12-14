@@ -1,0 +1,181 @@
+//! Process observations use the store selected by the host. Only the
+//! active caller supplies authority. A saved reference contributes identity.
+use super::{native::Runner, Error, ExecutionRef, Host, ProcessRef, Reply, StoreRef};
+use crate::vault::mask::mask_json_value;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{io, os::fd::BorrowedFd, path::Path, sync::OnceLock, time::Duration};
+
+mod wait;
+pub use wait::ExecutionExit;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProcessState {
+    Created,
+    Running,
+    Exited,
+    Failed,
+    Lost,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessObservation {
+    pub id: ProcessRef,
+    pub store: StoreRef,
+    pub name: Option<String>,
+    pub state: ProcessState,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub execution: Option<ExecutionRef>,
+    pub start_ns: Option<String>,
+    pub pid: Option<i32>,
+    pub broker_pid: Option<i32>,
+    pub exit_code: Option<u8>,
+    pub term_signal: Option<u8>,
+    pub records_exit: bool,
+    pub auto_remove: bool,
+    pub console: bool,
+}
+
+/// The native adapter copies an observation and the private evidence used
+/// by a wait from one record. Neither the watch PID nor the history is a grant.
+pub struct ProcessRecord {
+    pub observed: ProcessObservation,
+    pub watch_pid: i32,
+    pub recent: String,
+}
+
+pub trait ProcessWatch {
+    fn wait(&mut self, timeout: Duration) -> io::Result<()>;
+}
+
+/// Native bindings for the trusted user store. A watch listens for record
+/// changes, process exit and the caller's cancellation descriptor.
+pub trait ProcessSource: Sync {
+    fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
+    fn info(&self, dir: &Path, target: &str) -> io::Result<Value>;
+    /// Release the name of an exited --rm process if it still has this execution.
+    fn settle(&self, dir: &Path, execution: &ExecutionRef);
+    fn removed(&self, dir: &Path, wanted: &ExecutionRef) -> io::Result<Option<super::Completion>>;
+    fn store_id(&self, dir: &Path) -> io::Result<StoreRef>;
+    fn watch<'a>(
+        &self,
+        dir: &Path,
+        pid: i32,
+        cancel: BorrowedFd<'a>,
+    ) -> io::Result<Box<dyn ProcessWatch + 'a>>;
+}
+
+static SOURCE: OnceLock<&'static dyn ProcessSource> = OnceLock::new();
+pub fn install_process_source(
+    source: &'static dyn ProcessSource,
+) -> Result<(), &'static dyn ProcessSource> {
+    SOURCE.set(source)
+}
+
+fn unavailable() -> Reply {
+    Reply::fail(
+        "unavailable",
+        "This host has no local process store.",
+        "resolve",
+    )
+}
+
+fn error(err: io::Error) -> Reply {
+    let (code, msg) = match err.kind() {
+        io::ErrorKind::NotFound => (
+            "not_found",
+            "The process record is missing. Check its ID and store.",
+        ),
+        io::ErrorKind::AlreadyExists => (
+            "ambiguous",
+            "Several process records match. Use a full process ID.",
+        ),
+        io::ErrorKind::InvalidInput => ("invalid_target", "Use a local process name or ID."),
+        _ => (
+            "observation_failed",
+            "Cannot read the process record or the store identity.",
+        ),
+    };
+    Reply::fail(code, msg, "resolve")
+}
+
+fn denied(_: Error) -> Reply {
+    Reply::fail(
+        "access_denied",
+        "This session cannot access that process.",
+        "resolve",
+    )
+}
+
+impl Host {
+    /// Resolve once and copy the current state. Older records and processes
+    /// that have never started have no durable execution reference.
+    pub fn observe_process(&mut self, target: &str) -> Result<ProcessObservation, Reply> {
+        self.refresh_mask()?;
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        let result = runner.process(target, "info")?.observed;
+        self.output_guard().check()?;
+        Ok(result)
+    }
+}
+
+impl Runner<'_> {
+    pub(super) fn local_processes(&self, target: &str) -> Option<&'static dyn ProcessSource> {
+        if !self.config.store_dir.is_absolute()
+            || target.contains('@')
+            || target.starts_with("system:")
+        {
+            return None;
+        }
+        SOURCE.get().copied()
+    }
+
+    fn authorize_process(&self, verb: &str, token: &str) -> Result<(), Reply> {
+        if token.is_empty() || token.starts_with('-') || token.contains('\0') {
+            return Err(Reply::fail(
+                "invalid_target",
+                "Provide a process name or ID.",
+                "resolve",
+            ));
+        }
+        self.config
+            .check(&[verb.into(), token.into()])
+            .map_err(denied)
+    }
+
+    pub(super) fn process(&self, target: &str, verb: &str) -> Result<ProcessRecord, Reply> {
+        let source = self.local_processes(target).ok_or_else(unavailable)?;
+        self.authorize_process(verb, target)?;
+        let mut record = source.read(&self.config.store_dir, target).map_err(error)?;
+        if self.config.caller_sandbox.sandboxed && target != record.observed.id.id() {
+            self.authorize_process(verb, record.observed.id.id())?;
+        }
+        if let (Some(masker), Some(name)) = (self.masker, &mut record.observed.name) {
+            *name = masker.mask_str(name);
+        }
+        Ok(record)
+    }
+
+    pub(super) fn process_info(&self, target: &str) -> Result<Option<Reply>, Reply> {
+        let Some(source) = self.local_processes(target) else {
+            return Ok(None);
+        };
+        self.authorize_process("info", target)?;
+        let mut data = match source.info(&self.config.store_dir, target) {
+            Ok(data) => data,
+            // The CLI can also resolve the system store.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(error(e)),
+        };
+        if self.config.caller_sandbox.sandboxed {
+            self.authorize_process("info", data["id"].as_str().unwrap_or(""))?;
+        }
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut data, mask);
+        }
+        Ok(Some(Reply::ok(data)))
+    }
+}

@@ -476,55 +476,6 @@ static void unlink_call_artifacts(const struct backmux_store *store, const struc
     backmux_cleanup_mcp_bridge_dir(store, r->id);
 }
 
-/* An --rm process's exit note: ".<id>.exit.tmp" holding "<code> <name>". The
- * dot-and-.tmp name puts it under sweep_tmp_litter, which deletes it after
- * a minute, so notes never pile up. */
-static void write_exit_note(const struct backmux_store *store, const struct backmux_run_record *r) {
-    char path[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(path, sizeof(path), "%s/.%s.exit.tmp", store->record_dir, r->id) != 0) return;
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return;
-    char line[ALIAS_MAX_LEN + 32];
-    int n = snprintf(line, sizeof(line), "%d %s\n", r->exit_code, r->has_name ? r->name : "");
-    if (n > 0) (void)backmux_write_all(fd, line, (size_t)n);
-    close(fd);
-}
-
-bool backmux_auto_removed_exit(const struct backmux_store *store, const char *token, int *code) {
-    if (!store || !token || !*token) return false;
-    DIR *d = opendir(store->record_dir);
-    if (!d) return false;
-    bool found = false;
-    time_t newest = 0;
-    const struct dirent *e;
-    while ((e = readdir(d))) {
-        size_t n = strlen(e->d_name);
-        if (e->d_name[0] != '.' || n != 1 + ID_STR_LEN - 1 + 9 || strcmp(e->d_name + n - 9, ".exit.tmp") != 0) continue;
-        char id[ID_STR_LEN];
-        memcpy(id, e->d_name + 1, ID_STR_LEN - 1);
-        id[ID_STR_LEN - 1] = '\0';
-        char path[BACKMUX_PATH_MAX], buf[ALIAS_MAX_LEN + 32] = {0};
-        struct stat st;
-        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", store->record_dir, e->d_name) != 0) continue;
-        int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-        if (fd < 0) continue;
-        ssize_t got = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? read(fd, buf, sizeof(buf) - 1) : -1;
-        close(fd);
-        if (got <= 0 || time(NULL) - st.st_mtime > 60) continue;
-        int c;
-        char name[ALIAS_MAX_LEN + 1] = "";
-        if (sscanf(buf, "%d %64s", &c, name) < 1) continue;
-        bool match = !strcmp(name, token) || (backmux_valid_id_prefix(token) && !strncmp(id, token, strlen(token)));
-        if (match && (!found || st.st_mtime >= newest)) { /* a reused name: the latest removal */
-            found = true;
-            newest = st.st_mtime;
-            *code = c;
-        }
-    }
-    closedir(d);
-    return found;
-}
-
 /* Unlink a process's record. A test build fails it on request: the suite
  * cannot make the store refuse an unlink (backmux resets its directory's mode
  * when it starts), and a refused unlink must never read as a removal. */
@@ -538,16 +489,16 @@ static int unlink_record(const char *path) {
     return unlink(path);
 }
 
-int backmux_prune_one_run(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale, bool *removed) {
-    return backmux_prune_one_run_ex(store, id, boot, allow_stale, false, "remove", removed);
-}
-
-int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale,
-                          bool allow_unknown, const char *op, bool *removed) {
+static int prune_record(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale,
+                        bool allow_unknown, const char *op, bool *removed, const struct backmux_run_record *wanted) {
     if (removed) *removed = false;
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return 5;
+    if (wanted && !backmux_same_execution(wanted, &r)) {
+        backmux_free_run_record(&r);
+        return 5;
+    }
     /* Diagnostics name the operation that was run (purge, delete, remove):
      * a refusal worded for purge read wrong under delete. op NULL: the
      * caller reports (the Docker-style rm speaks Docker's words). */
@@ -581,20 +532,28 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
      * the process is starting or running, not ended. */
     struct backmux_run_record cur;
     char cur_path[BACKMUX_PATH_MAX];
-    bool running_now = false, saved_now = false;
     bool purge = op && !strcmp(op, "purge");
-    if (backmux_load_record_by_id(store->record_dir, id, &cur, cur_path, sizeof(cur_path)) == 0) {
-        running_now = backmux_eval_state(&cur, boot ? boot : NULL) == STATE_RUNNING;
-        saved_now = cur.saved;
-        backmux_free_run_record(&cur);
-    }
-    if (running_now || backmux_existing_run_claimed(store, id)) {
+    if (backmux_load_record_by_id(store->record_dir, id, &cur, cur_path, sizeof(cur_path)) != 0) {
+        int err = errno;
         backmux_store_unlock(lock_fd);
-        if (op) fprintf(stderr, "backmux: error: cannot %s %s: it is being redialed\n", op, label);
         backmux_free_run_record(&r);
-        return 2;
+        errno = err;
+        return err == ENOENT ? 5 : 4;
     }
-    if (purge && (saved_now || backmux_acp_msg_has_pending(store, &r))) {
+    bool replaced = !backmux_same_execution(&cur, &r);
+    backmux_free_run_record(&r);
+    /* An exit stamp or rename can precede the lock. Use the latest
+     * fields when retaining the exit note. */
+    r = cur;
+    label = r.has_name && r.name[0] ? r.name : id;
+    if (replaced || backmux_eval_state(&r, boot ? boot : NULL) == STATE_RUNNING || backmux_existing_run_claimed(store, id)) {
+        backmux_store_unlock(lock_fd);
+        if (op && !(wanted && replaced))
+            fprintf(stderr, "backmux: error: cannot %s %s: it is being redialed\n", op, label);
+        backmux_free_run_record(&r);
+        return wanted && replaced ? 5 : 2;
+    }
+    if (purge && (r.saved || backmux_acp_msg_has_pending(store, &r))) {
         backmux_store_unlock(lock_fd);
         backmux_free_run_record(&r);
         return 0;
@@ -604,10 +563,10 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
         backmux_free_run_record(&r);
         return 4;
     }
-    if (r.auto_remove && r.has_exit_code) write_exit_note(store, &r);
+    if (r.auto_remove && r.has_exit_code) backmux_write_exit_note(store, &r);
     /* The record is what the removal is: if it stays, nothing was removed,
      * and its log and screens stay with it. */
-    if (unlink_record(path) != 0 && errno != ENOENT) {
+    if (unlink_record(cur_path) != 0 && errno != ENOENT) {
         int err = errno;
         backmux_store_unlock(lock_fd);
         if (op) fprintf(stderr, "backmux: error: cannot %s %s: its record could not be removed: %s\n", op, label, strerror(err));
@@ -621,6 +580,16 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
     if (removed) *removed = true;
     backmux_free_run_record(&r);
     return 0;
+}
+
+int backmux_prune_execution(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                            const char *boot, bool *removed) {
+    return prune_record(store, wanted->id, boot, true, false, NULL, removed, wanted);
+}
+
+int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale,
+                             bool allow_unknown, const char *op, bool *removed) {
+    return prune_record(store, id, boot, allow_stale, allow_unknown, op, removed, NULL);
 }
 
 struct prune_sweep_stats { int removed, orphaned, kept_live, kept_stale, kept_saved, kept_queued, failed, failed_errno; };

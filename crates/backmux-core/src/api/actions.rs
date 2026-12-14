@@ -56,7 +56,7 @@ impl Runner<'_> {
         if matches!(
             a["group"].as_str(),
             Some("workspace" | "tui" | "layout" | "records")
-        ) || matches!(name, "process.list" | "process.info")
+        ) || matches!(name, "process.list" | "process.info" | "process.observe")
         {
             if let Some(machine) = x["machine"].as_str().filter(|m| *m != "local") {
                 if a["group"] == "tui" && field("target").contains('@') {
@@ -154,7 +154,17 @@ impl Runner<'_> {
                     args.push(field("name"))
                 }
             }
-            "process.info" => args.extend(["info".into(), "--json".into(), field("target")]),
+            "process.observe" => {
+                return Ok(Reply::ok(json!(
+                    self.process(&field("target"), "info")?.observed
+                )))
+            }
+            "process.info" => {
+                if let Some(result) = self.process_info(&field("target"))? {
+                    return Ok(result);
+                }
+                args.extend(["info".into(), "--json".into(), field("target")]);
+            }
             "process.launch" => {
                 match field("mode").as_str() {
                     "pty" => args.push("detach".into()),

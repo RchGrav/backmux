@@ -208,7 +208,12 @@ test_mcp_actions() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py"
 }
 
+test_mcp_execution() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_execution.py"
+}
+
 register_mcp_tests() {
+  run_test "MCP exit waits keep the selected execution through rename, recall and automatic removal" test_mcp_execution
   run_test "MCP actions enforce session access and operate processes, terminals and ACP brokers" test_mcp_actions 2
   run_test "backmux acp: the harness runs on the remote machine; initialize offers none of the editor's files or terminals, --cwd names the folder there, the rest passes as it came, and the exit status comes back" test_acp
   run_test "backmux mcp: the commands that need no terminal are tools; a call passes stdin, returns the output and exit code, and stops at timeout_ms" test_mcp_tools

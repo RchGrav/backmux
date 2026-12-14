@@ -132,9 +132,10 @@ int backmux_signal_targets(const struct backmux_invocation *inv, struct backmux_
     /* What each process is known by, read before it is signalled: an --rm process's
      * record is gone by the time there is something to say about it. */
     char (*labels)[ALIAS_MAX_LEN + 1] = calloc(n, sizeof(*labels));
+    char (*executions)[33] = calloc(n, sizeof(*executions));
     int *rcs = calloc(n, sizeof(*rcs));
     bool *done = calloc(n, sizeof(*done));
-    if (!labels || !rcs || !done) {
+    if (!labels || !executions || !rcs || !done) {
         worst = 3;
         goto out;
     }
@@ -143,6 +144,7 @@ int backmux_signal_targets(const struct backmux_invocation *inv, struct backmux_
         char path[BACKMUX_PATH_MAX];
         snprintf(labels[i], sizeof(labels[i]), "%.12s", targets[i].id);
         if (backmux_load_record_by_id(targets[i].store.record_dir, targets[i].id, &r, path, sizeof(path)) == 0) {
+            memcpy(executions[i], r.execution_id, sizeof(*executions));
             if (r.has_name && r.name[0]) snprintf(labels[i], sizeof(labels[i]), "%s", r.name);
             backmux_free_run_record(&r);
         }
@@ -157,7 +159,7 @@ int backmux_signal_targets(const struct backmux_invocation *inv, struct backmux_
     }
     for (int i = 0; i < ntargets; i++) {
         /* --rm: removed before we return, so the name is free for a rerun. */
-        if (!print_cmd && rcs[i] == 0) backmux_auto_remove_settle(&targets[i].store, targets[i].id, 3000);
+        if (!print_cmd && rcs[i] == 0) backmux_auto_remove_settle(&targets[i].store, targets[i].id, executions[i], 3000);
         if (!print_cmd && rcs[i] == 0) {
             if (done[i]) {
                 backmux_sig_note(inv, "backmux: %s already exited\n", labels[i]);
@@ -168,6 +170,7 @@ int backmux_signal_targets(const struct backmux_invocation *inv, struct backmux_
         if (rcs[i] > worst) worst = rcs[i];
     }
 out:
+    free(executions);
     free(labels);
     free(rcs);
     free(done);

@@ -1,0 +1,116 @@
+"""Exercise saved execution references across independent MCP hosts."""
+import json
+import os
+from pathlib import Path
+
+from mcp_driver import Client, cli
+
+
+def observe(client, target):
+    record = client.action("process.observe", target=target)["data"]
+    ref = record["execution"]
+    assert ref["process"] == record["id"] and ref["store"] == record["store"]
+    assert len(ref["id"]) == 32 and len(ref["store"]) == 16
+    assert record["records_exit"] and record["state"] == "running", record
+    native = json.loads(cli("info", "--json", target))
+    details = client.action("process.info", target=target)["data"]
+    for key in ("id", "name", "state", "pid", "execution_id"):
+        assert details[key] == native[key], (key, details)
+    assert native["execution_id"] == ref["id"]
+    return ref
+
+
+def restored_wait():
+    gate = Path.home() / "pause"
+    marker = Path.home() / "second"
+    os.mkfifo(gate)
+    target = cli("server", "-w", "--name", "first", "--", "sh", "-c",
+                 'if test -f "$1"; then exit 42; fi; read x < "$2"; exit 19',
+                 "sh", str(marker), str(gate))
+    host = Client("--control")
+    try:
+        saved = json.dumps(observe(host, "first"))
+    finally:
+        host.close()
+    host = Client("--control")
+    try:
+        # Start a wait by name, then reuse the name and the original record.
+        job = host.action("wait", target="first", background=True, expect="accepted")["data"]
+        assert job["execution"] == json.loads(saved)
+        cli("rename", "first", "renamed")
+        cli("server", "-w", "--name", "first", "--", "sh", "-c", "exit 71")
+        assert cli("wait", "first", "--timeout", "5s") == "71"
+        marker.touch()
+        gate.write_text("finish\n")
+        assert cli("wait", target, "--timeout", "5s") == "19"
+        cli("recall", target)
+        assert cli("wait", "renamed", "--timeout", "5s") == "42"
+        exit_event = host.follow(job["id"])
+        assert exit_event["data"]["exit_code"] == 19 and exit_event["data"]["execution"] == job["execution"]
+    finally:
+        host.close()
+
+    # Neither the process name nor the host's temporary operation handle
+    # participates in this new connection's wait.
+    restored = Client("--broker")
+    try:
+        ref = json.loads(saved)
+        old = restored.action("wait", target=ref)["data"]
+        assert old["historical"] and old["exit_code"] == 19 and old["execution"] == ref, old
+        current = restored.action("wait", target=target)["data"]
+        assert not current["historical"] and current["exit_code"] == 42
+        assert current["execution"]["id"] != ref["id"]
+        for field, code in (("store", "store_changed"), ("id", "run_changed")):
+            changed = dict(ref)
+            changed[field] = ("a" if ref[field][0] != "a" else "b") + ref[field][1:]
+            reply = restored.action("wait", target=changed, expect="error")
+            assert reply["error"]["code"] == code and "exit_code" not in reply["data"], reply
+        restored.invalid(action="wait", arguments=dict(target=dict(ref, path="/")))
+        bad = restored.action("wait", target=ref, when=dict(match="x"), expect="error")
+        assert bad["error"]["code"] == "invalid_operand"
+        cli("delete", target)
+        missing = restored.action("wait", target=ref, expect="error")
+        assert missing["error"]["code"] == "not_found", missing
+    finally:
+        restored.close()
+
+
+def removed_wait():
+    gate = Path.home() / "gate"
+    os.mkfifo(gate)
+    host = Client("--control")
+    try:
+        saved = []
+        for code in (51, 72):
+            target = cli("server", "-w", "--rm", "--name", "short", "--", "sh", "-c",
+                         'read x < "$1"; exit "$2"', "sh", str(gate), str(code))
+            ref = observe(host, target)
+            saved.append((ref, code))
+            timeout = host.action("wait", target=ref, when=dict(timeout_ms=10), expect="timeout")
+            assert timeout["error"]["code"] == "timeout", timeout
+            job = host.action("wait", target=ref, background=True, expect="accepted")["data"]["id"]
+            host.action("operation.cancel", id=job)
+            assert host.follow(job)["status"] == "cancelled"
+            assert host.action("process.observe", target=target)["data"]["state"] == "running"
+            gate.write_text("done\n")
+            result = host.action("wait", target=ref, when=dict(timeout_ms=5000))["data"]
+            assert result["execution"] == ref and result["exit_code"] == code, result
+            assert not (Path.home() / ".local/state/backmux" / (target + ".json")).exists()
+        assert cli("wait", "short", "--timeout", "5s") == "72"
+    finally:
+        host.close()
+
+    host = Client("--broker")
+    try:
+        for ref, code in saved:
+            old = host.action("wait", target=ref)["data"]
+            assert old["historical"] and old["exit_code"] == code and old["execution"] == ref, old
+        mixed = dict(saved[0][0], id=saved[1][0]["id"])
+        error = host.action("wait", target=mixed, expect="error")
+        assert error["error"]["code"] == "not_found"
+    finally:
+        host.close()
+
+
+restored_wait()
+removed_wait()

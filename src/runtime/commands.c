@@ -59,11 +59,11 @@ bool backmux_call_still_running(const struct backmux_store *store, const char *i
  * the record folder or the program's exit wakes each look; the watch is set
  * before the first look. */
 static void watch_record(const struct backmux_store *store, const struct backmux_run_record *r, int64_t limit_ms,
-                         bool (*look)(const struct backmux_store *, const char *, void *), void *ctx) {
+                         bool (*look)(const struct backmux_store *, const struct backmux_run_record *, void *), void *ctx) {
     struct backmux_record_watch rw;
     backmux_record_watch_init(&rw, store->record_dir);
     (void)backmux_record_watch_arm(&rw, backmux_record_watch_pid(r));
-    for (int64_t until = backmux_monotonic_ms() + limit_ms, left; !look(store, r->id, ctx);) {
+    for (int64_t until = backmux_monotonic_ms() + limit_ms, left; !look(store, r, ctx);) {
         if ((left = until - backmux_monotonic_ms()) <= 0) break;
         backmux_record_watch_wait(&rw, left);
     }
@@ -71,12 +71,12 @@ static void watch_record(const struct backmux_store *store, const struct backmux
 }
 
 /* The broker publishes the exit status after saving its final screen. */
-static bool exit_stamped(const struct backmux_store *store, const char *id, void *ctx) {
+static bool exit_stamped(const struct backmux_store *store, const struct backmux_run_record *wanted, void *ctx) {
     (void)ctx;
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return true;
-    bool marked = r.has_exit_code;
+    if (backmux_load_record_by_id(store->record_dir, wanted->id, &r, path, sizeof(path)) != 0) return true;
+    bool marked = r.has_exit_code || r.has_term_signal || !backmux_same_execution(&r, wanted);
     backmux_free_run_record(&r);
     return marked;
 }
@@ -85,14 +85,14 @@ static bool exit_stamped(const struct backmux_store *store, const char *id, void
  * stamped process has ended even when something it started lives on in its
  * process group (a background child on pipes keeps the group alive, and no
  * SIGHUP clears it). */
-static enum run_state program_state(const struct backmux_store *store, const char *id) {
+static enum run_state program_state(const struct backmux_store *store, const struct backmux_run_record *wanted) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX], boot[128];
-    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) {
+    if (backmux_load_record_by_id(store->record_dir, wanted->id, &r, path, sizeof(path)) != 0) {
         int code;
-        return backmux_auto_removed_exit(store, id, &code) ? STATE_EXITED : STATE_UNKNOWN;
+        return backmux_removed_execution(store, wanted->id, wanted->execution_id, &code, NULL) ? STATE_EXITED : STATE_UNKNOWN;
     }
-    enum run_state st = r.has_exit_code ? STATE_EXITED : backmux_eval_state(&r, backmux_boot_id_or_null(boot));
+    enum run_state st = r.has_exit_code || !backmux_same_execution(&r, wanted) ? STATE_EXITED : backmux_eval_state(&r, backmux_boot_id_or_null(boot));
     backmux_free_run_record(&r);
     return st;
 }
@@ -101,15 +101,15 @@ static bool program_ended(enum run_state st) {
     return st == STATE_EXITED || st == STATE_STALE || st == STATE_FAILED;
 }
 
-static bool looks_ended(const struct backmux_store *store, const char *id, void *state) {
-    return program_ended(*(enum run_state *)state = program_state(store, id));
+static bool looks_ended(const struct backmux_store *store, const struct backmux_run_record *wanted, void *state) {
+    return program_ended(*(enum run_state *)state = program_state(store, wanted));
 }
 
 static enum run_state after_attach(const struct backmux_invocation *inv, const struct backmux_store *store,
                                   const struct backmux_run_record *r, const char *label, bool unseen,
                                   bool *console_closed) {
     struct stat st;
-    enum run_state state = program_state(store, r->id);
+    enum run_state state = program_state(store, r);
     /* The broker removes the console's endpoint as soon as no more output
      * can come: the program ended, or closed its terminal and runs on. */
     bool closed = unseen || program_ended(state) || (lstat(r->console_sock, &st) != 0 && errno == ENOENT);
@@ -156,7 +156,7 @@ static int attach_exit_status(const struct backmux_store *store, const struct ba
         backmux_free_run_record(&r);
         if (known) return code;
     }
-    if (backmux_auto_removed_exit(store, attached->id, &code)) return code;
+    if (backmux_removed_execution(store, attached->id, attached->execution_id, &code, NULL)) return code;
     fprintf(stderr, "backmux attach: %.12s: exit status unavailable\n", attached->id);
     return 8;
 }

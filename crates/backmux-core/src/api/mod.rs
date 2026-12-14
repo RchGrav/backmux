@@ -21,6 +21,7 @@ mod logs;
 mod masking;
 pub(crate) mod native;
 mod operations;
+mod process;
 mod recording;
 mod records;
 mod references;
@@ -36,22 +37,26 @@ use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
 pub use crate::bmux::journal::{HistoryCursor, HistoryPage, InferenceHistory};
 pub use application::Application;
-pub use services::BMUX_CATALOG;
-pub(crate) use services::session_method;
 pub use caller::CallerSandboxPolicy;
 pub use catalog::{install_command_help, CommandHelp};
 pub use console::ConsoleProbe;
 pub(crate) use dispatch::CommandResult;
 pub use dispatch::{EventReader, PendingRead, Subscription};
 pub use execution::{Completion, ExecutionId, ExecutionRef, StoreRef};
+pub use logs::{install_log_reader, LogReader, LogSink, LogSnapshot};
+pub use operations::OperationHandle;
+pub use process::{
+    install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessSource,
+    ProcessState, ProcessWatch,
+};
 pub use recording::{
     install_renderer, RecordedRun, RecordedRuns, RecordingView, RenderFormat, Renderer,
     ScreenHandle, SearchBookmark, ViewLease, ViewRequest,
 };
-pub use logs::{install_log_reader, LogReader, LogSink, LogSnapshot};
-pub use operations::OperationHandle;
 pub use references::{OccurrenceRef, ProcessRef, RunRef, SessionRef};
 pub use reply::Reply;
+pub(crate) use services::session_method;
+pub use services::BMUX_CATALOG;
 pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const MAX_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 

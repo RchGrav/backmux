@@ -291,7 +291,7 @@ static int build_scope_candidates(const struct backmux_invocation *inv,
     if (scope == ID_TOKEN_USER || scope == ID_TOKEN_PLAIN) {
         cands[n++] = (struct resolve_candidate){RESOLVE_USER_LOCAL, *current_user_store, false};
     }
-    if (scope == ID_TOKEN_SYSTEM || scope == ID_TOKEN_PLAIN) {
+    if (system_store && (scope == ID_TOKEN_SYSTEM || scope == ID_TOKEN_PLAIN)) {
         cands[n++] = (struct resolve_candidate){RESOLVE_SYSTEM_MANAGED, *system_store, true};
     }
     return n;

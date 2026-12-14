@@ -14,6 +14,7 @@ void backmux_report_session_escapees(const struct backmux_run_record *r);
  * all (signal_many.c). */
 enum { BACKMUX_SIGNAL_NOW = 0, BACKMUX_SIGNAL_GRACE = 1, BACKMUX_SIGNAL_ONLY = 2 };
 bool backmux_render_json_format(FILE *f, const char *format, const char *doc);
+enum run_state backmux_info_state(const struct backmux_store *store, struct backmux_run_record *r);
 int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker,
                                const struct backmux_store *store);
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
@@ -100,7 +101,7 @@ void backmux_signal_pipe_send(int fd, char b);
  * record_ready_fd (when >= 0), stamp exit status, then close done_fd. */
 void backmux_mark_finished_and_notify(const struct backmux_store *store, const char *id, int status, pid_t pid,
                                       int record_ready_fd, int done_fd);
-int backmux_foreground_exit_status(const struct backmux_store *store, const char *id);
+int backmux_foreground_exit_status(const struct backmux_store *store, const struct backmux_run_record *wanted);
 int backmux_tail_log_until_exit(const struct backmux_store *store, const struct backmux_run_record *r,
                                 bool from_end, bool follow_until_exit);
 int backmux_print_run_log(const struct backmux_run_record *r);
@@ -122,8 +123,9 @@ bool backmux_after_signal(const struct backmux_run_record *r, int sig, int grace
  * (wait_record.c). */
 void backmux_wait_program_gone(const struct backmux_run_record *r);
 const char *backmux_state_str(enum run_state s);
-int backmux_prune_one_run(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale, bool *removed);
-/* As above; allow_unknown also removes a process this shell cannot judge (one
+int backmux_prune_execution(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                            const char *boot, bool *removed);
+/* allow_unknown also removes a process this shell cannot judge (one
  * from another PID namespace whose end was never recorded): for delete, rm -f
  * and purge all. op names the operation in diagnostics ("purge", "delete",
  * "remove"); NULL prints nothing, for a caller that reports in its own words.
@@ -134,9 +136,13 @@ int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, 
 /* --rm: wait (up to timeout_ms) for the process's reaper to stamp its exit,
  * then remove it, so the verb that ended or awaited it returns with the
  * name free. No-op for processes without --rm or already gone. */
-void backmux_auto_remove_settle(const struct backmux_store *store, const char *id, int timeout_ms);
+void backmux_auto_remove_settle(const struct backmux_store *store, const char *id, const char *execution,
+                                int timeout_ms);
 /* The exit code of an --rm process removed in the last minute, by id prefix or
  * name: removal leaves it behind so `backmux wait` can still report it. */
+void backmux_write_exit_note(const struct backmux_store *store, const struct backmux_run_record *r);
+bool backmux_removed_execution(const struct backmux_store *store, const char *id, const char *execution,
+                               int *code, int *term_signal);
 bool backmux_auto_removed_exit(const struct backmux_store *store, const char *token, int *code);
 bool backmux_record_matches_alias_intent(const char *command, const struct backmux_run_record *r, enum run_state st);
 bool backmux_bridge_id_allowed(const char *id);

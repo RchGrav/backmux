@@ -11,6 +11,8 @@ mod help;
 #[cfg(not(test))]
 mod log_reader;
 #[cfg(not(test))]
+mod process;
+#[cfg(not(test))]
 mod recordings;
 #[cfg(not(test))]
 mod workspace;
@@ -79,6 +81,7 @@ mod entry {
             }
         }
         let _ = backmux_core::api::install_command_help(super::help::command);
+        let _ = backmux_core::api::install_process_source(&super::process::Processes);
         let _ = backmux_core::api::install_log_reader(super::log_reader::open);
         let _ = backmux_core::api::install_renderer(super::recordings::render);
         if argc >= 2 {

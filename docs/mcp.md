@@ -150,6 +150,37 @@ A notification cannot interrupt a synchronous command.
 
 Operations belong to one connection. The broker keeps up to 64 operations, including up to 16 active ones. It discards the oldest completed entry when space is needed. Cancelling a command can leave a managed program running. Check its record before issuing another launch.
 
+## Resume an exit wait
+
+Save an execution reference to wait for the same launch after reconnecting.
+An operation ID expires with the MCP connection.
+A process name can change, and `recall` can reuse the process ID.
+
+1. Call `process.observe` with a target such as `{"target":"build"}`.
+2. Save the entire `data.execution` object when present.
+3. On the same machine, pass the object as the `target` of `wait`.
+4. Check `status` before reading `data.exit_code`.
+
+The following example shows the arguments to `backmux_call`.
+Replace the example reference with the saved object.
+
+```json
+{"target":"backmux","action":"wait","arguments":{"target":{"store":"0123456789abcdef","process":"123456abcdef","id":"00001111222233334444555566667777"},"when":{"timeout_ms":5000}}}
+```
+
+A local background exit wait also returns `data.execution` when Backmux can identify the launch before accepting the wait.
+The host checks the current caller's access again on a new connection.
+The reference carries no access rights.
+An unstarted or older record can have no execution ID.
+Use a process name or ID for a screen condition.
+
+The process record retains the last 32 previous execution results.
+Backmux sets `data.historical` when it reads an earlier result or a matching removal receipt.
+Removing the record discards its history.
+For up to a minute, an automatically removed process can still have a receipt for its final exit.
+A missing record, changed store, unavailable status or expired execution returns an error.
+Backmux never substitutes a newer execution's result for the requested one.
+
 ## Select a machine
 
 A terminal launched here with `host` retains its record here. A screen target such as `editor@pi` names a record on `pi`. With `--control`, typed screen requests run on the owner through the registered command. For a remote display, pass `machine` to `terminal.list` and use the returned handle on that machine. Use `backmux_catalog` with `machine` to check the peer.

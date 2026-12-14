@@ -116,9 +116,9 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
             rc = backmux_start_retained(inv, &target.store, &r, opts->attaching || opts->input,
                                      restart ? opts->signal : 0, opts->timeout);
         else if (!rc && !print_cmd)
-            backmux_auto_remove_settle(&target.store, target.id, 3000);
+            backmux_auto_remove_settle(&target.store, target.id, r.execution_id, 3000);
     }
-    if (rc && restart && r.auto_remove) backmux_auto_remove_settle(&target.store, target.id, 2000);
+    if (rc && restart && r.auto_remove) backmux_auto_remove_settle(&target.store, target.id, r.execution_id, 2000);
     backmux_free_run_record(&r);
     if (!rc && !print_cmd && !opts->attaching && !opts->input) puts(token);
     if (rc && !start && !restart) fprintf(stderr, "backmux %s: %s: operation failed\n", verb, token);

@@ -5,6 +5,7 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 
+int backmux_init_user_store_dir(const char *directory, struct backmux_store *store);
 int backmux_init_user_store_from_home(const char *home, struct backmux_store *store);
 int backmux_ensure_user_store_for_current_user(struct backmux_store *store);
 int backmux_ensure_invoking_user_store(const struct backmux_invocation *inv, struct backmux_store *store);

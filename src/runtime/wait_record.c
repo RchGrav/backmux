@@ -83,7 +83,7 @@ int backmux_wait_record_exit(const struct backmux_store *store, const struct bac
         if (backmux_load_record_by_id(store->record_dir, id, &cur, path, sizeof(path)) != 0) {
             /* --rm removed it as it ended: report the exit it left behind. */
             int code;
-            if (backmux_auto_removed_exit(store, id, &code)) {
+            if (backmux_removed_execution(store, id, wanted->execution_id, &code, NULL)) {
                 printf("%d\n", code);
                 rc = 0;
                 break;
@@ -152,7 +152,8 @@ int backmux_wait_record_exit(const struct backmux_store *store, const struct bac
     return rc;
 }
 
-void backmux_auto_remove_settle(const struct backmux_store *store, const char *id, int timeout_ms) {
+void backmux_auto_remove_settle(const struct backmux_store *store, const char *id, const char *execution,
+                                int timeout_ms) {
     int64_t until = backmux_monotonic_ms() + timeout_ms;
     struct backmux_record_watch rw;
     backmux_record_watch_init(&rw, store->record_dir);
@@ -162,20 +163,19 @@ void backmux_auto_remove_settle(const struct backmux_store *store, const char *i
         if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) break; /* already gone */
         char boot[128];
         const char *boot_id = backmux_boot_id_or_null(boot);
-        bool auto_remove = r.auto_remove, stamped = r.has_exit_code;
+        bool auto_remove = r.auto_remove && !strcmp(r.execution_id, execution), stamped = r.has_exit_code;
         enum run_state st = backmux_eval_state(&r, boot_id);
         pid_t pid = backmux_record_watch_pid(&r);
-        backmux_free_run_record(&r);
-        if (!auto_remove) break;
         int64_t left = until - backmux_monotonic_ms();
         /* Prefer the reaper's stamp (it carries the exit code into the note);
          * past the timeout, a dead process is removed without one. */
-        if (st != STATE_RUNNING && (stamped || left <= 0)) {
+        bool ended = st != STATE_RUNNING && (stamped || left <= 0);
+        if (auto_remove && ended) {
             bool removed = false;
-            (void)backmux_prune_one_run(store, id, boot_id, true, &removed);
-            break;
+            (void)backmux_prune_execution(store, &r, boot_id, &removed);
         }
-        if (left <= 0) break; /* still running: the watcher keeps watching */
+        backmux_free_run_record(&r);
+        if (!auto_remove || ended || left <= 0) break; /* still running: the watcher keeps watching */
         if (backmux_record_watch_arm(&rw, pid)) continue;
         backmux_record_watch_wait(&rw, left);
     }
@@ -219,7 +219,7 @@ int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct b
     if (r.has_name && r.name[0]) snprintf(label, sizeof(label), "%s", r.name);
     else snprintf(label, sizeof(label), "%.12s", r.id);
     rc = backmux_wait_record_exit(&t.store, &r, label, timeout_ms);
-    if (rc == 0) backmux_auto_remove_settle(&t.store, r.id, 2000);
+    if (rc == 0) backmux_auto_remove_settle(&t.store, r.id, r.execution_id, 2000);
     backmux_free_run_record(&r);
     return rc;
 }
@@ -292,7 +292,8 @@ void backmux_mark_finished_and_notify(const struct backmux_store *store, const c
 
 /* docker run parity: a foreground launch exits with the held process's exit
  * status once it ends. An interrupted tail leaves the process held: exit 0. */
-int backmux_foreground_exit_status(const struct backmux_store *store, const char *id) {
+int backmux_foreground_exit_status(const struct backmux_store *store, const struct backmux_run_record *wanted) {
+    const char *id = wanted->id;
     char boot[128] = {0};
     bool have_boot = backmux_current_boot_id(boot, sizeof(boot));
     struct backmux_event_watch watch;
@@ -302,10 +303,15 @@ int backmux_foreground_exit_status(const struct backmux_store *store, const char
     for (;;) {
         struct backmux_run_record r = {0};
         char path[BACKMUX_PATH_MAX];
-        if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) break;
-        enum run_state st = backmux_eval_state(&r, have_boot ? boot : NULL);
-        bool marked = r.has_exit_code;
-        int code = r.exit_code;
+        int code;
+        if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) {
+            if (!backmux_removed_execution(store, id, wanted->execution_id, &code, NULL)) break;
+            if (watching) backmux_event_watch_close(&watch);
+            return code;
+        }
+        bool replaced = !backmux_same_execution(&r, wanted);
+        bool marked = backmux_execution_code(&r, wanted, &code);
+        enum run_state st = replaced || marked ? STATE_EXITED : backmux_eval_state(&r, have_boot ? boot : NULL);
         backmux_free_run_record(&r);
         /* The stamp first: an exited program whose background child still
          * holds its process group has ended, with its own exit code. */
@@ -313,6 +319,7 @@ int backmux_foreground_exit_status(const struct backmux_store *store, const char
             if (watching) backmux_event_watch_close(&watch);
             return code;
         }
+        if (replaced) break;
         if (st == STATE_RUNNING) {
             if (watching) backmux_event_watch_close(&watch);
             return 0;

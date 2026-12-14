@@ -130,6 +130,21 @@ static void write_initial_launch(FILE *f, bool *first, const struct backmux_init
     fputs("\n  }", f);
 }
 
+enum run_state backmux_info_state(const struct backmux_store *store, struct backmux_run_record *r) {
+    char boot[128];
+    const char *boot_id = backmux_boot_id_or_null(boot);
+    if (backmux_record_needs_prior_boot_reconcile(r, boot_id) &&
+        backmux_reconcile_prior_boot_record(store, r->id, boot_id) == 1) {
+        struct backmux_run_record fresh;
+        char path[BACKMUX_PATH_MAX];
+        if (backmux_load_record_by_id(store->record_dir, r->id, &fresh, path, sizeof(path)) == 0) {
+            backmux_free_run_record(r);
+            *r = fresh;
+        }
+    }
+    return backmux_eval_state(r, boot_id);
+}
+
 int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker,
                                const struct backmux_store *store) {
     bool first = true, in;
@@ -137,6 +152,7 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
     const struct backmux_recipe *recipe = &r->recipe;
     fputs("{\n", f);
     key_string(f, &first, "id", r->id);
+    if (r->execution_id[0]) key_string(f, &first, "execution_id", r->execution_id);
     key_string(f, &first, "name", r->name);
     key_string(f, &first, "type", backmux_record_execution_type(r));
     key_number(f, &first, "uid", r->uid, true);
