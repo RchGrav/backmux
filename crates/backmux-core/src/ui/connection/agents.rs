@@ -127,9 +127,9 @@ impl Browser {
         let w = area.width as usize;
         let h = area.height as usize;
         let entry = entries.get(selected);
-        let wide = w >= 94 && h >= 14 && entry.is_some();
+        let wide = w >= 92 && h >= 14 && entry.is_some();
         let split = if wide {
-            (w * 38 / 100).clamp(43, 53)
+            (w * 42 / 100).clamp(44, 58)
         } else {
             w
         };
@@ -238,13 +238,19 @@ impl Browser {
             .min(count.saturating_sub(cap));
         let shown = cap.min(count);
         self.row.set((top, start, top + shown));
-        let col = entries
-            .iter()
-            .map(|e| display_width(&clean(e.display_name())))
-            .max()
-            .unwrap_or(0)
-            .clamp(12, 32)
-            .min(split.saturating_sub(24).max(6));
+        let max_name_cap = if wide { 32 } else { 52 };
+        let col = if wide {
+            entries
+                .iter()
+                .map(|e| display_width(&clean(e.display_name())))
+                .max()
+                .unwrap_or(0)
+                .clamp(12, max_name_cap)
+                .min(split.saturating_sub(24).max(6))
+        } else {
+            // In single-column mode, distribute horizontal room cleanly so status badges align on the right.
+            split.saturating_sub(24).clamp(12, max_name_cap)
+        };
         frame.render_widget(Paragraph::new(head), area);
         if cap > 0 {
             let list = Rect::new(

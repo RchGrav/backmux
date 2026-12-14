@@ -449,33 +449,46 @@ fn help_row(key: &str, action: &str, width: usize) -> TranscriptEntry {
 }
 
 pub fn build_help_entries() -> Vec<TranscriptEntry> {
-    use TranscriptEntry::{Heading, Separator};
+    use ratatui::{
+        style::{Color, Modifier, Style},
+        text::{Line, Span},
+    };
+    use TranscriptEntry::{Heading, Separator, Styled};
     let mut out = vec![Heading("Interface help".into())];
     for (key, action) in [
         ("PgUp / PgDn", "Scroll output. End or Esc returns to live output."),
         ("/agent", "Choose an agent or test a connection"),
-        ("/resume", "Reopen a session"),
-        ("/model", "Choose a model"),
-        ("/permissions", "Change access"),
-        ("/changes", "Review changes by agent"),
-        ("/clear", "Start a new session"),
-        ("/wizard", "Change setup"),
+        ("/resume · /history", "Reopen or search project agent sessions"),
+        ("/model · /mode", "Choose a model or operating mode"),
+        ("/permissions", "Switch permission mode or policy"),
+        ("/changes", "Review changed files by agent"),
+        ("/clear · /options", "Start a new session or set agent options"),
+        ("/wizard", "Change first-run setup"),
         ("/exit", "Leave the interface"),
     ] {
-        out.push(help_row(key, action, 15));
+        out.push(help_row(key, action, 21));
     }
     out.extend([Separator, Heading("Input".into())]);
     for (key, action) in [
         ("Enter / Tab", "Send input / Accept a completion"),
         ("Ctrl-J / Shift-Enter", "Insert a line"),
         ("Esc / Esc Esc", "Cancel / Clear input"),
-        ("/ (at start)", "List commands"),
+        ("/ (at start)", "List agent and Backmux commands"),
         (". (at start)", "List Backmux commands"),
         ("!<command>", "Run a shell command"),
     ] {
         out.push(help_row(key, action, 23));
     }
-    out.push(help_row("/help keys    /help commands    /help cli", "", 0));
+    let cmd_st = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let sep_st = Style::new().fg(Color::DarkGray);
+    out.push(Styled(Line::from(vec![
+        Span::styled("  More help:  ", sep_st),
+        Span::styled("/help keys", cmd_st),
+        Span::styled("  ·  ", sep_st),
+        Span::styled("/help commands", cmd_st),
+        Span::styled("  ·  ", sep_st),
+        Span::styled("/help cli", cmd_st),
+    ])));
     out
 }
 

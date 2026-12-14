@@ -78,6 +78,22 @@ impl StreamingTable {
         }
         let chrome = cols * 3 + 1;
         let content_budget = max_width.saturating_sub(chrome).max(cols);
+        let mut total_w: usize = widths.iter().sum();
+        for (i, w) in widths.iter_mut().enumerate() {
+            if total_w >= content_budget {
+                break;
+            }
+            let target = if i + 1 == cols {
+                (*w + 8).min(40)
+            } else {
+                (*w + 6).min(16)
+            };
+            if target > *w {
+                let add = (target - *w).min(content_budget - total_w);
+                *w += add;
+                total_w += add;
+            }
+        }
         while widths.iter().sum::<usize>() > content_budget {
             if let Some((idx, &max_w)) = widths.iter().enumerate().max_by_key(|&(_, w)| *w) {
                 if max_w <= 1 {
@@ -92,7 +108,10 @@ impl StreamingTable {
         let table = Self { widths };
         let mut out = Vec::with_capacity(4);
         out.push(table.rule("┌", "┬", "┐"));
-        out.push(table.render_cells(&header, Style::default().add_modifier(Modifier::BOLD)));
+        out.push(table.render_cells(
+            &header,
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ));
         out.push(table.rule("├", "┼", "┤"));
         if let Some(row) = &first_body {
             out.push(table.render_cells(row, Style::default()));
@@ -145,23 +164,34 @@ fn fit_cell_spans(spans: Vec<Span<'static>>, max_w: usize, base: Style) -> Vec<S
     if total <= max_w {
         return spans;
     }
-    let plain: String = spans.iter().map(|s| s.content.as_ref()).collect();
     if max_w <= 1 {
         return vec![Span::styled("…".to_string(), base)];
     }
     let limit = max_w - 1;
-    let mut out = String::new();
+    let mut out = Vec::new();
     let mut used = 0usize;
-    for ch in plain.chars() {
-        let cw = char_display_width(ch);
-        if used + cw > limit {
-            break;
+    let mut last_style = base;
+    for span in spans {
+        last_style = span.style;
+        let mut chunk = String::new();
+        for ch in span.content.chars() {
+            let cw = char_display_width(ch);
+            if used + cw > limit {
+                if !chunk.is_empty() {
+                    out.push(Span::styled(chunk, span.style));
+                }
+                out.push(Span::styled("…".to_string(), last_style));
+                return out;
+            }
+            chunk.push(ch);
+            used += cw;
         }
-        out.push(ch);
-        used += cw;
+        if !chunk.is_empty() {
+            out.push(Span::styled(chunk, span.style));
+        }
     }
-    out.push('…');
-    vec![Span::styled(out, base)]
+    out.push(Span::styled("…".to_string(), last_style));
+    out
 }
 
 fn strip_inline_width(text: &str) -> usize {

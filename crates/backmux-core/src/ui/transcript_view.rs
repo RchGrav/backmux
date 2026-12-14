@@ -154,7 +154,6 @@ impl DetailedTranscript {
     pub fn render_lines(&self, width: usize) -> Vec<Line<'static>> {
         let cols = width.max(10);
         let dim = Style::default().fg(Color::DarkGray);
-        let prompt_style = Style::default().add_modifier(Modifier::BOLD);
         let label_style = Style::default().fg(Color::Cyan);
         let mut out = Vec::new();
 
@@ -171,10 +170,20 @@ impl DetailedTranscript {
                             out.push(Line::from(part));
                         }
                     } else {
+                        let row_st = super::screen::user_turn_style();
+                        let lead_st = row_st.add_modifier(Modifier::BOLD);
                         let body_w = cols.saturating_sub(2).max(1);
                         for (i, part) in wrap(&clean, body_w).into_iter().enumerate() {
                             let prefix = if i == 0 { "> " } else { "  " };
-                            out.push(Line::from(Span::styled(format!("{prefix}{part}"), prompt_style)));
+                            let used = 2 + super::input_wrap::display_width(&part);
+                            let pad = " ".repeat(cols.saturating_sub(used));
+                            out.push(
+                                Line::from(vec![
+                                    Span::styled(prefix, lead_st),
+                                    Span::styled(format!("{part}{pad}"), row_st),
+                                ])
+                                .style(row_st),
+                            );
                         }
                     }
                 }
@@ -186,9 +195,14 @@ impl DetailedTranscript {
                     }
                 }
                 DetailItem::AgentMessage(text) => {
-                    for part in wrap(&sanitize_agent_text(text.trim_end()), cols) {
-                        out.push(Line::from(part));
+                    let mut md = super::markdown::MarkdownStream::default();
+                    md.set_width(cols as u16);
+                    let mut md_lines = Vec::new();
+                    for raw_line in sanitize_agent_text(text.trim_end()).split('\n') {
+                        md_lines.extend(md.push_line(raw_line));
                     }
+                    md_lines.extend(md.finish());
+                    out.extend(super::input_wrap::wrap_styled_lines(&md_lines, cols as u16));
                 }
                 DetailItem::ToolCall {
                     line,
@@ -318,7 +332,7 @@ impl TranscriptView {
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD);
         let header = format!(
-            "Detailed transcript ({range}) · Up/Down/PgUp/PgDn · Ctrl-O/Esc close"
+            "Detailed transcript ({range}) · Up/Down/PgUp/PgDn · Ctrl-O/Esc Close"
         );
         let mut rows = Vec::with_capacity(1 + body_budget);
         rows.push(Line::from(Span::styled(header, header_style)));
@@ -361,7 +375,9 @@ pub(super) fn run_overlay(
         }
         if dirty {
             term.draw(|frame| {
-                let area = frame.area();
+                let full = frame.area();
+                let margin = ratatui::layout::Margin::new(super::screen::transcript_margin(full.width), 0);
+                let area = full.inner(margin);
                 let perm_lines = agent.permission_overlay_lines(area.width);
                 let working_line = agent.working_line(area.width);
                 let footer_h = perm_lines.len() + usize::from(working_line.is_some());
@@ -373,6 +389,22 @@ pub(super) fn run_overlay(
                 rows.extend(perm_lines);
                 if let Some(w) = working_line {
                     rows.push(w);
+                }
+                {
+                    let buf = frame.buffer_mut();
+                    for (idx, line) in rows.iter().enumerate() {
+                        let y = area.y.saturating_add(idx as u16);
+                        if y >= area.bottom() {
+                            break;
+                        }
+                        if line.style.add_modifier.contains(Modifier::REVERSED)
+                            || line.style.bg.is_some()
+                        {
+                            for x in area.x..area.right() {
+                                buf[(x, y)].set_style(line.style);
+                            }
+                        }
+                    }
                 }
                 frame.render_widget(Paragraph::new(rows), area);
             })?;

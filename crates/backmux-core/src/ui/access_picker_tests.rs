@@ -100,7 +100,7 @@ fn the_screen_fits_80_columns_and_help_lists_limits() {
     let mut p = picker(&home);
     let lines = p.render_lines(80);
     let text: String = lines.iter().map(|l| l.to_string() + "\n").collect();
-    for want in ["Agent access for Claude Code", "default", "open-network", "system", "? what each role can do"] {
+    for want in ["Agent access for Claude Code", "default", "open-network", "system", "? Role details"] {
         assert!(text.contains(want), "missing {want}: {text}");
     }
     assert!(lines.iter().all(|l| l.width() <= 80));

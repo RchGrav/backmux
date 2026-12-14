@@ -40,6 +40,7 @@ mod input_tests;
 pub mod input_wrap;
 mod keys;
 pub mod markdown;
+mod markdown_inline;
 mod markdown_table;
 pub mod menu;
 mod menu_render;
@@ -478,34 +479,35 @@ fn active_popup<'a>(
     width: u16,
     height: u16,
 ) -> InlinePopup<'a> {
+    let inner_w = screen::transcript_width(width);
     let diffs = agent.diffs().filter(|d| diff.is_open() && !d.is_empty());
     if let Some(wizard) = &setup.wizard {
         InlinePopup::Wizard(wizard)
     } else if let Some(fr) = &setup.first_run {
-        InlinePopup::Lines(fr.render_lines(width))
+        InlinePopup::ModalLines(fr.render_lines(inner_w))
     } else if let Some(prompt) = agent.install_prompt() {
         InlinePopup::InstallPrompt(prompt)
     } else if let Some(picker) = agent.picker() {
         InlinePopup::AgentPicker(picker)
     } else if let Some(picker) = agent.config_picker() {
         InlinePopup::ConfigPicker(picker)
-    } else if let Some(lines) = agent.picker_lines(width) {
-        InlinePopup::Lines(lines)
+    } else if let Some(lines) = agent.picker_lines(inner_w) {
+        InlinePopup::ModalLines(lines)
     } else if agent.changes.listing() {
-        InlinePopup::Lines(agent.changes.lines(height))
+        InlinePopup::ModalLines(agent.changes.lines(height))
     } else if let Some(diffs) = diffs {
         InlinePopup::Diff(diff, diffs, usize::from(height))
     } else if reverse_search.is_active() {
-        InlinePopup::Lines(reverse_search.render_lines(input.history(), width))
+        InlinePopup::ModalLines(reverse_search.render_lines(input.history(), inner_w))
     } else if shortcuts.is_open() {
-        InlinePopup::Lines(shortcuts.render_lines(width))
+        InlinePopup::ModalLines(shortcuts.render_lines(inner_w))
     } else if complete.is_open() {
         InlinePopup::FileComplete(complete)
     } else if menu.is_open() {
         InlinePopup::CommandMenu(menu)
     } else {
         let max_rows = usize::from(height.saturating_sub(4)).max(1);
-        let lines = agent.panel_lines(width, max_rows);
+        let lines = agent.panel_lines(inner_w, max_rows);
         if lines.is_empty() {
             InlinePopup::None
         } else {

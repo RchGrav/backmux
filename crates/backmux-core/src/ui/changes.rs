@@ -57,7 +57,10 @@ impl Changes {
     }
 
     pub(super) fn lines(&self, height: u16) -> Vec<Line<'static>> {
-        let mut lines = vec![Line::from("Changes · Up/Down select · Enter open · Esc close")];
+        let mut lines = vec![super::format_ui::styled_key_hints(
+            "Changes · Up/Down Select · Enter Open · Esc Close",
+            " · ",
+        )];
         if !self.note.is_empty() {
             lines.push(Line::from(self.note.clone()));
         }

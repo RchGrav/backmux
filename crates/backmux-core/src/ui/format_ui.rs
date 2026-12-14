@@ -300,6 +300,41 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Styles a `sep`-delimited key-hint bar (`"Enter Start · Esc Close"`) with
+/// bold Cyan trigger keys and soft Gray action labels.
+pub fn styled_key_hints(text: &str, sep: &str) -> ratatui::text::Line<'static> {
+    use ratatui::{
+        style::{Color, Modifier, Style},
+        text::{Line, Span},
+    };
+    let key_st = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+    let act_st = Style::new().fg(Color::Gray);
+    let sep_st = Style::new().fg(Color::DarkGray);
+    let mut spans = Vec::new();
+    for (idx, part) in text.split(sep).enumerate() {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if !spans.is_empty() || idx > 0 {
+            spans.push(Span::styled(sep.to_string(), sep_st));
+        }
+        // Handle multi-key prefixes like "Up/Down or j/k move" or "Enter start".
+        let split_at = if let Some(rest) = part.strip_prefix("Up/Down or j/k ") {
+            Some(("Up/Down or j/k", rest))
+        } else {
+            part.split_once(' ')
+        };
+        if let Some((key, action)) = split_at {
+            spans.push(Span::styled(key.to_string(), key_st));
+            spans.push(Span::styled(format!(" {action}"), act_st));
+        } else {
+            spans.push(Span::styled(part.to_string(), act_st));
+        }
+    }
+    Line::from(spans)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

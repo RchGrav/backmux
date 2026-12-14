@@ -33,9 +33,10 @@ pub enum InlinePopup<'a> {
     AgentPicker(&'a AgentPicker),
     InstallPrompt(&'a InstallPrompt),
     ConfigPicker(&'a ConfigPicker),
-    /// Rows that each fit the width: the agent's text still arriving, the plan,
-    /// or the Ctrl-O panel.
+    /// Live streaming rows above input (keeps cursor in `> ` and tails bottom rows).
     Lines(Vec<Line<'static>>),
+    /// Modal panel rows (owns keyboard focus, hides `> ` cursor, preserves top header).
+    ModalLines(Vec<Line<'static>>),
     /// The diff panel and the rows it needs.
     Diff(&'a DiffPanel, &'a SessionDiffs, usize),
 }
@@ -50,9 +51,24 @@ impl InlinePopup<'_> {
             InlinePopup::AgentPicker(p) => p.desired_height(max_rows),
             InlinePopup::InstallPrompt(p) => p.desired_height(max_rows),
             InlinePopup::ConfigPicker(p) => p.desired_height(max_rows),
-            InlinePopup::Lines(lines) => (lines.len() as u16).min(max_rows),
+            InlinePopup::Lines(lines) | InlinePopup::ModalLines(lines) => {
+                (lines.len() as u16).min(max_rows)
+            }
             InlinePopup::Diff(_, _, rows) => (*rows).min(max_rows as usize) as u16,
         }
+    }
+
+    /// True when keyboard input drives this popup rather than the `> ` input line.
+    pub fn captures_keys(&self) -> bool {
+        matches!(
+            self,
+            InlinePopup::Wizard(_)
+                | InlinePopup::AgentPicker(_)
+                | InlinePopup::InstallPrompt(_)
+                | InlinePopup::ConfigPicker(_)
+                | InlinePopup::ModalLines(_)
+                | InlinePopup::Diff(..)
+        )
     }
 }
 
@@ -66,8 +82,18 @@ pub struct ChromeView<'a> {
     pub term_height: u16,
 }
 
-/// Subtle background tint setting the user prompt band apart from transcript lines.
+/// Subtle background tint for the live bottom input box.
 pub const PROMPT_BG: Color = Color::Rgb(35, 38, 46);
+/// High-contrast inverted banner style for user-submitted chat rows in the transcript.
+pub const USER_ROW_FG: Color = Color::Rgb(206, 216, 232);
+pub const USER_ROW_BG: Color = Color::Rgb(20, 24, 32);
+
+pub fn user_turn_style() -> Style {
+    Style::new()
+        .fg(USER_ROW_FG)
+        .bg(USER_ROW_BG)
+        .add_modifier(Modifier::REVERSED)
+}
 
 /// Welcome banner details printed on startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,21 +159,17 @@ pub fn render_entries(
             }
             TranscriptEntry::UserMessage(text) => {
                 *last_was_sep = false;
-                let bg = Style::default().bg(PROMPT_BG);
-                for (idx, part) in text.split('\n').enumerate() {
+                let row_st = user_turn_style();
+                let lead_st = row_st.add_modifier(Modifier::BOLD);
+                let clean = sanitize_agent_text(text);
+                for (idx, part) in clean.split('\n').enumerate() {
                     let prefix = if idx == 0 { "> " } else { "  " };
                     lines.push(
                         Line::from(vec![
-                            Span::styled(
-                                prefix,
-                                Style::default()
-                                    .fg(Color::Green)
-                                    .bg(PROMPT_BG)
-                                    .add_modifier(Modifier::BOLD),
-                            ),
-                            Span::styled(part.to_string(), bg),
+                            Span::styled(prefix, lead_st),
+                            Span::styled(part.to_string(), row_st),
                         ])
-                        .style(bg),
+                        .style(row_st),
                     );
                 }
             }
@@ -193,7 +215,7 @@ pub fn render_entries(
     lines
 }
 
-fn transcript_margin(width: u16) -> u16 {
+pub(super) fn transcript_margin(width: u16) -> u16 {
     match width {
         0..=47 => 0,
         48..=89 => 1,
@@ -212,8 +234,20 @@ pub fn prepare_transcript_lines(lines: &[Line<'static>], width: u16) -> Vec<Line
 }
 
 /// Renders pre-wrapped `lines` into a `Buffer` (used inside `insert_before`).
+/// Pre-fills full-width background bands for inverted user rows and fenced code blocks.
 pub fn render_lines_into_buffer(lines: Vec<Line<'static>>, buf: &mut Buffer) {
     let area = buf.area.inner(ratatui::layout::Margin::new(transcript_margin(buf.area.width), 0));
+    for (idx, line) in lines.iter().enumerate() {
+        let y = area.y.saturating_add(idx as u16);
+        if y >= area.bottom() {
+            break;
+        }
+        if line.style.add_modifier.contains(Modifier::REVERSED) || line.style.bg.is_some() {
+            for x in area.x..area.right() {
+                buf[(x, y)].set_style(line.style);
+            }
+        }
+    }
     Paragraph::new(lines).render(area, buf);
 }
 
@@ -237,8 +271,8 @@ pub fn desired_viewport_height(chrome: &ChromeView<'_>, term_width: u16) -> u16 
     let max_popup = match chrome.popup {
         InlinePopup::AgentPicker(_) => term_h.saturating_sub(base_rows),
         InlinePopup::Diff(..) => term_h.saturating_sub(base_rows.saturating_add(2)),
-        InlinePopup::Lines(_) => term_h.saturating_sub(base_rows),
-        _ => term_h.saturating_sub(base_rows).min(12),
+        InlinePopup::Lines(_) | InlinePopup::ModalLines(_) => term_h.saturating_sub(base_rows),
+        _ => term_h.saturating_sub(base_rows).min(20),
     };
     let popup_rows = chrome.popup.desired_height(max_popup);
     base_rows.saturating_add(popup_rows).min(term_h)
@@ -251,14 +285,17 @@ pub fn render_inline_chrome(frame: &mut Frame<'_>, chrome: &ChromeView<'_>) {
     if area.height == 0 || area.width == 0 {
         return;
     }
+    let margin = ratatui::layout::Margin::new(transcript_margin(area.width), 0);
 
     if let InlinePopup::AgentPicker(picker) = chrome.popup {
         // The selector owns input until dismissed. Leave the draft untouched.
         let [panel, working, status] = Layout::vertical([
             Constraint::Fill(1), Constraint::Length(u16::from(chrome.working.is_some())), Constraint::Length(1),
         ]).areas(area);
-        render_agent_picker(frame, panel, picker);
-        if let Some(line) = chrome.working { frame.render_widget(Paragraph::new(line.clone()), working); }
+        render_agent_picker(frame, panel.inner(margin), picker);
+        if let Some(line) = chrome.working {
+            frame.render_widget(Paragraph::new(line.clone()), working.inner(margin));
+        }
         render_status_line(frame, status, chrome.status);
         return;
     }
@@ -289,19 +326,20 @@ pub fn render_inline_chrome(frame: &mut Frame<'_>, chrome: &ChromeView<'_>) {
         .split(area);
 
     let popup_cursor = if popup_rows > 0 {
-        render_popup(frame, chunks[0], chrome.popup)
+        render_popup(frame, chunks[0].inner(margin), chrome.popup)
     } else {
         None
     };
     if let Some(wline) = chrome.working.filter(|_| working_rows > 0) {
-        frame.render_widget(Paragraph::new(wline.clone()), chunks[1]);
+        frame.render_widget(Paragraph::new(wline.clone()), chunks[1].inner(margin));
     }
 
     let rule = "─".repeat(area.width as usize);
     let rule_style = Style::default().fg(Color::DarkGray);
     frame.render_widget(Paragraph::new(rule.clone()).style(rule_style), chunks[2]);
     let ghost = ghost_completion_suffix(chrome.input, chrome.popup);
-    render_input_area(frame, chunks[3], chrome.input, ghost.as_deref());
+    let show_input_cursor = !chrome.popup.captures_keys();
+    render_input_area(frame, chunks[3], chrome.input, ghost.as_deref(), show_input_cursor);
     if let Some(pos) = popup_cursor {
         frame.set_cursor_position(pos);
     }
@@ -344,6 +382,11 @@ fn render_popup(frame: &mut Frame<'_>, area: Rect, popup: &InlinePopup<'_>) -> O
             frame.render_widget(Paragraph::new(shown), area);
             None
         }
+        InlinePopup::ModalLines(lines) => {
+            let shown: Vec<Line<'static>> = lines.iter().take(area.height as usize).cloned().collect();
+            frame.render_widget(Paragraph::new(shown), area);
+            None
+        }
     }
 }
 
@@ -377,7 +420,13 @@ fn ghost_completion_suffix(input: &InputState, popup: &InlinePopup<'_>) -> Optio
     }
 }
 
-fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState, ghost: Option<&str>) {
+fn render_input_area(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    input: &InputState,
+    ghost: Option<&str>,
+    show_cursor: bool,
+) {
     if area.height == 0 || area.width == 0 {
         return;
     }
@@ -415,14 +464,16 @@ fn render_input_area(frame: &mut Frame<'_>, area: Rect, input: &InputState, ghos
     }
     frame.render_widget(Paragraph::new(rendered).style(bg), area);
 
-    let cursor_y = area.y + (wrapped.cursor_vrow.saturating_sub(scroll_top) as u16);
-    let prefix_len: u16 = 2;
-    let cursor_x = area
-        .x
-        .saturating_add(prefix_len)
-        .saturating_add(wrapped.cursor_vcol as u16)
-        .min(area.x + area.width.saturating_sub(1));
-    frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+    if show_cursor {
+        let cursor_y = area.y + (wrapped.cursor_vrow.saturating_sub(scroll_top) as u16);
+        let prefix_len: u16 = 2;
+        let cursor_x = area
+            .x
+            .saturating_add(prefix_len)
+            .saturating_add(wrapped.cursor_vcol as u16)
+            .min(area.x + area.width.saturating_sub(1));
+        frame.set_cursor_position(Position::new(cursor_x, cursor_y));
+    }
 }
 
 #[cfg(test)]

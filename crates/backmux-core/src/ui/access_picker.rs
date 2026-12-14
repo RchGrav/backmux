@@ -231,7 +231,6 @@ impl AccessPicker {
         let w = usize::from(width).max(20);
         let fit = |s: String| -> String { sanitize_agent_text(&s).chars().take(w).collect() };
         let bold = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-        let dim = Style::default().fg(Color::DarkGray);
         let mut lines = vec![Line::from(Span::styled(fit(format!("Agent access for {}", self.agent_label)), bold))];
         let name_w = self.roles.iter().map(|r| r.name.chars().count()).max().unwrap_or(0);
         for (i, role) in self.roles.iter().enumerate() {
@@ -271,11 +270,17 @@ impl AccessPicker {
                 }
             }
         }
-        for hint in [
-            "Enter start · Up/Down choose · ? what each role can do · Esc start no agent",
-            "f add a folder · x remove the last folder · Tab edit prompt",
-        ] {
-            lines.push(Line::from(Span::styled(fit(hint.to_string()), dim)));
+        lines.push(super::format_ui::styled_key_hints(
+            "Enter Start · Up/Down Choose · ? Role details · Esc Cancel",
+            " · ",
+        ));
+        if self.selected().is_some_and(|r| r.sandboxed) {
+            lines.push(super::format_ui::styled_key_hints(
+                "f Add folder · x Remove last folder · Tab Edit prompt",
+                " · ",
+            ));
+        } else {
+            lines.push(super::format_ui::styled_key_hints("Tab Edit prompt", " · "));
         }
         lines
     }

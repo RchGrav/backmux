@@ -251,20 +251,54 @@ fn timeout_and_cancel_kill_entire_probe_process_group() {
 
     let cancel = CancelPipe::new().unwrap();
     let cancel_bg = Arc::clone(&cancel);
-    let fifo_bg = fifo.clone();
+    let c_fifo_bg = c_fifo.clone();
+    let mut done_fds = [0i32; 2];
+    assert_eq!(unsafe { libc::pipe(done_fds.as_mut_ptr()) }, 0);
+    let (done_r, done_w) = (done_fds[0], done_fds[1]);
     let t0 = Instant::now();
-    // Event-driven readiness: opening the FIFO read end blocks until the
-    // wrapper has spawned `sleep 30` and written its PID, then cancels.
+    // Event-driven readiness: open FIFO non-blocking and poll alongside
+    // `done_r` so early probe failure can never deadlock `handle.join()`.
     let handle = thread::spawn(move || {
-        let pid_str = fs::read_to_string(&fifo_bg).unwrap();
-        let gpid: i32 = pid_str.trim().parse().unwrap();
-        cancel_bg.cancel();
+        let fd = unsafe { libc::open(c_fifo_bg.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+        assert!(fd >= 0);
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 64];
+        let gpid = loop {
+            let mut pfds = [
+                libc::pollfd { fd, events: libc::POLLIN, revents: 0 },
+                libc::pollfd { fd: done_r, events: libc::POLLIN, revents: 0 },
+            ];
+            let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, 15_000) };
+            if rc <= 0 {
+                break None;
+            }
+            if (pfds[0].revents & libc::POLLIN) != 0 {
+                let n = unsafe { libc::read(fd, chunk.as_mut_ptr().cast(), chunk.len()) };
+                if n > 0 {
+                    buf.extend_from_slice(&chunk[..n as usize]);
+                    if buf.contains(&b'\n') {
+                        let s = String::from_utf8_lossy(&buf);
+                        let parsed: i32 = s.trim().parse().unwrap();
+                        cancel_bg.cancel();
+                        break Some(parsed);
+                    }
+                }
+            }
+            if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP)) != 0 {
+                break None;
+            }
+        };
+        unsafe {
+            libc::close(fd);
+            libc::close(done_r);
+        }
         gpid
     });
 
     let argv = vec![wrapper.to_string_lossy().into_owned()];
     let res = probe_acp_command(&argv, &[], &tmp, Duration::from_secs(10), &cancel);
-    let gpid = handle.join().unwrap();
+    unsafe { libc::close(done_w) };
+    let gpid = handle.join().unwrap().expect("wrapper never wrote grandchild pid");
     let elapsed = t0.elapsed();
     assert!(matches!(res, SignInState::Unknown(ref s) if s == "cancelled"), "got {res:?}");
     assert!(elapsed < Duration::from_secs(2), "cancel took too long: {elapsed:?}");

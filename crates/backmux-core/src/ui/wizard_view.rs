@@ -204,13 +204,14 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
             Style::default().fg(Color::Red),
         )));
     }
-    let leave = if w.step() == Step::Harnesses { "leave" } else { "back" };
-    lines.push(note(match w.step() {
-        Step::Summary => "Enter save · Esc back".to_string(),
-        _ if w.is_text_step() => "Enter next · Esc back".to_string(),
-        _ if choices.len() == 1 => format!("Enter continue · Esc {leave}"),
-        _ => format!("Up/Down select · Enter choose · Esc {leave}"),
-    }));
+    let leave = if w.step() == Step::Harnesses { "Leave" } else { "Back" };
+    let hint_str = match w.step() {
+        Step::Summary => "Enter Save · Esc Back".to_string(),
+        _ if w.is_text_step() => "Enter Next · Esc Back".to_string(),
+        _ if choices.len() == 1 => format!("Enter Continue · Esc {leave}"),
+        _ => format!("Up/Down Select · Enter Choose · Esc {leave}"),
+    };
+    lines.push(super::format_ui::styled_key_hints(&hint_str, " · "));
     (lines, cursor)
 }
 
@@ -252,7 +253,7 @@ mod tests {
         assert!(t.contains("Installed        Claude Code"), "{t}");
         assert!(t.contains("Not found        codex"), "{t}");
         assert!(t.contains("▸ Continue"));
-        assert!(t.contains("Enter continue · Esc leave"));
+        assert!(t.contains("Enter Continue · Esc Leave"));
         assert!(cursor.is_none());
     }
 
@@ -310,7 +311,7 @@ mod tests {
         assert!(t.contains("Chat name        al"));
         assert!(t.contains("Start with       the shell (panes)"));
         assert!(t.contains("~/.config/backmux/policies/default.txt"));
-        assert!(t.contains("Enter save · Esc back"));
+        assert!(t.contains("Enter Save · Esc Back"));
     }
 
     #[test]

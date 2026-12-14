@@ -276,22 +276,23 @@ pub fn render_file_complete(frame: &mut Frame<'_>, area: Rect, complete: &FileCo
         .map(|t| t.query.as_str())
         .unwrap_or("");
     let total = complete.matches.len();
-    let header = if total == 0 {
-        format!("Files matching '@{query}' · Esc close")
+    let header_line = if total == 0 {
+        let mut l = vec![Span::styled(
+            format!("Files matching '@{query}' · "),
+            Style::default().fg(Color::DarkGray).add_modifier(Modifier::BOLD),
+        )];
+        l.extend(super::format_ui::styled_key_hints("Esc Close", " · ").spans);
+        Line::from(l)
     } else {
-        format!(
-            "Files ({}/{}) · Tab/Enter insert · Esc close",
-            complete.selected + 1,
-            total
-        )
+        let mut l = vec![Span::styled(
+            format!("Files ({}/{}) · ", complete.selected + 1, total),
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        )];
+        l.extend(super::format_ui::styled_key_hints("Tab/Enter Insert · Esc Close", " · ").spans);
+        Line::from(l)
     };
 
-    let mut lines = vec![Line::from(Span::styled(
-        header,
-        Style::default()
-            .fg(Color::DarkGray)
-            .add_modifier(Modifier::BOLD),
-    ))];
+    let mut lines = vec![header_line];
 
     let item_budget = (area.height as usize)
         .saturating_sub(1)

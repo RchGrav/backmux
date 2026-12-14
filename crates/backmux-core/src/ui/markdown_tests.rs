@@ -57,12 +57,26 @@ fn fenced_code_streams_immediately_without_fence_lines() {
     let l1 = md.push_line("fn main() {}");
     assert_eq!(l1.len(), 1);
     assert_eq!(l1[0].to_string(), "  fn main() {}");
-    assert_eq!(l1[0].spans[1].style.fg, Some(CODE_COLOR));
+    assert_eq!(l1[0].style.bg, Some(CODE_BLOCK_BG));
     assert_eq!(md.render_live("let x = 1;").to_string(), "  let x = 1;");
+    assert_eq!(md.render_live("```").to_string(), "");
     assert!(md.push_line("```").is_empty());
     assert!(!md.in_code_block());
     let after = md.push_line("After");
     assert_eq!(after[0].to_string(), "After");
+}
+
+#[test]
+fn supports_bold_italic_strike_tasks_ordered_lists_and_nested_quotes() {
+    let mut md = MarkdownStream::default();
+    let p = md.push_line("Mix ***both*** and ~~old~~ plus https://backmux.dev/docs.");
+    assert_eq!(p[0].to_string(), "Mix both and old plus https://backmux.dev/docs.");
+    let wiki = md.push_line("Read [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)).");
+    assert!(wiki[0].to_string().contains("Rust_(programming_language)"));
+    assert_eq!(md.push_line("- [x] Done")[0].to_string(), "☑ Done");
+    assert_eq!(md.push_line("- [ ] Todo")[0].to_string(), "☐ Todo");
+    assert_eq!(md.push_line("1. First step")[0].to_string(), "1. First step");
+    assert_eq!(md.push_line("> > Nested quote")[0].to_string(), "│ │ Nested quote");
 }
 
 #[test]

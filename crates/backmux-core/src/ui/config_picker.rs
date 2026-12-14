@@ -337,9 +337,9 @@ impl ConfigPicker {
                         })
                         .collect();
                     let hint = if parent.is_some() {
-                        "Up/Down select · Enter choose · Esc back"
+                        "Up/Down Select · Enter Choose · Esc Back"
                     } else {
-                        "Up/Down select · Enter choose · Esc close"
+                        "Up/Down Select · Enter Choose · Esc Close"
                     };
                     (option.name.clone(), hint, *selected, rows)
                 }
@@ -357,7 +357,7 @@ impl ConfigPicker {
                         .collect();
                     (
                         "Session options".to_string(),
-                        "Up/Down select · Enter open · Esc close",
+                        "Up/Down Select · Enter Open · Esc Close",
                         *selected,
                         rows,
                     )
@@ -375,7 +375,7 @@ impl ConfigPicker {
                         .collect();
                     (
                         "Permissions".to_string(),
-                        "Up/Down select · Enter apply · Esc close",
+                        "Up/Down Select · Enter Apply · Esc Close",
                         *selected,
                         rows,
                     )
@@ -417,7 +417,7 @@ impl ConfigPicker {
             }
             out.push(Line::from(spans));
         }
-        out.push(Line::from(Span::styled(footer.to_string(), dim)));
+        out.push(super::format_ui::styled_key_hints(footer, " · "));
         out
     }
 }

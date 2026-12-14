@@ -190,14 +190,19 @@ impl ResumePicker {
     pub fn render_lines(&self, width: u16) -> Vec<Line<'static>> {
         let w = usize::from(width).max(20);
         let mut lines = Vec::new();
-        let header = if self.filter.is_empty() {
-            "Resume session (Up/Down or j/k move · Space preview · type to filter · Enter resume · Esc close)"
-                .to_string()
+        let total = self.filtered.len();
+        let pos_badge = if total == 0 {
+            String::new()
         } else {
-            format!("Resume session · filter: {} (Backspace clears · Enter resume · Esc close)", self.filter)
+            format!(" · {}/{total}", (self.selected + 1).min(total))
+        };
+        let title_head = if self.filter.is_empty() {
+            format!("Resume session{pos_badge}")
+        } else {
+            format!("Resume session{pos_badge} · filter: {}", self.filter)
         };
         lines.push(Line::from(Span::styled(
-            truncate_display(&header, w),
+            truncate_display(&title_head, w),
             Style::default()
                 .fg(Color::Cyan)
                 .add_modifier(Modifier::BOLD),
@@ -208,6 +213,7 @@ impl ResumePicker {
                 "  No matching sessions in this folder.",
                 Style::default().fg(Color::DarkGray),
             )));
+            lines.push(super::format_ui::styled_key_hints("Backspace Clear filter · Esc Close", " · "));
             return lines;
         }
 
@@ -218,28 +224,44 @@ impl ResumePicker {
             0
         };
         let end = (start + max_visible).min(self.filtered.len());
+        let harness_col = self.filtered[start..end]
+            .iter()
+            .map(|&idx| self.all[idx].harness.chars().count())
+            .max()
+            .unwrap_or(6)
+            .clamp(6, 16);
+        let meta_fixed = 2 + harness_col + 3 + 8 + 3 + 8;
+        let title_col = w.saturating_sub(2 + meta_fixed).clamp(12, 64);
 
         for (pos, &idx) in self.filtered[start..end].iter().enumerate() {
             let row_idx = start + pos;
             let s = &self.all[idx];
             let is_sel = row_idx == self.selected;
             let marker = if is_sel { "▸ " } else { "  " };
-            let status = if s.broker_id.contains(':') { "continue" } else if s.running { "running" } else { "ended" };
+            let status = if s.broker_id.contains(':') {
+                "continue"
+            } else if s.running {
+                "running"
+            } else {
+                "ended"
+            };
             let age = format_relative_time(s.last_ts_ms, self.now);
-            let meta = format!("  {} · {} · {}", s.harness, status, age);
-            let meta_w = meta.chars().count();
-            let title_budget = w.saturating_sub(2 + meta_w).max(10);
-            let title = truncate_display(&s.display_title(), title_budget);
+            let title = truncate_display(&s.display_title(), title_col);
+            let title_pad = " ".repeat(title_col.saturating_sub(super::input_wrap::display_width(&title)));
+            let harness = truncate_display(&s.harness, harness_col);
+            let harness_pad = " ".repeat(harness_col.saturating_sub(harness.chars().count()));
 
             let title_style = if is_sel {
                 Style::default()
-                    .fg(Color::White)
+                    .fg(Color::Cyan)
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default()
             };
             let status_color = if s.running {
                 Color::Green
+            } else if s.broker_id.contains(':') {
+                Color::Yellow
             } else {
                 Color::DarkGray
             };
@@ -250,12 +272,12 @@ impl ResumePicker {
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(title, title_style),
+                Span::styled(format!("{title}{title_pad}  "), title_style),
                 Span::styled(
-                    format!("  {} · ", s.harness),
-                    Style::default().fg(Color::DarkGray),
+                    format!("{harness}{harness_pad} · "),
+                    Style::default().fg(Color::Gray),
                 ),
-                Span::styled(status, Style::default().fg(status_color)),
+                Span::styled(format!("{status:<8}"), Style::default().fg(status_color)),
                 Span::styled(format!(" · {age}"), Style::default().fg(Color::DarkGray)),
             ]));
         }
@@ -272,6 +294,12 @@ impl ResumePicker {
                 )));
             }
         }
+        let hint_text = if self.filter.is_empty() {
+            "Up/Down Select · Space Preview · Type Filter · Enter Resume · Esc Close"
+        } else {
+            "Backspace Clear · Space Preview · Enter Resume · Esc Close"
+        };
+        lines.push(super::format_ui::styled_key_hints(hint_text, " · "));
         lines
     }
 }

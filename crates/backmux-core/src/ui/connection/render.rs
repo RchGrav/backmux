@@ -261,11 +261,13 @@ impl Browser {
                         )))
                     }
                 }
+                let model_col = usize::from(width).saturating_sub(22).clamp(24, 68);
                 for (i, m) in rows.iter().enumerate() {
-                    let label = if width >= 74 {
+                    let label = if width >= 54 {
+                        let id = crate::ui::menu_render::truncate_width(&m.id, model_col);
+                        let pad = " ".repeat(model_col.saturating_sub(crate::ui::input_wrap::display_width(&id)));
                         format!(
-                            "{:<50}  {:>9}  {}",
-                            m.id,
+                            "{id}{pad}  {:>9}  {}",
                             price(m.input_usd_per_million),
                             if m.tools == Some(true) { "tools" } else { "" }
                         )
