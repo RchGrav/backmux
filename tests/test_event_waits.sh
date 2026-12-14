@@ -131,7 +131,7 @@ test_attach_end_waits_on_events() {
   command -v python3 >/dev/null 2>&1 || skip "python3 is not installed"
   local fifo
   fifo="$(actor_dir)/lateend.fifo" || return 1
-  rm -f "$fifo" && mkfifo "$fifo" || return 1
+  rm -f "$fifo" && as_user mkfifo "$fifo" || return 1
   cat > "$TEST_ROOT/lateend.py" <<'PY'
 import os, subprocess, sys, time
 bm, fifo = sys.argv[1], sys.argv[2]

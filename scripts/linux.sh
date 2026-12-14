@@ -42,6 +42,11 @@ echo "linux.sh: runtime=$rt  image=$image  cmd=[$inner_cmd]${out_host:+  out=$ou
 
 # Preserve source edits and Git metadata without copying host build artifacts.
 inner="set -euo pipefail
+# Some base images ship an empty machine ID. Give vault tests an ID
+# that exists only for this container's lifetime.
+if [ ! -s /etc/machine-id ]; then
+  tr -d - </proc/sys/kernel/random/uuid >/etc/machine-id
+fi
 mkdir -p /work/backmux
 tar -C /src --exclude='./target' --exclude='./obj' --exclude='./obj-test' \
   --exclude='./gen' --exclude='./dist' --exclude='./backmux' \

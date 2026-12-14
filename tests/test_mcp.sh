@@ -195,8 +195,17 @@ PY
   "$BACKMUX_TEST_BIN" kill mcpev >/dev/null 2>&1 || true
 }
 
+# Run the driver and its Backmux children as the same user. The test
+# creates files and checks the server's effective user ID.
+run_mcp_script() {
+  local script=$1
+  shift
+  as_user env -u XDG_CONFIG_HOME -u XDG_STATE_HOME TEST_ROOT="$TEST_ROOT" BACKMUX_ACTOR_HOME="$ACTOR_HOME" \
+    python3 -B "$script" "$BACKMUX_TEST_REAL_BIN" "$@"
+}
+
 test_mcp_actions() {
-  python3 -B "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py" "$BACKMUX_TEST_BIN"
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py"
 }
 
 register_mcp_tests() {

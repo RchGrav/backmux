@@ -33,11 +33,12 @@ test_purge_all_waits_once() {
 }
 
 test_purge_exited_shell_jobs() {
-  local job
+  local job file
+  file="$(actor_dir)/job.pid" || return 1
   "$BACKMUX_TEST_BIN" -dt --name jobowner -- bash --norc >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send jobowner "trap '' HUP; sleep 600 </dev/null >/dev/null 2>&1 & echo \$! >'$TEST_ROOT/job.pid'; disown; exit 17" --enter || return 1
+  "$BACKMUX_TEST_BIN" send jobowner "trap '' HUP; sleep 600 </dev/null >/dev/null 2>&1 & echo \$! >'$file'; disown; exit 17" --enter || return 1
   [ "$("$BACKMUX_TEST_BIN" wait jobowner --exit --timeout 5000)" = 17 ] || return 1
-  job=$(cat "$TEST_ROOT/job.pid") || return 1
+  job=$(cat "$file") || return 1
   "$BACKMUX_TEST_BIN" purge || return 1
   kill -0 "$job" && out_has jobowner "$BACKMUX_TEST_BIN" ps || return 1
   "$BACKMUX_TEST_BIN" purge all || return 1

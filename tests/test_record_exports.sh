@@ -22,7 +22,7 @@ assert not item["has_record"] and item["log_protected"] and item["recording_prot
 assert [r["run"] for r in runs] == [1, 2], runs
 assert all(r["end_ns"] > r["start_ns"] for r in runs), runs
 PYTEST
-  python3 -B tests/retained_recording.py "$BACKMUX_TEST_BIN" "$id" || return 1
+  run_mcp_script tests/retained_recording.py "$id" || return 1
   "$BACKMUX_TEST_BIN" manager export editor archive "$archive" || return 1
   "$BACKMUX_TEST_BIN" manager export editor log "$log" || return 1
   "$BACKMUX_TEST_BIN" manager export editor html "$html" 1 --progress >"$TEST_ROOT/progress" || return 1

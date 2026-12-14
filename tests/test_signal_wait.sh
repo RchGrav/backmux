@@ -246,11 +246,12 @@ PY
 # without a spurious escaped-process-group warning.
 test_kill_kills_interactive_shell_job_control_children() {
   command -v bash >/dev/null 2>&1 || skip "bash is not installed"
-  local pidfile="$TEST_ROOT/sleep.pid" child_pid err_out
+  local pidfile child_pid err_out
+  pidfile="$(actor_dir)/sleep.pid" || return 1
   "$BACKMUX_TEST_BIN" detach --name killsh -- bash --norc --noprofile -i >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait killsh --idle 150 --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send killsh "sh -c 'echo \$\$ > \"$pidfile\"; echo CHILD_READY; exec sleep 60'" --enter >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait killsh --match CHILD_READY --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait killsh --regex '^CHILD_READY$' --timeout 5000 >/dev/null || return 1
   child_pid=$(cat "$pidfile" 2>/dev/null || true)
   [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null || { echo "child sleep did not start (pid='$child_pid')" >&2; return 1; }
   err_out=$("$BACKMUX_TEST_BIN" kill killsh 2>&1 >/dev/null) || { echo "backmux kill failed: $err_out" >&2; kill -9 "$child_pid" 2>/dev/null || true; return 1; }
@@ -270,11 +271,12 @@ test_kill_kills_interactive_shell_job_control_children() {
 # terminating job-control children in their own process group without warnings.
 test_end_kills_interactive_shell_job_control_children() {
   command -v bash >/dev/null 2>&1 || skip "bash is not installed"
-  local pidfile="$TEST_ROOT/end-sleep.pid" child_pid err_out
+  local pidfile child_pid err_out
+  pidfile="$(actor_dir)/end-sleep.pid" || return 1
   "$BACKMUX_TEST_BIN" detach --name endsh -- bash --norc --noprofile -i >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait endsh --idle 150 --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send endsh "sh -c 'echo \$\$ > \"$pidfile\"; echo END_READY; exec sleep 60'" --enter >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait endsh --match END_READY --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endsh --regex '^END_READY$' --timeout 5000 >/dev/null || return 1
   child_pid=$(cat "$pidfile" 2>/dev/null || true)
   [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null || { echo "child sleep did not start (pid='$child_pid')" >&2; return 1; }
   err_out=$("$BACKMUX_TEST_BIN" end endsh 2>&1 >/dev/null) || { echo "backmux end failed: $err_out" >&2; kill -9 "$child_pid" 2>/dev/null || true; return 1; }
@@ -294,11 +296,12 @@ test_end_kills_interactive_shell_job_control_children() {
 # escalates to SIGKILL across the managed session even after the shell exits.
 test_end_escalates_for_hup_ignoring_session_child() {
   command -v bash >/dev/null 2>&1 || skip "bash is not installed"
-  local pidfile="$TEST_ROOT/hup-sleep.pid" child_pid err_out
+  local pidfile child_pid err_out
+  pidfile="$(actor_dir)/hup-sleep.pid" || return 1
   "$BACKMUX_TEST_BIN" detach --name hupsh -- bash --norc --noprofile -i >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait hupsh --idle 150 --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send hupsh "sh -c 'trap \"\" HUP; echo \$\$ > \"$pidfile\"; echo HUP_READY; exec sleep 60'" --enter >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait hupsh --match HUP_READY --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait hupsh --regex '^HUP_READY$' --timeout 5000 >/dev/null || return 1
   child_pid=$(cat "$pidfile" 2>/dev/null || true)
   [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null || { echo "hup-ignoring child did not start (pid='$child_pid')" >&2; return 1; }
   err_out=$("$BACKMUX_TEST_BIN" end hupsh 2>&1 >/dev/null) || { echo "backmux end failed: $err_out" >&2; kill -9 "$child_pid" 2>/dev/null || true; return 1; }
@@ -318,15 +321,18 @@ test_end_escalates_for_hup_ignoring_session_child() {
 # children across each managed session without escapee warnings.
 test_end_several_kills_session_children() {
   command -v bash >/dev/null 2>&1 || skip "bash is not installed"
-  local p1="$TEST_ROOT/endm1.pid" p2="$TEST_ROOT/endm2.pid" pid1 pid2 err_out
+  local dir p1 p2 pid1 pid2 err_out
+  dir=$(actor_dir) || return 1
+  p1="$dir/endm1.pid"
+  p2="$dir/endm2.pid"
   "$BACKMUX_TEST_BIN" detach --name endm1 -- bash --norc --noprofile -i >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name endm2 -- bash --norc --noprofile -i >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait endm1 --idle 150 --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait endm2 --idle 150 --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send endm1 "sh -c 'echo \$\$ > \"$p1\"; echo M1_READY; exec sleep 60'" --enter >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send endm2 "sh -c 'trap \"\" HUP; echo \$\$ > \"$p2\"; echo M2_READY; exec sleep 60'" --enter >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait endm1 --match M1_READY --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait endm2 --match M2_READY --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endm1 --regex '^M1_READY$' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait endm2 --regex '^M2_READY$' --timeout 5000 >/dev/null || return 1
   pid1=$(cat "$p1" 2>/dev/null || true)
   pid2=$(cat "$p2" 2>/dev/null || true)
   [ -n "$pid1" ] && kill -0 "$pid1" 2>/dev/null || { echo "endm1 child did not start" >&2; kill -9 "$pid2" 2>/dev/null || true; return 1; }
