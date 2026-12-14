@@ -167,19 +167,8 @@ struct pane *mux_pane_over(const char *id, const char *name, const char *sock, i
     snprintf(p->id, sizeof(p->id), "%s", id);
     snprintf(p->name, sizeof(p->name), "%s", name);
     snprintf(p->sock, sizeof(p->sock), "%s", sock);
-    /* Send the pane role and initial size together. The broker needs
-     * both before it paints the first frame of a full-screen program. */
-    unsigned char hello[CONSOLE_ATTACH_MAGIC_LEN + 4 + 7] = CONSOLE_ATTACH_MAGIC;
-    unsigned char *mode = hello + CONSOLE_ATTACH_MAGIC_LEN;
-    mode[0] = CONSOLE_FRAME_NO_TERMINAL;
-    mode[2] = 1;
-    mode[3] = CONSOLE_PANE;
-    unsigned char *size = mode + 4;
-    size[0] = CONSOLE_FRAME_RESIZE;
-    size[2] = 4;
-    console_store_be16(size + 3, (uint16_t)rows);
-    console_store_be16(size + 5, (uint16_t)cols);
-    if (backmux_console_write_wait(w, hello, sizeof(hello)) != 0) {
+    struct console_hello hello = {.pane = true, .rows = (uint16_t)rows, .cols = (uint16_t)cols};
+    if (backmux_console_hello(w, hello) != 0) {
         mux_pane_free(p);
         *why = "console handshake failed";
         return NULL;
@@ -319,14 +308,20 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     }
     if (!p->interface && !p->agent[0] && r.pid > 0 && !r.has_exit_code)
         (void)foreground_program(r.pid, p->program, sizeof(p->program));
-    if (r.has_name && r.name[0]) snprintf(p->name, sizeof(p->name), "%s", r.name); /* renamed elsewhere */
+    char name[sizeof(p->name)] = "";
+    if (r.has_name && r.name[0]) snprintf(name, sizeof(name), "%s", r.name);
     if (r.auto_remove && p->interface && p->broker[0]) {
         struct backmux_run_record br;
         char br_path[BACKMUX_PATH_MAX];
         if (backmux_load_record_by_id(m->store->record_dir, p->broker, &br, br_path, sizeof(br_path)) == 0) {
-            if (br.has_name && br.name[0]) snprintf(p->name, sizeof(p->name), "%s", br.name);
+            if (br.has_name && br.name[0]) snprintf(name, sizeof(name), "%s", br.name);
             backmux_free_run_record(&br);
         }
+    }
+    if (*name && strcmp(p->name, name)) {
+        snprintf(p->name, sizeof(p->name), "%s", name);
+        if (m->chat && p == m->active) chat_set_screen(m->chat, p->scr, p->name);
+        m->advertise = m->dirty = true;
     }
     backmux_free_run_record(&r);
 }

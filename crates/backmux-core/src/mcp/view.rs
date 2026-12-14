@@ -5,7 +5,9 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 
-use super::{McpError, McpServerConfig};
+use super::McpError;
+use crate::api::Config;
+use base64::prelude::*;
 use crate::acp::transport::resolve_backmux_bin;
 
 pub(super) fn definition() -> Value {
@@ -19,7 +21,7 @@ pub(super) fn definition() -> Value {
     })
 }
 
-fn run(cfg: &McpServerConfig, args: &[&str]) -> Result<Vec<u8>, McpError> {
+fn run(cfg: &Config, args: &[&str]) -> Result<Vec<u8>, McpError> {
     let bin = resolve_backmux_bin(Some(&cfg.backmux_bin), None)
         .unwrap_or_else(|| cfg.backmux_bin.clone());
     let output = Command::new(bin)
@@ -34,7 +36,7 @@ fn run(cfg: &McpServerConfig, args: &[&str]) -> Result<Vec<u8>, McpError> {
     Ok(output.stdout)
 }
 
-pub(super) fn call(cfg: &McpServerConfig, args: &Value) -> Result<Value, McpError> {
+pub(super) fn call(cfg: &Config, args: &Value) -> Result<Value, McpError> {
     if cfg.session_id.len() != 12 || !cfg.session_id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(McpError::InvalidArg("Start an operator session with /agent before using backmux_view.".into()));
     }
@@ -49,19 +51,5 @@ pub(super) fn call(cfg: &McpServerConfig, args: &Value) -> Result<Value, McpErro
     if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(McpError::Io("No terminal PNG returned. Check the compositor version.".into()));
     }
-    Ok(json!({"content":[{"type":"image","mimeType":"image/png","data":base64(&png)}]}))
-}
-
-pub(super) fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let mut bits = [0; 4];
-        bits[1..1 + chunk.len()].copy_from_slice(chunk);
-        let word = u32::from_be_bytes(bits);
-        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            encoded.push(if i > chunk.len() { '=' } else { ALPHABET[((word >> shift) & 63) as usize] as char });
-        }
-    }
-    encoded
+    Ok(json!({"content":[{"type":"image","mimeType":"image/png","data":BASE64_STANDARD.encode(&png)}]}))
 }

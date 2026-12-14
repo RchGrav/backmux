@@ -65,9 +65,9 @@ broker is busy, starting, or stopped, messages wait in a durable on-disk
 queue that survives restarts and backmux purge. Commands such as list, logs,
 and end manage the broker like any server record.
 
-When BACKMUX_CONSOLE_TRANSPORT=fifo disables Unix sockets, no ACP broker
-starts. backmux acp runs the agent directly without sharing or replay, and
---attach and --serve return an error.
+An ACP broker requires Unix sockets. If the system denies them or you set
+BACKMUX_CONSOLE_TRANSPORT=fifo, --serve and --attach return an error.
+In that case, backmux acp runs the agent without sharing or replay.
 
 See backmux help mcp and backmux help secret.
 

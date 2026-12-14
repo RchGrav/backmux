@@ -27,7 +27,7 @@ If the inbox is unavailable, delivery fails. Example:
   backmux msg :user "The build needs read access to the shared headers."
 
 SEND OPTIONS
-  --stdin          append text read from stdin
+  --stdin          append text from stdin and trim its trailing CR and LF
   --no-enter       omit Enter after program input (refused for ACP brokers)
   --as <pane>      send from <pane>, one of the panes this command runs for
   --               treat remaining arguments as text, including leading dashes
@@ -43,6 +43,9 @@ RECEIVED-MESSAGE HISTORY
                    recipient process. For an ACP broker, pending queued
                    messages are also listed and marked queued. Use inbox to
                    read an outside sender's messages.
+
+Backmux masks active vault values of at least eight bytes in displayed
+message bodies. Recipients receive the text you send.
 
 OTHER MACHINES
 <target> may be <name>@<machine>, a process on a remote machine or on a

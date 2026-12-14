@@ -139,6 +139,20 @@ impl PolicySpec {
     }
 }
 
+/// A named policy's decision for `kind`. An `allow` becomes `ask` when the
+/// agent runs outside a sandbox that the policy did not turn off, for example
+/// after `--no-sandbox` or with no `sandbox` setting. A policy with
+/// `sandbox off`, such as the built-in `system` role, keeps its `allow`: the
+/// person chose that access. `deny` rules always deny.
+pub(crate) fn named_decision(spec: &PolicySpec, kind: ToolKind, sandboxed: bool) -> PermissionDecision {
+    let d = spec.permission_for(kind);
+    if !sandboxed && d == PermissionDecision::Allow && spec.sandbox != Some(false) {
+        PermissionDecision::Ask
+    } else {
+        d
+    }
+}
+
 /// Single source of truth for whether a local ACP broker runs sandboxed:
 /// remote `--host` launches never use the local sandbox, an explicit
 /// `--sandbox`/`--no-sandbox` overrides the policy, and an unset `sandbox`

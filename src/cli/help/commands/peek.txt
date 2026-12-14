@@ -7,8 +7,12 @@ Read a process or terminal
 
 Use --mux to capture the last frame the compositor displayed. It includes
 all visible panes, chat and open panels. Use --image - for PNG output.
-Images can contain visible secrets. Use backmux send --mux --mouse to
-move the pointer using the zero-based column and row on the image ruler.
+Use backmux send --mux --mouse with the column and row on the image ruler.
+
+Backmux masks matching vault values of at least eight bytes. Images, JSON
+and ruler text show asterisks over matching cells. Plain text uses a named
+mask. Review captures before sharing. Short, transformed or partly visible
+secrets can remain readable.
 
 Read the visible screen as plain text, one line per row. Terminal processes
 and pipe-input processes (-i without -t) have a screen model; server

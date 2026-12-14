@@ -172,3 +172,41 @@ fn turn_end_flushes_running_calls_and_a_later_end_prints_again() {
     let out = t.update(&json!({"toolCallId": "t1", "status": "failed"}));
     assert!(matches!(&out[0], TranscriptEntry::Tool(l) if l.status == ToolStatus::Failed && l.title == "y"));
 }
+
+#[test]
+fn patches_preserve_omitted_fields_clear_nulls_and_merge_metadata_by_key() {
+    let mut t = Tools::default();
+    t.update(&json!({"toolCallId":"x", "kind":"execute", "status":"paused",
+        "locations":[{"path":"script"}], "rawInput":{"command":"make"},
+        "_meta":{"a":{"nested":1},"b":true,"c":3},"capabilities":{"cancel":{}}}));
+    for text in ["alpha", " \u{1b}[3", "1mbeta\u{1b}[0m"] {
+        t.update(&json!({"toolCallId":"x","sessionUpdate":"tool_call_content_chunk",
+            "_meta":{"chunk":true},"content":{"type":"content","content":{"type":"text","text":text}}}));
+    }
+    let c = t.get("x").unwrap();
+    assert_eq!(c.status,ToolStatus::Paused);
+    assert!(c.cancellable);
+    assert_eq!(c.working_label(),"Paused · tool call");
+    assert_eq!(t.last_output().unwrap().1, "alpha beta");
+    t.update(&json!({"toolCallId":"x","content":text_content("after"),
+        "_meta":{"a":{"value":"ok"},"b":null}}));
+    let c = t.get("x").unwrap();
+    assert_eq!(c.metadata,json!({"a":{"value":"ok"},"c":3}));
+    assert_eq!(c.output_text(),"after");
+    assert_eq!(c.subject().as_deref(),Some("make"));
+    t.update(&json!({"toolCallId":"x","kind":null,"status":null,"locations":null,
+        "rawInput":null,"content":null,"_meta":null,"capabilities":null}));
+    let c = t.get("x").unwrap();
+    assert_eq!(c.status,ToolStatus::Pending);
+    assert!(!c.cancellable && c.metadata.is_null());
+    assert_eq!(c.subject(),None);
+    assert!(c.content.is_empty() && t.last_output().is_none());
+}
+
+#[test]
+fn title_prefix_may_end_inside_a_multibyte_character() {
+    let call=ToolCall::from_update(&json!({"toolCallId":"u","kind":"read","title":"résumé 🐝.md"}));
+    assert_eq!(call.working_label(),"Reading résumé 🐝.md");
+    let call=ToolCall::from_update(&json!({"toolCallId":"v","kind":"read","title":"資料の索引.md"}));
+    assert_eq!(call.working_label(),"Reading 資料の索引.md");
+}

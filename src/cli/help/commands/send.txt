@@ -45,8 +45,8 @@ MOUSE
                    send click, press, release, move, drag, scroll-up, or
                    scroll-down. <col>,<row> are zero-based. BUTTON: 1 left
                    (default), 2 middle, 3 right. Drag: press, drag, release.
-                   Exit 9 means mouse reporting is disabled and the mouse
-                   event was not delivered.
+                   If mouse reporting is off, send skips --wait and exits 9.
+                   Other input in the same command can still reach the program.
 
 OUTPUT WAIT
   --wait <ms>      after sending, require new output followed by MS of idle

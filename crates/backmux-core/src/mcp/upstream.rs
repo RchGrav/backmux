@@ -21,9 +21,9 @@ use crate::vault::Vault;
 use crate::MAX_LINE_BYTES;
 
 /// Default per-call timeout for upstream MCP requests (30s).
-pub const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) use crate::api::DEFAULT_CALL_TIMEOUT;
 /// Maximum allowed per-call timeout (600s).
-pub const MAX_CALL_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) use crate::api::MAX_CALL_TIMEOUT;
 
 struct UpstreamConn {
     child: Child,

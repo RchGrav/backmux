@@ -1,8 +1,14 @@
 //! Broker-owned inference service. Each socket and bearer token serves one route.
+mod accounting;
+mod diagnostics;
+mod fixture;
+pub(crate) mod monitor;
 pub mod harness;
 mod protocol;
 mod simulate;
 mod stream;
+mod tools;
+use tools::ToolMap;
 use super::providers::{self, Endpoint, Result};
 use axum::{
     extract::{DefaultBodyLimit, State},
@@ -31,6 +37,11 @@ pub struct Route {
     pub budget: Option<f64>,
 }
 impl Route {
+    /// An absent route override selects the provider's configured vault name.
+    pub(crate) fn credential_for<'a>(&'a self, endpoint: &'a Endpoint) -> Option<&'a str> {
+        self.credential.as_deref().or(endpoint.credential.as_deref())
+    }
+
     pub fn command(&self) -> Vec<String> {
         vec![
             "@backmux-route".into(),
@@ -38,19 +49,16 @@ impl Route {
         ]
     }
     pub fn validate(&self) -> Result<()> {
-        if self.model.is_empty()
-            || self.model.len() > 256
-            || !self
-                .model
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"/-_.:@+".contains(&b))
-            || !providers::valid(&self.provider)
+        if !super::models::valid_model_id(&self.model) {
+            return Err("Use a model ID of 1 to 256 letters, digits or /-_.:@+ characters.".into());
+        }
+        if !providers::valid(&self.provider)
             || self
                 .credential
                 .as_deref()
                 .is_some_and(|k| !providers::valid(k))
         {
-            return Err("Select a provider, model ID and valid vault reference.".into());
+            return Err("Use a provider ID and a valid vault name.".into());
         }
         if self.budget.is_some_and(|v| !v.is_finite() || v <= 0.) {
             return Err("Budget must be positive.".into());
@@ -61,6 +69,10 @@ impl Route {
 #[derive(Clone, Default, Debug, Serialize)]
 pub struct Stats {
     pub catalog_result: bool,
+    pub file_result: bool,
+    pub read_tool: Option<String>,
+    pub edit_tool: Option<String>,
+    pub catalog_tool: Option<String>,
     pub fixture_errors: usize,
     pub requests: usize,
     pub responses: usize,
@@ -68,11 +80,16 @@ pub struct Stats {
     pub input: u64,
     pub output: u64,
     pub cost: Option<f64>,
+    pub incomplete: usize,
+    pub unpriced: usize,
+    pub usage_error: Option<String>,
     pub reserved: f64,
     pub error: Option<String>,
+    pub errors: usize,
     pub protocol: String,
     pub upstream_model: Option<String>,
     pub tools: usize,
+    pub omitted_web_search: bool,
     pub results: usize,
 }
 pub type Budget = Arc<Mutex<f64>>;
@@ -88,10 +105,12 @@ struct Session {
     budget: Option<Budget>,
     prices: Option<(f64, f64)>,
     fixture: bool,
+    gate: Arc<fixture::Gate>,
 }
 pub struct Gateway {
     pub token: String,
     pub stats: Arc<Mutex<Stats>>,
+    gate: Arc<fixture::Gate>,
     runtime: Option<tokio::runtime::Runtime>,
     socket: PathBuf,
 }
@@ -114,9 +133,7 @@ impl Gateway {
     ) -> Result<Self> {
         route.validate()?;
         let mut endpoint = Endpoint::get(store, &route.provider)?;
-        if route.credential.is_some() {
-            endpoint.credential = route.credential.clone()
-        }
+        endpoint.credential = route.credential_for(&endpoint).map(str::to_owned);
         let key = if route.offline {
             None
         } else {
@@ -132,17 +149,12 @@ impl Gateway {
                 .iter()
                 .find(|m| m.id == route.model)
                 .ok_or("No catalog entry for this model.")?;
-            Some((
-                model.input_usd_per_million.ok_or("Unknown input price.")?,
-                model
-                    .output_usd_per_million
-                    .ok_or("Unknown output price.")?,
-            ))
+            Some(model.prices().ok_or("Live tests require known input and output prices.")?)
         } else if !route.offline {
             endpoint
                 .cached(store)
                 .and_then(|rows| rows.into_iter().find(|m| m.id == route.model))
-                .and_then(|m| m.input_usd_per_million.zip(m.output_usd_per_million))
+                .and_then(|m| m.prices())
         } else {
             None
         };
@@ -154,15 +166,15 @@ impl Gateway {
             .build()
             .map_err(|e| e.to_string())?;
         let scope = runtime.enter();
-        let listener =
-            tokio::net::UnixListener::bind(socket).map_err(|e| format!("Gateway socket: {e}"))?;
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(12))
             .timeout(Duration::from_secs(180))
             .build()
             .map_err(|_| "Cannot create provider client.")?;
+        let gate = Arc::new(fixture::Gate::default());
         let session = Arc::new(Session {
+            gate: gate.clone(),
             route,
             endpoint,
             key,
@@ -179,11 +191,20 @@ impl Gateway {
             .fallback(handle)
             .layer(DefaultBodyLimit::max(16 * 1024 * 1024))
             .with_state(session);
+        let listener = crate::acp::sock::bind_service_socket(socket)
+            .map_err(|e| format!("Cannot open the model gateway socket. {e}"))?;
+        let listener = listener.set_nonblocking(true)
+            .and_then(|()| tokio::net::UnixListener::from_std(listener))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(socket);
+                format!("Cannot start the model gateway. {e}")
+            })?;
         runtime.spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
         drop(scope);
         Ok(Self {
+            gate,
             stats,
             token,
             runtime: Some(runtime),
@@ -192,39 +213,8 @@ impl Gateway {
     }
 }
 impl Session {
-    fn record(&self, usage: &Value, model: Option<&str>, stream: bool) {
-        let input = usage["prompt_tokens"]
-            .as_u64()
-            .or_else(|| usage["input_tokens"].as_u64())
-            .unwrap_or_default();
-        let output = usage["completion_tokens"]
-            .as_u64()
-            .or_else(|| usage["output_tokens"].as_u64())
-            .unwrap_or_default();
-        let cost = usage["cost"].as_f64().or_else(|| {
-            self.prices
-                .filter(|_| input + output > 0)
-                .map(|(a, b)| (a * input as f64 + b * output as f64) / 1e6)
-        });
-        let mut stats = self.stats.lock().unwrap();
-        stats.input += input;
-        stats.output += output;
-        stats.responses += 1;
-        stats.streams += usize::from(stream);
-        if let Some(c) = cost {
-            *stats.cost.get_or_insert(0.) += c
-        }
-        if let Some(m) = model {
-            stats.upstream_model = Some(m.to_owned())
-        }
-        let _ = providers::append(
-            &self.store,
-            "usage.jsonl",
-            &json!({"time":providers::now(),"session":self.id,"provider":self.route.provider,"model":self.route.model,"reported_model":model,"offline":self.route.offline,"input":input,"output":output,"usd":cost,"stream":stream}),
-        );
-    }
     fn failed(&self, code: StatusCode, msg: &str) -> Response {
-        self.stats.lock().unwrap().error = Some(msg.into());
+        self.stats.lock().unwrap().failure(msg);
         (code,Json(json!({"type":"error","error":{"type":"gateway_error","message":msg,"code":code.as_u16()}}))).into_response()
     }
     fn reserve(&self, v: &mut Value, d: Dialect) -> Result<()> {
@@ -294,10 +284,11 @@ async fn handle(
         Dialect::Responses if s.endpoint.responses => source,
         _ => Dialect::Chat,
     };
+    let mut names = ToolMap::default();
     let mut outgoing = if source == target {
         v.take()
     } else {
-        match protocol::convert(source, &v) {
+        match protocol::convert(source, &v, &mut names) {
             Ok(x) => x,
             Err(e) => return s.failed(StatusCode::UNPROCESSABLE_ENTITY, &e),
         }
@@ -307,35 +298,30 @@ async fn handle(
     if streaming && target == Dialect::Chat {
         outgoing["stream_options"] = json!({"include_usage":true})
     }
+    let input = fixture::Input::inspect(&outgoing);
     let number = {
         let mut g = s.stats.lock().unwrap();
         g.requests += 1;
+        g.omitted_web_search |= names.omitted_web_search;
         g.protocol = format!("{source:?} → {target:?}");
-        g.tools = g
-            .tools
-            .max(outgoing["tools"].as_array().map_or(0, Vec::len));
-        if s.fixture
-            && outgoing
-                .to_string()
-                .contains("Report the session identity and the broker controls in effect.")
-        {
-            g.catalog_result = true
-        }
-        if outgoing.to_string().contains("tool_result")
-            || outgoing.to_string().contains("function_call_output")
-            || outgoing["messages"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|m| m["role"] == "tool"))
-        {
-            g.results += 1
+        g.tools = g.tools.max(outgoing["tools"].as_array().map_or(0, Vec::len));
+        g.results += usize::from(input.result);
+        if s.fixture {
+            g.catalog_result |= input.catalog;
+            g.file_result |= input.file;
         }
         g.requests
     };
-    if s.fixture && number > 18 {
+    // Some harnesses retry the deliberate error and send metadata requests.
+    let test_limit = if s.route.offline { 32 } else { 18 };
+    if s.fixture && number > test_limit {
         return s.failed(StatusCode::TOO_MANY_REQUESTS, "Test request limit reached.");
     }
     if s.route.offline {
-        return simulate::response(s, source, &outgoing, streaming);
+        if s.fixture && input.step == fixture::Step::Cancel {
+            s.gate.arrived().await;
+        }
+        return simulate::response(s, source, &outgoing, streaming, input, names);
     }
     if let Err(e) = s.reserve(&mut outgoing, target) {
         return s.failed(StatusCode::PAYMENT_REQUIRED, &e);
@@ -352,59 +338,49 @@ async fn handle(
     if target == Dialect::Messages {
         req = req.header("anthropic-version", "2023-06-01")
     }
-    let Ok(upstream) = req.send().await else {
-        return s.failed(
-            StatusCode::BAD_GATEWAY,
-            "Provider connection failed or timed out.",
-        );
+    let upstream = match req.send().await {
+        Ok(response) => response,
+        Err(e) => {
+            let (code, message) = if e.is_timeout() {
+                (StatusCode::GATEWAY_TIMEOUT, "Provider request timed out.")
+            } else if e.is_connect() {
+                (StatusCode::BAD_GATEWAY, "Cannot connect to the provider. Check the URL and network access.")
+            } else {
+                (StatusCode::BAD_GATEWAY, "Could not send the provider request.")
+            };
+            return s.failed(code, message);
+        }
     };
     if !upstream.status().is_success() {
         let code = upstream.status();
-        return s.failed(
-            code,
-            &format!(
-                "{} returned HTTP {}. Check model access, request format and credit.",
-                s.endpoint.name,
-                code.as_u16()
-            ),
-        );
+        let message = diagnostics::provider_error(&s.endpoint.name, code, upstream.headers());
+        return s.failed(code, &message);
     }
     if streaming {
-        return stream::forward(s, source, target, upstream.bytes_stream().boxed());
+        return stream::forward(s, source, target, upstream.bytes_stream().boxed(), names);
     }
     let Ok(reply) = upstream.json::<Value>().await else {
         return s.failed(StatusCode::BAD_GATEWAY, "Invalid provider response.");
     };
+    if !reply.is_object() || !reply["error"].is_null() || reply["type"] == "error" || reply["status"] == "failed" {
+        return s.failed(StatusCode::BAD_GATEWAY, "The provider reported an error in its response.");
+    }
     s.record(&reply["usage"], reply["model"].as_str(), false);
     Json(if source == target {
         reply
     } else {
-        protocol::reply(source, &reply)
+        protocol::reply(source, &reply, &names)
     })
     .into_response()
 }
 
-pub(crate) fn model_label(broker: &str) -> Option<String> {
-    if !providers::valid(broker) {
-        return None;
-    }
-    let file = providers::store()
-        .ok()?
-        .join("inference/connections")
-        .join(format!("{broker}.json"));
-    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    let route: Route = serde_json::from_value(v["route"].clone()).ok()?;
-    route.validate().ok()?;
-    Some(format!(
-        "{} · {}",
-        if route.offline {
-            "Offline"
-        } else {
-            &route.provider
-        },
-        route.model
-    ))
+pub(crate) fn broker_route(broker: &str) -> Option<Route> {
+    let store = providers::store().ok()?;
+    Some(super::saved::Connection::get(&store, broker).ok()?.route)
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod stream_tests;

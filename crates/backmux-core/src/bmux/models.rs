@@ -27,6 +27,12 @@ pub struct Model {
     pub output_usd_per_million: Option<f64>,
 }
 
+pub(super) fn valid_model_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id.bytes().all(|c| c.is_ascii_alphanumeric() || b"/-_.:@+".contains(&c))
+}
+
 pub(super) fn http() -> ureq::Agent {
     ureq::Agent::config_builder()
         .max_redirects(0)
@@ -82,7 +88,7 @@ impl Provider {
             .iter()
             .filter_map(|v| {
                 let id = v["id"].as_str()?;
-                if id.is_empty() || id.len() > 256 || !id.bytes().all(|c| c.is_ascii_graphic()) {
+                if !valid_model_id(id) {
                     return None;
                 }
                 let spec = &v["model_spec"];
@@ -172,19 +178,47 @@ impl Provider {
         Ok(models)
     }
     pub fn filter<'a>(self, models: &'a [Model], search: &str, tools: bool) -> Vec<&'a Model> {
-        let q = search.trim().to_ascii_lowercase();
-        models
-            .iter()
-            .filter(|m| {
-                m.provider == self
-                    && (!tools || m.tools == Some(true))
-                    && m.id.to_ascii_lowercase().contains(&q)
-            })
+        Model::matching(models, search, tools, false)
+            .into_iter()
+            .filter(|m| m.provider == self)
             .collect()
     }
 }
 
 impl Model {
+    pub(crate) fn prices(&self) -> Option<(f64, f64)> {
+        let rates = self.input_usd_per_million.zip(self.output_usd_per_million)?;
+        [rates.0, rates.1].iter().all(|p| p.is_finite() && *p >= 0.).then_some(rates)
+    }
+
+    /// Keep catalog order unless the caller requests the lowest known input
+    /// price first. Tools must be advertised when that filter is active.
+    pub fn matching<'a>(
+        models: &'a [Self],
+        search: &str,
+        tools: bool,
+        by_price: bool,
+    ) -> Vec<&'a Self> {
+        let q = search.trim().to_lowercase();
+        let mut matches = models
+            .iter()
+            .filter(|m| {
+                (!tools || m.tools == Some(true))
+                    && (q.is_empty()
+                        || m.id.to_lowercase().contains(&q)
+                        || m.name.to_lowercase().contains(&q))
+            })
+            .collect::<Vec<_>>();
+        if by_price {
+            matches.sort_by(|a, b| {
+                a.input_usd_per_million
+                    .unwrap_or(f64::INFINITY)
+                    .total_cmp(&b.input_usd_per_million.unwrap_or(f64::INFINITY))
+            });
+        }
+        matches
+    }
+
     /// The host must obtain explicit approval for this billable request.
     pub(crate) fn check(&self, store: &Path) -> Result<(), String> {
         let name = self.provider.secret();
@@ -240,6 +274,7 @@ mod tests {
         let mut models=Provider::Venice.parse(&json!({"data":[
             {"type":"image","id":"image"},
             {"type":"text","id":"bad\nname"},
+            {"type":"text","id":"invalid|id"},
             {"type":"text","id":"coder","model_spec":{"pricing":{"input":{"usd":0.35}},"capabilities":{"supportsFunctionCalling":true}}}
         ]})).unwrap();
         assert_eq!(models.len(), 1);

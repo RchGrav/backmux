@@ -37,6 +37,7 @@ pub(crate) enum Pending {
     NewSession,
     Prompt,
     TakeControl,
+    CancelActivity(String),
     /// `session/set_config_option` for the option with this ID.
     SetConfig(String),
     /// Legacy v1 `session/set_mode` for `(option_id, mode_value)`.
@@ -51,8 +52,10 @@ pub(crate) enum Pending {
 #[derive(Debug)]
 pub struct Session {
     pub(crate) target: SessionTarget,
-    pub(crate) routed_model: Option<String>,
+    pub(super) legacy_route: Option<crate::bmux::gateway::Route>,
+    pub(super) gateway: Option<crate::bmux::gateway::monitor::Snapshot>,
     pub(super) protocol: u64,
+    pub(super) standard_v2: bool,
     pub(crate) session_id: String,
     pub(super) client_id: Option<u64>,
     pub(crate) controlling: bool,
@@ -63,6 +66,8 @@ pub struct Session {
     pending: HashMap<u64, Pending>,
     pub(super) prompts_running: usize,
     pub(super) agent_turn: bool,
+    pub(super) activity: super::session_activity::SessionActivity,
+    pub(super) foreground: crate::acp::lifecycle::Foreground,
     pub(super) cancelling: bool,
     pub(super) turn_started_at: Option<Instant>,
     pub(super) queued: VecDeque<String>,
@@ -73,7 +78,7 @@ pub struct Session {
     pub(super) commands: Option<Vec<HarnessCommand>>,
     pub(super) pending_commands: HashMap<String, Vec<HarnessCommand>>,
     pub(super) reported_title: Option<String>,
-    pub(crate) usage_badge: Option<String>,
+    pub(super) usage: super::session_usage::SessionUsage,
     pub(super) stream: Stream,
     pub(super) transcript: DetailedTranscript,
 }
@@ -97,9 +102,11 @@ impl Session {
             );
         }
         Self {
-            routed_model: None,
+            legacy_route: None,
+            gateway: None,
             target,
             protocol: 1,
+            standard_v2: false,
             session_id: String::new(),
             client_id: None,
             controlling: false,
@@ -110,6 +117,8 @@ impl Session {
             pending: HashMap::new(),
             prompts_running: 0,
             agent_turn: false,
+            activity: Default::default(),
+            foreground: Default::default(),
             cancelling: false,
             turn_started_at: None,
             queued: VecDeque::new(),
@@ -120,7 +129,7 @@ impl Session {
             commands: None,
             pending_commands: HashMap::new(),
             reported_title: None,
-            usage_badge: None,
+            usage: Default::default(),
             stream: Stream::default(),
             transcript: DetailedTranscript::default(),
         }
@@ -142,13 +151,17 @@ impl Session {
         &self.target.harness
     }
 
+    fn display_name(&self) -> &str {
+        find_harness(self.harness()).map_or(self.harness(), |s| s.display_name)
+    }
+
     pub fn controlling(&self) -> bool {
         self.controlling
     }
 
-    /// True while an `Esc` interrupt is waiting for the agent's prompt response.
+    /// True until the agent finishes the interrupted turn.
     pub fn is_cancelling(&self) -> bool {
-        self.cancelling && self.prompts_running > 0
+        self.cancelling && self.is_turn_running()
     }
 
     /// True once the broker has answered `session/resume` or `session/load`.
@@ -198,8 +211,8 @@ impl Session {
         if self.queued.is_empty() {
             return Vec::new();
         }
-        if self.prompts_running > 0 {
-            if self.protocol >= 2 {
+        if self.is_turn_running() {
+            if self.protocol >= 2 && !self.is_clearing() {
                 let mut out = Vec::new();
                 self.flush_queued_prompts(&mut out);
                 return out;
@@ -228,10 +241,16 @@ impl Session {
             }
         } else if let Some(who) = self.turn.waiting_for().filter(|_| !controlling) {
             SessionState::WaitingForController { who }
-        } else if self.cancelling && self.prompts_running > 0 {
+        } else if self.cancelling && self.is_turn_running() {
             SessionState::Stopping { controlling }
-        } else if self.prompts_running > 0 || self.agent_turn {
+        } else if self.foreground.state() == Some("requires_action") {
+            SessionState::RequiresAction { controlling }
+        } else if self.foreground.busy() && self.foreground.state() != Some("running") {
+            SessionState::Unknown { controlling }
+        } else if self.is_turn_running() {
             SessionState::Running { controlling }
+        } else if self.foreground.background_count() > 0 {
+            SessionState::Background { controlling, count: self.foreground.background_count() }
         } else {
             SessionState::Idle { controlling }
         }
@@ -287,12 +306,10 @@ impl Session {
 
     /// The first message: `initialize`.
     pub fn start(&mut self) -> Vec<Effect> {
-        let params = json!({
-            "protocolVersion": self.protocol,
-            "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-            "clientInfo": {"name": "backmux-interface", "version": env!("CARGO_PKG_VERSION")},
-            "_meta": self.role_meta(),
-        });
+        let mut params = crate::acp::protocol::InitializeParams::new(
+            self.protocol as u32, "backmux-interface", env!("CARGO_PKG_VERSION"),
+        ).wire();
+        params["_meta"] = self.role_meta();
         vec![self.request("initialize", params, Pending::Initialize)]
     }
 
@@ -307,13 +324,12 @@ impl Session {
                 "This pane is watching, so nothing was sent. Press Ctrl-T to take control.",
             )];
         }
-        if self.is_clearing() || (self.prompts_running > 0 && self.protocol < 2) {
+        if self.is_clearing() || (self.is_turn_running() && self.protocol < 2) {
             self.queued.push_back(text.to_string());
             return Vec::new();
         }
         let mut entries = self.stream.close();
         entries.push(TranscriptEntry::UserMessage(text.to_string()));
-        self.transcript.push_user_prompt(text);
         entries.push(blank());
         self.stream.note_blank_emitted();
         vec![Effect::Print(entries), self.send_prompt(text)]
@@ -349,41 +365,37 @@ impl Session {
         if !self.joined || !self.controlling {
             return Vec::new();
         }
-        if self.is_clearing() || (self.prompts_running > 0 && self.protocol < 2) {
+        if self.is_clearing() || (self.is_turn_running() && self.protocol < 2) {
             self.queued.push_back(text.to_string());
             return Vec::new();
         }
-        self.transcript.push_user_prompt(text);
         vec![self.send_prompt(text)]
     }
 
     pub(super) fn send_prompt(&mut self, text: &str) -> Effect {
-        if self.prompts_running == 0 && !self.agent_turn {
+        if !self.is_turn_running() {
             self.turn_started_at = Some(Instant::now());
+        }
+        if !self.standard_v2 {
+            self.transcript.push_user_prompt(text);
         }
         self.prompts_running += 1;
         let params = json!({"sessionId": self.session_id, "prompt": [{"type": "text", "text": text}]});
         self.request("session/prompt", params, Pending::Prompt)
     }
 
-    /// Esc: `session/cancel` while this pane's turn runs; idempotent when
-    /// already cancelling. Marks open tool calls cancelled immediately, prints
-    /// `Interrupted.` below the turn, and sets `cancelling` so the status line
-    /// shows `stopping` until the agent answers.
+    /// Esc asks the agent to stop foreground work. A v2 agent reports
+    /// which pending requests and tool calls belong to that work.
     pub fn cancel(&mut self) -> Vec<Effect> {
-        if !self.controlling || self.prompts_running == 0 || self.cancelling {
+        if !self.controlling || !self.is_turn_running() || self.cancelling {
             return Vec::new();
         }
         self.cancelling = true;
-        let mut entries = self.stream.end_turn();
-        entries.extend(self.turn.cancel_tools());
-        let mut out = self.turn.cancel();
+        // A final message or tool result can still arrive. Keep the stream
+        // intact until the harness reports how the turn ended.
+        let mut out = if self.standard_v2 { Vec::new() } else { self.turn.cancel() };
         let msg = json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session_id}});
         out.push(Effect::Send(msg));
-        entries.push(TranscriptEntry::Notice("Interrupted.".into()));
-        entries.push(blank());
-        self.stream.note_blank_emitted();
-        out.push(Effect::Print(entries));
         out
     }
 
@@ -402,6 +414,10 @@ impl Session {
         };
         match (msg.get("method").and_then(Value::as_str), msg.get("id")) {
             (Some(method), Some(id)) => self.agent_request(method, id.clone(), &msg),
+            (Some("$/cancel_request"), None) => {
+                self.turn.dismiss(&msg["params"]["requestId"]);
+                Vec::new()
+            }
             (Some("session/update"), None) => self.on_update(&msg["params"]),
             (Some("_backmux/event"), None) => self.on_event(&msg["params"]),
             (Some(_), None) => Vec::new(),
@@ -423,7 +439,18 @@ impl Session {
                 self.stream.note_tool_printed();
                 entries.extend(flushed);
             }
-            self.turn.request(id, &msg["params"]);
+            let params = &msg["params"];
+            let child = params["sessionId"].as_str().filter(|s|*s != self.session_id);
+            if child.is_none() && params["subject"]["type"] == "tool_call" {
+                let mut call=crate::acp::activity::permission_call(params);
+                if call.is_object() {
+                    call["sessionUpdate"]=json!("tool_call_update");
+                    entries.extend(self.turn.tool_update(&call));
+                    self.record_tool_in_transcript(&call);
+                }
+            }
+            let origin=child.map(|sid|format!("Session {}", super::format_ui::sanitize_agent_text(sid)));
+            self.turn.request_for(id, params, origin, self.standard_v2);
             return vec![Effect::Print(entries)];
         }
         let err = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "method not found"}});
@@ -438,27 +465,26 @@ impl Session {
         let meta = &result["_meta"]["backmux"];
         match kind {
             Pending::Initialize => {
-                self.protocol = result["protocolVersion"].as_u64().unwrap_or(1);
+                match crate::acp::lifecycle::Support::from_init(result) {
+                    Ok(support) => self.protocol = support.version.into(),
+                    Err(message) => return self.on_error(kind, &json!({"message": message})),
+                }
+                self.standard_v2 = self.protocol == 2 && result["info"].is_object();
                 self.session_id = meta["sessionId"].as_str().unwrap_or_default().to_string();
                 self.client_id = meta["clientId"].as_u64();
                 self.controlling = meta["role"] == "controller";
                 self.apply_backmux_meta(meta);
                 let method = if self.protocol >= 2 { "session/resume" } else { "session/load" };
-                let params = json!({
+                let mut params = json!({
                     "sessionId": self.session_id, "cwd": self.target.cwd, "mcpServers": [],
                     "_meta": self.role_meta(),
                 });
-                // Quiet startup: no raw broker IDs; emit a single dim ready line when controlling,
-                // or a concise watching notice using the harness display name when observing.
-                let display = find_harness(&self.target.harness)
-                    .map_or(self.target.harness.as_str(), |s| s.display_name);
+                if self.protocol == 2 {
+                    params["replayFrom"] = json!({"type":"start"});
+                }
                 let mut out = Vec::new();
-                if self.controlling {
-                    out.push(Effect::Print(vec![
-                        TranscriptEntry::Dim(format!("{display} · ready")),
-                        blank(),
-                    ]));
-                } else {
+                if !self.controlling {
+                    let display = self.display_name();
                     out.push(notice(format!(
                         "Attaching to {display}. This pane is watching. Press Ctrl-T to take control."
                     )));
@@ -468,8 +494,10 @@ impl Session {
             }
             Pending::Join => {
                 self.joined = true;
-                // The broker writes its route after the interface begins connecting.
-                self.routed_model = crate::bmux::gateway::model_label(self.broker_id());
+                // Only older brokers require the saved connection record.
+                if meta.get("gateway").is_none() && self.gateway.is_none() {
+                    self.legacy_route = crate::bmux::gateway::broker_route(self.broker_id());
+                }
                 self.controlling = meta["role"] == "controller";
                 self.apply_backmux_meta(meta);
                 self.config.replace_from_result(result);
@@ -477,11 +505,17 @@ impl Session {
                     self.set_commands(list);
                 }
                 let mut out = vec![Effect::Print(self.stream.close())];
+                if self.controlling && !self.is_turn_running() {
+                    out.push(Effect::Print(vec![
+                        TranscriptEntry::Dim(format!("{} · ready", self.display_name())), blank(),
+                    ]));
+                }
                 out.extend(self.maybe_apply_desired_policy());
                 out
             }
             Pending::NewSession => self.on_new_session_reply(result, meta),
-            Pending::Prompt => self.turn_ended(result["stopReason"].as_str().unwrap_or("end_turn")),
+            Pending::Prompt => self.prompt_answered(result),
+            Pending::CancelActivity(name) => vec![notice(format!("The agent accepted the cancellation request for {name}."))],
             Pending::TakeControl => {
                 // The broker's controller_changed event, sent first, usually said so.
                 let was = std::mem::replace(&mut self.controlling, true);

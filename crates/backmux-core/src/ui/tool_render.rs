@@ -9,8 +9,9 @@ use ratatui::text::{Line, Span};
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
-use super::diff::{diff_text, LineKind};
-use super::format_ui::{format_backmux_msg_result, format_display_path, sanitize_agent_text};
+use super::diff::LineKind;
+use super::diff_files::ChangedFile;
+use super::format_ui::{delivery_lines, format_display_path, sanitize_agent_text};
 use super::tools::{ToolCall, ToolLine, ToolStatus};
 
 /// Maximum live tail lines shown above the input while a command runs.
@@ -26,21 +27,22 @@ pub fn live_command_tail(call: &ToolCall) -> Vec<Line<'static>> {
     if call.kind != "execute" {
         return Vec::new();
     }
-    let text_lines = collect_text_lines(&call.content);
-    if text_lines.is_empty() {
-        return Vec::new();
-    }
-    let skip = text_lines.len().saturating_sub(LIVE_CMD_TAIL_LINES);
-    let dim = Style::default().fg(Color::DarkGray);
-    text_lines[skip..]
-        .iter()
-        .map(|l| Line::from(Span::styled(format!("  {l}"), dim)))
-        .collect()
+    // ToolCall already sanitized the text, even across chunk boundaries.
+    // Walk back only as far as the lines visible above the input.
+    let mut tail: Vec<_> = call.content.iter().rev()
+        .filter(|c| c["type"]=="content")
+        .filter_map(|c| c["content"]["text"].as_str())
+        .flat_map(|text| text.lines().rev())
+        .take(LIVE_CMD_TAIL_LINES)
+        .map(|s| Line::from(Span::styled(format!("  {s}"), Style::default().fg(Color::DarkGray))))
+        .collect();
+    tail.reverse();
+    tail
 }
 
 /// Builds the transcript entries for a single finished tool call:
 /// - tool header line (with clean cwd/`~` paths),
-/// - concise `"Message sent."` / `"Message queued."` for `backmux_msg`,
+/// - delivery status, queue position and any broker or pane details,
 /// - inline diff lines (up to 12 lines + `… +N lines (Ctrl-G)`),
 /// - first 3 lines of text output + `… +N lines (Ctrl-O)` when > 4 lines.
 pub fn finished_tool_entries(
@@ -51,8 +53,10 @@ pub fn finished_tool_entries(
     let mut out = vec![TranscriptEntry::Tool(call.line_for(cwd, home))];
     let text_lines = collect_text_lines(&call.content);
     let refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
-    if let Some(msg) = format_backmux_msg_result(&call.title, &refs) {
-        out.push(TranscriptEntry::Dim(format!("  {msg}")));
+    if let Some(messages) = delivery_lines(&call.title, &refs) {
+        for msg in messages {
+            out.push(TranscriptEntry::Dim(format!("  {msg}")));
+        }
     } else if !refs.is_empty() {
         let preview = strip_command_preamble(&refs);
         // Never hide a single line behind "… +1 line (Ctrl-O)".
@@ -71,6 +75,10 @@ pub fn finished_tool_entries(
     for c in &call.content {
         match c["type"].as_str() {
             Some("diff") => out.extend(inline_diff_entries(c, cwd, home)),
+            Some("session") => {
+                let sid = sanitize_agent_text(c["sessionId"].as_str().unwrap_or("?"));
+                out.push(TranscriptEntry::Dim(format!("  Session {sid}")));
+            }
             Some("terminal") => {
                 let tid = sanitize_agent_text(c["terminalId"].as_str().unwrap_or("?"));
                 out.push(TranscriptEntry::Dim(format!("  ⎿ terminal {tid}")));
@@ -93,16 +101,25 @@ pub fn inline_diff_entries(
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Vec<TranscriptEntry> {
-    let raw_path = sanitize_agent_text(c["path"].as_str().unwrap_or_default());
-    let path = cwd
-        .map(|base| format_display_path(&raw_path, base, home))
-        .unwrap_or(raw_path);
-    let d = diff_text(c["oldText"].as_str(), c["newText"].as_str().unwrap_or_default());
-    let mut out = vec![TranscriptEntry::Dim(format!(
-        "  ⎿ +{} −{} {path}",
-        d.added, d.removed
-    ))];
+    let mut out = vec![];
+    let files = ChangedFile::content(c);
+    for file in files.iter().take(INLINE_DIFF_MAX_LINES) {
+        let display = cwd.map(|base| format_display_path(&file.path, base, home));
+        let summary = file.summary_at(display.as_deref().unwrap_or(&file.path));
+        out.push(TranscriptEntry::Dim(format!("  ⎿ {summary}")));
+        if files.len() == 1 {
+            out.extend(inline_hunks(&file.diff));
+        }
+    }
+    if files.len() > INLINE_DIFF_MAX_LINES {
+        let more = files.len() - INLINE_DIFF_MAX_LINES;
+        out.push(TranscriptEntry::Dim(format!("  … {more} more files (Ctrl-G)")));
+    }
+    out
+}
 
+fn inline_hunks(d: &super::diff::FileDiff) -> Vec<TranscriptEntry> {
+    let mut out = vec![];
     let all_lines: Vec<_> = d.hunks.iter().flat_map(|h| h.lines.iter()).collect();
     if all_lines.is_empty() {
         return out;

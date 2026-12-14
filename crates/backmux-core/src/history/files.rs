@@ -147,7 +147,7 @@ impl Catalog<'_> {
             _ => return,
         }
         for path in files {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.is_cancelled() {
                 break;
             }
             if name == "gemini" && !path.parent().is_some_and(|p| p.ends_with("chats")) {
@@ -184,7 +184,7 @@ impl Catalog<'_> {
         let mut positions = std::collections::HashMap::new();
         let mut valid = false;
         lines(path, |m| {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.is_cancelled() {
                 return false;
             }
             let kind = m["type"].as_str().unwrap_or("");

@@ -12,6 +12,7 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 aho-corasick = "1"
+base64 = "0.23"
 chacha20poly1305 = "0.10"
 crossterm = "0.28"
 hkdf = "0.12"

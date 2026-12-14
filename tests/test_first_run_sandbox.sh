@@ -356,12 +356,13 @@ h4="$TEST_ROOT/case-kill9"
 mkdir -p "$h4/bin"
 if (cd "$WORK" && HOME="$h4" XDG_STATE_HOME="$h4/.local/state" XDG_CONFIG_HOME="$h4/.config" \
     "$BM" run --sandbox --network none -- true >/dev/null 2>&1); then
-  # 4a. Normal `backmux end` preserves 5 s SIGTERM grace on a sandboxed server!
+  # The process group includes the sandbox supervisors. A single end request
+  # must reach the workload once and let its cleanup finish within five seconds.
   GRACE_FIFO="$WORK/.grace-ready.fifo"
   mkfifo "$GRACE_FIFO"
   grace_id="$(cd "$WORK" && HOME="$h4" XDG_STATE_HOME="$h4/.local/state" XDG_CONFIG_HOME="$h4/.config" \
     "$BM" server -w --sandbox --network none -- sh -c \
-    "trap 'sleep 2.5; exit 42' TERM; echo READY > \"$GRACE_FIFO\"; while :; do sleep 1; done")" \
+    "trap 'echo TERM >> .grace-signals; sleep 2.5; exit 42' TERM; echo READY > \"$GRACE_FIFO\"; while :; do sleep 1; done")" \
     || fail "server grace start failed"
   read -r _ <"$GRACE_FIFO"
   HOME="$h4" XDG_STATE_HOME="$h4/.local/state" XDG_CONFIG_HOME="$h4/.config" \
@@ -369,6 +370,7 @@ if (cd "$WORK" && HOME="$h4" XDG_STATE_HOME="$h4/.local/state" XDG_CONFIG_HOME="
   grace_rc="$(HOME="$h4" XDG_STATE_HOME="$h4/.local/state" XDG_CONFIG_HOME="$h4/.config" \
     "$BM" inspect "$grace_id" | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d[0] if isinstance(d,list) else d).get("exit_code"))')"
   [ "$grace_rc" = "42" ] || fail "sandboxed SIGTERM grace broken: expected exit_code 42, got $grace_rc"
+  [ "$(cat "$WORK/.grace-signals")" = TERM ] || fail "The workload received more than one SIGTERM."
 
   # 4b/4c. `kill -9` on a sandboxed broker & probe tests Linux PR_SET_PDEATHSIG +
   # PID-namespace cleanup (`home.*`/`root.*`). On macOS (no PDEATHSIG/PID ns),

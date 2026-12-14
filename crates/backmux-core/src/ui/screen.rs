@@ -12,7 +12,7 @@ use super::agent_picker::{
 };
 use super::commands::TranscriptEntry;
 use super::complete::{render_file_complete, FileComplete};
-use super::config_picker::{render_config_picker, ConfigPicker};
+use super::selection::Selection;
 use super::diff_files::SessionDiffs;
 use super::diff_panel::DiffPanel;
 use super::diff_view::render_diff_panel;
@@ -32,7 +32,7 @@ pub enum InlinePopup<'a> {
     Wizard(&'a Wizard),
     AgentPicker(&'a AgentPicker),
     InstallPrompt(&'a InstallPrompt),
-    ConfigPicker(&'a ConfigPicker),
+    Selection(Selection),
     /// Live streaming rows above input (keeps cursor in `> ` and tails bottom rows).
     Lines(Vec<Line<'static>>),
     /// Modal panel rows (owns keyboard focus, hides `> ` cursor, preserves top header).
@@ -50,7 +50,7 @@ impl InlinePopup<'_> {
             InlinePopup::Wizard(w) => wizard_height(w, max_rows),
             InlinePopup::AgentPicker(p) => p.desired_height(max_rows),
             InlinePopup::InstallPrompt(p) => p.desired_height(max_rows),
-            InlinePopup::ConfigPicker(p) => p.desired_height(max_rows),
+            InlinePopup::Selection(p) => p.height(max_rows),
             InlinePopup::Lines(lines) | InlinePopup::ModalLines(lines) => {
                 (lines.len() as u16).min(max_rows)
             }
@@ -65,7 +65,7 @@ impl InlinePopup<'_> {
             InlinePopup::Wizard(_)
                 | InlinePopup::AgentPicker(_)
                 | InlinePopup::InstallPrompt(_)
-                | InlinePopup::ConfigPicker(_)
+                | InlinePopup::Selection(_)
                 | InlinePopup::ModalLines(_)
                 | InlinePopup::Diff(..)
         )
@@ -271,7 +271,7 @@ pub fn desired_viewport_height(chrome: &ChromeView<'_>, term_width: u16) -> u16 
     let max_popup = match chrome.popup {
         InlinePopup::AgentPicker(_) => term_h.saturating_sub(base_rows),
         InlinePopup::Diff(..) => term_h.saturating_sub(base_rows.saturating_add(2)),
-        InlinePopup::Lines(_) | InlinePopup::ModalLines(_) => term_h.saturating_sub(base_rows),
+        InlinePopup::Lines(_) | InlinePopup::ModalLines(_) | InlinePopup::Selection(_) => term_h.saturating_sub(base_rows),
         _ => term_h.saturating_sub(base_rows).min(20),
     };
     let popup_rows = chrome.popup.desired_height(max_popup);
@@ -368,8 +368,8 @@ fn render_popup(frame: &mut Frame<'_>, area: Rect, popup: &InlinePopup<'_>) -> O
             render_install_prompt(frame, area, p);
             None
         }
-        InlinePopup::ConfigPicker(p) => {
-            render_config_picker(frame, area, p);
+        InlinePopup::Selection(p) => {
+            p.draw(frame, area);
             None
         }
         InlinePopup::Diff(panel, diffs, _) => {

@@ -21,7 +21,7 @@ static const char config_usage[] =
     "          wizard done|skipped, export-crt on|off, export-dest DIR,\n"
     "          export-speed N, export-font-size fit|8..128,\n"
     "          export-autoplay on|off, export-loop on|off,\n"
-    "          export-controls 0..127, fx on|off, fx-speed 20..100,\n"
+    "          export-controls 0..127, fx on|off, fx-speed 20..500,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB\n";
 
@@ -222,7 +222,8 @@ static int parse_fx_value(int argc, char **argv, char *out, size_t n) {
 static int parse_fx_speed_value(int argc, char **argv, char *out, size_t n) {
     int percent = argc == 1 ? backmux_fx_percent(argv[0], false) : 0;
     if (!percent) {
-        fprintf(stderr, "backmux: error: fx-speed must be a percentage from 20 to 100, slow or fast\n");
+        fprintf(stderr, "backmux: error: fx-speed must be a percentage from %d to %d, slow or fast\n",
+                BACKMUX_FX_MIN_PERCENT, BACKMUX_FX_MAX_PERCENT);
         return -1;
     }
     if (!strcmp(argv[0], "fast") || !strcmp(argv[0], "slow")) snprintf(out, n, "%s", argv[0]);

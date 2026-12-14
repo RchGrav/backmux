@@ -5,26 +5,16 @@
 //! five-tool discovery interface or scoped `--expose` passthrough, and masks all
 //! secret values in outputs.
 
-mod actions;
-mod admin;
-mod agents;
 pub mod bridge;
 mod bridge_bin;
-mod bridge_guard;
-mod catalog;
 pub mod discovery;
+mod local;
 pub mod msg_tool;
-mod history;
-mod native;
-mod operations;
 mod peer;
-mod records;
+mod readers;
 pub mod registry;
-mod reply;
-mod screen;
 pub mod upstream;
 mod view;
-mod workspace;
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -33,17 +23,16 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::acp::protocol::{JsonRpcRequest, JsonRpcResponse};
+use crate::api::{self, native, PendingRead};
 use crate::mcp::bridge::CallerSandboxPolicy;
 use crate::mcp::discovery::{
-    delegate_to, discovery_tools, exposed_tools, handle_describe, handle_exposed_call,
+    tools_for, exposed_tools, handle_describe, handle_exposed_call,
     render_catalog, text_result,
 };
-use crate::mcp::msg_tool::handle_msg;
 use crate::mcp::registry::{McpError, McpRegistry};
 use crate::mcp::upstream::UpstreamPool;
-use crate::vault::mask::SecretMasker;
-use crate::vault::Vault;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
+use local::invalid;
 
 pub(crate) const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 
@@ -84,39 +73,29 @@ impl Default for McpServerConfig {
 
 /// Stateful MCP JSON-RPC 2.0 server.
 pub struct McpServer {
-    config: McpServerConfig,
+    host: api::Host,
+    expose: Vec<String>,
     pool: UpstreamPool,
-    vault: Option<Vault>,
-    masker: Arc<SecretMasker>,
-    operations: operations::Operations,
-    agents: agents::Sessions,
     structured: bool,
 }
 
 impl McpServer {
     pub fn open(config: McpServerConfig) -> Result<Self, McpError> {
-        if config.sandbox_admin && !config.system_selected() {
-            return Err(catalog::invalid(
-                "Sandbox administration requires the built-in system policy.",
-            ));
-        }
         let registry = McpRegistry::load(&config.registry_path)?;
-        let vault = match &config.vault_path {
-            Some(p) => Some(Vault::open(p).map_err(|e| McpError::Io(e.to_string()))?),
-            None => None,
-        };
-        let masker = match &vault {
-            Some(v) => v.masker().map_err(|e| McpError::Io(e.to_string()))?,
-            None => SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>())
-                .map_err(|e| McpError::Io(e.to_string()))?,
-        };
+        let host = api::Host::open(api::Config {
+            session_id: config.session_id,
+            store_dir: config.store_dir,
+            vault_path: config.vault_path,
+            backmux_bin: config.backmux_bin,
+            verbs: config.verbs,
+            control: config.control,
+            sandbox_admin: config.sandbox_admin,
+            caller_sandbox: config.caller_sandbox,
+        })?;
         Ok(Self {
-            config,
+            host,
+            expose: config.expose,
             pool: UpstreamPool::new(registry),
-            vault,
-            masker: Arc::new(masker),
-            operations: Default::default(),
-            agents: Default::default(),
             structured: false,
         })
     }
@@ -136,6 +115,7 @@ impl McpServer {
     ) -> Result<(), McpError> {
         let writer = Arc::new(std::sync::Mutex::new(writer));
         std::thread::scope(|scope| {
+            let mut readers:Option<readers::Readers> = None;
             let result = (|| {
                 loop {
                     let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
@@ -182,8 +162,10 @@ impl McpServer {
                         }
                     };
 
-                    // Ignore notifications (no `id`).
                     if val.get("id").is_none() {
+                        if let Some(group) = &readers {
+                            group.notification(&val);
+                        }
                         continue;
                     }
 
@@ -200,23 +182,16 @@ impl McpServer {
                         }
                     };
 
-                    if let Some((op, args)) = self.waiting_reader(&req) {
-                        if Arc::strong_count(&writer) > 16 {
-                            write_response(
-                                &mut *writer.lock().unwrap(),
-                                &JsonRpcResponse::err(req.id, -32000, "Too many waiting readers."),
-                            )?;
-                            continue;
+                    if let Some(op) = self.waiting_reader(&req) {
+                        let group = match &readers {
+                            Some(group) => group,
+                            None => readers.insert(readers::Readers::start(scope, writer.clone())?),
+                        };
+                        if let Err(e) = group.submit(req.id.clone(), op, self.structured) {
+                            let code = if matches!(e,McpError::InvalidArg(_)) {-32602} else {-32000};
+                            let resp = JsonRpcResponse::err(req.id,code,self.host.masker.mask_str(&e.to_string()));
+                            write_response(&mut *writer.lock().unwrap(),&resp)?;
                         }
-                        let output = writer.clone();
-                        let structured = self.structured;
-                        scope.spawn(move || {
-                            let resp = match op.read(&args, false) {
-                                Ok(reply) => JsonRpcResponse::ok(req.id, reply.result(structured)),
-                                Err(e) => JsonRpcResponse::err(req.id, -32602, e.to_string()),
-                            };
-                            let _ = write_response(&mut *output.lock().unwrap(), &resp);
-                        });
                         continue;
                     }
                     let resp = self.handle_request(req);
@@ -224,34 +199,32 @@ impl McpServer {
                 }
                 Ok(())
             })();
-            self.operations.close();
-            result
+            let flushed = readers.map_or(Ok(()), readers::Readers::finish);
+            self.host.close();
+            result.and(flushed)
         })
     }
 
     // A waiting reader must leave the connection available for cancellation.
-    fn waiting_reader(&self, req: &JsonRpcRequest) -> Option<(operations::Reader, Value)> {
+    fn waiting_reader(&self, req: &JsonRpcRequest) -> Option<PendingRead> {
         let p = req.params.as_ref()?;
         let call = &p["arguments"];
         let args = &call["arguments"];
-        if !self.config.expose.is_empty()
+        if !self.expose.is_empty()
             || req.method != "tools/call"
             || p["name"] != "backmux_call"
             || call["target"] != "backmux"
-            || call["action"] != "operation.read"
+            || !matches!(call["action"].as_str()?, "operation.read" | "recording.search.read")
             || call
                 .as_object()?
                 .keys()
-                .any(|k| !matches!(k.as_str(), "target" | "action" | "arguments"))
+                .any(|k| !matches!(k.as_str(), "target" | "action" | "arguments" | "background"))
+            || call.get("background").is_some_and(|v| !v.is_boolean())
             || args["wait_ms"].as_u64()? == 0
-            || !catalog::valid(
-                &self.config.action("operation.read").ok()?["inputSchema"],
-                args,
-            )
         {
             return None;
         }
-        Some((self.operations.reader(args).ok()?, args.clone()))
+        self.host.prepare_read(call["action"].as_str()?, args.clone()).ok()
     }
 
     fn handle_request(&mut self, req: JsonRpcRequest) -> JsonRpcResponse {
@@ -268,7 +241,7 @@ impl McpServer {
                         "protocolVersion": if self.structured {"2025-06-18"} else {MCP_PROTOCOL_VERSION},
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": "backmux-mcp", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": if self.config.expose.is_empty() {
+                        "instructions": if self.expose.is_empty() {
                             format!("{}\n\nUse backmux_catalog for groups and backmux_describe for an action example. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX.as_str())
                         } else {"Use tools/list to discover the selected upstream tools.".to_owned()}
                     }),
@@ -276,19 +249,23 @@ impl McpServer {
             }
             "ping" => JsonRpcResponse::ok(id, json!({})),
             "tools/list" => {
-                let tools_res = if self.config.expose.is_empty() {
-                    let mut tools = discovery_tools();
-                    if self.config.caller_sandbox.operator {
+                let tools_res = if self.expose.is_empty() {
+                    let mut tools = tools_for(&self.host.config);
+                    if self.host.config.caller_sandbox.operator {
                         tools.push(view::definition());
                     }
                     Ok(tools)
                 } else {
-                    exposed_tools(
-                        &self.config.expose,
-                        &mut self.pool,
-                        self.vault.as_ref(),
-                        &self.masker,
-                    )
+                    self.host.refresh_output().map_err(McpError::from).and_then(|()| {
+                        let tools = exposed_tools(
+                            &self.expose,
+                            &mut self.pool,
+                            self.host.vault.as_ref(),
+                            &self.host.masker,
+                        );
+                        self.host.check_output()?;
+                        tools
+                    })
                 };
                 match tools_res {
                     Ok(tools) => JsonRpcResponse::ok(id, json!({ "tools": tools })),
@@ -299,7 +276,7 @@ impl McpServer {
                         } else {
                             -32000
                         },
-                        self.masker.mask_str(&e.to_string()),
+                        self.host.masker.mask_str(&e.to_string()),
                     ),
                 }
             }
@@ -321,7 +298,7 @@ impl McpServer {
                         } else {
                             -32000
                         },
-                        self.masker.mask_str(&e.to_string()),
+                        self.host.masker.mask_str(&e.to_string()),
                     ),
                 }
             }
@@ -329,36 +306,46 @@ impl McpServer {
         }
     }
 
-    fn dispatch_tool_call(&mut self, name: &str, mut arguments: Value) -> Result<Value, McpError> {
-        if !self.config.expose.is_empty() {
+    fn dispatch_tool_call(&mut self, name: &str, arguments: Value) -> Result<Value, McpError> {
+        if self.expose.is_empty() && name == "backmux_call" && arguments["target"] == "backmux" {
+            return self.tool_call(name, arguments);
+        }
+        self.host.refresh_output()?;
+        let result = self.tool_call(name, arguments);
+        self.host.check_output()?;
+        result
+    }
+
+    fn tool_call(&mut self, name: &str, mut arguments: Value) -> Result<Value, McpError> {
+        if !self.expose.is_empty() {
             return handle_exposed_call(
                 name,
                 arguments,
-                &self.config.expose,
+                &self.expose,
                 &mut self.pool,
-                self.vault.as_ref(),
-                &self.masker,
+                self.host.vault.as_ref(),
+                &self.host.masker,
             );
         }
 
         if !arguments.is_object() {
-            return Err(catalog::invalid("Tool arguments must be an object."));
+            return Err(invalid("Tool arguments must be an object."));
         }
         match name {
-            "backmux_view" if self.config.caller_sandbox.operator => {
-                view::call(&self.config, &arguments)
+            "backmux_view" if self.host.config.caller_sandbox.operator => {
+                view::call(&self.host.config, &arguments)
             }
             "backmux_catalog" => {
                 if let Some(machine) = arguments.get("machine").filter(|v| *v != "local") {
                     let machine = machine
                         .as_str()
-                        .ok_or_else(|| catalog::invalid("Expected a machine name."))?
+                        .ok_or_else(|| invalid("Expected a machine name."))?
                         .to_owned();
                     arguments.as_object_mut().unwrap().remove("machine");
-                    return native::Runner::new(&self.config, Some(&self.masker))
+                    return native::Runner::new(&self.host.config, Some(&self.host.masker))
                         .peer_request(&machine, "backmux_catalog", arguments)
                         .map_err(|r| {
-                            catalog::invalid(
+                            invalid(
                                 r.body["error"]["message"]
                                     .as_str()
                                     .unwrap_or("Remote catalog unavailable."),
@@ -366,19 +353,21 @@ impl McpServer {
                         });
                 }
                 if let Some(group) = arguments.get("group") {
-                    return self.config.group(
-                        group
-                            .as_str()
-                            .ok_or_else(|| catalog::invalid("Expected a group name."))?,
-                    );
+                    return Ok(text_result(
+                        &self.host.config.group(
+                            group
+                                .as_str()
+                                .ok_or_else(|| invalid("Expected a group name."))?,
+                        )?,
+                    ));
                 }
                 let tag = arguments.get("tag").and_then(Value::as_str);
-                let mut text = render_catalog(&self.config.session_id, &self.pool, tag);
-                text.push_str(&format!("\n{}", self.config.index()));
-                if self.config.caller_sandbox.operator {
+                let mut text = render_catalog(&self.host.config.session_id, &self.pool, tag);
+                text.push_str(&format!("\n{}", local::index(&self.host.config)));
+                if self.host.config.caller_sandbox.operator {
                     text.push_str("\nTerminal PNG and pointer: backmux_view. The user enables access with /view on.");
                 }
-                Ok(text_result(&self.masker.mask_str(&text)))
+                Ok(text_result(&self.host.masker.mask_str(&text)))
             }
             "backmux_describe" => {
                 let target = arguments
@@ -387,26 +376,37 @@ impl McpServer {
                     .ok_or_else(|| McpError::InvalidArg("missing 'target'".to_string()))?;
                 if let Some(action) = arguments.get("action") {
                     if target != "backmux" {
-                        return Err(catalog::invalid("Use action with target backmux."));
+                        return Err(invalid("Use action with target backmux."));
                     }
-                    return self.config.describe_action(
-                        action
-                            .as_str()
-                            .ok_or_else(|| catalog::invalid("Expected an action name."))?,
-                    );
+                    return Ok(text_result(
+                        &self
+                            .host
+                            .config
+                            .describe_action(
+                                action
+                                    .as_str()
+                                    .ok_or_else(|| invalid("Expected an action name."))?,
+                            )?
+                            .to_string(),
+                    ));
                 }
-                if target == "backmux_view" && self.config.caller_sandbox.operator {
+                if target == "backmux_view" && self.host.config.caller_sandbox.operator {
                     return Ok(text_result(&view::definition().to_string()));
                 }
                 if target.starts_with("backmux_") {
-                    if let Some(schema) = discovery_tools()
+                    if let Some(schema) = tools_for(&self.host.config)
                         .into_iter()
                         .find(|tool| tool["name"] == target)
                     {
                         return Ok(text_result(&schema.to_string()));
                     }
                 }
-                handle_describe(target, &mut self.pool, self.vault.as_ref(), &self.masker)
+                handle_describe(
+                    target,
+                    &mut self.pool,
+                    self.host.vault.as_ref(),
+                    &self.host.masker,
+                )
             }
             "backmux_call" => {
                 let target = arguments
@@ -417,9 +417,7 @@ impl McpServer {
                     || arguments.get("background").is_some_and(|v| !v.is_boolean())
                     || arguments.get("arguments").is_some_and(|v| !v.is_object())
                 {
-                    return Err(catalog::invalid(
-                        "Invalid action, arguments or background value.",
-                    ));
+                    return Err(invalid("Invalid action, arguments or background value."));
                 }
                 if arguments.as_object().unwrap().keys().any(|k| {
                     !matches!(
@@ -427,7 +425,7 @@ impl McpServer {
                         "target" | "action" | "args" | "arguments" | "background"
                     )
                 }) {
-                    return Err(catalog::invalid("Unknown backmux_call field."));
+                    return Err(invalid("Unknown backmux_call field."));
                 }
                 if target == "backmux" {
                     return self.local_call(&arguments);
@@ -436,11 +434,11 @@ impl McpServer {
                     .iter()
                     .any(|k| arguments.get(k).is_some())
                 {
-                    return Err(catalog::invalid("Use arguments for upstream tools."));
+                    return Err(invalid("Use arguments for upstream tools."));
                 }
                 let (server, tool) = target
                     .split_once('/')
-                    .ok_or_else(|| catalog::invalid("Use backmux or server/tool."))?;
+                    .ok_or_else(|| invalid("Use backmux or server/tool."))?;
                 self.pool.call_tool(
                     server,
                     tool,
@@ -448,55 +446,13 @@ impl McpServer {
                         .get("arguments")
                         .cloned()
                         .unwrap_or_else(|| json!({})),
-                    self.vault.as_ref(),
-                    &self.masker,
+                    self.host.vault.as_ref(),
+                    &self.host.masker,
                 )
             }
-            "backmux_msg" => handle_msg(
-                &arguments,
-                &self.config.backmux_bin,
-                &self.config.session_id,
-                &self.masker,
-                &self.config.caller_sandbox,
-            ),
-            "backmux_delegate" => {
-                let agent = arguments
-                    .get("agent")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| McpError::InvalidArg("missing 'agent'".to_string()))?;
-                let message = arguments
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| McpError::InvalidArg("missing 'message'".to_string()))?;
-                let harness = arguments.get("harness").and_then(Value::as_str);
-                let mut options = Vec::new();
-                for key in ["host", "cwd"] {
-                    if let Some(value) = arguments.get(key) {
-                        if !self.config.control
-                            || self.config.caller_sandbox.sandboxed
-                            || harness.is_none_or(|h| h.trim().is_empty())
-                        {
-                            return Err(catalog::invalid(
-                                "Use host and cwd with --control and a harness.",
-                            ));
-                        }
-                        let value = value
-                            .as_str()
-                            .filter(|v| !v.is_empty() && !v.starts_with('-'))
-                            .ok_or_else(|| catalog::invalid("Invalid host or cwd."))?;
-                        options.extend([format!("--{key}"), value.into()]);
-                    }
-                }
-                delegate_to(
-                    agent,
-                    message,
-                    harness,
-                    &self.config.backmux_bin,
-                    &self.config.session_id,
-                    &self.masker,
-                    &self.config.caller_sandbox,
-                    &options,
-                )
+            "backmux_msg" | "backmux_delegate" => {
+                let action = if name == "backmux_msg" { "message.send" } else { "agent.delegate" };
+                msg_tool::content(self.host.call(action, arguments, Some(false))?)
             }
             other => Err(McpError::NotFound(format!(
                 "Unknown tool {other}. Use tools/list to see available tools."
@@ -517,12 +473,4 @@ fn write_response<W: Write>(writer: &mut W, resp: &JsonRpcResponse) -> Result<()
 #[cfg(test)]
 mod tests;
 
-/// The receiving compositor validates requests independently of the client.
-pub fn valid_workspace_request(name: &str, args: &Value) -> bool {
-    catalog::registry().iter().any(|a| {
-        a["name"] == name
-            && (a["group"] == "workspace" && !name.ends_with(".open")
-                || matches!(name, "layout.load" | "layout.save"))
-            && catalog::valid(&a["inputSchema"], args)
-    })
-}
+pub use crate::api::valid_workspace_request;

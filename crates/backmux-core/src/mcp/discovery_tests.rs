@@ -1,13 +1,13 @@
 //! Unit tests for MCP discovery, call filtering, and delegate sandbox enforcement.
 
-use super::{build_delegate_launch_args, handle_delegate};
+use super::handle_delegate;
 use crate::mcp::bridge::CallerSandboxPolicy;
 use crate::mcp::registry::McpError;
 use crate::vault::mask::SecretMasker;
 
 #[test]
 fn backmux_call_blocks_disallowed_subcommands_and_secret_flag() {
-    let cfg = crate::mcp::McpServerConfig::default();
+    let cfg = crate::api::Config::default();
     let blocked = [
         vec!["secret", "rm", "demo"],
         vec!["secret", "get", "demo"],
@@ -23,7 +23,7 @@ fn backmux_call_blocks_disallowed_subcommands_and_secret_flag() {
         let args: Vec<String> = case.iter().map(|s| (*s).to_string()).collect();
         let err = cfg.check(&args).unwrap_err();
         assert!(
-            matches!(err, McpError::InvalidArg(_)),
+            matches!(err, crate::api::Error::InvalidArg(_)),
             "expected InvalidArg for {case:?}, got {err:?}"
         );
     }
@@ -42,29 +42,6 @@ fn backmux_delegate_rejects_unknown_harness_and_enforces_sandbox_policy() {
     let err2 =
         handle_delegate("worker1", "hi", Some("-o"), "backmux", "s1", &masker, &none).unwrap_err();
     assert!(matches!(err2, McpError::InvalidArg(_)));
-
-    let sb = CallerSandboxPolicy {
-        sandboxed: true,
-        operator: false,
-        launch_policy_name: Some("default".into()),
-        live_policy: None,
-        cwd: None,
-        delegated_ids: Default::default(),
-    };
-    assert_eq!(
-        build_delegate_launch_args("w1", "claude", &sb),
-        vec![
-            "acp",
-            "--serve",
-            "--name",
-            "w1",
-            "--sandbox",
-            "--policy",
-            "default",
-            "--agent",
-            "claude"
-        ]
-    );
 
     let deny_spec =
         crate::acp::policy::parse_policy_text("noexec", "permission execute deny\n").unwrap();

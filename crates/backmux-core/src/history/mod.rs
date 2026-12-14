@@ -1,22 +1,25 @@
 //! History identifiers are resolved against the caller's project on every read.
 //! No client-supplied identifier is used as a pathname or launch command.
 mod adapter;
+mod conversation;
+pub(crate) use conversation::preview;
 mod databases;
 mod files;
 mod recordings;
 
 use crate::acp::{
-    event_log::{latest_segment, segment_path, EventDir, EventLog},
+    event_log::{segment_path, segments},
+    probe::CancelPipe,
     harnesses::{find_harness, same_harness_or_id},
     registry::{self, AgentAvailability, Platform},
 };
-use crate::ui::{format_ui::sanitize_agent_text, session_mgr};
+use crate::{acp::records,agent_text::sanitize_agent_text};
 use crate::vault::{mask::SecretMasker, Vault};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::Arc,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -87,7 +90,7 @@ pub(crate) struct Catalog<'a> {
     masker: Option<SecretMasker>,
     pub sessions: Vec<Session>,
     pub warnings: Vec<String>,
-    cancel: &'a AtomicBool,
+    cancel: &'a Arc<CancelPipe>,
     pub sandboxed: bool,
 }
 
@@ -102,7 +105,7 @@ impl<'a> Catalog<'a> {
     pub fn open(
         store: &Path,
         cwd: &Path,
-        cancel: &'a AtomicBool,
+        cancel: &'a Arc<CancelPipe>,
         sandboxed: bool,
     ) -> Result<Self, String> {
         let home = registry::resolve_home_dir()?;
@@ -182,7 +185,7 @@ impl<'a> Catalog<'a> {
         let wanted =
             |kind: &str| only.is_none_or(|id| id.split_once(':').is_some_and(|(k, _)| k == kind));
         if wanted("backmux") && store.is_absolute() {
-            for b in session_mgr::list_project_sessions(store, |p| self.matches(p)) {
+            for b in records::list_project_sessions(store, |p| self.matches(p)) {
                 if b.host.is_some()
                     || !b
                         .broker_id
@@ -192,21 +195,27 @@ impl<'a> Catalog<'a> {
                     continue;
                 }
                 let base = store.join("logs").join(format!("{}.acp", b.broker_id));
-                let Some(last) = latest_segment(&base).ok().flatten() else {
+                let Ok(available) = segments(&base) else {
                     continue;
                 };
-                for n in 1..=last {
+                let latest = available.first().copied();
+                for n in available {
                     let path = segment_path(&base, n);
                     if !regular(&path) {
                         continue;
                     }
                     let key = format!("{}:{n}", b.broker_id);
+                    let title = if Some(n) == latest {
+                        b.display_title()
+                    } else {
+                        records::first_prompt(&path).unwrap_or_else(|| format!("{} · Log {n}",b.broker_id))
+                    };
                     self.push(
                         "backmux",
                         &key,
                         &b.harness,
                         Path::new(&b.cwd),
-                        &b.display_title(),
+                        &title,
                         modified(&path),
                         Source::Broker(path),
                     );
@@ -217,7 +226,7 @@ impl<'a> Catalog<'a> {
             self.scan_recordings(store);
         }
         if !only.is_some_and(|id| id.starts_with("backmux:") || id.starts_with("terminal:")) {
-            let mut reg = registry::load_registry_env_cancellable(&self.home, self.cancel);
+            let mut reg = registry::load_registry_env_cancellable(&self.home, self.cancel.flag());
             for builtin in registry::builtin_fallback_registry().agents {
                 if !reg
                     .agents
@@ -231,7 +240,7 @@ impl<'a> Catalog<'a> {
             let entries =
                 registry::detect_registry_agents(&reg, &path, &self.home, &Platform::current());
             for e in entries {
-                if self.cancel.load(Ordering::Relaxed) {
+                if self.cancel.is_cancelled() {
                     return;
                 }
                 let id = &e.agent.id;
@@ -270,24 +279,7 @@ impl<'a> Catalog<'a> {
     pub fn read(&self, s: &Session) -> Result<Vec<Turn>, String> {
         let mut turns = Turns::default();
         match &s.source {
-            Source::Broker(path) => {
-                EventLog::stream_from(path, 0, |r| {
-                    if r.dir == EventDir::C2a {
-                        if let Some(t) = session_mgr::extract_prompt_text(&r.msg) {
-                            turns.add("user", &t)
-                        }
-                    } else if r.dir == EventDir::A2c && r.msg["method"] == "session/update" {
-                        let u = &r.msg["params"]["update"];
-                        if u["sessionUpdate"] == "agent_message_chunk" {
-                            if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
-                                turns.chunk("assistant", t)
-                            }
-                        }
-                    }
-                    !self.cancel.load(Ordering::Relaxed)
-                })
-                .map_err(|_| "Cannot read the broker log.")?;
-            }
+            Source::Broker(path) => conversation::broker(path, self.cancel, &mut turns)?,
             Source::Recording(path) => self.read_recording(path, &mut turns)?,
             Source::Json(path) => self.read_file(s, path, &mut turns)?,
             Source::OpenCode(path) => databases::read_opencode(path, s, &mut turns)?,
@@ -322,7 +314,7 @@ fn modified(path: &Path) -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 fn time(s: &str) -> u64 {
-    session_mgr::parse_rfc3339_ms(s).unwrap_or(0)
+    records::parse_rfc3339_ms(s).unwrap_or(0)
 }
 
 pub(crate) fn snippet(text: &str, query: &str) -> Option<String> {

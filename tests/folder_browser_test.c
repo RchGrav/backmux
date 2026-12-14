@@ -45,7 +45,17 @@ static void send_str(struct folder_browser *fb, const char *s) {
         CHECK(folder_browser_key(fb, (const unsigned char *)p, 1) == FB_OPEN);
 }
 
+static void test_field_rejects_invalid_text(void) {
+    char field[32] = "";
+    const unsigned char input[] = "a\xc0\xaf" "b\xed\xa0\x80" "c\xf4\x90\x80\x80" "d\xe2\x9c\x93\xe2";
+    size_t pos = 0;
+    CHECK(mux_field_key(field, sizeof(field) - 1, &pos, input, sizeof(input) - 1, NULL) == FIELD_CHANGED);
+    CHECK(!strcmp(field, "abcd✓"));
+    CHECK(pos == strlen(field));
+}
+
 int main(void) {
+    test_field_rejects_invalid_text();
     char tmpl[] = "/tmp/backmux-fb-test.XXXXXX";
     char *root = mkdtemp(tmpl);
     CHECK(root != NULL);

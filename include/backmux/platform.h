@@ -147,7 +147,8 @@ int backmux_shell_resolve(const char *value, char *out, size_t n);
  * EVFILT_VNODE) with an exact deadline. Always arm watches BEFORE checking
  * the guarded state so changes between the check and the wait stay queued. */
 #define BACKMUX_EVENT_WATCH_MAX_FDS 4
-#define BACKMUX_EVENT_WATCH_MAX_VNODES 4
+/* A link watches its directories, chat logs and inbox on macOS. */
+#define BACKMUX_EVENT_WATCH_MAX_VNODES 40
 
 enum backmux_event_mask {
     BACKMUX_EVENT_NONE    = 0,
@@ -168,6 +169,7 @@ struct backmux_event_watch {
     short extra_revents[BACKMUX_EVENT_WATCH_MAX_FDS];
     int nextra_fds;
     bool watching_path; /* at least one file or directory watch is active */
+    bool paths_changed; /* directory watches may need to follow new paths */
     bool watching_pid;  /* process exit watch is currently armed */
     char subdir_name[32]; /* optional exact subdir name filter (Linux IN_ISDIR / macOS stat) */
     char subdir_path[BACKMUX_PATH_MAX]; /* full `<dir>/<subdir_name>` path for macOS filter */
@@ -178,13 +180,16 @@ void backmux_event_watch_init(struct backmux_event_watch *w);
  * Returns its slot index (0..BACKMUX_EVENT_WATCH_MAX_FDS-1) or -1. */
 int backmux_event_watch_add_fd(struct backmux_event_watch *w, int fd);
 void backmux_event_watch_remove_fd(struct backmux_event_watch *w, int slot);
-/* Watch a file for writes/truncation/deletion (Linux uses path; macOS uses fd
- * when >= 0 or opens path with O_EVTONLY). Returns true if armed. */
+/* Watch a file for writes, truncation or deletion. Pass a null path to watch
+ * a borrowed descriptor. Linux resolves that descriptor through /proc/self/fd. */
 bool backmux_event_watch_add_file(struct backmux_event_watch *w, int fd, const char *path);
 /* Watch a directory for atomic rename, close-write, or unlink. Returns true if armed. */
 bool backmux_event_watch_add_dir(struct backmux_event_watch *w, const char *dir_path);
 /* Watch a directory for creation/rename/close-write/unlink (includes IN_CREATE). */
 bool backmux_event_watch_add_dir_create(struct backmux_event_watch *w, const char *dir_path);
+/* Watch directory entries and, on Linux, changes to file contents. Opening
+ * a writable file for locking and closing it does not count as a change. */
+bool backmux_event_watch_add_dir_updates(struct backmux_event_watch *w, const char *dir_path);
 /* Watch a parent directory ONLY for creation/rename of a specific subdirectory
  * (`target_subdir`, e.g. ".config" or "backmux"): on Linux, non-directory and
  * unrelated-name inotify events are discarded without waking callers. */

@@ -204,6 +204,12 @@ assert texts[7].endswith("] survive-exit-2"), texts[6:]
 assert texts[8].endswith("] while-down secret=super-secret-value-xyz"), texts[6:]
 PY
 
+# Delivered text must have the same protection as the queued text.
+for received in "$("$BM" msg alpha --received)" "$("$BM" msg alpha --received "$MID_D1")"; do
+  [[ "$received" == *'[secret:TEST_SECRET]'* ]] || fail "Missing mask after delivery"
+  [[ "$received" != *'super-secret-value-xyz'* ]] || fail "Delivered message included a vault value"
+done
+
 # ---- 5. MCP backmux_msg running as real child of alpha (no --as bypass) ----
 LOG2="$TEST_ROOT/agent2.jsonl"
 GATE2="$TEST_ROOT/gate2"

@@ -228,7 +228,7 @@ EOF
     -e "PATH=$h1/bin:/usr/bin:/bin" -e USER=fruser \
     -e "BACKMUX_ACP_REGISTRY_FILE=$REG_BIG" \
     -- "$BM" interface >/dev/null) || fail "detach fr1-$tag failed"
-  expect "$h1" "fr1-$tag" 'Start with Claude Code? (installed, signed in)'
+  expect "$h1" "fr1-$tag" 'Start with Claude Code? (installed, sign-in unverified)'
   send_case "$h1" "fr1-$tag" -k Enter
   pick_default_access "$h1" "fr1-$tag"
   expect "$h1" "fr1-$tag" 'What should bare backmux open?'
@@ -350,12 +350,13 @@ EOF
 
   # 5a. /agent lists Claude Code under Installed (NOT Available to install).
   send_case "$h5" "fr5-$tag" '/agent' --enter
-  expect "$h5" "fr5-$tag" 'downloads its adapter when started'
+  expect "$h5" "fr5-$tag" 'needs adapter'
   local s5a
   s5a="$(peek_case "$h5" "fr5-$tag")"
   grep -q 'Installed' <<<"$s5a" || fail "fr5-$tag /agent missing Installed heading: $s5a"
-  grep -q 'Claude Code  installed · downloads its adapter when started' <<<"$s5a" \
-    || fail "fr5-$tag /agent did not mark Claude Code installed: $s5a"
+  grep -q 'Claude Code  *needs adapter' <<<"$s5a" \
+    || fail "fr5-$tag /agent did not show the missing Claude Code adapter: $s5a"
+  grep -q 'Enter Get adapter' <<<"$s5a" || fail "fr5-$tag /agent did not offer the adapter: $s5a"
   send_case "$h5" "fr5-$tag" -k Escape
 
   # 5b. /wizard checks all polished requirements.
@@ -469,7 +470,7 @@ if peek_case "$hb" fr-bare | grep -q 'chat ->'; then
 fi
 send_case "$hb" fr-bare -k C-Space -k '/'
 expect "$hb" fr-bare 'Start with Google Antigravity?'
-expect "$hb" fr-bare 'Google Antigravity (installed, signed in)'
+expect "$hb" fr-bare 'Google Antigravity (installed, sign-in unverified)'
 end_case "$hb" fr-bare
 
 # 8. Bare `backmux` with `agent-features off` and `wizard` unset treats setup as

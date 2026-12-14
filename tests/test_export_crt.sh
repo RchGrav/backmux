@@ -137,15 +137,18 @@ open_crtrec_in_manager() {
 "$BM" manager export plainsh html "$TEST_ROOT/plainsh.html" || fail "plainsh html export failed"
 grep -q '"widths":\[\[0,92\]\]' "$TEST_ROOT/plainsh.html" || fail "plainsh HTML missing stored width 92"
 
-# 6. Record Manager TUI: mouse capture stays off on list, turns on for Save Export;
-#    button-1 click toggles [x] CRT view, wheel-up over it does NOT toggle;
-#    archive and log omit CRT view.
+# Tab clicks keep the filter. Only a left click changes the CRT checkbox.
+# Archive and log exports omit the checkbox.
 "$BM" config unset export-crt >/dev/null || fail "config unset export-crt failed"
 open_crtrec_in_manager tui 100 24
 
-# Mouse reporting must stay OFF on the standalone Record Manager list.
-if "$BM" send tui --mouse "click,2,2" >/dev/null 2>&1; then
-  fail "standalone Record Manager list unexpectedly enabled mouse reporting"
+if [ "$HAVE_PYTHON3" -eq 1 ]; then
+  read -r cx cy < <(text_at tui 'Running 0') || fail "could not locate Running"
+  "$BM" send tui --mouse "click,$cx,$cy" || fail "could not select Running"
+  "$BM" wait tui --match 'No row in this tab matches the filter' --timeout 5000 >/dev/null || fail "Running did not keep the filter"
+  read -r cx cy < <(text_at tui 'Ended 1') || fail "could not locate Ended"
+  "$BM" send tui --mouse "click,$cx,$cy" || fail "could not select Ended"
+  "$BM" wait tui --match 'x Export' --timeout 5000 >/dev/null || fail "Ended did not restore the recording"
 fi
 
 "$BM" send tui x || fail "x failed"
@@ -270,6 +273,20 @@ for y in range(340, 440):
         if max(r, g, b) > 140:
             bright += 1
 assert bright > 500, f"expected rendered text in center of CRT MP4, found only {bright} bright pixels"
+PY
+    # A program can switch to the alternate screen and exit between two video frames.
+    "$BM" detach --name shortvideo --size 80 24 -- sh -c '
+      printf "\033[?1049h\033[2J\033[?25l\033[12;20H\033[107;30mSHORT ALTERNATE SCREEN RECORDING\033[0m"
+    ' >/dev/null || fail "could not start shortvideo"
+    "$BM" wait shortvideo --exit --timeout 5000 >/dev/null || fail "shortvideo did not exit"
+    "$BM" manager export shortvideo video "$TEST_ROOT/short.mp4" --no-crt || fail "short MP4 export failed"
+    ffmpeg -nostdin -v error -i "$TEST_ROOT/short.mp4" -f rawvideo -pix_fmt gray "$TEST_ROOT/short.gray"
+    python3 - "$TEST_ROOT/short.gray" <<'PY' || fail "MP4 lost the final screen"
+from pathlib import Path
+import sys
+last = Path(sys.argv[1]).read_bytes()[-1280 * 768:]
+assert len(last) == 1280 * 768
+assert sum(pixel > 180 for pixel in last) > 1000
 PY
   else
     echo "test_export_crt: skipping MP4 pixel inspection (python3 unavailable)"

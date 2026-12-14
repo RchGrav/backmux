@@ -1,0 +1,255 @@
+//! Render compiled help for the current reader or for action discovery.
+//! Only a narrow terminal needs additional line breaks.
+mod layout;
+
+#[derive(Default)]
+struct Reader {
+    full: bool,
+    agent: bool,
+    inside: bool,
+    vars: Vec<(String, String)>,
+}
+
+const KEYS: &[&str] = &[
+    "name",
+    "name_raw",
+    "parent",
+    "parent_raw",
+    "last_from",
+    "last_from_raw",
+    "last_at",
+    "inbox",
+    "inbox_raw",
+    "next",
+    "chat",
+];
+
+impl Reader {
+    fn block(&self, line: &str) -> Option<bool> {
+        let tags = line
+            .trim_end_matches('\n')
+            .strip_prefix('[')?
+            .strip_suffix(']')?;
+        if tags.is_empty() {
+            return None;
+        }
+        let (mut agent, mut inside) = (None, None);
+        for tag in tags.split(' ').filter(|tag| !tag.is_empty()) {
+            match tag {
+                "agent" => agent = Some(true),
+                "person" => agent = Some(false),
+                "inside" => inside = Some(true),
+                "outside" => inside = Some(false),
+                "all" => (),
+                _ => return None,
+            }
+        }
+        Some(
+            self.full
+                || (agent.is_none_or(|a| a == self.agent)
+                    && inside.is_none_or(|i| i == self.inside)),
+        )
+    }
+
+    fn fill(&self, mut line: &str, out: &mut String) -> bool {
+        while let Some((prefix, rest)) = line.split_once('{') {
+            out.push_str(prefix);
+            if let Some((expr, suffix)) = rest.split_once('}') {
+                let key = expr.strip_prefix('!').unwrap_or(expr);
+                if KEYS.contains(&key) {
+                    if self.full {
+                        return false;
+                    }
+                    let value = self
+                        .vars
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map_or("", |(_, v)| v.as_str());
+                    if expr.starts_with('!') != value.is_empty() {
+                        return false;
+                    }
+                    out.push_str(value);
+                    line = suffix;
+                    continue;
+                }
+            }
+            // Examples can contain JSON, shell variables and literal braces.
+            out.push('{');
+            line = rest;
+        }
+        out.push_str(line);
+        true
+    }
+
+    fn render(&self, lines: impl IntoIterator<Item = impl AsRef<str>>, columns: usize) -> String {
+        let mut show = true;
+        let mut page = String::new();
+        let mut filled = String::new();
+        for line in lines {
+            let line = line.as_ref();
+            if let Some(visible) = self.block(line) {
+                show = visible;
+                continue;
+            }
+            if !show {
+                continue;
+            }
+            filled.clear();
+            if !self.fill(line, &mut filled) {
+                continue;
+            }
+            page.push_str(&filled);
+        }
+        if (20..80).contains(&columns) {
+            layout::narrow(&page, columns)
+        } else {
+            page
+        }
+    }
+}
+
+#[cfg(not(test))]
+mod platform {
+    use super::Reader;
+    use libc::c_char;
+    use std::{
+        ffi::{CStr, CString},
+        io::{self, Write},
+        slice,
+    };
+
+    #[repr(C)]
+    struct Var {
+        key: *const c_char,
+        value: *const c_char,
+    }
+    #[repr(C)]
+    struct View {
+        full: bool,
+        agent: bool,
+        inside: bool,
+        _operator_role: bool,
+        vars: *const Var,
+        count: usize,
+    }
+
+    extern "C" {
+        fn backmux_help_lines(name: *const c_char) -> *const *const c_char;
+    }
+
+    // The compiled page is immutable, ends with a null pointer and remains valid until exit.
+    unsafe fn render(mut lines: *const *const c_char, reader: Reader, cols: usize) -> String {
+        let source = std::iter::from_fn(|| {
+            let line = *lines;
+            if line.is_null() {
+                return None;
+            }
+            lines = lines.add(1);
+            Some(CStr::from_ptr(line).to_string_lossy())
+        });
+        reader.render(source, cols)
+    }
+
+    pub(crate) fn command(verb: &str) -> Option<String> {
+        let name = CString::new(format!("commands/{verb}")).ok()?;
+        unsafe {
+            let lines = backmux_help_lines(name.as_ptr());
+            if lines.is_null() {
+                return None;
+            }
+            Some(render(
+                lines,
+                Reader {
+                    full: true,
+                    ..Default::default()
+                },
+                0,
+            ))
+        }
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn bm_print_help(lines: *const *const c_char, view: *const View) {
+        let mut reader = Reader {
+            full: true,
+            ..Default::default()
+        };
+        if let Some(v) = view.as_ref() {
+            reader.full = v.full;
+            reader.agent = v.agent;
+            reader.inside = v.inside;
+            if !v.vars.is_null() {
+                for var in slice::from_raw_parts(v.vars, v.count) {
+                    let key = CStr::from_ptr(var.key).to_string_lossy().into_owned();
+                    let value = if var.value.is_null() {
+                        String::new()
+                    } else {
+                        CStr::from_ptr(var.value).to_string_lossy().into_owned()
+                    };
+                    reader.vars.push((key, value));
+                }
+            }
+        }
+        let mut ws: libc::winsize = std::mem::zeroed();
+        let cols = if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0 {
+            ws.ws_col as usize
+        } else {
+            0
+        };
+        let text = render(lines, reader, cols);
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(text.as_bytes());
+        let _ = out.flush();
+    }
+}
+#[cfg(not(test))]
+pub(crate) use platform::command;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use unicode_width::UnicodeWidthStr;
+    #[test]
+    fn preserve_literals_and_filter_each_readers_page() {
+        let lines = [
+            "[agent inside]\n",
+            "Hello {name}\n",
+            "{!name}Choose a name\n",
+            "[person]\n",
+            "person\n",
+            "[all]\n",
+            "[literal]\n",
+            "{\"a\":{\"b\":1}}\n",
+        ];
+        let mut reader = Reader {
+            agent: true,
+            inside: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            reader.render(lines, 0),
+            "Choose a name\n[literal]\n{\"a\":{\"b\":1}}\n"
+        );
+        reader.vars.push(("name".into(), "demo".into()));
+        assert!(reader.render(lines, 0).starts_with("Hello demo\n"));
+        reader.full = true;
+        assert_eq!(
+            reader.render(lines, 0),
+            "person\n[literal]\n{\"a\":{\"b\":1}}\n"
+        );
+    }
+
+    #[test]
+    fn narrow_prose_wraps_by_cells_and_command_examples_stay_verbatim() {
+        let text = "    Choose a provider with a model named 漢字.\n";
+        let cmd = "  backmux bmux bmux.help '{\"method\":\"bmux.sessions.changes\"}'\n";
+        let r = Reader::default();
+        assert_eq!(r.render([text, cmd], 0), format!("{text}{cmd}"));
+        let wrapped = r.render([text], 24);
+        assert!(wrapped
+            .lines()
+            .all(|l| l.width() <= 24 && l.starts_with("    ")));
+        assert!(wrapped.split_whitespace().eq(text.split_whitespace()));
+        assert_eq!(r.render([cmd], 24), cmd);
+    }
+}

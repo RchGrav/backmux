@@ -2,14 +2,18 @@
 //! broker sends to the controller only.
 //!
 //! The box renders above the input box while the input box keeps focus.
-//! Answering takes only `Alt+1` through `Alt+9`; plain digits, `Enter`, and
-//! `Esc` never answer a permission request.
+//! Alt+1 through Alt+9 choose an option. Alt+0 dismisses a v2 request.
+//! Plain digits, Enter and Esc never approve a request.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde_json::{json, Value};
 
-use super::tools::{kind_verb, ToolCall};
+use super::{
+    format_ui::sanitize_agent_text,
+    input_wrap::display_width,
+    tools::{kind_verb, ToolCall},
+};
 
 /// One option of a permission request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,16 +63,24 @@ pub struct PermissionBox {
     pub request_id: Value,
     pub tool: ToolCall,
     pub options: Vec<PermOption>,
+    pub allow_dismiss: bool,
+    pub origin: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    cwd: Option<String>,
 }
 
 impl PermissionBox {
     /// A box for the request `params`; `known` is the tool call as its
     /// earlier updates describe it, if any.
     pub fn new(request_id: Value, params: &Value, known: Option<&ToolCall>) -> Self {
+        let call = crate::acp::activity::permission_call(params);
         let mut tool = known
             .cloned()
-            .unwrap_or_else(|| ToolCall::from_update(&params["toolCall"]));
-        tool.apply(&params["toolCall"]);
+            .unwrap_or_else(|| ToolCall::from_update(&call));
+        if known.is_some() {
+            tool.apply(&call);
+        }
         let options = params["options"]
             .as_array()
             .into_iter()
@@ -83,12 +95,18 @@ impl PermissionBox {
             request_id,
             tool,
             options,
+            allow_dismiss: false,
+            origin: None,
+            title: params["title"].as_str().map(sanitize_agent_text),
+            description: params["description"].as_str().map(sanitize_agent_text),
+            cwd: params["subject"]["cwd"].as_str().map(sanitize_agent_text),
         }
     }
 
     /// Handles an `Alt+1`..`Alt+9` choice: `Some` when the option exists.
     pub fn key(&mut self, key: PermKey) -> Option<Answer> {
         match key {
+            PermKey::Number(0) if self.allow_dismiss => Some(Answer::Cancelled),
             PermKey::Number(k) => self
                 .options
                 .get(k.checked_sub(1)?)
@@ -104,43 +122,57 @@ impl PermissionBox {
 
     /// The box's rows, each `width` columns wide.
     pub fn lines(&self, width: u16) -> Vec<Line<'static>> {
-        let w = usize::from(width.max(20));
+        let w = usize::from(width.max(5));
         let inner = w - 4;
         let frame = Style::default().fg(Color::Yellow);
         let edge = |left: &str, label: &str, right: &str| {
-            let label: String = label.chars().take(w - 4).collect();
-            let fill = w.saturating_sub(label.chars().count() + 3);
+            let label = super::tool_view::truncate_to_width(label, w - 3);
+            let fill = w.saturating_sub(display_width(&label) + 3);
             Line::from(Span::styled(
                 format!("{left}─{label}{}{right}", "─".repeat(fill)),
                 frame,
             ))
         };
         let row = |spans: Vec<Span<'static>>| {
-            let used: usize = spans.iter().map(|s| s.content.chars().count()).sum();
+            let used: usize = spans.iter().map(|s| display_width(&s.content)).sum();
             let mut all = vec![Span::styled("│ ", frame)];
             all.extend(spans);
             all.push(Span::raw(" ".repeat(inner.saturating_sub(used))));
             all.push(Span::styled(" │", frame));
             Line::from(all)
         };
-        let fit = |s: &str| -> String {
-            if s.chars().count() <= inner {
-                s.to_string()
-            } else {
-                s.chars().take(inner - 1).chain(['…']).collect()
+        let fit = |s: &str| super::tool_view::truncate_to_width(&s.replace('\n', " "), inner);
+        let mut rows = vec![edge("╭", " Permission request ", "╮")];
+        let mut detail = |text: &str, style: Style| {
+            for part in super::tool_view::wrap(text, inner) {
+                rows.push(row(vec![Span::styled(fit(&part), style)]));
             }
         };
-        let mut rows = vec![edge("╭", " Permission request ", "╮")];
-        let head = format!("{} {}", kind_verb(&self.tool.kind), self.tool.title);
-        rows.push(row(vec![Span::styled(
-            fit(&head),
-            Style::default().add_modifier(Modifier::BOLD),
-        )]));
+        let strong = Style::default().add_modifier(Modifier::BOLD);
+        let dim = Style::default().fg(Color::DarkGray);
+        if let Some(origin) = &self.origin {
+            detail(origin, frame);
+        }
+        if let Some(title) = &self.title {
+            detail(title, strong);
+        }
+        if let Some(desc) = &self.description {
+            detail(desc, dim);
+        }
+        if self.title.is_none() || self.tool.title != "tool call" {
+            let line = self.tool.line();
+            let head = if line.verb.is_empty() {
+                line.title
+            } else {
+                format!("{} {}", kind_verb(&self.tool.kind), line.title)
+            };
+            detail(&head, strong);
+        }
         if let Some(subject) = self.tool.subject().filter(|s| *s != self.tool.title) {
-            rows.push(row(vec![Span::styled(
-                fit(&subject),
-                Style::default().fg(Color::DarkGray),
-            )]));
+            detail(&subject, dim);
+        }
+        if let Some(cwd) = &self.cwd {
+            detail(cwd, dim);
         }
         for (i, o) in self.options.iter().enumerate() {
             let number = if i < 9 {
@@ -154,7 +186,12 @@ impl PermissionBox {
                 style,
             )]));
         }
-        rows.push(edge("╰", " Alt+1 to Alt+9 to choose ", "╯"));
+        let hint = if self.allow_dismiss {
+            " Alt+0 Dismiss "
+        } else {
+            " Alt+1 to Alt+9 to choose "
+        };
+        rows.push(edge("╰", hint, "╯"));
         rows
     }
 }

@@ -380,7 +380,7 @@ pub unsafe extern "C" fn bm_mcp_check_direct(
                 }
             }
         }
-        let config = McpServerConfig {
+        let config = crate::api::Config {
             verbs: vec![argv[0].clone()],
             control: true,
             ..Default::default()

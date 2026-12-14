@@ -81,6 +81,8 @@ impl CancelPipe {
         }
     }
 
+    pub(crate) fn flag(&self) -> &AtomicBool { &self.cancelled }
+
     pub fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
@@ -259,34 +261,27 @@ pub(crate) fn read_response_for_id(
     deadline: Instant,
     cancel: &CancelPipe,
 ) -> Result<Value, ReadErr> {
-    read_with_notifications(stdout_fd, buf, expected_id, deadline, cancel, |_| {})
+    loop {
+        if let Some(value) = read_message(stdout_fd, buf, deadline, cancel, None)? {
+            if value.get("method").is_none() && value["id"].as_u64() == Some(expected_id) {
+                return Ok(value);
+            }
+        }
+    }
 }
 
-pub(crate) fn read_with_notifications(
-    stdout_fd: RawFd, buf: &mut Vec<u8>, expected_id: u64, deadline: Instant,
-    cancel: &CancelPipe, mut notify: impl FnMut(&Value),
-) -> Result<Value, ReadErr> {
+/// Returns one complete message or `None` when the optional gateway signal
+/// arrives. The caller retains bytes belonging to later or partial messages.
+pub(crate) fn read_message(
+    stdout_fd: RawFd,
+    buf: &mut Vec<u8>,
+    deadline: Instant,
+    cancel: &CancelPipe,
+    signal: Option<&CancelPipe>,
+) -> Result<Option<Value>, ReadErr> {
     let mut chunk = [0u8; 4096];
+    let mut scanned = 0;
     loop {
-        while let Some(nl) = buf.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = buf.drain(..=nl).collect();
-            let text = String::from_utf8_lossy(&line);
-            let trimmed = text.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-                if val.get("method").is_none()
-                    && val.get("id").and_then(Value::as_u64) == Some(expected_id)
-                {
-                    return Ok(val);
-                }
-                notify(&val);
-            }
-        }
-        if buf.len() > MAX_LINE_BYTES {
-            return Err(ReadErr::Io("oversized ACP line".into()));
-        }
         if cancel.is_cancelled() {
             return Err(ReadErr::Cancelled);
         }
@@ -294,13 +289,31 @@ pub(crate) fn read_with_notifications(
         if rem.is_zero() {
             return Err(ReadErr::Timeout);
         }
-        let timeout_ms = rem.as_millis().min(i32::MAX as u128) as libc::c_int;
+        if signal.is_some_and(CancelPipe::is_cancelled) {
+            return Ok(None);
+        }
+        let newline = buf[scanned..].iter().position(|&b| b == b'\n').map(|n| n + scanned);
+        if newline.unwrap_or(buf.len()) > MAX_LINE_BYTES {
+            return Err(ReadErr::Io("oversized ACP line".into()));
+        }
+        if let Some(nl) = newline {
+            let value = serde_json::from_slice::<Value>(&buf[..nl]);
+            buf.drain(..=nl);
+            if let Ok(value) = value {
+                return Ok(Some(value));
+            }
+            scanned = 0;
+            continue;
+        }
+        scanned = buf.len();
+        let timeout_ms = rem.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as i32;
         let mut pfds = [
             libc::pollfd { fd: stdout_fd, events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: cancel.read_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd { fd: signal.map_or(-1, CancelPipe::read_fd), events: libc::POLLIN, revents: 0 },
         ];
-        // SAFETY: `pfds` points to 2 initialized `pollfd` entries.
-        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, timeout_ms) };
+        // SAFETY: all descriptors are borrowed for the duration of the call.
+        let rc = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as _, timeout_ms) };
         if rc < 0 {
             let err = io::Error::last_os_error();
             if err.kind() == ErrorKind::Interrupted {
@@ -376,5 +389,34 @@ pub(crate) fn write_rpc(stdin: &mut impl Write, msg: &Value) -> Result<(), Strin
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::BrokenPipe => Err("adapter closed input".to_string()),
         Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn gateway_arrival_and_cancellation_take_priority_over_buffered_responses() {
+        let cancel = CancelPipe::new().unwrap();
+        let signal = CancelPipe::new().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut buf = b"{\"id\":1}\n{\"id\":2}\n".to_vec();
+        signal.cancel();
+        assert!(read_message(-1, &mut buf, deadline, &cancel, Some(&signal)).unwrap().is_none());
+        assert_eq!(read_response_for_id(-1, &mut buf, 1, deadline, &cancel).unwrap()["id"], 1);
+        cancel.cancel();
+        assert!(matches!(read_message(-1, &mut buf, deadline, &cancel, None), Err(ReadErr::Cancelled)));
+        assert_eq!(buf, b"{\"id\":2}\n");
+    }
+
+    #[test]
+    fn oversized_lines_with_a_trailing_newline_are_rejected() {
+        let mut buf = vec![b' '; MAX_LINE_BYTES + 1];
+        buf.extend_from_slice(b"{}\n");
+        let cancel = CancelPipe::new().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert!(matches!(read_message(-1, &mut buf, deadline, &cancel, None), Err(ReadErr::Io(_))));
     }
 }

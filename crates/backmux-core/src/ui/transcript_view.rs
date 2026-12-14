@@ -33,6 +33,8 @@ pub enum DetailItem {
     UserPrompt { text: String, from_msg: bool },
     Reasoning(String),
     AgentMessage(String),
+    Terminal(Box<super::terminal_updates::TerminalOutput>),
+    Activity { label: String, text: String },
     ToolCall {
         id: String,
         line: ToolLine,
@@ -44,7 +46,11 @@ pub enum DetailItem {
 /// Chronological full-detail record of an agent session (live and replayed).
 #[derive(Debug, Default, Clone)]
 pub struct DetailedTranscript {
-    items: Vec<DetailItem>,
+    pub(super) items: Vec<DetailItem>,
+    pub(super) messages: super::session_messages::Messages,
+    pub(super) plans: std::collections::HashMap<(String, String), usize>,
+    pub(super) terminals: super::terminal_updates::Terminals,
+    tools: std::collections::HashMap<(String, String), usize>,
 }
 
 impl DetailedTranscript {
@@ -54,7 +60,7 @@ impl DetailedTranscript {
 
     /// Clears all recorded transcript items when starting a fresh session.
     pub fn clear(&mut self) {
-        self.items.clear();
+        *self = Self::default();
     }
 
     pub fn items(&self) -> &[DetailItem] {
@@ -112,6 +118,11 @@ impl DetailedTranscript {
         }
     }
 
+    /// Some v1 agents reuse a call ID in a later turn.
+    pub(super) fn start_tool(&mut self, id: &str) {
+        self.tools.remove(&(String::new(),id.to_string()));
+    }
+
     /// Inserts or updates a tool call with its latest line, full input, and full output.
     pub fn upsert_tool(&mut self, call: &ToolCall) {
         self.upsert_tool_with_line(call, call.line());
@@ -119,28 +130,27 @@ impl DetailedTranscript {
 
     /// Inserts or updates a tool call using a pre-formatted `ToolLine`.
     pub fn upsert_tool_with_line(&mut self, call: &ToolCall, line: ToolLine) {
+        self.session_tool("",call,line);
+    }
+
+    pub(super) fn session_tool(&mut self,sid:&str,call:&ToolCall,line:ToolLine) {
+        let key=(sid.to_string(),call.id.clone());
+        let position = self.tools.get(&key).copied();
+        if let Some(DetailItem::ToolCall {output,..}) = position.map(|i| &mut self.items[i]) {
+            if let Some((text, newline)) = call.appended_text() {
+                if newline { output.push('\n'); }
+                output.push_str(text);
+                return;
+            }
+        }
         let input = sanitize_agent_text(&format_tool_input(&call.raw_input));
         let output = sanitize_agent_text(&call.output_text());
-        for item in self.items.iter_mut().rev() {
-            match item {
-                DetailItem::UserPrompt { .. } => break,
-                DetailItem::ToolCall {
-                    id,
-                    line: cur_line,
-                    input: cur_input,
-                    output: cur_output,
-                } if !call.id.is_empty() && id == &call.id => {
-                    *cur_line = line;
-                    if !input.is_empty() {
-                        *cur_input = input;
-                    }
-                    if !output.is_empty() {
-                        *cur_output = output;
-                    }
-                    return;
-                }
-                _ => {}
-            }
+        if let Some(index) = position {
+            self.items[index] = DetailItem::ToolCall {id:call.id.clone(),line,input,output};
+            return;
+        }
+        if !call.id.is_empty() {
+            self.tools.insert(key, self.items.len());
         }
         self.items.push(DetailItem::ToolCall {
             id: call.id.clone(),
@@ -157,8 +167,13 @@ impl DetailedTranscript {
         let label_style = Style::default().fg(Color::Cyan);
         let mut out = Vec::new();
 
-        for (idx, item) in self.items.iter().enumerate() {
-            if idx > 0 {
+        for item in &self.items {
+            match item {
+                DetailItem::UserPrompt {text, ..} | DetailItem::Reasoning(text)
+                | DetailItem::AgentMessage(text) | DetailItem::Activity {text, ..} if text.is_empty() => continue,
+                _ => {}
+            }
+            if !out.is_empty() {
                 out.push(Line::from(""));
             }
             match item {
@@ -185,6 +200,13 @@ impl DetailedTranscript {
                                 .style(row_st),
                             );
                         }
+                    }
+                }
+                DetailItem::Terminal(display) => out.extend(display.lines(cols as u16)),
+                DetailItem::Activity { label, text } => {
+                    out.push(Line::from(Span::styled(sanitize_agent_text(label), label_style)));
+                    for part in wrap(&sanitize_agent_text(text.trim_end()), cols) {
+                        out.push(Line::from(part));
                     }
                 }
                 DetailItem::Reasoning(text) => {
@@ -421,7 +443,7 @@ pub(super) fn run_overlay(
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
                         if key.modifiers.contains(KeyModifiers::ALT)
-                            && matches!(key.code, KeyCode::Char('1'..='9'))
+                            && matches!(key.code, KeyCode::Char('0'..='9'))
                             && !agent.permission_overlay_lines(80).is_empty()
                         {
                             if let KeyCode::Char(c) = key.code {

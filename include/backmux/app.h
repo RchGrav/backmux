@@ -8,6 +8,29 @@
 #include <stdint.h>
 
 struct backmux_store;
+struct backmux_help_view;
+/* Borrow the null-terminated page and optional reader variables for this call. */
+void bm_print_help(const char *const *lines, const struct backmux_help_view *view);
+struct th_state;
+/* The renderer borrows the masked screen for one call. On success the
+ * caller owns *bytes and releases it with free() after reading *len bytes. */
+int bm_render_recording(const struct th_state *screen, bool png, unsigned char **bytes, size_t *len);
+/* The run index borrows both strings until output completes. Returns
+ * zero on success or a positive errno. */
+int bm_recording_runs(const char *directory, const char *id, bool json);
+/* The application opens a local log after checking the caller's scope.
+ * Both strings are borrowed only during open. On success the caller owns
+ * one snapshot until close. Each visit starts at the beginning of the
+ * same captured byte ranges. The sink borrows unmasked bytes for one call
+ * and returns false to stop. No callback or context survives the visit.
+ * Open and visit return zero or a positive errno. */
+struct bm_log_snapshot;
+typedef bool (*bm_log_sink)(void *ctx, bool stderr_stream, const unsigned char *bytes, size_t len);
+int bm_log_open(const char *directory, const char *id, struct bm_log_snapshot **out);
+int bm_log_visit(const struct bm_log_snapshot *snapshot, bm_log_sink sink, void *ctx);
+void bm_log_close(struct bm_log_snapshot *snapshot);
+/* Probe the local console transport for a new process. */
+bool bm_console_use_fifo(void);
 struct bm_console;
 struct bm_windows;
 /* Rust owns the table. The console borrows it on the compositor thread

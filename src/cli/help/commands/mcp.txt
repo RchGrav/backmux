@@ -25,6 +25,10 @@ The system policy does not grant root privileges. In access.self, mcp_euid
 identifies the server's effective user. The control field reports access
 to MCP controls. The interface shows who controls the ACP session.
 
+Before starting a local ACP broker, check access.self. If console.transport
+is fifo, check console.reason. The server requested FIFO transport or
+the system denied Unix sockets. An ACP broker requires Unix sockets.
+
 Find and run actions
 
 Use backmux_catalog with a group such as tui or workspace.
@@ -39,15 +43,31 @@ backmux_call to press Enter and read the screen.
 For native commands, use args instead of action and arguments.
 For example, use {"target":"backmux","args":["list","--json"]}.
 
+Follow background work
+
+For a background action, pass "background":true beside action.
+Give operation.read the returned data.id and cursor. Pass the new cursor
+on each read. Continue while data.has_more is true or data.state is
+running. Check data.result when the operation finishes.
+
+Cancelling a pending read leaves the operation running. Use
+operation.cancel to request cancellation of the operation. Check the
+process record before repeating a launch.
+
 Coordinate agents
 
 Launch arguments can expose custom instructions. Omit secrets.
 With --control, set system_prompt on agent.start to provide instructions
 after the Backmux preference. The harness must support ACP system prompts.
 
-Use backmux_msg to contact another agent or :user. With a harness specified,
-backmux_delegate starts a separate ACP broker and requests an interface pane.
-If the pane cannot open, use /resume with the returned broker ID.
+Use backmux_msg to contact another agent or :user. Use backmux_delegate
+to send a task. Specify a harness to start a separate ACP broker and
+request an interface pane. If the pane cannot open, use /resume with
+the returned broker ID. Check delivery before repeating the task.
+
+For structured results, use message.send or agent.delegate in the messages
+group. Use message.received with target and a delivery ID to read one
+message. For an outside sender, message.monitor follows inbox replies.
 
 An operator session also offers backmux_view. In the interface, /view on
 shares all visible panes and overlays, including secrets, with that broker.

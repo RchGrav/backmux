@@ -184,8 +184,8 @@ This includes zoom. Hidden processes keep their last size.
 Switching zones is immediate.
 
 Ctrl-Space p opens the animation speed slider. Drag it or press Left
-or Right. Backmux saves the percentage (20 to 100) as fx-speed.
-The slider gives finer control at lower speeds. The midpoint is 45%.
+or Right. Backmux saves the percentage (20 to 500) as fx-speed.
+The logarithmic slider has its midpoint at the default speed of 100%.
 The setting also affects zoom, chat movement, the agent pointer
 and visual effects.
 

@@ -5,6 +5,7 @@
 #include "backmux/store.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
+#include "remote_internal.h"
 
 /* Senders outside managed processes receive replies through named operator
  * inboxes (store/inbox.c). Recipients reply with the same backmux msg command
@@ -102,11 +103,11 @@ int backmux_person_chat_rename(const struct backmux_store *store, const char *to
     if (lock < 0) return errno == ENOENT ? 1 : -1; /* no store yet (root's personal one): no inbox to rename */
     int rc = backmux_inbox_find(store, key, from, n);
     if (rc == 0 && strcmp(from, to) != 0) rc = backmux_inbox_rename(store, from, to, key);
-    for (int i = 0; rc == 0 && i < 2 && strcmp(from, to) != 0; i++) {
-        const char *what = i ? "active" : "log";
+    if (rc == 0 && strcmp(from, to) != 0) {
+        linked_chat_rename(store, from, to);
         char a[BACKMUX_PATH_MAX], b[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(a, sizeof(a), "%s/chat/%s.%s", store->base, from, what) == 0 &&
-            backmux_checked_snprintf(b, sizeof(b), "%s/chat/%s.%s", store->base, to, what) == 0 && access(b, F_OK) != 0)
+        if (backmux_chat_path(store, from, "active", a, sizeof(a)) == 0 &&
+            backmux_chat_path(store, to, "active", b, sizeof(b)) == 0 && access(b, F_OK) != 0)
             (void)rename(a, b);
     }
     int saved = errno;
@@ -173,7 +174,9 @@ void backmux_operator_first_note(const char *name) {
 /* ---- reading -------------------------------------------------------------- */
 
 struct print_ctx {
-    bool stop_after_one;
+    const struct backmux_store *store;
+    struct backmux_secret_masker *masker;
+    bool initialized, failed, stop_after_one;
 };
 
 static int print_one(time_t at, const char *from, const char *text, size_t len, void *vctx) {
@@ -181,9 +184,33 @@ static int print_one(time_t at, const char *from, const char *text, size_t len, 
     struct tm tmv;
     char when[16] = "";
     if (localtime_r(&at, &tmv)) strftime(when, sizeof(when), "%H:%M", &tmv);
-    printf("[%s from %s] %.*s\n", when, from, (int)len, text);
-    fflush(stdout);
-    return p->stop_after_one ? 1 : 0;
+    if (!p->initialized) {
+        p->masker = backmux_secret_masker_open(p->store, &p->failed);
+        p->initialized = true;
+        if (p->failed) return 1;
+    }
+    char *line = NULL;
+    int n = asprintf(&line, "[%s from %s] %.*s\n", when, from, (int)len, text);
+    if (n < 0) p->failed = true;
+    else {
+        p->failed = backmux_secret_mask_write(p->masker, STDOUT_FILENO, line, (size_t)n) != 0;
+        free(line);
+    }
+    return p->stop_after_one || p->failed;
+}
+
+/* A monitor can outlive the vault it started with. Refresh the mask for
+ * each batch of unread messages. Leave the read position alone on failure. */
+static int print_messages(const struct backmux_store *store, const char *name, off_t off,
+                          off_t *next, bool stop_after_one) {
+    struct print_ctx p = {.store = store, .stop_after_one = stop_after_one};
+    int got = backmux_inbox_read(store, name, off, next, print_one, &p);
+    backmux_secret_masker_close(p.masker);
+    if (p.failed) {
+        errno = EIO;
+        return -1;
+    }
+    return got;
 }
 
 static int64_t mono_ms(void) {
@@ -208,7 +235,6 @@ int backmux_parse_inbox_timeout_ms(const char *text, long *value) {
  * bounded by when the name would stop being live; every wake reads again. */
 int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_t from_off, bool forever_each,
                     long timeout_ms) {
-    struct print_ctx p = {.stop_after_one = !forever_each};
     int64_t started = mono_ms();
     off_t off = from_off;
     char dir[BACKMUX_PATH_MAX], msgs[BACKMUX_PATH_MAX];
@@ -223,7 +249,7 @@ int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_
         if (paths && !dir_armed) dir_armed = backmux_event_watch_add_dir(&w, dir);
         if (paths && !msgs_armed && access(msgs, F_OK) == 0) msgs_armed = backmux_event_watch_add_file(&w, -1, msgs);
         off_t next = off;
-        int got = backmux_inbox_read(store, name, off, &next, print_one, &p);
+        int got = print_messages(store, name, off, &next, !forever_each);
         if (got < 0) {
             fprintf(stderr, "backmux: cannot read the inbox of %s: %s\n", name, strerror(errno));
             rc = 1;
@@ -324,9 +350,11 @@ static int inbox_action_impl(const struct backmux_store *user_store, int argc, c
      * came while nobody was waiting is not missed. A plain listing shows
      * every message still kept, and marks them read. */
     if (wait || monitor) return backmux_inbox_wait(user_store, name, backmux_inbox_seen(user_store, name), monitor, timeout_ms);
-    struct print_ctx p = {.stop_after_one = false};
     off_t end = 0;
-    if (backmux_inbox_read(user_store, name, 0, &end, print_one, &p) < 0) return 1;
+    if (print_messages(user_store, name, 0, &end, false) < 0) {
+        fprintf(stderr, "backmux: cannot print the inbox of %s: %s\n", name, strerror(errno));
+        return 1;
+    }
     (void)backmux_inbox_mark_seen(user_store, name, end);
     return 0;
 }

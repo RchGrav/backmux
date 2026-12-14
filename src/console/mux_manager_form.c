@@ -178,7 +178,13 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
         int cols = mux_text_cols(state);
         if (cols + mux_text_cols(title) + 8 < w) mux_put(m, y, x + w - 2 - cols, cols, state, &ST_FRAME_TITLE);
     }
-    for (int f = 0, row = y + 2; f < g->form_count && row < y + h - 3; f++, row++) {
+    /* Include the selected field and its validation message on short screens. */
+    int first = g->form_field, available = h - 5;
+    int used_rows = 1 + bad[first];
+    while (first && used_rows + 1 + bad[first - 1] <= available) {
+        used_rows += 1 + bad[--first];
+    }
+    for (int f = first, row = y + 2; f < g->form_count && row < y + h - 3; f++, row++) {
         bool on = f == g->form_field;
         enum page_field_kind kind = d->kind(g, f);
         const char *value = g->form_value[f], *empty = d->empty ? d->empty(f) : NULL;
@@ -203,11 +209,22 @@ void mux_manager_form_draw(struct mux *m, struct comp_want *want) {
         if (bad[f] && row + 1 < y + h - 3) {
             char line[170];
             snprintf(line, sizeof(line), "! %.166s", why[f]);
-            mux_put(m, ++row, x + 2 + label, width, line, &ST_BAD);
+            int indent = width < 24 ? 0 : label;
+            mux_put(m, ++row, x + 2 + indent, w - 4 - indent, line, &ST_BAD);
         }
     }
     const char *about = d->hint ? d->hint(m, g->form_field, hint, sizeof(hint)) : NULL;
-    mux_put(m, y + h - 3, x + 2, w - 4, g->status[0] ? g->status : about ? about : "", g->status[0] ? &ST_BAD : &ST_BOX_DIM);
+    const char *error = available == 1 && bad[g->form_field] ? why[g->form_field] : g->status;
+    mux_put(m, y + h - 3, x + 2, w - 4, error[0] ? error : about ? about : "", error[0] ? &ST_BAD : &ST_BOX_DIM);
+    bool choice_here = d->kind(g, g->form_field) == PAGE_CHOICE;
+    if (g->page != PAGE_LAYOUT && w < 55) {
+        const char *action = choice_here ? "Space" : g->page == PAGE_PROCESS &&
+                             g->form_field == FORM_WORKING ? "Ctrl-O" : "Ctrl-U";
+        char keys[48];
+        snprintf(keys, sizeof(keys), "Tab  %s  Enter Save Esc", action);
+        mux_put(m, y + h - 2, x + 2, w - 4, keys, &ST_KEY);
+        return;
+    }
     int used = 0;
     const char *keys[][2] = {{"Up/Down", "Field"}, {"Space", "Change"}, {"Ctrl-O", "Browse"}, {"Ctrl-U", "Clear"}, {"Enter", "Save"}, {"Esc", "Cancel"}};
     if (g->page == PAGE_LAYOUT) {

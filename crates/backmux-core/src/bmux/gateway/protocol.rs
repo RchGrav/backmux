@@ -1,4 +1,4 @@
-use super::Result;
+use super::{tools::ToolMap, Result};
 use serde_json::{json, Value};
 
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
@@ -40,7 +40,13 @@ fn text(v: &Value) -> String {
     if v.is_array() {
         return list(v)
             .iter()
-            .filter_map(|b| b["text"].as_str())
+            .filter_map(|b| {
+                if b["type"] == "tool_reference" {
+                    b["tool_name"].as_str()
+                } else {
+                    b["text"].as_str()
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n");
     }
@@ -49,7 +55,7 @@ fn text(v: &Value) -> String {
 fn parts(v: &Value) -> &Value {
     v.get("parts").or_else(|| v.get("content")).unwrap_or(v)
 }
-pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
+pub(super) fn convert(src: Dialect, v: &Value, names: &mut ToolMap) -> Result<Value> {
     if v["previous_response_id"].is_string() {
         return Err(
             "This endpoint cannot resolve an earlier Responses ID. Use a Responses provider."
@@ -57,7 +63,7 @@ pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
         );
     }
     let mut messages = vec![];
-    let mut tools = vec![];
+    let tools = names.definitions(src, v)?;
     for key in [
         "system",
         "instructions",
@@ -77,7 +83,10 @@ pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
     if let Some(s) = items.as_str() {
         messages.push(json!({"role":"user","content":s}))
     }
+    let mut previous_call = false;
     for m in list(items) {
+        let parallel = previous_call && m["type"] == "function_call";
+        previous_call = m["type"] == "function_call";
         let role = match m["role"].as_str().unwrap_or("user") {
             "model" => "assistant",
             "developer" => "system",
@@ -104,7 +113,7 @@ pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
                 || b.get("functionCall").is_some()
             {
                 let f = b.get("functionCall").unwrap_or(b);
-                let name = f["name"].as_str().ok_or("Missing tool name.")?;
+                let name = names.call_name(f)?;
                 let id = f["call_id"]
                     .as_str()
                     .or_else(|| f["id"].as_str())
@@ -118,7 +127,7 @@ pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
                 calls.push(
                     json!({"id":id,"type":"function","function":{"name":name,"arguments":args}}),
                 );
-                call_ids.entry(name.to_owned()).or_default().push_back(id);
+                call_ids.entry(name).or_default().push_back(id);
             } else if kind == "tool_result"
                 || kind == "function_call_output"
                 || b.get("functionResponse").is_some()
@@ -163,30 +172,21 @@ pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
             } else {
                 Value::Array(blocks)
             };
+            if parallel && !calls.is_empty() {
+                if let Some(previous) = messages
+                    .last_mut()
+                    .and_then(|m| m["tool_calls"].as_array_mut())
+                {
+                    previous.extend(calls);
+                    continue;
+                }
+            }
+            let role = if calls.is_empty() { role } else { "assistant" };
             let mut msg = json!({"role":role,"content":content});
             if !calls.is_empty() {
                 msg["tool_calls"] = Value::Array(calls)
             }
             messages.push(msg)
-        }
-    }
-    for tool in list(&v["tools"]) {
-        let defs = if src == Dialect::Gemini {
-            list(&tool["functionDeclarations"])
-        } else {
-            std::slice::from_ref(tool)
-        };
-        for f in defs {
-            if !f["name"].is_string() {
-                return Err("This provider cannot execute hosted tools.".into());
-            }
-            let schema = f
-                .get("input_schema")
-                .or_else(|| f.get("parameters"))
-                .or_else(|| f.get("parametersJsonSchema"))
-                .cloned()
-                .unwrap_or(json!({"type":"object","properties":{}}));
-            tools.push(json!({"type":"function","function":{"name":f["name"],"description":f["description"].as_str().unwrap_or(""),"parameters":schema}}))
         }
     }
     let mut out = json!({"messages":messages});
@@ -211,7 +211,9 @@ pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
     }
     if let Some(t) = v.get("tool_choice") {
         out["tool_choice"] = match t["type"].as_str() {
-            Some("tool" | "function") => json!({"type":"function","function":{"name":t["name"]}}),
+            Some("tool" | "function") => {
+                json!({"type":"function","function":{"name":names.call_name(t)?}})
+            }
             Some("any") => json!("required"),
             Some("auto" | "none") => t["type"].clone(),
             _ => t.clone(),
@@ -222,7 +224,7 @@ pub fn convert(src: Dialect, v: &Value) -> Result<Value> {
     }
     Ok(out)
 }
-pub fn reply(d: Dialect, v: &Value) -> Value {
+pub(super) fn reply(d: Dialect, v: &Value, names: &ToolMap) -> Value {
     if d == Dialect::Chat {
         return v.clone();
     }
@@ -233,7 +235,7 @@ pub fn reply(d: Dialect, v: &Value) -> Value {
     let id = &v["id"];
     if let Some(t) = m["content"].as_str().filter(|s| !s.is_empty()) {
         parts.push(match d{
- Dialect::Responses=>json!({"type":"message","role":"assistant","id":"msg_1","status":"completed","content":[{"type":"output_text","text":t,"annotations":[]}]}),
+ Dialect::Responses=>json!({"type":"message","role":"assistant","id":message_id(id.as_str().unwrap_or_default()),"status":"completed","content":[{"type":"output_text","text":t,"annotations":[]}]}),
  Dialect::Gemini=>json!({"text":t}),_=>json!({"type":"text","text":t})})
     }
     for f in list(&m["tool_calls"]) {
@@ -242,7 +244,11 @@ pub fn reply(d: Dialect, v: &Value) -> Value {
             serde_json::from_str(a["arguments"].as_str().unwrap_or("{}")).unwrap_or_default();
         parts.push(match d{
  Dialect::Gemini=>json!({"functionCall":{"id":f["id"],"name":a["name"],"args":args}}),
- Dialect::Responses=>json!({"type":"function_call","id":f["id"],"call_id":f["id"],"name":a["name"],"arguments":a["arguments"],"status":"completed"}),
+ Dialect::Responses => {
+     let mut item = json!({"type":"function_call","id":f["id"],"call_id":f["id"],"name":a["name"],"arguments":a["arguments"],"status":"completed"});
+     names.restore(&mut item);
+     item
+ },
  _=>json!({"type":"tool_use","id":f["id"],"name":a["name"],"input":args})})
     }
     let usage = json!({"input_tokens":u["prompt_tokens"],"output_tokens":u["completion_tokens"],"total_tokens":u["total_tokens"]});
@@ -258,4 +264,8 @@ pub fn reply(d: Dialect, v: &Value) -> Value {
             json!({"type":"message","role":"assistant","id":id,"model":v["model"],"content":parts,"stop_reason":if limit{"max_tokens"}else if m["tool_calls"].is_array(){"tool_use"}else{"end_turn"},"stop_sequence":null,"usage":usage})
         }
     }
+}
+
+pub(super) fn message_id(id: &str) -> String {
+    format!("msg_{id}")
 }

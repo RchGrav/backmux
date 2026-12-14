@@ -166,7 +166,8 @@ test_zone_panel_pull_fallback() {
     done
   } >"$f"
   actor_chown "$HOME/.config" || return 1
-  "$b" -dt --name term1 --size 120 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name zoneone /bin/sh || return 1
+  # Keep the focus marker on one row even in long checkout paths.
+  "$b" -dt --name term1 --size 120 30 -e SHELL=/bin/sh -e 'PS1=$ ' -- "$BACKMUX_TEST_REAL_BIN" shell --name zoneone /bin/sh || return 1
   "$b" wait term1 --match zoneone --timeout 5000 || return 1
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1

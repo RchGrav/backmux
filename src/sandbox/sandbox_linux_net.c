@@ -105,12 +105,11 @@ static int listen_unix_port_sock(int idx, char *err, size_t err_cap) {
     }
     struct sockaddr_un sun;
     memset(&sun, 0, sizeof(sun));
-    if (strlen(path) >= sizeof(sun.sun_path)) {
+    if (backmux_checked_snprintf(sun.sun_path, sizeof(sun.sun_path), "%s", path) != 0) {
         backmux_sandbox_set_err(err, err_cap, "sandbox port bridge socket path too long");
         return -1;
     }
     sun.sun_family = AF_UNIX;
-    snprintf(sun.sun_path, sizeof(sun.sun_path), "%s", path);
     (void)unlink(path);
 
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);

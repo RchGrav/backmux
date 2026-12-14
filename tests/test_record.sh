@@ -12,12 +12,11 @@ THST_TEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/release/examp
 
 # recording_of NAME: the path of NAME's recording.
 recording_of() {
-  local id
-  id=$("$BACKMUX_TEST_BIN" info "$1" 2>/dev/null | awk '/^ *(id|process id|backmux id):/ {print $NF; exit}')
-  local f
-  f=$(find "$HOME/.local/state/backmux" -name '*.thst' 2>/dev/null | grep -F "${id:-NO-ID}" | head -1)
-  [ -n "$f" ] || f=$(find "$HOME/.local/state/backmux" -name '*.thst' 2>/dev/null | head -1)
-  printf '%s\n' "$f"
+  local file
+  file=$("$BACKMUX_TEST_BIN" info --json "$1" | python3 -c '
+import json, pathlib, sys
+print(pathlib.Path(json.load(sys.stdin)["log_path"]).with_suffix(".thst"))') || return 1
+  [ -f "$file" ] && printf '%s\n' "$file"
 }
 
 # wait_ms TERM MS: let MS pass, watching TERM (the suite does not sleep blind).
@@ -119,107 +118,33 @@ test_recording_resize_and_full_screen() {
   "$THST_TEXT" "$f" | grep -qx subsequent-line
 }
 
-# Purge can remove the process record while keeping its log and recording.
-test_manager_recording_retention() {
-  local id dest archive html log
-  dest=$(actor_dir) || return 1
-  archive="$dest/editor.thst" html="$dest/editor.html" log="$dest/editor.log"
-  id=$("$BACKMUX_TEST_BIN" detach --name editor -- sh -c '
-    if [ -e "$HOME/editor-ran" ]; then echo "Second run"; else printf "\033[32;44mEditor run\033[0m\n"; fi
-    touch "$HOME/editor-ran"; sleep 0.6
-  ') || return 1
-  "$BACKMUX_TEST_BIN" wait editor --exit --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" manager relaunch editor >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait editor --exit --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" manager protect editor log && "$BACKMUX_TEST_BIN" manager protect editor recording && "$BACKMUX_TEST_BIN" purge >/dev/null || return 1
-  if "$BACKMUX_TEST_BIN" inspect "$id" >/dev/null 2>&1; then return 1; fi
-  out_has 'editor  *No record  *Keep  *Keep' "$BACKMUX_TEST_BIN" manager list || { "$BACKMUX_TEST_BIN" manager list >&2; return 1; }
-  "$BACKMUX_TEST_BIN" manager show editor --json > "$TEST_ROOT/editor.json" || return 1
-  "$BACKMUX_TEST_BIN" manager runs editor --json > "$TEST_ROOT/editor.runs" || return 1
-  python3 - "$TEST_ROOT/editor.json" "$TEST_ROOT/editor.runs" <<'PYTEST' || return 1
-import json, sys
-item, runs = (json.load(open(path)) for path in sys.argv[1:])
-assert not item["has_record"] and item["log_protected"] and item["recording_protected"], item
-assert [r["run"] for r in runs] == [1, 2], runs
-assert all(r["end_ns"] > r["start_ns"] for r in runs), runs
-PYTEST
-  "$BACKMUX_TEST_BIN" manager export editor archive "$archive" || return 1
-  "$BACKMUX_TEST_BIN" manager export editor log "$log" || return 1
-  "$BACKMUX_TEST_BIN" manager export editor html "$html" 1 --progress >"$TEST_ROOT/progress" || return 1
-  awk 'NR == 1 && $1 != "000" {exit 1} $1 < previous {exit 1} {previous = $1} END {if (NR < 3 || previous != "100") exit 1}' "$TEST_ROOT/progress" || return 1
-  python3 tests/assert_html_recording.py "$html" 'Editor run' 'Second run' || return 1
-  grep -q 'Editor run' "$log" || return 1
-  "$THST_TEXT" "$archive" | grep -qx 'Second run' || return 1
-  if "$BACKMUX_TEST_BIN" manager export editor archive "$archive" >/dev/null 2>&1; then return 1; fi
-  if command -v ffmpeg >/dev/null && ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264 ' >/dev/null; then
-    "$BACKMUX_TEST_BIN" manager export editor video "$dest/editor.mp4" 1 0 0.5 || return 1
-    ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$dest/editor.mp4" | grep -qx h264 ||
-      return 1
-  fi
-  "$BACKMUX_TEST_BIN" detach --name holder -- sh -c 'echo HOLDER; exec cat' >/dev/null || return 1
-  cat >"$dest/ffmpeg" <<'SH'
-#!/bin/sh
-for output do :; done
-cat >/dev/null
-sleep 4
-printf video >"$output"
-SH
-  chmod +x "$dest/ffmpeg" || return 1
-  PATH="$dest:$PATH" start_term term holder 96 23 || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || return 1
-  out_has '1 recorded run' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # the Keep Running cell: off for a terminal; Space turns it on, then off
-  "$BACKMUX_TEST_BIN" send term -k Right -k Right -k Right -k Right || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is on: purge all leaves the process running.' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || return 1
-  # editor has only a log and a recording left: its row is on Ended
-  "$BACKMUX_TEST_BIN" send term -k Left -k Left -k Left -k Left -k Tab || return 1
-  for _ in 1 2 3 4 5 6 7 8; do out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.2; done
-  out_has '2 recorded runs' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term ',' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 2/2' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term '[' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term x && "$BACKMUX_TEST_BIN" wait term --match 'Clip Selection' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k Enter && "$BACKMUX_TEST_BIN" wait term --match 'HTML and MP4 use all of run 1.' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Save Export' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-u --text "$html" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Choose another name.' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-u && "$BACKMUX_TEST_BIN" send term "$dest/from manager.html" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Export complete' --timeout 5000 >/dev/null || return 1
-  # The dialog's font default is 32; the CLI's is 14 (otherwise the same).
-  "$BACKMUX_TEST_BIN" manager export editor html "$dest/cli 32.html" 1 --font-size 32 || return 1
-  cmp "$dest/cli 32.html" "$dest/from manager.html" || return 1
-  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term x -k Enter -k Down -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Save Export' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k C-u --text "$dest/slow.mp4" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '\] [1-9][0-9]?%' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 2000 >/dev/null || return 1
-  [ ! -e "$dest/slow.mp4" ] || return 1
-  local i
-  for i in $(seq 1 50); do [ -e "$dest/slow.mp4" ] && break; sleep 0.1; done
-  [ "$(cat "$dest/slow.mp4")" = video ] || return 1
-  "$BACKMUX_TEST_BIN" end term holder >/dev/null || return 1
+# shellcheck source=tests/test_record_exports.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_record_exports.sh"
 
-  "$BACKMUX_TEST_BIN" manager unprotect editor recording || return 1
-  "$BACKMUX_TEST_BIN" purge >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" manager show editor --json | python3 -c 'import json, sys; d = json.load(sys.stdin); assert d["log"] and not d["recording"]' ||
-    return 1
-  "$BACKMUX_TEST_BIN" manager unprotect editor log || return 1
-  "$BACKMUX_TEST_BIN" purge all >/dev/null || return 1
-  if "$BACKMUX_TEST_BIN" manager show editor >/dev/null 2>&1; then return 1; fi
+# Open the manager before the service starts. No input should be needed to
+# show the new row. The click uses the Ended tab in the 84 by 20 grid.
+manager_watch_service() {
+  local bm="$BACKMUX_TEST_BIN"
+  "$bm" detach --name watching --size 84 20 -- "$BACKMUX_TEST_REAL_BIN" manager >/dev/null || return 1
+  "$bm" wait watching --match 'watching' --timeout 5000 >/dev/null || return 1
+  "$bm" -dw --name keeper -- /bin/sleep 240 >/dev/null || return 1
+  "$bm" wait watching --match 'keeper' --timeout 5000 >/dev/null || return 1
+  "$bm" send watching --mouse click,18,6 || return 1
+  "$bm" wait watching --match 'No ended processes' --timeout 5000 >/dev/null || return 1
+  "$bm" resize watching 22 9 >/dev/null || return 1
+  "$bm" wait watching --match 'Resize to 24x10' --timeout 5000 >/dev/null || return 1
+  "$bm" resize watching 24 10 >/dev/null || return 1
+  "$bm" wait watching --match 'Ended 0' --timeout 5000 >/dev/null || return 1
+  "$bm" send watching /absent -k Enter || return 1
+  "$bm" wait watching --match 'Esc Clear filter' --timeout 5000 >/dev/null || return 1
+  "$bm" send watching q || return 1
+  "$bm" wait watching --exit --timeout 5000 >/dev/null
 }
 
 test_manager_service_and_home() {
   local a="$TEST_ROOT/home-a" b="$TEST_ROOT/home-b"
   mkdir -p "$a" "$b" || return 1
-  "$BACKMUX_TEST_BIN" -dw --name keeper -- /bin/sleep 240 >/dev/null || return 1
+  manager_watch_service || { "$BACKMUX_TEST_BIN" peek watching >&2; return 1; }
   "$BACKMUX_TEST_BIN" purge all >/dev/null || return 1
   out_has 'true' "$BACKMUX_TEST_BIN" inspect --format '{{.State.Running}}' keeper || return 1
   "$BACKMUX_TEST_BIN" manager unprotect keeper session || return 1
@@ -405,14 +330,22 @@ test_scrollback_of_a_pane() {
   "$BACKMUX_TEST_BIN" detach --size 80 10 --name sb -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sb 'for i in $(seq 1 40); do echo "old-line-$i of a text long enough to wrap in a narrow pane"; done' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait sb --regex '^old-line-40 ' --timeout 5000 >/dev/null || return 1
-  start_term sbterm sb 40 10 || return 1
+  # Attaching at half the width changes the first visible line. Wait for
+  # the end of the output on the new screen before paging up.
+  "$BACKMUX_TEST_BIN" -dt --size 40 10 --name sbterm -- "$BACKMUX_TEST_REAL_BIN" attach sb </dev/null >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-40 ' --timeout 5000 || {
+    "$BACKMUX_TEST_BIN" peek sbterm --ruler >&2
+    return 1
+  }
+  # A repaint at the old width overwrites the wrapped ends of these lines.
+  out_has '^p in a narrow pane' "$BACKMUX_TEST_BIN" peek sbterm || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k S-PageUp || return 1
   "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-3[0-5] ' --timeout 5000 >/dev/null || { echo "Shift-PgUp did not show the text reflowed" >&2; "$BACKMUX_TEST_BIN" peek sbterm >&2; return 1; }
   out_has '^p in a narrow pane' "$BACKMUX_TEST_BIN" peek sbterm || return 1
   "$BACKMUX_TEST_BIN" send sbterm '?' || return 1
   "$BACKMUX_TEST_BIN" wait sbterm --match 'Copy selected text' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k Escape || return 1
-  out_has '^old-line-3[0-9] of a text' "$BACKMUX_TEST_BIN" peek sbterm || { echo "the scrollback is not a page up" >&2; "$BACKMUX_TEST_BIN" peek sbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-3[0-9] of a text' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send sbterm --text $'\033[<0;40;5M\033[<32;40;1M\033[<0;40;1m' || return 1
   "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-1 of a text' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k End || return 1
@@ -456,7 +389,7 @@ test_archive_viewer_searches_both_ends() {
   "$BACKMUX_TEST_BIN" wait searchterm --match 'No matching lines' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send searchterm -k C-r distinct -k C-v -k Space first || return 1
   "$BACKMUX_TEST_BIN" wait searchterm --match 'Filter: distinct first' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait searchterm --match '1 matches' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait searchterm --match '1 match' --timeout 5000 >/dev/null || return 1
   out_has '^distinct first$' "$BACKMUX_TEST_BIN" peek searchterm || return 1
   "$BACKMUX_TEST_BIN" send searchterm -k Escape || return 1
   "$BACKMUX_TEST_BIN" end searched >/dev/null 2>&1 || true
@@ -470,6 +403,9 @@ test_archive_viewer_searches_both_ends() {
   "$BACKMUX_TEST_BIN" wait raw-viewer --match '2 matches' --timeout 6000 >/dev/null || return 1
   out_has '^rawmatch-first$' "$BACKMUX_TEST_BIN" peek raw-viewer || return 1
   out_has '^rawmatch-last$' "$BACKMUX_TEST_BIN" peek raw-viewer || return 1
+  "$BACKMUX_TEST_BIN" send raw-viewer -k Backspace -k Backspace -k Backspace -k Backspace -k Backspace -k Backspace || return 1
+  "$BACKMUX_TEST_BIN" wait raw-viewer --regex '^Filter: ra *$' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait raw-viewer --match '2 matches' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send raw-viewer -k Space || return 1
   "$BACKMUX_TEST_BIN" wait raw-viewer --match 'No matching lines' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send raw-viewer -k Escape

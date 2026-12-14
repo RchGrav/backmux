@@ -1,6 +1,7 @@
 //! One request per registered machine command. The owner resolves the target,
 //! captures the screen and applies its own vault masker before rendering.
-use super::{actions::Reply, native::Runner};
+use crate::api::{native::Runner, Reply};
+use base64::prelude::*;
 use serde_json::{json, Value};
 
 impl Runner<'_> {
@@ -54,9 +55,14 @@ impl Runner<'_> {
             json!({"target":"backmux","action":name,"arguments":args}),
         )?;
         let blocks = &result["content"];
-        let mut body: Value = blocks[0]["text"]
-            .as_str()
-            .and_then(|s| serde_json::from_str(s).ok())
+        let mut body: Value = result
+            .get("structuredContent")
+            .cloned()
+            .or_else(|| {
+                blocks[0]["text"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str(s).ok())
+            })
             .filter(|v: &Value| v["data"].is_object() && v["status"].is_string())
             .ok_or_else(|| {
                 Reply::fail(
@@ -74,7 +80,17 @@ impl Runner<'_> {
             .filter(|v| {
                 v["type"] == "image" && v["mimeType"] == "image/png" && v["data"].is_string()
             })
-            .map(|v| json!({"type":"image","mimeType":"image/png","data":v["data"]}));
+            .map(|v| {
+                BASE64_STANDARD
+                    .decode(v["data"].as_str().unwrap())
+                    .ok()
+                    .filter(|png| png.starts_with(b"\x89PNG\r\n\x1a\n"))
+                    .map(std::sync::Arc::from)
+                    .ok_or_else(|| {
+                        Reply::fail("invalid_image", "Invalid PNG from the owner.", "peer")
+                    })
+            })
+            .transpose()?;
         Ok(Reply { body, image })
     }
 }

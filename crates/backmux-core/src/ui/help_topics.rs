@@ -41,7 +41,8 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         summary: "Switch the attached agent's permission mode or sandbox policy.",
         usage: "/permissions [ask|allow-all|<policy>]",
         details: &[
-            "Run /permissions by itself to pick a mode or policy interactively.",
+            "Run /permissions to select a mode or policy.",
+            "Use Alt+1 through Alt+9 to answer a permission request. If the dialog shows Alt+0, that shortcut dismisses the request.",
             "Switching between sandboxed (default) and unrestricted (system) restarts the agent between turns and keeps your saved default posture unchanged.",
         ],
         related: "/agent, /wizard, /mode, /options",
@@ -110,11 +111,80 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         related: "/agent, /clear, /help",
     },
     InterfaceTopic {
+        name: "models",
+        summary: "List models from a provider catalog.",
+        usage: "/models [--provider <id>] [--search <text>] [--tools] [--sort price] [--refresh]",
+        details: &[
+            "Use /provider to find an ID. The default provider is venice.",
+            "Use --tools to require advertised tool support. Use --sort price for the lowest known input price first.",
+            "Use --refresh to request a new catalog. Check the warning if Backmux uses saved results.",
+            "The list shows up to 20 matches. Use --search to narrow it by name or ID.",
+            "Use /agent list to select a provider model. Use /model to change the agent setting.",
+        ],
+        related: "/provider, /agent, /model, /help cli models",
+    },
+    InterfaceTopic {
+        name: "provider",
+        summary: "List or configure model providers.",
+        usage: "/provider [list | add <id> --base-url <url> [--secret <name>]]",
+        details: &[
+            "The add command replaces any saved provider with the same ID.",
+            "Use HTTPS or loopback HTTP. Include the API version prefix in the URL.",
+            "Use /secret set <name> to save a key. Pass only the vault name to --secret.",
+            "Example  /provider add local --base-url http://127.0.0.1:11434/v1",
+            "List the models with /models --provider local.",
+        ],
+        related: "/models, /secret, /agent, /help cli provider",
+    },
+    InterfaceTopic {
+        name: "bmux",
+        summary: "Run a local API operation.",
+        usage: "/bmux [<operation> ['<json>']]",
+        details: &[
+            "Use /bmux to list operations. Some change saved state or spend provider credit.",
+            r#"Show arguments  /bmux bmux.help '{"method":"bmux.sessions.changes"}'"#,
+            r#"Read events  /bmux agent.events '{"broker":"reviewer","limit":10}'"#,
+            "Use /bmux next when a session list or event summary offers another page.",
+            "Example  /bmux bmux.usage.summary",
+            r#"Example  /bmux bmux.providers.inspect '{"provider":"venice"}'"#,
+            "Commands share one API client until you exit. The visible agent session has its own client.",
+            "Attaching through /bmux can transfer control away from that session.",
+            "Use Esc to request cancellation when prompted. An active agent turn takes precedence.",
+        ],
+        related: "/agent, /models, /provider, /help cli bmux",
+    },
+    InterfaceTopic {
         name: "model",
         summary: "Show or switch the attached agent's model.",
         usage: "/model [name|value]",
-        details: &["Run /model by itself to pick from the models the attached agent advertises."],
-        related: "/mode, /options, /agent",
+        details: &[
+            "Use /model to select a model the attached agent advertises.",
+            "For routed sessions, choose the provider model in /agent list. Changing the agent setting leaves the route unchanged.",
+        ],
+        related: "/mode, /options, /agent, /context",
+    },
+    InterfaceTopic {
+        name: "activity",
+        summary: "List the tools, terminals and subagents reported by the attached agent.",
+        usage: "/activity [cancel <number>]",
+        details: &[
+            "Run /activity to list the available actions.",
+            "If you control the session, use the displayed cancellation command to request a stop.",
+            "An accepted cancellation request does not confirm that the activity stopped.",
+            "Press Ctrl-O to inspect tool output and subagent messages.",
+        ],
+        related: "/agent, /context, /permissions",
+    },
+    InterfaceTopic {
+        name: "context",
+        summary: "Show context usage and session cost reported by the agent.",
+        usage: "/context",
+        details: &[
+            "The percentage shows how much of the agent's context window is in use.",
+            "If the agent also offers /context, use .context to see the Backmux report.",
+            "For gateway usage, open /agent list and press u.",
+        ],
+        related: "/agent, /model",
     },
     InterfaceTopic {
         name: "mode",
@@ -127,7 +197,10 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         name: "options",
         summary: "Browse or change session config options offered by the attached agent.",
         usage: "/options [option [value]]",
-        details: &["Run /options by itself to pick and change an option interactively."],
+        details: &[
+            "Click a setting to open its choices. You can also select it with Up or Down and press Enter.",
+            "Select a value and press Enter to apply it. Press Esc to return to the list.",
+        ],
         related: "/model, /mode, /permissions",
     },
     InterfaceTopic {
@@ -302,7 +375,6 @@ pub(super) fn unknown_command(cmd: &str) -> String {
     let name = cmd.to_ascii_lowercase();
     let suggested = match name.as_str() {
         "agents" | "switch" | "harness" => Some("agent"),
-        "models" => Some("model"),
         "session" | "sessions" => Some("resume"),
         "files" => Some("changes"),
         "scroll" | "scrollback" => return "Use PgUp to read earlier output. End or Esc returns to the prompt.".into(),

@@ -152,34 +152,51 @@ test_acp() {
   acp_steps
 }
 
-# A tool call waits on its command's output and exit, not a timer: a call
-# that runs 2 seconds wakes the server a few times, not every 50 ms.
+# Count voluntary switches in the MCP server during one request. Including
+# process startup, the child command and sanitizer teardown obscures idle wakes.
 test_mcp_call_waits_on_events() {
-  [ "$(uname -s)" = Linux ] || skip "voluntary context switches are counted from Linux getrusage"
+  [ "$(uname -s)" = Linux ] || skip "the test reads context switches from Linux procfs"
   "$BACKMUX_TEST_BIN" detach --name mcpev -- sh -c 'echo MCPEV-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait mcpev --match MCPEV-UP --timeout 5000 >/dev/null || return 1
   python3 - "$BACKMUX_TEST_BIN" <<'PY' || { "$BACKMUX_TEST_BIN" kill mcpev >/dev/null 2>&1; return 1; }
-import json, resource, subprocess, sys, time
-calls = [
-    {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                                                  "clientInfo": {"name": "test", "version": "1"}}},
-    {"method": "notifications/initialized"},
-    {"id": 2, "method": "tools/call", "params": {"name": "wait", "arguments": {"argv": ["mcpev", "--match", "NEVER-THERE", "--timeout", "2000"]}}},
-]
-text = ''.join(json.dumps(dict(jsonrpc="2.0", **c)) + '\n' for c in calls)
-before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
-start = time.monotonic()
-done = subprocess.run([sys.argv[1], 'mcp'], input=text.encode(), capture_output=True, timeout=30)
-took = time.monotonic() - start
-switches = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw - before
-print(f"mcp: took={took:.2f}s switches={switches}")
-sys.exit(0 if 1.5 <= took < 10 and switches <= 20 else 1)
+import json, subprocess, sys, time
+from pathlib import Path
+
+def switches(pid):
+    fields = Path(f"/proc/{pid}/status").read_text().splitlines()
+    return next(int(s.split()[1]) for s in fields if s.startswith("voluntary_ctxt_switches:"))
+
+with subprocess.Popen([sys.argv[1], "mcp"], text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+    def request(method, params, ident=None):
+        msg = dict(jsonrpc="2.0", method=method, params=params)
+        if ident is not None:
+            msg["id"] = ident
+        print(json.dumps(msg), file=proc.stdin, flush=True)
+        if ident is not None:
+            response = json.loads(proc.stdout.readline())
+            assert response["id"] == ident, response
+            return response["result"]
+
+    request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                           "clientInfo": {"name": "test", "version": "1"}}, 1)
+    request("notifications/initialized", {})
+    before = switches(proc.pid)
+    start = time.monotonic()
+    argv = ["mcpev", "--match", "NEVER-THERE", "--timeout", "2000"]
+    result = request("tools/call", {"name": "wait", "arguments": {"argv": argv}}, 2)
+    took = time.monotonic() - start
+    count = switches(proc.pid) - before
+    print(f"mcp: took={took:.2f}s switches={count}")
+    assert result["isError"] and "exit code 7" in result["content"][0]["text"], result
+    assert 1.5 <= took < 10 and count <= 20
+    proc.stdin.close()
+    assert proc.wait(timeout=5) == 0
 PY
   "$BACKMUX_TEST_BIN" kill mcpev >/dev/null 2>&1 || true
 }
 
 test_mcp_actions() {
-  python3 "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py" "$BACKMUX_TEST_BIN"
+  python3 -B "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py" "$BACKMUX_TEST_BIN"
 }
 
 register_mcp_tests() {

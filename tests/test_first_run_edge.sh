@@ -172,7 +172,7 @@ chmod +x "$h2/bin/agy"
   -e "PATH=$h2/bin:/usr/bin:/bin" -e USER=wizuser \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach edge-wiz failed"
-expect "$h2" edge-wiz 'Start with Google Antigravity? (installed, signed in)'
+expect "$h2" edge-wiz 'Start with Google Antigravity? (installed, sign-in unverified)'
 send_case "$h2" edge-wiz '/wizard' --enter
 expect "$h2" edge-wiz 'Set up Backmux · Step 1 of'
 if peek_case "$h2" edge-wiz | grep -q '· ready'; then
@@ -368,7 +368,7 @@ rm -f "$WORK/.probed-h7"
   -e "PATH=$h7/bin:/usr/bin:/bin" -e USER=frfail \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach edge-fr-fail failed"
-expect "$h7" edge-fr-fail 'Start with Google Antigravity? (installed, signed in)'
+expect "$h7" edge-fr-fail 'Start with Google Antigravity? (installed, sign-in unverified)'
 send_case "$h7" edge-fr-fail -k Enter
 expect "$h7" edge-fr-fail 'How should Google Antigravity run by default?'
 send_case "$h7" edge-fr-fail -k Enter
@@ -454,7 +454,7 @@ expect "$h10" edge-split80 'SPLIT80>'
 expect "$h10" edge-split80 'Ctrl-Space /: agents and setup'
 send_case "$h10" edge-split80 -k C-Space -k '/'
 expect "$h10" edge-split80 'No agent harnesses'
-expect "$h10" edge-split80 'terminal multiplexer:'
+expect "$h10" edge-split80 'terminal multiplexer.'
 expect "$h10" edge-split80 'No agents (terminal multiplexer only)'
 expect "$h10" edge-split80 'setup · /wizard for settings'
 s10="$(peek_case "$h10" edge-split80)"

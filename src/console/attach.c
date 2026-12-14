@@ -346,9 +346,7 @@ static int write_frame(int fd, unsigned char type, const void *payload, uint16_t
 }
 
 static int send_resize(int fd, const struct winsize *ws) {
-    if (ws->ws_row == 0 || ws->ws_col == 0) {
-        return 0;
-    }
+    if (!ws->ws_row || !ws->ws_col) return 0;
     unsigned char payload[4];
     console_store_be16(payload, ws->ws_row);
     console_store_be16(payload + 2, ws->ws_col);
@@ -365,6 +363,7 @@ struct attach_state {
     size_t held_len;
     bool holding;
     bool resize_failed;
+    struct winsize initial;
     bool line_mode;           /* the program is on pipes: keep the terminal's lines */
     struct backmux_term_line line;
     struct backmux_console_output_decoder output;
@@ -482,6 +481,12 @@ static int attach_on_input_end(void *ctx) {
 
 static int attach_on_resize(void *ctx, const struct winsize *ws) {
     struct attach_state *a = ctx;
+    /* The loop checks again after installing SIGWINCH. */
+    if (a->initial.ws_row) {
+        bool same = a->initial.ws_row == ws->ws_row && a->initial.ws_col == ws->ws_col;
+        a->initial.ws_row = 0;
+        if (same) return 0;
+    }
     if (a->writer < 0 || send_resize(a->writer, ws) == 0) return 0;
     if (!a->heard && (errno == EPIPE || errno == ECONNRESET)) a->resize_failed = true;
     return -1;
@@ -618,19 +623,11 @@ static int attach_once(const char *sock_path) {
         backmux_term_detach_set_commands(&detach, cmds, sizeof(cmds));
     }
     enum backmux_client_end end = BACKMUX_CLIENT_OUTPUT_ENDED;
-    unsigned char hello[CONSOLE_ATTACH_MAGIC_LEN + 2 * CONSOLE_FRAME_HEADER_LEN] = {0};
-    size_t hello_len = CONSOLE_ATTACH_MAGIC_LEN;
-    memcpy(hello, g_split_output ? CONSOLE_ATTACH_SPLIT : CONSOLE_ATTACH_MAGIC, hello_len);
-    /* Send the mode with the signature so a FIFO broker cannot repaint first. */
-    if ((g_stream && !interactive) || g_was_inline) {
-        hello[hello_len] = CONSOLE_FRAME_STREAM;
-        hello_len += CONSOLE_FRAME_HEADER_LEN;
-    }
-    if (!interactive) {
-        hello[hello_len] = CONSOLE_FRAME_NO_TERMINAL;
-        hello_len += CONSOLE_FRAME_HEADER_LEN;
-    }
-    if (backmux_write_all(writer, hello, hello_len) != 0) {
+    (void)backmux_term_size(&a.initial);
+    struct console_hello hello = {.rows = a.initial.ws_row, .cols = a.initial.ws_col,
+                                  .stream = (g_stream && !interactive) || g_was_inline,
+                                  .no_terminal = !interactive, .split = g_split_output};
+    if (backmux_console_hello(writer, hello) != 0) {
         if (errno == EPIPE || errno == ECONNRESET) g_gone = true; /* ended as we arrived */
         rc = 3;
     } else {

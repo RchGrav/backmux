@@ -2,8 +2,13 @@
 //! streaming secret masker, OAuth loopback relay, ACP broker, and MCP server.
 
 pub mod acp;
+mod agent_text;
+mod executable;
+pub mod events;
+pub mod api;
 pub mod bmux;
 pub mod changes_inbox;
+pub mod diff;
 pub mod ffi_acp;
 pub mod ffi_acp_msg;
 pub mod ffi_mask;
@@ -20,6 +25,7 @@ pub mod oauth;
 pub mod sandbox;
 mod settings;
 pub mod ui;
+mod utf8;
 pub mod vault;
 mod weather;
 

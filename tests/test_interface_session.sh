@@ -88,7 +88,7 @@ fi
 expect ui-a 'Fake reply to What is two plus two?.'
 screen="$("$BM" peek ui-a)"
 grep -q '> What is two plus two?' <<<"$screen" || fail "prompt echo missing: $screen"
-grep -q 'Thinking… Weighing the question' <<<"$screen" || fail "folded reasoning missing: $screen"
+grep -q 'Reasoning · Weighing the question' <<<"$screen" || fail "folded reasoning missing: $screen"
 grep -q 'idle · controller' <<<"$screen" || fail "status left missing: $screen"
 
 # 4. The agent's command is in the menu by plain name, and choosing it sends /review.
@@ -135,6 +135,40 @@ expect ui-b 'This pane controls the session'
 expect ui-b 'idle · controller'
 expect ui-a "Control moved to tester's interface"
 expect ui-a 'idle · watching'
+
+# The native API client keeps its broker attachment across slash commands.
+# Cancellation releases the client for the next turn.
+api_id=$("$BM" acp --serve --no-sandbox --name example -- python3 "$ROOT/tests/fake_acp_v2.py")
+"$BM" detach --name ui-api --size 80 24 -- "$BM" interface >/dev/null
+expect ui-api 'idle · no agent'
+"$BM" send ui-api '/provider list' --enter
+expect ui-api 'List models with /models --provider'
+"$BM" send ui-api "/bmux bmux.help '{\"method\":\"bmux.sessions.changes\"}'" --enter
+expect ui-api 'Required · broker · string'
+expect ui-api 'Optional · diff · boolean'
+expect ui-api '/bmux bmux.sessions.changes'
+"$BM" send ui-api "/bmux bmux.usage.list '{\"limti\":1}'" --enter
+expect ui-api 'accepts only these fields (limit, offset)'
+"$BM" send ui-api "/bmux bmux.sessions.attach '{\"broker\":\"$api_id\"}'" --enter
+expect ui-api '"session": "test-v2-1"'
+"$BM" send ui-api "/bmux bmux.sessions.prompt '{\"broker\":\"$api_id\",\"text\":\"pause\"}'" --enter
+expect ui-api 'Running /bmux · Esc Cancel'
+"$BM" send ui-api -k Esc
+expect ui-api '"status": "cancelled"'
+"$BM" send ui-api "/bmux bmux.sessions.prompt '{\"broker\":\"$api_id\",\"text\":\"work\"}'" --enter
+expect ui-api '**Final** work.'
+"$BM" send ui-api "/bmux agent.events '{\"broker\":\"$api_id\",\"limit\":1}'" --enter
+expect ui-api 'Cursor 1:1'
+expect ui-api 'Next page · /bmux next'
+"$BM" send ui-api '/bmux next' --enter
+expect ui-api 'Cursor 1:2'
+"$BM" send ui-api '/bmux bmux.usage.summary' --enter
+expect ui-api '"known_usd"'
+"$BM" send ui-api '/bmux next' --enter
+expect ui-api 'No next page.'
+"$BM" send ui-api '/quit' --enter
+"$BM" wait ui-api --exit --timeout 5000 >/dev/null
+"$BM" end "$api_id"
 
 # 7. With agent features off, /agent gives a notice instead of starting.
 "$BM" config set agent-features off >/dev/null || fail "config set agent-features failed"

@@ -78,9 +78,7 @@ struct mux_fx {
 
     /* Effects menu (prefix + e) UI state. */
     int menu_sel;
-    int menu_left, menu_top, menu_width, menu_rows, menu_first, menu_value;
     bool preview_pressed, speed_drag;
-    int speed_x, speed_width;
     int preview_idx;
 };
 

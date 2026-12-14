@@ -1,8 +1,7 @@
 //! Primary-screen interactive interface for Backmux (`backmux interface`).
 
 pub mod agent_cmd;
-pub mod agent_conn;
-mod agent_conn_rec;
+pub use crate::acp::connection as agent_conn;
 pub mod agent_pane;
 mod agent_pane_sessions;
 mod agent_pane_setup;
@@ -14,13 +13,14 @@ mod connection;
 mod agent_popups;
 mod agent_tasks;
 mod changes;
+mod local_actions;
 pub mod commands;
 pub mod complete;
 pub mod config_picker;
 #[cfg(test)] mod config_picker_tests;
 mod review;
-pub mod diff;
-pub mod diff_files;
+pub use crate::acp::changes as diff_files;
+pub use crate::diff;
 pub mod diff_panel;
 pub mod diff_view;
 mod dispatch;
@@ -47,19 +47,24 @@ mod menu_render;
 pub mod permission;
 pub mod plan_view;
 pub mod print_mode;
+mod print_session;
 pub mod registry;
 mod project_history;
 pub mod resume_picker;
 pub mod reverse_search;
 pub mod screen;
+mod selection;
 pub mod session;
 pub mod target_picker;
-pub mod session_config;
+pub use crate::acp::config as session_config;
+mod session_activity;
 mod session_errors;
 mod session_events;
+mod session_messages;
 pub mod session_mgr;
 pub mod session_name;
 mod session_policy;
+mod session_usage;
 pub mod session_stream;
 #[cfg(test)]
 mod session_tests;
@@ -68,6 +73,8 @@ mod setup_save;
 pub mod shortcuts_panel;
 pub mod status;
 mod suspend;
+mod terminal_updates;
+mod tool_content;
 pub mod tool_render;
 pub mod tool_view;
 pub mod tools;
@@ -257,16 +264,16 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut last_was_sep = true;
 
     let settings = resolve_home_dir().map(|h| UiSettings::load(&h)).unwrap_or_default();
-    if !settings.agents_off && !cfg.resume_picker && cfg.resume_target.is_none() {
-        if let Ok(home) = resolve_home_dir() {
-            crate::acp::registry::refresh_if_due(home);
-        }
-    }
     let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
     let mut setup = SetupState::new(
         &settings, &cwd_path, cfg.store_dir.as_deref(), cfg.prefix_label,
         cfg.sandbox_spawn, Some(wakeup.sender()), resuming,
     );
+    if !settings.agents_off && !resuming && !setup.is_first_run_active() {
+        if let Ok(home) = resolve_home_dir() {
+            crate::acp::registry::refresh_if_due(home);
+        }
+    }
     status.agents_off = settings.agents_off;
     menu.set_hide_agent_commands(settings.agents_off);
 
@@ -315,7 +322,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     // idle to `backmux wait --idle`.
     let mut dirty = true;
     let mut resized = false;
-    let mut mouse_captured = false;
+    let mut selection_rows = None;
     'main: loop {
         if agent.is_transcript_open() {
             let deferred = transcript_view::run_overlay(&mut agent, &wakeup)?;
@@ -338,6 +345,12 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
             dirty = true;
         }
         dirty |= agent.pump_changes(&mut diff);
+        if let Some(entries) = agent.local.drain() {
+            if !entries.is_empty() {
+                print_entries(&mut terminal, &mut history, &mut last_was_sep, &entries)?;
+            }
+            dirty = true;
+        }
         agent.set_width(screen::transcript_width(last_w));
         if let Some(printed) = agent.pump() {
             print_session(&mut terminal, &mut history, &mut last_was_sep, &printed)?;
@@ -377,18 +390,20 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                 terminal.resize_stdout(want_height, cur_h, &history)?;
             }
             terminal.draw(|frame| render_inline_chrome(frame, &chrome))?;
+            selection_rows = match &popup {
+                InlinePopup::Selection(panel) => panel.take_rows(),
+                _ => None,
+            };
             dirty = false;
         }
 
-        let want_mouse = agent.picker().is_some() || diff.is_open() && agent.diffs().is_some_and(|d| !d.is_empty());
-        if want_mouse != mouse_captured {
-            if want_mouse {
-                let _ = crossterm::execute!(io::stdout(), event::EnableMouseCapture);
-            } else {
-                let _ = crossterm::execute!(io::stdout(), event::DisableMouseCapture);
-            }
-            mouse_captured = want_mouse;
+        if diff.is_open() && agent.diffs().is_none_or(|d| d.is_empty()) {
+            diff.close();
         }
+        terminal.capture_mouse(
+            selection_rows.is_some() || agent.picker().is_some()
+                || diff.is_open(),
+        )?;
 
         let timeout_ms = match (agent.next_clock_tick_ms(), exit_confirm.next_expire_ms()) {
             (Some(a), Some(b)) => a.min(b),
@@ -402,12 +417,14 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         if ready.stdin || ready.interrupted {
             while event::poll(Duration::ZERO)? {
                 let ev = event::read()?;
-                if agent.picker().is_none() && !diff.is_open() && !agent.changes.listing() && terminal.scroll_event(&ev, &history)? {
+                if selection_rows.is_none() && agent.picker().is_none() && !diff.is_open() && !agent.changes.listing() && terminal.scroll_event(&ev, &history)? {
                     dirty = true;
                     continue;
                 }
                 match ev {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        // A key can change the selector before the next draw.
+                        selection_rows = None;
                         dirty = true;
                         let mut ctx = ui_ctx!(
                             cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
@@ -416,6 +433,17 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                         );
                         if keys::handle_key_event(key, &mut ctx, &mut terminal)? {
                             break 'main;
+                        }
+                    }
+                    Event::Mouse(mouse) if selection_rows.is_some() => {
+                        for code in selection_rows.as_mut().unwrap().keys(mouse) {
+                            let mut ctx = ui_ctx!(
+                                cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,
+                                setup, agent, diff, exit_confirm, reverse_search, shortcuts,
+                                force_redraw, history, last_was_sep, last_w, last_h
+                            );
+                            keys::handle_key_event(code.into(), &mut ctx, &mut terminal)?;
+                            dirty = true;
                         }
                     }
                     Event::Mouse(mouse) if agent.picker().is_some() => {
@@ -445,6 +473,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                         keys::handle_paste_event(&text, &mut ctx);
                     }
                     Event::Resize(w, h) if w != last_w || h != last_h => {
+                        selection_rows = None;
                         dirty = true;
                         last_w = w;
                         last_h = h;
@@ -484,17 +513,17 @@ fn active_popup<'a>(
     if let Some(wizard) = &setup.wizard {
         InlinePopup::Wizard(wizard)
     } else if let Some(fr) = &setup.first_run {
-        InlinePopup::ModalLines(fr.render_lines(inner_w))
+        InlinePopup::Selection(first_run_view::render_first_run_lines(fr, inner_w))
     } else if let Some(prompt) = agent.install_prompt() {
         InlinePopup::InstallPrompt(prompt)
     } else if let Some(picker) = agent.picker() {
         InlinePopup::AgentPicker(picker)
     } else if let Some(picker) = agent.config_picker() {
-        InlinePopup::ConfigPicker(picker)
-    } else if let Some(lines) = agent.picker_lines(inner_w) {
-        InlinePopup::ModalLines(lines)
+        InlinePopup::Selection(picker.panel(inner_w))
+    } else if let Some(panel) = agent.selection(inner_w) {
+        InlinePopup::Selection(panel)
     } else if agent.changes.listing() {
-        InlinePopup::ModalLines(agent.changes.lines(height))
+        InlinePopup::Selection(agent.changes.panel(inner_w,height))
     } else if let Some(diffs) = diffs {
         InlinePopup::Diff(diff, diffs, usize::from(height))
     } else if reverse_search.is_active() {

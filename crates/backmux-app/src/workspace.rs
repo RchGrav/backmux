@@ -71,7 +71,7 @@ unsafe fn snapshot(m: *mut c_void, handle: &str) -> Result<Value, String> {
 unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Value, String> {
     let name = req["action"].as_str().ok_or("Missing action.")?;
     let a = &req["arguments"];
-    if !backmux_core::mcp::valid_workspace_request(name, a) {
+    if !backmux_core::api::valid_workspace_request(name, a) {
         return Err("Invalid workspace request.".into());
     }
     if a.get("terminal").is_some_and(|t| t != handle) {

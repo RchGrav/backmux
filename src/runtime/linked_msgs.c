@@ -247,17 +247,21 @@ int linked_flush(const struct backmux_store *store, const char *home, const char
         backmux_checked_snprintf(lock_path, sizeof(lock_path), "%s/lock", dir) != 0)
         return 1;
     int lock = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) { /* another sends them */
-        if (lock >= 0) close(lock);
-        return 0;
+    if (lock < 0) return 1;
+    if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+        close(lock);
+        return 1; /* another sender may still have a message in flight */
     }
     int n = held_files(dir, &names);
+    int status = n < 0 ? 1 : 0;
     for (int i = 0; i < n; i++) {
         char path[BACKMUX_PATH_MAX], *text = NULL, name[BACKMUX_AT_MACHINE_MAX], sender[LINKED_SENDER_MAX] = "";
         int submit = 1;
         if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, names[i]) != 0 ||
-            backmux_read_owned_file_no_symlink(path, &text) != 0)
+            backmux_read_owned_file_no_symlink(path, &text) != 0) {
+            status = 1;
             continue;
+        }
         char *line2 = strchr(text, '\n'), *body = line2 ? strchr(line2 + 1, '\n') : NULL;
         int rc = 0;
         if (line2 && body && sscanf(text, "%129s %d", name, &submit) == 2 && (size_t)(body - line2 - 1) < sizeof(sender)) {
@@ -274,12 +278,15 @@ int linked_flush(const struct backmux_store *store, const char *home, const char
             }
         }
         free(text);
-        if (rc == -1) break; /* down again: the rest wait */
-        (void)unlink(path);
+        if (rc == -1) {
+            status = 1;
+            break; /* down again: the rest wait */
+        }
+        if (unlink(path) != 0 && errno != ENOENT) status = 1;
     }
     free_names(names, n);
     close(lock);
-    return 0;
+    return status;
 }
 
 /* ---- backmux msg NAME@MACHINE -------------------------------------------- */
@@ -341,7 +348,11 @@ int linked_msg(const struct backmux_store *store, const char *home, const char *
             len += (size_t)r;
             text[len] = '\0';
         }
-        while (len && (text[len - 1] == '\n' || text[len - 1] == '\r')) text[--len] = '\0';
+        if (!backmux_msg_stdin_size(text, &len)) {
+            free(text);
+            return 1;
+        }
+        if (text) text[len] = '\0';
     }
     if (!len) {
         free(text);
@@ -369,6 +380,7 @@ int linked_msg(const struct backmux_store *store, const char *home, const char *
             fprintf(stderr, "backmux: error: cannot hold the message for %s: %s\n", machine, strerror(errno));
             rc = 1;
         } else {
+            if (getenv("BACKMUX_API_MSG_SIZE")) puts("@msg queued - link_down");
             fprintf(stderr, "backmux: %s cannot be reached: the message to %s@%s is held, and sent when the link is up again "
                             "(for up to an hour)\n", machine, name, machine);
             rc = 0;

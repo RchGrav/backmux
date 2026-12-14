@@ -1,16 +1,15 @@
 //! Read-only ACP clients for registry adapters. The registry describes launch
 //! methods. The adapter itself advertises session discovery and replay.
+use super::conversation::Messages;
 use super::*;
 use crate::acp::{
-    probe::{spawn_probe_with_policy, CancelPipe, ProbeSandbox},
-    probe_io::{read_with_notifications, set_nonblock, write_rpc},
+    lifecycle::session_page,
+    probe::{spawn_probe_with_policy, ProbeSandbox},
     probe_proc::ProbeGuard,
-    protocol::InitializeParams,
+    probe_session::{Scope, Session as Connection},
 };
 use crate::ffi_policy::{wrap_c_sandbox_spawner, BmAcpSandboxSpawnFn};
 use std::{
-    fs::File,
-    os::fd::AsRawFd,
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
@@ -28,13 +27,8 @@ pub(super) struct Launch {
     pub env: Vec<(String, String)>,
 }
 struct Client {
-    stdin: File,
-    stdout: File,
+    session: Connection,
     _child: ProbeGuard,
-    buf: Vec<u8>,
-    id: u64,
-    cancel: Arc<CancelPipe>,
-    caps: Value,
 }
 impl Client {
     fn start(catalog: &Catalog, launch: &Launch, cwd: &Path) -> Result<Self, String> {
@@ -47,7 +41,7 @@ impl Client {
                 .map(|f| wrap_c_sandbox_spawner(*f, std::ptr::null_mut())),
             setup_cmd: String::new(),
         };
-        let cancel = CancelPipe::new().map_err(|_| "Cannot create ACP pipe.")?;
+        let cancel = Arc::clone(catalog.cancel);
         let (child, stdin, stdout) = spawn_probe_with_policy(
             &launch.argv,
             &launch.env,
@@ -57,52 +51,12 @@ impl Client {
             &cancel,
         )
         .map_err(|_| "Cannot start the adapter under the current sandbox policy.")?;
-        set_nonblock(stdout.as_raw_fd());
-        set_nonblock(stdin.as_raw_fd());
-        let mut client = Self {
-            stdin,
-            stdout,
+        let mut session = Connection::new(stdin, stdout, cancel, Scope::History);
+        session.initialize(12)?;
+        Ok(Self {
+            session,
             _child: child,
-            buf: vec![],
-            id: 0,
-            cancel,
-            caps: Value::Null,
-        };
-        let init = client.rpc(
-            "initialize",
-            json!(InitializeParams::new(
-                1,
-                "backmux-history",
-                env!("CARGO_PKG_VERSION")
-            )),
-            |_| {},
-        )?;
-        client.caps = init["agentCapabilities"].clone();
-        Ok(client)
-    }
-    fn rpc(
-        &mut self,
-        method: &str,
-        params: Value,
-        notify: impl FnMut(&Value),
-    ) -> Result<Value, String> {
-        self.id += 1;
-        write_rpc(
-            &mut self.stdin,
-            &json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}),
-        )?;
-        let mut msg = read_with_notifications(
-            self.stdout.as_raw_fd(),
-            &mut self.buf,
-            self.id,
-            Instant::now() + Duration::from_secs(12),
-            &self.cancel,
-            notify,
-        )
-        .map_err(|_| format!("The adapter did not complete {method}."))?;
-        msg.get_mut("result")
-            .map(Value::take)
-            .ok_or_else(|| format!("The adapter refused {method}."))
+        })
     }
 }
 
@@ -114,24 +68,21 @@ impl Catalog<'_> {
         launch: Launch,
     ) -> Result<(), String> {
         let mut client = Client::start(self, &launch, &self.cwd)?;
-        if !client.caps["sessionCapabilities"]["list"].is_object() {
+        if !client.session.support.list {
             return Err("The adapter does not advertise session/list.".into());
         }
         let mut seen = std::collections::HashSet::new();
         let mut params = json!({"cwd":self.cwd});
         loop {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.is_cancelled() {
                 break;
             }
-            let page = client.rpc("session/list", params.clone(), |_| {})?;
-            for item in page["sessions"]
-                .as_array()
-                .ok_or("Invalid ACP session list.")?
-            {
-                let (Some(key), Some(path)) = (item["sessionId"].as_str(), item["cwd"].as_str())
-                else {
-                    continue;
-                };
+            let page = client
+                .session
+                .call("session/list", params.clone(), 12, |_| {})?;
+            for item in session_page(&page)? {
+                let key = item["sessionId"].as_str().unwrap();
+                let path = item["cwd"].as_str().unwrap();
                 self.push(
                     name,
                     key,
@@ -159,22 +110,23 @@ impl Catalog<'_> {
         turns: &mut Turns,
     ) -> Result<(), String> {
         let mut client = Client::start(self, launch, &s.cwd)?;
-        if client.caps["loadSession"] != true {
+        let mut params = json!({"sessionId":s.key(),"cwd":s.cwd,"mcpServers":[]});
+        let method = if client.session.support.load {
+            "session/load"
+        } else if client.session.support.version == 2 {
+            params["replayFrom"] = json!({"type":"start"});
+            "session/resume"
+        } else {
             return Err("The adapter does not advertise session/load.".into());
-        }
-        let params = json!({"sessionId":s.key(),"cwd":s.cwd,"mcpServers":[]});
-        client.rpc("session/load", params, |msg| {
-            if msg["method"] != "session/update" || msg["params"]["sessionId"] != s.key() {
-                return;
+        };
+        let mut messages = Messages::default();
+        let mut complete = false;
+        client.session.call(method, params, 12, |update| {
+            if update["sessionUpdate"] == "replay_complete" {
+                complete = true;
             }
-            let u = &msg["params"]["update"];
-            let role = match u["sessionUpdate"].as_str() {
-                Some("user_message_chunk") => "user",
-                Some("agent_message_chunk") => "assistant",
-                _ => return,
-            };
-            if let Some(t) = u.pointer("/content/text").and_then(Value::as_str) {
-                turns.chunk(role, t)
+            if !complete {
+                messages.apply(turns, update, true);
             }
         })?;
         Ok(())

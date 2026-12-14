@@ -1,9 +1,8 @@
 //! Session naming, sanitization, terminal titles, and atomic sole-client
 //! broker shutdown helpers for `backmux interface`.
 
-use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 
@@ -11,8 +10,10 @@ use serde_json::{json, Value};
 
 use super::agent_cmd::backmux_output;
 use super::agent_conn::{ConnEvent, Connection};
-use super::agent_conn_rec::{read_broker_record_state, BrokerRecState};
-use super::format_ui::sanitize_agent_text;
+use crate::acp::connection::record::{read_broker_record_state, BrokerRecState};
+pub use crate::acp::records::{
+    is_valid_record_alias, load_session_name, sanitize_session_name, save_session_name,
+};
 use crate::acp::sock::{broker_socket_path, connect_unix_socket};
 
 /// Outcome of an atomic `_backmux/shutdown_if_sole` request.
@@ -24,136 +25,6 @@ pub enum SoleShutdown {
     KeptForOthers(usize),
     /// Could not verify client count or confirm exit; fail-safe: broker left running.
     Failed(String),
-}
-
-fn is_bidi_control(c: char) -> bool {
-    matches!(
-        c,
-        '\u{061C}' | '\u{200E}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
-}
-
-/// Strips ANSI escapes, control chars, and Unicode bidi override/isolate
-/// controls so session names are safe in UI, files, and OSC 0. Newlines and
-/// carriage returns become spaces (collapsed) so `"foo\nbar"` becomes `"foo bar"`.
-pub fn sanitize_session_name(raw: &str) -> String {
-    let mut out = String::new();
-    let mut prev_space = false;
-    for c in sanitize_agent_text(raw).chars() {
-        if c == '\n' || c == '\r' {
-            if !prev_space && !out.is_empty() {
-                out.push(' ');
-                prev_space = true;
-            }
-            continue;
-        }
-        if c.is_control() || is_bidi_control(c) || c == '\x1b' || c == '\x07' || c == '\u{9c}' {
-            continue;
-        }
-        if c == ' ' {
-            if !prev_space && !out.is_empty() {
-                out.push(' ');
-                prev_space = true;
-            }
-        } else {
-            out.push(c);
-            prev_space = false;
-        }
-    }
-    out.trim().to_string()
-}
-
-/// Exact Rust equivalent of C `backmux_valid_alias` (`src/core/validate.c`).
-pub fn is_valid_record_alias(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() || bytes.len() > 64 || bytes[0] == b'-' {
-        return false;
-    }
-    if !bytes
-        .iter()
-        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-    {
-        return false;
-    }
-    // Reject all 12-char lowercase hex strings (matching `backmux_valid_id`).
-    if bytes.len() == 12
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
-    {
-        return false;
-    }
-    true
-}
-
-fn name_file_path(store: &Path, broker_id: &str) -> PathBuf {
-    store.join("logs").join(format!("{broker_id}.acp.name"))
-}
-
-fn ensure_safe_logs_dir(store: &Path) -> io::Result<PathBuf> {
-    let logs = store.join("logs");
-    match fs::symlink_metadata(&logs) {
-        Ok(md) => {
-            if md.file_type().is_symlink() || !md.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory logs path",
-                ));
-            }
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir_all(&logs)?;
-            let md = fs::symlink_metadata(&logs)?;
-            if md.file_type().is_symlink() || !md.file_type().is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "refusing symlink or non-directory logs path",
-                ));
-            }
-        }
-        Err(e) => return Err(e),
-    }
-    Ok(logs)
-}
-
-/// Sanitizes and persists an explicit session name for `broker_id` using
-/// symlink checks on `<store>/logs`, `O_NOFOLLOW`, and `fchmod(..., 0o600)`.
-pub fn save_session_name(store: &Path, broker_id: &str, name: &str) -> io::Result<String> {
-    let clean = sanitize_session_name(name);
-    if clean.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "session name cannot be empty",
-        ));
-    }
-    let _ = ensure_safe_logs_dir(store)?;
-    let path = name_file_path(store, broker_id);
-    let mut opts = OpenOptions::new();
-    opts.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut f = opts.open(&path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        if unsafe { libc::fchmod(f.as_raw_fd(), 0o600) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    f.write_all(clean.as_bytes())?;
-    f.write_all(b"\n")?;
-    f.flush()?;
-    Ok(clean)
-}
-
-/// Reads and sanitizes an explicit session name for `broker_id`, if set.
-pub fn load_session_name(store: &Path, broker_id: &str) -> Option<String> {
-    let text = fs::read_to_string(name_file_path(store, broker_id)).ok()?;
-    let clean = sanitize_session_name(&text);
-    (!clean.is_empty()).then_some(clean)
 }
 
 /// Renames a session: always saves the sanitized display name in `.acp.name`,

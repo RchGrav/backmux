@@ -175,6 +175,13 @@ int backmux_linked_find(const struct backmux_store *store, const char *word, boo
 int backmux_find_record_token(const struct backmux_store *store, const char *token, char out[ID_STR_LEN]);
 struct backmux_snapshot;
 int backmux_mux_snapshot(const struct backmux_store *store, struct backmux_snapshot *snap);
+struct backmux_peek_output {
+    const struct backmux_render_options *render;
+    const char *image;
+    bool text, json, ruler, header, mcp;
+};
+int backmux_write_peek(const struct backmux_store *store, const struct backmux_run_record *record,
+                       struct backmux_snapshot *snap, const struct backmux_peek_output *out);
 int backmux_mux_pointer(const struct backmux_store *store, int argc, char **argv);
 pid_t backmux_pick_target_terminal(const struct backmux_store *user_store, const char *verb);
 int backmux_ask_terminal_pid(const struct backmux_store *user_store, pid_t target, const char *body, int wait_ms,
@@ -274,7 +281,7 @@ void backmux_child_secrets_clear(void);
 int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *home);
 struct backmux_secret_masker;
 struct backmux_snapshot;
-int backmux_secret_mask_frame(const struct backmux_store *store, struct backmux_snapshot *snap);
+int backmux_secret_mask_frame(struct backmux_secret_masker *m, struct backmux_snapshot *snap);
 struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store, bool *out_error);
 int backmux_secret_mask_buf(struct backmux_secret_masker *m, const void *buf, size_t len,
                             uint8_t **out, size_t *out_len);
@@ -325,7 +332,10 @@ int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
                                         const char *net_name,
                                         const char *target_token);
 
-/* ACP broker message delivery and durable queue display (runtime/acp_msg.c). */
+/* Message input, delivery and history (runtime/acp_msg.c). */
+/* Validate the exact API byte count or trim line endings for CLI input. */
+bool backmux_msg_stdin_size(const char *text, size_t *length);
+
 int backmux_acp_msg_deliver(const struct backmux_store *target_store,
                             const struct backmux_store *user_store,
                             const char *target_id,
@@ -337,12 +347,11 @@ int backmux_acp_msg_deliver(const struct backmux_store *target_store,
                             const char *opname,
                             const char *text,
                             size_t text_len);
-int backmux_acp_msg_show_queued(const struct backmux_store *target_store,
-                                const struct backmux_store *user_store,
-                                const struct backmux_run_record *r,
-                                const char *target_label,
-                                const char *want,
-                                bool *found);
+int backmux_msg_history(const struct backmux_store *target_store,
+                        const struct backmux_store *user_store,
+                        const struct backmux_run_record *r,
+                        const char *target_label,
+                        const char *want);
 bool backmux_acp_msg_has_pending(const struct backmux_store *store,
                                  const struct backmux_run_record *r);
 

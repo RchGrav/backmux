@@ -1,0 +1,21 @@
+usage: backmux models [--provider <id>] [--search <text>] [--tools]
+                      [--sort price] [--refresh]
+
+List provider models
+
+Use backmux provider list to find the provider ID. The default is venice.
+Backmux returns JSON with a models array and an optional warning.
+
+Find a model
+  --search <text>  Match part of a name or model ID, ignoring case.
+  --tools          Show models that advertise tool support.
+  --sort price     Show the lowest known input price first.
+  --refresh        Request a new catalog now.
+
+Backmux normally reuses a catalog for 24 hours. If a request fails,
+Backmux can return saved results with a warning.
+Test harness compatibility separately with backmux acp test.
+
+Example
+  backmux models --provider openrouter --tools --sort price
+  backmux acp test codex-acp --offline

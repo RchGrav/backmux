@@ -104,7 +104,7 @@ for line in sys.stdin:
     msg = json.loads(line)
     m, rid = msg.get("method"), msg.get("id")
     if m == "initialize":
-        out = {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}}
+        out = {"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1, "agentCapabilities": {"sessionCapabilities":{"close":{}}}, "authMethods": []}}
     elif m == "session/new":
         if mode == "ok":
             out = {"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s1"}}
@@ -135,7 +135,7 @@ for line in sys.stdin:
             Duration::from_secs(3),
             &cancel,
         ),
-        SignInState::SignedIn
+        SignInState::SessionReady
     );
     assert_eq!(fs::read_to_string(&closed_marker).unwrap(), "s1");
 

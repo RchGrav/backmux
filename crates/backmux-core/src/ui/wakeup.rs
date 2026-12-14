@@ -7,41 +7,10 @@
 //! timeout (`-1`) when idle (zero timer wakeups) and a 1 s display clock
 //! timeout only while an agent turn is actively running.
 
+use crate::events::Notification;
+pub use crate::events::WakeSender;
 use std::io;
-use std::os::unix::io::RawFd;
-use std::sync::Arc;
-
-#[derive(Debug)]
-struct WakePipe {
-    tx: RawFd,
-}
-
-impl Drop for WakePipe {
-    fn drop(&mut self) {
-        // SAFETY: `tx` is an owned file descriptor created by `pipe(2)`.
-        unsafe {
-            libc::close(self.tx);
-        }
-    }
-}
-
-/// Cloneable sender given to background threads to wake the UI event loop.
-#[derive(Debug, Clone)]
-pub struct WakeSender {
-    inner: Arc<WakePipe>,
-}
-
-impl WakeSender {
-    /// Signals the UI loop to wake up immediately. Non-blocking and safe from any thread.
-    pub fn wake(&self) {
-        let byte: u8 = b'w';
-        // SAFETY: `tx` is valid and non-blocking; writing one byte is atomic and
-        // EAGAIN merely means a wakeup byte is already buffered in the pipe.
-        unsafe {
-            let _ = libc::write(self.inner.tx, (&byte as *const u8).cast(), 1);
-        }
-    }
-}
+use std::os::fd::{AsFd, AsRawFd, RawFd};
 
 /// Result of one `poll(2)` wait on stdin and the wakeup pipe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -55,10 +24,9 @@ pub struct WakeReady {
 /// Owns the read end of the wakeup self-pipe and creates `WakeSender` handles.
 #[derive(Debug)]
 pub struct Wakeup {
-    rx: RawFd,
+    events: Notification,
     /// The terminal input polled with the pipe: stdin, or a test's own pipe.
     input: RawFd,
-    sender: WakeSender,
     /// The `SIGWINCH` handler writing to the pipe, removed on drop.
     resize_hook: Option<signal_hook::SigId>,
 }
@@ -71,37 +39,16 @@ impl Wakeup {
         Ok(w)
     }
 
-    /// Creates a wakeup self-pipe that does NOT poll stdin (for headless `-p` mode,
-    /// where stdin may be `/dev/null` and always readable).
+    /// Wait only for wake events when stdin is unavailable or always readable.
+    #[cfg(test)]
     pub fn without_input() -> io::Result<Self> {
         Self::with_input(-1)
     }
 
     fn with_input(input: RawFd) -> io::Result<Self> {
-        let mut fds = [0 as libc::c_int; 2];
-        // SAFETY: `fds` is a valid 2-element array for `pipe(2)`.
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        for &fd in &fds {
-            // SAFETY: `fd` was just returned by `pipe(2)`.
-            unsafe {
-                let flags = libc::fcntl(fd, libc::F_GETFL);
-                if flags >= 0 {
-                    libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-                }
-                let fd_flags = libc::fcntl(fd, libc::F_GETFD);
-                if fd_flags >= 0 {
-                    libc::fcntl(fd, libc::F_SETFD, fd_flags | libc::FD_CLOEXEC);
-                }
-            }
-        }
         Ok(Self {
-            rx: fds[0],
+            events: Notification::new()?,
             input,
-            sender: WakeSender {
-                inner: Arc::new(WakePipe { tx: fds[1] }),
-            },
             resize_hook: None,
         })
     }
@@ -110,26 +57,22 @@ impl Wakeup {
     /// to any thread, and only that thread's `poll(2)` is interrupted, so
     /// without this a resize could leave the loop asleep on a stale layout.
     fn wake_on_resize(&mut self) -> io::Result<()> {
-        let id = signal_hook::low_level::pipe::register_raw(libc::SIGWINCH, self.sender.inner.tx)?;
+        // The handler closes its own descriptor when unregistered. Workers
+        // can still need the original after the interface has closed.
+        let writer = self.sender().clone_writer()?;
+        let id = signal_hook::low_level::pipe::register(libc::SIGWINCH, writer)?;
         self.resize_hook = Some(id);
         Ok(())
     }
 
     /// Returns a cloneable sender for background threads.
     pub fn sender(&self) -> WakeSender {
-        self.sender.clone()
+        self.events.sender()
     }
 
     /// Drains any buffered wakeup bytes so the pipe returns to non-readable.
     pub fn drain(&self) {
-        let mut buf = [0u8; 64];
-        loop {
-            // SAFETY: `rx` is valid and non-blocking.
-            let n = unsafe { libc::read(self.rx, buf.as_mut_ptr().cast(), buf.len()) };
-            if n <= 0 {
-                break;
-            }
-        }
+        self.events.drain();
     }
 
     /// Blocks until stdin is readable, a wakeup arrives, a signal interrupts
@@ -142,7 +85,7 @@ impl Wakeup {
                 revents: 0,
             },
             libc::pollfd {
-                fd: self.rx,
+                fd: self.events.as_fd().as_raw_fd(),
                 events: libc::POLLIN,
                 revents: 0,
             },
@@ -186,16 +129,26 @@ impl Drop for Wakeup {
         if let Some(id) = self.resize_hook.take() {
             signal_hook::low_level::unregister(id);
         }
-        // SAFETY: `rx` is an owned file descriptor created by `pipe(2)`.
-        unsafe {
-            libc::close(self.rx);
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_hook_releases_only_its_own_writer() {
+        let wake = Wakeup::new().unwrap();
+        let sender = wake.sender();
+        drop(wake);
+        // try_clone duplicates the worker's descriptor only if it is still open.
+        let writer = sender.clone_writer().unwrap();
+        assert_ne!(
+            unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETFD) },
+            -1
+        );
+        sender.wake();
+    }
 
     #[test]
     fn wake_triggers_immediately_and_drains_cleanly() {
@@ -234,7 +187,10 @@ mod tests {
             .join()
             .unwrap();
         let r = w.wait(2000).unwrap();
-        assert!(r.wakeup, "a resize on another thread did not wake the wait: {r:?}");
+        assert!(
+            r.wakeup,
+            "a resize on another thread did not wake the wait: {r:?}"
+        );
         drop(w);
         // SAFETY: both ends were returned by `pipe(2)` above and are not used again.
         unsafe {

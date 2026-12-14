@@ -29,27 +29,9 @@ extern "C" fn handle_shutdown_signal(_sig: libc::c_int) {
 
 #[cfg(unix)]
 pub(crate) fn nonblock_cloexec_pipe() -> io::Result<(libc::c_int, libc::c_int)> {
-    let mut fds = [-1 as libc::c_int; 2];
-    #[cfg(target_os = "linux")]
-    {
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        for fd in fds {
-            unsafe {
-                let fl = libc::fcntl(fd, libc::F_GETFL);
-                let _ = libc::fcntl(fd, libc::F_SETFL, fl | libc::O_NONBLOCK);
-                let _ = libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            }
-        }
-    }
-    Ok((fds[0], fds[1]))
+    use std::os::fd::IntoRawFd;
+    let (rx,tx) = crate::events::nonblocking_pipe()?;
+    Ok((rx.into_raw_fd(),tx.into_raw_fd()))
 }
 
 #[cfg(unix)]

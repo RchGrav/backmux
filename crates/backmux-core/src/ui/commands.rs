@@ -83,7 +83,7 @@ pub const KEY_HELP_ROWS: &[KeyHelpRow] = &[
     },
     KeyHelpRow {
         key: "Alt+1 to Alt+9",
-        action: "Permission request: choose option (input keeps focus)",
+        action: "Choose a permission option. Alt+0 dismisses the request when shown.",
     },
     KeyHelpRow {
         key: "Ctrl-T",
@@ -128,12 +128,28 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Show or change the current session name",
     },
     CommandHelpRow {
+        name: "/provider [list|add]",
+        description: "Configure model providers",
+    },
+    CommandHelpRow {
+        name: "/models [options]",
+        description: "List provider models",
+    },
+    CommandHelpRow {
+        name: "/bmux [operation|next]",
+        description: "Run a local API operation or read the next page",
+    },
+    CommandHelpRow {
         name: "/model [<name|value>]",
         description: "Show or switch the session model",
     },
     CommandHelpRow {
         name: "/mode [<name|value>]",
         description: "Show or switch the session mode",
+    },
+    CommandHelpRow {
+        name: "/activity [cancel <number>]",
+        description: "List or cancel agent activities",
     },
     CommandHelpRow {
         name: "/options [opt [val]]",
@@ -206,6 +222,7 @@ pub enum TranscriptEntry {
 pub enum CommandAction {
     Exit,
     Append(Vec<TranscriptEntry>),
+    Application { input: String, args: Vec<String> },
     /// Runs `backmux <cmd> <args>` on the real terminal; `input` is the
     /// submitted line, echoed into the transcript first.
     RunInTerminal {
@@ -219,7 +236,9 @@ pub enum CommandAction {
     Agent { input: String, args: Vec<String> },
     /// `/model`, `/mode`, `/options`, `/permissions`: session config & policy.
     Model { input: String, args: Vec<String> },
+    Context(String),
     Mode { input: String, args: Vec<String> },
+    Activity { input: String, args: Vec<String> },
     Options { input: String, args: Vec<String> },
     Permissions { input: String, args: Vec<String> },
     /// Sends this text to the attached agent as a prompt.
@@ -262,7 +281,7 @@ pub fn handle_submission(
             if !first_word.is_empty() && find_backmux_command(first_word).is_some() {
                 let zero_arg_only = matches!(
                     first_word,
-                    "exit" | "quit" | "clear" | "new" | "reset" | "diff" | "wizard"
+                    "exit" | "quit" | "clear" | "new" | "reset" | "diff" | "wizard" | "context"
                 );
                 if !(zero_arg_only && has_args) {
                     let as_slash = format!("/{rest}");
@@ -327,16 +346,22 @@ fn handle_slash_command(
     }
     match cmd {
         "exit" | "quit" if args.is_empty() => return CommandAction::Exit,
-        "exit" | "quit" | "clear" | "new" | "reset" | "diff" | "changes" | "wizard" if !args.is_empty() => {
+        "exit" | "quit" | "clear" | "new" | "reset" | "diff" | "changes" | "wizard" | "context" if !args.is_empty() => {
             return CommandAction::Append(vec![TranscriptEntry::Notice(format!(
                 "Use /{cmd} without arguments. See /help {cmd}."
             ))]);
         }
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
         "help" => return CommandAction::Append(build_topic_help(echo_text, args, cwd, term_width)),
+        "provider" | "models" | "bmux" => {
+            let mut args = tokens;
+            args[0].remove(0);
+            return CommandAction::Application { input: echo_text.into(), args };
+        }
         "wizard" if args.is_empty() => return CommandAction::Wizard(echo_text.to_string()),
         "view" => return CommandAction::View(args.to_vec()),
         "changes" if args.is_empty() => return CommandAction::Changes,
+        "context" => return CommandAction::Context(echo_text.into()),
         "diff" => return CommandAction::Diff(echo_text.to_string()),
         "clear" | "new" | "reset" if args.is_empty() => return CommandAction::Clear(echo_text.to_string()),
         "history" => return CommandAction::History {input:echo_text.to_string(),query:args.join(" ")},
@@ -370,6 +395,7 @@ fn handle_slash_command(
                 args: args.to_vec(),
             }
         }
+        "activity" => return CommandAction::Activity { input:echo_text.to_string(), args:args.to_vec() },
         "options" => {
             return CommandAction::Options {
                 input: echo_text.to_string(),

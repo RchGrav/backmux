@@ -2,11 +2,10 @@
 //! `/options`) and permission policies (`/permissions`).
 
 use crossterm::event::KeyCode;
-use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use ratatui::Frame;
+use super::input_wrap::display_width;
+use super::menu_render::truncate_width;
 
 use super::session_config::ConfigOptionSummary;
 
@@ -51,7 +50,6 @@ pub enum PickerChoice {
         option_id: String,
         value: String,
         value_name: String,
-        legacy_mode: bool,
     },
     SetPolicy(PolicyChoice),
 }
@@ -84,26 +82,9 @@ pub struct ConfigPicker {
     view: PickerView,
 }
 
-/// Formats `s` into an exact display width (character count), truncating with
-/// `…` when longer and right-padding with spaces when shorter.
 fn fit_column(s: &str, width: usize) -> String {
-    if width == 0 {
-        return String::new();
-    }
-    let count = s.chars().count();
-    if count <= width {
-        let mut out = String::with_capacity(s.len() + (width - count));
-        out.push_str(s);
-        for _ in 0..(width - count) {
-            out.push(' ');
-        }
-        return out;
-    }
-    if width == 1 {
-        return "…".to_string();
-    }
-    let mut out: String = s.chars().take(width - 1).collect();
-    out.push('…');
+    let mut out = truncate_width(s, width);
+    out.push_str(&" ".repeat(width.saturating_sub(display_width(&out))));
     out
 }
 
@@ -222,7 +203,6 @@ impl ConfigPicker {
                             option_id: option.id.clone(),
                             value: val.value.clone(),
                             value_name: val.name.clone(),
-                            legacy_mode: option.is_legacy_mode,
                         }
                     }
                     KeyCode::Esc => {
@@ -299,14 +279,24 @@ impl ConfigPicker {
         }
     }
 
-    pub fn desired_height(&self, max_rows: u16) -> u16 {
-        let count = match &self.view {
-            PickerView::Values { option, .. } => option.values.len(),
-            PickerView::AllOptions { options, .. } => options.len(),
-            PickerView::Permissions { items, .. } => items.len(),
+    pub(super) fn panel(&self, width: u16) -> super::selection::Selection {
+        let selected = match self.view {
+            PickerView::Values { selected, .. }
+            | PickerView::AllOptions { selected, .. }
+            | PickerView::Permissions { selected, .. } => selected,
         };
-        // header (1) + items + footer (1)
-        ((count + 2) as u16).min(max_rows)
+        let mut lines = self.lines(18, width as usize);
+        if width < 42 {
+            let hint = match self.view {
+                PickerView::Values { parent: Some(_), .. } => "Enter Choose · Esc Back",
+                PickerView::AllOptions { .. } => "Enter Open · Esc Close",
+                _ => "Enter Apply · Esc Close",
+            };
+            *lines.last_mut().unwrap() = super::format_ui::styled_key_hints(hint, " · ");
+        }
+        let count = lines.len().saturating_sub(2);
+        let panel=super::selection::Selection::single_rows(lines, 1..count + 1, selected.min(17), 1);
+        if matches!(self.view,PickerView::AllOptions {..}) {panel.open_on_click()} else {panel}
     }
 
     pub fn lines(&self, max_items: usize, max_width: usize) -> Vec<Line<'static>> {
@@ -382,7 +372,7 @@ impl ConfigPicker {
                 }
             };
 
-        let longest = rows.iter().map(|(l, _, _)| l.chars().count()).max().unwrap_or(0);
+        let longest = rows.iter().map(|(l, _, _)| display_width(l)).max().unwrap_or(0);
         let has_detail = rows.iter().any(|(_, d, _)| !d.is_empty());
         let col_w = if has_detail {
             let cap = if max_width > 0 {
@@ -413,6 +403,7 @@ impl ConfigPicker {
                 if idx == selected { sel_style } else { Style::default() },
             )];
             if !detail.is_empty() {
+                let detail=super::format_ui::sanitize_agent_text(detail).replace('\n'," ");
                 spans.push(Span::styled(format!("  {detail}"), dim));
             }
             out.push(Line::from(spans));
@@ -420,16 +411,4 @@ impl ConfigPicker {
         out.push(super::format_ui::styled_key_hints(footer, " · "));
         out
     }
-}
-
-/// Renders `ConfigPicker` into `area`.
-pub fn render_config_picker(frame: &mut Frame<'_>, area: Rect, picker: &ConfigPicker) {
-    if area.height == 0 || area.width == 0 {
-        return;
-    }
-    let max_items = (area.height as usize).saturating_sub(2).max(1);
-    frame.render_widget(
-        Paragraph::new(picker.lines(max_items, area.width as usize)),
-        area,
-    );
 }

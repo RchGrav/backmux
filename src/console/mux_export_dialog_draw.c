@@ -49,6 +49,13 @@ static void draw_button(struct mux *m, struct export_dialog *dlg, enum export_fi
     dlg->rects[f] = (struct folder_rect){y, x, bw, 1};
 }
 
+static void draw_actions(struct mux *m, struct export_dialog *dlg, int row, int x, int w) {
+    bool short_buttons = w < 25;
+    int left = x + (w - (short_buttons ? 16 : 21)) / 2;
+    draw_button(m, dlg, EXF_SAVE, row, left, short_buttons ? "[Save]" : "[ Save ]");
+    draw_button(m, dlg, EXF_CANCEL, row, left + (short_buttons ? 8 : 11), short_buttons ? "[Cancel]" : "[ Cancel ]");
+}
+
 static void draw_rule(struct mux *m, int y, int x, int w, const char *title) {
     int used = mux_put(m, y, x, w, title, &ST_HEAD);
     if (used + 2 >= w) return;
@@ -68,11 +75,8 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     bool has_crt = kind <= EXPORT_VIDEO;
     want->mouse = BACKMUX_MOUSE_DRAG;
 
-    int w = m->tcols > 68 ? 66 : m->tcols - 2;
-    int full_h = is_html ? 20 : (has_crt ? 11 : 10);
-    bool compact = m->arows < full_h || (is_html && w < 52);
-    int h = compact ? (m->arows > 10 ? 10 : m->arows - 1) : full_h;
-    if (w < 22 || h < 8) return;
+    struct export_layout box = mux_export_dialog_layout(m);
+    int w = box.width, h = box.height;
     int y = (m->arows - h) / 2, x = (m->tcols - w) / 2, inner = w - 4;
     bool on_box = dlg->focus == EXF_CRT || dlg->focus == EXF_AUTOPLAY || dlg->focus == EXF_LOOP ||
                   (dlg->focus >= EXF_CTRL_PLAYBACK && dlg->focus <= EXF_CTRL_CRT);
@@ -96,16 +100,13 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     if (dest_w < inner)
         draw_button(m, dlg, EXF_BROWSE, y + 5, x + 2 + dest_w + 1, "[ Browse\u2026 ]");
 
-    if (compact) {
+    if (box.compact) {
         if (has_crt && y + 6 < y + h - 1)
             draw_checkbox(m, dlg, EXF_CRT, y + 6, x + 2, inner, "CRT view", dlg->crt);
         if (g->status[0] && y + 7 < y + h - 1)
             mux_put(m, y + 7, x + 2, inner, g->status, &ST_BOX_DIM);
         if (y + 8 < y + h - 1) {
-            int bx = x + (w - 22) / 2;
-            if (bx < x + 2) bx = x + 2;
-            draw_button(m, dlg, EXF_SAVE, y + 8, bx, "[ Save ]");
-            draw_button(m, dlg, EXF_CANCEL, y + 8, bx + 11, "[ Cancel ]");
+            draw_actions(m, dlg, y + 8, x, w);
         }
         return;
     }
@@ -118,10 +119,7 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
         const char *detail = g->status[0] ? g->status
                              : kind == EXPORT_VIDEO ? "Requires FFmpeg with libx264." : "Edit fields, then press Enter to save.";
         mux_put(m, row++, x + 2, inner, detail, &ST_BOX_DIM);
-        int bx = x + (w - 22) / 2;
-        if (bx < x + 2) bx = x + 2;
-        draw_button(m, dlg, EXF_SAVE, row, bx, "[ Save ]");
-        draw_button(m, dlg, EXF_CANCEL, row, bx + 11, "[ Cancel ]");
+        draw_actions(m, dlg, row, x, w);
         return;
     }
 
@@ -151,8 +149,5 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     draw_checkbox(m, dlg, EXF_CTRL_CRT, y + 16, x + 2, col_w, "CRT control", (c & BACKMUX_HTML_CTRL_CRT) != 0);
 
     if (g->status[0]) mux_put(m, y + 17, x + 2, inner, g->status, &ST_HEAD);
-    int bx = x + (w - 22) / 2;
-    if (bx < x + 2) bx = x + 2;
-    draw_button(m, dlg, EXF_SAVE, y + 18, bx, "[ Save ]");
-    draw_button(m, dlg, EXF_CANCEL, y + 18, bx + 11, "[ Cancel ]");
+    draw_actions(m, dlg, y + 18, x, w);
 }

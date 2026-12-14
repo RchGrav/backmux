@@ -8,150 +8,16 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-const MAX_ESC_STRING_LEN: usize = 4096;
+pub use crate::agent_text::{sanitize_agent_text, AgentTextSanitizer};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum SanState {
-    #[default]
-    Normal,
-    AfterEsc,
-    InCsiParams,
-    InCsiInter,
-    InOsc { len: usize, saw_esc: bool },
-    InString { len: usize, saw_esc: bool },
-    SkipOne,
-}
-
-/// Stateful streaming sanitizer for untrusted agent text.
-///
-/// Strips ANSI/VT escape sequences (including sequences split across chunks and
-/// C1 introducers such as `U+009B` / `U+009D`), bounds unterminated OSC/DCS
-/// strings at newline or 4096 chars, drops C0/C1 controls except `\n`, and
-/// expands `\t` to 4 spaces.
-#[derive(Debug, Clone, Default)]
-pub struct AgentTextSanitizer {
-    state: SanState,
-}
-
-impl AgentTextSanitizer {
-    /// Resets parser state between turns or sessions.
-    pub fn reset(&mut self) {
-        self.state = SanState::Normal;
-    }
-
-    fn push_normal(&mut self, ch: char, out: &mut String) {
-        match ch {
-            '\x1b' => self.state = SanState::AfterEsc,
-            '\u{009B}' => self.state = SanState::InCsiParams,
-            '\u{009D}' => self.state = SanState::InOsc { len: 0, saw_esc: false },
-            '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
-                self.state = SanState::InString { len: 0, saw_esc: false };
-            }
-            '\t' => out.push_str("    "),
-            '\n' => out.push('\n'),
-            '\r' => {}
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-
-    /// Sanitizes the next chunk, preserving escape-sequence state across calls.
-    pub fn push(&mut self, s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        for ch in s.chars() {
-            match self.state {
-                SanState::Normal => self.push_normal(ch, &mut out),
-                SanState::AfterEsc => match ch {
-                    '[' => self.state = SanState::InCsiParams,
-                    ']' => self.state = SanState::InOsc { len: 0, saw_esc: false },
-                    'P' | 'X' | '^' | '_' => {
-                        self.state = SanState::InString { len: 0, saw_esc: false };
-                    }
-                    '(' | ')' | '*' | '+' => self.state = SanState::SkipOne,
-                    '\n' => {
-                        self.state = SanState::Normal;
-                        out.push('\n');
-                    }
-                    _ => self.state = SanState::Normal,
-                },
-                SanState::SkipOne => {
-                    self.state = SanState::Normal;
-                    if ch == '\n' {
-                        out.push('\n');
-                    }
-                }
-                SanState::InCsiParams => {
-                    if ('0'..='?').contains(&ch) {
-                        // ECMA-48 CSI parameter byte (0x30..=0x3F).
-                    } else if (' '..='/').contains(&ch) {
-                        self.state = SanState::InCsiInter;
-                    } else if ('@'..='~').contains(&ch) {
-                        self.state = SanState::Normal;
-                    } else {
-                        // Invalid/non-CSI char aborts CSI and is emitted normally.
-                        self.state = SanState::Normal;
-                        self.push_normal(ch, &mut out);
-                    }
-                }
-                SanState::InCsiInter => {
-                    if (' '..='/').contains(&ch) {
-                        // ECMA-48 CSI intermediate byte (0x20..=0x2F).
-                    } else if ('@'..='~').contains(&ch) {
-                        self.state = SanState::Normal;
-                    } else {
-                        self.state = SanState::Normal;
-                        self.push_normal(ch, &mut out);
-                    }
-                }
-                SanState::InOsc { len, saw_esc } => {
-                    if saw_esc {
-                        self.state = SanState::Normal;
-                        if ch == '\n' {
-                            out.push('\n');
-                        }
-                    } else if ch == '\x07' || ch == '\u{009C}' {
-                        self.state = SanState::Normal;
-                    } else if ch == '\x1b' {
-                        self.state = SanState::InOsc { len: len + 1, saw_esc: true };
-                    } else if ch == '\n' {
-                        self.state = SanState::Normal;
-                        out.push('\n');
-                    } else if len + 1 >= MAX_ESC_STRING_LEN {
-                        self.state = SanState::Normal;
-                    } else {
-                        self.state = SanState::InOsc { len: len + 1, saw_esc: false };
-                    }
-                }
-                SanState::InString { len, saw_esc } => {
-                    if saw_esc {
-                        self.state = SanState::Normal;
-                        if ch == '\n' {
-                            out.push('\n');
-                        }
-                    } else if ch == '\u{009C}' {
-                        self.state = SanState::Normal;
-                    } else if ch == '\x1b' {
-                        self.state = SanState::InString { len: len + 1, saw_esc: true };
-                    } else if ch == '\n' {
-                        self.state = SanState::Normal;
-                        out.push('\n');
-                    } else if len + 1 >= MAX_ESC_STRING_LEN {
-                        self.state = SanState::Normal;
-                    } else {
-                        self.state = SanState::InString { len: len + 1, saw_esc: false };
-                    }
-                }
-            }
-        }
-        out
-    }
-}
-
-/// Strips ANSI/VT escape sequences (CSI, OSC, DCS, C1 introducers, 2-byte ESC)
-/// and C0/C1 control characters (except `\n`), expanding `\t` to 4 spaces.
-/// Applied at every boundary where agent-supplied text enters the terminal UI.
-pub fn sanitize_agent_text(s: &str) -> String {
-    AgentTextSanitizer::default().push(s)
+pub(super) fn price(v: Option<f64>) -> String {
+    v.map(|x| {
+        format!("${:.6}", x)
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
+    })
+    .unwrap_or("—".into())
 }
 
 /// Parses a broker-delivered `backmux msg` header:
@@ -246,34 +112,95 @@ pub fn format_title_paths(kind: &str, title: &str, cwd: &Path, home: Option<&Pat
     out
 }
 
-/// Formats a `backmux_msg` MCP tool's JSON result (`{"status":"sent"}` or
-/// `{"status":"queued"}`) as `"Message sent."` or `"Message queued."`.
+/// Return a short status for callers with room for only one label.
 pub fn format_backmux_msg_result(tool_title: &str, text_lines: &[&str]) -> Option<&'static str> {
-    if !tool_title.to_ascii_lowercase().contains("backmux_msg") {
+    delivery(tool_title, text_lines).map(|d| d.label)
+}
+
+struct Delivery {
+    label: &'static str,
+    position: Option<u64>,
+    detail: Option<String>,
+}
+
+fn delivery(title: &str, lines: &[&str]) -> Option<Delivery> {
+    let name = title.to_ascii_lowercase();
+    let compact = name.contains("backmux_msg") || name.contains("backmux_delegate");
+    if !compact && !name.contains("backmux_call") {
         return None;
     }
-    let joined = text_lines.join("\n");
-    let val: Value = serde_json::from_str(joined.trim()).ok()?;
-    let status = val
-        .get("status")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            val.pointer("/content/0/text")
-                .and_then(Value::as_str)
-                .and_then(|inner| serde_json::from_str::<Value>(inner).ok())
-                .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
-                .as_deref()
-                .and_then(|s| match s {
-                    "sent" => Some("sent"),
-                    "queued" => Some("queued"),
-                    _ => None,
-                })
-        })?;
-    match status {
-        "sent" => Some("Message sent."),
-        "queued" => Some("Message queued."),
-        _ => None,
+    let mut detail = None;
+    let mut value: Value = match serde_json::from_str(lines.join("\n").trim()) {
+        Ok(value) => value,
+        Err(_) if name.contains("backmux_delegate") && lines.len() > 1 => {
+            let (last, prefix) = lines.split_last()?;
+            detail = Some(sanitize_agent_text(&prefix.join(" ")));
+            serde_json::from_str(last.trim()).ok()?
+        }
+        Err(_) => return None,
+    };
+    if value["isError"] == true {
+        return None;
     }
+    if let Some(content) = value["content"].as_array() {
+        let (result, prefix) = content.split_last()?;
+        if !prefix.is_empty() {
+            if prefix.len() != 1 || !name.contains("backmux_delegate") {
+                return None;
+            }
+            detail = Some(sanitize_agent_text(prefix[0]["text"].as_str()?));
+        }
+        value = serde_json::from_str(result["text"].as_str()?).ok()?;
+    }
+    let data = &value["data"];
+    let msg = if value["status"] == "ok" {
+        if let Some(id) = data["broker"].as_str() {
+            if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            detail = Some(if data["pane"]["opened"] == true {
+                format!("Opened an interface pane for broker {id}.")
+            } else {
+                format!("Broker {id} started without a pane. Use /resume {id}.")
+            });
+        }
+        &data["delivery"]
+    } else if compact {
+        &value
+    } else {
+        return None;
+    };
+    let label = match (msg["status"].as_str()?, msg["reason"].as_str()) {
+        ("sent", _) => "Message sent.",
+        ("inbox", _) => "Message delivered to the inbox.",
+        ("queued", Some("link_down")) => "Message held until the link returns or one hour passes.",
+        ("queued", Some("broker_unavailable")) => "Message queued. The broker was unavailable.",
+        ("queued", Some("broker_timeout")) => "Message queued. The broker did not reply in time.",
+        ("queued", _) => "Message queued.",
+        _ => return None,
+    };
+    Some(Delivery {
+        label,
+        position: msg["position"].as_u64(),
+        detail,
+    })
+}
+
+pub(super) fn delivery_lines(title: &str, lines: &[&str]) -> Option<Vec<String>> {
+    let Delivery {
+        label,
+        position,
+        detail,
+    } = delivery(title, lines)?;
+    let mut result = Vec::new();
+    if let Some(text) = detail {
+        result.push(text);
+    }
+    result.push(match position {
+        Some(n) => format!("{label} Queue position {n}."),
+        None => label.to_string(),
+    });
+    Some(result)
 }
 
 fn split_line_suffix(raw: &str) -> (&str, Option<&str>) {
@@ -378,7 +305,12 @@ mod tests {
             "/etc/hosts"
         );
         assert_eq!(
-            format_title_paths("read", "Read ../../../../home/rich/.config/backmux/msg.json", cwd, home),
+            format_title_paths(
+                "read",
+                "Read ../../../../home/rich/.config/backmux/msg.json",
+                cwd,
+                home
+            ),
             "Read ~/.config/backmux/msg.json"
         );
         assert_eq!(
@@ -411,7 +343,10 @@ mod tests {
         use serde_json::json;
         let poison = "\x1b]0;PWNED\x07\x1b[31m\u{009B}32mok";
         let check = |s: &str| {
-            assert!(!s.contains('\x1b') && !s.contains('\x07') && !s.contains('\u{009B}'), "leaked control in {s:?}");
+            assert!(
+                !s.contains('\x1b') && !s.contains('\x07') && !s.contains('\u{009B}'),
+                "leaked control in {s:?}"
+            );
             assert!(s.contains("ok"), "lost text in {s:?}");
         };
 
@@ -470,6 +405,31 @@ mod tests {
         assert_eq!(
             format_backmux_msg_result("Call backmux_msg", &[r#"{"status":"queued","pos":2}"#]),
             Some("Message queued.")
+        );
+        assert_eq!(
+            format_backmux_msg_result(
+                "backmux_msg",
+                &[r#"{"content":[{"text":"{\"status\":\"inbox\"}"}]}"#]
+            ),
+            Some("Message delivered to the inbox.")
+        );
+        assert_eq!(
+            format_backmux_msg_result(
+                "backmux_call",
+                &[r#"{"status":"ok","data":{"delivery":{"status":"queued"}}}"#]
+            ),
+            Some("Message queued.")
+        );
+        assert_eq!(
+            format_backmux_msg_result(
+                "backmux_call",
+                &[r#"{"status":"error","data":{"delivery":{"status":"queued"}}}"#]
+            ),
+            None
+        );
+        assert_eq!(
+            format_backmux_msg_result("backmux_msg", &[r#"{"status":"sent","isError":true}"#]),
+            None
         );
         assert_eq!(
             format_backmux_msg_result("Read file", &[r#"{"status":"sent"}"#]),

@@ -5,6 +5,7 @@
 
 struct mux_export_job {
     pid_t pid;
+    struct backmux_event_watch events;
     FILE *errors, *progress;
     unsigned percent;
     bool has_prefs, save_html_opts;
@@ -14,6 +15,7 @@ struct mux_export_job {
 void mux_export_forget(struct mux *m) {
     struct mux_export_job *job = m->export_job;
     if (!job) return;
+    backmux_event_watch_close(&job->events);
     if (job->errors) fclose(job->errors);
     if (job->progress) fclose(job->progress);
     free(job);
@@ -25,10 +27,18 @@ const char *mux_export_start(struct mux *m, char *const args[]) {
     struct mux_export_job *job = calloc(1, sizeof(*job));
     if (!job) return "Could not start export.";
     m->export_job = job;
+    backmux_event_watch_init(&job->events);
     job->errors = mux_tmpfile();
     job->progress = mux_tmpfile();
-    if (job->errors && job->progress &&
-        (job->pid = mux_spawn_self(NULL, -1, args, job->errors, job->progress, true)) > 0) return NULL;
+    if (job->errors && job->progress) {
+        /* The worker can finish after the manager closes its copy of the file. */
+        (void)backmux_event_watch_add_file(&job->events, fileno(job->progress), NULL);
+        job->pid = mux_spawn_self(NULL, -1, args, job->errors, job->progress, true);
+        if (job->pid > 0) {
+            (void)backmux_event_watch_add_pid(&job->events, job->pid);
+            return NULL;
+        }
+    }
     mux_export_forget(m);
     return "Could not start export.";
 }
@@ -44,12 +54,25 @@ unsigned mux_export_percent(const struct mux *m) {
     return m->export_job ? m->export_job->percent : 0;
 }
 
-void mux_export_tick(struct mux *m) {
+void mux_export_fds(const struct mux *m, struct pollfd *pair) {
+    const struct mux_export_job *job = m->export_job;
+    pair[0] = (struct pollfd){.fd = job ? job->events.watch_fd : -1, .events = POLLIN};
+    pair[1] = (struct pollfd){.fd = job ? job->events.pid_fd : -1, .events = POLLIN};
+}
+
+bool mux_export_needs_probe(const struct mux *m) {
+    const struct mux_export_job *job = m->export_job;
+    /* Older kernels may lack pidfds. Some filesystems do not report writes. */
+    return job && (!job->events.watching_pid || !job->events.watching_path);
+}
+
+void mux_export_ready(struct mux *m, const struct pollfd *pair) {
     struct mux_export_job *job = m->export_job;
-    if (!job) return;
+    if (!job || (!pair[0].revents && !pair[1].revents && !mux_export_needs_probe(m))) return;
+    if (pair[0].revents) (void)backmux_event_watch_drain(&job->events);
     int status;
-    pid_t waited = waitpid(job->pid, &status, WNOHANG);
-    if (waited < 0 && errno == EINTR) return;
+    pid_t waited;
+    do { waited = waitpid(job->pid, &status, WNOHANG); } while (waited < 0 && errno == EINTR);
     if (waited != 0) {
         char error[160];
         bool ok = waited == job->pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;

@@ -35,7 +35,7 @@ struct archive_stage {
     struct archive_hits before, after;
     char *query;
     atomic_bool stop;
-    bool done, failed;
+    bool done, failed, joined;
 };
 
 struct archive_search {
@@ -63,6 +63,7 @@ int archive_raw_profile(const struct archive_raw *raw, uint64_t ref, const atomi
 int archive_search_init(struct archive_search *search, const char *path);
 void archive_search_close(struct archive_search *search);
 int archive_search_push(struct archive_search *search, const char *query, uint64_t selected);
+void archive_search_collect(struct archive_search *search);
 void archive_search_pop(struct archive_search *search);
 uint64_t archive_search_ref(const struct archive_stage *stage, size_t index);
 #endif

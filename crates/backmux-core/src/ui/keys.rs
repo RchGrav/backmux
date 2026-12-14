@@ -96,7 +96,7 @@ pub(super) fn handle_key_event(
             ctx.agent.changes = Default::default();
         }
     }
-    if ctx.agent.changes_key(key, ctx.diff) {
+    if ctx.agent.changes_key(key) {
         return Ok(false);
     }
     if ctx.diff.is_open() && key.code == KeyCode::Backspace {
@@ -144,8 +144,13 @@ pub(super) fn handle_key_event(
                 _ => {}
             }
         }
-    } else if !ctrl && !alt && matches!(key.code, KeyCode::Char(c) if !c.is_control() && !ctx.agent.picker().is_some_and(|p| p.browser.captures(c))) {
-        dismiss_for_edit(ctx);
+    } else if let KeyCode::Char(c) = key.code {
+        let navigation = matches!(c, 'j' | 'k')
+            && (ctx.agent.config_picker().is_some() || ctx.agent.target_picker().is_some());
+        let browser_key = ctx.agent.picker().is_some_and(|p| p.browser.captures(c));
+        if !ctrl && !alt && !c.is_control() && !navigation && !browser_key {
+            dismiss_for_edit(ctx);
+        }
     }
     // Navigation and confirmation stay with the open selector.
     if ctx.agent.picker().is_some() {
@@ -283,7 +288,7 @@ pub(super) fn handle_key_event(
     // Alt+1 through Alt+9 answer an open permission request without blocking
     // the input box. Plain digits, Enter, and Esc never answer a permission.
     if alt && !ctrl && ctx.agent.permission_open() {
-        if let KeyCode::Char(c @ '1'..='9') = key.code {
+        if let KeyCode::Char(c @ '0'..='9') = key.code {
             let entries = ctx
                 .agent
                 .permission_key(PermKey::Number(c as usize - '0' as usize));

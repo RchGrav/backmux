@@ -64,6 +64,9 @@ int backmux_remote_put(const char *home, const char *name, int argc, char **argv
         return backmux_remote_link_put(home, name, false) != 0 || backmux_remote_color_put(home, name, -1) != 0
                    ? -1
                    : backmux_settings_put(home, key, NULL);
+    if (!argv[0] || !argv[0][0]) return errno = ENOEXEC, -1;
+    for (int i = 0; i < argc; i++)
+        if (backmux_has_control_chars(argv[i])) return errno = EILSEQ, -1;
     struct backmux_remote found;
     int have = backmux_remote_find(home, name, &found);
     if (have < 0) return -1;
@@ -72,7 +75,7 @@ int backmux_remote_put(const char *home, const char *name, int argc, char **argv
         errno = ENOSPC;
         return -1;
     }
-    if (backmux_format_argv_human(value, sizeof(value), argc, argv) != 0) return -1;
+    if (backmux_format_argv_human(value, sizeof(value), argc, argv) != 0) return errno = E2BIG, -1;
     return backmux_settings_put(home, key, value);
 }
 

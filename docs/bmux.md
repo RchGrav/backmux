@@ -65,10 +65,28 @@ The evaluation also limits each adapter to 18 inference requests. Each adapter p
 
 ## Internal bmux API
 
-Run `backmux bmux` to list operations and descriptions. Pass one JSON object after the operation name.
-The CLI prints JSON. A Rust host can reuse `bmux::api::Host` across calls.
-Call `Host::new(store)` with the Backmux state directory. Call `host.call(method, arguments)` with a JSON value.
-Invalid requests return an error string. Session operations also return the underlying action status and data.
+Run `backmux bmux` to list local operations.
+To inspect a method, run `backmux bmux bmux.help '{"method":"bmux.sessions.changes"}'`.
+Check `inputSchema` for accepted fields and `example` for their JSON syntax.
+Pass a single JSON object after the operation name. Backmux rejects unknown fields before starting the operation.
+
+Each CLI invocation opens a new client.
+In the native interface, `/bmux` keeps one client until you exit.
+Attaching through that client can transfer control away from the visible agent session.
+Use `/bmux bmux.help '{"method":"bmux.sessions.changes"}'` to see the arguments in the interface.
+
+For session methods, the CLI and interface also accept the `action` name shown by `bmux.help`.
+For example, `agent.events` and `bmux.sessions.events` read the same log.
+The CLI returns complete events as JSON.
+For the next page, pass `next.action` and the JSON object in `next.arguments`.
+The interface summarizes each event and shows a cursor.
+Use `/bmux next` immediately after a session list or event page offers that command.
+The native client keeps the page arguments until the next local API request.
+
+In Rust, `api::Application::new(store)` opens a trusted local application.
+The existing `bmux::api::Host` name refers to that same type.
+Use `call` for the CLI result shape or `dispatch` for a structured reply.
+Session operations return the underlying action status and data in both forms.
 The typed `Snapshot::query` supports agent and model searches without network access.
 
 | Operations under `bmux.` | Arguments and effect |
@@ -79,11 +97,14 @@ The typed `Snapshot::query` supports agent and model searches without network ac
 | `providers.test` | Send a billable direct check to a built-in `provider` and `model` with `confirmed`. Uses the default vault name. |
 | `models.list`, `models.refresh`, `models.inspect` | Supply `provider`. Filter with `search`, `tools` and `sort` set to `price`. Inspect requires `model`. |
 | `credentials.list` | List vault names and masked previews. |
-| `connections.list`, `connections.inspect` | Read saved route records, including past brokers. Inspect requires `broker`. |
+| `connections.list`, `connections.inspect` | Read saved route records, newest first. Inspect requires the exact `broker` ID. The saved session must match the file name. |
 | `connections.create`, `compatibility.test` | Supply agent `id` and `route`. Live requests require `confirmed`. Create accepts `directory`. Live tests require `route.budget`. |
-| `compatibility.list`, `usage.list`, `usage.summary` | Read results, usage records or live token totals and known USD estimates. |
+| `compatibility.list`, `usage.list`, `usage.summary` | Read results, usage records or live token totals and known USD estimates. The lists accept `offset` and `limit`. |
 | `sessions.list`, `sessions.inspect`, `sessions.attach`, `sessions.load` | List live brokers or supply `broker`. Load also requires `session`. |
-| `sessions.prompt`, `sessions.events`, `sessions.cancel`, `sessions.close` | Supply `broker`. Prompt requires `text`. Events accepts `cursor` and `limit`. Close ends the ACP session. |
+| `sessions.history`, `sessions.events`, `sessions.changes` | List recorded sessions by `broker`. Pass a returned `reference` to select an earlier session. For text hunks, pass `diff` to `sessions.changes`. |
+| `sessions.discover`, `sessions.options`, `sessions.configure` | List sessions reported by the harness, read options or request a change with `key` and `value`. |
+| `sessions.prompt`, `sessions.steer`, `sessions.cancel` | Supply `broker`. Prompt and steer require `text`. Check the broker's capabilities before steering or cancelling one activity. |
+| `sessions.clear`, `sessions.close`, `sessions.release` | Start a new conversation, close the session or release this client attachment. |
 
 ### Example with simulated inference
 

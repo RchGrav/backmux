@@ -35,6 +35,16 @@ pub(crate) fn start_fake(
     store: &Path,
     id: &str,
     sid: &'static str,
+    on_msg: impl FnMut(&Value, &mut PipeWriter) + Send + 'static,
+) -> Result<FakeBroker, AcpError> {
+    start_with_init(store, id, sid, json!({"protocolVersion": 2, "agentCapabilities": {}}), on_msg)
+}
+
+pub(crate) fn start_with_init(
+    store: &Path,
+    id: &str,
+    sid: &'static str,
+    init: Value,
     mut on_msg: impl FnMut(&Value, &mut PipeWriter) + Send + 'static,
 ) -> Result<FakeBroker, AcpError> {
     let (b2a_r, b2a_w) = pipe_pair();
@@ -49,7 +59,7 @@ pub(crate) fn start_fake(
             line.clear();
             seen_agent.lock().unwrap().push(m.clone());
             match m["method"].as_str().unwrap_or("") {
-                "initialize" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 2, "agentCapabilities": {}}})).unwrap(),
+                "initialize" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": init})).unwrap(),
                 "session/new" | "session/resume" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": sid}})).unwrap(),
                 _ => on_msg(&m, &mut a2b_w),
             }

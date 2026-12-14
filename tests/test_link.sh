@@ -10,16 +10,12 @@ link_there() { BACKMUX_ACTOR_HOME="$TEST_ROOT/there" "$BACKMUX_TEST_BIN" "$@"; }
 link_store_here() { echo "$HOME/.local/state/backmux/links"; }
 link_store_there() { echo "$TEST_ROOT/there/.local/state/backmux/links"; }
 
-# Waits until FILE holds TEXT.
+link_wait_path() {
+  python3 "$(dirname "${BASH_SOURCE[0]}")/wait_file.py" "$@"
+}
+
 link_wait_file() {
-  local i
-  for i in $(seq 1 100); do
-    grep -qF -- "$2" "$1" 2>/dev/null && return 0
-    sleep 0.1
-  done
-  echo "$1 never held $2:" >&2
-  cat "$1" >&2 2>/dev/null || echo "(no file)" >&2
-  return 1
+  link_wait_path "$1" --contains="$2"
 }
 
 link_setup() {
@@ -55,7 +51,7 @@ link_attach_steps() {
   "$BACKMUX_TEST_BIN" remote ls | grep -q '^there  *Linux .*installed, linked ' || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
   link_wait_file "$(link_store_here)/there.list" "p $id tty 0 farsh " || return 1
   # the link runs both ways: the other machine lists this one's processes too
-  ls "$(link_store_there)"/*.list >/dev/null 2>&1 || { echo "the other machine keeps no list of this one" >&2; return 1; }
+  link_wait_path "$(link_store_there)/*.list" || { echo "the other machine keeps no list of this one" >&2; return 1; }
   # a terminal here lists it in the Record Manager and attaches it
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lkws -- "$BACKMUX_TEST_REAL_BIN" shell --name lksh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait lkws --match 'Records' --timeout 5000 >/dev/null || return 1
@@ -91,10 +87,10 @@ link_attach_steps() {
   # attached there again: it moves back, and its pane here leaves
   link_there detach --size 100 20 --name tws -- "$BACKMUX_TEST_REAL_BIN" attach farsh >/dev/null || return 1
   wait_screen lkws 'farsh: the connection to there ended' || return 1
-  for _ in $(seq 1 50); do [ ! -e "$(link_store_there)/$id.held" ] && break; sleep 0.1; done
+  link_wait_path "$(link_store_there)/$id.held" --absent || return 1
   [ ! -e "$(link_store_there)/$id.held" ] || { echo "farsh is still marked as held from here" >&2; return 1; }
   link_there send farsh --text BACK-THERE -k Enter || return 1
-  for _ in $(seq 1 50); do link_there peek tws 2>/dev/null | grep -q BACK-THERE && break; sleep 0.1; done
+  link_there wait tws --match BACK-THERE --timeout 5000 >/dev/null || return 1
   link_there peek tws | grep -q BACK-THERE || { echo "farsh is not attached there again" >&2; link_there peek tws >&2; return 1; }
   # unlinked: the link ends, and its list goes
   out=$("$BACKMUX_TEST_BIN" remote unlink there) || return 1
@@ -145,7 +141,7 @@ link_names_steps() {
   wait_screen lnws 'VIA-TARGET' || return 1
   "$BACKMUX_TEST_BIN" peek lnws | head -1 | grep -q '┥ farsh@there ┝' || { echo "the name bar does not say farsh@there" >&2; "$BACKMUX_TEST_BIN" peek lnws >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lnws -k C-Space -k n --text farther -k Enter || return 1
-  for _ in $(seq 1 50); do link_there inspect --format '{{.Name}}' farther >/dev/null 2>&1 && break; sleep 0.1; done
+  link_wait_file "$(link_store_here)/there.list" ' farther ' || return 1
   [ "$(link_there inspect --format '{{.Name}}' farther 2>/dev/null)" = farther ] || { echo "the rename did not reach the other machine" >&2; return 1; }
   wait_screen lnws 'farther@there' || return 1
   "$BACKMUX_TEST_BIN" kill lnws >/dev/null 2>&1 || true
@@ -166,7 +162,7 @@ link_both_ways_steps() {
   nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   # the machine that was linked lists this one's processes, under this machine's host name
-  for _ in $(seq 1 100); do list=$(ls "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
+  list=$(link_wait_path "$(link_store_there)/*.list" --contains "p $nid tty " --print-path) || return 1
   [ -n "$list" ] || { echo "the other machine keeps no list of this one" >&2; return 1; }
   link_wait_file "$list" "p $nid tty 0 nearsh " || return 1
   host=$(basename "$list" .list)
@@ -204,7 +200,7 @@ link_both_ways_steps() {
   link_there send tws -k Escape || return 1
   # the pane's rename on the name bar runs here
   link_there send tws -k C-Space -k n --text nearer -k Enter || return 1
-  for _ in $(seq 1 50); do "$BACKMUX_TEST_BIN" inspect --format '{{.Name}}' nearer >/dev/null 2>&1 && break; sleep 0.1; done
+  link_wait_file "$(link_store_there)/here.list" ' nearer ' || return 1
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.Name}}' "$nid")" = nearer ] || { echo "the rename did not reach this machine" >&2; link_there peek tws >&2; return 1; }
   link_there kill tws >/dev/null 2>&1 || true
 }
@@ -269,7 +265,7 @@ link_grace_steps() {
   "$BACKMUX_TEST_BIN" send lgws --text /farsh -k Enter -k Enter || return 1
   wait_screen lgws '┥ farsh@there ┝' || return 1
   wait_screen lgws 'FAR-UP' || return 1
-  for _ in $(seq 1 50); do link_there peek tws | grep -q '[┥┤] farsh [┝├]' || break; sleep 0.1; done
+  link_there wait tws --match '┥ tsh ┝' --timeout 5000 >/dev/null || return 1
   if link_there peek tws | grep -q '[┥┤] farsh [┝├]'; then echo "farsh did not leave the terminal there" >&2; return 1; fi
   [ -f "$(link_store_there)/$fid.place" ] || { echo "the place farsh left was not kept" >&2; return 1; }
   # the connection drops, and the machine cannot be reached for a while:
@@ -280,7 +276,7 @@ link_grace_steps() {
   link_wait_file "$(link_store_there)/$fid.held" ' waiting' || return 1
   # reachable again within the grace period: the same pane goes on
   rm -f "$TEST_ROOT/down"
-  for _ in $(seq 1 100); do [ ! -e "$(link_store_here)/$fid.state" ] && break; sleep 0.1; done
+  link_wait_path "$(link_store_here)/$fid.state" --absent || return 1
   [ ! -e "$(link_store_here)/$fid.state" ] || { echo "the pane did not connect again" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lgws --text AFTER-DROP -k Enter || return 1
   wait_screen lgws 'AFTER-DROP' || return 1
@@ -293,7 +289,7 @@ link_grace_steps() {
   rm -f "$TEST_ROOT/down"
   # the return goes over the bus, which FIFO consoles do not have
   [ "${BACKMUX_CONSOLE_TRANSPORT:-}" != fifo ] || return 0
-  for _ in $(seq 1 100); do link_there peek tws | grep -q '[┥┤] farsh [┝├]' && break; sleep 0.1; done
+  link_there wait tws --regex '[┥┤] farsh [┝├]' --timeout 10000 >/dev/null || return 1
   link_there peek tws | grep -q '[┥┤] farsh [┝├]' || { echo "farsh did not return to its place there" >&2; link_there peek tws >&2; return 1; }
   link_there send farsh --text BACK-HOME -k Enter || return 1
   link_there wait tws --match 'BACK-HOME' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
@@ -302,7 +298,7 @@ link_grace_steps() {
   local nid list=""
   "$BACKMUX_TEST_BIN" -dt --name nearsh -- sh -c 'printf "NEAR-%s\n" UP; exec cat' >/dev/null || return 1
   nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
-  for _ in $(seq 1 100); do list=$(grep -l "p $nid tty" "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
+  list=$(link_wait_path "$(link_store_there)/*.list" --contains "p $nid tty " --print-path) || return 1
   [ -n "$list" ] || { echo "the other machine does not list nearsh" >&2; return 1; }
   link_there send tws -k C-Space -k r || return 1
   link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
@@ -320,14 +316,14 @@ link_grace_steps() {
   fi
   rm -f "$TEST_ROOT/gate"; printf '\n' >&8; exec 8>&-
   # Silent resume: with zero typing into tws, the resumed stream takes over and delivers new output.
-  for _ in $(seq 1 100); do grep -q ' waiting' "$(link_store_here)/$nid.held" 2>/dev/null || break; sleep 0.1; done
+  link_wait_path "$(link_store_here)/$nid.held" --without " waiting" || return 1
   if grep -q ' waiting' "$(link_store_here)/$nid.held" 2>/dev/null; then echo "nearsh's stream did not come back" >&2; return 1; fi
   new_pid=$(awk '{print $3}' "$(link_store_here)/$nid.held")
   [ -n "$new_pid" ] && [ "$new_pid" != "$old_pid" ] || { echo "silent resume did not take over ($old_pid -> $new_pid)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send nearsh --text SILENT-OUT -k Enter || return 1
   link_there wait tws --match 'SILENT-OUT' --timeout 5000 >/dev/null || { echo "silent resume did not deliver output" >&2; link_there peek tws >&2; return 1; }
   link_there send tws --text NEAR-AFTER -k Enter || return 1
-  for _ in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek nearsh | grep -q NEAR-AFTER && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" wait nearsh --match NEAR-AFTER --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" peek nearsh | grep -q NEAR-AFTER || { echo "the typing did not reach nearsh after the drop" >&2; link_there peek tws >&2; return 1; }
 }
 
@@ -352,7 +348,7 @@ link_msg_steps() {
   nid=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' nearsh) || return 1
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" "p $fid tty 0 farsh " || return 1
-  for _ in $(seq 1 100); do list=$(ls "$(link_store_there)"/*.list 2>/dev/null | head -1 || true); [ -n "$list" ] && break; sleep 0.1; done
+  list=$(link_wait_path "$(link_store_there)/*.list" --contains "p $nid tty " --print-path) || return 1
   [ -n "$list" ] || { echo "the other machine keeps no list of this one" >&2; return 1; }
   host=$(basename "$list" .list)
   # a message there names its sender as name@machine, the address a reply uses
@@ -430,12 +426,13 @@ test_link_msg() {
 
 # An attach waits for its stream (section 9, rule 4): the bar says it is
 # connecting, the idle shell keeps its place until the stream is up, and an
-# attach whose stream ends leaves the terminal as it was. The machine's
-# command waits 2 seconds before it connects.
+# attach whose stream ends leaves the terminal as it was. The remote
+# console waits for the test to release it after checking the status bar.
 link_connecting_steps() {
   local there="$TEST_ROOT/there"
+  mkfifo "$there/attach.ready" && actor_chown "$there/attach.ready" || return 1
   "$BACKMUX_TEST_BIN" remote add there -- env HOME="$there" BACKMUX_TEST_INVOKING_HOME="$there" \
-    PATH="$there/bin:/usr/bin:/bin" sh -c 'sleep 2; eval "$0"' >/dev/null || return 1
+    PATH="$there/bin:/usr/bin:/bin" sh -c 'case "$0" in *"serve --console"*) read -r _ <"$HOME/attach.ready" ;; esac; eval "$0"' >/dev/null || return 1
   link_there -dt --name farsh -- sh -c 'echo FAR-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" " tty 0 farsh " || return 1
@@ -449,6 +446,7 @@ link_connecting_steps() {
   wait_screen lcws 'On there: sh -c' || return 1
   "$BACKMUX_TEST_BIN" send lcws -k Enter || return 1
   wait_screen lcws 'Connecting to farsh@there.' || return 1
+  printf '\n' >"$there/attach.ready" || return 1
   "$BACKMUX_TEST_BIN" wait lcws --match 'cannot attach farsh@there: the connection ended' --timeout 10000 >/dev/null ||
     { echo "a failed attach did not say why" >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || { echo "a failed attach ended the shell" >&2; return 1; }
@@ -462,6 +460,7 @@ link_connecting_steps() {
   wait_screen lcws 'Connecting to farsh@there.' || return 1
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || { echo "the shell ended before the stream was up" >&2; return 1; }
   "$BACKMUX_TEST_BIN" peek lcws | grep -q '┥ lcsh ┝' || { echo "the shell left its place before the stream was up" >&2; "$BACKMUX_TEST_BIN" peek lcws >&2; return 1; }
+  printf '\n' >"$there/attach.ready" || return 1
   wait_screen lcws '┥ farsh@there ┝' || return 1
   wait_screen lcws 'FAR-UP' || return 1
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' lcsh)" = running ] || return 1
@@ -478,7 +477,20 @@ test_link_connecting() {
   return $rc
 }
 
+link_exchange() {
+  as_user python3 - "$BACKMUX_TEST_REAL_BIN" "$1" < "$(dirname "${BASH_SOURCE[0]}")/link_exchange.py"
+}
+
+test_link_reservations() { link_exchange reservations; }
+test_link_updates() { link_exchange updates; }
+test_link_duplex() { link_exchange duplex; }
+test_link_backlog() { link_exchange backlog; }
+
 register_link_tests() {
+  run_test "A link reads and writes large process lists concurrently" test_link_duplex
+  run_test "Concurrent links reserve separate names and preserve held messages on reconnect" test_link_reservations
+  run_test "A link follows chat renames, inbox messages and new layouts" test_link_updates
+  run_test "A link drains chat history across multiple batches" test_link_backlog
   run_test "linked machines: an attach waits for its stream: the bar says it is connecting, the idle shell keeps its place until the stream is up, and a stream that ends leaves the terminal as it was" test_link_connecting
   run_test "linked machines: a message to name@machine carries its sender as name@machine both ways; --wait-reply gets the answer from there; while the machine is down, messages are held and then sent in order; chat lists an agent there as name@machine, talks with it, and shows what was written in chat there" test_link_msg
   run_test "linked machines: NAME@MACHINE runs a command there; the Record Manager shows name@machine and the other machine's ended and saved processes; a rename on the name bar runs there" test_link_names

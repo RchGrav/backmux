@@ -1,6 +1,9 @@
 //! Status line state and rendering for the Backmux interface.
 
-use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
+use super::format_ui::sanitize_agent_text;
+use super::input_wrap::display_width;
+use super::menu_render::truncate_width;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -17,34 +20,82 @@ pub enum StatusPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentStatus {
     pub harness: String,
+    pub provider: Option<String>,
     pub model: Option<String>,
+    pub context: Option<String>,
     pub thinking: Option<String>,
     pub mode: Option<String>,
     pub speed: Option<String>,
     pub machine: Option<String>,
 }
 
+fn label(s: &str) -> String {
+    sanitize_agent_text(s)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 impl AgentStatus {
-    /// Formats the right-side agent summary
-    /// (`harness · model · thinking: level · mode: name · speed: level · machine`).
     pub fn format_right(&self) -> String {
-        let mut parts = vec![self.harness.clone()];
-        if let Some(model) = self.model.as_deref().filter(|s| !s.is_empty()) {
-            parts.push(model.to_string());
+        self.fit(usize::MAX)
+    }
+
+    // Keep the remote machine, provider and context visible before adding
+    // optional settings. Never split a setting's label from its value.
+    fn fit(&self, width: usize) -> String {
+        let harness = label(&self.harness);
+        let provider = self
+            .provider
+            .as_deref()
+            .map(label)
+            .filter(|s| !s.is_empty());
+        let model = self.model.as_deref().map(label).filter(|s| !s.is_empty());
+        let machine = self.machine.as_deref().map(label).filter(|s| !s.is_empty());
+        let min = display_width(&harness) + provider.as_deref().map_or(0, |s| 3 + display_width(s));
+        let mut tail = String::new();
+        if let Some(host) = machine {
+            if min + 3 + display_width(&host) <= width {
+                tail = format!(" · {host}");
+            }
         }
-        if let Some(thinking) = self.thinking.as_deref().filter(|s| !s.is_empty()) {
-            parts.push(format!("thinking: {thinking}"));
+        if let Some(n) = &self.context {
+            for suffix in [format!(" · {n} context"), format!(" · {n} ctx")] {
+                if min + display_width(&tail) + display_width(&suffix) <= width {
+                    tail.push_str(&suffix);
+                    break;
+                }
+            }
         }
-        if let Some(mode) = self.mode.as_deref().filter(|s| !s.is_empty()) {
-            parts.push(format!("mode: {mode}"));
+        let space = width - display_width(&tail);
+        let mut text = harness;
+        if let Some(p) = provider {
+            if display_width(&text) + 3 + display_width(&p) > space {
+                return truncate_width(&p, space);
+            }
+            text.push_str(" · ");
+            text.push_str(&p);
         }
-        if let Some(speed) = self.speed.as_deref().filter(|s| !s.is_empty()) {
-            parts.push(format!("speed: {speed}"));
+        if let Some(model) = model {
+            let room = space.saturating_sub(display_width(&text) + 3);
+            if room >= display_width(&model) || room >= 6 {
+                text.push_str(" · ");
+                text.push_str(&truncate_width(&model, room));
+            }
         }
-        if let Some(machine) = self.machine.as_deref().filter(|s| !s.is_empty()) {
-            parts.push(machine.to_string());
+        for (key, value) in [
+            ("thinking", &self.thinking),
+            ("mode", &self.mode),
+            ("speed", &self.speed),
+        ] {
+            if let Some(v) = value.as_deref().map(label).filter(|s| !s.is_empty()) {
+                let field = format!(" · {key}: {v}");
+                if display_width(&text) + display_width(&field) <= space {
+                    text.push_str(&field);
+                }
+            }
         }
-        parts.join(" · ")
+        truncate_width(&text, space) + &tail
     }
 }
 
@@ -54,13 +105,27 @@ pub enum SessionState {
     IdleNoAgent,
     /// An agent is being started or joined.
     Connecting,
-    Idle { controlling: bool },
-    Running { controlling: bool },
-    Stopping { controlling: bool },
-    WaitingForUser { controlling: bool, count: usize },
+    Idle {
+        controlling: bool,
+    },
+    Running {
+        controlling: bool,
+    },
+    RequiresAction { controlling: bool },
+    Unknown { controlling: bool },
+    Background { controlling: bool, count: usize },
+    Stopping {
+        controlling: bool,
+    },
+    WaitingForUser {
+        controlling: bool,
+        count: usize,
+    },
     /// A watching pane: the agent waits for the controller (`who`) to
     /// answer a permission request.
-    WaitingForController { who: String },
+    WaitingForController {
+        who: String,
+    },
 }
 
 /// Complete status line state rendered directly beneath the lower input rule.
@@ -76,6 +141,7 @@ pub struct StatusState {
     pub sandboxed: Option<bool>,
     /// Transient exit confirmation hint (e.g. "Press Ctrl-C again to exit").
     pub exit_hint: Option<String>,
+    pub api_status: Option<String>,
 }
 
 impl Default for StatusState {
@@ -87,12 +153,20 @@ impl Default for StatusState {
             policy: None,
             sandboxed: None,
             exit_hint: None,
+            api_status: None,
         }
     }
 }
 
 impl StatusState {
     fn base_left_text(&self) -> String {
+        if let Some(text) = &self.api_status {
+            match self.session {
+                SessionState::IdleNoAgent => return label(text),
+                SessionState::Idle { controlling } => return format!("{} · {}", label(text), role_label(controlling)),
+                _ => {}
+            }
+        }
         match self.session {
             SessionState::IdleNoAgent if self.agents_off => "idle · no agents".to_string(),
             SessionState::IdleNoAgent => "idle · no agent".to_string(),
@@ -103,6 +177,15 @@ impl StatusState {
             SessionState::Running { controlling } => {
                 format!("running · {}", role_label(controlling))
             }
+            SessionState::RequiresAction { controlling } => {
+                format!("waiting for action · {}", role_label(controlling))
+            }
+            SessionState::Unknown { controlling } => {
+                format!("state unknown · {}", role_label(controlling))
+            }
+            SessionState::Background { controlling, count } => {
+                format!("{count} in background · {}", role_label(controlling))
+            }
             SessionState::Stopping { controlling } => {
                 format!("stopping · {}", role_label(controlling))
             }
@@ -110,82 +193,66 @@ impl StatusState {
                 format!("waiting for you ({count}) · {}", role_label(controlling))
             }
             SessionState::WaitingForController { ref who } => {
-                format!("waiting for {who} · watching")
+                format!("waiting for {} · watching", label(who))
             }
         }
     }
 
     /// Formats the left-side session state label, including policy and sandbox badges.
     pub fn left_text(&self) -> String {
-        if let Some(hint) = self.exit_hint.as_deref() {
-            return hint.to_string();
-        }
-        let mut text = self.base_left_text();
-        if self.agents_off {
-            return text;
-        }
-        match &self.policy {
-            None => {}
-            Some(StatusPolicy::AllowAll) => text.push_str(" · skipping permissions"),
-            Some(StatusPolicy::Named(name)) => text.push_str(&format!(" · policy: {name}")),
-        }
-        match self.sandboxed {
-            Some(true) => text.push_str(" · sandboxed"),
-            Some(false) => text.push_str(" · not sandboxed"),
-            None => {}
-        }
-        text
+        self.left_line(usize::MAX).to_string()
     }
 
-    fn left_line(&self) -> Line<'static> {
+    fn left_line(&self, width: usize) -> Line<'static> {
+        let warn = Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD);
+        let dim = Style::new().fg(Color::DarkGray);
         if let Some(hint) = self.exit_hint.as_deref() {
-            return Line::from(Span::styled(
-                hint.to_string(),
-                Style::default()
-                    .fg(Color::Yellow)
-                    .add_modifier(Modifier::BOLD),
-            ));
+            return Line::styled(truncate_width(hint, width), warn);
         }
-        let dim = Style::default().fg(Color::DarkGray);
-        let base = self.base_left_text();
+        let mut base = self.base_left_text();
         if self.agents_off {
-            return Line::from(Span::styled(base, dim));
+            return Line::styled(truncate_width(&base, width), dim);
         }
-        let mut spans = vec![Span::styled(base, dim)];
-        match &self.policy {
-            None => {}
-            Some(StatusPolicy::AllowAll) => {
-                spans.push(Span::styled(" · ", dim));
-                spans.push(Span::styled(
-                    "skipping permissions",
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                ));
+        let sandbox = self.sandboxed.map(|on| {
+            if on {
+                Span::styled("sandboxed", Style::new().fg(Color::Green))
+            } else {
+                Span::styled("not sandboxed", Style::new().fg(Color::Yellow))
             }
-            Some(StatusPolicy::Named(name)) => {
-                spans.push(Span::styled(" · ", dim));
-                spans.push(Span::styled(
-                    format!("policy: {name}"),
-                    Style::default().fg(Color::Cyan),
-                ));
+        });
+        let mut policy = match &self.policy {
+            Some(StatusPolicy::AllowAll) => Some(Span::styled("skipping permissions", warn)),
+            Some(StatusPolicy::Named(name)) => Some(Span::styled(
+                format!("policy: {}", label(name)),
+                Style::new().fg(Color::Cyan),
+            )),
+            None => None,
+        };
+        let reserve = sandbox.as_ref().map_or(0, |s| s.width() + 3);
+        if let Some(p) = &policy {
+            let desired = display_width(&base) + p.width() + 3 + reserve;
+            if desired > width && matches!(self.policy, Some(StatusPolicy::Named(_))) {
+                policy = None;
+            } else if desired > width {
+                policy = Some(Span::styled("allow-all", warn));
             }
         }
-        match self.sandboxed {
-            Some(true) => {
-                spans.push(Span::styled(" · ", dim));
-                spans.push(Span::styled("sandboxed", Style::default().fg(Color::Green)));
+        let badges = [policy, sandbox];
+        let reserved: usize = badges.iter().flatten().map(|s| s.width() + 3).sum();
+        if display_width(&base) + reserved > width && reserved + 4 <= width {
+            if let Some((state, _)) = base.split_once(" · ") {
+                base = state.to_string();
             }
-            Some(false) => {
-                spans.push(Span::styled(" · ", dim));
-                spans.push(Span::styled(
-                    "not sandboxed",
-                    Style::default().fg(Color::Yellow),
-                ));
-            }
-            None => {}
+            base = truncate_width(&base, width - reserved);
         }
-        Line::from(spans)
+        let mut line = Line::styled(truncate_width(&base, width), dim);
+        for badge in badges.into_iter().flatten() {
+            if line.width() + 3 + badge.width() <= width {
+                line.push_span(Span::styled(" · ", dim));
+                line.push_span(badge);
+            }
+        }
+        line
     }
 
     /// Formats the right-side attached agent label, or empty when no agent is attached.
@@ -211,44 +278,35 @@ pub fn render_status_line(frame: &mut Frame<'_>, area: Rect, status: &StatusStat
     if area.height == 0 || area.width == 0 {
         return;
     }
-    let left_line = status.left_line();
-    let right = status.right_text();
-    let style = Style::default().fg(Color::DarkGray);
-
-    if right.is_empty() {
-        frame.render_widget(Paragraph::new(left_line), area);
-        return;
+    let width = usize::from(area.width);
+    let mut line = status.left_line(width);
+    if let Some(agent) = &status.agent {
+        // When the default policy consumes the last few columns, prefer the
+        // provider or remote host. Keep the role and sandbox state intact.
+        let identity = agent.provider.as_deref().or(agent.machine.as_deref());
+        if let Some(identity) = identity.filter(|_| {
+            status.exit_hint.is_none() && status.api_status.is_none()
+                && matches!(&status.policy, Some(StatusPolicy::Named(name)) if name == "default")
+        }) {
+            let need = display_width(&label(identity)).min(20) + 1;
+            if line.width() + need > width {
+                let mut compact = status.clone();
+                compact.policy = None;
+                let candidate = compact.left_line(width);
+                if candidate.width() + 5 <= width {
+                    line = candidate;
+                }
+            }
+        }
+        let room = width.saturating_sub(line.width() + 1);
+        if room >= 4 {
+            let text = agent.fit(room);
+            let padding = width.saturating_sub(line.width() + display_width(&text));
+            line.push_span(" ".repeat(padding));
+            line.push_span(Span::styled(text, Style::default().fg(Color::Gray)));
+        }
     }
-
-    let left_len = status.left_text().chars().count() as u16;
-    let right_len = right.chars().count() as u16;
-    let (left_width, right_width) = if left_len.saturating_add(1).saturating_add(right_len) <= area.width {
-        (area.width.saturating_sub(right_len.saturating_add(1)), right_len)
-    } else {
-        let lw = left_len.min(area.width);
-        let rw = area.width.saturating_sub(lw.saturating_add(1));
-        (lw, rw)
-    };
-    if right_width == 0 {
-        frame.render_widget(Paragraph::new(left_line), area);
-        return;
-    }
-    let chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([
-            Constraint::Length(left_width),
-            Constraint::Length(1),
-            Constraint::Length(right_width),
-        ])
-        .split(area);
-
-    frame.render_widget(Paragraph::new(left_line), chunks[0]);
-    frame.render_widget(
-        Paragraph::new(Line::from(right))
-            .style(style)
-            .alignment(Alignment::Right),
-        chunks[2],
-    );
+    frame.render_widget(Paragraph::new(line), area);
 }
 
 #[cfg(test)]
@@ -273,6 +331,8 @@ mod tests {
             session: SessionState::Idle { controlling: true },
             agent: Some(AgentStatus {
                 harness: "claude".into(),
+                provider: None,
+                context: None,
                 model: Some("opus".into()),
                 thinking: Some("high".into()),
                 mode: Some("Plan".into()),
@@ -283,6 +343,7 @@ mod tests {
             policy: Some(StatusPolicy::AllowAll),
             sandboxed: Some(false),
             exit_hint: None,
+            api_status: None,
         };
         assert_eq!(
             s.left_text(),
@@ -296,6 +357,8 @@ mod tests {
             session: SessionState::Running { controlling: false },
             agent: Some(AgentStatus {
                 harness: "codex".into(),
+                provider: None,
+                context: None,
                 model: None,
                 thinking: Some("low".into()),
                 mode: None,
@@ -306,11 +369,58 @@ mod tests {
             policy: Some(StatusPolicy::Named("strict".into())),
             sandboxed: Some(true),
             exit_hint: None,
+            api_status: None,
         };
         assert_eq!(
             named.left_text(),
             "running · watching · policy: strict · sandboxed"
         );
         assert_eq!(named.right_text(), "codex · thinking: low");
+        assert_eq!(
+            named.left_line(34).to_string(),
+            "running · watching · sandboxed"
+        );
+        assert_eq!(
+            s.left_line(40).to_string(),
+            "idle · allow-all · not sandboxed"
+        );
+    }
+
+    #[test]
+    fn compact_status_preserves_background_work_and_access() {
+        let status=StatusState {
+            session:SessionState::Background{controlling:true,count:1},
+            sandboxed:Some(false),..Default::default()
+        };
+        for w in [34,48,80] {
+            let text=status.left_line(w).to_string();
+            assert!(text.contains("1 in background")&&text.contains("not sandboxed"), "{text}");
+        }
+    }
+
+    #[test]
+    fn status_fits_whole_settings_and_reports_usage_in_cells() {
+        let agent = AgentStatus {
+            harness: "claude-acp".into(),
+            provider: Some("Offline".into()),
+            model: Some("claude-haiku-5-5".into()),
+            context: Some("52%".into()),
+            thinking: Some("high".into()),
+            mode: Some("計画".into()),
+            speed: Some("fast".into()),
+            machine: None,
+        };
+        for width in 0..160 {
+            let fit = agent.fit(width);
+            assert!(display_width(&fit) <= width, "{width}: {fit}");
+            assert!(!fit.ends_with(':') && !fit.ends_with('·'), "{fit}");
+        }
+        assert_eq!(
+            agent.fit(53),
+            "claude-acp · Offline · claude-haiku-5-5 · 52% context"
+        );
+        assert_eq!(agent.fit(34), "claude-acp · Offline · 52% context");
+        assert_eq!(agent.fit(32), "claude-acp · Offline · 52% ctx");
+        assert_eq!(agent.fit(12), "Offline");
     }
 }

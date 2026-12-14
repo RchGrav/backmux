@@ -1,6 +1,7 @@
 # Events, not polling: inventory and plan
 
-Status: proposed, 2026-12-10.
+The inventory records the state on December 10, 2026.
+Some rows include subsequent changes.
 
 This document lists the places where Backmux code wakes on a timer to check
 again, or sleeps and retries. It proposes the order in which to replace them
@@ -170,7 +171,7 @@ Still open:
 | `src/runtime/remote_cmd.c:97-118`, `src/link/linked_rename.c:51-55` | 50 to 100 ms checks. |
 | `src/console/bus.c:307-308,408-414`, `src/console/mux_share.c:314` | 100 ms and 50 ms checks of `bus/`. |
 | `src/viewer/tty.c:76-78`, `src/viewer/term.c:109` | Follows a recording every 250 ms. |
-| `crates/backmux-core/src/ui/agent_conn.rs:35,46-55` | Checks for the broker socket every 50 ms, for up to 15 s. |
+| `crates/backmux-core/src/acp/connection/watch.rs` | Implemented. Broker connections wait for socket creation, process exit, cancellation or a deadline. |
 
 ### Table 5: requests between terminals, and approvals
 

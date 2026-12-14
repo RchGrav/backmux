@@ -52,6 +52,9 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    The tab row at the top shows each tab with the number of its rows that
    the filter shows, and highlights the open tab. Where the tabs do not
    fit with their numbers, the numbers are left out.
+   If the tab names exceed the available width, the manager shows the active tab and its count.
+   Use Tab or Shift-Tab to change tabs.
+   The grid needs 24 columns and 10 rows.
 2. **Command** is what the row's process runs now, read again about once a
    second:
    - a running terminal: the foreground workload when a hosting shell runs
@@ -77,9 +80,9 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
    exist).
 5. Rows are sorted running first, then by last run, newest first.
    **(filled in)**
-6. Typing letters filters the rows by name. Backspace edits the filter. Esc
-   clears the filter, and a second Esc closes the Record Manager.
-   **(filled in)**
+6. Press `/` to filter the rows by name. Backspace edits the filter.
+   Enter keeps the filter and returns to the grid.
+   Esc clears the filter. A second Esc closes the Record Manager.
 7. Each cell column shows its item's size on the selected row in the status
    line, and the status line shows what the next `purge` would free.
    **(filled in)**
@@ -227,9 +230,7 @@ The owner's decisions of 2026-12-03 are stated as rules. Lines marked
 
 ## 11. Where the build differs
 
-1. `/` starts the filter, and typed text goes into it until Enter or Esc.
-   Letters cannot both filter and act as keys (`e`, `p`, `x`, `n`, `r`,
-   `q`).
+1. While editing a filter, letter keys enter text. Outside the field, `q` closes the grid even on an empty tab.
 2. `r` still launches the selected record. On a running record with
    multi=on, `r` starts another process.
 3. `,` still plays the latest run, as `p` does.

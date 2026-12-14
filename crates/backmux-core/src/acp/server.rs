@@ -20,7 +20,7 @@ use std::thread::{self, JoinHandle};
 use serde_json::json;
 
 use crate::acp::agent_writer::{AgentStdinWrite, AgentWriterHandle};
-use crate::acp::broker::mask_agent_line;
+use crate::acp::masking::Output;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventLog;
 use crate::acp::msgs_log::load_msgs_index;
@@ -197,6 +197,22 @@ type HandshakePayload<R, W> = (HandshakeResult, EventLog, R, W);
 
 /// Runs the broker event loop over arbitrary agent streams and a bound socket.
 pub fn run_broker_on_streams<R, W>(
+    agent_in: R,
+    agent_out: W,
+    listener: UnixListener,
+    socket_path: PathBuf,
+    event_log: EventLog,
+    masker: Arc<SecretMasker>,
+    opts: BrokerStreamOptions,
+) -> Result<(), AcpError>
+where
+    R: BufRead + Send + 'static,
+    W: AgentStdinWrite,
+{
+    run_with_gateway(agent_in, agent_out, listener, socket_path, event_log, masker, opts, None)
+}
+
+pub(super) fn run_with_gateway<R, W>(
     mut agent_in: R,
     mut agent_out: W,
     listener: UnixListener,
@@ -204,6 +220,7 @@ pub fn run_broker_on_streams<R, W>(
     mut event_log: EventLog,
     masker: Arc<SecretMasker>,
     mut opts: BrokerStreamOptions,
+    gateway: Option<crate::bmux::gateway::monitor::Monitor>,
 ) -> Result<(), AcpError>
 where
     R: BufRead + Send + 'static,
@@ -359,7 +376,7 @@ where
     let (agent_write_tx, agent_writer) = AgentWriterHandle::spawn(agent_out, tx.clone());
 
     let agent_tx = tx.clone();
-    let agent_masker = Arc::clone(&masker);
+    let mut output = Output::new(masker);
     let agent_thread = thread::spawn(move || {
         let mut reader = agent_in;
         loop {
@@ -368,11 +385,17 @@ where
                 Ok(BoundedLine::Oversized | BoundedLine::InvalidUtf8) => continue,
                 Ok(BoundedLine::Line(line)) => {
                     let trimmed = line.trim_end_matches(['\r', '\n']);
-                    let masked = mask_agent_line(trimmed, &agent_masker);
-                    if agent_tx.send(BrokerEvent::AgentLine(masked)).is_err() {
-                        break;
+                    for masked in output.lines(trimmed) {
+                        if agent_tx.send(BrokerEvent::AgentLine(masked)).is_err() {
+                            return;
+                        }
                     }
                 }
+            }
+        }
+        for tail in output.finish() {
+            if agent_tx.send(BrokerEvent::AgentLine(tail.to_string())).is_err() {
+                return;
             }
         }
         let _ = agent_tx.send(BrokerEvent::AgentEof);
@@ -416,6 +439,10 @@ where
             shared_policy: opts.shared_policy,
         },
     );
+    state.gateway = gateway;
+    if let Some(snapshot) = hs.state {
+        state.observe_foreground(&snapshot);
+    }
     state.configure_operator(opts.role, opts.operator_location, hs.is_new_session);
     state.system_prompt = opts.system_prompt;
     state.owner_client_id = pre.owner_client_id;

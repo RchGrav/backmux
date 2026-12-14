@@ -9,7 +9,10 @@
 //! mid-write) is skipped cleanly.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
+mod reader;
+pub(crate) use reader::Segment;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -59,17 +62,16 @@ pub fn segment_path(base: &Path, n: u32) -> PathBuf {
 
 fn ends_without_newline(path: &Path) -> bool {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut f) = File::open(path) else {
+    let Ok(mut f) = open_read(path) else {
         return false;
     };
     let mut last = [0u8; 1];
     f.seek(SeekFrom::End(-1)).is_ok() && f.read_exact(&mut last).is_ok() && last[0] != b'\n'
 }
 
-/// Returns the highest existing segment number of the log at `base`.
-pub fn latest_segment(base: &Path) -> Result<Option<u32>, AcpError> {
+fn visit_segments(base: &Path, mut visit: impl FnMut(u32)) -> Result<(), AcpError> {
     let Some(name) = base.file_name().and_then(|n| n.to_str()) else {
-        return Ok(None);
+        return Ok(());
     };
     let dir = match base.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -77,7 +79,7 @@ pub fn latest_segment(base: &Path) -> Result<Option<u32>, AcpError> {
     };
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(e) => {
             return Err(AcpError::Io(format!(
                 "failed to list event log directory {}: {e}",
@@ -86,7 +88,6 @@ pub fn latest_segment(base: &Path) -> Result<Option<u32>, AcpError> {
         }
     };
     let prefix = format!("{name}.");
-    let mut best = None;
     for entry in entries.flatten() {
         let file_name = entry.file_name();
         let Some(n) = file_name
@@ -97,9 +98,51 @@ pub fn latest_segment(base: &Path) -> Result<Option<u32>, AcpError> {
         else {
             continue;
         };
-        best = best.max(Some(n));
+        if file_name == std::ffi::OsStr::new(&format!("{prefix}{n}")) {
+            visit(n);
+        }
     }
+    Ok(())
+}
+
+/// Return segment numbers in reverse chronological order, including gaps
+/// left by removal of individual log files.
+pub fn segments(base: &Path) -> Result<Vec<u32>, AcpError> {
+    let mut ids = vec![];
+    visit_segments(base, |n| ids.push(n))?;
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(ids)
+}
+
+pub fn latest_segment(base: &Path) -> Result<Option<u32>, AcpError> {
+    let mut best = None;
+    visit_segments(base, |n| best = best.max(Some(n)))?;
     Ok(best)
+}
+
+fn open_read(path: &Path) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+impl EventRecord {
+    pub fn session_marker(&self) -> Option<&str> {
+        if self.dir != EventDir::Broker {
+            return None;
+        }
+        let field = match self.msg.get("type")?.as_str()? {
+            "session_started" => "sessionId",
+            "session_replaced" => "new",
+            _ => return None,
+        };
+        self.msg.get(field)?.as_str().filter(|id| !id.is_empty())
+    }
 }
 
 fn now_ms() -> u64 {
@@ -131,7 +174,10 @@ impl EventLog {
     /// Closes this segment and continues in the next one, for a new agent
     /// session. Sequence numbers continue from this segment's last one.
     pub fn start_next_segment(&mut self) -> Result<(), AcpError> {
-        let n = self.segment.saturating_add(1);
+        let n = self
+            .segment
+            .checked_add(1)
+            .ok_or_else(|| AcpError::Io("No event log segment numbers remain.".into()))?;
         let next = Self::open_at(
             segment_path(&self.base, n),
             self.base.clone(),
@@ -172,11 +218,8 @@ impl EventLog {
 
         let mut opts = OpenOptions::new();
         opts.create(true).append(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
+        opts.mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         let mut file = opts.open(&path).map_err(|e| {
             AcpError::Io(format!("failed to open event log {}: {e}", path.display()))
         })?;
@@ -190,7 +233,7 @@ impl EventLog {
         {
             use std::os::unix::fs::PermissionsExt;
             let perm = fs::Permissions::from_mode(0o600);
-            fs::set_permissions(&path, perm).map_err(|e| {
+            file.set_permissions(perm).map_err(|e| {
                 AcpError::Io(format!(
                     "failed to set mode 0600 on event log {}: {e}",
                     path.display()
@@ -250,64 +293,52 @@ impl EventLog {
         Ok(record)
     }
 
+    /// Read the time of the last complete event for session lists. Large
+    /// events and damaged tails can push that event outside the last block.
+    pub(super) fn latest_time(path: &Path) -> Option<u64> {
+        use std::os::unix::fs::FileExt;
+        let file = open_read(path).ok()?;
+        let end = file.metadata().ok()?.len();
+        let start = end.saturating_sub(16 * 1024);
+        let mut tail = vec![0; (end - start) as usize];
+        file.read_exact_at(&mut tail, start).ok()?;
+        let mut lines = tail.split(|&b| b == b'\n');
+        if start > 0 {
+            lines.next();
+        }
+        if let Some(rec) = lines.rev().find_map(|line| {
+            serde_json::from_slice::<EventRecord>(line)
+                .ok()
+                .filter(|r| r.seq > 0)
+        }) {
+            return Some(rec.ts_ms);
+        }
+        let mut time = None;
+        if start > 0 {
+            Self::stream_from(path, 0, |rec| {
+                time = Some(rec.ts_ms);
+                true
+            })
+            .ok()?;
+        }
+        time
+    }
+
     /// Streams all valid records with `seq > after_seq` directly from disk via
     /// `BufReader`, stopping early if `on_record` returns `false`. Skips a
     /// truncated or corrupt final line from a crash mid-write.
     pub fn stream_from<F>(
         path: impl AsRef<Path>,
         after_seq: u64,
-        mut on_record: F,
+        on_record: F,
     ) -> Result<(), AcpError>
     where
         F: FnMut(EventRecord) -> bool,
     {
-        let path = path.as_ref();
-        if !path.exists() {
-            return Ok(());
+        match Segment::open(path.as_ref())? {
+            Some(mut segment) => segment.stream(after_seq, on_record),
+            None => Ok(()),
         }
-        let file = File::open(path).map_err(|e| {
-            AcpError::Io(format!("failed to read event log {}: {e}", path.display()))
-        })?;
-        let mut reader = BufReader::new(file);
-        let mut line = String::new();
-
-        loop {
-            line.clear();
-            let n = reader.read_line(&mut line).map_err(|e| {
-                AcpError::Io(format!("failed reading event log {}: {e}", path.display()))
-            })?;
-            if n == 0 {
-                break;
-            }
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<EventRecord>(trimmed) {
-                Ok(rec) => {
-                    if rec.seq > after_seq && !on_record(rec) {
-                        break;
-                    }
-                }
-                Err(_) => {
-                    // Check if this is the final line (truncated/corrupt due to crash).
-                    let mut peek = String::new();
-                    let next_n = reader.read_line(&mut peek).unwrap_or(0);
-                    if next_n == 0 {
-                        break;
-                    }
-                    let peek_trimmed = peek.trim();
-                    if !peek_trimmed.is_empty() {
-                        if let Ok(rec) = serde_json::from_str::<EventRecord>(peek_trimmed) {
-                            if rec.seq > after_seq && !on_record(rec) {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Reads all valid records with `seq > after_seq` into a `Vec`.
@@ -326,16 +357,8 @@ impl EventLog {
     pub fn last_session_info(path: impl AsRef<Path>) -> Result<Option<String>, AcpError> {
         let mut last_sid: Option<String> = None;
         Self::stream_from(path, 0, |rec| {
-            if rec.dir == EventDir::Broker {
-                let kind = rec.msg.get("type").and_then(Value::as_str).unwrap_or("");
-                let key = match kind {
-                    "session_started" => "sessionId",
-                    "session_replaced" => "new",
-                    _ => return true,
-                };
-                if let Some(sid) = rec.msg.get(key).and_then(Value::as_str) {
-                    last_sid = Some(sid.to_string());
-                }
+            if let Some(sid) = rec.session_marker() {
+                last_sid = Some(sid.to_owned());
             }
             true
         })?;
@@ -364,11 +387,27 @@ mod tests {
     }
 
     #[test]
+    fn session_time_handles_partial_lines_and_large_events() {
+        let path = temp_log_path("recent");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let event = |n: u64, bytes| {
+            json!({
+                "seq":n,"ts_ms":n * 10,"dir":"broker","msg":"a".repeat(bytes)
+            })
+        };
+        for bytes in [1, 80_000] {
+            let content = format!("{}\n{}\n{{", event(1, 20_000), event(2, bytes));
+            fs::write(&path, content).unwrap();
+            assert_eq!(EventLog::latest_time(&path), Some(20));
+        }
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
     fn event_log_mode_0600_masking_and_crash_recovery() {
         let path = temp_log_path("basic");
-        let masker = Arc::new(
-            SecretMasker::from_pairs([("API_TOKEN", "sk-secret-value-12345")]).unwrap(),
-        );
+        let masker =
+            Arc::new(SecretMasker::from_pairs([("API_TOKEN", "sk-secret-value-12345")]).unwrap());
 
         let mut log = EventLog::open(&path, Arc::clone(&masker)).unwrap();
         #[cfg(unix)]
@@ -402,6 +441,7 @@ mod tests {
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(b"{\"seq\":3,\"ts_ms\":123,\"dir\":\"a2c\",\"msg\":{\"trun")
             .unwrap();
+        f.write_all(&[0xe2, 0x82]).unwrap();
         drop(f);
 
         // Reading skips the truncated final line.
@@ -419,6 +459,7 @@ mod tests {
         assert_eq!(log2.last_seq(), 2);
         let r3 = log2.append(EventDir::C2a, json!({"id": 1})).unwrap();
         assert_eq!(r3.seq, 3);
+        assert_eq!(EventLog::read_from(&path, 2).unwrap(), vec![r3]);
 
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }

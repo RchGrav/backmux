@@ -380,15 +380,15 @@ pub fn detect_agent(
     }
 
     // 4. Not directly runnable: check installable methods on this platform.
-    let install_method = if let Some(bin) = bin_dist {
-        Some(InstallMethod::Binary(bin.clone()))
-    } else if let Some(pkg) = &agent.distribution.npx {
-        find_on_path(path_var, "npx").map(|_| InstallMethod::Npx(pkg.clone()))
-    } else if let Some(pkg) = &agent.distribution.uvx {
-        find_on_path(path_var, "uvx").map(|_| InstallMethod::Uvx(pkg.clone()))
-    } else {
-        None
-    };
+    let install_method = bin_dist.cloned().map(InstallMethod::Binary)
+        .or_else(|| {
+            let pkg = agent.distribution.npx.as_ref()?;
+            find_on_path(path_var, "npx").map(|_| InstallMethod::Npx(pkg.clone()))
+        })
+        .or_else(|| {
+            let pkg = agent.distribution.uvx.as_ref()?;
+            find_on_path(path_var, "uvx").map(|_| InstallMethod::Uvx(pkg.clone()))
+        });
 
     if let Some(method) = install_method {
         if let Some(spec) = find_harness(&agent.id) {
@@ -459,7 +459,14 @@ pub(crate) fn resolve_installed_agent_in(
         .or_else(|| reg.agents.iter().find(|a| same_harness_or_id(&a.id, id)))?;
     let entry = detect_agent(agent, path_var, home, &Platform::current());
     match entry.availability {
-        AgentAvailability::Installed { argv, env, .. } => Some((argv, env)),
+        AgentAvailability::Installed { source, mut argv, env, .. } => {
+            if source == InstallSource::ApprovedPackage && argv.first().is_some_and(|p| p == "npx") {
+                let cache = home.join(".cache/backmux/eval").join(&agent.id);
+                // Keep the approved npx launch if the local package is absent.
+                let _ = super::prepared::resolve_package(&agent.id, &cache, &cache, &mut argv);
+            }
+            Some((argv, env))
+        },
         _ => None,
     }
 }

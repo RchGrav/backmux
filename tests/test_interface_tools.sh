@@ -3,7 +3,7 @@
 # `backmux interface`. The prompt "tools" makes the fake agent
 # (tests/fake_acp_agent.py) run a read tool call, send a plan, and ask
 # permission for an execute tool call ("rm -rf build"). The controlling pane
-# shows the permission box and answers with 2 (Reject); a watching pane
+# presses Alt+2 to reject the request. The watching pane
 # shows "waiting for" the controller and no box. No real agent starts.
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
@@ -112,5 +112,45 @@ expect ui-a 'Not run: permission refused.'
 "$BM" send ui-a -k Home || fail "send Home in detailed transcript failed"
 expect ui-a '# Fake project'
 "$BM" send ui-a -k Escape || fail "send Esc failed"
+
+# The preview agent acknowledges the prompt before it reports completion.
+"$BM" acp --serve --no-sandbox --name preview -- python3 "$ROOT/tests/fake_acp_v2.py" >/dev/null
+"$BM" detach --name ui-preview --size 48 16 -- "$BM" interface -r preview >/dev/null
+expect ui-preview 'ready'
+"$BM" send ui-preview /options --enter
+expect ui-preview 'Run checks'
+"$BM" send ui-preview --mouse click,10,10
+expect ui-preview 'Esc Back'
+"$BM" send ui-preview --mouse click,8,9
+expect ui-preview '▸   On'
+"$BM" send ui-preview --enter
+expect ui-preview 'Run checks: On'
+"$BM" send ui-preview '/help activity' --enter
+expect ui-preview '/activity [cancel <number>]'
+"$BM" send ui-preview -k Escape
+expect ui-preview 'idle · controller'
+
+"$BM" send ui-preview work --enter
+expect ui-preview '☑ Run tests'
+screen="$("$BM" peek ui-preview)"
+for line in 'Final work.' 'Result ✓ Passed' 'Compiling library' 'Subagent · Reviewer · idle'; do
+  grep -Fq "$line" <<<"$screen" || fail "Missing '$line' in the preview session. $screen"
+done
+grep -Eq 'draft|obsolete output' <<<"$screen" && fail "The agent replaced this text. $screen"
+"$BM" resize ui-preview 80 24
+"$BM" send ui-preview -k C-o
+expect ui-preview 'Detailed transcript'
+expect ui-preview 'Reviewer · Reply'
+expect ui-preview 'Tests verified.'
+expect ui-preview 'make test · exit 0 · 80×24'
+"$BM" send ui-preview -k Escape
+expect ui-preview 'idle · controller'
+"$BM" send ui-preview background --enter
+expect ui-preview '1 in background'
+"$BM" send ui-preview /activity --enter
+expect ui-preview 'Terminal · make check · /activity cancel 2'
+"$BM" send ui-preview '/activity cancel 2' --enter
+expect ui-preview 'SIGTERM'
+expect ui-preview 'idle · controller'
 
 echo "test_interface_tools: PASS"

@@ -90,8 +90,14 @@ Step 3 (linking machines) is partly built:
   machine's name here, or on the machine that was linked, the name of the
   machine that linked it (section 11, rule 3). Two lists with one ID are
   one machine linked from both sides, and the Record Manager reads the one
-  under a remote machine's name, so each process is listed once. The link
-  connects again 5 seconds after the connection ends. A terminal starts
+  under a remote machine's name, so each process is listed once.
+  Both sides read incoming data while writing their lists. Each list
+  must fit in a 1 MiB record file, including the local process ID line.
+  Backmux reserves space for process IDs and names before fitting command
+  previews. Running and saved records take priority when the headers alone
+  exceed the limit. Links watch the store and configuration for changes.
+  A link checks once per second if file or process notifications fail.
+  The link connects again 5 seconds after the connection ends. A terminal starts
   it when it is not running, and a lock in `<store>/links/NAME.lock` keeps
   one per machine. Each list line names the agent harness that runs in the
   process, if one does. Each side also sends `you NAME`, the other
@@ -182,9 +188,11 @@ Step 3 (linking machines) is partly built:
   machines as `name@machine` (`src/console/link_lists.c`) and sends to them
   with `backmux msg` (`src/console/chat_send.c`). Assist names this
   machine's processes with this machine's name there. The link sends each
-  machine's conversation logs to the other, which keeps them in
-  `<store>/links/chat-ID.log`, each line once (`src/runtime/linked_chat.c`),
-  and chat merges them with its own log by time
+  machine's conversation logs to the other. The receiver keeps lines in
+  `<store>/links/chat-ID.log` and records the next byte offset for each source log.
+  When a chat rename moves a log, `<store>/chat/NAME.origin` keeps its original key.
+  That key lets a new connection resume at the previous offset.
+  Chat merges the received lines with the local log by time
   (`src/console/mux_chat.c`). A process there is `name@machine` in them,
   and a process here named there with this machine's name is plain.
   Opening chat in another terminal moves the unsent draft with it: the
@@ -257,10 +265,12 @@ Step 3 (linking machines) is partly built:
   inode there is the same. A commit is waited for up to 2 seconds, and
   playback looks at the recording again every 2 seconds, not every 500 ms.
   Export is not offered on another machine's rows.
-- This machine's name on the other machine (section 11, rule 3): its short
-  host name, as the rule says, or `host`. A number is added (`-2` to
-  `-9`) when a remote machine there has that name or another link uses
-  it.
+- A link uses this machine's short host name or the fallback `host`.
+  A saved name for that host takes precedence. Backmux adds `-2`, `-3`
+  and higher numbers when a configured machine or another link uses the name.
+  It shortens the base name to keep the result within 64 characters.
+  An incoming link locks `<store>/links/NAME.incoming` for the connection.
+  The `.from` file reserves the name for that host while the link is down.
 - `backmux NAME` typed in a pane of a linked machine's process
   (`src/runtime/linked_open.c`): NAME starts on that machine as it does in
   a pane shown there (`src/runtime/pane_open.c`), and the terminal that

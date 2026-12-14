@@ -5,7 +5,7 @@ static int fill(const struct mux *m, const bool *wide, struct pane **cell) {
     int w = mux_view_w(m), h = mux_view_h(m), start = mux_view_zone(m) * 9;
     struct bm_fill_input panes = {0};
     bool empty = false;
-    struct pane *original[MUX_VIEW_CELLS];
+    struct pane *original[MUX_VIEW_CELLS] = {0};
     for (int c = 0; c < w * h; c++) {
         int x = m->vx + c % w, y = m->vy + c / w, slot = y * MUX_MAP + x;
         original[c] = mux_place_owner(wide, m->base, x, y);

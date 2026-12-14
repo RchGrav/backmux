@@ -11,20 +11,12 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::session_mgr::{format_relative_time, load_session_preview, now_ms, FolderSession};
+use super::session_mgr::{
+    format_relative_time, load_session_preview, now_ms, FolderSession, Preview,
+};
+use super::wakeup::WakeSender;
 
-fn truncate_display(s: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let count = s.chars().count();
-    if count <= max_chars {
-        return s.to_string();
-    }
-    let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
-}
+use super::{input_wrap::display_width, menu_render::truncate_width as truncate_display};
 
 /// Result of handling a key in `ResumePicker`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,13 +27,14 @@ pub enum ResumePickerOutcome {
 }
 
 /// Interactive `/resume` picker state.
-#[derive(Debug, Clone)]
 pub struct ResumePicker {
     all: Vec<FolderSession>,
     filtered: Vec<usize>,
     selected: usize,
     filter: String,
     preview_open: bool,
+    pending: Option<Preview>,
+    wake: Option<WakeSender>,
     preview_broker_id: Option<String>,
     preview_lines: Vec<String>,
     now: u64,
@@ -56,6 +49,8 @@ impl ResumePicker {
             selected: 0,
             filter: String::new(),
             preview_open: false,
+            pending: None,
+            wake: None,
             preview_broker_id: None,
             preview_lines: Vec::new(),
             now: now_ms(),
@@ -94,12 +89,27 @@ impl ResumePicker {
         }
     }
 
+    pub(super) fn with_wake(mut self, wake: Option<WakeSender>) -> Self {
+        self.wake = wake;
+        self
+    }
+
+    pub(super) fn pump(&mut self) -> bool {
+        let Some(lines) = self.pending.as_ref().and_then(Preview::take) else {
+            return false;
+        };
+        self.pending = None;
+        self.preview_lines = lines;
+        true
+    }
+
     fn refresh_preview(&mut self, store: Option<&Path>) {
         if !self.preview_open {
             return;
         }
         let Some(sel) = self.selected_session() else {
             self.preview_broker_id = None;
+            self.pending = None;
             self.preview_lines.clear();
             return;
         };
@@ -108,13 +118,26 @@ impl ResumePicker {
         }
         let id = sel.broker_id.clone();
         if id.contains(':') {
-            self.preview_lines = vec![id.clone(), sel.display_title(), "Enter starts a fresh continuation.".into()];
+            self.preview_lines = vec![
+                id.clone(),
+                sel.display_title(),
+                "Enter starts a fresh continuation.".into(),
+            ];
+            self.pending = None;
             self.preview_broker_id = Some(id);
             return;
         }
-        self.preview_lines = match store {
-            Some(st) => load_session_preview(st, &id, 6),
-            None => vec!["(Preview unavailable)".to_string()],
+        self.pending = None;
+        self.preview_lines = match (store, &self.wake) {
+            (Some(st), Some(wake)) => match Preview::start(st, &id, wake.clone()) {
+                Ok(task) => {
+                    self.pending = Some(task);
+                    vec!["Reading session…".into()]
+                }
+                Err(_) => vec!["Cannot start the preview.".into()],
+            },
+            (Some(st), None) => load_session_preview(st, &id, 6),
+            (None, _) => vec!["(Preview unavailable)".to_string()],
         };
         self.preview_broker_id = Some(id);
     }
@@ -157,6 +180,7 @@ impl ResumePicker {
                 }
             }
             KeyCode::Char(' ') if !ctrl && !alt && self.filter.is_empty() => {
+                self.pending = None;
                 self.preview_open = !self.preview_open;
                 if self.preview_open {
                     self.preview_broker_id = None;
@@ -164,6 +188,7 @@ impl ResumePicker {
                 }
             }
             KeyCode::Tab => {
+                self.pending = None;
                 self.preview_open = !self.preview_open;
                 if self.preview_open {
                     self.preview_broker_id = None;
@@ -186,9 +211,20 @@ impl ResumePicker {
         ResumePickerOutcome::Stay
     }
 
+    pub(super) fn panel(&self, width: u16) -> super::selection::Selection {
+        let limit = if self.preview_open { 5 } else { 8 };
+        let rows = self.filtered.len().min(limit);
+        super::selection::Selection::single_rows(
+            self.render_lines(width),
+            1..1 + rows,
+            self.selected.min(limit - 1),
+            1,
+        )
+    }
+
     /// Renders the picker as inline popup lines for `width`.
     pub fn render_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let w = usize::from(width).max(20);
+        let w = usize::from(width);
         let mut lines = Vec::new();
         let total = self.filtered.len();
         let pos_badge = if total == 0 {
@@ -210,10 +246,17 @@ impl ResumePicker {
 
         if self.filtered.is_empty() {
             lines.push(Line::from(Span::styled(
-                "  No matching sessions in this folder.",
+                truncate_display("No matching sessions.", w),
                 Style::default().fg(Color::DarkGray),
             )));
-            lines.push(super::format_ui::styled_key_hints("Backspace Clear filter · Esc Close", " · "));
+            let hint = if w >= 33 {
+                "Backspace Edit filter · Esc Close"
+            } else if w >= 26 {
+                "Backspace Edit · Esc Close"
+            } else {
+                "Esc Close"
+            };
+            lines.push(super::format_ui::styled_key_hints(hint, " · "));
             return lines;
         }
 
@@ -226,12 +269,18 @@ impl ResumePicker {
         let end = (start + max_visible).min(self.filtered.len());
         let harness_col = self.filtered[start..end]
             .iter()
-            .map(|&idx| self.all[idx].harness.chars().count())
+            .map(|&idx| display_width(&self.all[idx].harness))
             .max()
             .unwrap_or(6)
             .clamp(6, 16);
-        let meta_fixed = 2 + harness_col + 3 + 8 + 3 + 8;
-        let title_col = w.saturating_sub(2 + meta_fixed).clamp(12, 64);
+        let show_age = w >= 36 + harness_col;
+        let show_harness = w >= 24 + harness_col;
+        let show_state = w >= 17;
+        let reserved = 2
+            + if show_state { 10 } else { 0 }
+            + if show_harness { harness_col + 3 } else { 0 }
+            + if show_age { 11 } else { 0 };
+        let title_col = w.saturating_sub(reserved).min(64);
 
         for (pos, &idx) in self.filtered[start..end].iter().enumerate() {
             let row_idx = start + pos;
@@ -245,11 +294,14 @@ impl ResumePicker {
             } else {
                 "ended"
             };
-            let age = format_relative_time(s.last_ts_ms, self.now);
+            let age = truncate_display(&format_relative_time(s.last_ts_ms, self.now), 8);
             let title = truncate_display(&s.display_title(), title_col);
-            let title_pad = " ".repeat(title_col.saturating_sub(super::input_wrap::display_width(&title)));
-            let harness = truncate_display(&s.harness, harness_col);
-            let harness_pad = " ".repeat(harness_col.saturating_sub(harness.chars().count()));
+            let title_pad = " ".repeat(title_col.saturating_sub(display_width(&title)));
+            let harness = truncate_display(
+                &super::session_mgr::sanitize_session_name(&s.harness),
+                harness_col,
+            );
+            let harness_pad = " ".repeat(harness_col.saturating_sub(display_width(&harness)));
 
             let title_style = if is_sel {
                 Style::default()
@@ -265,21 +317,37 @@ impl ResumePicker {
             } else {
                 Color::DarkGray
             };
-            lines.push(Line::from(vec![
+            let mut row = Line::from(vec![
                 Span::styled(
                     marker,
                     Style::default()
                         .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
                 ),
-                Span::styled(format!("{title}{title_pad}  "), title_style),
-                Span::styled(
+                Span::styled(format!("{title}{title_pad}"), title_style),
+            ]);
+            if show_state {
+                row.push_span("  ");
+            }
+            if show_harness {
+                row.push_span(Span::styled(
                     format!("{harness}{harness_pad} · "),
                     Style::default().fg(Color::Gray),
-                ),
-                Span::styled(format!("{status:<8}"), Style::default().fg(status_color)),
-                Span::styled(format!(" · {age}"), Style::default().fg(Color::DarkGray)),
-            ]));
+                ));
+            }
+            if show_state {
+                row.push_span(Span::styled(
+                    format!("{status:<8}"),
+                    Style::default().fg(status_color),
+                ));
+            }
+            if show_age {
+                row.push_span(Span::styled(
+                    format!(" · {age}"),
+                    Style::default().fg(Color::DarkGray),
+                ));
+            }
+            lines.push(row);
         }
 
         if self.preview_open {
@@ -288,16 +356,29 @@ impl ResumePicker {
                 Style::default().fg(Color::DarkGray),
             )));
             for pline in &self.preview_lines {
-                lines.push(Line::from(Span::styled(
-                    truncate_display(&format!("  {pline}"), w),
-                    Style::default().fg(Color::Gray),
-                )));
+                let text = truncate_display(&format!("  {pline}"), w);
+                let style = Style::default().fg(Color::Gray);
+                if pline.starts_with("  ") {
+                    lines.push(Line::from(super::markdown::render_inline(&text, style)));
+                } else {
+                    lines.push(Line::from(Span::styled(text, style)));
+                }
             }
         }
-        let hint_text = if self.filter.is_empty() {
+        let hint_text = if w < 18 {
+            "Esc Close"
+        } else if w < 24 {
+            "Enter Open · Esc"
+        } else if w < 38 {
+            "Enter Resume · Esc Close"
+        } else if w < 62 {
+            "Enter Resume · Tab Preview · Esc Close"
+        } else if self.filter.is_empty() && w < 72 {
+            "Enter Resume · Space Preview · Type Filter · Esc Close"
+        } else if self.filter.is_empty() {
             "Up/Down Select · Space Preview · Type Filter · Enter Resume · Esc Close"
         } else {
-            "Backspace Clear · Space Preview · Enter Resume · Esc Close"
+            "Backspace Edit filter · Tab Preview · Enter Resume · Esc Close"
         };
         lines.push(super::format_ui::styled_key_hints(hint_text, " · "));
         lines
@@ -333,9 +414,15 @@ mod tests {
             sample("b222", None, Some("refactor parser"), false),
         ]);
         assert_eq!(p.selected_session().unwrap().broker_id, "a111");
-        assert_eq!(p.handle_key(key(KeyCode::Char('j')), None), ResumePickerOutcome::Stay);
+        assert_eq!(
+            p.handle_key(key(KeyCode::Char('j')), None),
+            ResumePickerOutcome::Stay
+        );
         assert_eq!(p.selected_session().unwrap().broker_id, "b222");
-        assert_eq!(p.handle_key(key(KeyCode::Char('k')), None), ResumePickerOutcome::Stay);
+        assert_eq!(
+            p.handle_key(key(KeyCode::Char('k')), None),
+            ResumePickerOutcome::Stay
+        );
         assert_eq!(p.selected_session().unwrap().broker_id, "a111");
 
         // Space toggles preview when filter is empty.
@@ -354,8 +441,27 @@ mod tests {
     }
 
     #[test]
+    fn narrow_rows_preserve_session_state_and_fit_wide_characters() {
+        let mut session = sample("a111", None, Some("テストテストテストテストテスト"), true);
+        session.harness = "測試測試測試".into();
+        let mut p = ResumePicker::new(vec![session]);
+        p.now = 1_700_000_000_001;
+        for w in 17..=100 {
+            let lines = p.render_lines(w);
+            for line in &lines {
+                assert!(line.width() <= w as usize, "{w} {line}");
+            }
+            assert!(lines[1].to_string().contains("running"));
+            assert!(lines.last().unwrap().to_string().contains("Esc"));
+        }
+    }
+
+    #[test]
     fn picker_esc_cancels_without_resuming() {
         let mut p = ResumePicker::new(vec![sample("a111", None, Some("hi"), true)]);
-        assert_eq!(p.handle_key(key(KeyCode::Esc), None), ResumePickerOutcome::Cancel);
+        assert_eq!(
+            p.handle_key(key(KeyCode::Esc), None),
+            ResumePickerOutcome::Cancel
+        );
     }
 }

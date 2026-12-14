@@ -6,12 +6,10 @@
 //! (`--expose s1,s2`) exposes native `tools/list` schemas for only those
 //! registered servers.
 
-use std::time::Duration;
-
 use serde_json::{json, Value};
 
 use crate::mcp::bridge::CallerSandboxPolicy;
-use crate::mcp::msg_tool::backmux_msg_tool_def;
+use crate::mcp::msg_tool;
 use crate::mcp::registry::McpError;
 use crate::mcp::upstream::{UpstreamPool, DEFAULT_CALL_TIMEOUT};
 use crate::vault::mask::SecretMasker;
@@ -24,6 +22,10 @@ Use backmux_call with target backmux and either action and arguments or args.";
 
 /// Returns the 5 compact discovery tool definitions for `tools/list`.
 pub fn discovery_tools() -> Vec<Value> {
+    tools_for(&crate::api::Config::default())
+}
+
+pub(super) fn tools_for(config: &crate::api::Config) -> Vec<Value> {
     vec![
         json!({
             "name": "backmux_catalog",
@@ -69,22 +71,8 @@ pub fn discovery_tools() -> Vec<Value> {
                 ]
             }
         }),
-        backmux_msg_tool_def(),
-        json!({
-            "name": "backmux_delegate",
-            "description": "Message an agent or start an ACP broker and open its interface in a pane.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "agent": { "type": "string", "description": "Target agent name." },
-                    "message": { "type": "string", "description": "Task or message to deliver." },
-                    "host":{"type":"string","description":"Launch the harness on this host with --control."},
-                    "cwd":{"type":"string","description":"Launch directory for the harness with --control."},
-                    "harness": { "type": "string", "description": "Optional harness to launch first (claude, codex, opencode, agy, gemini)." }
-                },
-                "required": ["agent", "message"]
-            }
-        }),
+        msg_tool::definition(config, "backmux_msg", "message.send"),
+        msg_tool::definition(config, "backmux_delegate", "agent.delegate"),
     ]
 }
 
@@ -185,29 +173,6 @@ pub fn handle_describe(
     Ok(text_result(help))
 }
 
-fn build_delegate_launch_args(
-    agent: &str,
-    harness_name: &str,
-    caller_sandbox: &CallerSandboxPolicy,
-) -> Vec<String> {
-    let mut launch_args = vec![
-        "acp".into(),
-        "--serve".into(),
-        "--name".into(),
-        agent.into(),
-    ];
-    if caller_sandbox.sandboxed {
-        launch_args.push("--sandbox".to_string());
-        if let Some(pol) = caller_sandbox.delegate_policy_name() {
-            launch_args.push("--policy".to_string());
-            launch_args.push(pol);
-        }
-    }
-    launch_args.push("--agent".to_string());
-    launch_args.push(harness_name.to_string());
-    launch_args
-}
-
 /// Handles `backmux_delegate(agent, message, harness)`.
 pub fn handle_delegate(
     agent: &str,
@@ -218,115 +183,19 @@ pub fn handle_delegate(
     masker: &SecretMasker,
     caller_sandbox: &CallerSandboxPolicy,
 ) -> Result<Value, McpError> {
-    delegate_to(
-        agent,
-        message,
-        harness,
-        backmux_bin,
-        session_id,
-        masker,
-        caller_sandbox,
-        &[],
-    )
-}
-pub(super) fn delegate_to(
-    agent: &str,
-    message: &str,
-    harness: Option<&str>,
-    backmux_bin: &str,
-    session_id: &str,
-    masker: &SecretMasker,
-    caller_sandbox: &CallerSandboxPolicy,
-    options: &[String],
-) -> Result<Value, McpError> {
-    if caller_sandbox.delegate_denied() {
-        return Err(McpError::InvalidArg(
-            "backmux_delegate is denied by this session's permission policy".to_string(),
-        ));
-    }
-    if agent.trim().is_empty() || agent.starts_with('-') {
-        return Err(McpError::InvalidArg(
-            "agent must be non-empty and must not start with '-'".to_string(),
-        ));
-    }
-    if caller_sandbox.sandboxed && !caller_sandbox.operator && agent.contains('@') {
-        return Err(McpError::InvalidArg(
-            "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
-                .to_string(),
-        ));
-    }
-    let mut launched = None;
+    let mut args = json!({"agent":agent,"message":message});
     if let Some(h) = harness {
-        if !h.trim().is_empty() {
-            let spec = crate::acp::harnesses::find_harness(h).ok_or_else(|| {
-                McpError::InvalidArg(format!(
-                    "unknown harness '{h}' (supported: claude, codex, opencode, agy, gemini)"
-                ))
-            })?;
-            let mut launch_args = build_delegate_launch_args(agent, spec.name, caller_sandbox);
-            launch_args.extend_from_slice(options);
-            let launch_res = run_backmux_cli(
-                backmux_bin,
-                &launch_args,
-                session_id,
-                masker,
-                DEFAULT_CALL_TIMEOUT,
-                caller_sandbox,
-            )?;
-            if launch_res.get("isError").and_then(Value::as_bool) == Some(true) {
-                return Ok(launch_res);
-            }
-            let out_txt = launch_res
-                .pointer("/content/0/text")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let id = crate::mcp::bridge_guard::parse_started_id(out_txt).ok_or_else(||
-                McpError::Io("Missing broker ID. Use /resume to check running sessions before launching again.".into()))?;
-            caller_sandbox.record_delegated_id(&id);
-            launched = Some(id);
-        }
+        args["harness"] = json!(h);
     }
-    let send = |target: &str| {
-        crate::mcp::msg_tool::handle_msg(
-            &json!({"target":target,"text":message}),
-            backmux_bin,
-            session_id,
-            masker,
-            caller_sandbox,
-        )
-    };
-    let Some(id) = launched else {
-        return send(agent);
-    };
-    // The pane is a client of the new broker. Closing the pane leaves the
-    // delegated session available over its socket.
-    let pane = run_backmux_cli(
+    msg_tool::invoke(
+        "agent.delegate",
+        &args,
         backmux_bin,
-        &["open".into(), id.clone()],
         session_id,
         masker,
-        DEFAULT_CALL_TIMEOUT,
         caller_sandbox,
-    );
-    let mut result = send(&id).map_err(|err| {
-        McpError::Io(format!(
-            "Started {id}. Check /resume {id} before resending the task. {err}"
-        ))
-    })?;
-    let detail = match pane {
-        Ok(v) if v["isError"] != true => format!("Opened an interface pane for broker {id}."),
-        Ok(v) => format!(
-            "Broker {id} started without a pane. Use /resume {id}. {}",
-            v.pointer("/content/0/text")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-        ),
-        Err(e) => format!("Broker {id} started without a pane. Use /resume {id}. {e}"),
-    };
-    if let Some(content) = result["content"].as_array_mut() {
-        content.insert(0, json!({"type":"text","text":detail}));
-    }
-    Ok(result)
+        DEFAULT_CALL_TIMEOUT,
+    )
 }
 
 /// Handles a direct tool call in scoped `--expose` passthrough mode
@@ -348,25 +217,6 @@ pub fn handle_exposed_call(
         )));
     }
     pool.call_tool(server, tool, arguments, vault, masker)
-}
-
-fn run_backmux_cli(
-    backmux_bin: &str,
-    args: &[String],
-    session_id: &str,
-    masker: &SecretMasker,
-    timeout: Duration,
-    caller_sandbox: &CallerSandboxPolicy,
-) -> Result<Value, McpError> {
-    let cfg = super::McpServerConfig {
-        session_id: session_id.into(),
-        backmux_bin: backmux_bin.into(),
-        caller_sandbox: caller_sandbox.clone(),
-        ..Default::default()
-    };
-    let mut runner = super::native::Runner::new(&cfg, Some(masker));
-    runner.timeout = timeout;
-    Ok(runner.execute(args, None)?.content())
 }
 
 pub fn text_result(text: &str) -> Value {

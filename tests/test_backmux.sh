@@ -3957,31 +3957,6 @@ PY
 }
 
 
-# Built in a copy of the tree: a clean and rebuild in the checkout would
-# delete the binary this suite is running and leave a test build where the
-# release binary goes.
-test_build_artifact_coexistence() {
-  local src="$TEST_ROOT/tree" jobs
-  mkdir "$src" || return 1
-  cp -R Makefile src include third_party scripts data "$src/" || return 1
-  mkdir -p "$src/.github/scripts" "$src/crates/libth" "$src/crates/backmux-core" && cp .github/scripts/resolve_version.sh "$src/.github/scripts/" || return 1
-  cp -R crates/libth/include "$src/crates/libth/" || return 1 # th.h; the library itself is the one this tree built
-  cp -R crates/backmux-core/include "$src/crates/backmux-core/" || return 1 # backmux_core.h
-  # Two object sets from scratch, so: in parallel, unoptimized, and without
-  # the outer build's flags (a sanitizer run passes them down in MAKEFLAGS).
-  # What is tested is the artifacts' names, not their code; a sanitizer
-  # build on a two-core runner outlasted the per-test timeout.
-  jobs=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
-  MAKEFLAGS= make -j"$jobs" -C "$src" backmux CFLAGS='-std=c11 -O0' LDFLAGS= STATIC_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= \
-    CORE_LIB="$PWD/target/release/libbackmux_core.a" CORE_SRCS= >/dev/null || return 1
-  [ -x "$src/backmux" ] || return 1
-  MAKEFLAGS= make -j"$jobs" -C "$src" backmux-dynamic backmux-test CFLAGS='-std=c11 -O0' LDFLAGS= TEST_LDFLAGS= \
-    EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= \
-    CORE_LIB="$PWD/target/release/libbackmux_core.a" CORE_SRCS= >/dev/null || return 1
-  [ -x "$src/backmux" ] && [ -x "$src/backmux-dynamic" ] && [ -x "$src/backmux-test" ]
-}
-
 test_concurrent_unique_ids() {
   local i id ids uniq
   ids=""
@@ -6785,17 +6760,8 @@ test_screen_verbs_need_a_tty() {
   "$BACKMUX_TEST_BIN" end notty >/dev/null 2>&1 || true
 }
 
-# A mouse event to a program with mouse reporting off is reported, not lost silently.
-test_send_mouse_off_is_reported() {
-  "$BACKMUX_TEST_BIN" -dt --name nomouse -- /bin/sh -c 'echo ready; sleep 30' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait nomouse --match ready --timeout 5000 || return 1
-  set +e; "$BACKMUX_TEST_BIN" send nomouse --mouse click,3,1 2>"$TEST_ROOT/mouse.err"; rc=$?; set -e
-  [ "$rc" -eq 9 ] || { echo "mouse-off send rc $rc, want 9" >&2; return 1; }
-  grep -q 'mouse reporting off' "$TEST_ROOT/mouse.err" || return 1
-  "$BACKMUX_TEST_BIN" peek nomouse --json | grep -q '"last_mouse": {"row": 1, "col": 3}' || return 1
-  "$BACKMUX_TEST_BIN" end nomouse >/dev/null 2>&1 || true
-}
-
+# shellcheck source=tests/test_build.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_build.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/test_motion.sh"
 # shellcheck source=tests/test_screen.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_screen.sh"
@@ -7013,6 +6979,7 @@ run_test "attach exits 8 when the process ended, 10 without a console" test_atta
 run_test "msg prints the delivered message's id" test_msg_prints_its_id
 run_test "end acts on each target; the worst code is returned" test_end_acts_on_each_target
 run_test "restarts back off without --restart-delay" test_restart_backs_off_by_default
+run_test "nested Rust modules reach the application build" test_build_nested_rust_sources
 run_test "build artifacts for static and dynamic coexist" test_build_artifact_coexistence 4
 run_test "concurrent starts produce unique ids" test_concurrent_unique_ids
 run_test "--env-file populates the recipe env only" test_env_file_populates_recipe_env
@@ -7065,7 +7032,7 @@ run_test "Close idle shells directly and confirm termination of running programs
 register_map_tests
 run_test "a new pane still starts after an install replaced the running binary" test_new_terminal_after_reinstall
 run_test "chat's picker before a first choice: Ctrl-S ticks Assist, Tab chooses the selected agent" test_chat_picker_assist_and_first_tab
-run_test "the map: Ctrl-Alt-arrows move a pane and trade homes, a passed pane goes back, Ctrl-Space m, labels; the Record Manager moves a pane here" test_map_moves_and_zones
+run_test "Map movement, home swaps, pane labels and Record Manager focus" test_map_moves_and_zones
 run_test "bare backmux shows panes in a terminal; help inside a pane and with no terminal" test_bare_backmux_opens_the_workspace
 run_test "the map: a pane moved on purpose is not pulled back when another passes its saved home" test_map_move_leaves_a_pane_moved_on_purpose
 run_test "the log viewer: type to filter, Space excludes lines like the selected one, Ctrl-R resets" test_viewer_filters_and_excludes

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::commands::TranscriptEntry;
-use super::diff::diff_text;
+use super::diff_files::{ChangedFile, Source};
 use super::format_ui::{format_display_path, format_title_paths, sanitize_agent_text};
 use super::tool_render::{finished_tool_entries, grouped_tool_entry, has_diff_content};
 
@@ -27,16 +27,18 @@ pub fn is_groupable_kind(kind: &str) -> bool {
 pub enum ToolStatus {
     Pending,
     InProgress,
+    Paused,
     Completed,
     Failed,
     Cancelled,
 }
 
 impl ToolStatus {
-    fn parse(s: &str) -> Option<Self> {
+    pub(super) fn parse(s: &str) -> Option<Self> {
         match s {
             "pending" => Some(Self::Pending),
             "in_progress" => Some(Self::InProgress),
+            "paused" => Some(Self::Paused),
             "completed" => Some(Self::Completed),
             "failed" => Some(Self::Failed),
             "cancelled" => Some(Self::Cancelled),
@@ -72,6 +74,9 @@ pub struct ToolCall {
     pub locations: Vec<String>,
     pub content: Vec<Value>,
     pub raw_input: Value,
+    pub cancellable: bool,
+    pub metadata: Value,
+    pub(super) patch: super::tool_content::ContentState,
 }
 
 /// The verb for an ACP tool kind.
@@ -99,6 +104,9 @@ impl ToolCall {
             locations: Vec::new(),
             content: Vec::new(),
             raw_input: Value::Null,
+            cancellable: false,
+            metadata: Value::Null,
+            patch: Default::default(),
         }
     }
 
@@ -108,28 +116,6 @@ impl ToolCall {
         let mut call = Self::new(update["toolCallId"].as_str().unwrap_or_default());
         call.apply(update);
         call
-    }
-
-    /// Copies every field that `update` carries.
-    pub fn apply(&mut self, update: &Value) {
-        if let Some(title) = update["title"].as_str() {
-            self.title = sanitize_agent_text(title);
-        }
-        if let Some(kind) = update["kind"].as_str() {
-            self.kind = kind.to_string();
-        }
-        if let Some(status) = update["status"].as_str().and_then(ToolStatus::parse) {
-            self.status = status;
-        }
-        if let Some(list) = update["locations"].as_array() {
-            self.locations = list.iter().filter_map(location_text).collect();
-        }
-        if let Some(list) = update["content"].as_array() {
-            self.content = list.clone();
-        }
-        if !update["rawInput"].is_null() {
-            self.raw_input = update["rawInput"].clone();
-        }
     }
 
     pub fn line(&self) -> ToolLine {
@@ -180,10 +166,13 @@ impl ToolCall {
     /// Short present-tense label for the live working status line above the input
     /// (e.g. `Reading src/foo.c`, `Running: make test`, `Editing x.rs`).
     pub fn working_label(&self) -> String {
+        if self.status == ToolStatus::Paused {
+            return format!("Paused · {}", self.title);
+        }
         let strip_prefix_ci = |s: &str, prefixes: &[&str]| -> String {
             let trimmed = s.trim();
             for p in prefixes {
-                if trimmed.len() > p.len() && trimmed[..p.len()].eq_ignore_ascii_case(p) {
+                if trimmed.len() > p.len() && trimmed.get(..p.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(p)) {
                     return trimmed[p.len()..].trim().to_string();
                 }
             }
@@ -226,7 +215,7 @@ impl ToolCall {
 }
 
 /// `path` or `path:line` from an ACP location.
-fn location_text(loc: &Value) -> Option<String> {
+pub(super) fn location_text(loc: &Value) -> Option<String> {
     let path = sanitize_agent_text(loc["path"].as_str()?);
     Some(match loc["line"].as_u64() {
         Some(line) => format!("{path}:{line}"),
@@ -238,6 +227,7 @@ fn location_text(loc: &Value) -> Option<String> {
 fn content_body(c: &Value) -> String {
     match c["type"].as_str() {
         Some("diff") => diff_summary(c),
+        Some("session") => format!("session {}", c["sessionId"].as_str().unwrap_or("?")),
         Some("terminal") => format!("terminal {}", c["terminalId"].as_str().unwrap_or("?")),
         _ => match c["content"]["text"].as_str() {
             Some(text) => text.to_string(),
@@ -246,10 +236,23 @@ fn content_body(c: &Value) -> String {
     }
 }
 
-/// "+N −M path": the lines added and removed by the diff.
+/// Text for the detailed transcript, including changes without a patch.
 pub fn diff_summary(c: &Value) -> String {
-    let d = diff_text(c["oldText"].as_str(), c["newText"].as_str().unwrap_or_default());
-    format!("+{} −{} {}", d.added, d.removed, c["path"].as_str().unwrap_or_default())
+    ChangedFile::content(c)
+        .iter()
+        .map(|file| file.summary_at(&file.path))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl ChangedFile {
+    pub(super) fn summary_at(&self, path: &str) -> String {
+        match self.source {
+            Source::Metadata => format!("{path} · {}", self.description()),
+            Source::GitPatch => format!("+{} −{} {path} · {}", self.diff.added, self.diff.removed, self.description()),
+            _ => format!("+{} −{} {path}", self.diff.added, self.diff.removed),
+        }
+    }
 }
 
 /// The session's tool calls: those still running (live in-place above input),
@@ -259,7 +262,8 @@ pub struct Tools {
     running: Vec<ToolCall>,
     printed: HashMap<String, ToolCall>,
     pending_group: Vec<ToolCall>,
-    last_output: Option<(String, String)>,
+    last_output: Option<String>,
+    output_text: std::sync::OnceLock<(String, String)>,
     cwd: Option<PathBuf>,
     home: Option<PathBuf>,
 }
@@ -319,12 +323,15 @@ impl Tools {
     pub fn update(&mut self, update: &Value) -> Vec<TranscriptEntry> {
         let id = update["toolCallId"].as_str().unwrap_or_default();
         if let Some(pos) = self.running.iter().position(|c| c.id == id) {
-            self.running[pos].apply(update);
-            let call = self.running[pos].clone();
-            self.note_output(&call);
+            let call = &mut self.running[pos];
+            call.apply(update);
+            if !call.content.is_empty() {
+                self.last_output = Some(id.to_string());
+                self.output_text.take();
+            }
             if call.status.ended() {
-                self.running.remove(pos);
-                return self.finish_call(call);
+                let complete = self.running.remove(pos);
+                return self.finish_call(complete);
             }
             return Vec::new();
         }
@@ -347,8 +354,9 @@ impl Tools {
             self.running.push(updated);
             return Vec::new();
         }
-        let mut call = self.printed.get(id).cloned().unwrap_or_else(|| ToolCall::new(id));
-        let was_printed = self.printed.contains_key(id);
+        let previous = self.printed.remove(id);
+        let was_printed = previous.is_some();
+        let mut call = previous.unwrap_or_else(|| ToolCall::new(id));
         let prev_status = call.status;
         call.apply(update);
         self.note_output(&call);
@@ -429,12 +437,17 @@ impl Tools {
 
     /// The latest tool output: the tool's title and the whole text.
     pub fn last_output(&self) -> Option<&(String, String)> {
-        self.last_output.as_ref()
+        let call = self.get(self.last_output.as_deref()?)?;
+        if call.content.is_empty() {
+            return None;
+        }
+        Some(self.output_text.get_or_init(|| (call.title.clone(), call.output_text())))
     }
 
     fn note_output(&mut self, call: &ToolCall) {
         if !call.content.is_empty() {
-            self.last_output = Some((call.title.clone(), call.output_text()));
+            self.last_output = Some(call.id.clone());
+            self.output_text.take();
         }
     }
 

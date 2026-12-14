@@ -377,6 +377,14 @@ void mux_serve_requests(struct mux *m) {
         !mux_read_small(req_path, req, sizeof(req)))
         return;
     unlink(req_path);
+    /* A rename can commit before this request, even when the status bar
+     * is hidden. Resolve both names against the same refreshed map. */
+    if (!strncmp(req, "workspace ", 10) || !strncmp(req, "swap ", 5) || !strncmp(req, "layout save ", 12)) {
+        for (int i = 0; i < MUX_SLOTS; i++) {
+            struct pane *p = m->base[i];
+            if (p && !p->machine[0]) mux_pane_identify(m, p);
+        }
+    }
     if (!strncmp(req, "workspace ", 10)) {
         bm_workspace_request(m, m->workspace_started, req + 10);
         return;

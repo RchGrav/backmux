@@ -10,8 +10,9 @@ Prompts:
   big-edit       Sends an edit with 16 diff lines to verify inline diff + Ctrl-G
                  overflow notice.
   many           Emits 30 consecutive completed read tool calls, then replies.
-  hang           Starts thinking + an in-progress tool call and ignores
-                 session/cancel for 2.5s before answering session/prompt.
+  hang           Waits for session/cancel and a signal from the test before
+                 reporting cancellation.
+  delivery       Reports compact and structured delivery results.
   which-session  Replies with the active sessionId (for /clear verification).
   <other>        Replies with "Render reply to <text>."
 
@@ -128,9 +129,13 @@ def run_hang(rid):
     upd("agent_thought_chunk", content=text_block("Starting slow uninterruptible work."))
     upd("tool_call", toolCallId="h1", title="slow-job", kind="execute",
         status="in_progress", rawInput={"command": "sleep 30"})
-    # Wait for cancel, then delay before answering so UI stays in "stopping".
-    CANCELLED.wait(timeout=8.0)
-    time.sleep(1.5)
+    # The test checks the pending state and queues the next prompt first.
+    if not CANCELLED.wait(timeout=10.0):
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "No cancellation received."}})
+        return
+    with open("finish-interrupt", "rb", buffering=0) as gate:
+        if gate.read(1) != b"1":
+            return
     send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
 
 
@@ -160,6 +165,20 @@ def handle_prompt(rid, asked):
         run_many(rid)
     elif asked == "hang":
         run_hang(rid)
+    elif asked == "delivery":
+        for key, title, reply in (
+            ("inbox", "backmux_msg", dict(status="inbox", note="delivered to inbox")),
+            ("held", "backmux_msg", dict(status="queued", reason="link_down")),
+            ("waiting", "backmux_call", dict(status="ok", data=dict(
+                delivery=dict(status="queued", position=3)))),
+            ("delegate", "backmux_call", dict(status="ok", data=dict(
+                broker="abcdef012345", pane=dict(opened=False),
+                delivery=dict(status="sent", id="acbdef")))),
+        ):
+            upd("tool_call", toolCallId=key, title=title, kind="other", status="completed",
+                content=[{"type": "content", "content": text_block(json.dumps(reply))}])
+        upd("agent_message_chunk", content=text_block("Finished message checks.\n"))
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
     elif asked == "r2-r3":
         run_r2_r3(rid)
     elif "[msg from " in asked and "Reply with exactly: got it" in asked:

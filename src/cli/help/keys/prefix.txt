@@ -6,17 +6,18 @@ Processes
   ]           Detach, keeps running
   v           Send Ctrl-V to program
   k           End process
+  n           Rename process
   x           Exit and keep processes
 
 Select
   arrows      Select adjacent process
-  g           Select a process by name
+  g           Select process by name
   1-9         Show that pane
   w           Toggle Window Panel
   t           Toggle Terminal zones
 
 Arrange
-  m           Move process with arrows
+  m           Move with arrows
   s           Save this layout
   S           Save it under a name
   Alt-1 to 5  Apply tmux layout
@@ -28,11 +29,10 @@ View
   =           Toggle equal or custom splits
   f           Toggle the bar
   i           Toggle name bars
-  p           Open the animation speed slider
+  p           Adjust animation speed
   e           Open Effects menu
 
 Active process
-  n           Rename process
   ;           Save, or update if saved
   \           Toggle pane key passthrough
   Ctrl-Space  Second press sends Ctrl-Space

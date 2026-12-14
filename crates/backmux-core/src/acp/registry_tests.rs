@@ -504,3 +504,16 @@ fn saved_live_registry_fixture_detects_local_native_harnesses_and_keeps_adapter_
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn uvx_remains_available_when_the_agent_also_lists_npx() {
+    let home = tempfile::tempdir().unwrap();
+    make_exe(&home.path().join("uvx"), "#!/bin/sh\nexit 0\n");
+    let registry = parse_registry(r#"{"agents":[{"id":"two-runners","version":"1.2.3","distribution":{
+        "npx":{"package":"demo@1.2.3"},"uvx":{"package":"demo==1.2.3"}
+    }}]}"#).unwrap();
+    let entries = detect_registry_agents(
+        &registry, &home.path().to_string_lossy(), home.path(), &Platform::current(),
+    );
+    assert!(matches!(&entries[0].availability, AgentAvailability::Available(InstallMethod::Uvx(_))));
+}

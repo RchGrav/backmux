@@ -4,9 +4,9 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -18,6 +18,7 @@ use crate::acp::queue::{
 };
 use crate::acp::server::{spawn_broker_on_streams, BrokerHandle};
 use crate::acp::server_fix_tests::{is_event, join, update};
+use crate::acp::server_policy_tests::perm_request;
 use crate::acp::server_tests::{pipe_pair, temp_store, PipeWriter, TestClient};
 use crate::vault::mask::SecretMasker;
 
@@ -157,19 +158,15 @@ fn idle_v1_delivers_to_all_clients_without_stealing_controller() {
 #[test]
 fn busy_v1_queues_on_disk_and_drains_fifo_after_turn_ends() {
     let store = temp_store("msg-busy-v1");
-    let gate = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let gate_agent = Arc::clone(&gate);
-    let release = Arc::new(Mutex::new(false));
-    let release_agent = Arc::clone(&release);
+    let (release, ready) = mpsc::channel();
 
     let (broker, agent, seen) = start_agent(
         &store, "q1", "s-q1", 1, json!({}), empty_masker(), Some("/usr/bin/backmux".into()),
         move |m, w| {
             if m["method"] == "session/prompt" {
                 if m["params"]["prompt"][0]["text"] == "hold" {
-                    while !*release_agent.lock().unwrap() { thread::sleep(Duration::from_millis(10)); }
+                    ready.recv_timeout(Duration::from_secs(5)).unwrap();
                 }
-                gate_agent.lock().unwrap().push(m.clone());
                 ok_end_turn(w, &m["id"]);
             }
             true
@@ -186,12 +183,9 @@ fn busy_v1_queues_on_disk_and_drains_fifo_after_turn_ends() {
     assert_eq!((&r2["result"]["status"], &r2["result"]["position"]), (&json!("queued"), &json!(2)));
     assert_eq!(read_queued_msgs(&store, "q1").unwrap().len(), 2);
 
-    *release.lock().unwrap() = true;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while (gate.lock().unwrap().len() < 3 || !read_queued_msgs(&store, "q1").unwrap().is_empty())
-        && Instant::now() < deadline
-    {
-        thread::sleep(Duration::from_millis(20));
+    release.send(()).unwrap();
+    for _ in 0..3 {
+        recv_until(&mut ctrl, |m| is_event(m, "turn_ended"));
     }
     let delivered: Vec<String> = seen.lock().unwrap().iter()
         .filter(|m| m["method"] == "session/prompt")
@@ -209,13 +203,12 @@ fn busy_v1_queues_on_disk_and_drains_fifo_after_turn_ends() {
 #[test]
 fn queued_messages_survive_agent_exit_and_deliver_on_restart() {
     let store = temp_store("msg-restart");
-    let hold_exit = Arc::new(Mutex::new(false));
-    let hold_exit_agent = Arc::clone(&hold_exit);
+    let (hold_exit, ready) = mpsc::channel();
     let (broker1, agent1, _) = start_agent(
         &store, "rs1", "s-rs1", 1, json!({"loadSession": true}), empty_masker(), Some("/usr/bin/backmux".into()),
         move |m, _| {
             if m["method"] == "session/prompt" {
-                while !*hold_exit_agent.lock().unwrap() { thread::sleep(Duration::from_millis(10)); }
+                ready.recv_timeout(Duration::from_secs(5)).unwrap();
                 return false;
             }
             true
@@ -229,7 +222,7 @@ fn queued_messages_survive_agent_exit_and_deliver_on_restart() {
     assert_eq!(rpc_msg(&broker1.socket_path, json!({"text": "after-restart-1", "from": "op"}))["result"]["status"], "queued");
     assert_eq!(rpc_msg(&broker1.socket_path, json!({"text": "after-restart-2", "from": "op"}))["result"]["status"], "queued");
 
-    *hold_exit.lock().unwrap() = true;
+    hold_exit.send(()).unwrap();
     broker1.join().unwrap();
     let _ = agent1.join();
 
@@ -239,19 +232,22 @@ fn queued_messages_survive_agent_exit_and_deliver_on_restart() {
     assert!(matches!(offline, MsgSendOutcome::QueuedBrokerDown { position: 3, .. }));
     assert_eq!(read_queued_msgs(&store, "rs1").unwrap().len(), 3);
 
+    let (done, confirmed) = mpsc::channel();
     let (broker2, agent2, seen2) = start_agent(
         &store, "rs1", "s-rs1", 1, json!({"loadSession": true}), empty_masker(), Some("/usr/bin/backmux".into()),
-        |m, w| { if m["method"] == "session/prompt" { ok_end_turn(w, &m["id"]); } true },
+        move |m, w| {
+            if m["method"] == "session/prompt" {
+                ok_end_turn(w, &m["id"]);
+                if m["params"]["prompt"][0]["text"].as_str().unwrap().ends_with(" while-down-3") {
+                    confirm_after_replies(w, "s-rs1");
+                }
+            } else if m["id"] == 901 {
+                done.send(()).unwrap();
+            }
+            true
+        },
     );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        if seen2.lock().unwrap().iter().filter(|m| m["method"] == "session/prompt").count() >= 3
-            && read_queued_msgs(&store, "rs1").unwrap().is_empty()
-        {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    confirmed.recv_timeout(Duration::from_secs(5)).unwrap();
     let texts: Vec<String> = seen2.lock().unwrap().iter()
         .filter(|m| m["method"] == "session/prompt")
         .map(|m| m["params"]["prompt"][0]["text"].as_str().unwrap_or("").to_string())
@@ -268,13 +264,12 @@ fn queued_messages_survive_agent_exit_and_deliver_on_restart() {
 #[test]
 fn queue_full_at_64_refuses_with_error() {
     let store = temp_store("msg-full");
-    let hold = Arc::new(Mutex::new(false));
-    let hold_agent = Arc::clone(&hold);
+    let (hold, ready) = mpsc::channel();
     let (broker, agent, _) = start_agent(
         &store, "f1", "s-f1", 1, json!({}), empty_masker(), None,
         move |m, w| {
             if m["method"] == "session/prompt" {
-                while !*hold_agent.lock().unwrap() { thread::sleep(Duration::from_millis(10)); }
+                ready.recv_timeout(Duration::from_secs(5)).unwrap();
                 ok_end_turn(w, &m["id"]);
             }
             true
@@ -301,7 +296,7 @@ fn queue_full_at_64_refuses_with_error() {
         .count();
     assert_eq!(pending_len, MAX_QUEUE_LEN);
 
-    *hold.lock().unwrap() = true;
+    hold.send(()).unwrap();
     broker.shutdown_and_join().unwrap();
     let _ = agent.join();
     let _ = fs::remove_dir_all(&store);
@@ -393,25 +388,32 @@ fn busy_v1_with_steering_forwards_steering_and_shell_header_without_mcp() {
     let _ = fs::remove_dir_all(&store);
 }
 
+// With no controller, the broker answers this request after processing all
+// preceding replies from the same agent pipe.
+fn confirm_after_replies(w: &mut PipeWriter, sid: &str) {
+    let reject = json!([{"optionId":"no", "name":"Reject", "kind":"reject_once"}]);
+    writeln!(w, "{}", perm_request(901, sid, Some("read"), reject)).unwrap();
+}
+
 #[test]
 fn headless_msg_with_zero_clients_replays_to_later_attach() {
     let store = temp_store("msg-headless");
+    let (done, confirmed) = mpsc::channel();
     let (broker, agent, _) = start_agent(
         &store, "hl1", "s-hl1", 2, json!({}), empty_masker(), Some("/usr/bin/backmux".into()),
-        |m, w| {
+        move |m, w| {
             if m["method"] == "session/prompt" {
                 writeln!(w, "{}", update("s-hl1", "headless answer")).unwrap();
                 ok_end_turn(w, &m["id"]);
+                confirm_after_replies(w, "s-hl1");
+            } else if m["id"] == 901 {
+                done.send(()).unwrap();
             }
             true
         },
     );
     assert_eq!(rpc_msg(&broker.socket_path, json!({"text": "run headless", "from": "op"}))["result"]["status"], "sent");
-    let log_seg = segment_path(&broker.event_log_path, 1);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline && !fs::read_to_string(&log_seg).unwrap_or_default().contains("headless answer") {
-        thread::sleep(Duration::from_millis(15));
-    }
+    confirmed.recv_timeout(Duration::from_secs(5)).unwrap();
     let mut late = TestClient::connect(&broker.socket_path);
     late.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 2}}));
     assert_eq!(late.recv_until_id(1).1["result"]["_meta"]["backmux"]["role"], "controller");

@@ -1,81 +1,78 @@
-//! MCP `backmux_msg` tool: sends a message using the MCP server's bound
-//! `--session <broker_id>` identity, never accepting caller-supplied `from`/`as`.
-
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
+//! Compatibility adapters for the two compact message tools.
+use serde_json::{json, Value};
 use std::time::Duration;
 
-use serde_json::{json, Value};
-
 use crate::acp::transport::resolve_backmux_bin;
-use crate::mcp::bridge::CallerSandboxPolicy;
+use crate::api::{native::Runner, CallerSandboxPolicy, Config, Reply, DEFAULT_CALL_TIMEOUT};
 use crate::mcp::registry::McpError;
-use crate::mcp::upstream::{DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
 use crate::vault::mask::SecretMasker;
 
-/// Returns the MCP `tools/list` definition for `backmux_msg`.
+pub(super) fn definition(cfg: &Config, tool: &str, action: &str) -> Value {
+    let spec = cfg
+        .describe_action(action)
+        .expect("Message actions are available in every session");
+    json!({"name":tool,"description":spec["description"],"inputSchema":spec["inputSchema"]})
+}
+
 pub fn backmux_msg_tool_def() -> Value {
-    json!({
-        "name": "backmux_msg",
-        "description": "Send a message to another Backmux process, ACP agent, or inbox using this session's identity.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "target": {
-                    "type": "string",
-                    "description": "Use :user for the user's Backmux chat, or supply a process name, Backmux ID, or inbox."
-                },
-                "text": {
-                    "type": "string",
-                    "description": "Message text to deliver."
-                }
-            },
-            "required": ["target", "text"],
-            "additionalProperties": false
+    definition(&Config::default(), "backmux_msg", "message.send")
+}
+
+pub(super) fn content(reply: Reply) -> Result<Value, McpError> {
+    let body = reply.body;
+    let data = &body["data"];
+    let mut content = Vec::new();
+    let mut push = |text: String| content.push(json!({"type":"text","text":text}));
+    if let Some(id) = data["broker"].as_str() {
+        if data["pane"]["opened"] == true {
+            push(format!("Opened an interface pane for broker {id}."));
+        } else {
+            let detail = data["pane"]["error"]["message"]
+                .as_str()
+                .unwrap_or("")
+                .trim();
+            push(format!(
+                "Broker {id} started without a pane. Use /resume {id}. {detail}"
+            ));
         }
-    })
-}
-
-/// Parses `backmux msg` stdout (6-hex delivery ID) and stderr (`queued ... (position N...)`)
-/// into `{id?, status: "sent" | "queued", position?}`.
-pub(crate) fn parse_msg_output(stdout: &str, stderr: &str) -> Value {
-    let id = stdout
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .map(str::to_string);
-    let position = parse_queued_position(stderr);
-    let mut out = if stderr.contains("delivered to inbox") {
-        let note = stderr
-            .lines()
-            .find(|l| l.contains("delivered to inbox"))
-            .map(str::trim)
-            .unwrap_or("delivered to inbox (target pane is not an agent harness)");
-        json!({"status": "inbox", "note": note})
-    } else if let Some(pos) = position {
-        json!({"status": "queued", "position": pos})
-    } else if stderr.contains("queued for ") {
-        json!({"status": "queued"})
+    }
+    let failed = body["status"] != "ok";
+    if failed {
+        let message = body["error"]["message"]
+            .as_str()
+            .unwrap_or("Message delivery failed.")
+            .trim();
+        let note = body["next"]["note"].as_str().unwrap_or("");
+        let detail = format!("{note} {message}").trim().to_string();
+        if body["error"]["code"] == "command_error" {
+            return Err(McpError::Io(detail));
+        }
+        push(detail);
     } else {
-        json!({"status": "sent"})
-    };
-    if let Some(id_val) = id {
-        out["id"] = json!(id_val);
+        push(data["delivery"].to_string());
     }
-    out
+    Ok(json!({"content":content,"isError":failed}))
 }
 
-fn parse_queued_position(stderr: &str) -> Option<u64> {
-    let idx = stderr.find("(position ")?;
-    let rest = &stderr[idx + "(position ".len()..];
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    digits.parse::<u64>().ok()
+pub(super) fn invoke(
+    action: &str,
+    args: &Value,
+    backmux_bin: &str,
+    session_id: &str,
+    masker: &SecretMasker,
+    caller_sandbox: &CallerSandboxPolicy,
+    timeout: Duration,
+) -> Result<Value, McpError> {
+    let config = Config {
+        session_id: session_id.to_owned(),
+        backmux_bin: resolve_backmux_bin(Some(backmux_bin), None)
+            .unwrap_or_else(|| backmux_bin.to_owned()),
+        caller_sandbox: caller_sandbox.clone(),
+        ..Default::default()
+    };
+    let mut runner = Runner::new(&config, Some(masker));
+    runner.timeout = timeout;
+    content(runner.delivery(action, args)?)
 }
 
 /// Handles `tools/call` for `backmux_msg`.
@@ -86,158 +83,15 @@ pub fn handle_msg(
     masker: &SecretMasker,
     caller_sandbox: &CallerSandboxPolicy,
 ) -> Result<Value, McpError> {
-    handle_msg_with_timeout(
+    invoke(
+        "message.send",
         arguments,
         backmux_bin,
         session_id,
         masker,
         caller_sandbox,
-        DEFAULT_CALL_TIMEOUT.min(MAX_CALL_TIMEOUT),
+        DEFAULT_CALL_TIMEOUT,
     )
-}
-
-fn handle_msg_with_timeout(
-    arguments: &Value,
-    backmux_bin: &str,
-    session_id: &str,
-    masker: &SecretMasker,
-    caller_sandbox: &CallerSandboxPolicy,
-    timeout: Duration,
-) -> Result<Value, McpError> {
-    let Some(obj) = arguments.as_object() else {
-        return Err(McpError::InvalidArg("arguments must be a JSON object".to_string()));
-    };
-    if obj.contains_key("from") || obj.contains_key("as") {
-        return Err(McpError::InvalidArg(
-            "backmux_msg does not accept 'from' or 'as'; sender identity is bound to --session"
-                .to_string(),
-        ));
-    }
-    let target = obj
-        .get("target")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| McpError::InvalidArg("missing non-empty 'target'".to_string()))?;
-    if target.starts_with('-') {
-        return Err(McpError::InvalidArg(
-            "'target' must not start with '-'".to_string(),
-        ));
-    }
-    if caller_sandbox.sandboxed && !caller_sandbox.operator && target.contains('@') {
-        return Err(McpError::InvalidArg(
-            "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
-                .to_string(),
-        ));
-    }
-    let text = obj
-        .get("text")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| McpError::InvalidArg("missing non-empty 'text'".to_string()))?;
-
-    let resolved_bin =
-        resolve_backmux_bin(Some(backmux_bin), None).unwrap_or_else(|| backmux_bin.to_string());
-    let mut args = vec!["msg".to_string()];
-    let bound_session = !session_id.is_empty() && session_id != "default";
-    if bound_session {
-        args.push("--as".to_string());
-        args.push(session_id.to_string());
-    }
-    args.push(target.to_string());
-    args.push("--".to_string());
-    args.push(text.to_string());
-
-    let mut cmd = Command::new(&resolved_bin);
-    cmd.args(&args)
-        .env("BACKMUX_SESSION_ID", session_id)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if bound_session {
-        cmd.env("BACKMUX_ID", session_id);
-    }
-    if caller_sandbox.sandboxed {
-        cmd.env("BACKMUX_BRIDGE_SAFE_MSG", "1");
-    }
-    #[cfg(unix)]
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setpgid(0, 0) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-
-    let child = cmd
-        .spawn()
-        .map_err(|e| McpError::Io(format!("failed to execute {resolved_bin}: {e}")))?;
-
-    let child_pid = child.id();
-    let (done_tx, done_rx) = mpsc::sync_channel(1);
-    let waiter = thread::spawn(move || {
-        let _ = done_tx.send(child.wait_with_output());
-    });
-
-    let output = match done_rx.recv_timeout(timeout) {
-        Ok(Ok(out)) => {
-            let _ = waiter.join();
-            out
-        }
-        Ok(Err(e)) => {
-            let _ = waiter.join();
-            return Err(McpError::Io(format!("wait failed for {resolved_bin}: {e}")));
-        }
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            #[cfg(unix)]
-            unsafe {
-                // Kill the entire process group so grandchildren holding stdout/stderr
-                // pipes cannot block teardown past the timeout deadline.
-                libc::kill(-(child_pid as libc::pid_t), libc::SIGKILL);
-                libc::kill(child_pid as libc::pid_t, libc::SIGKILL);
-            }
-            // Wait briefly for the waiter thread to finish reaping; if a grandchild
-            // escaped process groups (setsid), detach instead of hanging past timeout.
-            if done_rx.recv_timeout(Duration::from_millis(200)).is_ok() {
-                let _ = waiter.join();
-            }
-            return Err(McpError::Io(format!(
-                "{resolved_bin} msg timed out after {}s",
-                timeout.as_secs()
-            )));
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            let _ = waiter.join();
-            return Err(McpError::Io(format!("wait failed for {resolved_bin}")));
-        }
-    };
-
-    let status = output.status;
-    let stdout_str = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr_str = String::from_utf8_lossy(&output.stderr).into_owned();
-
-    if !status.success() {
-        let mut err_text = stderr_str.trim().to_string();
-        if err_text.is_empty() {
-            err_text = stdout_str.trim().to_string();
-        }
-        if err_text.is_empty() {
-            err_text = format!("backmux msg exited with status {}", status.code().unwrap_or(1));
-        }
-        let masked = masker.mask_str(&err_text);
-        return Ok(json!({
-            "content": [{ "type": "text", "text": masked }],
-            "isError": true
-        }));
-    }
-
-    let result_json = parse_msg_output(&stdout_str, &stderr_str);
-    let masked = masker.mask_str(&result_json.to_string());
-    Ok(json!({
-        "content": [{ "type": "text", "text": masked }],
-        "isError": false
-    }))
 }
 
 #[cfg(test)]
@@ -269,22 +123,40 @@ mod tests {
         let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
         let none = CallerSandboxPolicy::default();
         assert!(matches!(
-            handle_msg(&json!({"target": "bob", "text": "hi", "from": "spoof"}), "backmux", "s1", &masker, &none),
+            handle_msg(
+                &json!({"target": "bob", "text": "hi", "from": "spoof"}),
+                "backmux",
+                "s1",
+                &masker,
+                &none
+            ),
             Err(McpError::InvalidArg(_))
         ));
         assert!(matches!(
-            handle_msg(&json!({"target": "bob", "text": "hi", "as": "spoof"}), "backmux", "s1", &masker, &none),
+            handle_msg(
+                &json!({"target": "bob", "text": "hi", "as": "spoof"}),
+                "backmux",
+                "s1",
+                &masker,
+                &none
+            ),
             Err(McpError::InvalidArg(_))
         ));
         assert!(matches!(
-            handle_msg(&json!({"target": "--help", "text": "hi"}), "backmux", "s1", &masker, &none),
+            handle_msg(
+                &json!({"target": "--help", "text": "hi"}),
+                "backmux",
+                "s1",
+                &masker,
+                &none
+            ),
             Err(McpError::InvalidArg(_))
         ));
 
         let sent_bin = make_mock_backmux(
             "sent",
             r#"
-if [ "$1" != "msg" ] || [ "$2" != "--as" ] || [ "$3" != "a0123456789b" ] || [ "$4" != "peer" ] || [ "$5" != "--" ] || [ "$6" != "hello world" ]; then
+if [ "$1" != "msg" ] || [ "$2" != "--as" ] || [ "$3" != "a0123456789b" ] || [ "$4" != "peer" ] || [ "$5" != "--stdin" ] || [ "$#" != 5 ] || [ "$BACKMUX_ID" != "$3" ] || [ "$(cat)" != "hello world" ]; then
   echo "bad args: $*" >&2
   exit 2
 fi
@@ -300,7 +172,8 @@ printf 'a1b2c3\n'
         )
         .unwrap();
         assert_eq!(res["isError"], false);
-        let parsed: Value = serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap();
+        let parsed: Value =
+            serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(parsed, json!({"id": "a1b2c3", "status": "sent"}));
         let _ = fs::remove_dir_all(sent_bin.parent().unwrap());
 
@@ -320,8 +193,12 @@ printf 'backmux: queued for peer (position 3)\n' >&2
         )
         .unwrap();
         assert_eq!(res_q["isError"], false);
-        let parsed_q: Value = serde_json::from_str(res_q["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(parsed_q, json!({"id": "d4e5f6", "status": "queued", "position": 3}));
+        let parsed_q: Value =
+            serde_json::from_str(res_q["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            parsed_q,
+            json!({"id": "d4e5f6", "status": "queued", "position": 3})
+        );
         let _ = fs::remove_dir_all(queued_bin.parent().unwrap());
 
         let full_bin = make_mock_backmux(
@@ -340,7 +217,10 @@ exit 1
         )
         .unwrap();
         assert_eq!(res_f["isError"], true);
-        assert!(res_f["content"][0]["text"].as_str().unwrap().contains("64 messages"));
+        assert!(res_f["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("64 messages"));
         let _ = fs::remove_dir_all(full_bin.parent().unwrap());
     }
 
@@ -348,12 +228,11 @@ exit 1
     fn timeout_returns_promptly_when_grandchild_holds_pipes() {
         let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
         let none = CallerSandboxPolicy::default();
-        let hang_bin = make_mock_backmux(
-            "grandchild-hang",
-            "echo abc123\nsleep 45 &\nexec sleep 100",
-        );
+        let hang_bin =
+            make_mock_backmux("grandchild-hang", "echo abc123\nsleep 45 &\nexec sleep 100");
         let t0 = std::time::Instant::now();
-        let err = handle_msg_with_timeout(
+        let err = invoke(
+            "message.send",
             &json!({"target": "bob", "text": "hi"}),
             hang_bin.to_str().unwrap(),
             "default",
@@ -364,7 +243,13 @@ exit 1
         .unwrap_err();
         let elapsed = t0.elapsed();
         let _ = fs::remove_dir_all(hang_bin.parent().unwrap());
-        assert!(matches!(err, McpError::Io(ref m) if m.contains("timed out")), "{err:?}");
-        assert!(elapsed < Duration::from_secs(2), "timeout stretched to {elapsed:?}");
+        assert!(
+            matches!(err, McpError::Io(ref m) if m.contains("timed out")),
+            "{err:?}"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "timeout stretched to {elapsed:?}"
+        );
     }
 }

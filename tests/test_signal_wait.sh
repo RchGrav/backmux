@@ -74,6 +74,8 @@ def run(*args, timeout=15):
     return subprocess.run([bm, *args], env=env, capture_output=True, text=True, timeout=timeout)
 r = run("msg", "inev", "hello")
 assert r.returncode == 0 and "outside any managed process" in r.stderr, r
+import re
+name = re.search(r"sender ([a-z0-9_-]+) is outside", r.stderr).group(1)
 r = run("inbox", "--wait", "--timeout", "8000")
 assert r.returncode == 0 and "pong" in r.stdout, r
 before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_nvcsw
@@ -92,6 +94,27 @@ out, _ = p.communicate(timeout=15)
 took = time.monotonic() - t0
 assert p.returncode == 0 and "pong" in out, (p.returncode, out)
 assert took < 3, f"the reply took {took:.2f} s to end the wait"
+# Use the first printed line as a barrier before creating a credential.
+import selectors
+monitor = subprocess.Popen([bm, "monitor", "--timeout", "10000"], env=env,
+                           stdout=subprocess.PIPE, text=True)
+def read_line():
+    with selectors.DefaultSelector() as ready:
+        ready.register(monitor.stdout, selectors.EVENT_READ)
+        assert ready.select(5), "monitor missed a message"
+        return monitor.stdout.readline()
+try:
+    assert run("msg", name, "start monitoring").returncode == 0
+    assert "start monitoring" in read_line()
+    token = "inbox-example-value"
+    subprocess.run([bm, "secret", "set", "inbox-test"], env=env, input=token, text=True, check=True)
+    assert run("msg", name, "check " + token).returncode == 0
+    for value in (read_line(), run("inbox").stdout):
+        assert "[secret:inbox-test]" in value and token not in value
+finally:
+    monitor.terminate()
+    monitor.wait(timeout=5)
+    run("secret", "rm", "inbox-test")
 PY
   "$BACKMUX_TEST_BIN" end inev >/dev/null 2>&1 || true
 }

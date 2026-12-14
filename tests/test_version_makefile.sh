@@ -21,6 +21,22 @@ if [ "$snapshot_make" != "dev" ]; then
   exit 1
 fi
 
+# A profile switch must recompile the C objects even if both Rust archives exist.
+(
+  cd "$snapshot"
+  mkdir -p src/core
+  printf '%s\n' 'int fixture(void) { return 0; }' > src/core/profile.c
+  printf '%s\n' '#!/bin/sh' 'echo "$@" >> flags' 'exec cc "$@"' > compiler
+  chmod +x compiler
+  for profile in 0 1 1 0; do
+    make -s CC=./compiler RELEASE_SIZE="$profile" obj/core/profile.o
+  done
+  grep ' -c -o obj/core/profile.o' flags > compiles
+  [ "$(wc -l < compiles)" -eq 3 ]
+  sed -n '2p' compiles | grep -q -- '-Oz'
+  [ "$(grep -c -- '-Oz' compiles)" -eq 1 ]
+)
+
 # A pushed release tag is the release source of truth.
 tag_value="$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.8.7 bash .github/scripts/resolve_version.sh)"
 if [ "$tag_value" != "9.8.7" ]; then

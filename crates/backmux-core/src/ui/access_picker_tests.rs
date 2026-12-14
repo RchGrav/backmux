@@ -12,6 +12,15 @@ fn rand_suffix() -> u64 {
     N.fetch_add(1, Ordering::Relaxed)
 }
 
+fn policy(home: &Path, name: &str, text: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let dir = home.join(".config/backmux/policies");
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).unwrap();
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600)
+        .open(dir.join(name)).unwrap().write_all(text.as_bytes()).unwrap();
+}
+
 fn picker(home: &Path) -> AccessPicker {
     AccessPicker::new("claude", "Claude Code", Path::new("/work"), load_roles(home), Vec::new())
 }
@@ -27,10 +36,7 @@ fn builtin_roles_come_first_in_order() {
 #[test]
 fn a_policy_file_is_listed_after_the_builtin_roles() {
     let home = scratch_home();
-    let dir = home.join(".config/backmux/policies");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    std::fs::write(dir.join("review.txt"), "sandbox on\npermission edit deny\n").unwrap();
+    policy(&home, "review.txt", "sandbox on\npermission edit deny\n");
     let roles = load_roles(&home);
     let review = roles.iter().find(|r| r.name == "review").expect("review role");
     assert!(review.cannot.iter().any(|c| c.contains("edit")), "{:?}", review.cannot);
@@ -119,4 +125,22 @@ fn the_screen_fits_80_columns_and_help_lists_limits() {
     let help: String = p.render_lines(80).iter().map(|l| l.to_string() + "\n").collect();
     assert!(help.contains("cannot: reach sites that are not on the allow list"), "{help}");
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_role_shows_the_launch_policy_even_when_it_overrides_a_builtin() {
+    let home = tempfile::tempdir().unwrap();
+    policy(home.path(), "default.txt", "permission edit deny\n");
+    policy(home.path(), "system.txt", "sandbox on\nnetwork default\n");
+
+    let role = load_role(home.path(), "default").unwrap();
+    assert!(!role.sandboxed);
+    assert!(role.label.contains("No sandbox"), "{role:?}");
+    assert!(role.cannot.iter().any(|s| s.contains("edit")));
+    let system = load_role(home.path(), "system").unwrap();
+    assert!(system.sandboxed);
+    assert!(system.label.contains("Sandbox"), "{system:?}");
+
+    policy(home.path(), "default.txt", "sandbox unknown\n");
+    assert!(load_role(home.path(), "default").is_err());
 }

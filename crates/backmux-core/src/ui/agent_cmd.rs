@@ -3,7 +3,6 @@
 //! brokers that run.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
@@ -12,7 +11,11 @@ use super::setup::{
     detect_harnesses, is_valid_agent_id, save_setting, unset_setting, UiSettings, DEFAULT_AGENT_KEY,
 };
 use crate::acp::harnesses::find_harness;
-use crate::acp::sock::connect_unix_socket;
+use crate::acp::records::broker_record;
+pub use crate::acp::{launch::start_broker,records::{live_brokers,running_brokers,BrokerRecord}};
+pub(crate) use crate::executable::{backmux_output,resolve_unchanged_self_exe};
+#[cfg(not(target_os = "linux"))]
+pub(crate) use crate::executable::capture_startup_self_bin;
 
 /// What `/agent` does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,15 +33,6 @@ pub enum AgentPlan {
     },
     /// Attach to the broker that this ID or name names.
     Attach { target: String },
-}
-
-/// A broker's record, as `backmux inspect` describes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BrokerRecord {
-    pub id: String,
-    pub harness: String,
-    pub host: Option<String>,
-    pub cwd: Option<String>,
 }
 
 pub const AGENT_USAGE: &str =
@@ -144,143 +138,6 @@ pub fn first_installed_harness(home: &Path) -> Option<&'static str> {
         .map(|h| h.name)
 }
 
-/// The IDs of the brokers whose socket in `<store>/console` accepts a
-/// connection, sorted. A connection that sends nothing changes nothing.
-pub fn running_brokers(store: &Path) -> Vec<String> {
-    let Ok(dir) = std::fs::read_dir(store.join("console")) else {
-        return Vec::new();
-    };
-    let mut ids: Vec<String> = dir
-        .flatten()
-        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".acp.sock").map(str::to_string))
-        .filter(|id| connect_unix_socket(&store.join("console").join(format!("{id}.acp.sock"))).is_ok())
-        .collect();
-    ids.sort();
-    ids
-}
-
-/// Check live socket IDs against their records without launching one
-/// inspect process per broker. Explicit /agent <id> can cross folders.
-pub fn live_brokers(store: &Path, cwd: &Path) -> Result<Vec<BrokerRecord>, String> {
-    let folder = cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned());
-    Ok(live_brokers_from(&running_brokers(store), |id| {
-        let socket = store.join("console").join(format!("{id}.acp.sock"));
-        let (_, _, rec) = super::agent_conn_rec::read_broker_record_json(&socket)
-            .ok_or_else(|| "The broker record is unavailable.".to_owned())?;
-        broker_record(&rec).filter(|r| r.id == id && r.cwd.as_ref().is_some_and(|dir| {
-            std::fs::canonicalize(dir).is_ok_and(|p| p == folder)
-        })).ok_or_else(|| "No matching broker in this folder.".into())
-    }))
-}
-
-fn live_brokers_from<F>(ids: &[String], mut inspect: F) -> Vec<BrokerRecord>
-where
-    F: FnMut(&str) -> Result<BrokerRecord, String>,
-{
-    ids.iter().filter_map(|id| inspect(id).ok()).collect()
-}
-
-// A direct child can execute this interface's image even after an install
-// unlinks it. Never pass /proc/self/exe to another program as a command path.
-#[cfg(target_os = "linux")]
-pub(crate) fn resolve_unchanged_self_exe() -> Result<std::path::PathBuf, String> {
-    Ok("/proc/self/exe".into())
-}
-
-#[cfg(not(target_os = "linux"))]
-#[derive(Debug, Clone)]
-struct StartupSelfBin {
-    path: std::path::PathBuf,
-    dev: u64,
-    ino: u64,
-    size: u64,
-    ctime: i64,
-    ctime_nsec: i64,
-}
-
-#[cfg(not(target_os = "linux"))]
-static STARTUP_SELF_BIN: std::sync::OnceLock<Option<StartupSelfBin>> = std::sync::OnceLock::new();
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn stat_self_bin(path: &Path) -> Option<StartupSelfBin> {
-    use std::os::unix::fs::MetadataExt;
-    let md = std::fs::metadata(path).ok()?;
-    Some(StartupSelfBin {
-        path: path.to_path_buf(),
-        dev: md.dev(),
-        ino: md.ino(),
-        size: md.size(),
-        ctime: md.ctime(),
-        ctime_nsec: md.ctime_nsec(),
-    })
-}
-
-#[cfg(not(unix))]
-fn stat_self_bin(_path: &Path) -> Option<StartupSelfBin> {
-    None
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn capture_startup_self_bin() {
-    let _ = STARTUP_SELF_BIN.get_or_init(|| {
-        let exe = std::env::current_exe().ok()?;
-        stat_self_bin(&exe)
-    });
-}
-
-#[cfg(not(target_os = "linux"))]
-fn check_self_binary_unchanged() -> Result<(), String> {
-    capture_startup_self_bin();
-    let Some(Some(orig)) = STARTUP_SELF_BIN.get() else {
-        return Ok(());
-    };
-    let unchanged = stat_self_bin(&orig.path).is_some_and(|cur| {
-        cur.dev == orig.dev
-            && cur.ino == orig.ino
-            && cur.size == orig.size
-            && cur.ctime == orig.ctime
-            && cur.ctime_nsec == orig.ctime_nsec
-    });
-    if !unchanged {
-        return Err("the backmux binary changed since this interface started; restart it".to_string());
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn resolve_unchanged_self_exe() -> Result<std::path::PathBuf, String> {
-    check_self_binary_unchanged()?;
-    std::env::current_exe().map_err(|e| format!("cannot find backmux: {e}"))
-}
-
-/// Runs `backmux <args>` in `cwd` and returns its standard output, or the
-/// first line of its standard error (or exit signal/code) on failure.
-pub(super) fn backmux_output(args: &[&str], cwd: &Path) -> Result<String, String> {
-    let exe = resolve_unchanged_self_exe()?;
-    let out = Command::new(exe)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run backmux {}: {e}", args[0]))?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-    }
-    let err = String::from_utf8_lossy(&out.stderr);
-    let first = err.lines().next().unwrap_or("").trim();
-    if !first.is_empty() {
-        return Err(first.strip_prefix("backmux: error: ").unwrap_or(first).to_string());
-    }
-    #[cfg(unix)]
-    if let Some(sig) = std::os::unix::process::ExitStatusExt::signal(&out.status) {
-        return Err(format!("backmux {} was killed by signal {sig}", args[0]));
-    }
-    if let Some(code) = out.status.code() {
-        return Err(format!("backmux {} exited with code {code}", args[0]));
-    }
-    Err(format!("backmux {} failed", args[0]))
-}
-
 /// Resolves `(policy_name, sandbox_mode)` for an interface-initiated agent
 /// launch (`/agent` or `default-agent`): defaults to `default` policy (using
 /// its `sandbox` and network settings) unless `--no-sandbox` or an explicit
@@ -293,70 +150,6 @@ pub(crate) fn resolve_launch_policy_and_sandbox(
         return (explicit_policy.map(str::to_string), Some(false));
     }
     (Some(explicit_policy.unwrap_or("default").to_string()), None)
-}
-
-/// Starts a broker with `backmux acp --serve --role operator` and returns its
-/// record ID plus an optional notice when an in-use alias fell back to session
-/// display name only.
-pub fn start_broker(
-    harness: &str,
-    command: &[String],
-    cwd: &Path,
-    policy: Option<&str>,
-    sandbox_mode: Option<bool>,
-    session_name: Option<&str>,
-    add_dirs: &[String],
-) -> Result<(String, Option<String>), String> {
-    let valid_alias = session_name.filter(|s| super::session_name::is_valid_record_alias(s));
-    let build_args = |use_alias: bool| {
-        let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
-        if use_alias {
-            if let Some(name) = valid_alias {
-                args.push("--name");
-                args.push(name);
-            }
-        }
-        if let Some(pol) = policy.filter(|s| !s.is_empty()) {
-            args.push("--policy");
-            args.push(pol);
-        }
-        match sandbox_mode {
-            Some(true) => args.push("--sandbox"),
-            Some(false) => args.push("--no-sandbox"),
-            None => {}
-        }
-        for dir in add_dirs {
-            if !dir.is_empty() {
-                args.push("--add-dir");
-                args.push(dir.as_str());
-            }
-        }
-        if !command.is_empty() {
-            args.push("--");
-            args.extend(command.iter().map(String::as_str));
-        }
-        args
-    };
-    let mut alias_note = None;
-    let out = match backmux_output(&build_args(true), cwd) {
-        Ok(o) => o,
-        Err(_) if valid_alias.is_some_and(|a| backmux_output(&["inspect", a], cwd).is_ok()) => {
-            if let Some(a) = valid_alias {
-                alias_note = Some(format!(
-                    "Record alias '{a}' is already in use; kept '{a}' as the session name only."
-                ));
-            }
-            backmux_output(&build_args(false), cwd)?
-        }
-        Err(e) => return Err(e),
-    };
-    let id = out
-        .lines()
-        .next()
-        .map(|l| l.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| "backmux acp --serve printed no ID".to_string())?;
-    Ok((id, alias_note))
 }
 
 /// Reads the record of `target` with `backmux inspect`; fails when it is
@@ -402,33 +195,6 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
             }
         }
     }
-}
-
-/// The broker details in a record's `argv`, which runs
-/// `backmux acp _serve [--agent H] [--host M] ... [-- COMMAND...]`.
-fn broker_record(rec: &Value) -> Option<BrokerRecord> {
-    let argv: Vec<&str> = rec["argv"].as_array()?.iter().filter_map(Value::as_str).collect();
-    let at = argv.windows(2).position(|w| w == ["acp", "_serve"])? + 2;
-    let rest = &argv[at..];
-    let value = |flag: &str| {
-        let opts_end = rest.iter().position(|a| *a == "--").unwrap_or(rest.len());
-        rest[..opts_end].windows(2).find(|w| w[0] == flag).map(|w| w[1].to_string())
-    };
-    let program = rest
-        .iter()
-        .position(|a| *a == "--")
-        .and_then(|i| rest.get(i + 1))
-        .map(|p| p.rsplit('/').next().unwrap_or(p).to_string());
-    let cwd = value("--cwd")
-        .or_else(|| rec["working"].as_str().map(str::to_string))
-        .or_else(|| rec["initial_launch"]["cwd"].as_str().map(str::to_string))
-        .or_else(|| rec["observed"]["cwd"].as_str().map(str::to_string));
-    Some(BrokerRecord {
-        id: rec["id"].as_str()?.to_string(),
-        harness: value("--agent").or(program).unwrap_or_else(|| "agent".to_string()),
-        host: value("--host"),
-        cwd,
-    })
 }
 
 #[cfg(test)]

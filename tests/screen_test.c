@@ -520,7 +520,19 @@ static void test_resize_reflow(void) {
     CHECK(!strcmp(line, "123456789"), "primary screen behind alternate: %s", line);
     backmux_screen_free(s);
 }
+
+static void test_utf8_boundaries(void) {
+    uint32_t cp;
+    CHECK(comp_utf8_next("\xf4\x8f\xbf\xbf", 4, &cp) == 4 && cp == 0x10ffff, "last Unicode scalar");
+    CHECK(comp_utf8_next("✓", 3, &cp) == 3 && cp == 0x2713, "UTF-8 check mark");
+    CHECK(comp_utf8_next("\xe2\x9c", 2, &cp) == 1 && cp == 0xfffd, "incomplete input");
+    CHECK(comp_utf8_next("\xe0\x80\x80", 3, &cp) == 1 && cp == 0xfffd, "overlong character");
+    CHECK(comp_utf8_next("\xed\xa0\x80", 3, &cp) == 1 && cp == 0xfffd, "UTF-16 surrogate");
+    CHECK(comp_utf8_next("\xf4\x90\x80\x80", 4, &cp) == 1 && cp == 0xfffd, "out of range");
+}
+
 int main(void) {
+    test_utf8_boundaries();
     test_text_and_cursor();
     test_dim_attribute();
     test_keys_follow_modes();

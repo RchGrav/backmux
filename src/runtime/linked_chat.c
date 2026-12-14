@@ -14,12 +14,13 @@
  *
  * The link sends this machine's conversation logs (<store>/chat/NAME.log,
  * which console/mux_chat.c writes) to the other machine a line at a time,
- * "c NAME OFFSET LINE", OFFSET being where the line starts in NAME.log.
+ * "c KEY OFFSET LINE". KEY stays with the log across a rename and OFFSET
+ * identifies the first byte of the line in that log.
  * When the link starts, it sends at most the last CHAT_TAIL bytes of each,
  * as "h" lines: history, where "c" is a line written while the link is up.
  * The other machine keeps the lines in <store>/links/chat-ID.log, ID being
  * this store's ID, each line once: <store>/links/chat-ID.seen holds
- * "machine NAME", this machine's name there, then "NAME END" for each log,
+ * "machine NAME", this machine's name there, then "KEY END" for each log,
  * the end of the last line kept. <store>/links/chat-ID.past holds where the
  * last "h" line kept ends in chat-ID.log: a terminal shows the lines after
  * it that the person received as new (section 12, rule 8). A lock
@@ -31,34 +32,69 @@
 
 /* ---- sending ------------------------------------------------------------- */
 
-static struct linked_chat_log *find_log(struct linked_chat_feed *f, const char *name) {
+/* The receiver tracks offsets by the original log name. Keep that name
+ * on disk so reconnecting after a rename cannot replay the same lines. */
+static void log_key(const struct backmux_store *store, const char *name, char key[ALIAS_MAX_LEN + 1]) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (backmux_chat_path(store, name, "origin", path, sizeof(path)) == 0 &&
+        backmux_read_owned_file_capped(path, ALIAS_MAX_LEN, &text, NULL) == 0 && backmux_valid_alias(text))
+        name = text;
+    snprintf(key, ALIAS_MAX_LEN + 1, "%s", name);
+    free(text);
+}
+
+void linked_chat_rename(const struct backmux_store *store, const char *from, const char *to) {
+    char src[BACKMUX_PATH_MAX], dst[BACKMUX_PATH_MAX], before[BACKMUX_PATH_MAX], after[BACKMUX_PATH_MAX];
+    struct stat st;
+    if (backmux_chat_path(store, from, "log", src, sizeof(src)) != 0 || lstat(src, &st) || !S_ISREG(st.st_mode) ||
+        backmux_chat_path(store, to, "log", dst, sizeof(dst)) != 0 || !lstat(dst, &st) || errno != ENOENT ||
+        backmux_chat_path(store, from, "origin", before, sizeof(before)) != 0 ||
+        backmux_chat_path(store, to, "origin", after, sizeof(after)) != 0) return;
+    char key[ALIAS_MAX_LEN + 1];
+    log_key(store, from, key);
+    /* Publish the key first. A link can see the new entry immediately. */
+    bool marked = remote_write_whole(after, key, strlen(key));
+    if (rename(src, dst) == 0) (void)unlink(before);
+    else if (marked) (void)unlink(after);
+}
+
+static struct linked_chat_log *find_log(const struct backmux_store *store, const char *name,
+                                        struct linked_chat_feed *f, const struct stat *st) {
     for (int i = 0; i < f->n; i++)
-        if (!strcmp(f->logs[i].name, name)) return &f->logs[i];
+        if (f->logs[i].device == st->st_dev && f->logs[i].inode == st->st_ino) return &f->logs[i];
     if (f->n == LINKED_CHAT_LOGS) return NULL;
     struct linked_chat_log *l = &f->logs[f->n++];
-    snprintf(l->name, sizeof(l->name), "%s", name);
-    l->sent = -1; /* not started */
+    log_key(store, name, l->key);
+    l->device = st->st_dev;
+    l->inode = st->st_ino;
+    l->tail_end = f->scanned ? 0 : st->st_size;
+    l->sent = -1;
     return l;
 }
 
-/* The new whole lines of one log, as "c" lines into out. */
-static size_t collect_log(const char *path, struct linked_chat_log *l, char *out, size_t cap) {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+static size_t collect_log(const struct backmux_store *store, const char *path, const char *name,
+                          struct linked_chat_feed *f, char *out, size_t cap) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     struct stat st;
-    if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-        if (fd >= 0) close(fd);
+    if (fd < 0) return 0;
+    struct linked_chat_log *l = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? find_log(store, name, f, &st) : NULL;
+    if (!l) {
+        close(fd);
         return 0;
     }
+    if (l->tail_end > st.st_size) l->tail_end = st.st_size;
+    off_t end = f->live ? st.st_size : l->tail_end;
     bool skip_part = false;
-    if (l->sent < 0 || l->sent > st.st_size) { /* first look, or the log started again */
-        if (l->sent < 0) l->tail_end = st.st_size;
-        l->sent = st.st_size > CHAT_TAIL ? st.st_size - CHAT_TAIL : 0;
-        skip_part = l->sent > 0; /* a line cut by the tail is not sent */
+    if (l->sent < 0 || l->sent > end) {
+        l->sent = end > CHAT_TAIL ? end - CHAT_TAIL : 0;
+        skip_part = l->sent > 0;
     }
     size_t used = 0;
     char *buf = malloc(CHAT_LINE_MAX + 1);
-    while (buf && l->sent < st.st_size) {
-        ssize_t r = pread(fd, buf, CHAT_LINE_MAX, l->sent);
+    while (buf && l->sent < end) {
+        off_t remaining = end - l->sent;
+        size_t want = remaining < CHAT_LINE_MAX ? (size_t)remaining : CHAT_LINE_MAX;
+        ssize_t r = pread(fd, buf, want, l->sent);
         if (r <= 0) break;
         char *nl = memchr(buf, '\n', (size_t)r);
         if (!nl) {
@@ -70,8 +106,11 @@ static size_t collect_log(const char *path, struct linked_chat_log *l, char *out
         size_t len = (size_t)(nl - buf);
         if (!skip_part) {
             char head[ALIAS_MAX_LEN + 40];
-            int hn = snprintf(head, sizeof(head), "%c %s %lld ", l->sent < l->tail_end ? 'h' : 'c', l->name, (long long)l->sent);
-            if (used + (size_t)hn + len + 1 > cap) break; /* the rest next time */
+            int hn = snprintf(head, sizeof(head), "%c %s %lld ", f->live ? 'c' : 'h', l->key, (long long)l->sent);
+            if (used + (size_t)hn + len + 1 > cap) {
+                f->pending = true;
+                break;
+            }
             memcpy(out + used, head, (size_t)hn), used += (size_t)hn;
             memcpy(out + used, buf, len), used += len;
             out[used++] = '\n';
@@ -85,6 +124,7 @@ static size_t collect_log(const char *path, struct linked_chat_log *l, char *out
 }
 
 size_t linked_chat_collect(const struct backmux_store *store, struct linked_chat_feed *f, char *out, size_t cap) {
+    f->pending = false;
     char dir[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", store->base) != 0) return 0;
     DIR *d = opendir(dir);
@@ -94,11 +134,17 @@ size_t linked_chat_collect(const struct backmux_store *store, struct linked_chat
         char name[ALIAS_MAX_LEN + 1], path[BACKMUX_PATH_MAX];
         if (n <= 4 || n - 4 > ALIAS_MAX_LEN || strcmp(e->d_name + n - 4, ".log")) continue;
         snprintf(name, sizeof(name), "%.*s", (int)(n - 4), e->d_name);
-        struct linked_chat_log *l = backmux_valid_alias(name) ? find_log(f, name) : NULL;
-        if (l && backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) == 0)
-            used += collect_log(path, l, out + used, cap - used);
+        if (backmux_valid_alias(name) && backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, e->d_name) == 0)
+            used += collect_log(store, path, name, f, out + used, cap - used);
     }
     if (d) closedir(d);
+    if (!f->live && !f->pending) {
+        /* Writes during the history transfer may already have woken the
+         * link. Drain them once before relying on the next notification. */
+        f->live = true;
+        f->pending = f->scanned;
+    }
+    f->scanned = true;
     return used;
 }
 
@@ -121,7 +167,7 @@ static void read_seen(const char *path, struct seen *s) {
     for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         char word[ALIAS_MAX_LEN + 1];
         long long end = 0;
-        if (sscanf(line, "machine %64s", word) == 1) memcpy(s->machine, word, sizeof(word));
+        if (!s->machine[0] && sscanf(line, "machine %64s", word) == 1) memcpy(s->machine, word, sizeof(word));
         else if (sscanf(line, "%64s %lld", word, &end) == 2 && s->n < LINKED_CHAT_LOGS && backmux_valid_alias(word)) {
             memcpy(s->logs[s->n].name, word, sizeof(word));
             s->logs[s->n++].end = end;
@@ -154,7 +200,11 @@ void linked_chat_keep(const struct backmux_store *store, const char *machine, co
         return;
     int lock = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock < 0) return;
-    while (flock(lock, LOCK_EX) != 0 && errno == EINTR) continue;
+    while (flock(lock, LOCK_EX) != 0) {
+        if (errno == EINTR) continue;
+        close(lock);
+        return;
+    }
     struct seen s;
     read_seen(seen_path, &s);
     snprintf(s.machine, sizeof(s.machine), "%s", machine);
@@ -166,7 +216,7 @@ void linked_chat_keep(const struct backmux_store *store, const char *machine, co
     }
     const char *text = line + used;
     size_t len = strlen(text);
-    if (k < s.n && at >= s.logs[k].end) {
+    if (k < s.n && at >= s.logs[k].end && at <= LLONG_MAX - (long long)len - 1) {
         int fd = open(log_path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
         bool ok = fd >= 0 && backmux_write_all(fd, text, len) == 0 && backmux_write_all(fd, "\n", 1) == 0;
         off_t end = ok && kind == 'h' ? lseek(fd, 0, SEEK_END) : -1;

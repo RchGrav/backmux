@@ -71,7 +71,7 @@ fn joined_v1() -> Session {
     assert_eq!(init[0]["params"]["_meta"]["backmux"]["role"], "controller");
     let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1,
         "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 3}}}}));
-    assert_eq!(printed(&init_done)[0], TranscriptEntry::Dim("fake · ready".into()));
+    assert!(printed(&init_done).is_empty());
     let join = sends(&init_done);
     assert_eq!(join[0]["method"], "session/load");
     assert_eq!(join[0]["params"]["sessionId"], "s1");
@@ -86,8 +86,9 @@ fn joined_v1() -> Session {
     let done = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event",
         "params": {"sessionId": "s1", "event": {"type": "replay_complete", "last_seq": 9}}})));
     assert!(matches!(&done[0], TranscriptEntry::Styled(l) if l.to_string() == "earlier reply"));
-    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
+    let joined = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
         "configOptions": options(), "_meta": {"backmux": {"role": "controller"}}}}));
+    assert_eq!(printed(&joined)[0], TranscriptEntry::Dim("fake · ready".into()));
     s
 }
 
@@ -124,7 +125,7 @@ fn a_v1_turn_streams_text_folds_reasoning_and_queues_the_next_prompt() {
 
     assert!(printed(&feed(&mut s, update("agent_thought_chunk", "Checking the files"))).is_empty());
     let text = printed(&feed(&mut s, update("agent_message_chunk", "Hello ")));
-    assert_eq!(text, vec![TranscriptEntry::Dim("Thinking… Checking the files".into())]);
+    assert_eq!(text, vec![TranscriptEntry::Dim("Reasoning · Checking the files".into())]);
     assert!(printed(&feed(&mut s, update("user_message_chunk", "hi"))).is_empty());
     feed(&mut s, update("agent_message_chunk", "world."));
     assert_eq!(s.last_thought(), "Checking the files");
@@ -133,12 +134,14 @@ fn a_v1_turn_streams_text_folds_reasoning_and_queues_the_next_prompt() {
     let cancel = sends(&cancel_eff);
     assert_eq!(cancel[0]["method"], "session/cancel");
     assert!(cancel[0].get("id").is_none());
-    let cancel_lines = printed(&cancel_eff);
-    assert!(cancel_lines.iter().any(|e| matches!(e, TranscriptEntry::Styled(l) if l.to_string() == "Hello world.")));
-    assert!(cancel_lines.contains(&TranscriptEntry::Notice("Interrupted.".into())));
+    assert!(printed(&cancel_eff).is_empty());
     assert_eq!(s.state(), SessionState::Stopping { controlling: true });
 
     let end = feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "end_turn"}}));
+    let completed = printed(&end);
+    assert!(completed.iter().any(|e| matches!(e, TranscriptEntry::Styled(l) if l.to_string() == "Hello world.")));
+    assert!(completed.contains(&TranscriptEntry::Notice("The agent finished after the interrupt request.".into())));
+    assert!(!completed.contains(&TranscriptEntry::Notice("Interrupted.".into())));
     let next = sends(&end);
     assert_eq!(next[0]["params"]["prompt"][0]["text"], "next");
     assert_eq!(s.state(), SessionState::Running { controlling: true });
@@ -346,7 +349,7 @@ fn clear_is_refused_while_turn_is_running_and_repeated_cancel_is_idempotent() {
 
     let first_cancel = s.cancel();
     assert_eq!(sends(&first_cancel).len(), 1);
-    assert!(printed(&first_cancel).contains(&TranscriptEntry::Notice("Interrupted.".into())));
+    assert!(printed(&first_cancel).is_empty());
 
     // Second Esc while already cancelling must be a no-op.
     let second_cancel = s.cancel();
@@ -519,7 +522,7 @@ fn legacy_model_selection_and_v2_updates_route_cleanly() {
     }}));
     assert_eq!(s.agent_status().model.as_deref(), Some("Sonnet 4"));
 
-    let reqs = sends(&s.set_config_option("model", "opus-4", false));
+    let reqs = sends(&s.set_config_option("model", "opus-4"));
     assert_eq!(reqs.len(), 1);
     assert_eq!(reqs[0]["method"], "session/set_model");
     assert_eq!(reqs[0]["params"]["modelId"], "opus-4");
@@ -544,4 +547,27 @@ fn legacy_model_selection_and_v2_updates_route_cleanly() {
         "params": {"sessionId": "s1", "update": {"sessionUpdate": "compaction_update", "status": "completed"}}
     })));
     assert!(compact.iter().any(|e| matches!(e, TranscriptEntry::Dim(m) if m == "Context compacted.")));
+}
+
+#[path = "session_v2_tests.rs"]
+mod lifecycle;
+
+#[test]
+fn provider_error_precedes_next_prompt_and_omits_duplicate_diagnostics() {
+    for repeated in [false, true] {
+        let mut s = joined_v1();
+        let id = sends(&s.prompt("try"))[0]["id"].clone();
+        let detail = "Provider returned HTTP 429.";
+        if repeated {
+            feed(&mut s, update("agent_message_chunk", &format!("\n[error] {detail}")));
+        }
+        s.prompt("next");
+        let effects = feed(&mut s, json!({"jsonrpc":"2.0","id":id,
+            "error":{"code":-32603,"message":"Internal error","data":{"details":detail}}}));
+        let view = format!("{:?}", printed(&effects));
+        assert!(!view.contains("Internal error"), "{view}");
+        assert_eq!(view.matches("HTTP 429").count(), 1, "{view}");
+        assert!(view.find("HTTP 429").unwrap() < view.find("next").unwrap());
+        assert_eq!(sends(&effects)[0]["params"]["prompt"][0]["text"], "next");
+    }
 }

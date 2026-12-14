@@ -31,8 +31,25 @@ void play_search_open(struct play_search *s, const char *path, th_scope scope) {
     edit(s, scope.row < 0 && scope.center == scope.end ? 3 : 0, NULL);
 }
 
+static bool land(struct play_search *s) {
+    if (!s->worker || s->page.generation != s->generation || s->page.failed ||
+        !th_search_row(s->worker, s->page.selected, &s->hit)) return false;
+    s->open = false;
+    s->landed = true;
+    return true;
+}
+
+bool play_search_update(struct play_search *s) {
+    if (!s->open || !s->worker) return false;
+    s->page = th_search_page(s->worker);
+    if (!s->pending_enter || s->page.generation != s->generation || !s->page.done) return false;
+    s->pending_enter = false;
+    return th_search_issue(s->worker) == TH_SEARCH_OK && land(s);
+}
+
 bool play_search_key(struct play_search *s, const unsigned char *key, size_t n) {
     if (!s->open || !n) return false;
+    s->pending_enter = false;
     if (s->help) { s->help = false; return true; }
     if (key[0] == 6 && s->worker && s->scope.row >= 0) {
         s->scope.row = s->scope.col = -1;
@@ -72,11 +89,8 @@ bool play_search_key(struct play_search *s, const unsigned char *key, size_t n) 
         switch (key[0]) {
         case 27: case 3: s->open = false; return true;
         case 10: case 13:
-            if (s->worker && s->page.generation == s->generation &&
-                th_search_row(s->worker, s->page.selected, &s->hit)) {
-                s->open = false;
-                s->landed = true;
-            }
+            if (!land(s) && s->worker && (s->page.generation != s->generation || !s->page.done))
+                s->pending_enter = true;
             return true;
         case 7: s->going = true; s->number[0] = 0; return true;
         case 12: s->numbers = !s->numbers; return true;
@@ -111,10 +125,13 @@ bool play_search_key(struct play_search *s, const unsigned char *key, size_t n) 
 }
 
 bool play_search_mouse(struct play_search *s, int b, int row, int col) {
-    if (!s->open || row < s->top || row >= s->top + s->height || col < s->left || col >= s->left + s->width)
+    if (!s->open) return false;
+    s->pending_enter = false;
+    if (s->help) { s->help = false; return true; }
+    if (row < s->top || row >= s->top + s->height || col < s->left || col >= s->left + s->width)
         return false;
     if (b & 64) edit(s, b & 1 ? 1 : -1, NULL);
-    else if (!(b & 35) && s->worker && s->map) {
+    else if (!(b & 35) && s->worker && s->map && s->page.generation == s->generation) {
         th_hit h;
         if (th_search_row(s->worker, s->map[row - s->top], &h)) edit(s, 4, &h);
     }
@@ -156,11 +173,59 @@ static size_t fit(const char *text, int width) {
     return i;
 }
 
+static void search_bar(const struct play_search *s, struct compositor *c, int y, int x, int cols,
+                       const char *state, bool absent, const struct comp_style *style) {
+    const char *label = s->going ? " Line " : s->scope.row >= 0 ? " History " : " Find ";
+    const char *text = s->going ? s->number : s->query;
+    char count[48];
+    snprintf(count, sizeof(count), "  Exclusions %zu", s->page.examples);
+    const char *hints[] = {
+        "  Space exclude  Enter seek  Esc close  Ctrl-H help",
+        "  Space exclude  Enter seek  Ctrl-H help",
+        "  Enter seek  Ctrl-H help", "  Ctrl-H help", ""
+    };
+    const char *region[] = {
+        "  Ctrl-F whole recording  Esc close  Ctrl-H help",
+        "  Ctrl-F whole recording  Esc close", "  Ctrl-F whole recording", "  Ctrl-F all", ""
+    };
+    int width = 0;
+    for (size_t n = strlen(text), i = 0; i < n;) {
+        uint32_t cp;
+        i += comp_utf8_next(text + i, n - i, &cp);
+        width += cp < 128 ? 1 : backmux_char_width(cp);
+    }
+    int room = cols - (int)(strlen(label) + strlen(state) + 2);
+    int reserve = width < 8 ? width : 8;
+    if (absent || room < reserve + (int)strlen(count)) count[0] = 0;
+    room -= (int)strlen(count);
+    const char **hint = absent ? region : hints;
+    int budget = room - (width < room ? width : reserve);
+    while (**hint && (int)strlen(*hint) > budget) hint++;
+    if (s->help) {
+        const char *back = "Press any key to return.";
+        comp_text(c, y, x, cols, back, strlen(back), style);
+        return;
+    }
+    room -= (int)strlen(*hint);
+    const bool clipped = width > room;
+    if (clipped) room--;
+    for (size_t n = strlen(text); n && width > room;) {
+        uint32_t cp;
+        size_t step = comp_utf8_next(text, n, &cp);
+        width -= cp < 128 ? 1 : backmux_char_width(cp);
+        n -= step;
+        text += step;
+    }
+    char msg[768];
+    if (room < 0) snprintf(msg, sizeof(msg), "%s", state);
+    else snprintf(msg, sizeof(msg), "%s%s%s  %s%s%s", label, clipped ? "…" : "", text, state, count, *hint);
+    comp_text(c, y, x, cols, msg, strlen(msg), style);
+}
+
 void play_search_draw(struct play_search *s, struct compositor *c, int y, int x, int rows, int cols,
                       uint64_t at, uint64_t end) {
     if (!s->open || rows < 2 || cols < 2) return;
     if (s->worker) {
-        s->page = th_search_page(s->worker);
         if (s->page.done && s->page.generation == s->generation &&
             (s->scope.end != end || (s->scope.row >= 0 && s->scope.center != at && !s->landed))) {
             s->scope.end = end;
@@ -196,7 +261,8 @@ void play_search_draw(struct play_search *s, struct compositor *c, int y, int x,
     }
     if (s->help) {
         const char *compact[] = {
-            "Search controls", "Type to refine", "Backspace to broaden", "Space or click to exclude",
+            "Search controls", "Type to refine", "Backspace to broaden", "Ctrl-V Space for a space",
+            "Space or click to exclude",
             "Ctrl-Z undo   Ctrl-R reset", "Ctrl-F whole recording", "Up Down Home End", "Enter seek   Esc close",
             "f returns to results"
         };
@@ -210,10 +276,12 @@ void play_search_draw(struct play_search *s, struct compositor *c, int y, int x,
             "Ctrl-F switches from region history to the whole recording",
             "Ctrl-P play or pause   Ctrl-B rewind   Ctrl-N forward"
         };
-        const char **keys = s->width < 78 ? compact : help;
-        int count = s->width < 78 ? (int)(sizeof(compact) / sizeof(*compact)) : (int)(sizeof(help) / sizeof(*help));
-        for (int i = 0; i < height && i < count; i++)
-            comp_text(c, y + s->top + i, x + s->left, s->width, keys[i], strlen(keys[i]), &normal);
+        const char **keys = cols < 78 ? compact : help;
+        int count = cols < 78 ? (int)(sizeof(compact) / sizeof(*compact)) : (int)(sizeof(help) / sizeof(*help));
+        for (int i = 0; i < rows - 1; i++) {
+            comp_fill(c, y + i, x, cols, &normal);
+            if (i < count) comp_text(c, y + i, x, cols, keys[i], strlen(keys[i]), &normal);
+        }
     }
     int line = s->help ? height : 0;
     for (size_t i = s->wrap ? s->page.selected : 0; s->worker && line < height; i++) {
@@ -243,13 +311,17 @@ void play_search_draw(struct play_search *s, struct compositor *c, int y, int x,
             if (!n) break;
         } while (s->wrap && *t && line < height);
     }
-    char msg[768];
-    const char *state = !s->worker ? "Unavailable" : s->page.failed ? "Read error" :
-        !s->page.done || s->page.generation != s->generation ? "Searching" : !s->page.count ? "No matches" : "Ready";
-    snprintf(msg, sizeof(msg), " %s %s  %s  Exclusions %zu  %s",
-             s->going ? "Line" : s->scope.row >= 0 ? "History" : "Find", s->going ? s->number : s->query,
-             state, s->page.examples, cols < 88 ? "Space exclude  Enter seek  Ctrl-H help" :
-             "Space exclude  Enter seek  Esc close  Ctrl-H help");
+    const bool waiting = !s->page.done || s->page.generation != s->generation;
+    const char *state = !s->worker ? "Unavailable" : s->pending_enter ? "Seeking" : waiting ? "Searching" :
+        s->page.failed ? "Read error" : absent ? "No region" : !s->page.count ? "No matches" : "Ready";
+    if (s->worker && !waiting && !s->page.failed && !absent) {
+        switch (th_search_issue(s->worker)) {
+        case TH_SEARCH_MISSING: state = "Match unavailable"; break;
+        case TH_SEARCH_NO_TERMS: state = "No words to exclude"; break;
+        case TH_SEARCH_LIMIT: state = "Limit 8  Ctrl-Z undo"; break;
+        case TH_SEARCH_NO_EXAMPLES: state = "Nothing to undo"; break;
+        }
+    }
     comp_fill(c, y + rows - 1, x, cols, &bar);
-    comp_text(c, y + rows - 1, x, cols, msg, strlen(msg), &bar);
+    search_bar(s, c, y + rows - 1, x, cols, state, absent, &bar);
 }

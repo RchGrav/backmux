@@ -310,7 +310,7 @@ impl AgentPane {
         }
         if let Some(model) = self.launch_model.take() {
             if let Some((opt, val)) = session.config_options().match_value("model", &model) {
-                effects.extend(session.set_config_option(&opt.id, &val.value, opt.is_legacy_mode));
+                effects.extend(session.set_config_option(&opt.id, &val.value));
             } else if session.config_options().find("model").is_some() {
                 effects.push(Effect::Print(vec![
                     TranscriptEntry::Notice(format!("Unknown model '{model}'. Use /model to list available models.")),
@@ -325,7 +325,7 @@ impl AgentPane {
         }
         if let Some(mode) = self.launch_permission_mode.take() {
             if let Some((opt, val)) = session.config_options().match_value("mode", &mode) {
-                effects.extend(session.set_config_option(&opt.id, &val.value, opt.is_legacy_mode));
+                effects.extend(session.set_config_option(&opt.id, &val.value));
             } else if session.config_options().find("mode").is_some() {
                 effects.push(Effect::Print(vec![
                     TranscriptEntry::Notice(format!("Unknown permission mode '{mode}'. Use /permissions to review access.")),

@@ -14,6 +14,15 @@ pub const ERR_MSG_QUEUE_FULL: i64 = -32002;
 pub const ERR_MSG_RATE_LIMIT: i64 = -32003;
 pub const ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 
+/// Older Backmux brokers reported one number instead of a list.
+pub(crate) fn retry_v2(error: &Value) -> bool {
+    let supported = &error["data"]["supported"];
+    error["code"] == ERR_UNSUPPORTED_PROTOCOL_VERSION
+        && (supported.is_null()
+            || supported == 2
+            || supported.as_array().is_some_and(|versions| versions.iter().any(|v| v == 2)))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum JsonRpcId {
@@ -155,7 +164,7 @@ pub struct InitializeParams {
 }
 
 impl InitializeParams {
-    /// Builds ACP v1 `initialize` parameters (`clientInfo` + `clientCapabilities`).
+    /// Use `wire` to encode the fields for the requested protocol version.
     pub fn new(protocol_version: u32, client_name: &str, client_version: &str) -> Self {
         Self {
             protocol_version,
@@ -166,6 +175,15 @@ impl InitializeParams {
             }),
         }
     }
+
+    /// Serialize the negotiated dialect without granting file or terminal access.
+    pub fn wire(self) -> Value {
+        if self.protocol_version == 2 {
+            json!({"protocolVersion": 2, "info": self.client_info, "capabilities": {}})
+        } else {
+            json!(self)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -173,12 +191,19 @@ impl InitializeParams {
 pub struct InitializeResult {
     #[serde(default)]
     pub protocol_version: u32,
-    #[serde(default)]
+    #[serde(default, alias = "capabilities")]
     pub agent_capabilities: Value,
     #[serde(default)]
     pub auth_methods: Vec<Value>,
     #[serde(rename = "_meta", default)]
     pub meta: Option<Value>,
+}
+
+pub(crate) fn steering_extension(meta: &Value, caps: &Value) -> bool {
+    [meta, &caps["_meta"]].iter().any(|m| {
+        ["steering_supported","steeringSupported","steering","_session/steering"]
+            .iter().any(|&key|m[key]==true)
+    })
 }
 
 impl InitializeResult {
@@ -191,11 +216,12 @@ impl InitializeResult {
     }
 
     pub fn steering_supported(&self) -> bool {
-        self.meta_bool("steering_supported", "steeringSupported")
+        steering_extension(self.meta.as_ref().unwrap_or(&Value::Null), &self.agent_capabilities)
     }
 
     pub fn auth_status_supported(&self) -> bool {
-        self.meta_bool("auth_status_supported", "authStatusSupported")
+        let status = &self.agent_capabilities["auth"]["status"];
+        status.is_object() || status == true || self.meta_bool("auth_status_supported", "authStatusSupported")
     }
 }
 

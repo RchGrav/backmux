@@ -94,6 +94,8 @@ Keys:
 
 Agent, configuration, and process selectors
   Use Up and Down to select an item. Press Enter to confirm.
+  In setup and the access, configuration, process and resume selectors,
+  click a row to highlight it or use the wheel to move the selection.
   In the agent selector, press / to search and Enter to apply the filter.
   Press ? for connection controls. Esc clears a filter or closes the list.
   In the resume selector, typing filters the sessions.
@@ -111,10 +113,11 @@ Agent access
   system                  Your whole machine as your user, no sandbox
   <policy>                A policy file in ~/.config/backmux/policies/ (a file
                           named like a role above replaces that role)
-No role asks permission for each action. The chosen role and folders also
-apply to agents that /agent starts later without --policy. Esc starts no
-agent; the next prompt opens the screen again. --dangerously-skip-permissions
-skips the screen.
+Built-in roles allow tool requests. Custom policies can ask or deny.
+A policy file needs sandbox on to start an agent in a sandbox.
+The role and folders apply to later /agent launches without --policy.
+Esc returns to the prompt. The next prompt opens the screen again.
+--dangerously-skip-permissions skips the screen.
 
 Access screen keys:
   Up / Down, k / j        Move selection
@@ -159,7 +162,11 @@ Commands:
   /resume [<name|id>]     Resume an earlier session in this folder (alias:
                           /continue)
   /rename [<name>]        Show or change the current session name
-  /model [<name|value>]   Show or switch the session model
+  /model [<name|value>]   Show or switch the agent's model setting
+  /models [options]       List models from a provider catalog
+  /provider [list|add]    List or configure model providers
+  /bmux [operation|next]  Run a local API operation or read the next page
+  /context                Show the agent's context usage and session cost
   /mode [<name|value>]    Show or switch the session mode
   /options [<opt> [<val>]]
                           Browse or change session config options
@@ -197,25 +204,22 @@ the bottom bar shows a hint for Ctrl-Space / (using the configured
 prefix key) to open backmux interface. When backmux interface opens with
 wizard and default-agent unset and agent-features on, it checks installed
 built-in harnesses and cached ACP registry agents on PATH and in
-~/.cache/backmux/agents. Discovery never touches the network, and sign-in
-checks run over ACP inside the default sandbox without reading credential
-files.
-- When a harness is signed in, needs its adapter downloaded, or is the only
-  installed option, setup asks "Start with <Name>?" with its status and lists
-  other installed harnesses below it.
-- When installed harnesses are signed out (and none are signed in or waiting
-  for an adapter download), setup lists each harness with its sign-in
-  command. Selecting one runs sign-in on the terminal and checks sign-in
-  again in the background (Esc cancels). Unresponsive harnesses stay visible
-  in the list.
-- When no harness is installed, setup offers the five built-in harnesses to
-  install plus "No agents (terminal multiplexer only)", which saves
-  agent-features off, start shell, and wizard done.
-Before starting the chosen agent, setup asks whether bare backmux should keep
-opening the shell (start shell, default) or open the interface (start
-interface). Setup saves default-agent, chat-name from $USER when valid,
-start, and wizard done only after the agent joins. Esc skips setup and saves
-wizard skipped. Typing /wizard opens the full setup questions directly.
+~/.cache/backmux/agents. Discovery reads local registry data. It does not
+download adapters or refresh the registry. Sign-in checks run up to four
+adapters at once under the default policy. An adapter can use the network
+and credentials available under that policy.
+- Setup lists agents with their sign-in status. Opening a session alone
+  leaves sign-in unverified. A timeout does not mean the user signed out.
+- If an agent requests sign-in, select it to run its sign-in command.
+  Backmux checks sign-in again in the background. Esc cancels the check.
+- If Backmux finds no installed harness, it lists five built-in choices.
+  Selecting "No agents (terminal multiplexer only)" saves agent-features
+  off, start shell and wizard done.
+Before starting the agent, choose an access policy and what bare backmux
+opens. The shell is the default. After the agent joins, setup saves
+default-agent, default-policy, chat-name from $USER when valid, start and
+wizard done. Esc goes back from either choice. On the first screen, Esc
+skips setup and saves wizard skipped. Type /wizard for all settings.
 
 /wizard asks one question at a time above the input. Up and Down select a
 choice, Enter chooses it, and Esc goes back one step or, on the first step,
@@ -277,20 +281,25 @@ session. Exiting the interface stops a broker that this pane started unless
 another client remains attached. Brokers attached with /agent <id> or /resume
 keep running when the interface exits.
 
-When this pane attaches, the broker replays the session's agent messages,
-reasoning, and tool calls. Enter sends the input as a prompt. The agent's
-text appears as it arrives, and its reasoning appears as one dimmed
-"Thinking…" line. The status line shows idle, running, or "waiting
-for you", controller or watching, the active policy or "skipping permissions",
-and the sandbox state when reported. The right side lists the harness,
-the model, the thinking level, and the machine when it is not this one.
-Esc interrupts a turn that this pane started and sends the next queued
-prompt when one is waiting.
-An ACP v1 agent takes one prompt at a time: a prompt sent during a
-turn is queued and sent when the turn ends. Pressing Up on empty input pulls
-queued prompts back into the input for editing; Ctrl-Enter sends queued
-prompts immediately when the terminal reports Ctrl-Enter. A watching pane
-sends nothing.
+When this pane attaches, the broker replays messages, reasoning and tool
+calls. Enter sends the input as a prompt. Messages appear as they arrive.
+"Thinking…" marks incoming reasoning. "Reasoning" marks a finished block.
+Ctrl-O opens the detailed transcript, including reasoning and tool output.
+
+The status line shows the turn state and whether this pane has control.
+It also shows the permission policy and sandbox state when available.
+The right side shows the harness, model, thinking level and remote machine
+when space permits.
+
+In the controlling pane, Esc asks the agent to stop foreground work.
+The status shows "stopping" while the request is pending. "Interrupted."
+indicates cancellation. A turn can still finish normally after Esc.
+
+An ACP v1 agent takes one prompt at a time. Enter queues another prompt
+while the current turn runs. The next prompt starts when that turn ends.
+Press Up on empty input to edit queued prompts. Ctrl-Enter requests an
+interruption to send the next queued prompt sooner. Some terminals send
+Enter for both keys. A watching pane needs control to send prompts.
 
 Tool calls: running tool calls update in place in the live area above the
 input (○ pending, ◐ in progress) and commit once to the transcript when they
@@ -335,18 +344,23 @@ call commits with its final status. A watching pane shows no box; its status
 line says "waiting for <controller>", and it shows who answered. With ask and
 no controller attached, the broker denies the request immediately.
 
-Permissions: /permissions [ask|allow-all|<policy>] updates permission answers
-on a running agent. A running agent cannot enter a sandbox after launch. On an
-unsandboxed agent, a named policy's allow rules ask instead while deny rules
-still deny. Explicit allow-all or --dangerously-skip-permissions allows every
-tool call and reverts to the launch policy when that controller detaches. In
+/permissions [ask|allow-all|<policy>] changes how the broker answers requests.
+When an explicit sandbox setting changes, the interface can restart its own
+agent after the turn ends. On an unsandboxed agent, a named policy's allow
+rules ask unless the policy specifies sandbox off. Deny rules still deny.
+The broker restores the launch policy when the controller that selected
+allow-all detaches. In
 -p/--print mode, Backmux refuses permission requests and exits nonzero unless
 --dangerously-skip-permissions is set.
 
-Session options: /model, /mode, and /options open an inline picker or apply a
-value directly (by raw value or display name). Shift-Tab cycles mode. The
-status line shows the active model, thinking level, mode, and speed when
-reported by the agent.
+Use /model, /mode and /options to pick an agent setting or supply a value.
+Shift-Tab cycles modes. In a routed session, /model leaves the provider
+model unchanged. Use /agent list to choose a different provider model.
+
+The status line shows the percentage of the context window in use when
+the agent reports both token counts and space permits. Use .context for
+the counts and the agent's estimated cost. For gateway usage, open
+/agent list and press u.
 
 Commands with / and .: both menus match command names by prefix only, with
 exact matches first. When an agent is attached, bare / lists agent commands
@@ -361,10 +375,17 @@ match only when typed alone); any other text starting with . (such as
 ./configure, .env, or ". ps") is sent unchanged to the agent. /clear starts a
 fresh session with the same attached agent when idle.
 
-With agent-features off, the menu leaves out /agent, /resume, /continue,
-/model, /mode, /options, /permissions, /diff, /clear, /new, /reset, /mcp, and
-/acp, the status line says "no agents", and plain text or an agent command
-prints a notice.
+When agent features are off, the menu hides commands for agents, providers,
+models, session history, MCP, ACP and the local API. The status line shows
+"no agents". Plain text and agent commands print a notice.
+
+Use /provider to find a provider ID. Use /models --provider <id> for up to
+20 catalog matches. Add --search <text> to narrow the list.
+Use /bmux to list local API operations. Some operations can spend provider
+credit. The interface keeps one API client until you exit. Attaching through
+/bmux can transfer control away from the visible agent session.
+Use /bmux next when a session list or event summary offers another page.
+Use /help bmux for examples and cancellation controls.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached and
 default-agent is unset, plain text prints a notice instead of sending input

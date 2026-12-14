@@ -117,6 +117,8 @@ bool mux_manager_enter_opens(const struct mux *m);
 void mux_manager_enter(struct mux *m);
 void mux_manager_launch(struct mux *m);
 void mux_manager_play(struct mux *m);
+/* A non-null hint replaces the current view and disables its editing controls. */
+const char *mux_manager_resize_hint(const struct mux *m);
 
 /* Cells and tags (mux_manager_grid.c). */
 bool mux_manager_cell(const struct mux_manager *g, size_t row, int column, bool *kept);

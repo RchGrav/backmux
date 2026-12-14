@@ -1,6 +1,7 @@
 //! Index project Backmux terminal recordings (`.thst` logical lines and `.screen`
 //! snapshots) alongside ACP broker logs and external harness transcripts.
 
+use crate::acp::records::is_acp_or_interface_record;
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::Read;
@@ -27,7 +28,7 @@ impl Catalog<'_> {
                 continue;
             };
             for entry in entries.flatten() {
-                if self.cancel.load(Ordering::Relaxed) {
+                if self.cancel.is_cancelled() {
                     return;
                 }
                 let path = entry.path();
@@ -76,7 +77,7 @@ impl Catalog<'_> {
 
     pub(super) fn read_recording(&self, path: &Path, turns: &mut Turns) -> Result<(), String> {
         if path.extension().and_then(|e| e.to_str()) == Some("thst") {
-            read_thst_lines(path, &self.cancel, turns);
+            read_thst_lines(path, self.cancel.flag(), turns);
             if turns.0.is_empty() {
                 for ext in ["screen", "log"] {
                     let alt = path.with_extension(ext);
@@ -93,28 +94,6 @@ impl Catalog<'_> {
         }
         Ok(())
     }
-}
-
-fn is_acp_or_interface_record(rec: &Value) -> bool {
-    if rec["acp_broker"].as_bool() == Some(true) {
-        return true;
-    }
-    let Some(argv) = rec["argv"].as_array() else {
-        return false;
-    };
-    let words: Vec<&str> = argv.iter().filter_map(Value::as_str).collect();
-    if words.len() >= 2 {
-        let base = words[0].rsplit('/').next().unwrap_or(words[0]);
-        if matches!(base, "backmux" | "backmux-test" | "exe") {
-            if words[1] == "interface" {
-                return true;
-            }
-            if words.len() >= 3 && words[1] == "acp" && words[2] == "_serve" {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 fn record_cwd(rec: &Value) -> Option<&str> {
@@ -268,7 +247,6 @@ fn read_screen_text(path: &Path, turns: &mut Turns) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
     use serde_json::json;
     use th::lines::THEME_LEN;
     use th::style::Style;
@@ -343,7 +321,7 @@ mod tests {
         writer.commit().unwrap();
         drop(writer);
 
-        let cancel = AtomicBool::new(false);
+        let cancel = crate::acp::probe::CancelPipe::new().unwrap();
         let mut cat = Catalog::open(&store, &work, &cancel, false).unwrap();
         cat.scan(&store, Some("terminal"), None);
         assert_eq!(cat.sessions.len(), 1);

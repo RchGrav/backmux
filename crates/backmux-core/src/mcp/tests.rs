@@ -1,4 +1,6 @@
+use crate::vault::Vault;
 use super::*;
+use crate::api::catalog;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Cursor;
@@ -139,7 +141,7 @@ fn registry_examples_match_the_served_schemas() {
         for (k, value) in schema.as_object().unwrap() {
             match k.as_str() {
                 "type" | "required" | "dependentRequired" | "enum" | "minItems" | "minLength"
-                | "minimum" | "maximum" | "description" => {}
+                | "maxLength" | "minimum" | "maximum" | "description" => {}
                 "oneOf" | "anyOf" => value.as_array().unwrap().iter().for_each(check),
                 "properties" => value.as_object().unwrap().values().for_each(check),
                 "additionalProperties" if value == false => {}

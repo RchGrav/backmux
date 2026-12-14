@@ -57,57 +57,9 @@ expect() {
   "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
 }
 
-# Wait for FILE to hold at least COUNT non-empty lines: inotify on Linux,
-# kqueue on macOS. The watch is armed before each check.
 wait_file_lines() {
-  python3 - "$1" "$2" "${3:-8}" <<'PY' || fail "timed out waiting for $2 lines in $1"
-import ctypes, os, select, sys, time
-path, want, timeout = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
-parent = os.path.dirname(os.path.abspath(path))
-deadline = time.monotonic() + timeout
-
-def lines():
-    try:
-        with open(path) as f:
-            return sum(1 for l in f if l.strip())
-    except FileNotFoundError:
-        return 0
-
-if sys.platform == "darwin":
-    # The folder reports the file's creation; the file reports appends.
-    kq, fds = select.kqueue(), {}
-    def watch(p, fflags):
-        fd = os.open(p, getattr(os, "O_EVTONLY", 0x8000))
-        kq.control([select.kevent(fd, filter=select.KQ_FILTER_VNODE,
-                                  flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=fflags)], 0, 0)
-        fds[p] = fd
-    watch(parent, select.KQ_NOTE_WRITE)
-    def wait(rem):
-        if path not in fds and os.path.exists(path):
-            watch(path, select.KQ_NOTE_WRITE | select.KQ_NOTE_EXTEND)
-            return True
-        return bool(kq.control(None, 1, rem))
-else:
-    libc = ctypes.CDLL(None, use_errno=True)
-    ifd = libc.inotify_init1(0o2004000)  # IN_NONBLOCK | IN_CLOEXEC
-    if ifd < 0:
-        sys.exit("inotify_init1 failed: " + os.strerror(ctypes.get_errno()))
-    # IN_MODIFY | IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE
-    libc.inotify_add_watch(ifd, parent.encode(), 0x2 | 0x8 | 0x80 | 0x100)
-    def wait(rem):
-        r, _, _ = select.select([ifd], [], [], rem)
-        if r:
-            try:
-                os.read(ifd, 4096)
-            except BlockingIOError:
-                pass
-        return bool(r)
-
-while lines() < want:
-    rem = deadline - time.monotonic()
-    if rem <= 0 or not wait(rem):
-        sys.exit(1)
-PY
+  python3 "$ROOT/tests/wait_file.py" "$1" --lines "$2" --timeout "${3:-8}" ||
+    fail "timed out waiting for $2 lines in $1"
 }
 
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"

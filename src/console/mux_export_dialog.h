@@ -64,5 +64,9 @@ void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *ite
 /* Handles mouse input on EXPORT_FILENAME (including when browser is open). */
 void mux_export_dialog_mouse(struct mux *m, int b, int col, int row, bool release);
 
+/* Drawing and navigation use the same visible fields after a resize. */
+struct export_layout { int width, height; bool compact; };
+struct export_layout mux_export_dialog_layout(struct mux *m);
+
 /* Draws the Save Export dialog (or the Folder Browser overlay when open). */
 void mux_export_dialog_draw(struct mux *m, struct comp_want *want);

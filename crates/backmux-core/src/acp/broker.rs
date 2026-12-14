@@ -72,6 +72,11 @@ pub fn mask_agent_line(line: &str, masker: &SecretMasker) -> String {
     masker.mask_str(line)
 }
 
+fn write_response<W: Write>(out: &Mutex<W>, line: &str) -> Result<(), AcpError> {
+    let mut out = out.lock().unwrap_or_else(|e| e.into_inner());
+    writeln!(out, "{line}").and_then(|_| out.flush()).map_err(|e| AcpError::Io(e.to_string()))
+}
+
 /// Runs the bidirectional JSON-RPC line proxy over arbitrary streams.
 #[allow(clippy::too_many_arguments)]
 pub fn run_proxy_streams_ex<CR, CW, AR, AW>(
@@ -137,6 +142,7 @@ where
 
     let a2c = thread::spawn(move || -> Result<(), AcpError> {
         let mut reader = agent_in;
+        let mut output = super::masking::Output::new(masker);
         loop {
             let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
                 .map_err(|e| AcpError::Io(e.to_string()))?
@@ -146,13 +152,13 @@ where
                 BoundedLine::Line(s) => s,
             };
             let trimmed = line.trim_end_matches(['\r', '\n']);
-            let masked = mask_agent_line(trimmed, &masker);
             negotiation.lock().unwrap_or_else(|e| e.into_inner()).response(trimmed);
-            let mut out = client_out.lock().unwrap_or_else(|e| e.into_inner());
-            out.write_all(masked.as_bytes())
-                .and_then(|_| out.write_all(b"\n"))
-                .and_then(|_| out.flush())
-                .map_err(|e| AcpError::Io(e.to_string()))?;
+            for line in output.lines(trimmed) {
+                write_response(&client_out, &line)?;
+            }
+        }
+        for tail in output.finish() {
+            write_response(&client_out, &tail.to_string())?;
         }
         Ok(())
     });

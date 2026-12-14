@@ -15,8 +15,10 @@ pub fn is_interface_command(name: &str) -> bool {
         "help"
             | "agent"
             | "model"
+            | "context"
             | "mode"
             | "permissions"
+            | "activity"
             | "options"
             | "history"
             | "resume"
@@ -134,8 +136,10 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("history", "Search project messages across harnesses", "[phrase]", false),
     cmd("resume", "Reconnect or continue project work", "[--agent <harness>] [name|id]", false),
     cmd("continue", "Resume an earlier session (alias for /resume)", "[name|id]", false),
-    cmd("model", "Show or switch the session model", "[name|value]", false),
+    cmd("model", "Show or switch the agent's model setting", "[name|value]", false),
+    cmd("context", "Show context usage and session cost reported by the agent", "", false),
     cmd("mode", "Show or switch the session mode", "[name|value]", false),
+    cmd("activity", "List or cancel agent activities", "[cancel <number>]", false),
     cmd("options", "Browse or change session config options", "[option [value]]", false),
     cmd("permissions", "Switch permission mode or policy for the attached agent", "[ask|allow-all|<policy>]", false),
     cmd("view", "Share the terminal and pointer with the attached agent", "on|off", false),
@@ -206,7 +210,10 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     tty("manager", "Manage sessions and recordings", "[list | show <target> | ...]", false),
     // Agents and MCP
     cmd("mcp", "Serve commands to an agent", "ls | add | rm | [options]", false),
-    cmd("acp", "Run an editor's agent remotely", "[options] [command...]", true),
+    cmd("acp", "Run, attach to or test an ACP agent", "[options] [command...]", true),
+    cmd("provider", "Configure model providers", "[list | add <id> --base-url <url>]", false),
+    cmd("models", "List provider models", "[--provider <id>] [--tools] [--search <text>]", false),
+    cmd("bmux", "Run a local API operation or read the next page", "[<operation> [<json>]|next]", false),
 ];
 
 /// Looks up a Backmux slash command by name (with or without leading `/`).

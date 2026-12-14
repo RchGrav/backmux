@@ -1,6 +1,7 @@
 /* Isolated recording and relay fixtures. Run in a fresh directory. */
 #include "backmux/config.h"
 #include "backmux/types.h"
+#include "backmux/app.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
 #include "backmux/screen.h"
@@ -153,7 +154,9 @@ static void relay(void) {
     close(out);
 }
 
-int main(void) {
+int backmux_cli_main(int argc, char **argv) {
+    assert(argc == 1);
+    (void)argv;
     assert(!mkdir("records", 0700));
     captures();
     relay();

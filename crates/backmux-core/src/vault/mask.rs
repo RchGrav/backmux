@@ -19,6 +19,7 @@ const MIN_PARTIAL_EOF_MASK_LEN: usize = 4;
 
 /// Immutable compiled masker that replaces active secret values with
 /// `[secret:NAME]`.
+#[derive(Default)]
 pub struct SecretMasker {
     ac: Option<AhoCorasick>,
     patterns: Vec<Vec<u8>>,
@@ -46,7 +47,13 @@ impl Drop for SecretMasker {
     }
 }
 
+mod window;
+
 impl SecretMasker {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ac.is_none()
+    }
+
     /// Builds a masker from `(name, value)` pairs. Values shorter than
     /// `MIN_SECRET_LEN` (8 bytes) are ignored to avoid garbling normal output.
     pub fn from_pairs<'a, I>(pairs: I) -> Result<Self, VaultError>
@@ -90,12 +97,7 @@ impl SecretMasker {
         }
 
         if patterns.is_empty() {
-            return Ok(Self {
-                ac: None,
-                patterns: Vec::new(),
-                replacements: Vec::new(),
-                max_pattern_len: 0,
-            });
+            return Ok(Self::default());
         }
 
         // Standard semantics is required for `find_overlapping_iter`.
@@ -175,6 +177,11 @@ impl SecretMasker {
         out
     }
 
+    /// Avoid copying owned text when the vault has no active patterns.
+    pub(crate) fn mask_owned(&self, text:String)->String{
+        if self.ac.is_none(){text}else{self.mask_str(&text)}
+    }
+
     /// Convenience wrapper for UTF-8 strings.
     pub fn mask_str(&self, input: &str) -> String {
         let masked = self.mask_bytes(input.as_bytes());
@@ -212,6 +219,9 @@ impl SecretMasker {
 
 /// Recursively masks all string keys and values inside a JSON value.
 pub fn mask_json_value(val: &mut Value, masker: &SecretMasker) {
+    if masker.ac.is_none() {
+        return;
+    }
     match val {
         Value::String(s) => {
             *s = masker.mask_str(s);
@@ -304,6 +314,10 @@ impl MaskStream {
         }
         self.masked_prefix = cursor - tps;
         out
+    }
+
+    pub(crate) fn has_tail(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     fn zeroize_pending(&mut self) {

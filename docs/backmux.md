@@ -498,7 +498,7 @@ divider resizes the processes as you drag.
 Ctrl-Space p opens the animation speed slider. Drag it or press Left and
 Right to change the speed in the current terminal. Backmux saves the
 percentage for future terminals. The logarithmic slider runs from
-20% to 100%. The midpoint is 45%, and the default is 100%.
+20% to 500%. The midpoint and default are both 100%.
 The older names `slow` and `fast` select 50% and 100%. Backmux treats
 saved values from 10 to 19 as 20 without rewriting the file.
 Typing ripples run at three quarters of the storm speed. Use Slide on the bar or

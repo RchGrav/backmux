@@ -15,6 +15,7 @@ use super::turn::Turn;
 pub fn status_mark(status: ToolStatus) -> (&'static str, Color) {
     match status {
         ToolStatus::Pending => ("○", Color::DarkGray),
+        ToolStatus::Paused => ("Paused", Color::Yellow),
         ToolStatus::InProgress => ("◐", Color::Yellow),
         ToolStatus::Completed => ("✓", Color::Green),
         ToolStatus::Failed => ("✗", Color::Red),
@@ -85,11 +86,10 @@ pub fn current_activity(session: &Session) -> String {
     if let Some(call) = session.turn().tools().running().last() {
         return call.working_label();
     }
-    match session.live() {
-        Some(Live::Thought(_)) => "Thinking".to_string(),
-        Some(Live::Agent(_)) => "Responding".to_string(),
-        None => "Thinking".to_string(),
+    if session.foreground.state() == Some("requires_action") {
+        return "Action required".into();
     }
+    session.stream.activity().to_owned()
 }
 
 /// Builds the live working status line shown directly above the top input rule
@@ -112,40 +112,40 @@ pub fn working_status_line(session: &Session, width: u16) -> Option<Line<'static
         current_activity(session)
     };
     let show_esc = session.controlling() && !perm_open && !stopping;
-    let suffix = if show_esc {
-        format!(" · {secs_text} · Esc to interrupt")
-    } else {
-        format!(" · {secs_text}")
-    };
-    let max_w = usize::from(width.max(10));
-    let prefix = "◐ ";
-    let reserved = display_width(prefix) + display_width(&suffix);
-    let room = max_w.saturating_sub(reserved);
-    let shown_activity = truncate_to_width(&activity, room);
-
-    let mut spans = vec![
-        Span::styled(prefix, Style::default().fg(Color::Yellow)),
-        Span::styled(
-            shown_activity,
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(" · {secs_text}"),
-            Style::default().fg(Color::DarkGray),
-        ),
-    ];
-    if show_esc {
-        spans.push(Span::styled(
-            " · Esc to interrupt",
-            Style::default().fg(Color::DarkGray),
-        ));
-    }
-    Some(Line::from(spans))
+    Some(activity_line(&activity, &secs_text, show_esc, usize::from(width)))
 }
 
-fn truncate_to_width(text: &str, max_w: usize) -> String {
+fn activity_line(activity: &str, elapsed: &str, escape: bool, width: usize) -> Line<'static> {
+    let time = format!(" · {elapsed}");
+    let prefix = "◐ ";
+    let choices: &[(&str, &str, &str)] = if escape {
+        &[
+            (prefix, time.as_str(), " · Esc to interrupt"),
+            (prefix, time.as_str(), " · Esc stop"),
+            ("", time.as_str(), " · Esc stop"),
+            ("", "", " · Esc stop"),
+            ("", "", " · Esc"),
+        ]
+    } else {
+        &[(prefix, time.as_str(), ""), ("", time.as_str(), ""), (prefix, "", "")]
+    };
+    let room = |p: &str, t: &str, hint: &str| {
+        width.saturating_sub(display_width(p) + display_width(t) + display_width(hint))
+    };
+    let need = display_width(activity).clamp(1,12);
+    let (mark, time, hint) = choices.iter().copied()
+        .find(|(p,t,h)| room(p,t,h) >= need)
+        .unwrap_or(("", "", ""));
+    let shown = truncate_to_width(activity, room(mark, time, hint));
+    Line::from(vec![
+        Span::styled(mark, Style::default().fg(Color::Yellow)),
+        Span::styled(shown, Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled(time.to_owned(), Style::default().fg(Color::DarkGray)),
+        Span::styled(hint, Style::default().fg(Color::Gray)),
+    ])
+}
+
+pub(super) fn truncate_to_width(text: &str, max_w: usize) -> String {
     if display_width(text) <= max_w {
         return text.to_string();
     }
@@ -179,6 +179,7 @@ pub fn agent_panel_lines(
     let dim = Style::default().fg(Color::DarkGray);
     let cols = usize::from(width.max(10));
     let mut rows = turn_lines(session.turn(), cols);
+    rows.extend(session.detailed_transcript().live_terminal(width.max(1)));
     match session.live() {
         Some(Live::Agent(line)) => rows.extend(wrap_styled_lines(&[line], width.max(10))),
         Some(Live::Thought(folded)) => {
@@ -277,6 +278,22 @@ mod tests {
         assert_eq!(wrap("one two three", 7), ["one two", "three"]);
         assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("a\nb", 10), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_narrow_status_keeps_the_activity_and_never_clips_a_hint() {
+        for w in 0..90 {
+            for task in ["Working", "Waiting for permission", "Running 界 tests in a long folder"] {
+                for escape in [false,true] {
+                    let line=activity_line(task, "1h 2m 3s", escape, w).to_string();
+                    assert!(display_width(&line)<=w,"width {w}: {line}");
+                    if !escape { assert!(!line.contains("Esc")); }
+                    if w>=12 { assert!(line.contains(task.chars().next().unwrap())); }
+                }
+            }
+        }
+        assert_eq!(activity_line("Working","1s",true,24).to_string(),"Working · 1s · Esc stop");
+        assert!(activity_line("Working","2s",true,80).to_string().ends_with("2s · Esc to interrupt"));
     }
 
     #[test]

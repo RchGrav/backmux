@@ -313,58 +313,6 @@ static const char *const msg_optional_flags[] = {"--received", NULL};
 
 /* ---- peek ----------------------------------------------------------------- */
 
-static const char *mouse_mode_name(uint8_t m) {
-    switch (m) {
-    case BACKMUX_MOUSE_CLICK: return "click";
-    case BACKMUX_MOUSE_DRAG: return "drag";
-    case BACKMUX_MOUSE_MOVE: return "move";
-    default: return "none";
-    }
-}
-
-static void write_peek_json(const struct screen_target *t, const struct backmux_snapshot *s, const char *image, FILE *f) {
-    fprintf(f, "{\n  \"process\": \"%s\",\n  \"name\": ", t->r.id);
-    if (t->r.has_name && t->r.name[0]) {
-        fputc('"', f);
-        backmux_json_escape(f, t->r.name);
-        fputc('"', f);
-    } else {
-        fputs("null", f);
-    }
-    fprintf(f, ",\n  \"running\": %s,\n  \"exit_code\": ", s->meta.running ? "true" : "false");
-    if (s->meta.has_exit_code) fprintf(f, "%d", s->meta.exit_code);
-    else fputs("null", f);
-    fprintf(f, ",\n  \"rows\": %u,\n  \"cols\": %u,\n", s->rows, s->cols);
-    fprintf(f, "  \"cursor\": {\"row\": %u, \"col\": %u, \"visible\": %s},\n", s->cursor_row, s->cursor_col,
-            s->modes.cursor_visible ? "true" : "false");
-    fputs("  \"title\": \"", f);
-    backmux_json_escape(f, s->title);
-    fprintf(f, "\",\n  \"alt_screen\": %s,\n", s->modes.alt_screen ? "true" : "false");
-    fprintf(f, "  \"mouse\": \"%s\",\n", mouse_mode_name(s->modes.mouse));
-    fprintf(f, "  \"bracketed_paste\": %s,\n", s->modes.bracketed_paste ? "true" : "false");
-    fprintf(f, "  \"cursor_keys\": \"%s\",\n", s->modes.app_cursor_keys ? "application" : "normal");
-    fprintf(f, "  \"output_seq\": %" PRIu64 ",\n  \"idle_ms\": %u,\n", s->meta.output_seq, s->meta.idle_ms);
-    fprintf(f, "  \"size_set_by\": \"%s\",\n", s->meta.size_by_agent ? "resize" : "terminal");
-    if (s->meta.has_mouse) fprintf(f, "  \"last_mouse\": {\"row\": %u, \"col\": %u},\n", s->meta.mouse_row, s->meta.mouse_col);
-    else fputs("  \"last_mouse\": null,\n", f);
-    if (image) {
-        fputs("  \"image\": \"", f);
-        backmux_json_escape(f, image);
-        fputs("\",\n", f);
-    }
-    fputs("  \"lines\": [", f);
-    size_t cap = (size_t)s->cols * BACKMUX_CELL_UTF8 + 1;
-    char *line = malloc(cap);
-    for (int r = 0; line && r < s->rows; r++) {
-        backmux_snapshot_row_text(s, r, line, cap);
-        fputs(r ? ",\n    \"" : "\n    \"", f);
-        backmux_json_escape(f, line);
-        fputc('"', f);
-    }
-    free(line);
-    fputs("\n  ]\n}\n", f);
-}
-
 static const char peek_usage[] =
     "usage: backmux peek --mux [--image FILE] [--ruler]\n"
     "       backmux peek <target> [--json] [--ruler] [--last-alt]\n"
@@ -432,55 +380,11 @@ static int peek_action_impl(const struct backmux_invocation *inv,
             return rc;
         }
     }
-    if (!mux && getenv("BACKMUX_MCP_PEEK") && backmux_secret_mask_frame(user_store, &snap) != 0) {
-        backmux_snapshot_free(&snap);
-        close_screen_target(&t);
-        fputs("backmux: cannot mask the screen for MCP\n", stderr);
-        return 3;
-    }
-    if (!mux && getenv("BACKMUX_MCP_FRAME")) {
-        write_peek_json(&t, &snap, NULL, stdout);
-        fputc(0, stdout);
-    }
-    if (image) {
-        FILE *f = !strcmp(image, "-") ? stdout : fopen(image, "wb");
-        if (!f || backmux_snapshot_write_png(&snap, &ro, f) != 0 || (f != stdout && fclose(f) != 0)) {
-            fprintf(stderr, "backmux: failed to write image %s: %s\n", image, strerror(errno));
-            rc = 3;
-        }
-    }
-    if (rc == 0 && (!image || want_text || json) && !(image && !strcmp(image, "-"))) {
-        char *buf = NULL;
-        size_t len = 0;
-        FILE *mf = open_memstream(&buf, &len);
-        if (mf) {
-            if (json) write_peek_json(&t, &snap, image, mf);
-            else backmux_snapshot_write_text(&snap, mf, text_ruler);
-            fclose(mf);
-            bool mask_err = false;
-            struct backmux_secret_masker *m = backmux_secret_masker_open(user_store, &mask_err);
-            if (mask_err && t.r.recipe.secretc > 0) {
-                fprintf(stderr, "backmux: error: refusing to print unmasked screen for process with secrets\n");
-                rc = 1;
-            } else if (!json && !text_ruler) {
-                bool *wrapped = snap.rows > 0 && snap.cols > 0 ? calloc((size_t)snap.rows, sizeof(*wrapped)) : NULL;
-                if (wrapped) {
-                    for (int r = 0; r < snap.rows; r++)
-                        wrapped[r] = (snap.cells[(size_t)r * snap.cols].flags & BACKMUX_CELL_WRAPPED) != 0;
-                }
-                if (backmux_secret_mask_write_wrapped(m, STDOUT_FILENO, buf, len, wrapped, snap.rows) != 0) rc = 3;
-                free(wrapped);
-            } else if (backmux_secret_mask_write(m, STDOUT_FILENO, buf, len) != 0) {
-                rc = 3;
-            }
-            backmux_secret_masker_close(m);
-            free(buf);
-        } else {
-            if (json) write_peek_json(&t, &snap, image, stdout);
-            else backmux_snapshot_write_text(&snap, stdout, text_ruler);
-            if (fflush(stdout) != 0) rc = 3;
-        }
-    }
+    const struct backmux_peek_output out = {
+        .render = &ro, .image = image, .text = want_text, .json = json, .ruler = text_ruler,
+        .header = !mux && getenv("BACKMUX_MCP_FRAME"), .mcp = getenv("BACKMUX_MCP_PEEK") != NULL,
+    };
+    rc = backmux_write_peek(user_store, &t.r, &snap, &out);
     backmux_snapshot_free(&snap);
     if (!mux) close_screen_target(&t);
     return rc;
@@ -677,7 +581,9 @@ static int send_action_impl(const struct backmux_invocation *inv,
                 fprintf(stderr, "backmux: note: %s uses legacy mouse encoding; "
                                 "coordinates above 222 were clamped to 222\n", t.label);
             if (print_seq) printf("%llu\n", sv);
-            if (wait_ms >= 0) {
+            /* No output can acknowledge an undelivered mouse event. */
+            if (mouse_off) rc = SEND_EXIT_MOUSE_OFF;
+            else if (wait_ms >= 0) {
                 char args[160];
                 snprintf(args, sizeof(args), "wait idle=%ld since=%llu timeout=%ld", wait_ms ? wait_ms : 1, sv, timeout_ms);
                 rc = run_wait(&t, args, true);
@@ -694,8 +600,6 @@ static int send_action_impl(const struct backmux_invocation *inv,
                     }
                 }
             }
-            /* An undelivered mouse event is a failed step for a script. */
-            if (mouse_off && rc == 0) rc = SEND_EXIT_MOUSE_OFF;
         }
         free(reply);
     }
@@ -977,14 +881,6 @@ static bool is_msg_id(const char *s) {
     return true;
 }
 
-/* Decodes one ASCII hex digit to 0..15, or -1 if invalid. */
-static int hex_nibble(unsigned char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 /* backmux msg [TARGET] --received [ID]: a process's message history (by default
  * the pane we run in or for, or --as), from its <id>.msgs log: one line per message, or with
  * ID that message's sender and full text. */
@@ -1002,77 +898,7 @@ static int msg_received(const struct backmux_invocation *inv, const struct backm
     struct screen_target t;
     int rc = open_screen_target(inv, user_store, system_store, "msg", token, &t);
     if (rc != 0) return rc;
-    char path[BACKMUX_PATH_MAX];
-    size_t ll = t.r.has_log ? strlen(t.r.log_path) : 0;
-    /* The log only grows, so read it a line at a time rather than whole. */
-    FILE *mf = NULL;
-    if (ll > 4 && !strcmp(t.r.log_path + ll - 4, ".log") &&
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.msgs", (int)(ll - 4), t.r.log_path) == 0) {
-        int fd = backmux_open_owned_file_no_symlink(path, NULL);
-        if (fd >= 0 && !(mf = fdopen(fd, "r"))) {
-            int saved = errno;
-            close(fd);
-            errno = saved;
-        }
-        if (!mf && errno != ENOENT) {
-            fprintf(stderr, "backmux: %s: cannot read its message log %s: %s\n", t.label, path, strerror(errno));
-            close_screen_target(&t);
-            return 1;
-        }
-    }
-    bool found = false;
-    char *line = NULL;
-    size_t line_cap = 0;
-    ssize_t got;
-    while (mf && (got = getline(&line, &line_cap, mf)) >= 0) {
-        if (got > 0 && line[got - 1] == '\n') line[got - 1] = '\0';
-        char id[8], from[ALIAS_MAX_LEN + ID_STR_LEN + 1];
-        long long when;
-        int from_call, off = 0; /* read, not shown */
-        _Static_assert(sizeof(from) == 78, "the %77s width below is sizeof(from) - 1");
-        if (sscanf(line, "%7s %lld %d %77s %n", id, &when, &from_call, from, &off) == 4 && off > 0 &&
-            (!want || !strcmp(id, want))) {
-            /* the text, hex-decoded in place */
-            char *hex = line + off;
-            size_t n = strlen(hex) / 2;
-            for (size_t k = 0; k < n; k++) {
-                int hi = hex_nibble((unsigned char)hex[2 * k]);
-                int lo = hex_nibble((unsigned char)hex[2 * k + 1]);
-                unsigned v = 0;
-                if (hi >= 0) v = lo >= 0 ? (unsigned)((hi << 4) | lo) : (unsigned)hi;
-                hex[k] = (char)v;
-            }
-            hex[n] = '\0';
-            time_t tt = (time_t)when;
-            struct tm tmv;
-            char at[32] = "?";
-            if (localtime_r(&tt, &tmv)) strftime(at, sizeof(at), "%Y-%m-%d %H:%M:%S", &tmv);
-            const char *who = strcmp(from, "-") ? from : "(sender not recorded)";
-            (void)from_call;
-            if (want) {
-                printf("id:   %s\nfrom: %s\nat:   %s\n\n%s\n", id, who, at, hex);
-            } else {
-                for (char *q = hex; *q; q++)
-                    if (*q == '\n' || *q == '\r' || *q == '\t') *q = ' ';
-                printf("%s  %s  %-20s %.60s%s\n", id, at, strcmp(from, "-") ? from : "-", hex,
-                       strlen(hex) > 60 ? "..." : "");
-            }
-            found = true;
-        }
-    }
-    free(line);
-    if (mf && ferror(mf)) {
-        fprintf(stderr, "backmux: %s: error reading its message log %s\n", t.label, path);
-        rc = 1;
-    }
-    if (mf) fclose(mf);
-    if (rc == 0 && backmux_record_is_acp_broker(&t.r) && (!want || !found)) {
-        rc = backmux_acp_msg_show_queued(&t.target.store, user_store, &t.r, t.label, want, &found);
-    }
-    if (want && !found && rc == 0) {
-        fprintf(stderr, "backmux: %s: no message %s in its message history\n", t.label, want);
-        rc = 1;
-    }
+    rc = backmux_msg_history(&t.target.store, user_store, &t.r, t.label, want);
     close_screen_target(&t);
     return rc;
 }
@@ -1137,8 +963,7 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         size_t n = 0;
         char *in = slurp_stdin(&n);
         if (!in) goto out;
-        while (n > 0 && (in[n - 1] == '\n' || in[n - 1] == '\r')) n--;
-        int bad = (text.len && rb_str(&text, " ")) || rb_add(&text, in, n);
+        int bad = !backmux_msg_stdin_size(in, &n) || (text.len && rb_str(&text, " ")) || rb_add(&text, in, n);
         free(in);
         if (bad) goto out;
     }
@@ -1252,9 +1077,11 @@ static int msg_action_impl(const struct backmux_invocation *inv,
                 size_t il = strcspn(idp, " \n");
                 if (il > 0 && il < 16) printf("%.*s\n", (int)il, idp);
             }
-            fflush(stdout);
-            if (!strncmp((char *)reply, "ok inbox", 8))
+            bool inbox = !strncmp((char *)reply, "ok inbox", 8);
+            if (getenv("BACKMUX_API_MSG_SIZE")) puts(inbox ? "@msg inbox" : "@msg sent");
+            else if (inbox)
                 fputs("delivered to inbox (target pane is not an agent harness)\n", stderr);
+            fflush(stdout);
             if (made) backmux_operator_first_note(opname);
         }
         free(reply);

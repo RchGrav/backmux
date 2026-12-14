@@ -303,12 +303,12 @@ impl SetupState {
         }
         if let Some(mut p) = self.pending_reprobe.take() {
             match p.rx.try_recv() {
-                Ok(SignInState::SignedIn) => {
+                Ok(state @ (SignInState::SignedIn | SignInState::SessionReady | SignInState::NotRequired)) => {
                     if let Some(h) = p.handle.take() {
                         let _ = h.join();
                     }
                     let mut ready = p.harness;
-                    ready.sign_in = SignInState::SignedIn;
+                    ready.sign_in = state;
                     self.first_run = None;
                     self.ready_after_reprobe = Some((ready, p.previous_screen));
                     updated = true;

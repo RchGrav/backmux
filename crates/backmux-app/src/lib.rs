@@ -6,9 +6,19 @@ extern crate backmux_core;
 mod changes;
 mod compositor;
 mod fill;
-mod zones;
+mod help;
+#[cfg(not(test))]
+mod log_reader;
+#[cfg(not(test))]
+mod recordings;
 #[cfg(not(test))]
 mod workspace;
+mod zones;
+
+#[no_mangle]
+pub extern "C" fn bm_console_use_fifo() -> bool {
+    backmux_core::api::ConsoleProbe::inspect().uses_fifo()
+}
 
 fn password_prompt(question: &[u8]) -> bool {
     question
@@ -23,6 +33,7 @@ mod entry {
 
     extern "C" {
         fn backmux_cli_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
+        fn backmux_show_help(topic: *const c_char) -> c_int;
     }
 
     unsafe fn askpass(path: *const c_char, question: *const c_char) -> c_int {
@@ -66,12 +77,26 @@ mod entry {
                 }
             }
         }
+        let _ = backmux_core::api::install_command_help(super::help::command);
+        let _ = backmux_core::api::install_log_reader(super::log_reader::open);
+        let _ = backmux_core::api::install_renderer(super::recordings::render);
         if argc >= 2 {
             let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();
             if matches!(arg(1), b"provider" | b"models" | b"bmux" | b"_bmux_relay")
-                || (arg(1)==b"acp" && argc>=3 && arg(2)==b"test") {
-                let args: Vec<_> = (1..argc as usize).map(|i|String::from_utf8_lossy(arg(i)).into_owned()).collect();
-                return backmux_core::bmux::operations::cli(&args).unwrap_or_else(|e|{ eprintln!("backmux: {e}"); 1 });
+                || (arg(1) == b"acp" && argc >= 3 && arg(2) == b"test")
+            {
+                if arg(1) != b"_bmux_relay"
+                    && (2..argc as usize).any(|i| matches!(arg(i), b"-h" | b"--help"))
+                {
+                    return backmux_show_help(*argv.add(1));
+                }
+                let args: Vec<_> = (1..argc as usize)
+                    .map(|i| String::from_utf8_lossy(arg(i)).into_owned())
+                    .collect();
+                return backmux_core::bmux::operations::cli(&args).unwrap_or_else(|e| {
+                    eprintln!("backmux: {e}");
+                    1
+                });
             }
         }
         backmux_cli_main(argc, argv)

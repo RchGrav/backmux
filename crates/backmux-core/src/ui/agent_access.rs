@@ -3,7 +3,7 @@
 //! while open, and then starts the agent with the chosen role and folders.
 
 use crossterm::event::KeyCode;
-use ratatui::text::Line;
+use super::selection::Selection;
 
 use super::access_picker::{load_roles, AccessAction, AccessPicker};
 use super::agent_pane::AgentPane;
@@ -59,14 +59,14 @@ impl AgentPane {
     }
 
     /// Lines of the open access screen, target picker, or `/resume` picker.
-    pub fn picker_lines(&self, width: u16) -> Option<Vec<Line<'static>>> {
+    pub(super) fn selection(&self, width: u16) -> Option<Selection> {
         if let Some((picker, _)) = &self.access {
-            return Some(picker.render_lines(width));
+            return Some(picker.panel(width));
         }
         if let Some(picker) = &self.target_picker {
-            return Some(picker.render_lines(width));
+            return Some(picker.panel(width));
         }
-        self.resume_picker().map(|p| p.render_lines(width))
+        self.resume_picker().map(|p| p.panel(width))
     }
 
     /// Opens the access screen for `default_agent`. Starts the agent at once
@@ -112,7 +112,13 @@ impl AgentPane {
                 return vec![TranscriptEntry::Notice(e)];
             }
         };
-        let picker = AccessPicker::new(agent_id, label, &self.cwd, load_roles(&home), self.add_dirs.clone());
+        let roles = load_roles(&home);
+        if roles.is_empty() {
+            self.pending_first_run_save = None;
+            let reason = super::access_picker::load_role(&home, "default").err().unwrap_or_default();
+            return vec![TranscriptEntry::Notice(format!("No usable access policy. {reason}"))];
+        }
+        let picker = AccessPicker::new(agent_id, label, &self.cwd, roles, self.add_dirs.clone());
         self.access = Some((picker, then));
         Vec::new()
     }

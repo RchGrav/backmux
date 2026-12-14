@@ -155,10 +155,10 @@ static int pick_name(const char *home, const char *reported, const char *host, c
                 from, target);
         return -1;
     }
-    for (int i = 1; i <= BACKMUX_REMOTE_MAX; i++) {
+    for (unsigned i = 1; i <= BACKMUX_REMOTE_MAX; i++) {
         struct backmux_remote m;
         if (i == 1) snprintf(name, n, "%s", base);
-        else snprintf(name, n, "%s-%d", base, i);
+        else snprintf(name, n, "%s-%u", base, i);
         int found = backmux_remote_find(home, name, &m);
         if (found < 0) {
             fprintf(stderr, "backmux: error: cannot read the remote machines (%s)\n", strerror(errno));

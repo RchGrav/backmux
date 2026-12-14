@@ -111,6 +111,11 @@ impl TargetPicker {
         }
     }
 
+    pub(super) fn panel(&self, width: u16) -> super::selection::Selection {
+        let rows = self.rows.len().min(8);
+        super::selection::Selection::single_rows(self.render_lines(width), 1..1 + rows, self.sel.min(7), 1)
+    }
+
     pub fn render_lines(&self, width: u16) -> Vec<Line<'static>> {
         let w = usize::from(width).max(20);
         let fit = |s: String| -> String { sanitize_agent_text(&s).chars().take(w).collect() };
@@ -149,10 +154,8 @@ impl TargetPicker {
             )));
         }
         lines.push(Line::from(Span::styled(
-            fit(format!(
-                "Enter run /{} · Up/Down choose · Esc cancel",
-                self.cmd
-            )),
+            if w < 52 { fit(format!("Enter /{} · Esc Cancel", self.cmd)) }
+            else { fit(format!("Enter /{} · Up/Down Choose · Esc Cancel", self.cmd)) },
             dim,
         )));
         lines

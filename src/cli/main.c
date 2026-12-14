@@ -318,10 +318,6 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_workspace_request(&user_store, cmd_argv[1], cmd_argv[2]);
     } else if (!strcmp(canon, "mcp") && cmd_argc == 2 && !strcmp(cmd_argv[0], "_peer")) {
         rc = backmux_mcp_peer(cmd_argv[1]);
-    } else if (!strcmp(canon, "mcp") && cmd_argc == 5 && !strcmp(cmd_argv[0], "_recording")) {
-        rc = backmux_mcp_recording(&user_store, cmd_argv + 1);
-    } else if (!strcmp(canon, "mcp") && cmd_argc >= 4 && !strcmp(cmd_argv[0], "_filter")) {
-        rc = backmux_mcp_filter(cmd_argc - 1, cmd_argv + 1);
     } else if (!strcmp(canon, "remote") || !strcmp(canon, "mcp") || !strcmp(canon, "acp") || !strcmp(canon, "connect") || !strcmp(canon, "interface")) {
         /* Root's brokers are system-managed processes, so their sockets and queues are in the system store. */
         const struct backmux_store *acp_store = inv.euid_root && !inv.have_sudo_user ? &system_store : &user_store;

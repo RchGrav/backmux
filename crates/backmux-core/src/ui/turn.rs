@@ -103,9 +103,13 @@ impl Turn {
         self.newest = Newest::Reasoning;
     }
 
+    pub(super) fn note_child_content(&mut self,sid:&str,update:&Value){
+        self.diffs.note_in(sid,update);
+    }
+
     fn note_content(&mut self, update: &Value) {
         self.diffs.note(update);
-        if update["content"].as_array().is_some_and(|c| !c.is_empty()) {
+        if update["sessionUpdate"] == "tool_call_content_chunk" || update["content"].as_array().is_some_and(|c| !c.is_empty()) {
             self.newest = Newest::ToolOutput;
         }
     }
@@ -118,8 +122,15 @@ impl Turn {
 
     /// A `session/request_permission` sent to this pane.
     pub fn request(&mut self, id: Value, params: &Value) {
-        let known = params["toolCall"]["toolCallId"].as_str().and_then(|id| self.tools.get(id));
-        let b = PermissionBox::new(id, params, known);
+        self.request_for(id, params, None, false);
+    }
+
+    pub(super) fn request_for(&mut self,id:Value,params:&Value,origin:Option<String>,allow_dismiss:bool) {
+        let call=crate::acp::activity::permission_call(params);
+        let known = call["toolCallId"].as_str().filter(|_| origin.is_none()).and_then(|id| self.tools.get(id));
+        let mut b = PermissionBox::new(id, params, known);
+        b.allow_dismiss=allow_dismiss;
+        b.origin=origin;
         if self.boxes.is_empty() {
             self.perm_opened_at = Some(Instant::now());
         }
@@ -160,6 +171,7 @@ impl Turn {
                     .as_str()
                     .or_else(|| event["toolKind"].as_str())
                     .unwrap_or("tool call");
+                let title=super::format_ui::sanitize_agent_text(title);
                 return vec![TranscriptEntry::Notice(format!(
                     "Denied {title} (no controller attached)."
                 ))];
@@ -170,7 +182,7 @@ impl Turn {
             if event["wasOpen"].as_bool() == Some(true) {
                 self.open_requests = self.open_requests.saturating_sub(1);
                 if let Some(id) = event["toolCall"]["toolCallId"].as_str() {
-                    if let Some(pos) = self.boxes.iter().position(|b| b.tool.id == id) {
+                    if let Some(pos) = self.boxes.iter().position(|b| !b.allow_dismiss && b.tool.id == id) {
                         self.boxes.remove(pos);
                     }
                 }
@@ -181,6 +193,8 @@ impl Turn {
                     .as_str()
                     .or_else(|| event["toolKind"].as_str())
                     .unwrap_or("tool call");
+                let pname=super::format_ui::sanitize_agent_text(pname);
+                let title=super::format_ui::sanitize_agent_text(title);
                 return vec![TranscriptEntry::Notice(format!("Policy {pname} denied {title}."))];
             }
             return Vec::new();
@@ -219,7 +233,16 @@ impl Turn {
         popped.map(|b| answer_effects(&b, &answer)).unwrap_or_default()
     }
 
-    /// The turn is being cancelled: answers every open box cancelled.
+    pub fn dismiss(&mut self, request_id: &Value) {
+        if let Some(i) = self.boxes.iter().position(|p| p.request_id == *request_id) {
+            self.boxes.remove(i);
+            if i == 0 {
+                self.perm_opened_at = (!self.boxes.is_empty()).then(Instant::now);
+            }
+        }
+    }
+
+    /// A v1 cancellation applies to every pending permission.
     pub fn cancel(&mut self) -> Vec<Effect> {
         self.perm_opened_at = None;
         let boxes = std::mem::take(&mut self.boxes);
@@ -233,12 +256,12 @@ impl Turn {
         self.boxes.clear();
     }
 
-    /// The turn ended: prints the tool calls still running and the plan,
-    /// and closes any box left open.
-    pub fn end(&mut self) -> Vec<TranscriptEntry> {
-        self.perm_opened_at = None;
-        self.boxes.clear();
-        let mut out = self.tools.flush();
+    /// A v2 background request can outlive the foreground turn.
+    pub fn end(&mut self, keep_requests: bool) -> Vec<TranscriptEntry> {
+        if !keep_requests {
+            self.lost_control();
+        }
+        let mut out = if keep_requests { self.tools.flush_group() } else { self.tools.flush() };
         out.extend(self.plan.take_entries());
         out
     }

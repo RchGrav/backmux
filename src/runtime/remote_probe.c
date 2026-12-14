@@ -82,14 +82,19 @@ static int64_t mono_ms(void) {
 }
 
 /* Writes path whole or not at all: a temporary file, then a rename. */
-void remote_write_whole(const char *path, const char *text, size_t n) {
-    char tmp[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid()) != 0) return;
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return;
+bool remote_write_whole(const char *path, const char *text, size_t n) {
+    char tmp[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
+    const char *slash = strrchr(path, '/');
+    if (!slash || backmux_checked_snprintf(dir, sizeof(dir), "%.*s", (int)(slash - path), path) != 0) return false;
+    int fd = backmux_open_unique_temp(dir, "remote", 0600, tmp, sizeof(tmp));
+    if (fd < 0) return false;
     bool ok = backmux_write_all(fd, text, n) == 0;
     ok = close(fd) == 0 && ok;
-    if (!ok || rename(tmp, path) != 0) unlink(tmp);
+    if (ok && rename(tmp, path) == 0) return true;
+    int saved = errno;
+    unlink(tmp);
+    errno = saved;
+    return false;
 }
 
 static void remember(const char *home, const struct backmux_remote *m, const struct remote_system *sys) {

@@ -31,6 +31,9 @@ PANES                                       save     Save a process for reuse
 AGENTS                                      remote   Configure remote machines
   mcp      Serve commands to an agent       connect  Sign in to a new machine
   acp      Run or attach to an ACP agent    secret   Manage encrypted secrets
+  provider  Configure model providers
+  models    List provider models
+  bmux      Run a local API operation
 HELP                                        network  Manage sandbox networks
   help       Show help on a topic           sandbox  Set up the AppArmor profile
   interface  Open the Backmux interface

@@ -271,8 +271,8 @@ test_places_name_panes_for_every_verb() {
 # homes with it. With a saved layout, a pane that was only passed over goes
 # back to its saved home when the moving pane leaves it. Arrows with Shift
 # held are not Backmux's. Ctrl-Space m moves with plain arrows. A label
-# (window, quad) names a pane for every verb. The Record Manager moves a
-# pane that is here already to the active pane's place.
+# (window, quad) names a pane for every verb. The Record Manager selects
+# a visible process without changing its home.
 test_map_moves_and_zones() {
   local i k
   for i in 1 2 3; do "$BACKMUX_TEST_BIN" detach --name "m$i" -- sh -c "echo M$i-UP; exec cat" "mark-m$i" >/dev/null || return 1; done
@@ -297,20 +297,17 @@ test_map_moves_and_zones() {
   for k in M-Left M-Left M-Right; do "$BACKMUX_TEST_BIN" send term -k "$k" || return 1; sleep 0.3; done
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "0 0" ] || { echo "Alt-Left did not bring the view back: $(mux_viewport)" >&2; return 1; }
-  # the Record Manager shows the label of a pane that is already here;
-  # Enter moves that pane to the active pane's place (m2, running: a trade)
+  # Select m1 from m2. Both processes must keep their homes.
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --regex 'm1 +cat +Pane 1A' --timeout 5000 >/dev/null || { echo "the Record Manager does not show a pane's label" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  for i in $(seq 1 10); do "$BACKMUX_TEST_BIN" peek term | grep '  in ' | grep -q 'mark-m1' && break; "$BACKMUX_TEST_BIN" send term -k Down; sleep 0.1; done
-  out_has 'Enter Move here' "$BACKMUX_TEST_BIN" peek term || { echo "the keys do not say Enter moves the pane here" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term --text /m1 -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'mark-m1' --timeout 5000 || return 1
+  out_has 'Enter Select pane' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   wait_gone term 'Record Manager' || return 1
-  for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:m2 11B:m1 11C:m3 " ] && break; sleep 0.1; done
-  [ "$(mux_slots)" = "11A:m2 11B:m1 11C:m3 " ] || { echo "Enter in the Record Manager did not trade m1 and m2: $(mux_slots)" >&2; return 1; }
+  [ "$(mux_slots)" = "11A:m1 11B:m2 11C:m3 " ] || { echo "Selecting a visible pane changed its home: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term to-m1 --enter || return 1
-  "$BACKMUX_TEST_BIN" wait m1 --match 'to-m1' --timeout 5000 >/dev/null || { echo "the pane moved here is not the active one" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" swap m1 w1A 2>/dev/null || return 1
-  for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:m1 11B:m2 11C:m3 " ] && break; sleep 0.1; done
+  "$BACKMUX_TEST_BIN" wait m1 --match 'to-m1' --timeout 5000 >/dev/null || { echo "The selected process did not receive input." >&2; return 1; }
   # the prefix and arrows select until another key: Down to m3, and the text goes to m3
   "$BACKMUX_TEST_BIN" send term -k C-Space -k Down || return 1
   sleep 0.3
@@ -525,4 +522,22 @@ test_bash_divider_reflow() {
   "$b" wait dragsh --regex '^in-progress-1234567890ABCDEFGHijklmnopqrstuvwxyz$' --timeout 5000 || return 1
   out_has '^17-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789$' "$b" peek dragsh || return 1
   "$b" end dragview dragsh >/dev/null 2>&1 || true
+}
+
+# A rejected mouse event must not wait for output or mask status 9.
+test_send_mouse_off_is_reported() {
+  local b="$BACKMUX_TEST_BIN" rc seq err="$TEST_ROOT/mouse.err"
+  "$b" -dt --name nomouse -- /bin/sh -c 'stty -echo; echo ready; exec cat' >/dev/null || return 1
+  "$b" wait nomouse --match ready --timeout 5000 || return 1
+  rc=0
+  seq=$("$b" send nomouse --mouse click,3,1 --seq --wait 500 --timeout 100 2>"$err") || rc=$?
+  [ "$rc" -eq 9 ] && [[ "$seq" =~ ^[0-9]+$ ]] || { cat "$err" >&2; return 1; }
+  grep -q 'mouse reporting off' "$err" || return 1
+  if grep -q 'input sent' "$err"; then cat "$err" >&2; return 1; fi
+  "$b" peek nomouse --json | grep -q '"last_mouse": {"row": 1, "col": 3}' || return 1
+  rc=0
+  "$b" send nomouse --text delivered --enter --mouse click,3,1 2>"$err" || rc=$?
+  [ "$rc" -eq 9 ] || return 1
+  "$b" wait nomouse --match delivered --timeout 5000 || return 1
+  "$b" end nomouse >/dev/null 2>&1 || true
 }

@@ -1,0 +1,22 @@
+usage: backmux provider [list]
+       backmux provider add <id> --base-url <url> [--name <label>]
+                        [--secret <name>] [--responses] [--messages]
+
+Configure model providers
+
+List the built-in providers and saved endpoints. The list shows vault names.
+To store a key, run backmux secret set <name>.
+
+Add or replace a provider
+  Choose an ID with letters, digits, hyphens or underscores.
+  Backmux reserves venice, openrouter and offline.
+  Supply the API base URL, including any version prefix.
+  Use HTTPS or loopback HTTP. Omit credentials, queries and fragments.
+  Use --secret with a vault name when the endpoint needs a key.
+
+Backmux uses Chat Completions by default. Use --responses or --messages
+when the provider accepts that protocol directly.
+
+Example
+  backmux provider add local --base-url http://127.0.0.1:11434/v1
+  backmux models --provider local --refresh

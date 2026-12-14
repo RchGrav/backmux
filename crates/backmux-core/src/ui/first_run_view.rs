@@ -10,10 +10,12 @@ use super::first_run::{
     FirstRun, FirstRunScreen, NO_AGENTS_LABEL, OTHER_AGENTS_LABEL, PROBING_TEXT, SKIP_SIGN_IN_LABEL,
 };
 use super::format_ui::sanitize_agent_text;
+use super::input_wrap::{char_display_width, display_width};
+use super::selection::Selection;
 use crate::acp::probe::{sandbox_unavailable_hint, DiscoveredHarness, SignInState};
 
 /// Renders wrapped lines fitting within `width` columns.
-pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
+pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Selection {
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let dim = Style::default().fg(Color::DarkGray);
     let sel_style = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
@@ -21,34 +23,39 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
     let yellow = Style::default().fg(Color::Yellow);
     let red = Style::default().fg(Color::Red);
 
-    let max_w = width.max(20) as usize;
-    let mut lines = Vec::new();
+    let max_w = width.max(1) as usize;
+    let mut panel = Selection::default();
 
     match fr.screen() {
         FirstRunScreen::Probing => {
-            push_wrapped(&mut lines, PROBING_TEXT, "", max_w, yellow);
-            return lines;
+            push_wrapped(&mut panel.lines, PROBING_TEXT, "", max_w, yellow);
+            return panel;
         }
         FirstRunScreen::Reprobing { display_name } => {
             let clean = sanitize_agent_text(display_name);
             let msg = format!("Checking sign-in for {clean}… (Esc to cancel)");
-            push_wrapped(&mut lines, &msg, "", max_w, yellow);
-            return lines;
+            push_wrapped(&mut panel.lines, &msg, "", max_w, yellow);
+            return panel;
         }
         FirstRunScreen::QuickStart { harnesses } => {
-            push_wrapped(&mut lines, "Welcome to Backmux", "", max_w, bold);
-            if let Some(primary) = harnesses.first() {
+            push_wrapped(&mut panel.lines, "Welcome to Backmux", "", max_w, bold);
+            if let Some(primary) = harnesses.get(fr.selected()) {
                 let tag = harness_status_tag(primary);
                 let name = sanitize_agent_text(&primary.display_name);
-                push_wrapped(&mut lines, &format!("Start with {name}? ({tag})"), "", max_w, dim);
+                let action = if matches!(primary.sign_in, SignInState::SignedOut { .. }) {
+                    "Sign in to"
+                } else {
+                    "Start with"
+                };
+                push_wrapped(&mut panel.lines, &format!("{action} {name}? ({tag})"), "", max_w, dim);
             }
             let mut rows: Vec<(String, Option<(String, Style)>)> = harnesses
                 .iter()
                 .map(|h| {
                     let tag = harness_status_tag(h);
                     let st = match h.sign_in {
-                        SignInState::SignedIn => green,
-                        SignInState::NeedsAdapter | SignInState::SignedOut { .. } => yellow,
+                        SignInState::SignedIn | SignInState::NotRequired => green,
+                        SignInState::NotChecked | SignInState::SessionReady | SignInState::NeedsAdapter | SignInState::SignedOut { .. } => yellow,
                         SignInState::TimedOut
                         | SignInState::Unknown(_)
                         | SignInState::SandboxUnavailable { .. }
@@ -59,15 +66,15 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
                 .collect();
             rows.push((OTHER_AGENTS_LABEL.to_string(), None));
             rows.push((NO_AGENTS_LABEL.to_string(), None));
-            push_choices(&mut lines, &rows, fr.selected(), 7, max_w, sel_style);
+            push_choices(&mut panel, &rows, fr.selected(), 7, max_w, sel_style);
         }
         FirstRunScreen::SignIn {
             harnesses,
             unresponsive,
         } => {
-            push_wrapped(&mut lines, "Welcome to Backmux — installed agents need sign-in", "", max_w, bold);
+            push_wrapped(&mut panel.lines, "Welcome to Backmux — installed agents need sign-in", "", max_w, bold);
             push_wrapped(
-                &mut lines,
+                &mut panel.lines,
                 "Select an agent to sign in, browse other agents, or use Backmux without agents.",
                 "",
                 max_w,
@@ -87,18 +94,18 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
             rows.push((OTHER_AGENTS_LABEL.to_string(), None));
             rows.push((SKIP_SIGN_IN_LABEL.to_string(), None));
             rows.push((NO_AGENTS_LABEL.to_string(), None));
-            push_choices(&mut lines, &rows, fr.selected(), 7, max_w, sel_style);
+            push_choices(&mut panel, &rows, fr.selected(), 7, max_w, sel_style);
             for h in unresponsive {
                 let tag = harness_status_tag(h);
                 let name = sanitize_agent_text(&h.display_name);
-                push_wrapped(&mut lines, &format!("{name} ({tag})"), "  ", max_w, dim);
+                push_wrapped(&mut panel.lines, &format!("{name} ({tag})"), "  ", max_w, dim);
             }
         }
         FirstRunScreen::NoneInstalled { popular } => {
-            push_wrapped(&mut lines, "Welcome to Backmux — No agent harnesses found", "", max_w, bold);
+            push_wrapped(&mut panel.lines, "Welcome to Backmux — No agent harnesses found", "", max_w, bold);
             push_wrapped(
-                &mut lines,
-                "Pick an agent to install, browse the full registry, or use Backmux as a terminal multiplexer:",
+                &mut panel.lines,
+                "Select an agent to install or use Backmux as a terminal multiplexer.",
                 "",
                 max_w,
                 dim,
@@ -116,37 +123,37 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
                 .collect();
             rows.push((OTHER_AGENTS_LABEL.to_string(), None));
             rows.push((NO_AGENTS_LABEL.to_string(), None));
-            push_choices(&mut lines, &rows, fr.selected(), 7, max_w, sel_style);
+            push_choices(&mut panel, &rows, fr.selected(), 7, max_w, sel_style);
         }
-        FirstRunScreen::AskAccess { choice, .. } => {
+        FirstRunScreen::AskAccess { choice, roles, .. } => {
             let name = sanitize_agent_text(choice.display_name());
-            push_wrapped(&mut lines, &format!("How should {name} run by default?"), "", max_w, bold);
+            push_wrapped(&mut panel.lines, &format!("How should {name} run by default?"), "", max_w, bold);
             push_wrapped(
-                &mut lines,
-                "You can switch modes at any time with /permissions.",
+                &mut panel.lines,
+                "The policy sets file and network access when the agent starts.",
                 "",
                 max_w,
                 dim,
             );
-            let rows = vec![
-                (
-                    "Sandboxed (recommended)".to_string(),
-                    Some(("(works freely in sandbox; asks before host access)".to_string(), green)),
-                ),
-                (
-                    "Unrestricted (system)".to_string(),
-                    Some(("(full user access in your launch folder)".to_string(), yellow)),
-                ),
-            ];
-            push_choices(&mut lines, &rows, fr.selected(), 4, max_w, sel_style);
+            let rows: Vec<_> = roles.iter().enumerate().map(|(i, result)| match result {
+                Ok(role) => {
+                    let color = if role.sandboxed { green } else { yellow };
+                    (role.name.clone(), Some((sanitize_agent_text(&role.label), color)))
+                }
+                Err(_) => {
+                    let name = ["default", "system"][i];
+                    (name.to_string(), Some(("Unavailable · Enter for details".into(), red)))
+                }
+            }).collect();
+            push_choices(&mut panel, &rows, fr.selected(), 4, max_w, sel_style);
         }
         FirstRunScreen::AskStartWith { choice, default_policy, .. } => {
             let name = sanitize_agent_text(choice.display_name());
             let pol = sanitize_agent_text(default_policy);
             let prefix = sanitize_agent_text(fr.prefix_label());
-            push_wrapped(&mut lines, "What should bare backmux open?", "", max_w, bold);
+            push_wrapped(&mut panel.lines, "What should bare backmux open?", "", max_w, bold);
             push_wrapped(
-                &mut lines,
+                &mut panel.lines,
                 &format!("Default agent: {name} ({pol}). Bare backmux keeps opening the shell unless changed."),
                 "",
                 max_w,
@@ -162,23 +169,24 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
                     Some(("(open backmux interface on bare backmux)".to_string(), yellow)),
                 ),
             ];
-            push_choices(&mut lines, &rows, fr.selected(), 4, max_w, sel_style);
+            push_choices(&mut panel, &rows, fr.selected(), 4, max_w, sel_style);
         }
     }
 
     if !fr.slash_input().is_empty() {
         let cmd = sanitize_agent_text(fr.slash_input());
-        lines.push(Line::from(vec![
+        panel.lines.push(Line::from(vec![
             Span::styled("  Command: ", dim),
             Span::styled(cmd, sel_style),
         ]));
     }
     if let Some(err) = fr.error() {
         let clean = sanitize_agent_text(err);
-        push_wrapped(&mut lines, &clean, "  ", max_w, red);
+        push_wrapped(&mut panel.lines, &clean, "  ", max_w, red);
     }
+    panel.finish();
     let hint = match fr.screen() {
-        FirstRunScreen::SignIn { .. } => {
+        FirstRunScreen::SignIn { harnesses, .. } if fr.selected() < harnesses.len() => {
             "Enter sign in · Up/Down select · Esc skip setup · /wizard for settings"
         }
         FirstRunScreen::NoneInstalled { .. } => {
@@ -189,13 +197,16 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Vec<Line<'static>> {
         }
         _ => "Enter continue · Up/Down select · Esc skip setup · /wizard for settings",
     };
-    push_wrapped(&mut lines, hint, "", max_w, dim);
-    lines
+    push_wrapped(&mut panel.lines, hint, "", max_w, dim);
+    panel
 }
 
 fn harness_status_tag(h: &DiscoveredHarness) -> String {
     match &h.sign_in {
         SignInState::SignedIn => "installed, signed in".into(),
+        SignInState::NotChecked => "installed, sign-in not checked".into(),
+        SignInState::SessionReady => "installed, sign-in unverified".into(),
+        SignInState::NotRequired => "installed, no sign-in required".into(),
         SignInState::NeedsAdapter => "installed · downloads its adapter when started".into(),
         SignInState::SignedOut { .. } => match h.login_label.as_deref() {
             Some(cmd) => format!("installed, signed out · {}", sanitize_agent_text(cmd)),
@@ -224,51 +235,32 @@ fn harness_status_tag(h: &DiscoveredHarness) -> String {
     }
 }
 
-fn wrap_words(text: &str, max_w: usize) -> Vec<String> {
-    let w = max_w.max(8);
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut cur_len = 0usize;
+    let mut row = String::new();
+    let mut used = 0;
     for word in text.split_whitespace() {
-        let wl = word.chars().count();
-        if cur_len == 0 {
-            if wl <= w {
-                cur.push_str(word);
-                cur_len = wl;
+        if !row.is_empty() {
+            if used + 1 + display_width(word) > width {
+                out.push(std::mem::take(&mut row));
+                used = 0;
             } else {
-                for ch in word.chars() {
-                    if cur_len == w {
-                        out.push(std::mem::take(&mut cur));
-                        cur_len = 0;
-                    }
-                    cur.push(ch);
-                    cur_len += 1;
-                }
-            }
-        } else if cur_len + 1 + wl <= w {
-            cur.push(' ');
-            cur.push_str(word);
-            cur_len += 1 + wl;
-        } else {
-            out.push(std::mem::take(&mut cur));
-            cur_len = 0;
-            if wl <= w {
-                cur.push_str(word);
-                cur_len = wl;
-            } else {
-                for ch in word.chars() {
-                    if cur_len == w {
-                        out.push(std::mem::take(&mut cur));
-                        cur_len = 0;
-                    }
-                    cur.push(ch);
-                    cur_len += 1;
-                }
+                row.push(' ');
+                used += 1;
             }
         }
+        for ch in word.chars() {
+            let w = char_display_width(ch);
+            if used + w > width && used > 0 {
+                out.push(std::mem::take(&mut row));
+                used = 0;
+            }
+            row.push(ch);
+            used += w;
+        }
     }
-    if !cur.is_empty() || out.is_empty() {
-        out.push(cur);
+    if !row.is_empty() || out.is_empty() {
+        out.push(row);
     }
     out
 }
@@ -288,7 +280,7 @@ fn push_wrapped(
 }
 
 fn push_choices(
-    lines: &mut Vec<Line<'static>>,
+    panel: &mut Selection,
     rows: &[(String, Option<(String, Style)>)],
     selected: usize,
     max_visible: usize,
@@ -302,11 +294,13 @@ fn push_choices(
     };
     let body_w = max_w.saturating_sub(2).max(8);
     for (idx, (label, tag)) in rows.iter().enumerate().skip(start).take(max_visible) {
+        let lines = &mut panel.lines;
+        let top = lines.len();
         let prefix = if idx == selected { "▸ " } else { "  " };
         let style = if idx == selected { sel_style } else { Style::default() };
         match tag {
             Some((t, tag_style))
-                if 2 + label.chars().count() + 1 + t.chars().count() <= max_w =>
+                if 2 + display_width(label) + 1 + display_width(t) <= max_w =>
             {
                 lines.push(Line::from(vec![
                     Span::styled(format!("{prefix}{label}"), style),
@@ -331,6 +325,7 @@ fn push_choices(
                 }
             }
         }
+        panel.choice(top, idx == selected);
     }
 }
 

@@ -145,11 +145,10 @@ impl AgentPane {
             PickerChoice::SetConfig {
                 option_id,
                 value,
-                legacy_mode,
                 ..
             } => {
                 self.config_picker = None;
-                self.with_session(|s| s.set_config_option(&option_id, &value, legacy_mode))
+                self.with_session(|s| s.set_config_option(&option_id, &value))
             }
             PickerChoice::SetPolicy(pol) => {
                 self.config_picker = None;
@@ -170,6 +169,15 @@ impl AgentPane {
                 "No agent is attached. Run /agent to start one.".into(),
             )];
         };
+        if category == "model" && args.is_empty() {
+            if let Some(route) = session.route() {
+                let provider = if route.offline { "Offline" } else { &route.provider };
+                return vec![TranscriptEntry::Notice(format!(
+                    "Provider model · {provider} · {}\nUse /agent list to choose a provider model. /options shows the agent's own settings.",
+                    route.model
+                ))];
+            }
+        }
         let Some(opt) = session.config_options().find(category) else {
             return vec![TranscriptEntry::Notice(format!(
                 "The agent offers no {label} option. Use /options to see its settings."
@@ -191,7 +199,7 @@ impl AgentPane {
             ))];
         };
         self.with_session(|s| {
-            s.set_config_option(&matched_opt.id, &val.value, matched_opt.is_legacy_mode)
+            s.set_config_option(&matched_opt.id, &val.value)
         })
     }
 
@@ -237,7 +245,7 @@ impl AgentPane {
             ))];
         };
         self.with_session(|s| {
-            s.set_config_option(&matched_opt.id, &val.value, matched_opt.is_legacy_mode)
+            s.set_config_option(&matched_opt.id, &val.value)
         })
     }
 
@@ -305,9 +313,9 @@ impl AgentPane {
             if let PolicyChoice::Named(name) = &choice {
                 if let Ok(home) = resolve_home_dir() {
                     if let Ok(spec) = load_policy(&home, name) {
-                        let want_sandbox = spec.sandbox != Some(false);
-                        if want_sandbox != session.is_sandboxed() {
-                            if session.is_running() {
+                        // An omitted sandbox setting only changes permission answers.
+                        if spec.sandbox.is_some_and(|want| want != session.is_sandboxed()) {
+                            if session.is_turn_running() {
                                 self.pending_policy_restart = Some(name.clone());
                                 return vec![TranscriptEntry::Notice(format!(
                                     "Switching to '{name}' (temporary for this session) when the current turn ends; press Esc to interrupt now."

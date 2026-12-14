@@ -43,6 +43,14 @@ pub fn format_operator_location(host: Option<&str>, cwd: Option<&str>) -> String
     }
 }
 
+/// Some harnesses derive the session title from the first block, collapsing
+/// whitespace and truncating it. Do not show that generated title as user input.
+pub fn is_operator_primer(text: &str) -> bool {
+    text.trim_start()
+        .strip_prefix("[Backmux operator context]")
+        .is_some_and(|body| body.trim_start().starts_with("You operate Backmux for the user"))
+}
+
 /// Builds the compact operator context primer for turn 1 of a new session.
 pub fn build_operator_primer(self_name: &str, location: &str) -> String {
     format!(

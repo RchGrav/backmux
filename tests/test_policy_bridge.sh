@@ -143,8 +143,8 @@ if [ "$CAN_SANDBOX" -eq 1 ]; then
   #     restricted to own + delegated records only.
   (cd "$WORK" && "$BM" detach --name host-sh -- /bin/sh >/dev/null)
   "$BM" wait host-sh --idle 300 --timeout 5000 >/dev/null || true
-  printf '#!/bin/sh\necho DELEGATED_LOG_OK\n' >"$WORK/bin/claude"
-  chmod +x "$WORK/bin/claude"
+  cp "$FAKE" "$WORK/bin/claude-agent-acp"
+  chmod +x "$WORK/bin/claude-agent-acp"
   TOUCH_TARGET="$WORK/pwned_by_msg"
   cat >"$WORK/guard_agent.py" <<EOF
 #!/usr/bin/env python3

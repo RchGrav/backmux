@@ -1,6 +1,7 @@
 /* console/mux_input.c - the terminal's input: keys split from escape
  * sequences, the prefix, the mouse, and keys passed to the focused pane. */
 #include "mux.h"
+#include "mux_utf8.h"
 #include "mux_fx.h"
 #include "mux_approval.h"
 
@@ -200,6 +201,7 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
         size_t k = esc_len(s + 1, n - 1, at_end);
         return k ? k + 1 : 0;
     }
+    if (s[1] == 0x1b) return 1; /* two Esc keys in the same terminal read */
     return 2; /* Alt and a key */
 }
 
@@ -445,10 +447,17 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
         }
         if (m->end_paste) { i++; continue; }
         if (mux_sliding(m)) mux_slide_stop(m);
-        size_t k = 1;
-        if (b >= 0xc0) { /* a UTF-8 character, whole */
-            k = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : 2;
-            if (k > total - i) k = total - i;
+        size_t k = mux_utf8_span(all + i, total - i);
+        if (!k) {
+            /* Only the local editor needs whole characters. A pane's raw
+             * input may be binary and must be forwarded immediately. */
+            if (m->fl != FL_NONE || m->prompt != PROMPT_NONE || m->pn.choice.owner ||
+                (m->chat && chat_has_keyboard(m->chat))) {
+                m->esc_len = total - i;
+                memcpy(m->esc, all + i, m->esc_len);
+                break;
+            }
+            k = total - i;
         }
         const unsigned char *s = all + i;
         i += k;

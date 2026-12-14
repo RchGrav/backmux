@@ -5,8 +5,9 @@ use serde_json::Value;
 use super::commands::TranscriptEntry;
 use super::session::{blank, notice, Effect, Pending, Session};
 use super::session_errors::format_agent_error_entries;
-use super::session_stream::{content_text, msg_queued_notice};
-use crate::acp::protocol::{ERR_READ_ONLY_OBSERVER, ERR_UNSUPPORTED_PROTOCOL_VERSION};
+use super::session_stream::msg_queued_notice;
+use crate::acp::error::rpc_message;
+use crate::acp::protocol::{retry_v2, ERR_READ_ONLY_OBSERVER};
 
 impl Session {
     pub(super) fn on_update(&mut self, params: &Value) -> Vec<Effect> {
@@ -14,6 +15,9 @@ impl Session {
         let update_kind = update["sessionUpdate"].as_str().unwrap_or("");
         if let Some(sid) = params["sessionId"].as_str() {
             if !self.session_id.is_empty() && sid != self.session_id {
+                if self.activity.active.child(sid).is_some() {
+                    return self.child_update(sid,update);
+                }
                 if update_kind == "available_commands_update" {
                     let cmds = super::registry::HarnessCommand::parse_list(
                         &self.target.harness,
@@ -24,32 +28,16 @@ impl Session {
                 return Vec::new();
             }
         }
-        // A message from backmux msg arrives as a user turn the person did not
-        // type, so its text is shown even while this pane's own prompt runs.
-        let from_msg = params["_meta"]["backmux"]["msg"].is_object();
+        self.activity.active.observe(&self.session_id,update);
+        if let Some(msg) = crate::acp::messages::Message::parse(update) {
+            let entries = self.receive_message(msg, params);
+            return if entries.is_empty() { Vec::new() } else { vec![Effect::Print(entries)] };
+        }
         let entries = match update_kind {
-            "user_message_chunk" if self.prompts_running > 0 && !from_msg => Vec::new(),
-            "user_message_chunk" => {
-                let text = self.stream.sanitize_user(&content_text(update));
-                self.transcript.append_user_chunk(&text, from_msg);
-                let mut out = self.flush_tool_group();
-                out.extend(self.stream.user_chunk(&text, from_msg));
-                out
-            }
-            "agent_message_chunk" => {
-                let text = self.stream.sanitize_agent(&content_text(update));
-                self.transcript.append_agent_chunk(&text);
-                let mut out = self.flush_tool_group();
-                out.extend(self.stream.agent_chunk(&text));
-                out
-            }
-            "agent_thought_chunk" => {
-                let text = self.stream.sanitize_thought(&content_text(update));
-                self.turn.thought_seen();
-                self.transcript.append_thought_chunk(&text);
-                let mut out = self.flush_tool_group();
-                out.extend(self.stream.thought_chunk(&text));
-                out
+            "subagent_update" => self.subagent_status(update["sessionId"].as_str().unwrap_or_default()),
+            "terminal_update" | "terminal_output_chunk" => {
+                let lines=self.transcript.terminal(&self.session_id,"",update);
+                self.inline_activity(lines)
             }
             "tool_call" => {
                 let mut out = self.stream.close();
@@ -61,15 +49,33 @@ impl Session {
                 self.record_tool_in_transcript(update);
                 out
             }
-            "tool_call_update" => {
+            "tool_call_update" | "tool_call_content_chunk" => {
+                let id = update["toolCallId"].as_str().unwrap_or_default();
+                let mut out = if self.turn.tools().get(id).is_none() {
+                    self.stream.close()
+                } else { Vec::new() };
                 let printed = self.turn.tool_update(update);
                 if !printed.is_empty() {
+                    out.extend(self.stream.close());
                     self.stream.note_tool_printed();
+                    out.extend(printed);
                 }
                 self.record_tool_in_transcript(update);
-                printed
+                out
             }
-            "plan" => self.turn.plan_update(update),
+            "state_update" if self.protocol == 2 && params["_meta"]["backmux"]["replayed"] != true => {
+                use crate::acp::lifecycle::Transition;
+                match self.foreground.apply(update) {
+                    Transition::Started => self.start_turn(),
+                    Transition::Ended => return self.finish_foreground(update),
+                    Transition::Unchanged => {}
+                }
+                Vec::new()
+            }
+            "plan" | "plan_update" | "plan_removed" => {
+                self.transcript.plan(&self.session_id,"",update);
+                self.turn.plan_update(update)
+            }
             "replay_complete" => {
                 let mut out = self.stream.end_turn();
                 out.extend(self.flush_tool_group());
@@ -79,42 +85,21 @@ impl Session {
                 self.set_commands(&update["availableCommands"]);
                 Vec::new()
             }
-            "config_option_update" => {
-                self.config.replace(update.get("configOptions"));
-                Vec::new()
-            }
-            "current_mode_update" => {
-                if let Some(mode) = update["currentModeId"].as_str() {
-                    self.config.set_current("mode", mode);
-                }
-                Vec::new()
-            }
-            "current_model_update" => {
-                if let Some(model) = update["currentModelId"]
-                    .as_str()
-                    .or_else(|| update["modelId"].as_str())
-                {
-                    self.config.set_current("model", model);
-                }
+            "config_option_update" | "current_mode_update" | "current_model_update" => {
+                self.config.apply(update);
                 Vec::new()
             }
             "session_info_update" => {
                 if let Some(raw) = update["title"].as_str().filter(|s| !s.trim().is_empty()) {
                     let clean = super::session_name::sanitize_session_name(raw);
-                    if !clean.is_empty() {
+                    if !clean.is_empty() && !crate::acp::operator::is_operator_primer(&clean) {
                         self.reported_title = Some(clean);
                     }
                 }
                 Vec::new()
             }
             "usage_update" => {
-                if let (Some(used), Some(size)) = (
-                    update["used"].as_u64(),
-                    update["size"].as_u64().filter(|&s| s > 0),
-                ) {
-                    let pct = ((used.saturating_mul(100)) / size).min(999);
-                    self.usage_badge = Some(format!("{pct}% ctx"));
-                }
+                self.usage.update(update);
                 Vec::new()
             }
             "compaction_update" => {
@@ -142,21 +127,74 @@ impl Session {
         }
     }
 
-    pub(super) fn turn_ended(&mut self, stop_reason: &str) -> Vec<Effect> {
+    pub(super) fn inline_activity(&mut self, entries:Vec<TranscriptEntry>)->Vec<TranscriptEntry>{
+        if entries.is_empty(){return entries;}
+        let mut out=self.stream.close();
+        out.extend(self.flush_tool_group());
+        self.stream.note_tool_printed();
+        out.extend(entries);
+        out
+    }
+
+    fn start_turn(&mut self) {
+        if !self.is_turn_running() {
+            self.turn_started_at = Some(std::time::Instant::now());
+        }
+        self.agent_turn = true;
+    }
+
+    pub(super) fn prompt_answered(&mut self, result: &Value) -> Vec<Effect> {
         self.prompts_running = self.prompts_running.saturating_sub(1);
+        if self.protocol == 2 && (result["messageId"].is_string() || self.foreground.busy()) {
+            if !self.is_turn_running() {
+                self.turn_started_at = None;
+            }
+            return self.resolve_echo(result["messageId"].as_str());
+        }
+        self.finish_foreground(result)
+    }
+
+    fn finish_foreground(&mut self, event: &Value) -> Vec<Effect> {
+        self.agent_turn = false;
+        let mut out = self.turn_ended(event["stopReason"].as_str().unwrap_or("end_turn"));
+        let error = &event["error"];
+        if !error.is_null() {
+            let message = rpc_message(error);
+            if !self.streamed_error(&message) {
+                let code = error["code"].as_i64().or_else(|| event["code"].as_i64());
+                let mut entries = format_agent_error_entries(&self.target.harness, code, &message);
+                entries.push(blank());
+                out.push(Effect::Print(entries));
+            }
+        } else if event["stopReason"] == "error" {
+            out.push(notice("The agent stopped with an error."));
+        }
+        if !self.is_turn_running() {
+            self.flush_queued_prompts(&mut out);
+        }
+        out
+    }
+
+    fn turn_ended(&mut self, stop_reason: &str) -> Vec<Effect> {
         let was_cancelling = std::mem::replace(&mut self.cancelling, false);
         if !self.is_turn_running() {
             self.turn_started_at = None;
         }
         let mut entries = self.stream.end_turn();
-        let flushed = self.turn.end();
+        if stop_reason == "cancelled" && !self.standard_v2 {
+            entries.extend(self.turn.cancel_tools());
+        }
+        let flushed = self.turn.end(self.standard_v2);
         if !flushed.is_empty() {
             self.stream.note_tool_printed();
             entries.extend(flushed);
         }
         match stop_reason {
+            "end_turn" if was_cancelling => {
+                entries.push(TranscriptEntry::Notice("The agent finished after the interrupt request.".into()));
+                self.stream.note_tool_printed();
+            }
             "end_turn" | "error" => {}
-            "cancelled" if was_cancelling => {}
             "cancelled" => {
                 entries.push(TranscriptEntry::Notice("Interrupted.".to_string()));
                 self.stream.note_tool_printed();
@@ -171,26 +209,14 @@ impl Session {
             entries.push(blank());
             self.stream.note_blank_emitted();
         }
-        let mut out = if entries.is_empty() {
+        if entries.is_empty() {
             Vec::new()
         } else {
             vec![Effect::Print(entries)]
-        };
-        if self.prompts_running == 0 {
-            if let Some(next) = self.queued.pop_front() {
-                self.transcript.push_user_prompt(&next);
-                out.push(Effect::Print(vec![
-                    TranscriptEntry::UserMessage(next.clone()),
-                    blank(),
-                ]));
-                self.stream.note_blank_emitted();
-                out.push(self.send_prompt(&next));
-            }
         }
-        out
     }
 
-    fn flush_tool_group(&mut self) -> Vec<TranscriptEntry> {
+    pub(super) fn flush_tool_group(&mut self) -> Vec<TranscriptEntry> {
         let flushed = self.turn.flush_group();
         if !flushed.is_empty() {
             self.stream.note_tool_printed();
@@ -198,10 +224,13 @@ impl Session {
         flushed
     }
 
-    fn record_tool_in_transcript(&mut self, update: &Value) {
+    pub(super) fn record_tool_in_transcript(&mut self, update: &Value) {
         if let Some(id) = update["toolCallId"].as_str() {
             if let Some(call) = self.turn.tools().get(id) {
                 let line = call.line_for(self.turn.tools().cwd(), self.turn.tools().home());
+                if update["sessionUpdate"] == "tool_call" {
+                    self.transcript.start_tool(id);
+                }
                 self.transcript.upsert_tool_with_line(call, line);
             }
         }
@@ -214,39 +243,21 @@ impl Session {
         match event["type"].as_str().unwrap_or("") {
             "replay_complete" => entries = self.stream.end_turn(),
             "turn_started" => {
-                if !self.is_turn_running() {
-                    self.turn_started_at = Some(std::time::Instant::now());
-                }
-                self.agent_turn = true;
+                self.start_turn();
                 entries = self.stream.close();
                 entries.extend(self.flush_tool_group());
             }
             "turn_ended" => {
-                self.agent_turn = false;
-                if !self.is_turn_running() {
-                    self.turn_started_at = None;
+                if !replayed {
+                    self.update_gateway(event);
                 }
-                entries = self.stream.end_turn();
-                let flushed = self.turn.end();
-                if !flushed.is_empty() {
-                    self.stream.note_tool_printed();
-                    entries.extend(flushed);
+                // The broker sends this event before the v1 prompt reply and
+                // after the v2 idle snapshot. Finalize each turn only once.
+                let active = std::mem::take(&mut self.agent_turn);
+                if !replayed && (!active || self.prompts_running > 0) {
+                    return Vec::new();
                 }
-                if (!self.controlling || replayed)
-                    && event["error"].as_str().is_some_and(|e| !e.is_empty())
-                {
-                    let err_msg = event["error"].as_str().unwrap_or_default();
-                    entries.extend(format_agent_error_entries(&self.target.harness, None, err_msg));
-                }
-                if self.stream.needs_trailing_blank() {
-                    entries.push(blank());
-                    self.stream.note_blank_emitted();
-                }
-                return if entries.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![Effect::Print(entries)]
-                };
+                return self.finish_foreground(event);
             }
             "controller_changed" if !replayed => {
                 let now = event["controller"].as_u64();
@@ -295,6 +306,9 @@ impl Session {
                 }
             }
             "session_replaced" => {
+                self.foreground = Default::default();
+                self.activity = Default::default();
+                self.usage = Default::default();
                 if let Some(new_sid) = event["new"].as_str().or_else(|| event["sessionId"].as_str()) {
                     self.session_id = new_sid.to_string();
                 }
@@ -341,20 +355,27 @@ impl Session {
     /// new session ID, resets turn/stream/transcript state, and dispatches any
     /// prompt queued while `/clear` was pending.
     pub(super) fn on_new_session_reply(&mut self, result: &Value, meta: &Value) -> Vec<Effect> {
+        let previous = self.session_id.clone();
         if let Some(sid) = result["sessionId"]
             .as_str()
             .or_else(|| meta["sessionId"].as_str())
         {
             self.session_id = sid.to_string();
         }
-        self.prompts_running = 0;
-        self.agent_turn = false;
-        self.cancelling = false;
-        self.turn_started_at = None;
-        self.turn.reset();
-        self.stream.reset();
-        self.transcript.clear();
-        self.usage_badge = None;
+        // A preceding session_replaced event may already have reset this
+        // pane and delivered updates for the new session.
+        if previous != self.session_id {
+            self.prompts_running = 0;
+            self.agent_turn = false;
+            self.foreground = Default::default();
+            self.activity = Default::default();
+            self.cancelling = false;
+            self.turn_started_at = None;
+            self.turn.reset();
+            self.stream.reset();
+            self.transcript.clear();
+            self.usage = Default::default();
+        }
         self.config.replace_from_result(result);
         if let Some(list) = result.get("availableCommands") {
             self.set_commands(list);
@@ -373,11 +394,10 @@ impl Session {
     /// Dispatches queued prompts to the current `session_id` (one at a time on
     /// v1, or all in FIFO order on v2).
     pub(super) fn flush_queued_prompts(&mut self, out: &mut Vec<Effect>) {
-        if self.prompts_running > 0 && self.protocol < 2 {
+        if !self.controlling || self.is_clearing() || (self.is_turn_running() && self.protocol < 2) {
             return;
         }
         while let Some(next) = self.queued.pop_front() {
-            self.transcript.push_user_prompt(&next);
             self.stream.note_blank_emitted();
             out.push(Effect::Print(vec![
                 TranscriptEntry::UserMessage(next.clone()),
@@ -392,14 +412,15 @@ impl Session {
 
     pub(super) fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
         let code = err.get("code").and_then(Value::as_i64);
-        let message = super::format_ui::sanitize_agent_text(err["message"].as_str().unwrap_or("error"));
-        if kind == Pending::Initialize && code == Some(ERR_UNSUPPORTED_PROTOCOL_VERSION) {
-            if let Some(v) = err["data"]["supported"].as_u64().filter(|v| *v != self.protocol) {
-                self.protocol = v;
-                return self.start();
-            }
+        let message = rpc_message(err);
+        if kind == Pending::Initialize && self.protocol == 1 && retry_v2(err) {
+            self.protocol = 2;
+            return self.start();
         }
         let mut out = Vec::new();
+        if code == Some(ERR_READ_ONLY_OBSERVER) {
+            self.controlling = false;
+        }
         if kind == Pending::NewSession {
             out.push(notice(format!(
                 "Could not start a new session: {message}. The current session continues."
@@ -408,18 +429,29 @@ impl Session {
             return out;
         }
         if kind == Pending::Prompt {
-            out.extend(self.turn_ended("error"));
+            self.prompts_running = self.prompts_running.saturating_sub(1);
+            out.extend(self.resolve_echo(None));
+            if code == Some(-32800) && !self.is_turn_running() {
+                out.extend(self.turn_ended("cancelled"));
+                self.flush_queued_prompts(&mut out);
+                return out;
+            }
+            if !self.is_turn_running() {
+                out.extend(self.turn_ended("error"));
+            }
         }
         if code == Some(ERR_READ_ONLY_OBSERVER) {
-            self.controlling = false;
             out.push(notice("This pane is watching, so the broker refused the request. Press Ctrl-T to take control."));
-        } else {
+        } else if kind != Pending::Prompt || !self.streamed_error(&message) {
             if matches!(kind, Pending::Initialize | Pending::Join) {
                 self.startup_error_shown = true;
             }
             let mut entries = format_agent_error_entries(&self.target.harness, code, &message);
             entries.push(blank());
             out.push(Effect::Print(entries));
+        }
+        if kind == Pending::Prompt && !self.is_turn_running() {
+            self.flush_queued_prompts(&mut out);
         }
         out
     }

@@ -64,8 +64,12 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
     for (size_t f = 0; f < sizeof(forms) / sizeof(*forms); f++) {
         const char *const *heads = forms[f].wide ? wide_heads : narrow_heads;
         int state = forms[f].letter ? 1 : 9, fixed = 2 + 2 + state;
-        for (int c = COL_RECIPE; c < COL_COUNT; c++)
-            if (c != COL_RUNNING || forms[f].keep) fixed += 2 + (int)strlen(heads[c]);
+        int limit = forms[f].keep ? COL_COUNT : COL_RUNNING;
+        for (int c = COL_RECIPE; c < limit; c++) fixed += 2 + (int)strlen(heads[c]);
+        /* At the narrowest size only offer cells whose boxes fit. */
+        if (!forms[f].keep) {
+            while (limit > COL_RECIPE && width - fixed < 4) fixed -= 2 + (int)strlen(heads[--limit]);
+        }
         out = (struct grid){.heads = heads, .name = width - fixed < 4 ? 4 : width - fixed, .state = state, .letter = forms[f].letter};
         if (forms[f].command && out.name >= SPLIT_MIN) split_name(&out, out.name, longest_name(g));
         int at = x + 2;
@@ -75,7 +79,7 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
         out.state_x = at;
         at += state;
         for (int c = COL_RECIPE; c < COL_COUNT; c++) {
-            bool on = c != COL_RUNNING || forms[f].keep;
+            bool on = c < limit;
             g->col_x[c] = at + 2, g->col_w[c] = on ? (int)strlen(heads[c]) : 0;
             if (on) at += 2 + (int)strlen(heads[c]);
         }
@@ -167,7 +171,11 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
     const char *keys[12], *labels[12];
     int n = 0;
 #define KEY(k, l) (keys[n] = (k), labels[n++] = (l))
-    if (!g->count || g->renaming) {
+    if (g->filtering) {
+        KEY("Enter", "Keep filter");
+    } else if (g->naming) {
+        KEY("Enter", "Save layout");
+    } else if (!g->count || g->renaming) {
         if (g->tab == TAB_LAYOUTS && !g->count) KEY("n", "New layout");
         if (g->renaming) KEY("Enter", "Rename");
         else if (g->tab == TAB_REMOTES) KEY("n", "New machine");
@@ -213,11 +221,13 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (item->recording || item->log) KEY("x", "Export");
     }
     KEY("Tab", "Next tab");
-    KEY("/", "Filter");
-    if (g->count && !mux_manager_on_layout(m) && !mux_manager_on_remote(m))
+    if (!g->filtering && !g->naming && !g->renaming) KEY("/", "Filter");
+    if (!g->filtering && g->count && !mux_manager_on_layout(m) && !mux_manager_on_remote(m))
         KEY("\u2190\u2192", "Column"), KEY("Shift-\u2191\u2193", "Range"), KEY("Ctrl-A", "All");
 #undef KEY
-    int esc = mux_text_cols("Esc Close"), used = 0;
+    const char *back = g->naming || g->renaming || g->removing ? "Cancel"
+                       : g->filtering || g->filter[0] ? "Clear filter" : "Close";
+    int esc = 4 + mux_text_cols(back), used = 0;
     for (int i = 0; i < n; i++) {
         int need = mux_text_cols(keys[i]) + 1 + mux_text_cols(labels[i]) + 2;
         if (used + need + esc > width) continue;
@@ -225,7 +235,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         used += mux_put(m, y, x + used, width - used, labels[i], &ST_BOX_DIM) + 2;
     }
     used += mux_put(m, y, x + used, width - used, "Esc", &ST_KEY) + 1;
-    mux_put(m, y, x + used, width - used, "Close", &ST_BOX_DIM);
+    mux_put(m, y, x + used, width - used, back, &ST_BOX_DIM);
 }
 
 /* The selected row's command and directory, or what a layout is. */
@@ -369,12 +379,33 @@ static void draw_clip_help(struct mux *m) {
     for (int i = 0; i < LINES; i++) mux_put(m, y + 2 + i, x + 2, w - 4, lines[i], &ST_BOX);
 }
 
+const char *mux_manager_resize_hint(const struct mux *m) {
+    const struct mux_manager *g = m->manager;
+    if ((g->editing && g->form_browser.open) ||
+        (g->export_step == EXPORT_FILENAME && g->export_dlg.browser.open))
+        return m->tcols < 32 || m->arows < 15 ? "Resize to 32x15" : NULL;
+    if (g->export_step == EXPORT_FILENAME)
+        return m->tcols < 24 || m->arows < 9 ? "Resize to 24x9" : NULL;
+    if (g->export_step && g->export_step != EXPORT_RANGE)
+        return m->tcols < 24 || m->arows < 8 ? "Resize to 24x8" : NULL;
+    if (g->player) return NULL;
+    if (g->editing) return m->tcols < 32 || m->arows < 6 ? "Resize to 32x6" : NULL;
+    return m->tcols < 24 || m->arows < 10 ? "Resize to 24x10" : NULL;
+}
+
 void mux_manager_draw(struct mux *m, struct comp_want *want) {
     struct mux_manager *g = m->manager;
     want->cursor_visible = false;
     g->list_rows = 0;
     g->box_w = 0;
     for (int t = 0; t < TAB_COUNT; t++) g->tab_w[t] = 0;
+    const char *resize = mux_manager_resize_hint(m);
+    if (resize) {
+        mux_put(m, 0, 0, m->tcols, resize, &ST_KEY);
+        if (m->arows > 1) mux_put(m, 1, 0, m->tcols, "Record Manager", &ST_HEAD);
+        if (m->arows > 2) mux_put(m, 2, 0, m->tcols, "Esc Back", &ST_BOX);
+        return;
+    }
     if (g->export_step && g->export_step != EXPORT_RANGE) { /* the range is chosen on the player */
         draw_export(m, want);
         return;
@@ -396,7 +427,7 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     /* the frame: title; tabs; headings; rows; command; status; keys. As tall
      * as the fullest tab needs, so the window keeps its size across tabs. */
     int w = m->tcols > 102 ? 100 : m->tcols - 2, h = m->arows - 2, chrome = 7;
-    if (w < 22 || h < chrome + 1) return;
+    if (w < 22 || h < chrome + 1) return; /* playback closed during this redraw */
     size_t most = 0;
     for (int t = 0; t < mux_manager_tabs(m); t++)
         if (g->tab_rows[t] > most) most = g->tab_rows[t];

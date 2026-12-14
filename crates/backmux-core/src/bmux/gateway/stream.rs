@@ -1,4 +1,5 @@
-//! Parse SSE at line boundaries, including UTF-8 split between network chunks.
+//! Preserve native server-sent events or translate Chat Completions deltas.
+mod decode;
 use super::*;
 use axum::body::{Body, Bytes};
 use futures_util::stream::BoxStream;
@@ -32,7 +33,6 @@ struct Convert {
     id: String,
     model: String,
     reason: String,
-    seq: usize,
 }
 impl Convert {
     fn push(&mut self, d: Dialect, v: &Value) -> String {
@@ -77,14 +77,14 @@ impl Convert {
                 Dialect::Responses => {
                     if self.text.is_empty() {
                         out += &event(
-                            &json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_1","role":"assistant","status":"in_progress","content":[]}}),
+                            &json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":protocol::message_id(&self.id),"role":"assistant","status":"in_progress","content":[]}}),
                         );
                         out += &event(
-                            &json!({"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":"msg_1","part":{"type":"output_text","text":"","annotations":[]}}),
+                            &json!({"type":"response.content_part.added","output_index":0,"content_index":0,"item_id":protocol::message_id(&self.id),"part":{"type":"output_text","text":"","annotations":[]}}),
                         )
                     }
                     out += &event(
-                        &json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":"msg_1","delta":t}),
+                        &json!({"type":"response.output_text.delta","output_index":0,"content_index":0,"item_id":protocol::message_id(&self.id),"delta":t}),
                     )
                 }
                 _ => {}
@@ -101,20 +101,18 @@ impl Convert {
             }
             for key in ["name", "arguments"] {
                 if let Some(val) = tool["function"][key].as_str() {
-                    a["function"][key] = json!(format!(
-                        "{}{val}",
-                        a["function"][key].as_str().unwrap_or("")
-                    ))
+                    if let Value::String(field) = &mut a["function"][key] {
+                        field.push_str(val);
+                    }
                 }
             }
         }
         if let Some(r) = c["finish_reason"].as_str() {
             self.reason = r.into()
         }
-        self.seq += 1;
         out
     }
-    fn finish(&self, d: Dialect, usage: &Value) -> String {
+    fn finish(&self, d: Dialect, usage: &Value, names: &ToolMap) -> String {
         let mut m = json!({"role":"assistant","content":self.text});
         if !self.calls.is_empty() {
             m["tool_calls"] = json!(self.calls.values().collect::<Vec<_>>())
@@ -122,6 +120,7 @@ impl Convert {
         let full = protocol::reply(
             d,
             &json!({"id":self.id,"model":self.model,"created":providers::now(),"choices":[{"message":m,"finish_reason":self.reason}],"usage":usage}),
+            names,
         );
         let mut out = String::new();
         match d {
@@ -173,10 +172,10 @@ impl Convert {
                         );
                     } else {
                         out += &event(
-                            &json!({"type":"response.output_text.done","output_index":i,"item_id":"msg_1","content_index":0,"text":self.text}),
+                            &json!({"type":"response.output_text.done","output_index":i,"item_id":protocol::message_id(&self.id),"content_index":0,"text":self.text}),
                         );
                         out += &event(
-                            &json!({"type":"response.content_part.done","output_index":i,"item_id":"msg_1","content_index":0,"part":item["content"][0]}),
+                            &json!({"type":"response.content_part.done","output_index":i,"item_id":protocol::message_id(&self.id),"content_index":0,"part":item["content"][0]}),
                         )
                     }
                     out += &event(
@@ -198,30 +197,39 @@ pub(super) fn forward(
     source: Dialect,
     target: Dialect,
     mut incoming: BoxStream<'static, std::result::Result<Bytes, reqwest::Error>>,
+    names: ToolMap,
 ) -> Response {
     let output = async_stream::stream! {
-    let mut line=Vec::new();let mut state=Convert::default();let mut usage=json!({});let mut done=false;let mut model=None;
-    while let Some(chunk)=incoming.next().await{
-    let Ok(bytes)=chunk else{break};
-    let mut translated=String::new();
-    for b in bytes.iter(){
-    if *b!=b'\n'{if line.len()>=8*1024*1024{yield Err(io::Error::other("Event too large"));return}line.push(*b);continue}
-    let raw=std::mem::take(&mut line);
-    let Some(data)=std::str::from_utf8(&raw).ok().and_then(|l|l.strip_prefix("data:")).map(str::trim) else{continue};
-    if data=="[DONE]"{done=true;continue}
-    let Ok(v)=serde_json::from_str::<Value>(data) else{continue};
-    let item=v.get("response").or_else(||v.get("message")).unwrap_or(&v);
-    if let Some(m)=item["model"].as_str(){model=Some(m.to_owned())}
-    if let Some(map)=item["usage"].as_object(){usage.as_object_mut().unwrap().extend(map.clone())}
-    if matches!(v["type"].as_str(),Some("response.completed"|"response.incomplete"|"message_stop")){done=true}
-    if source!=target{translated+=&state.push(source,&v)}
-    }
-    if source==target{yield Ok(bytes)}else if !translated.is_empty(){yield Ok(Bytes::from(translated))}
-    if done{break}
-    }
-    if !done {s.stats.lock().unwrap().error=Some("Interrupted provider stream.".into());yield Err(io::Error::other("Interrupted provider stream"));return}
-    s.record(&usage,model.as_deref(),true);
-    if source!=target{yield Ok(Bytes::from(state.finish(source,&usage)))}
+        let mut decoder = decode::Decoder::default();
+        let mut stream = decode::Stream::new(source,target);
+        while !stream.done {
+            let (chunk, result) = match incoming.next().await {
+                Some(Ok(bytes)) => {
+                    let result = decoder.push(&bytes, &mut stream);
+                    (Some(bytes), result)
+                }
+                Some(Err(_)) => (None, Err("Interrupted provider stream.")),
+                None => (None, decoder.eof(&mut stream)),
+            };
+            if let Err(message) = result {
+                s.stats.lock().unwrap().failure(message);
+                yield Err(io::Error::other(message));
+                return;
+            }
+            if stream.done {
+                // The peer can drop the body immediately after its last event.
+                // Account for it before yielding that event.
+                s.record(&stream.usage,stream.model.as_deref(),true);
+                if source!=target {
+                    stream.translated+=&stream.state.finish(source,&stream.usage,&names);
+                }
+            }
+            if source==target {
+                if let Some(bytes)=chunk { yield Ok(bytes); }
+            } else if !stream.translated.is_empty() {
+                yield Ok(Bytes::from(std::mem::take(&mut stream.translated)));
+            }
+        }
     };
     sse(Body::from_stream(output))
 }

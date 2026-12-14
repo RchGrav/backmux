@@ -194,6 +194,12 @@ pub(crate) fn replay_notifications_for(rec: &EventRecord, session_id: &str) -> V
             if rec.msg.get("method").and_then(Value::as_str) != Some("session/update") {
                 return Vec::new();
             }
+            // Notices are transient. A join sends one current state and
+            // replay marker independently of the stored history.
+            if matches!(rec.msg["params"]["update"]["sessionUpdate"].as_str(),
+                Some("state_update" | "notice" | "replay_complete")) {
+                return Vec::new();
+            }
             let mut notif = rec.msg.clone();
             attach_backmux_meta(
                 &mut notif,

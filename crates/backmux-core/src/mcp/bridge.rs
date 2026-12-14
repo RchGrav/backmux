@@ -11,7 +11,6 @@
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 #[cfg(unix)]
@@ -22,65 +21,11 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::UnixStream;
 
 use crate::acp::client::AcpError;
-use crate::acp::policy::{BrokerPolicy, PermissionDecision, ToolKind};
 use crate::acp::sock::{bind_unix_socket, connect_unix_socket};
 use crate::mcp::registry::McpError;
 use crate::mcp::{McpServer, McpServerConfig};
 
-/// Host-determined sandbox and policy constraints for a bridged MCP caller.
-/// Derived strictly from the calling broker's own launch/policy state, never
-/// from tool arguments.
-#[derive(Debug, Clone, Default)]
-pub struct CallerSandboxPolicy {
-    pub sandboxed: bool,
-    pub operator: bool,
-    pub launch_policy_name: Option<String>,
-    pub live_policy: Option<Arc<Mutex<BrokerPolicy>>>,
-    pub cwd: Option<PathBuf>,
-    /// Canonical 12-hex record IDs successfully started by this broker via `backmux_delegate`.
-    pub delegated_ids: Arc<Mutex<Vec<String>>>,
-}
-
-impl CallerSandboxPolicy {
-    /// Records a canonical 12-hex ID of a child record started by this broker.
-    pub fn record_delegated_id(&self, id: &str) {
-        if id.len() != 12 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return;
-        }
-        let mut list = self
-            .delegated_ids
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if !list.iter().any(|x| x == id) {
-            list.push(id.to_string());
-        }
-    }
-
-    pub fn delegated_ids_snapshot(&self) -> Vec<String> {
-        self.delegated_ids
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    pub fn delegate_denied(&self) -> bool {
-        self.live_policy.as_ref().is_some_and(|p| {
-            p.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .evaluate(ToolKind::Execute)
-                == PermissionDecision::Deny
-        })
-    }
-
-    pub fn delegate_policy_name(&self) -> Option<String> {
-        if let Some(p) = &self.live_policy {
-            if let BrokerPolicy::Named(spec) = &*p.lock().unwrap_or_else(|e| e.into_inner()) {
-                return Some(spec.name.clone());
-            }
-        }
-        self.launch_policy_name.clone()
-    }
-}
+pub use crate::api::CallerSandboxPolicy;
 
 /// Mount point inside the Linux sandbox holding only `mcp.sock`.
 pub const SANDBOX_MCP_BRIDGE_DIR: &str = "/tmp/.backmux-mcp";

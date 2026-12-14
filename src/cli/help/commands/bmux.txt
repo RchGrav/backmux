@@ -1,0 +1,38 @@
+usage: backmux bmux [<operation> [<json>]]
+
+Run a local API operation
+
+Run backmux bmux to list operation names and descriptions.
+Pass one JSON object as the second argument. The default object is {}.
+Backmux prints the result as JSON.
+
+Check the arguments for one operation
+  backmux bmux bmux.help '{"method":"bmux.sessions.changes"}'
+
+Read inputSchema for the accepted fields. Use example to check the syntax.
+A field outside the schema causes an error before the operation runs.
+
+Read saved sessions
+  backmux bmux agent.history '{"broker":"reviewer"}'
+  backmux bmux agent.events '{"broker":"reviewer","limit":10}'
+
+The session methods also accept their shared action names. If the result
+includes next, use next.action and next.arguments for the next page.
+In the interface, use /bmux next when the result offers another page.
+
+Inspect saved state
+  backmux bmux bmux.providers.list
+  backmux bmux bmux.providers.inspect '{"provider":"venice"}'
+  backmux bmux bmux.usage.summary
+
+Some operations update saved settings or send requests to a provider.
+Review the description before you confirm a paid request.
+Each command starts a new client. A running agent broker has its own
+process record and session history. In the native interface, /bmux keeps
+one client across commands. Attaching through /bmux can transfer control
+away from the visible agent session.
+
+Related commands
+  backmux help provider
+  backmux help models
+  backmux help mcp

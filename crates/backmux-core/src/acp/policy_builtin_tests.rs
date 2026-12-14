@@ -1,6 +1,6 @@
 use super::*;
 use crate::acp::policy::{PermissionDecision, ToolKind};
-use crate::acp::server_policy::named_decision;
+use crate::acp::policy::named_decision;
 
 #[test]
 fn builtin_roles_have_the_documented_sandbox_and_network() {

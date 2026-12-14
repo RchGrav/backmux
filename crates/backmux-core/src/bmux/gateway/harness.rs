@@ -1,6 +1,6 @@
 //! Process-local adapters. Native launches do not enter this module.
 use super::{Gateway, Result, Route};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{path::Path, process::Command};
 pub const RELAY: &str = "_bmux_relay";
 pub fn method(id: &str) -> &'static str {
@@ -10,6 +10,7 @@ pub fn method(id: &str) -> &'static str {
         "codex-acp" | "codex" => "CODEX_HOME · Responses",
         "gemini" => "GOOGLE_GEMINI_BASE_URL · GenAI",
         "cline" => "Cline provider settings · Chat",
+        "glm-acp-agent" => "ACP_GLM_BASE_URL · Chat",
         "qwen-code" => "OPENAI_BASE_URL · Chat",
         "goose" => "GOOSE_PROVIDER · Chat",
         "pi-acp" => "PI_CODING_AGENT_DIR · Chat",
@@ -84,6 +85,9 @@ stream_max_retries = 0
         "cline" => {
             config(".cline/data/settings/providers.json",json!({"version":1,"lastUsedProvider":"openai-compatible","modes":{},"providers":{"openai-compatible":{"settings":{"provider":"openai-compatible","apiKey":key,"model":"bmux","baseUrl":api},"tokenSource":"manual"}}}).to_string())?;
         }
+        "glm-acp-agent" => {
+            cmd.env("Z_AI_API_KEY", key).env("ACP_GLM_BASE_URL", &api);
+        }
         "pi-acp" => {
             config(".pi/agent/models.json",json!({"providers":{"backmux":{"baseUrl":api,"api":"openai-completions","apiKey":key,"models":[{"id":"bmux","name":"Backmux","contextWindow":128000,"maxTokens":8192}]}}}).to_string())?;
             config(
@@ -119,6 +123,36 @@ stream_max_retries = 0
     }
     Ok(())
 }
+
+#[test]
+fn glm_uses_the_local_chat_endpoint_and_session_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new("glm-acp-agent");
+    let id = "glm-acp-agent";
+    assert!(supported(id));
+    setup(&mut cmd, id, "http://127.0.0.1:1234", "test-token", dir.path()).unwrap();
+    let env = |name: &str| {
+        cmd.get_envs()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, value)| value?.to_str())
+    };
+    assert_eq!(env("ACP_GLM_BASE_URL"), Some("http://127.0.0.1:1234/v1"));
+    assert_eq!(env("Z_AI_API_KEY"), Some("test-token"));
+    assert_eq!(env("OPENAI_API_KEY"), None);
+}
+pub(super) async fn connect_gateway(socket: String) -> std::io::Result<tokio::net::UnixStream> {
+    use crate::acp::sock::{connect_unix_socket_io, DIRECT_SUN_PATH_MAX};
+    if socket.len() < DIRECT_SUN_PATH_MAX {
+        return tokio::net::UnixStream::connect(socket).await;
+    }
+    // Keep the directory descriptor or relative working directory valid
+    // through connect, without blocking a runtime worker.
+    let stream = tokio::task::spawn_blocking(move || connect_unix_socket_io(Path::new(&socket)))
+        .await??;
+    stream.set_nonblocking(true)?;
+    tokio::net::UnixStream::from_std(stream)
+}
+
 pub fn relay(args: &[String]) -> Result<i32> {
     let [socket, id, exe, rest @ ..] = args else {
         return Err("Missing relay parameters.".into());
@@ -142,7 +176,7 @@ pub fn relay(args: &[String]) -> Result<i32> {
         while let Ok((mut client, _)) = listener.accept().await {
             let socket = socket.clone();
             tokio::spawn(async move {
-                if let Ok(mut server) = tokio::net::UnixStream::connect(socket).await {
+                if let Ok(mut server) = connect_gateway(socket).await {
                     let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
                 }
             });
@@ -205,7 +239,7 @@ pub fn attach(
     }
     use crate::acp::registry::{find_on_path, resolve_home_dir};
     let cache = resolve_home_dir()?.join(".cache/backmux/eval").join(id);
-    if argv.first().is_some_and(|a| a == "npx") {
+    if argv.first().is_some_and(|a| a == "npx" || Path::new(a).starts_with(cache.join(".npm/_npx"))) {
         let node = find_on_path(&std::env::var("PATH").unwrap_or_default(), "node")
             .and_then(|p| p.canonicalize().ok())
             .ok_or("Install Node.js for this adapter.")?;
@@ -225,6 +259,11 @@ pub fn attach(
     } else {
         socket.to_string_lossy().into_owned()
     };
+    // The broker holds the session lock. A crash can leave its model socket behind.
+    use std::os::unix::fs::FileTypeExt;
+    if socket.symlink_metadata().is_ok_and(|m| m.file_type().is_socket()) {
+        std::fs::remove_file(&socket).map_err(|e| format!("Cannot remove the stale gateway socket. {e}"))?;
+    }
     let gateway = Gateway::start(store, &socket, broker, route.clone(), None, false)?;
     let exe = backmux_bin.ok_or("Missing local Backmux executable.")?;
     argv.splice(
@@ -237,89 +276,7 @@ pub fn attach(
         ],
     );
     env.push(("BMUX_SESSION_TOKEN".into(), gateway.token.clone()));
-    super::providers::write(
-        &store
-            .join("inference/connections")
-            .join(format!("{broker}.json")),
-        &json!({"session":broker,"agent":id,"route":route,"time":super::providers::now()}),
-    )?;
+    crate::bmux::saved::Connection::save(store, broker, id, route)?;
     Ok(gateway)
 }
-pub fn resolve_package(id: &str, cache: &Path, mount: &Path, argv: &mut Vec<String>) -> Result<()> {
-    if argv.is_empty() {
-        return Err("The registry entry has no command.".into());
-    }
-    if argv[0] == "npx" {
-        let (pkg, pin) = argv
-            .get(3)
-            .ok_or("Missing package.")?
-            .rsplit_once('@')
-            .ok_or("Expected pinned package.")?;
-        let mut target = None;
-        for dir in std::fs::read_dir(cache.join(".npm/_npx"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let package = dir.path().join("node_modules").join(pkg);
-            let Some(meta) = std::fs::read(package.join("package.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            else {
-                continue;
-            };
-            if meta["version"] != pin {
-                continue;
-            }
-            let Some(bins) = meta["bin"].as_object() else {
-                continue;
-            };
-            let default = pkg.rsplit('/').next().unwrap();
-            if let Some(bin) = bins
-                .get(default)
-                .or_else(|| bins.values().next())
-                .and_then(|v| v.as_str())
-            {
-                target = Some(
-                    mount
-                        .join(package.strip_prefix(&cache).unwrap())
-                        .join(bin)
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-                break;
-            }
-        }
-        argv.splice(
-            0..4,
-            [target.ok_or("Prepare the pinned npm package before testing offline.")?],
-        );
-    }
-    if matches!(id, "minion-code" | "fast-agent") {
-        let exe = if id == "minion-code" {
-            "minion-code"
-        } else {
-            "fast-agent-acp"
-        };
-        let dir = cache.join(".cache/uv/archive-v0");
-        let path = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|d| d.path().join("bin").join(exe))
-            .find(|p| p.is_file())
-            .ok_or("Prepare the pinned uv package before testing offline.")?;
-        *argv = vec![
-            mount
-                .join(path.strip_prefix(&cache).unwrap())
-                .to_string_lossy()
-                .into_owned(),
-            if id == "minion-code" {
-                "acp".into()
-            } else {
-                "-x".into()
-            },
-        ];
-    }
-    Ok(())
-}
+pub use crate::acp::prepared::resolve_package;

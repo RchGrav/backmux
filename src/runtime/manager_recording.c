@@ -1,13 +1,14 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/recording.h"
 #include "backmux/runtime_internal.h"
-#include "backmux/log_viewer.h"
 #include "backmux/store.h"
 #include <math.h>
 #include "indexed_log.h"
+#include "th_rec.h"
 
 static int copy_log(const struct backmux_store *store, const char *id, FILE *out) {
     char path[BACKMUX_PATH_MAX];
@@ -54,25 +55,9 @@ static bool seconds_offset(const char *text, uint64_t duration, uint64_t *out) {
 
 static bool export_range(struct backmux_recording *recording, int n, char **args,
                          uint64_t *run_start_out, uint64_t *start, uint64_t *end) {
-    uint64_t run = n ? parse_run(args[0]) : 1;
-    if (!run || th_reader_run_range(recording->reader, run, start, end) != TH_OK || *end < *start) return false;
-    uint64_t next_start, next_end;
-    bool has_next = false;
-    if (!n) {
-        while (run < UINT64_MAX && th_reader_run_range(recording->reader, run + 1, &next_start, &next_end) == TH_OK) {
-            run++;
-            *start = next_start;
-            *end = next_end;
-        }
-    } else if (run < UINT64_MAX && th_reader_run_range(recording->reader, run + 1, &next_start, &next_end) == TH_OK) {
-        has_next = true;
-        if (next_start > *start && next_start <= *end) *end = next_start - 1;
-    }
-    if (!has_next) {
-        uint64_t moves_end = backmux_moves_end(&recording->moves);
-        if (moves_end > *end) *end = moves_end;
-    }
-    if (*end < *start) return false;
+    uint64_t run = n ? parse_run(args[0]) : 0;
+    if ((n && !run) ||
+        th_play_select_run(recording->reader, recording->moves.play, run, start, end) != TH_OK) return false;
     *run_start_out = *start;
     if (n == 3) {
         uint64_t from, to, duration = *end - *start;
@@ -293,40 +278,12 @@ static int export_file(const struct backmux_store *store, const char *id, const 
     return rc;
 }
 
-static int list_runs(const struct backmux_store *store, const char *id, bool json) {
-    struct backmux_recording recording;
-    if (open_recording(store, id, &recording) != 0) return -1;
-    if (json) putchar('[');
-    else puts(" RUN  STARTED (UTC)                        DURATION");
-    uint64_t run = 1, start, end, next_start, next_end;
-    uint64_t moves_end = backmux_moves_end(&recording.moves);
-    th_status status;
-    while ((status = th_reader_run_range(recording.reader, run, &start, &end)) == TH_OK) {
-        if (end < start) { status = TH_ERR_CORRUPT; break; }
-        bool has_next = run < UINT64_MAX && th_reader_run_range(recording.reader, run + 1, &next_start, &next_end) == TH_OK;
-        if (!has_next && moves_end > end) end = moves_end;
-        if (json) {
-            printf("%s{\"run\":%" PRIu64 ",\"start_ns\":%" PRIu64 ",\"end_ns\":%" PRIu64 "}",
-                   run == 1 ? "" : ",", run, start, end);
-        } else {
-            char stamp[64] = "";
-            if (start <= INT64_MAX) backmux_format_rfc3339_utc_from_ns((int64_t)start, stamp, sizeof(stamp));
-            printf("%4" PRIu64 "  %-34s %.3fs\n", run, stamp, (double)(end - start) / TH_SECOND_NS);
-        }
-        if (run == UINT64_MAX) { status = TH_ERR_CORRUPT; break; }
-        run++;
-    }
-    if (json) puts("]");
-    backmux_recording_close(&recording);
-    if (status == TH_ERR_NOT_FOUND && !ferror(stdout)) return 0;
-    errno = EINVAL;
-    return -1;
-}
-
 int backmux_manager_recording(const struct backmux_session_item *item, const struct backmux_store *store,
                            const char *home, int argc, char **argv, bool json) {
     if (argc == 2 && !strcmp(argv[0], "runs")) {
-        if (list_runs(store, item->id, json) == 0) return 0;
+        int error = bm_recording_runs(store->log_dir, item->id, json);
+        if (!error) return 0;
+        errno = error;
     } else if (argc >= 4 && !strcmp(argv[0], "export")) {
         bool report = false, saw_crt = false, saw_no_crt = false, saw_html_opt = false;
         struct backmux_html_export_opts html_opts = {
@@ -508,76 +465,4 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
     }
     fprintf(stderr, "backmux: could not %s %s: %s\n", argv[0], argv[1], strerror(errno));
     return 1;
-}
-
-int backmux_mcp_recording(const struct backmux_store *store, char **args) {
-    struct backmux_recording recording;
-    uint64_t run = parse_run(args[1]), ms = parse_run(args[2]), start, end;
-    if (!backmux_valid_id(args[0]) || !run || (!ms && strcmp(args[2], "0")) ||
-        open_recording(store, args[0], &recording) != 0) return 1;
-    struct backmux_snapshot frame = {0};
-    th_cursor cursor;
-    th_seek_result position;
-    int rc = 1;
-    char *range[] = {args[1]};
-    if (export_range(&recording, 1, range, &start, &start, &end) &&
-        ms <= (end - start) / 1000000 &&
-        th_seek_time(recording.reader, start + ms * 1000000, &position) == TH_OK &&
-        position.selected_time_ns >= start && position.selected_time_ns <= end &&
-        backmux_recording_frame(&recording, start + ms * 1000000, false, 80, 24, &frame, &cursor) == 0 &&
-        backmux_secret_mask_frame(store, &frame) == 0) {
-        printf("{\"at_ms\":%" PRIu64 ",\"rows\":%u,\"cols\":%u}%c",
-               (position.selected_time_ns - start) / 1000000, frame.rows, frame.cols, 0);
-        if (!strcmp(args[3], "png")) {
-            struct backmux_render_options opts;
-            backmux_render_options_init(&opts);
-            rc = backmux_snapshot_write_png(&frame, &opts, stdout) != 0;
-        } else rc = backmux_snapshot_write_text(&frame, stdout, !strcmp(args[3], "ruler")) != 0;
-    }
-    backmux_snapshot_free(&frame);
-    backmux_recording_close(&recording);
-    return rc;
-}
-
-/* The broker supplies the masked output of a scope-checked logs command. */
-int backmux_mcp_filter(int argc, char **args) {
-    struct backmux_log_filter_options opts;
-    backmux_log_filter_options_init(&opts);
-    opts.literal = args[0];
-    uint64_t offset = parse_run(args[1]), count = parse_run(args[2]);
-    if (argc > BACKMUX_LOG_VIEWER_MAX_EXAMPLES + 3 || !count || count > 500 || offset > INT64_MAX) return 1;
-    opts.visible_capacity = opts.max_results = count;
-    FILE *file = tmpfile();
-    if (!file) return 1;
-    char *examples[BACKMUX_LOG_VIEWER_MAX_EXAMPLES] = {0};
-    int rc = 1;
-    char buf[16384];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), stdin)))
-        if (fwrite(buf, 1, n, file) != n) goto done;
-    if (ferror(stdin) || fflush(file)) goto done;
-    for (int i = 3; i < argc; i++) {
-        size_t cap = 0;
-        if (fseeko(file, (off_t)parse_run(args[i]), SEEK_SET) ||
-            getline(&examples[i-3], &cap, file) < 0) goto done;
-        examples[i-3][strcspn(examples[i-3], "\r\n")] = 0;
-        opts.exclude_examples[opts.exclude_example_count++] = examples[i-3];
-    }
-    struct backmux_log_filter_result page = {0};
-    if (lseek(fileno(file), (off_t)offset, SEEK_SET) < 0 ||
-        backmux_log_filter_fd(fileno(file), &opts, &page) != 0) goto done;
-    printf("{\"cursor\":\"%jd\",\"eof\":%s,\"lines\":[", (intmax_t)page.next_offset,
-           page.reached_eof ? "true" : "false");
-    for (size_t i = 0; i < page.line_count; i++) {
-        printf("%s{\"id\":\"line-%jd\",\"text\":\"", i ? "," : "", (intmax_t)page.line_offsets[i]);
-        backmux_json_escape(stdout, page.lines[i]);
-        printf("\"}");
-    }
-    puts("]}");
-    backmux_log_filter_result_free(&page);
-    rc = ferror(stdout) ? 1 : 0;
-done:
-    for (int i = 3; i < argc; i++) free(examples[i-3]);
-    fclose(file);
-    return rc;
 }

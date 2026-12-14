@@ -128,7 +128,7 @@ pub(crate) fn run_with_credentials(
     let _lock = lock_broker(&sock_path, &config.id)?;
     let listener = bind_unix_socket(&sock_path)?;
     let remove_sock = |e: AcpError| {
-        reject_pending_clients(&listener, &e.to_string());
+        reject_pending_clients(&listener, &e);
         let _ = std::fs::remove_file(&sock_path);
         e
     };
@@ -175,9 +175,9 @@ pub(crate) fn run_with_credentials(
         .as_ref()
         .map(|b| b.host_dir().to_string_lossy().into_owned());
 
-    let _gateway = route.map(|route| crate::bmux::gateway::harness::attach(
+    let gateway = route.as_ref().map(|route| crate::bmux::gateway::harness::attach(
         &config.store_dir, &config.id, config.harness.as_deref().unwrap_or(""),
-        config.backmux_bin.as_deref(), bridge_dir_str.as_deref(), route, &mut argv, &mut env_pairs,
+        config.backmux_bin.as_deref(), bridge_dir_str.as_deref(), route.clone(), &mut argv, &mut env_pairs,
     )).transpose().map_err(|e|remove_sock(AcpError::Protocol(e)))?;
     let spawned =
         spawn_agent_process(config, &argv, &env_pairs, bridge_dir_str.as_deref()).map_err(remove_sock)?;
@@ -303,7 +303,10 @@ pub(crate) fn run_with_credentials(
         })),
     };
 
-    let res = run_broker_on_streams(
+    let monitor = route.zip(gateway.as_ref()).map(|(route, g)| {
+        crate::bmux::gateway::monitor::Monitor::new(route, Arc::clone(&g.stats))
+    });
+    let res = super::server::run_with_gateway(
         BufReader::new(agent_stdout),
         agent_stdin,
         listener,
@@ -311,6 +314,7 @@ pub(crate) fn run_with_credentials(
         event_log,
         masker,
         opts,
+        monitor,
     );
     #[cfg(unix)]
     drop(sig_guard);

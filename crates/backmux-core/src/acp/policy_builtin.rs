@@ -18,7 +18,7 @@ pub struct RoleSummary {
 pub const BUILTIN_ROLES: [RoleSummary; 3] = [
     RoleSummary {
         name: "default",
-        label: "this folder and the allow-listed sites, in a sandbox",
+        label: "Sandbox · project files and allowed sites",
         can: &[
             "read, change, and run anything in this folder and the added folders",
             "reach the sites on the default allow list (backmux network inspect default)",
@@ -31,7 +31,7 @@ pub const BUILTIN_ROLES: [RoleSummary; 3] = [
     },
     RoleSummary {
         name: "open-network",
-        label: "this folder and any site, in a sandbox",
+        label: "Sandbox · project files and host network",
         can: &[
             "read, change, and run anything in this folder and the added folders",
             "reach any site",
@@ -41,7 +41,7 @@ pub const BUILTIN_ROLES: [RoleSummary; 3] = [
     },
     RoleSummary {
         name: "system",
-        label: "your whole machine, as you, no sandbox",
+        label: "No sandbox · full access as your user",
         can: &[
             "read and change any file you can, run any program, reach any site",
             "work without permission prompts",

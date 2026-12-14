@@ -34,9 +34,10 @@ pub(super) fn format_agent_error_entries(
     message: &str,
 ) -> Vec<TranscriptEntry> {
     let clean = sanitize_agent_text(message);
+    let message = clean.trim_end_matches('.');
     let text = match code {
-        Some(c) => format!("The agent returned an error: {clean} ({c})."),
-        None => format!("The agent returned an error: {clean}."),
+        Some(c) => format!("Agent error · {message} ({c})."),
+        None => format!("Agent error · {message}."),
     };
     let mut entries = vec![TranscriptEntry::Notice(text)];
     if is_auth_required_rpc(code, &clean, None) {
@@ -86,11 +87,7 @@ pub(super) fn last_broker_rpc_error(store: &Path, broker_id: &str) -> Option<(Op
         }
         if let Some(err) = msg.get("error") {
             let code = err.get("code").and_then(Value::as_i64);
-            let text = err
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("agent error");
-            found = Some((code, sanitize_agent_text(text)));
+            found = Some((code, crate::acp::error::rpc_message(err)));
         } else if session_ids.contains(&resp_id) && msg.get("result").is_some() {
             // Startup session succeeded; ignore any later runtime errors.
             return None;
@@ -100,6 +97,18 @@ pub(super) fn last_broker_rpc_error(store: &Path, broker_id: &str) -> Option<(Op
 }
 
 impl Session {
+    /// Some harnesses stream the diagnosis with an explicit error label
+    /// before sending the same detail in their final response.
+    pub(super) fn streamed_error(&self, message: &str) -> bool {
+        use super::transcript_view::DetailItem;
+        let Some(DetailItem::AgentMessage(text)) = self.transcript.items().last() else {
+            return false;
+        };
+        text.trim_end().lines().next_back().is_some_and(|line| {
+            line.trim_start().strip_prefix("[error] ").is_some_and(|s| s == message)
+        })
+    }
+
     /// The connection to the broker ended.
     pub fn closed(&mut self, why: &str) -> Vec<Effect> {
         self.prompts_running = 0;

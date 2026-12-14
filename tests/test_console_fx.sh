@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Exercise console visual effects and pane animation speed:
-# - config validation & defaults (fx, fx-speed 20..100, fx-attach/detach/kill/tui/weather)
+# - config validation & defaults (fx, fx-speed 20..500, fx-attach/detach/kill/tui/weather)
 # - Ctrl-Space p opens the speed slider
 # - prefix + e Effects menu (single-key persistence, never touching slide, Active pane gated by fx)
 # - pane-scoped ripple + resize + formatted output (printf, never matching command echo)
 # - separate altscreen enter (burn) and leave (melt) transitions
 # - user-requested Ctrl-Space k (vortex) on a second pane
-# - Record Manager attach onto single idle shell with fx-kill on (slot reuse without vortex)
+# - Record Manager attach beside the idle shell without terminating it
 # - detach crt-off exit animation preserving unread stdin typed for the outer shell (TCSADRAIN)
 # - zero leaked processes checked BEFORE purge all
 set -euo pipefail
@@ -62,24 +62,29 @@ grep -qx 'fx-speed 10' "$HOME/.config/backmux/config" || fail "Reading the speed
 "$BM" detach --name fxhost --size 100 30 -- "$BM" shell /bin/sh >/dev/null || fail "launch fxhost failed"
 "$BM" wait fxhost --match 'Records' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
 
-for value in 0 9 10 19 101 -1 25.5; do
+for value in 0 9 10 19 501 -1 25.5; do
   if "$BM" config set fx-speed "$value" >/dev/null 2>&1; then fail "fx-speed accepted $value"; fi
 done
-"$BM" send fxhost -k C-Space p
-"$BM" wait fxhost --regex 'Animation speed +100%' --timeout 5000 >/dev/null || fail "Missing speed slider"
+"$BM" send fxhost -k C-Space p --mouse click,75,16
+"$BM" wait fxhost --regex 'Animation speed +500%' --timeout 5000 >/dev/null || fail "Click during menu opening"
+"$BM" send fxhost --mouse click,62,16
+"$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Missing speed slider"
+"$BM" send fxhost --mouse click,75,16 -k Right
+"$BM" wait fxhost --match '500% ━━━━━━━━━━━━━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Maximum speed"
+[ "$("$BM" config get fx-speed)" = 500 ] || fail "Maximum speed did not persist"
 "$BM" send fxhost --mouse press,62,16 --mouse release,62,16
-"$BM" wait fxhost --regex 'Animation speed +45%' --timeout 5000 >/dev/null || fail "Logarithmic midpoint"
+"$BM" wait fxhost --regex 'Animation speed +100%' --timeout 5000 >/dev/null || fail "Logarithmic midpoint"
 "$BM" send fxhost -k Right
-"$BM" wait fxhost --match '48% ━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Step above the midpoint"
+"$BM" wait fxhost --match '113% ━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Step above the midpoint"
 "$BM" send fxhost -k Left
-"$BM" wait fxhost --match '45% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Midpoint knob"
+"$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Midpoint knob"
 "$BM" send fxhost --mouse press,75,16 --mouse drag,49,16 --mouse release,49,16
 "$BM" wait fxhost --regex 'Animation speed +20%' --timeout 5000 >/dev/null || fail "Speed slider drag"
 [ "$("$BM" config get fx-speed)" = 20 ] || fail "Speed drag did not persist"
 "$BM" send fxhost --keys 'Left Right Right Right'
-"$BM" wait fxhost --regex 'Animation speed +24%' --timeout 5000 >/dev/null || fail "Speed keys"
+"$BM" wait fxhost --regex 'Animation speed +29%' --timeout 5000 >/dev/null || fail "Speed keys"
 "$BM" send fxhost -k Enter
-[ "$("$BM" config get fx-speed)" = 24 ] || fail "Speed keys"
+[ "$("$BM" config get fx-speed)" = 29 ] || fail "Speed keys"
 if "$BM" config get slide >/dev/null 2>&1; then fail "Ctrl-Space p changed slide"; fi
 
 # 3. Effects menu (prefix + e): Active pane gated by Special effects Off -> On.
@@ -89,8 +94,8 @@ seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
 
 "$BM" wait fxhost --match 'aurora' --timeout 5000 >/dev/null || fail "missing aurora preview"
 seq="$("$BM" send fxhost --seq --keys "Up Right")"
-"$BM" wait fxhost --since "$seq" --regex 'Animation speed +26%' --timeout 5000 >/dev/null || fail "speed menu"
-[ "$("$BM" config get fx-speed)" = 26 ] || fail "speed menu did not save the change"
+"$BM" wait fxhost --since "$seq" --regex 'Animation speed +33%' --timeout 5000 >/dev/null || fail "speed menu"
+[ "$("$BM" config get fx-speed)" = 33 ] || fail "speed menu did not save the change"
 "$BM" send fxhost --keys "Left Down"
 # Attempting to enable ripple while Special effects is Off must keep Active pane off.
 "$BM" send fxhost --keys "Down Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
@@ -144,14 +149,14 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 "$BM" send fxhost --text 'exit' -k Enter >/dev/null || fail "exit fxhost failed"
 "$BM" wait fxhost --exit --timeout 8000 >/dev/null || fail "fxhost did not exit cleanly"
 
-# 6. Attach key passthrough, Record Manager slot reuse with fx-kill on, and
+# 6. Attach key passthrough, Record Manager placement with fx-kill on, and
 #    detach crt-off preserving unread stdin typed DURING the exit animation.
 "$BM" config set fx-speed fast >/dev/null || fail "set fx-speed fast failed"
 "$BM" detach --name target_proc -- /bin/sh -c 'printf "%s_%s\n" TARGET READY; sleep 30' >/dev/null || fail "launch target_proc failed"
 "$BM" wait target_proc --match 'TARGET_READY' --timeout 5000 >/dev/null || fail "target_proc not ready"
 
 "$BM" detach --name outer --size 100 30 -- /bin/sh >/dev/null || fail "launch outer shell failed"
-"$BM" send outer --text "$BM shell /bin/sh" -k Enter >/dev/null || fail "start nested backmux shell failed"
+"$BM" send outer --text "$BM shell --name nested /bin/sh" -k Enter >/dev/null || fail "start nested backmux shell failed"
 "$BM" wait outer --match 'Records' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "nested backmux shell did not start"; }
 
 "$BM" send outer --text "printf '%s_%s\n' ATTACH KEYOK" -k Enter >/dev/null || fail "send key during attach failed"
@@ -174,8 +179,10 @@ sleep 0.1
 "$BM" wait outer --match 'OUTER_KEPT' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "outer shell did not receive stdin typed during crt-off"; }
 [ -f "$MARKER" ] || fail "marker file was not created by stdin typed during crt-off"
 
-# End target_proc and outer shell cleanly, then assert ZERO leaked processes BEFORE purge all.
-"$BM" end target_proc >/dev/null || fail "end target_proc failed"
+# Ctrl-Space x keeps both processes running. Check the original shell before cleanup.
+"$BM" send nested --text "printf '%s_%s\n' NESTED KEPT" -k Enter || fail "Detached shell unavailable"
+"$BM" wait nested --match NESTED_KEPT --timeout 5000 || fail "Detached shell lost its input"
+"$BM" end nested target_proc >/dev/null || fail "Failed to end detached processes"
 "$BM" send outer --text 'exit' -k Enter >/dev/null || fail "exit outer failed"
 "$BM" wait outer --exit --timeout 8000 >/dev/null || fail "outer did not exit"
 

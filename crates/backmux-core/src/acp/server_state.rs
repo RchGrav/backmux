@@ -36,6 +36,7 @@ pub struct BrokerState {
     pub(crate) agent_tx: AgentWriteTx,
     pub(crate) event_log: EventLog,
     pub(crate) cached_init_result: Value,
+    pub(crate) gateway: Option<crate::bmux::gateway::monitor::Monitor>,
     pub(crate) system_prompt: Option<String>,
     pub(crate) protocol_version: u32,
     pub(crate) session_id: String,
@@ -50,6 +51,9 @@ pub struct BrokerState {
     pub(crate) pending_a2c: PendingA2cQueue,
     /// Agent request IDs of forwarded prompts that have no response yet.
     pub(crate) running_prompts: HashSet<i64>,
+    pub(crate) activities: super::activity::Activities,
+    pub(crate) foreground: super::lifecycle::Foreground,
+    pub(crate) pending_state: Option<Value>,
     /// The `turn_started` record of the running turn.
     pub(crate) turn_record: Option<EventRecord>,
     /// Agent request ID of an in-flight controller `/clear` `session/new` request.
@@ -108,6 +112,7 @@ impl BrokerState {
             agent_tx,
             event_log,
             cached_init_result,
+            gateway: None,
             system_prompt: None,
             protocol_version,
             session_id,
@@ -121,6 +126,9 @@ impl BrokerState {
             in_flight_c2a: HashMap::new(),
             pending_a2c: PendingA2cQueue::default(),
             running_prompts: HashSet::new(),
+            activities: Default::default(),
+            foreground: Default::default(),
+            pending_state: None,
             turn_record: None,
             pending_new_session: None,
             store_dir,
@@ -156,7 +164,7 @@ impl BrokerState {
     /// Adds a connection. It takes a role only when it sends its first
     /// message (`register_client`), so a liveness probe changes nothing.
     pub fn handle_client_connected(&mut self, client_id: ClientId, writer: ClientWriter) {
-        let handle = ClientHandle { writer, role: ClientRole::Observer, joined: false, registered: false, name: None };
+        let handle = ClientHandle { writer, role: ClientRole::Observer, joined: false, standard_resume: false, registered: false, name: None };
         self.clients.insert(client_id, handle);
     }
 
@@ -263,6 +271,7 @@ impl BrokerState {
         self.register_client(client_id);
         let params = val.get("params").cloned();
         match method.as_str() {
+            "$/cancel_request" if id.is_none() => self.withdraw_client_request(client_id, &val["params"]),
             "initialize" => self.handle_initialize(client_id, id, params),
             "_backmux/take_control" => self.handle_take_control(client_id, id),
             "_backmux/set_policy" => self.handle_set_policy(client_id, id, params),
@@ -287,11 +296,27 @@ impl BrokerState {
         let has_id = msg.get("id").is_some();
 
         if has_method && !has_id {
+            if msg["method"] == "$/cancel_request" {
+                return self.withdraw_agent_request(&msg["params"]);
+            }
             let mut notif = msg;
             if notif.get("method").and_then(Value::as_str) == Some("session/update") {
                 attach_backmux_meta(&mut notif, json!({"seq": rec.seq, "ts_ms": rec.ts_ms}));
             }
             self.broadcast_to_joined(&notif);
+            if notif["method"] == "session/update" {
+                let p = &notif["params"];
+                if let Some(sid) = p["sessionId"].as_str() {
+                    if sid == self.session_id || self.activities.child(sid).is_some() {
+                        self.activities.observe(sid, &p["update"]);
+                    }
+                    if sid == self.session_id && self.session_result.is_object() && p["update"]["sessionUpdate"] == "config_option_update"
+                        && p["update"]["configOptions"].is_array() {
+                        self.session_result["configOptions"] = p["update"]["configOptions"].clone();
+                    }
+                }
+                self.observe_foreground(p);
+            }
             return Ok(());
         }
         if has_method && has_id {
@@ -300,12 +325,18 @@ impl BrokerState {
                 return Ok(());
             };
             let params = msg.get("params").cloned().unwrap_or(Value::Null);
-            if method == "session/request_permission"
-                && self.try_auto_answer_permission(&agent_id, &params)
-            {
-                return Ok(());
+            let tool_call = super::activity::permission_call(&params);
+            if method == "session/request_permission" {
+                if params["subject"]["type"] == "tool_call" {
+                    let mut update=tool_call.clone();
+                    if update.is_object() {
+                        update["sessionUpdate"]=json!("tool_call_update");
+                        let sid=params["sessionId"].as_str().unwrap_or(&self.session_id);
+                        self.activities.observe(sid,&update);
+                    }
+                }
+                if self.try_auto_answer_permission(&agent_id, &params) { return Ok(()); }
             }
-            let tool_call = params["toolCall"].clone();
             self.pending_a2c.push(agent_id, method.clone(), params);
             if let Some(cid) = self.joined_controller_id() {
                 self.deliver_pending_a2c(cid);
@@ -322,14 +353,14 @@ impl BrokerState {
             return Ok(());
         }
         if let Some(agent_num) = msg.get("id").and_then(Value::as_i64) {
-            let agent_err = msg.get("error").map(|err| {
-                err.get("message")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| err.to_string())
-            });
+            let agent_err = msg.get("error").map(super::error::rpc_message);
             self.confirm_in_flight_msg(agent_num, agent_err.as_deref());
             let replaced = self.finish_new_session(agent_num, &msg);
+            // Some agents return the updated options only to the requester.
+            // Retain that snapshot for clients that join later.
+            if !replaced && msg["result"]["configOptions"].is_array() && self.session_result.is_object() {
+                self.session_result["configOptions"] = msg["result"]["configOptions"].clone();
+            }
             let turn_ended = self.prompt_answered(agent_num, &msg);
             if let Some((client_id, orig_id)) = self.in_flight_c2a.remove(&agent_num) {
                 let mut resp = msg;
@@ -350,6 +381,13 @@ impl BrokerState {
             return Ok(());
         }
         if self.reject_if_replacing(client_id, method, id.as_ref()) { return Ok(()); }
+        if self.standard_v2() && !self.activities.allowed(&self.session_id, method, &val["params"]) {
+            if let Some(id) = id {
+                self.send_json_to(client_id, &JsonRpcResponse::err(id, -32602,
+                    "The session or activity does not support this request."));
+            }
+            return Ok(());
+        }
 
         let mut agent_id = None;
         if let Some(orig_id) = id {
@@ -385,8 +423,9 @@ impl BrokerState {
             self.prompt_forwarded(Some(client_id), &rec, agent_id);
         }
 
-        // Per ACP, cancelling a turn resolves pending permission requests as cancelled.
-        if method == "session/cancel" {
+        // Standard v2 agents cancel individual requests. Background permissions
+        // can remain open after foreground work ends.
+        if method == "session/cancel" && !self.standard_v2() {
             for perm in self.pending_a2c.drain_permissions() {
                 let outcome = json!({"outcome": "cancelled"});
                 let resp = JsonRpcResponse::ok(perm.agent_id, json!({"outcome": outcome}));

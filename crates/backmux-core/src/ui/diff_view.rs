@@ -10,7 +10,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::diff::{FileDiff, LineKind};
-use super::diff_files::{ChangedFile, SessionDiffs};
+use super::diff_files::{ChangedFile, SessionDiffs, Source};
 use super::diff_panel::{DiffPanel, Focus};
 use super::input_wrap::{char_display_width, display_width};
 
@@ -80,11 +80,18 @@ pub fn diff_panel_rows_for(diffs: &SessionDiffs, width: u16, wrap: bool) -> usiz
     let diff_w = estimated_diff_width(files, width);
     let longest = files
         .iter()
-        .map(|f| diff_visual_layout(&f.diff, diff_w, wrap).total_rows)
+        .map(|f| {
+            let rows = diff_visual_layout(&f.diff, diff_w, wrap).total_rows;
+            if f.source == Source::Text { rows } else {
+                let description = f.description();
+                let label_rows = if wrap { wrap_text_chunks(&description, diff_w.into()).len() } else { 1 };
+                rows + label_rows + 1
+            }
+        })
         .max()
         .unwrap_or(0);
     if width >= SIDE_BY_SIDE {
-        1 + files.len().max(longest)
+        1 + files.len().max(longest).max(2)
     } else {
         1 + files.len().min(STACKED_LIST_ROWS) + 1 + longest
     }
@@ -141,7 +148,7 @@ pub fn render_diff_panel(frame: &mut Frame<'_>, area: Rect, panel: &DiffPanel, d
     let scroll = panel.scroll().min(total.saturating_sub(page));
 
     frame.render_widget(
-        Paragraph::new(title_line(diffs, scroll, page, total, panel)),
+        Paragraph::new(title_line(diffs, scroll, page, total, panel, area.width)),
         Rect { height: 1, ..area },
     );
     frame.render_widget(Paragraph::new(list_lines(files, selected, panel.focus(), list)), list);
@@ -161,6 +168,7 @@ fn title_line(
     page: usize,
     total: usize,
     panel: &DiffPanel,
+    width: u16,
 ) -> Line<'static> {
     let files = diffs.files();
     let added: usize = files.iter().map(|f| f.diff.added).sum();
@@ -175,21 +183,47 @@ fn title_line(
     } else {
         String::new()
     };
-    let wrap_hint = if panel.wrap() { "w wrap:on" } else { "w wrap:off · ←/→ pan" };
+    let width = usize::from(width);
+    let close = if width >= 18 { " · Esc close" } else { " Esc" };
+    let available = width.saturating_sub(display_width(close));
+    let head = Style::default().add_modifier(Modifier::BOLD);
+    let mut title = Line::from(Span::styled(panel.view.label(), head));
+    let count = format!(" · {} {noun}", files.len());
+    if title.width() + display_width(&count) <= available {
+        title.push_span(Span::styled(count, head));
+    }
+    let missing = files.iter().filter(|f| f.source == Source::Metadata).count();
+    let mut spans = vec![Span::raw(" · ")];
+    if missing == files.len() {
+        spans.push(Span::raw("No text patches"));
+    } else {
+        if missing > 0 { spans.push(Span::raw("Known lines ")); }
+        spans.extend([
+            Span::styled(format!("+{added}"), Style::default().fg(Color::Green)),
+            Span::raw(" "),
+            Span::styled(format!("−{removed}"), Style::default().fg(Color::Red)),
+        ]);
+    }
+    if title.width() + spans.iter().map(Span::width).sum::<usize>() <= available {
+        title.spans.extend(spans);
+    }
+    let file = &files[panel.selected().min(files.len() - 1)];
+    let views = if file.has_text() {
+        " · b Before  a After  d Diff"
+    } else if panel.view != super::review::View::Diff {
+        " · d Diff"
+    } else {
+        ""
+    };
     let h_hint = if panel.h_scroll() > 0 { format!(" · col +{}", panel.h_scroll()) } else { String::new() };
-    Line::from(vec![
-        Span::styled(
-            format!("{} · {} {noun} · ", panel.view.label(), files.len()),
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(format!("+{added}"), Style::default().fg(Color::Green)),
-        Span::raw(" "),
-        Span::styled(format!("−{removed}"), Style::default().fg(Color::Red)),
-        Span::styled(
-            format!("{shown}{h_hint} · b Before  a After  d Diff  Backspace agents  Esc close · {wrap_hint}"),
-            dim(),
-        ),
-    ])
+    let wrap = if panel.wrap() { " · w Wrap on" } else { " · w Wrap off  ←/→ Pan" };
+    for hint in [&h_hint, shown.as_str(), views, " · Backspace Sessions", wrap] {
+        if !hint.is_empty() && title.width() + display_width(hint) <= available {
+            title.push_span(Span::styled(hint.to_owned(), dim()));
+        }
+    }
+    title.push_span(Span::styled(close, dim()));
+    title
 }
 
 fn scrollbar_lines(height: usize, scroll: usize, total: usize) -> Vec<Line<'static>> {
@@ -216,11 +250,12 @@ fn scrollbar_lines(height: usize, scroll: usize, total: usize) -> Vec<Line<'stat
 }
 
 fn counts(f: &ChangedFile) -> String {
+    if f.source == Source::Metadata { return f.operation_label().into(); }
     format!("+{} −{}", f.diff.added, f.diff.removed)
 }
 
 fn list_width(f: &ChangedFile) -> usize {
-    2 + f.path.chars().count() + 2 + counts(f).chars().count()
+    2 + display_width(&f.path) + 2 + counts(f).chars().count()
 }
 
 /// One row per file: marker, path (cut from the left), and the counts.
@@ -236,7 +271,7 @@ fn list_lines(files: &[ChangedFile], selected: usize, focus: Focus, area: Rect) 
             let on = i == selected;
             let room = (area.width as usize).saturating_sub(2 + 2 + counts(f).chars().count());
             let path = cut_left(&f.path, room);
-            let pad = room.saturating_sub(path.chars().count());
+            let pad = room.saturating_sub(display_width(&path));
             let mut name = Style::default();
             if on {
                 name = name.add_modifier(if focus == Focus::List {
@@ -245,26 +280,38 @@ fn list_lines(files: &[ChangedFile], selected: usize, focus: Focus, area: Rect) 
                     Modifier::BOLD
                 });
             }
-            Line::from(vec![
+            let mut spans = vec![
                 Span::raw(if on { "▸ " } else { "  " }),
                 Span::styled(path, name),
                 Span::raw(" ".repeat(pad + 2)),
-                Span::styled(format!("+{}", f.diff.added), Style::default().fg(Color::Green)),
-                Span::raw(" "),
-                Span::styled(format!("−{}", f.diff.removed), Style::default().fg(Color::Red)),
-            ])
+            ];
+            if f.source == Source::Metadata {
+                spans.push(Span::styled(f.operation_label(), dim()));
+            } else {
+                spans.extend([
+                    Span::styled(format!("+{}", f.diff.added), Style::default().fg(Color::Green)),
+                    Span::raw(" "),
+                    Span::styled(format!("−{}", f.diff.removed), Style::default().fg(Color::Red)),
+                ]);
+            }
+            Line::from(spans)
         })
         .collect()
 }
 
-/// `text` cut to its last `max` characters, with "…" in front when cut.
+/// Keep the file name visible when a path exceeds the list width.
 fn cut_left(text: &str, max: usize) -> String {
-    let n = text.chars().count();
-    if n <= max {
-        return text.to_string();
+    if max == 0 { return String::new(); }
+    let width = display_width(text);
+    if width <= max { return text.to_owned(); }
+    let mut keep = text.len();
+    let mut used = 1;
+    for (i, c) in text.char_indices().rev() {
+        used += char_display_width(c);
+        if used > max { break; }
+        keep = i;
     }
-    let keep: String = text.chars().skip(n + 1 - max.max(1)).collect();
-    format!("…{keep}")
+    format!("…{}", &text[keep..])
 }
 
 fn line_num_width(diff: &FileDiff) -> usize {
@@ -425,6 +472,15 @@ mod tests {
         (0..height)
             .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
             .collect()
+    }
+
+    #[test]
+    fn compact_titles_fit_complete_hints_at_each_width() {
+        for w in [16, 23, 36, 55, 72, 80, 92, 108, 144] {
+            let title = &screen(w, 10)[0];
+            assert!(title.starts_with("Diff"), "{w} {title}");
+            assert!(title.ends_with(if w >= 18 { "Esc close" } else { "Esc" }), "{w} {title}");
+        }
     }
 
     #[test]

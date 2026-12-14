@@ -6,6 +6,8 @@
 #include "backmux/remote.h"
 #include "remote_internal.h"
 
+#include <sys/file.h>
+
 /* runtime/linked_rename.c - backmux remote rename OLD NEW: a new name for a
  * machine that links this one (docs/linked-workspaces.md, section 11,
  * rule 3). A machine added here is renamed by remote_rename.c. Its link names it from its host name, which <store>/links/
@@ -25,6 +27,66 @@
 static bool exists(const struct backmux_store *store, const char *name, const char *suffix) {
     char path[BACKMUX_PATH_MAX];
     return linked_path(store, name, suffix, path, sizeof(path)) == 0 && backmux_path_exists(path);
+}
+
+/* A concurrent link can arrive between probing a name and binding its
+ * socket. Keep a separate lock for incoming links, including when the host
+ * denies sockets. The outbound .lock contains a PID used by remote unlink. */
+int linked_reserve_name(const struct backmux_store *store, const char *home, const char *from,
+                        char keep[ALIAS_MAX_LEN + 1]) {
+    char key[ALIAS_MAX_LEN + 16], called[ALIAS_MAX_LEN + 2] = "", path[BACKMUX_PATH_MAX];
+    const char *base = from;
+    snprintf(key, sizeof(key), LINKED_NAME_KEY "%s", from);
+    if (home && backmux_settings_get(home, key, called, sizeof(called)) == 0 && backmux_valid_alias(called)) base = called;
+    for (unsigned k = 1; k; k++) {
+        char suffix[16] = "";
+        if (k > 1) snprintf(suffix, sizeof(suffix), "-%u", k);
+        if (backmux_checked_snprintf(keep, ALIAS_MAX_LEN + 1, "%.*s%s",
+                                      ALIAS_MAX_LEN - (int)strlen(suffix), base, suffix) != 0) return -1;
+        struct backmux_remote m;
+        int known = home ? backmux_remote_find(home, keep, &m) : 1;
+        if (known < 0) return -1;
+        if (known == 0) continue;
+        if (linked_path(store, keep, ".incoming", path, sizeof(path)) != 0) return -1;
+        int lock = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (lock < 0) return -1;
+        if (flock(lock, LOCK_EX | LOCK_NB) != 0) {
+            int err = errno;
+            close(lock);
+            if (err == EWOULDBLOCK) continue;
+            errno = err;
+            return -1;
+        }
+        /* An offline link can have messages waiting under this name. */
+        if (exists(store, keep, ".from")) {
+            char *previous = NULL;
+            if (linked_path(store, keep, ".from", path, sizeof(path)) != 0 ||
+                backmux_read_owned_file_capped(path, ALIAS_MAX_LEN + 1, &previous, NULL) != 0) {
+                close(lock);
+                return -1;
+            }
+            bool same = !strcmp(previous, from);
+            free(previous);
+            if (!same) {
+                close(lock);
+                continue;
+            }
+        }
+        /* A running peer from an earlier version has no .incoming lock. */
+        if (exists(store, keep, ".sock")) {
+            char sock[ALIAS_MAX_LEN + 8];
+            snprintf(sock, sizeof(sock), "%s.sock", keep);
+            int other = linked_socket(store, sock, false);
+            if (other >= 0) {
+                close(other);
+                close(lock);
+                continue;
+            }
+        }
+        return lock;
+    }
+    errno = ENOSPC;
+    return -1;
 }
 
 static void drop(const struct backmux_store *store, const char *name, const char *suffix) {

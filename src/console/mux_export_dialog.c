@@ -7,41 +7,31 @@
 #include <math.h>
 #include <stdlib.h>
 
-static bool is_compact(const struct mux *m, enum export_kind kind) {
-    bool is_html = kind == EXPORT_HTML;
-    bool has_crt = kind <= EXPORT_VIDEO;
-    int w = m->tcols > 68 ? 66 : m->tcols - 2;
-    int full_h = is_html ? 20 : (has_crt ? 11 : 10);
-    return m->arows < full_h || (is_html && w < 52);
-}
-
-static bool field_active(const struct mux *m, enum export_kind kind, enum export_field f) {
-    int w = m->tcols > 68 ? 66 : m->tcols - 2;
-    if (w < 22 || m->arows < 9) return false;
-    bool compact = is_compact(m, kind);
-    int inner = w - 4;
-    if (f == EXF_BROWSE) return inner > 18;
+static bool field_active(struct export_layout box, enum export_kind kind, enum export_field f) {
+    if (f == EXF_BROWSE) return box.width - 4 > 18;
     if (f == EXF_FILENAME || f == EXF_DEST) return true;
-    if (f == EXF_SAVE || f == EXF_CANCEL) {
-        if (!compact) return true;
-        int h = m->arows > 10 ? 10 : m->arows - 1;
-        return 8 < h - 1;
-    }
-    if (f == EXF_CRT) {
-        if (kind > EXPORT_VIDEO) return false;
-        if (!compact) return true;
-        int h = m->arows > 10 ? 10 : m->arows - 1;
-        return 6 < h - 1;
-    }
-    if (compact) return false; /* HTML extended fields are not drawn in compact mode */
-    return kind == EXPORT_HTML;
+    if (f == EXF_SAVE || f == EXF_CANCEL) return box.height >= 10;
+    if (f == EXF_CRT) return kind <= EXPORT_VIDEO;
+    return !box.compact && kind == EXPORT_HTML;
 }
 
-static enum export_field next_field(const struct mux *m, enum export_kind kind, enum export_field cur, int dir) {
+struct export_layout mux_export_dialog_layout(struct mux *m) {
+    struct mux_manager *g = m->manager;
+    enum export_kind kind = g->export_kind;
+    int w = m->tcols > 68 ? 66 : m->tcols - 2;
+    int full = kind == EXPORT_HTML ? 20 : kind == EXPORT_VIDEO ? 11 : 10;
+    bool compact = m->arows < full || (kind == EXPORT_HTML && w < 52);
+    int h = compact ? (m->arows > 10 ? 10 : m->arows) : full;
+    struct export_layout box = {w, h, compact};
+    if (!field_active(box, kind, g->export_dlg.focus)) g->export_dlg.focus = EXF_FILENAME;
+    return box;
+}
+
+static enum export_field next_field(struct export_layout box, enum export_kind kind, enum export_field cur, int dir) {
     int f = (int)cur;
     for (int i = 0; i < EXF_COUNT; i++) {
         f = (f + dir + EXF_COUNT) % EXF_COUNT;
-        if (field_active(m, kind, (enum export_field)f)) return (enum export_field)f;
+        if (field_active(box, kind, (enum export_field)f)) return (enum export_field)f;
     }
     return EXF_FILENAME;
 }
@@ -142,11 +132,21 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     uint16_t font = 32;
     if (kind == EXPORT_HTML) {
         if (!parse_speed(dlg->speed_text, &speed)) {
-            snprintf(g->status, sizeof(g->status), "Playback speed must be 0 or 0.001 to 1000.");
+            if (mux_export_dialog_layout(m).compact)
+                snprintf(g->status, sizeof(g->status), "Resize to 54x20 to edit speed.");
+            else {
+                dlg->focus = EXF_SPEED;
+                snprintf(g->status, sizeof(g->status), "Use 0 or a speed from 0.001 to 1000 in either direction.");
+            }
             return;
         }
         if (!parse_font(dlg->font_text, &font)) {
-            snprintf(g->status, sizeof(g->status), "Font size must be Fit or 8 to 128.");
+            if (mux_export_dialog_layout(m).compact)
+                snprintf(g->status, sizeof(g->status), "Resize to 54x20 to edit font size.");
+            else {
+                dlg->focus = EXF_FONT;
+                snprintf(g->status, sizeof(g->status), "Font size must be Fit or 8 to 128.");
+            }
             return;
         }
     }
@@ -270,13 +270,13 @@ void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *ite
         g->export_step = EXPORT_FORMAT;
         return;
     }
-    if (!field_active(m, g->export_kind, dlg->focus)) dlg->focus = EXF_FILENAME;
+    struct export_layout box = mux_export_dialog_layout(m);
     if (tab || arrow == 'B') {
-        dlg->focus = next_field(m, g->export_kind, dlg->focus, 1);
+        dlg->focus = next_field(box, g->export_kind, dlg->focus, 1);
         return;
     }
     if (shift_tab || arrow == 'A') {
-        dlg->focus = next_field(m, g->export_kind, dlg->focus, -1);
+        dlg->focus = next_field(box, g->export_kind, dlg->focus, -1);
         return;
     }
     if (enter) {

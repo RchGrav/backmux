@@ -11,12 +11,13 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::auth::{parse_auth_methods, parse_auth_status_result, supports_auth_status};
 use crate::acp::policy::load_policy;
 use crate::acp::probe_io::{
     read_response_for_id, set_nonblock, wait_stdout_eof, write_rpc, ReadErr, SpawnGate,
 };
 use crate::acp::probe_proc::{spawn_isolated_probe, ProbeGuard};
-use crate::acp::protocol::ERR_UNSUPPORTED_PROTOCOL_VERSION;
+use crate::acp::protocol::{retry_v2, InitializeParams};
 use crate::acp::server_sandbox::{SandboxSpawnError, SandboxSpawnFn};
 
 pub use crate::acp::discover::{discover_and_probe_sandboxed, DiscoveredHarness, DiscoveryReport};
@@ -134,7 +135,7 @@ pub fn check_probe_sandbox(cwd: &Path, sandbox: &ProbeSandbox) -> Result<(), Sig
     }
 }
 
-/// Default per-harness ACP probe timeout (override with `BACKMUX_ACP_PROBE_TIMEOUT_MS`).
+/// Default timeout for discovery or a single ACP sign-in check (override with `BACKMUX_ACP_PROBE_TIMEOUT_MS`).
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 const CLEAN_EXIT_WAIT: Duration = Duration::from_millis(200);
 const ERR_AUTH_REQUIRED: i64 = -32000;
@@ -154,6 +155,10 @@ pub struct AuthMethodInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignInState {
     SignedIn,
+    /// The adapter opened a session but did not confirm authentication.
+    SessionReady,
+    NotChecked,
+    NotRequired,
     SignedOut { auth_methods: Vec<AuthMethodInfo> },
     NeedsAdapter,
     SandboxUnavailable { reason: String, setup_cmd: String },
@@ -162,7 +167,7 @@ pub enum SignInState {
     Unknown(String),
 }
 
-/// Returns the configured per-harness ACP probe timeout (`BACKMUX_ACP_PROBE_TIMEOUT_MS`).
+/// Returns the configured ACP probe timeout (`BACKMUX_ACP_PROBE_TIMEOUT_MS`).
 pub fn probe_timeout() -> Duration {
     std::env::var("BACKMUX_ACP_PROBE_TIMEOUT_MS")
         .ok()
@@ -170,46 +175,6 @@ pub fn probe_timeout() -> Duration {
         .filter(|&ms| ms > 0 && ms <= 60_000)
         .map(Duration::from_millis)
         .unwrap_or(DEFAULT_PROBE_TIMEOUT)
-}
-
-fn parse_auth_methods(result: &Value) -> Vec<AuthMethodInfo> {
-    let Some(arr) = result.get("authMethods").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    arr.iter()
-        .filter_map(|m| {
-            let id = m.get("id").and_then(Value::as_str)?.to_string();
-            let name = m.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
-            let kind = m.get("type").and_then(Value::as_str).unwrap_or("agent").to_string();
-            let args = m
-                .get("args")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                .unwrap_or_default();
-            let env = m
-                .get("env")
-                .and_then(Value::as_object)
-                .map(|o| {
-                    o.iter()
-                        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-                        .collect()
-                })
-                .unwrap_or_default();
-            Some(AuthMethodInfo { id, name, kind, args, env })
-        })
-        .collect()
-}
-
-fn supports_auth_status(result: &Value) -> bool {
-    let cap_auth = result.pointer("/agentCapabilities/auth/status");
-    if cap_auth.is_some_and(|v| v.as_bool() == Some(true) || v.is_object()) {
-        return true;
-    }
-    result
-        .get("_meta")
-        .and_then(|m| m.get("auth_status_supported").or_else(|| m.get("authStatusSupported")))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
 }
 
 /// Unified check for whether an ACP JSON-RPC error indicates sign-in is required.
@@ -240,34 +205,10 @@ pub fn is_auth_required_rpc(code: Option<i64>, message: &str, data: Option<&Valu
         || msg.contains("sign in")
 }
 
-fn is_auth_required_error(err: &Value) -> bool {
+pub(crate) fn is_auth_required_error(err: &Value) -> bool {
     let code = err.get("code").and_then(Value::as_i64);
     let msg = err.get("message").and_then(Value::as_str).unwrap_or("");
     is_auth_required_rpc(code, msg, err.get("data"))
-}
-
-fn parse_auth_status_result(result: &Value, auth_methods: &[AuthMethodInfo]) -> Option<SignInState> {
-    if let Some(b) = result
-        .get("authenticated")
-        .or_else(|| result.get("signedIn"))
-        .and_then(Value::as_bool)
-    {
-        return Some(if b {
-            SignInState::SignedIn
-        } else {
-            SignInState::SignedOut { auth_methods: auth_methods.to_vec() }
-        });
-    }
-    if let Some(s) = result.get("status").and_then(Value::as_str) {
-        let low = s.to_ascii_lowercase();
-        if matches!(low.as_str(), "authenticated" | "signed_in" | "ready") {
-            return Some(SignInState::SignedIn);
-        }
-        if matches!(low.as_str(), "unauthenticated" | "signed_out" | "auth_required" | "expired") {
-            return Some(SignInState::SignedOut { auth_methods: auth_methods.to_vec() });
-        }
-    }
-    None
 }
 
 /// Test-only helper probing one ACP adapter command unsandboxed via ACP.
@@ -319,19 +260,21 @@ pub fn probe_acp_command_with_sandbox(
     let mut next_id = 1u64;
 
     let init_resp = {
-        let mut proto = 1u64;
+        let mut proto = 1u32;
         loop {
             let id = next_id;
             next_id += 1;
+            let mut params = InitializeParams::new(proto, "backmux-probe", env!("CARGO_PKG_VERSION")).wire();
+            if proto == 2 {
+                params["capabilities"]["auth"] = json!({"terminal": {}});
+            } else {
+                params["clientCapabilities"]["auth"] = json!({"terminal": true});
+            }
             let req = json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "method": "initialize",
-                "params": {
-                    "protocolVersion": proto,
-                    "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-                    "clientInfo": {"name": "backmux-probe", "version": env!("CARGO_PKG_VERSION")},
-                }
+                "params": params
             });
             if let Err(e) = write_rpc(&mut stdin, &req) {
                 return SignInState::Unknown(e);
@@ -344,14 +287,9 @@ pub fn probe_acp_command_with_sandbox(
                 Err(ReadErr::Io(e)) => return SignInState::Unknown(e),
             };
             if let Some(err) = resp.get("error") {
-                let code = err.get("code").and_then(Value::as_i64).unwrap_or(0);
-                if code == ERR_UNSUPPORTED_PROTOCOL_VERSION {
-                    if let Some(sup) = err.pointer("/data/supported").and_then(Value::as_u64) {
-                        if sup != proto {
-                            proto = sup;
-                            continue;
-                        }
-                    }
+                if proto == 1 && retry_v2(err) {
+                    proto = 2;
+                    continue;
                 }
                 if is_auth_required_error(err) {
                     return SignInState::SignedOut { auth_methods: Vec::new() };
@@ -364,6 +302,10 @@ pub fn probe_acp_command_with_sandbox(
     };
 
     let init_res = &init_resp["result"];
+    let support = match super::lifecycle::Support::from_init(init_res) {
+        Ok(support) => support,
+        Err(message) => return SignInState::Unknown(message),
+    };
     let auth_methods = parse_auth_methods(init_res);
 
     if supports_auth_status(init_res) {
@@ -419,7 +361,10 @@ pub fn probe_acp_command_with_sandbox(
                     SignInState::Unknown(msg.to_string())
                 }
             } else {
-                if let Some(sid) = resp.pointer("/result/sessionId").and_then(Value::as_str) {
+                let Some(sid) = resp.pointer("/result/sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+                    return SignInState::Unknown("session/new returned no session ID".into());
+                };
+                if support.close {
                     let close_id = id + 1;
                     let close = json!({
                         "jsonrpc": "2.0",
@@ -431,7 +376,7 @@ pub fn probe_acp_command_with_sandbox(
                         let _ = read_response_for_id(stdout_fd, &mut buf, close_id, deadline, cancel);
                     }
                 }
-                SignInState::SignedIn
+                SignInState::SessionReady
             }
         }
         Err(ReadErr::Timeout) => SignInState::TimedOut,

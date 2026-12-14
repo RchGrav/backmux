@@ -19,9 +19,10 @@ recording stay on this machine. backmux connect <address> signs in to a
 new machine with ssh and saves it under its host name.
 
   add <name> -- <command>...
-                 save the machine, or replace its command. The command
-                 must run the shell command given as its last word, as
-                 ssh does.
+                 save a machine or replace its command. The program must
+                 run the shell command supplied as its last argument.
+                 Use one line without control characters. For a longer
+                 command or several lines, specify a script file.
   ls             list the machines: the name, the system found at the last
                  launch or link there, the link's state, and the command
   rm <name>      remove the machine; processes started there are not ended,
@@ -150,10 +151,14 @@ machine, the process stays held for this machine meanwhile. After that,
 the pane closes, and the process returns to the place it left on its
 machine if that place is free.
 
-The link runs both ways. The linked machine lists this machine's processes
-under this machine's host name, attaches them, and runs commands on them
-over the link. A number is added to the host name when the name is taken
-there.
+The link runs both ways. The other machine lists this machine's
+processes under its host name. If another machine uses that name,
+Backmux adds a number such as -2. Each side can attach processes
+and run commands through the link.
+
+On large lists, Backmux shortens command previews to preserve process
+IDs. If the IDs and names alone exceed the list limit, running and
+saved processes take priority over other ended processes.
 
 p on another machine's row plays its recording, and the scrollback and
 playback (Ctrl-Space ,) of an attached pane show that machine's recording.

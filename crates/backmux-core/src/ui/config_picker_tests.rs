@@ -30,7 +30,6 @@ fn option_picker_navigates_and_selects() {
             option_id: "model".into(),
             value: "sonnet".into(),
             value_name: "sonnet".into(),
-            legacy_mode: false,
         }
     );
 }

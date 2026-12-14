@@ -145,13 +145,19 @@ tokens, and gives them to the programs that use them.
    - persisted screen snapshots (`<id>.screen`, `<id>.altscreen`),
    - console message history (`<id>.msgs`).
    Backmux also masks active vault secrets on read or in transit in:
-   - `peek` text and JSON output (including soft-wrapped narrow-pane rows),
+   - plain `peek` text, with a named mask for matching values,
+   - `peek --image`, `--json` and `--ruler` output, with an asterisk in each matching screen cell,
    - `logs` output (streaming across consecutive log records),
    - ACP broker agent stdout, stderr, event logs (`logs/<id>.acp.<N>`), and
      `.msgs` history,
+   - message bodies in `msg --received`, inbox listings, reply waits and `monitor`,
    - MCP broker tool output, `tools/list`, and upstream error messages.
-   Write-time masking uses only the launch's `--secret` values as of launch:
-   values added with `secret set` during a run are not masked on write.
+   The process log writer masks credentials selected at launch.
+   The ACP broker loads its mask when it starts.
+   It checks streamed messages, reasoning and tool text across updates.
+   It decodes terminal output chunks before matching their bytes.
+   A later vault change leaves existing log files and process environments unchanged.
+   The API checks saved events against the current mask when serving `agent.events` pages.
    Saved `.screen` and `.altscreen` snapshots do not mask secrets split across
    hard line breaks, TUI-wrapped rows (where the program positions the cursor
    rather than soft-wrapping), or values that have scrolled partly off screen.
@@ -173,19 +179,16 @@ tokens, and gives them to the programs that use them.
    earlier runs (up to 32 open pipes); once that process ends or the 32-pipe
    limit closes an old pipe, background children still holding those pipes open
    receive `SIGPIPE` on their next write (or `EPIPE` if `SIGPIPE` is ignored).
-   If a vault file exists on disk but cannot be opened or decrypted, Backmux
-   emits a warning on stderr: a process launched with `--secret` fails closed
-   (refusing to print unmasked `peek` or `logs` output), while a process
-   launched without `--secret` warns on stderr and prints output unmasked.
+   If Backmux cannot read an existing vault, it refuses image, JSON, ruler and MCP screen captures.
+   For processes launched with `--secret`, Backmux also refuses plain `peek` and `logs` output.
+   For other processes, a plain text read can print a warning and return unmasked output.
 2. Masking limits: matching is exact-byte only. Secrets shorter than 8 bytes
    are not masked (to avoid garbling normal output). A value split across two
    different pipes (stdout and stderr, or two runs) is not masked.
-   Base64-encoded, URL-encoded, or ANSI-escape-split copies of a secret are
-   not covered.
-3. Not yet masked in this phase: `logs --view` interactive viewer, recordings
-   and exports (`.thst`/`.th5`), chat and inbox transcripts, and rendered
-   `peek --image` PNG files. These surfaces operate on archived or binary
-   streams outside the text-output path and are planned for a follow-up pass.
+   Apart from the terminal data field in ACP updates, arbitrary encodings can prevent a match.
+   Examples include base64, URL encoding and escape sequences inserted into the value.
+3. Treat recordings, exports, chat and inbox transcripts, and the interactive log viewer as sensitive.
+   A masked API response does not remove the original content from storage.
 4. Masking covers what passes through Backmux. It does not cover output
    that an agent reads directly from a command it runs with its own tool.
 

@@ -6,6 +6,7 @@
 #include "backmux_core.h"
 
 struct backmux_remote;
+struct backmux_event_watch;
 
 /* The transport (remote_connect.c): the machine's command line with one more
  * word, a shell command to run there; its stdin and stdout are the link,
@@ -63,7 +64,7 @@ void remote_forget(const char *home, const char *name);
  * not fit. */
 int remote_put_quoted(char *dst, size_t n, size_t *at, const char *word);
 /* Writes path whole or not at all: a temporary file, then a rename. */
-void remote_write_whole(const char *path, const char *text, size_t n);
+bool remote_write_whole(const char *path, const char *text, size_t n);
 
 /* A shell command's start that finds backmux on the machine as the probe
  * does (remote_probe.c), in $b, or says that it is not installed there. */
@@ -88,8 +89,12 @@ int linked_run(const struct backmux_store *store, const char *home, const char *
  * on standard output whenever they change, until standard input ends. */
 int linked_serve(const struct backmux_store *store, const char *from);
 #define LINKED_TOKEN_LEN 16 /* a store's ID, and a stream's token: hex digits */
-/* This store's own ID among linked machines: 16 hex digits, made once and
- * kept in <store>/links/self. Two lists with one ID are one machine. */
+/* The local reader adds a PID line when keeping the list as a store file. */
+#define LINKED_LIST_MAX (MAX_RECORD_BYTES - 32)
+/* Writes one complete list into LINKED_LIST_MAX bytes. Zero on identity failure. */
+size_t linked_list_build(const struct backmux_store *store, const char *home, char *text);
+/* A store keeps its ID in <store>/links/self. Two lists with one ID
+ * represent one machine. */
 int linked_self_id(const struct backmux_store *store, char out[LINKED_TOKEN_LEN + 1]);
 
 /* Console streams (linked_streams.c). */
@@ -114,12 +119,18 @@ int linked_command_back(const struct backmux_store *store, const char *machine, 
 size_t linked_layouts_list(const char *home, char *out, size_t cap);
 
 #define LINKED_CHAT_LOGS 16
+/* Move a renamed log with its original link key under the store lock. */
+void linked_chat_rename(const struct backmux_store *store, const char *from, const char *to);
 struct linked_chat_log {
-    char name[ALIAS_MAX_LEN + 1];
-    off_t sent;     /* -1: not yet looked at */
+    char key[ALIAS_MAX_LEN + 1];
+    dev_t device;
+    ino_t inode;
+    off_t sent;
     off_t tail_end; /* the lines before it were there when the connection began: history */
 };
 struct linked_chat_feed {
+    bool scanned, live; /* finish the initial history before sending new lines */
+    bool pending; /* another batch is ready without a file change */
     int n;
     struct linked_chat_log logs[LINKED_CHAT_LOGS];
 };
@@ -139,6 +150,9 @@ struct linked_person {
     char active[64];            /* chat/NAME.active as last looked at */
     bool looked;
 };
+/* Arm local watches before reading the list, chat and held messages. */
+bool linked_watch_paths(struct backmux_event_watch *w, const struct backmux_store *store,
+                        const char *home, const char *name, const struct linked_person *person);
 size_t linked_person_collect(const struct backmux_store *store, const char *home, const char *keep_as,
                              struct linked_person *p, char *out, size_t cap);
 bool linked_person_line(const struct backmux_store *store, const char *home, const char *keep_as, bool joins,
@@ -186,6 +200,10 @@ void linked_files_forget(const struct backmux_store *store, const char *name);
  * new name. */
 #define LINKED_NAME_KEY "linked-name."
 #define LINKED_RENAMED "renamed\n"
+/* The caller holds the returned descriptor until its listener and list
+ * are removed. A socket alone cannot reserve a name on hosts without IPC. */
+int linked_reserve_name(const struct backmux_store *store, const char *home, const char *from,
+                        char keep[ALIAS_MAX_LEN + 1]);
 int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
 /* backmux NAME typed in a pane a linked machine's terminal holds
  * (linked_open.c). held_by: whether a terminal on another machine holds

@@ -128,7 +128,7 @@ fn narrow_39col_split_wraps_all_setup_lines_without_clipping() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        joined.contains("Pick an agent to install, browse the full registry"),
+        joined.contains("Select an agent to install or use Backmux"),
         "{joined}"
     );
     assert!(joined.contains("/wizard for settings"), "{joined}");
@@ -345,4 +345,23 @@ fn sandbox_unavailable_and_failed_rows_cannot_start_and_root_uses_own_user_messa
     assert!(fr
         .error()
         .is_some_and(|e| e.contains("sandbox volume host path")));
+}
+
+#[test]
+fn going_back_restores_both_the_policy_and_the_agent_selection() {
+    let mut fr = FirstRun::from_report(DiscoveryReport {
+        harnesses: vec![],
+        registry_entries: vec![],
+        allow_local_archive: false,
+        sandbox_error: None,
+    });
+    for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
+        assert_eq!(fr.handle_key(key), FirstRunAction::Stay);
+    }
+    assert_eq!(fr.handle_key(KeyCode::Esc), FirstRunAction::Stay);
+    assert!(matches!(fr.screen(), FirstRunScreen::AskAccess { .. }));
+    assert_eq!(fr.selected(), 1);
+    assert_eq!(fr.handle_key(KeyCode::Esc), FirstRunAction::Stay);
+    assert!(matches!(fr.screen(), FirstRunScreen::NoneInstalled { .. }));
+    assert_eq!(fr.selected(), 2);
 }

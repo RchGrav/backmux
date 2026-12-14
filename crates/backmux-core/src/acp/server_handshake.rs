@@ -2,8 +2,8 @@
 //! durable ACP broker server.
 //!
 //! On restart, reads the previous `sessionId` from the live log segment and
-//! tries `session/resume` (v2) or `session/load` (v1 when `loadSession` is
-//! advertised). On success the broker keeps appending to that segment, and
+//! tries `session/resume` when supported, then `session/load` when advertised.
+//! On success the broker keeps appending to that segment, and
 //! the agent's history-replay `session/update` lines are not logged again,
 //! because the segment already holds them. When recovery is unavailable or
 //! fails, the broker starts the next segment, calls `session/new` there, and
@@ -13,7 +13,8 @@ use std::io::{BufRead, Write};
 
 use serde_json::{json, Value};
 
-use crate::acp::broker::mask_agent_line;
+use crate::acp::masking::Output;
+use std::sync::Arc;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
@@ -34,6 +35,12 @@ pub(crate) struct HandshakeResult {
     pub has_backmux_mcp: bool,
     pub mcp_servers: Vec<McpServerConfig>,
     pub is_new_session: bool,
+    pub state: Option<Value>,
+}
+
+struct Requests {
+    next: i64,
+    state: Option<Value>,
 }
 
 fn write_line<W: Write>(writer: &mut W, val: &Value) -> Result<(), AcpError> {
@@ -45,16 +52,18 @@ fn write_line<W: Write>(writer: &mut W, val: &Value) -> Result<(), AcpError> {
         .map_err(|e| AcpError::Io(format!("failed writing to ACP agent: {e}")))
 }
 
-/// Waits for the response to `expected_id`. With `log_agent_messages` false,
-/// agent notifications and requests are read but not logged (the history
-/// that `session/load` and `session/resume` replay).
-fn wait_for_agent_response<R: BufRead>(
+/// Recovery skips the adapter's copy of history. Retain its current state
+/// separately so the first client sees work that survived a broker restart.
+fn wait_for_agent_response<R: BufRead, W: Write>(
     reader: &mut R,
+    writer: &mut W,
+    requests: &mut Requests,
     expected_id: i64,
     event_log: &mut EventLog,
-    masker: &SecretMasker,
+    masker: &Arc<SecretMasker>,
     log_agent_messages: bool,
 ) -> Result<Value, AcpError> {
+    let mut output = Output::new(masker.clone());
     loop {
         let line = match read_bounded_line_recovering(reader, MAX_LINE_BYTES)
             .map_err(|e| AcpError::Io(e.to_string()))?
@@ -67,13 +76,34 @@ fn wait_for_agent_response<R: BufRead>(
         if trimmed.is_empty() {
             continue;
         }
-        let masked = mask_agent_line(trimmed, masker);
-        let Ok(val) = serde_json::from_str::<Value>(&masked) else {
+        let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
-        if val.get("method").is_some() {
+        let (updates, val) = output.prepare(msg);
+        if log_agent_messages {
+            for pending in updates {
+                event_log.append(EventDir::A2c, pending)?;
+            }
+        }
+        if let Some(method) = val.get("method").and_then(Value::as_str) {
             if log_agent_messages {
-                event_log.append(EventDir::A2c, val)?;
+                event_log.append(EventDir::A2c, val.clone())?;
+            }
+            if let Some(id) = val.get("id") {
+                // No controller can answer until the handshake finishes.
+                // An adapter waiting for a reply would deadlock startup.
+                let reply = match method {
+                    "session/request_permission" => json!({"jsonrpc":"2.0","id":id,
+                        "result":{"outcome":{"outcome":"cancelled"}}}),
+                    _ => json!({"jsonrpc":"2.0","id":id,"error":{
+                        "code":-32601,"message":"Client method unavailable during session setup."}}),
+                };
+                write_line(writer, &reply)?;
+                event_log.append(EventDir::C2a, reply)?;
+            } else if method == "session/update"
+                && val["params"]["update"]["sessionUpdate"] == "state_update"
+            {
+                requests.state = Some(val["params"].clone());
             }
             continue;
         }
@@ -82,12 +112,11 @@ fn wait_for_agent_response<R: BufRead>(
             continue;
         }
         if let Some(err) = msg.get("error") {
-            let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32000);
-            let message = err
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("agent error")
-                .to_string();
+            let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32603);
+            let message = super::error::rpc_message(err);
+            if code == ERR_UNSUPPORTED_PROTOCOL_VERSION && !super::protocol::retry_v2(err) {
+                return Err(AcpError::Protocol(message));
+            }
             return Err(AcpError::Rpc { code, message });
         }
         return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
@@ -112,7 +141,9 @@ fn build_mcp_servers(
                 );
                 Vec::new()
             }
-            None => vec![backmux_mcp_server_config_with_role(&abs_bin, broker_id, role)],
+            None => vec![backmux_mcp_server_config_with_role(
+                &abs_bin, broker_id, role,
+            )],
         },
         None => {
             eprintln!(
@@ -129,14 +160,15 @@ fn send_rpc<R: BufRead, W: Write>(
     agent_in: &mut R,
     agent_out: &mut W,
     event_log: &mut EventLog,
-    masker: &SecretMasker,
-    req_id: &mut i64,
+    masker: &Arc<SecretMasker>,
+    requests: &mut Requests,
     method: &str,
     params: Value,
 ) -> Result<Value, AcpError> {
     let log_agent_messages = !matches!(method, "session/resume" | "session/load");
-    let id = *req_id;
-    *req_id += 1;
+    let id = requests.next;
+    requests.next += 1;
+    requests.state = None;
     let req = JsonRpcRequest::new(JsonRpcId::Number(id), method, Some(params));
     let val = serde_json::to_value(&req).map_err(|e| AcpError::Json(e.to_string()))?;
     let mut logged = val.clone();
@@ -145,7 +177,15 @@ fn send_rpc<R: BufRead, W: Write>(
     }
     event_log.append(EventDir::C2a, logged)?;
     write_line(agent_out, &val)?;
-    wait_for_agent_response(agent_in, id, event_log, masker, log_agent_messages)
+    wait_for_agent_response(
+        agent_in,
+        agent_out,
+        requests,
+        id,
+        event_log,
+        masker,
+        log_agent_messages,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -153,7 +193,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     agent_in: &mut R,
     agent_out: &mut W,
     event_log: &mut EventLog,
-    masker: &SecretMasker,
+    masker: &Arc<SecretMasker>,
     configured_bin: Option<&str>,
     host: Option<&str>,
     broker_id: &str,
@@ -165,7 +205,10 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     system_binding: bool,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
-    let mut next_id: i64 = 1;
+    let mut requests = Requests {
+        next: 1,
+        state: None,
+    };
 
     let init_params = InitializeParams::new(
         ACP_PROTOCOL_VERSION,
@@ -177,9 +220,9 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         agent_out,
         event_log,
         masker,
-        &mut next_id,
+        &mut requests,
         "initialize",
-        serde_json::to_value(init_params).map_err(|e| AcpError::Json(e.to_string()))?,
+        init_params.wire(),
     ) {
         Ok(res) => res,
         Err(AcpError::Rpc { code, .. }) if code == ERR_UNSUPPORTED_PROTOCOL_VERSION => {
@@ -193,28 +236,26 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                 agent_out,
                 event_log,
                 masker,
-                &mut next_id,
+                &mut requests,
                 "initialize",
-                serde_json::to_value(retry_params).map_err(|e| AcpError::Json(e.to_string()))?,
+                retry_params.wire(),
             )?
         }
         Err(e) => return Err(e),
     };
-    let protocol_version = init_result
-        .get("protocolVersion")
-        .and_then(Value::as_u64)
-        .unwrap_or(1) as u32;
-    let load_session_cap = init_result
-        .get("agentCapabilities")
-        .and_then(|c| c.get("loadSession"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let support = super::lifecycle::Support::from_init(&init_result).map_err(AcpError::Protocol)?;
+    let protocol_version = support.version;
 
-    let mut mcp_servers =
-        build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock, role);
+    let mut mcp_servers = if support.stdio {
+        build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock, role)
+    } else {
+        Vec::new()
+    };
     if system_binding && host.is_none() && !sandboxed && mcp_bridge_sock.is_none() {
         for server in &mut mcp_servers {
-            server.args.extend(["--control".into(), "--policy".into(), "system".into()]);
+            server
+                .args
+                .extend(["--control".into(), "--policy".into(), "system".into()]);
             server.env.push(crate::acp::protocol::EnvVar {
                 name: "BACKMUX_MCP_BOUND".into(),
                 value: "1".into(),
@@ -230,15 +271,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
 
     // Attempt restart recovery if a previous sessionId was recorded.
     if let Some(old_sid) = prev_session {
-        let recovery_method = if protocol_version >= 2 {
-            Some("session/resume")
-        } else if load_session_cap {
-            Some("session/load")
-        } else {
-            None
-        };
-
-        if let Some(method) = recovery_method {
+        for method in support.recovery_methods() {
             let params = SessionResumeParams {
                 session_id: old_sid.clone(),
                 cwd: cwd.to_string(),
@@ -252,7 +285,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                 agent_out,
                 event_log,
                 masker,
-                &mut next_id,
+                &mut requests,
                 method,
                 params_val,
             ) {
@@ -262,15 +295,16 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                         protocol_version,
                         session_id: old_sid,
                         session_result: res,
-                        next_agent_req_id: next_id,
+                        next_agent_req_id: requests.next,
+                        state: requests.state,
                         has_backmux_mcp,
                         mcp_servers,
                         is_new_session: false,
                     });
                 }
-                Err(AcpError::Rpc { .. }) => {
-                    // Agent could not recover the old session; fall through to session/new.
-                }
+                // Starting a replacement session cannot fix missing credentials.
+                Err(e @ AcpError::Rpc { code: -32000, .. }) => return Err(e),
+                Err(AcpError::Rpc { .. }) => continue,
                 Err(e) => return Err(e),
             }
         }
@@ -287,13 +321,14 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             agent_out,
             event_log,
             masker,
-            &mut next_id,
+            &mut requests,
             "session/new",
             serde_json::to_value(new_params).map_err(|e| AcpError::Json(e.to_string()))?,
         )?;
         let new_sid = session_result
             .get("sessionId")
             .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 AcpError::Protocol("agent session/new response missing sessionId".into())
             })?
@@ -307,7 +342,8 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             protocol_version,
             session_id: new_sid,
             session_result,
-            next_agent_req_id: next_id,
+            next_agent_req_id: requests.next,
+            state: requests.state,
             has_backmux_mcp,
             mcp_servers,
             is_new_session: true,
@@ -325,13 +361,14 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         agent_out,
         event_log,
         masker,
-        &mut next_id,
+        &mut requests,
         "session/new",
         serde_json::to_value(new_params).map_err(|e| AcpError::Json(e.to_string()))?,
     )?;
     let session_id = session_result
         .get("sessionId")
         .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
         .ok_or_else(|| AcpError::Protocol("agent session/new response missing sessionId".into()))?
         .to_string();
     event_log.append(
@@ -344,7 +381,8 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         protocol_version,
         session_id,
         session_result,
-        next_agent_req_id: next_id,
+        next_agent_req_id: requests.next,
+        state: requests.state,
         has_backmux_mcp,
         mcp_servers,
         is_new_session: true,

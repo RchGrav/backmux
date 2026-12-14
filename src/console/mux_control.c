@@ -61,8 +61,7 @@ static void begin_motion(struct mux *m, int x, int y) {
     } else {
         int base = p->pressed ? 280 + (distance > 110 ? 440 : distance * 4)
                               : 240 + (distance > 110 ? 330 : distance * 3);
-        int pct = g_motion_percent < 10 ? 10 : g_motion_percent > 100 ? 100 : g_motion_percent;
-        int scaled = base * 100 / pct;
+        int scaled = base * 100 / g_motion_percent;
         p->duration = scaled > 2200 ? 2200 : scaled;
     }
     p->start = p->next = m->now;

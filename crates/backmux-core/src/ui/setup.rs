@@ -206,6 +206,13 @@ pub fn is_agent_command(name: &str) -> bool {
         name,
         "mcp"
             | "acp"
+            | "provider"
+            | "models"
+            | "bmux"
+            | "activity"
+            | "changes"
+            | "view"
+            | "context"
             | "agent"
             | "diff"
             | "clear"

@@ -113,18 +113,18 @@ TH_TARGET ?=
 TH_CARGOFLAGS ?=
 TH_TARGET_FLAG := $(if $(TH_TARGET),--target $(TH_TARGET))
 TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
-TH_SRCS := $(wildcard crates/libth/src/*.rs crates/libth/src/rec/*.rs crates/libth/src/rec/*/*.rs crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
+# A module may introduce a directory at any depth. Include every source
+# so a change in a nested module reaches Cargo before the final link.
+rust_sources = $(wildcard $(1)/*.rs) $(foreach dir,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(dir))))
+TH_SRCS := $(call rust_sources,crates/libth/src) $(wildcard crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux_core.a
-CORE_SRCS := crates/backmux-core/src/mcp/actions.json $(wildcard crates/backmux-core/src/*.rs crates/backmux-core/src/*/*.rs crates/backmux-core/src/*/*/*.rs) crates/backmux-core/Cargo.toml $(TH_SRCS)
+CORE_SRCS := crates/backmux-core/src/api/actions.json $(call rust_sources,crates/backmux-core/src) crates/backmux-core/Cargo.toml $(TH_SRCS)
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
-APP_SRCS := $(wildcard crates/backmux-app/src/*.rs) crates/backmux-app/Cargo.toml $(CORE_SRCS)
-# The linker drops what backmux never reaches. Why: the library carries all
-# of Rust's standard library; measured, a static backmux is 1.3 MB smaller
-# with this (10.1 MB, against 4.7 MB before the library). The static link
-# still warns twice about name lookups (getaddrinfo, getpwuid_r) in parts of
-# that standard library that nothing in backmux calls.
+APP_SRCS := $(call rust_sources,crates/backmux-app/src) crates/backmux-app/Cargo.toml $(CORE_SRCS)
+# Discard unreferenced sections from the Rust static libraries.
 ifeq ($(UNAME_S),Darwin)
-TH_SYSLIBS ?= -lSystem -lc -lm -Wl,-dead_strip
+# The application links the Rust TLS platform verifier through a static archive.
+TH_SYSLIBS ?= -lSystem -lc -lm -framework Security -framework CoreFoundation -Wl,-dead_strip
 else
 TH_SYSLIBS ?= -lpthread -ldl -lm -Wl,--gc-sections
 endif
@@ -147,15 +147,22 @@ crates/libth/Cargo.toml:
 	@echo 'backmux: crates/libth is empty. libth is a git submodule: run "git submodule update --init".' >&2
 	@exit 1
 
+# Cargo shares GNU Make's jobserver. The + prefix keeps its descriptors open.
+# Keep -n, -q and -t from starting Cargo when only inspecting the build.
+CARGO_ENV := env -u CFLAGS
+ifeq (,$(strip $(foreach mode,n q t,$(findstring $(mode),$(firstword -$(MAKEFLAGS))))))
+CARGO_ENV := +$(CARGO_ENV)
+endif
+
 # Cargo's C dependencies also link into Rust tools, so keep Backmux's CFLAGS separate.
 $(TH_LIB): $(TH_SRCS)
-	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+	$(CARGO_ENV) $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 
 $(APP_LIB): $(APP_SRCS)
-	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-app $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+	$(CARGO_ENV) $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-app $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 
 $(CORE_LIB): $(CORE_SRCS)
-	env -u CFLAGS $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-core $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+	$(CARGO_ENV) $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-core $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
 
 
 obj/vterm/%.o: third_party/libvterm/src/%.c Makefile
@@ -287,10 +294,10 @@ backmux-test: $(TEST_OBJS) $(APP_LIB) $(TH_LIB)
 # The suite reads recordings back with this (tests/test_record.sh).
 THST_TEXT := target/release/examples/thst_text
 $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
-	env -u CFLAGS $(CARGO) build --locked --release -p libth --example thst_text
+	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example thst_text
 
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
-	@env -u CFLAGS $(CARGO) test --locked -p backmux-app
+	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux-core
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh
@@ -346,7 +353,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 
 # The screen layer without the renderer and the recording frame.
 SCREEN_TEST_SRCS := src/screen/screen.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/screen/snapshot_format.c
-screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
+screen-test: tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/console/overlay.h src/console/mux_utf8.h src/term/line.c $(wildcard include/backmux/*.h) $(VTERM_OBJS)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o screen-test tests/screen_test.c $(SCREEN_TEST_SRCS) src/console/compose.c src/term/line.c $(VTERM_OBJS) -lpthread
 	@./screen-test
 
@@ -358,7 +365,7 @@ crt-frame-test: tests/crt_frame_test.c src/viewer/crt_frame.c src/viewer/crt_fra
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o crt-frame-test tests/crt_frame_test.c src/viewer/crt_frame.c -lm
 	@./crt-frame-test
 
-folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c include/backmux/config.h
+folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h src/console/mux_utf8.h src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c include/backmux/config.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o folder-browser-test tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/mux_field.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c
 	@./folder-browser-test
 
@@ -375,8 +382,11 @@ network-test: tests/network_test.c src/store/networks.c src/store/settings.c src
 obj-test/history-sync.o: src/runtime/shim_apply.c
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -Dfsync=history_test_sync -c -o $@ $<
 
-history-test: tests/history_test.c obj-test/history-sync.o $(TEST_OBJS) $(CORE_LIB) $(TH_LIB)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o obj-test/history-test $< obj-test/history-sync.o $(filter-out obj-test/runtime/shim_apply.o,$(TEST_OBJS)) $(CORE_LIB) $(TH_LIBS)
+# Keep Rust's application entry. The fixture supplies the CLI callback and
+# injects a sync failure into the relay without depending on dead stripping.
+HISTORY_OBJS := $(filter-out obj-test/cli/main.o obj-test/runtime/shim_apply.o,$(TEST_OBJS))
+history-test: tests/history_test.c obj-test/history-sync.o $(HISTORY_OBJS) $(APP_LIB) $(TH_LIB)
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/runtime $(CFLAGS) $(LDFLAGS) -o obj-test/history-test $< obj-test/history-sync.o $(HISTORY_OBJS) $(APP_LIB) $(TH_LIBS)
 	@bin="$$PWD/obj-test/history-test"; dir=$$(mktemp -d) || exit 1; trap 'rm -rf "$$dir"' EXIT; (cd "$$dir" && "$$bin")
 
 shim-oauth-test: tests/shim_oauth_test.c src/runtime/shim_oauth.c src/link/link.c src/platform/open_url.c $(CORE_LIB)
@@ -433,3 +443,16 @@ clean:
 .PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test shim-oauth-test history-test home-test print-version
 
 obj/cli/main.o obj/runtime/commands.o obj-test/cli/main.o obj-test/runtime/commands.o: $(VERSION_STAMP)
+
+# The two Rust profiles have separate target directories. Their C objects
+# share one directory, so a profile switch invalidates every C object.
+PROFILE_STAMP := obj/build-profile
+BUILD_PROFILE := $(if $(filter 1,$(RELEASE_SIZE)),size,default)
+ifneq ($(shell cat $(PROFILE_STAMP) 2>/dev/null),$(BUILD_PROFILE))
+$(PROFILE_STAMP): FORCE
+endif
+$(PROFILE_STAMP):
+	@mkdir -p $(dir $@)
+	@printf '%s\n' '$(BUILD_PROFILE)' > $@.tmp && mv $@.tmp $@
+
+$(sort $(OBJS) $(TEST_OBJS) $(STATIC_OBJS) $(SHIM_OBJS)) obj-test/history-sync.o: $(PROFILE_STAMP)

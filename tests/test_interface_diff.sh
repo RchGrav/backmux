@@ -140,4 +140,36 @@ grep -q 'Diff · ' <<<"$screen" && fail "panel still shown after Ctrl-G: $screen
 [ "$(grep -c '^────' <<<"$screen")" -eq 2 ] || fail "expected two input rules: $screen"
 has "$screen" '^idle · watching' "status line"
 
+# 7. Preview protocol patches and metadata survive a clear and reopening.
+mkdir "$TMP/preview"
+cd "$TMP/preview"
+"$BM" acp --serve --no-sandbox --name preview -- python3 "$ROOT/tests/fake_acp_v2.py" >/dev/null
+"$BM" detach --name ui-preview --size 92 24 -- "$BM" interface -r preview >/dev/null
+expect ui-preview 'idle · controller'
+"$BM" send ui-preview changes --enter
+expect ui-preview 'changes.'
+"$BM" send ui-preview -k C-g
+expect ui-preview 'Diff · 4 files · Known lines +2 −1'
+expect ui-preview '@@ -11,2 +11,3 @@'
+"$BM" send ui-preview -k Down
+expect ui-preview 'Moved from old.svg · No text patch'
+"$BM" send ui-preview -k Escape
+"$BM" send ui-preview /resume --enter
+expect ui-preview 'Resume session'
+"$BM" send ui-preview -k Tab
+expect ui-preview '> changes'
+screen="$("$BM" peek ui-preview)"
+has "$screen" '^ +Final changes\.$' "the revised reply in the preview"
+grep -q 'draftchanges' <<<"$screen" && fail "preview shows the draft: $screen"
+"$BM" send ui-preview -k Escape
+"$BM" send ui-preview /clear --enter
+expect ui-preview 'Started a new session'
+"$BM" send ui-preview /changes --enter
+expect ui-preview 'earlier'
+"$BM" send ui-preview -k Enter
+expect ui-preview 'No file changes reported'
+"$BM" send ui-preview -k Down -k Enter
+expect ui-preview 'Diff · 4 files'
+expect ui-preview 'new_value = 1'
+
 echo "test_interface_diff: PASS"

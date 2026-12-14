@@ -13,11 +13,7 @@ record_field() {
 }
 
 wait_screen() {
-  local i
-  for i in $(seq 1 100); do
-    "$BACKMUX_TEST_BIN" peek "$1" 2>/dev/null | grep -qF -- "$2" && return 0
-    sleep 0.1
-  done
+  "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 10000 >/dev/null && return 0
   echo "the screen of $1 never showed $2:" >&2
   "$BACKMUX_TEST_BIN" peek "$1" >&2 2>&1 || true
   return 1
@@ -51,6 +47,21 @@ test_remote_machines() {
   out=$("$BACKMUX_TEST_BIN" remote ls) || return 1
   grep -q '^box  *not checked  *ssh -p 2222 user@box$' <<<"$out" || { echo "ls: $out" >&2; return 1; }
   grep -q '^other  *not checked  *sh -c$' <<<"$out" || { echo "ls: $out" >&2; return 1; }
+  local message
+  for message in 'bad control' 'no program' 'command length'; do
+    local arg want
+    case "$message" in
+      'bad control') arg=$'two\nlines'; want='remove control characters' ;;
+      'no program') arg=''; want='specify a program' ;;
+      'command length') arg=$(printf '%05000d' 0); want='quoted remote command exceeds' ;;
+    esac
+    if "$BACKMUX_TEST_BIN" remote add box -- "$arg" 2>"$TEST_ROOT/err"; then
+      echo "Saved an invalid command ($message)" >&2
+      return 1
+    fi
+    grep -qF "$want" "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
+  done
+  "$BACKMUX_TEST_BIN" remote ls | grep -q '^box  *not checked  *ssh -p 2222 user@box$' || return 1
   # add again replaces the command, in place
   "$BACKMUX_TEST_BIN" remote add box -- ssh box2 >/dev/null || return 1
   out=$("$BACKMUX_TEST_BIN" remote ls | sed -n 2p)

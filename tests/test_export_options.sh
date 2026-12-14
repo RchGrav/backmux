@@ -156,7 +156,10 @@ fi
 "$BM" send mgr e && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "edit form did not open"
 "$BM" send mgr -k Down -k Down -k Down -k Down -k C-o || fail "open form browser failed"
 "$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "edit form Select Folder did not open"; }
-"$BM" send mgr -k Escape && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "close form browser failed"
+"$BM" resize mgr 40 7 >/dev/null
+"$BM" wait mgr --match 'Resize to 32x15' --timeout 5000 >/dev/null || fail "folder browser has no resize instruction"
+"$BM" send mgr -k Escape && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "the selected field left the editor"
+"$BM" resize mgr 100 28 >/dev/null
 "$BM" send mgr -k Escape && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "close edit form failed"
 
 # 9b. Save Export: Cancel in Select Folder leaves Destination unchanged; New Folder + Select updates it.
@@ -215,6 +218,37 @@ fi
 # 3 Tabs from Filename -> Destination -> Browse -> CRT view (Space toggles [ ] CRT view -> [x] CRT view)
 "$BM" send mgr40 -k Tab -k Tab -k Tab ' ' || fail "mgr40 Tab to CRT failed"
 "$BM" wait mgr40 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek mgr40 >&2; fail "mgr40 compact Tab did not land on CRT view"; }
+# Enter cannot submit an invisible Save Export dialog. Restoring the
+# terminal keeps the draft and the selected field.
+"$BM" send mgr40 -k Tab -k Tab -k Tab -k C-u --text "draft.html"
+"$BM" wait mgr40 --match 'draft.html' --timeout 5000 >/dev/null || fail "draft did not render"
+"$BM" resize mgr40 24 7 >/dev/null
+"$BM" wait mgr40 --match 'Resize to 24x9' --timeout 5000 >/dev/null || fail "missing export resize instruction"
+"$BM" resize mgr40 40 16 >/dev/null
+"$BM" wait mgr40 --match 'draft.html' --timeout 5000 >/dev/null || fail "lost the draft after resizing"
+
+# Esc must return to the format page. Sending it with Enter orders both
+# keys before the next resize, even if the terminal reads them together.
+"$BM" resize mgr40 24 7 >/dev/null
+"$BM" wait mgr40 --match 'Resize to 24x9' --timeout 5000 >/dev/null || fail "save dialog did not display the resize instruction"
+"$BM" send mgr40 -k Enter -k Escape
+"$BM" wait mgr40 --match 'Resize to 24x8' --timeout 5000 >/dev/null || fail "hidden dialog accepted Enter"
+"$BM" resize mgr40 40 16 >/dev/null
+"$BM" wait mgr40 --match 'Choose a file type' --timeout 5000 >/dev/null || fail "format page did not return"
+[ ! -e "$TEST_ROOT/out/exports/draft.html" ] || fail "hidden dialog saved a file"
+"$BM" send mgr40 -k Enter
+"$BM" wait mgr40 --match 'Save Export' --timeout 5000 >/dev/null || fail "save dialog did not reopen"
+
+# Force separate terminal reads by waiting for output from the first
+# write before sending the rest of the check mark.
+printf 'split-\342' | "$BM" send mgr40 -k C-u --stdin
+"$BM" wait mgr40 --match 'split-' --timeout 5000 >/dev/null || fail "first text fragment did not render"
+printf '\234\223-end' | "$BM" send mgr40 --stdin
+"$BM" wait mgr40 --match 'split-✓-end' --timeout 5000 >/dev/null || fail "split UTF-8 input changed"
+"$BM" send mgr40 -k Down -k Down -k Enter
+"$BM" wait mgr40 --match 'Select Folder' --timeout 5000 >/dev/null || fail "browser did not open"
+"$BM" send mgr40 -k Escape -k Escape
+"$BM" wait mgr40 --match 'Choose a file type' --timeout 5000 >/dev/null || fail "two Esc keys did not close both dialogs"
 "$BM" end mgr40 >/dev/null 2>&1 || true
 
 echo "test_export_options: PASS"

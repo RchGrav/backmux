@@ -1,3 +1,4 @@
+use crate::ui::format_ui::price;
 use super::*;
 use crate::ui::format_ui::sanitize_agent_text as clean;
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
@@ -25,21 +26,12 @@ pub(super) fn result(v: &Value) -> String {
         });
     format!("{kind} · {detail}")
 }
-fn mark(v: &Value) -> &str {
+pub(super) fn mark(v: &Value) -> &str {
     match v.as_bool() {
         Some(true) => "yes",
         Some(false) => "no",
         None => "—",
     }
-}
-fn price(v: Option<f64>) -> String {
-    v.map(|x| {
-        format!("${:.6}", x)
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    })
-    .unwrap_or("—".into())
 }
 fn item(name: &str, value: impl Into<String>) -> Line<'static> {
     Line::from(vec![
@@ -123,16 +115,8 @@ impl Browser {
         }
         let y = (e.row - a.y) as usize;
         let x = e.column - a.x;
-        if self.confirm.is_some() {
-            return if y + 1 == a.height as usize {
-                match x {
-                    1..=9 => vec![Char('y')],
-                    13..=22 => vec![Esc],
-                    _ => vec![],
-                }
-            } else {
-                vec![]
-            };
+        if self.page == Page::Review {
+            return self.review_key_at(y, x as usize).into_iter().collect();
         }
         if y == 0 && matches!(self.page, Page::Agents | Page::Models) {
             if x < 8 {
@@ -157,23 +141,6 @@ impl Browser {
                     .chain([Enter])
                     .collect();
             }
-        }
-        if self.page == Page::Review {
-            if y == a.height.saturating_sub(2) as usize {
-                return match x {
-                    1..=14 => vec![Char('t')],
-                    18..=28 => vec![Char('l')],
-                    32..=44 => vec![Enter],
-                    _ => vec![],
-                };
-            }
-            return match y {
-                1 => vec![Char('a')],
-                2 => vec![Char('p')],
-                3 => vec![Char('m')],
-                4 => vec![Char('k')],
-                _ => vec![],
-            };
         }
         let (top, start, end) = self.row.get();
         if y < top || y >= end || x >= self.list_width.get() {
@@ -283,90 +250,7 @@ impl Browser {
                 )));
                 foot.push(hint("Enter Select   / Search   p Providers   Esc Agents"))
             }
-            Page::Review => {
-                head.push(title("Connect to an agent"));
-                let Some(r) = &self.route else { return head };
-                body.push(item(
-                    "Agent",
-                    entry.map(|a| a.display_name()).unwrap_or("Select an agent"),
-                ));
-                body.push(item("Provider", &r.provider));
-                body.push(item("Model", &r.model));
-                let key = self
-                    .keys
-                    .get(self.key)
-                    .map(|(name, mask)| {
-                        let cap = (width as usize)
-                            .saturating_sub(16 + name.len())
-                            .clamp(6, 30);
-                        let mask = if mask.chars().count() > cap {
-                            format!(
-                                "{}{}",
-                                "*".repeat(cap - 5),
-                                mask.chars()
-                                    .skip(mask.chars().count() - 5)
-                                    .collect::<String>()
-                            )
-                        } else {
-                            mask.clone()
-                        };
-                        format!("{name}  {mask}")
-                    })
-                    .unwrap_or_else(|| "No credential selected".into());
-                body.push(item("Credential", key));
-                if height >= 12 {
-                    body.push(item("Directory", self.cwd.to_string_lossy()));
-                    body.push(item("Session", "New · h Resume"))
-                }
-                body.push(item("Route", harness::method(id)));
-                if id == "claude-acp" && height >= 15 && self.note.is_empty() {
-                    body.push(item(
-                        "Permissions",
-                        "Use /mode → Manual if Auto refuses tools.",
-                    ));
-                }
-                if let Some(v) = self.latest(id) {
-                    body.push(item("Last test", result(v)));
-                    if height >= 13 {
-                        body.push(item(
-                            "Evidence",
-                            format!(
-                                "ACP {} · Text {} · Read {} · Edit {} · MCP {}",
-                                mark(&v["acp"]),
-                                mark(&v["text"]),
-                                mark(&v["read"]),
-                                mark(&v["edit"]),
-                                mark(&v["mcp"])
-                            ),
-                        ))
-                    }
-                } else {
-                    body.push(item("Last test", "Untested combination"))
-                }
-                if self.pending.is_none() {
-                    if let Some(c) = self.confirm {
-                        foot.push(Line::styled(
-                            if c == 'l' {
-                                format!(" Live test · USD {} budget", self.budget)
-                            } else {
-                                " Live session · provider charges apply".into()
-                            },
-                            Style::default().fg(Color::Yellow),
-                        ));
-                        foot.push(hint("y Confirm   Esc Cancel"));
-                    } else {
-                        if height >= 13 {
-                            foot.push(hint(
-                                "a Agent   p Provider   m Model   k Credential   b Budget",
-                            ))
-                        }
-                        foot.push(hint("t Offline test   l Live test   Enter Connect"));
-                        foot.push(hint(
-                            "o Simulate   i Prepare adapter   v Compatibility   Esc Agents",
-                        ))
-                    }
-                }
-            }
+            Page::Review => return self.review_lines(entry.copied(), width.into(), height),
             Page::Providers => {
                 head.push(title("Inference providers"));
                 index = self.index;
@@ -390,8 +274,8 @@ impl Browser {
             }
             Page::Budget => {
                 head.push(title("Live test budget"));
-                body.push(item("USD", &self.budget));
-                foot.push(hint("Delete Clear   Enter Apply"))
+                body.push(item("USD", &self.budget_draft));
+                foot.push(hint("Enter Apply   Esc Cancel   Delete Clear"))
             }
             Page::Matrix => {
                 head.push(title(if self.offline_matrix {
@@ -434,22 +318,20 @@ impl Browser {
                 ))
             }
             Page::Usage => {
-                head.push(title("Recent inference · USD when available"));
-                for u in self.usage.iter().take(height) {
-                    body.push(Line::from(format!(
-                        " {} · {} · {} in · {} out · {}",
-                        if u["offline"] == true {
-                            "offline"
-                        } else {
-                            "live"
-                        },
-                        clean(u["model"].as_str().unwrap_or_default()),
-                        u["input"],
-                        u["output"],
-                        price(u["usd"].as_f64())
-                    )))
+                index = self.index;
+                if let Some(usage) = self.usage.as_ref() {
+                    head.push(title(&usage.title()));
+                    let (rows, detail) = usage.lines(index, width.into(), height);
+                    body = rows;
+                    foot = detail;
+                } else {
+                    head.push(title("Inference usage"));
                 }
-                foot.push(hint("Esc Agents"))
+                foot.push(hint(if width >= 44 {
+                    "PgUp/PgDn Page   r Refresh   Esc Agents"
+                } else if width >= 34 {
+                    "PgUp/PgDn Page   r Refresh   Esc"
+                } else {"r Refresh   Esc Back"}))
             }
             Page::Help => {
                 head.push(title("Agent connections"));

@@ -50,6 +50,7 @@ struct backmux_sandbox_mount {
 struct backmux_sandbox_cfg {
     bool enabled;
     bool read_only;
+    bool signal_supervisor; /* ACP sends to one PID. Managed processes receive group signals. */
     struct backmux_sandbox_mount mounts[BACKMUX_SANDBOX_MAX_MOUNTS];
     int mount_count;
     char tmpfs[BACKMUX_SANDBOX_MAX_TMPFS][BACKMUX_PATH_MAX];

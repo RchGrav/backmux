@@ -1,6 +1,7 @@
 /* Record logical stream lines and spatial terminal changes in a libth archive
  * beside the output log. */
 #include "record_internal.h"
+#include "th_rec.h"
 
 /* How long after the last change the broker keeps telling libth the time.
  * libth writes a second two seconds after it ends (A2); four seconds covers
@@ -200,7 +201,8 @@ static struct backmux_recorder *recorder_new(struct backmux_screen *screen, bool
  * in th5 (spooled: SPEC.md A21 in libth). */
 static int recorder_start(struct backmux_recorder *r, uint64_t through, const char *th5, bool spool) {
     r->base_ns = clock_ns(CLOCK_REALTIME);
-    if (r->base_ns < through) r->base_ns = through;
+    if (through == UINT64_MAX) return -1;
+    if (r->base_ns <= through) r->base_ns = through + 1;
     r->steady0_ns = clock_ns(CLOCK_MONOTONIC);
     r->last_ns = r->base_ns;
     r->rows = r->cols = 0;
@@ -216,6 +218,14 @@ static int recorder_start(struct backmux_recorder *r, uint64_t through, const ch
     r->cols = cols;
     uint64_t now = record_now(r);
     if (r->pty) record_moves_open(r, th5, now, spool);
+    if (r->moves) {
+        uint64_t origin;
+        if (th_rec_run_start(r->moves, &origin) != TH_OK || origin < now) return -1;
+        /* Recovery can place the first screen after the last line commit.
+         * Both timelines must start on the same clock. */
+        r->base_ns += origin - now;
+        r->last_ns = now = origin;
+    }
     if (th_begin_run(r->w, now, r->pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) return -1;
     if (text_start(r, now) != 0 || th_commit(r->w) != TH_OK) return -1;
     r->archive_through = now;

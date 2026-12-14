@@ -136,7 +136,7 @@ link_acp_steps() {
 }
 
 test_link_acp() {
-  [ "${BACKMUX_CONSOLE_TRANSPORT:-}" != fifo ] || return 0
+  socket_console_only || return $?
   link_setup || return 1
   local rc=0
   link_acp_steps || rc=$?

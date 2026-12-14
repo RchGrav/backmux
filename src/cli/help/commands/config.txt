@@ -8,7 +8,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           wizard done|skipped, export-crt on|off, export-dest <dir>,
           export-speed <n>, export-font-size fit|8..128,
           export-autoplay on|off, export-loop on|off,
-          export-controls 0..127, fx on|off, fx-speed 20..100,
+          export-controls 0..127, fx on|off, fx-speed 20..500,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB
 
@@ -117,12 +117,12 @@ Read or change user defaults in ~/.config/backmux/config.
     Ctrl-Space e opens the Effects menu to toggle fx, its triggers, active
     pane effects, and previews.
 
-  fx-speed 20..100
-    Set animation speed as a percentage from 20 to 100 (default 100).
+  fx-speed 20..500
+    Set animation speed as a percentage from 20 to 500 (default 100).
     Backmux accepts slow for 50 and fast for 100. It treats saved
     values from 10 to 19 as 20.
     Press Ctrl-Space p to open the slider. Drag it or use Left and Right.
-    The logarithmic scale gives finer control at lower speeds.
+    The logarithmic slider has its midpoint at 100%.
     Changes apply immediately and persist for future terminals.
     The setting affects pane and view movement, zoom, chat movement,
     the agent pointer and visual effects.

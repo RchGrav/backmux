@@ -20,6 +20,7 @@
 use crossterm::event::KeyCode;
 use ratatui::text::Line;
 
+use super::access_picker::{load_role, RoleEntry};
 use super::first_run_view::render_first_run_lines;
 use crate::acp::harnesses::{all_harnesses, same_harness_or_id};
 use crate::acp::probe::{
@@ -38,6 +39,7 @@ pub struct PopularChoice {
     pub id: String,
     pub display_name: String,
     pub install_tag: Option<String>,
+    unavailable: Option<String>,
 }
 
 /// Selected agent action carried into the final `AskStartWith` step.
@@ -69,12 +71,15 @@ pub enum FirstRunScreen {
     NoneInstalled { popular: Vec<PopularChoice> },
     AskAccess {
         choice: FirstRunChoice,
+        roles: Box<[Result<RoleEntry, String>; 2]>,
         previous: Box<FirstRunScreen>,
+        previous_selection: usize,
     },
     AskStartWith {
         choice: FirstRunChoice,
         default_policy: String,
         previous: Box<FirstRunScreen>,
+        previous_selection: usize,
     },
 }
 
@@ -139,20 +144,9 @@ impl FirstRun {
 
     /// Opens the `AskAccess` step after post-sign-in verification
     /// succeeds, preserving `previous` so Esc can return to the earlier screen.
-    pub fn ask_start_with(harness: DiscoveredHarness, previous: FirstRun) -> Self {
-        Self {
-            screen: FirstRunScreen::AskAccess {
-                choice: FirstRunChoice::StartHarness(Box::new(harness)),
-                previous: Box::new(previous.screen),
-            },
-            selected: 0,
-            slash_buf: String::new(),
-            error: None,
-            prefix_label: previous.prefix_label,
-            registry_entries: previous.registry_entries,
-            allow_local_archive: previous.allow_local_archive,
-            sandbox_error: previous.sandbox_error,
-        }
+    pub fn ask_start_with(harness: DiscoveredHarness, mut previous: FirstRun) -> Self {
+        previous.enter_ask_access(FirstRunChoice::StartHarness(Box::new(harness)));
+        previous
     }
 
     /// Sets the configured pane prefix key label (e.g. `"Ctrl-Space"` or `"Ctrl-A"`).
@@ -182,14 +176,14 @@ impl FirstRun {
     /// Transitions from discovery results to the appropriate first-run screen.
     pub fn from_report(report: DiscoveryReport) -> Self {
         let popular = build_popular_choices(&report.registry_entries);
-        let has_signed_in = report
+        let has_ready = report
             .harnesses
             .iter()
-            .any(|h| matches!(h.sign_in, SignInState::SignedIn));
-        let has_needs_adapter = report
+            .any(|h| matches!(h.sign_in, SignInState::SignedIn | SignInState::SessionReady | SignInState::NotRequired));
+        let can_start_unverified = report
             .harnesses
             .iter()
-            .any(|h| matches!(h.sign_in, SignInState::NeedsAdapter));
+            .any(|h| matches!(h.sign_in, SignInState::NeedsAdapter | SignInState::NotChecked));
         let signed_out: Vec<DiscoveredHarness> = report
             .harnesses
             .iter()
@@ -211,12 +205,12 @@ impl FirstRun {
             .cloned()
             .collect();
 
-        // Offer the SignIn screen ONLY when at least one harness explicitly
-        // reported signed out and no harness is signed in or needs an adapter.
+        // Offer sign-in when a harness requested it and no other harness
+        // confirmed access, opened a session or needs an adapter.
         // Timed-out or failed probes stay visible below (never labeled "signed out").
         let screen = if report.harnesses.is_empty() {
             FirstRunScreen::NoneInstalled { popular }
-        } else if !has_signed_in && !has_needs_adapter && !signed_out.is_empty() {
+        } else if !has_ready && !can_start_unverified && !signed_out.is_empty() {
             FirstRunScreen::SignIn {
                 harnesses: signed_out,
                 unresponsive,
@@ -293,11 +287,11 @@ impl FirstRun {
         }
         match code {
             KeyCode::Esc => {
-                if let FirstRunScreen::AskAccess { previous, .. }
-                | FirstRunScreen::AskStartWith { previous, .. } = &self.screen
+                if let FirstRunScreen::AskAccess { previous, previous_selection, .. }
+                | FirstRunScreen::AskStartWith { previous, previous_selection, .. } = &self.screen
                 {
+                    self.selected = *previous_selection;
                     self.screen = (**previous).clone();
-                    self.selected = 0;
                     self.error = None;
                     return FirstRunAction::Stay;
                 }
@@ -331,7 +325,7 @@ impl FirstRun {
 
     /// Renders compact lines fitting within `width` columns.
     pub fn render_lines(&self, width: u16) -> Vec<Line<'static>> {
-        render_first_run_lines(self, width)
+        render_first_run_lines(self, width).lines
     }
 
     fn handle_slash_key(&mut self, code: KeyCode) -> FirstRunAction {
@@ -371,8 +365,17 @@ impl FirstRun {
     }
 
     fn enter_ask_access(&mut self, choice: FirstRunChoice) -> FirstRunAction {
-        let prev = self.screen.clone();
-        self.screen = FirstRunScreen::AskAccess { choice, previous: Box::new(prev) };
+        let home = crate::acp::registry::resolve_home_dir();
+        let roles = ["default", "system"].map(|name| {
+            home.as_ref().map_err(Clone::clone).and_then(|dir| load_role(dir, name))
+        });
+        self.screen = FirstRunScreen::AskAccess {
+            choice,
+            roles: Box::new(roles),
+            previous: Box::new(self.screen.clone()),
+            previous_selection: self.selected,
+        };
+        self.slash_buf.clear();
         self.selected = 0;
         self.error = None;
         FirstRunAction::Stay
@@ -418,6 +421,10 @@ impl FirstRun {
             }
             FirstRunScreen::NoneInstalled { popular } => {
                 if let Some(p) = popular.get(self.selected) {
+                    if let Some(why) = &p.unavailable {
+                        self.error = Some(format!("{} is unavailable ({why}). Select another agent or browse the registry.", p.display_name));
+                        return FirstRunAction::Stay;
+                    }
                     if let Some(err) = self.sandbox_error.clone() {
                         self.error = Some(err);
                         return FirstRunAction::Stay;
@@ -432,10 +439,20 @@ impl FirstRun {
                     FirstRunAction::NoAgents
                 }
             }
-            FirstRunScreen::AskAccess { choice, .. } => {
-                let default_policy = if self.selected == 1 { "system" } else { "default" }.to_string();
-                let prev = self.screen.clone();
-                self.screen = FirstRunScreen::AskStartWith { choice, default_policy, previous: Box::new(prev) };
+            FirstRunScreen::AskAccess { choice, roles, .. } => {
+                let role = match &roles[self.selected] {
+                    Ok(role) => role,
+                    Err(e) => {
+                        self.set_error(e.clone());
+                        return FirstRunAction::Stay;
+                    }
+                };
+                self.screen = FirstRunScreen::AskStartWith {
+                    choice,
+                    default_policy: role.name.clone(),
+                    previous: Box::new(self.screen.clone()),
+                    previous_selection: self.selected,
+                };
                 self.selected = 0;
                 self.error = None;
                 FirstRunAction::Stay
@@ -469,16 +486,20 @@ fn build_popular_choices(entries: &[AgentEntry]) -> Vec<PopularChoice> {
                         AgentAvailability::InstalledNeedsAdapter { .. } => {
                             Some("installed · downloads its adapter when started".to_string())
                         }
-                        AgentAvailability::Unsupported(_) => None,
+                        AgentAvailability::Unsupported(why) => Some(why.clone()),
                     };
                     (e.agent.id.clone(), tag)
                 }
-                None => (spec.registry_id.to_string(), None),
+                None => (spec.registry_id.to_string(), Some("check registry".into())),
             };
             PopularChoice {
                 id,
                 display_name: spec.display_name.to_string(),
                 install_tag,
+                unavailable: entry.and_then(|e| match &e.availability {
+                    AgentAvailability::Unsupported(why) => Some(why.clone()),
+                    _ => None,
+                }),
             }
         })
         .collect()

@@ -115,7 +115,9 @@ fn turn_events_reach_controller_and_observer_and_a_mid_turn_joiner() {
     let at = replayed.iter().position(|m| is_event(m, "turn_started")).expect("turn_started");
     let is_marker = |m: &Value| m["params"]["_meta"]["backmux"]["replay_complete"] == true;
     assert!(at > 0 && replayed[..at].iter().all(|m| !is_marker(m)), "{replayed:?}");
-    assert!(replayed[at + 1..].iter().all(is_marker), "only the markers follow: {replayed:?}");
+    assert!(is_marker(&replayed[at + 1]));
+    assert_eq!(replayed[at + 2]["params"]["update"]["sessionUpdate"], "state_update");
+    assert!(is_marker(&replayed[at + 3]));
     assert_eq!(replayed.iter().filter(|m| is_event(m, "turn_started")).count(), 1);
 
     ctrl.send(&json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "s-tu"}}));
@@ -168,4 +170,58 @@ fn controller_changed_names_both_clients() {
     broker.shutdown_and_join().unwrap();
     let _ = agent.join();
     let _ = fs::remove_dir_all(&store);
+}
+
+#[test]
+fn insertion_keeps_control_and_replay_busy_until_a_single_idle_transition() {
+    let store = temp_store("v2-insertion");
+    let (broker, agent, _) = start_fake(&store, "insert", "s-two", move |m, w| {
+        let state = |sid: &str, name: &str| json!({
+            "jsonrpc":"2.0","method":"session/update",
+            "params":{"sessionId":sid,"update":{"sessionUpdate":"state_update","state":name}}
+        });
+        match m["method"].as_str() {
+            Some("session/prompt") => {
+                writeln!(w, "{}", json!({"jsonrpc":"2.0","id":m["id"],"result":{"messageId":"u1"}})).unwrap();
+                writeln!(w, "{}", state("s-two", "running")).unwrap();
+                writeln!(w, "{}", state("child", "idle")).unwrap();
+                writeln!(w, "{}", state("s-two", "requires_action")).unwrap();
+            }
+            Some("session/cancel") => {
+                let mut idle = state("s-two", "idle");
+                idle["params"]["update"]["stopReason"] = json!("cancelled");
+                writeln!(w, "{idle}\n{idle}").unwrap();
+                writeln!(w, "{}", update("s-two", "after-cancel")).unwrap();
+            }
+            _ => {}
+        }
+    }).unwrap();
+    let mut c = TestClient::connect(&broker.socket_path);
+    join(&mut c, 1, "s-two");
+    send_prompt(&mut c, 2, "s-two", json!([{"type":"text","text":"hello"}]));
+    let (before, ack) = c.recv_until_id(2);
+    assert_eq!(ack["result"]["messageId"], "u1");
+    assert!(before.iter().any(|m| is_event(m, "turn_started")));
+    assert!(!before.iter().any(|m| is_event(m, "turn_ended")));
+    recv_until(&mut c, |m| m["params"]["update"]["state"] == "requires_action");
+
+    let mut late = TestClient::connect(&broker.socket_path);
+    late.send(&json!({"jsonrpc":"2.0","id":3,"method":"initialize","params":{
+        "protocolVersion":2,"info":{"name":"tester","version":"1"},"capabilities":{}
+    }}));
+    assert_eq!(late.recv_until_id(3).1["result"]["_meta"]["backmux"]["activeTurns"], 1);
+    let (snapshot, _) = join(&mut late, 4, "s-two");
+    let updates: Vec<_> = snapshot.iter().filter(|m| m["method"] == "session/update").collect();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0]["params"]["update"]["state"], "requires_action");
+    c.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s-two"}}));
+    for client in [&mut c, &mut late] {
+        let (frames, _) = recv_until(client, |m| m["params"]["update"]["text"] == "after-cancel");
+        let ends: Vec<_> = frames.iter().filter(|m| is_event(m, "turn_ended")).collect();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0]["params"]["event"]["stopReason"], "cancelled");
+    }
+    broker.shutdown_and_join().unwrap();
+    agent.join().unwrap();
+    let _ = fs::remove_dir_all(store);
 }

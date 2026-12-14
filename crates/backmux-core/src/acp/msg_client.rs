@@ -305,7 +305,7 @@ pub(crate) fn send_or_queue_msg_with_timeout(
     let val: Value = serde_json::from_str(resp_line.trim())
         .map_err(|e| AcpError::Json(format!("broker reply parse error: {e}")))?;
     if let Some(err) = val.get("error") {
-        let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32000);
+        let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32603);
         let msg = err
             .get("message")
             .and_then(Value::as_str)

@@ -45,7 +45,7 @@ pub struct LoadedRegistry {
 pub enum PendingTask {
     History {
         rx: Receiver<Result<super::project_history::ResultPage,String>>,
-        cancel: Arc<AtomicBool>,
+        cancel: Arc<crate::acp::probe::CancelPipe>,
     },
     Start {
         agent_id: String,
@@ -189,7 +189,7 @@ impl PendingTask {
                 "Agent startup cancelled."
             }
             Self::History { cancel, .. } => {
-                cancel.store(true, Ordering::Relaxed);
+                cancel.cancel();
                 "History search cancelled."
             }
             Self::RegistryCommand { cancel, .. } => {

@@ -2,12 +2,17 @@
 #define BACKMUX_INDEXED_LOG_H
 
 #include "backmux/output.h"
+#include "backmux/app.h"
 
 struct backmux_secret_masker;
 
 struct backmux_indexed_log {
     int index, log;
     int merged_fd;
+    bm_log_sink sink;
+    void *sink_context;
+    bool stopped;
+    off_t limit;
     struct backmux_secret_masker *masker;
     off_t next, compressed_from;
     uint64_t since, until;

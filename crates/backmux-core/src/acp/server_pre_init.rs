@@ -222,10 +222,7 @@ impl PreInitState {
     /// carry a JSON-RPC `id` with an error response, and sends a
     /// `_backmux/event` (`startup_error`) to clients without a deferred request.
     pub fn fail_startup(&mut self, err: &AcpError) {
-        let (code, message) = match err {
-            AcpError::Rpc { code, message } => (*code, message.clone()),
-            other => (-32603, other.to_string()),
-        };
+        let (code, message) = err.startup_error();
         let mut notified = HashSet::new();
         for (cid, line) in self.deferred.drain(..) {
             let id = serde_json::from_str::<Value>(line.trim())
@@ -473,10 +470,5 @@ pub(crate) fn format_msg_prompt_text(
 }
 
 pub(crate) fn steering_advertised_in(init_result: &Value) -> bool {
-    let Some(meta) = init_result["agentCapabilities"]["_meta"].as_object() else {
-        return false;
-    };
-    meta.get("steering").and_then(Value::as_bool) == Some(true)
-        || meta.get("steering_supported").and_then(Value::as_bool) == Some(true)
-        || meta.get("_session/steering").and_then(Value::as_bool) == Some(true)
+    crate::acp::protocol::steering_extension(&init_result["_meta"], &init_result["agentCapabilities"])
 }

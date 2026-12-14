@@ -6,15 +6,14 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::acp::event_log::{latest_segment, segment_path, EventDir, EventLog};
+use crate::acp::event_log::{segments, segment_path};
 use crate::acp::registry::find_on_path;
 use crate::settings::{setting_in, settings_path};
-use crate::ui::diff::{diff_text, FileDiff};
-use crate::ui::diff_files::{ChangedFile, SessionDiffs};
-use crate::ui::session_mgr::{list_project_sessions, FolderSession};
+use crate::diff::{diff_text, FileDiff};
+use crate::acp::changes::{ChangedFile, SessionDiffs};
+use crate::acp::records::{list_project_sessions, FolderSession};
 
 const MAX_LIVE_FILE_BYTES: u64 = 1024 * 1024;
-const SIMILAR_MAX_TOKENS: usize = 64;
 
 #[derive(Debug, Clone)]
 pub struct TrackedFile {
@@ -24,10 +23,16 @@ pub struct TrackedFile {
     pub recorded_new: String,
     pub live_after: String,
     pub on_disk: bool,
+    pub report: Option<String>,
+    pub operation: &'static str,
     pub diff: FileDiff,
 }
 
 impl TrackedFile {
+    pub fn has_counts(&self) -> bool {
+        self.report.is_none() || !self.diff.hunks.is_empty()
+    }
+
     pub fn first_changed_line(&self) -> usize {
         self.diff
             .hunks
@@ -51,8 +56,7 @@ pub struct AgentChanges {
 }
 
 pub(super) struct LogCacheEntry {
-    pub last_seg: u32,
-    pub last_len: u64,
+    pub stamp: u64,
     pub files: Vec<ChangedFile>,
 }
 
@@ -81,40 +85,25 @@ pub(super) fn scan_store_changes(
         }
         active_ids.insert(info.broker_id.clone());
         let base = logs_dir.join(format!("{}.acp", info.broker_id));
-        let Some(last_seg) = latest_segment(&base).ok().flatten() else {
-            continue;
-        };
-        let last_path = segment_path(&base, last_seg);
-        let last_len = fs::metadata(&last_path).map_or(0, |m| m.len());
-
-        let need_reload = cache
-            .get(&info.broker_id)
-            .is_none_or(|c| c.last_seg != last_seg || c.last_len != last_len);
-        if need_reload {
-            let mut diffs = SessionDiffs::default();
-            for seg in 1..=last_seg {
-                let seg_path = segment_path(&base, seg);
-                let _ = EventLog::stream_from(&seg_path, 0, |ev| {
-                    if ev.dir == EventDir::A2c && ev.msg["method"] == "session/update" {
-                        let u = &ev.msg["params"]["update"];
-                        if matches!(
-                            u["sessionUpdate"].as_str(),
-                            Some("tool_call" | "tool_call_update")
-                        ) {
-                            diffs.note(u);
-                        }
-                    }
-                    true
-                });
+        let Ok(ids) = segments(&base) else { continue; };
+        let Some(&last_seg) = ids.first() else { continue; };
+        // Removing an older segment can change the first reported file text.
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        for &seg in &ids {
+            seg.hash(&mut hash);
+            if let Ok(m) = fs::symlink_metadata(segment_path(&base, seg)) {
+                m.len().hash(&mut hash);
+                m.modified().ok().hash(&mut hash);
             }
-            cache.insert(
-                info.broker_id.clone(),
-                LogCacheEntry {
-                    last_seg,
-                    last_len,
-                    files: diffs.files().to_vec(),
-                },
-            );
+        }
+        let stamp = hash.finish();
+        if cache.get(&info.broker_id).is_none_or(|c| c.stamp != stamp) {
+            let mut diffs = SessionDiffs::default();
+            for seg in ids.into_iter().rev() {
+                let _ = diffs.read_segment(&segment_path(&base, seg));
+            }
+            cache.insert(info.broker_id.clone(), LogCacheEntry { stamp, files: diffs.files().to_vec() });
         }
 
         let Some(entry) = cache.get(&info.broker_id) else {
@@ -123,7 +112,7 @@ pub(super) fn scan_store_changes(
         if entry.files.is_empty() {
             continue;
         }
-        out.push(build_agent_changes(&info, &entry.files, last_seg, last_len, watch_dirs));
+        out.push(build_agent_changes(&info, &entry.files, last_seg, stamp, watch_dirs));
     }
 
     cache.retain(|id, _| active_ids.contains(id));
@@ -140,11 +129,11 @@ fn build_agent_changes(
     info: &FolderSession,
     recorded: &[ChangedFile],
     last_seg: u32,
-    last_len: u64,
+    stamp: u64,
     watch_dirs: &mut BTreeSet<PathBuf>,
 ) -> AgentChanges {
     let cwd = PathBuf::from(&info.cwd);
-    let mut rev_hash: u64 = ((last_seg as u64) << 32) ^ last_len;
+    let mut rev_hash: u64 = ((last_seg as u64) << 32) ^ stamp;
     let mut total_added = 0usize;
     let mut total_removed = 0usize;
     let mut files = Vec::with_capacity(recorded.len());
@@ -156,10 +145,12 @@ fn build_agent_changes(
         } else {
             cwd.join(raw)
         };
-        if let Some(parent) = abs.parent() {
+        if rec.has_text() {
+            if let Some(parent) = abs.parent() {
             if parent.is_dir() {
                 watch_dirs.insert(parent.to_path_buf());
             }
+        }
         }
         let display = abs
             .strip_prefix(&cwd)
@@ -169,9 +160,15 @@ fn build_agent_changes(
             .unwrap_or(&rec.path)
             .to_string();
 
-        let (live_after, on_disk) = match read_live_utf8(&abs) {
-            Some(disk_text) => (disk_text, true),
-            None => (rec.new.clone(), abs.exists()),
+        // A structured change is not an empty before/after pair. Comparing
+        // it to a local file would count every line as a new addition.
+        let (live_after, on_disk) = if rec.has_text() {
+            match read_live_utf8(&abs) {
+                Some(disk_text) => (disk_text, true),
+                None => (rec.new.clone(), abs.exists()),
+            }
+        } else {
+            (String::new(), false)
         };
         rev_hash = fnv64(rev_hash, display.as_bytes());
         rev_hash = fnv64(rev_hash, live_after.as_bytes());
@@ -202,6 +199,8 @@ fn build_agent_changes(
             recorded_new: rec.new.clone(),
             live_after,
             on_disk,
+            report: (!rec.has_text()).then(||rec.description()),
+            operation: rec.operation_label(),
             diff,
         });
     }
@@ -256,43 +255,7 @@ fn fnv64(mut h: u64, bytes: &[u8]) -> u64 {
     h
 }
 
-/// FNV-1a 64-token profile matching `crates/libth/src/ffi_search.rs` and
-/// `src/viewer/filter.c`.
-pub fn similar_profile(s: &str) -> Vec<u32> {
-    let mut out = Vec::new();
-    for tok in s.split(|c: char| !c.is_ascii_alphanumeric()) {
-        if tok.len() < 2 {
-            continue;
-        }
-        let h = tok.bytes().fold(2_166_136_261u32, |acc, b| {
-            (acc ^ u32::from(b.to_ascii_lowercase())).wrapping_mul(16_777_619)
-        });
-        if !out.contains(&h) {
-            out.push(h);
-            if out.len() == SIMILAR_MAX_TOKENS {
-                break;
-            }
-        }
-    }
-    out
-}
-
-/// Dice similarity `>= 0.45` (`40 * common >= 9 * (len_a + len_b)`).
-pub fn is_similar_excluded(exclusions: &[Vec<u32>], line: &str) -> bool {
-    if exclusions.is_empty() {
-        return false;
-    }
-    let p = similar_profile(line);
-    if p.is_empty() {
-        return false;
-    }
-    exclusions.iter().any(|e| {
-        !e.is_empty() && {
-            let common = e.iter().filter(|t| p.contains(t)).count();
-            40 * common >= 9 * (e.len() + p.len())
-        }
-    })
-}
+pub use th::search::{excluded as is_similar_excluded, profile as similar_profile};
 
 /// Resolves the user's preferred terminal editor and builds the launch argv
 /// targeting `line` (1-based) in `abs_path`.

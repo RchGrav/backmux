@@ -126,7 +126,10 @@ int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, 
     struct backmux_snapshot frame = {0};
     th_cursor cursor;
     for (uint64_t at = start; rc == 0;) {
-        if (backmux_recording_frame(r, at, false, 80, 24, &frame, &cursor) != 0) { rc = -1; break; }
+        /* The last interval can contain the entire run. Sampling its
+         * start loses a final switch to the application's screen. */
+        uint64_t sample = end - at <= TH_BEAT_NS ? end : at;
+        if (backmux_recording_frame(r, sample, false, 80, 24, &frame, &cursor) != 0) { rc = -1; break; }
         resolve_palette(&frame, palette[0]);
         int wrote = crt ? frame_crt_image(stream, &cache, &frame, &cursor, at - start, true)
                         : frame_image(stream, &frame, &cursor, at - start, true);

@@ -122,7 +122,9 @@ impl ChangesInbox {
             let f = &ag.files[idx];
             let sel = idx == self.selected;
             let base = if sel { CellRole::Selected } else { CellRole::Normal };
-            let status = if !f.on_disk {
+            let status = if f.report.is_some() {
+                f.operation
+            } else if !f.on_disk {
                 "missing"
             } else if f.diff.added == 0 && f.diff.removed == 0 {
                 "reverted"
@@ -138,11 +140,11 @@ impl ChangesInbox {
                 sp(base, format!("{:<47.47}  ", f.display_path)),
                 sp(
                     if sel { CellRole::SelStatAdd } else { CellRole::StatAdd },
-                    format!("+{:<6} ", f.diff.added),
+                    if f.has_counts() { format!("+{:<6} ", f.diff.added) } else { "—       ".to_owned() },
                 ),
                 sp(
                     if sel { CellRole::SelStatDel } else { CellRole::StatDel },
-                    format!("-{:<8} ", f.diff.removed),
+                    if f.has_counts() { format!("-{:<8} ", f.diff.removed) } else { "—         ".to_owned() },
                 ),
                 sp(if sel { CellRole::Selected } else { CellRole::Dim }, status),
             ]);
@@ -176,10 +178,11 @@ impl ChangesInbox {
         let Some(file) = ag.files.iter().find(|f| f.display_path == path) else {
             return self.render_files(broker_id, rows_cap, _cols_cap, vp);
         };
-        let title = format!(
-            "{} · {} (+{} -{})",
-            ag.title, file.display_path, file.diff.added, file.diff.removed
-        );
+        let title = if file.has_counts() {
+            format!("{} · {} (+{} -{})", ag.title, file.display_path, file.diff.added, file.diff.removed)
+        } else {
+            format!("{} · {} · {}", ag.title, file.display_path, file.operation)
+        };
         let mut rows: Vec<Vec<InboxSpan>> = Vec::with_capacity(rows_cap);
 
         let tab = |active: bool, label: &str| {
@@ -238,7 +241,11 @@ impl ChangesInbox {
         if vis.is_empty() {
             rows.push(vec![sp(
                 CellRole::Dim,
-                if mode == FileMode::Before && file.old.is_none() {
+                if file.report.is_some() && mode != FileMode::Diff {
+                    "  The agent did not supply full file text."
+                } else if !file.has_counts() {
+                    "  The agent reported the operation without a usable text patch."
+                } else if mode == FileMode::Before && file.old.is_none() {
                     "  New file (Before was empty)."
                 } else if !self.filter_query.is_empty() || !self.exclusions.is_empty() {
                     "  No lines match the active filter. Press c to clear."

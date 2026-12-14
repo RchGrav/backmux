@@ -71,10 +71,8 @@ pub fn prepare(entry: &AgentEntry) -> Result<()> {
                 .and_then(Path::parent)
                 .filter(|d| d.join("bin/npm").exists() && *d != Path::new("/"))
                 .ok_or("Install npm with Node.js.")?;
-            let pkg = argv
-                .get(3)
-                .filter(|s| !s.starts_with('-'))
-                .ok_or("Missing approved package.")?;
+            crate::acp::prepared::npm_pin(argv)?;
+            let pkg = &argv[3];
             cmd.arg("--ro-bind")
                 .arg(dir)
                 .args([

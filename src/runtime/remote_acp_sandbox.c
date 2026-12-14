@@ -394,6 +394,7 @@ int remote_acp_sandbox_spawn(void *vctx,
         sigaddset(&block_set, SIGUSR2);
         sigaddset(&block_set, SIGTERM);
         (void)sigprocmask(SIG_BLOCK, &block_set, NULL);
+        sb->signal_supervisor = true;
         (void)prctl(PR_SET_PDEATHSIG, SIGUSR2);
         if (getppid() != parent_pid) _exit(1);
 #else

@@ -1,83 +1,17 @@
-"""Exercise the direct server and broker in the test runner's temporary store."""
-import base64
+"""Exercise the action catalog in a temporary Backmux store."""
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 
-PREFERENCE = ("You are an agent operating within Backmux. Prefer Backmux MCP tools for tasks they support, "
-              "falling back to your harness's native tools when necessary.")
-binary = str(Path(sys.argv[1]).resolve())
-if "TEST_ROOT" not in os.environ or Path.home() != Path(os.environ["BACKMUX_ACTOR_HOME"]):
-    sys.exit("Run this test through tests/test_backmux.sh in a temporary home.")
+from mcp_collaboration import collaboration, messages
+from mcp_credentials import attached_session, credentials
+from mcp_driver import Client, PREFERENCE, binary, cli
 
 
-def cli(*args, **options):
-    return subprocess.run([binary, *args], check=True, capture_output=True,
-                          timeout=10, text=True, **options).stdout.strip()
-
-
-class Client:
-    def __init__(self, *args, env=None):
-        self.proc = subprocess.Popen([binary, "mcp", *args], stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, text=True, env=env)
-        self.seq = 0
-        init = self.request("initialize")["result"]
-        assert init["instructions"].startswith(PREFERENCE + "\n\n"), init
-        self.proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-        self.request("ping")
-
-    def request(self, method, **params):
-        self.seq += 1
-        req = dict(jsonrpc="2.0", id=self.seq, method=method, params=params)
-        self.proc.stdin.write(json.dumps(req) + "\n")
-        self.proc.stdin.flush()
-        msg = json.loads(self.proc.stdout.readline())
-        assert msg["id"] == self.seq, msg
-        return msg
-
-    def tool(self, tool, **args):
-        msg = self.request("tools/call", name=tool, arguments=args)
-        assert "result" in msg, msg
-        result = msg["result"]
-        self.blocks = result["content"]
-        self.error = result.get("isError", False)
-        return self.blocks[0]["text"]
-
-    def action(self, action, *, expect="ok", background=None, **args):
-        params = dict(target="backmux", action=action, arguments=args)
-        if background is not None:
-            params["background"] = background
-        r = json.loads(self.tool("backmux_call", **params))
-        assert r["status"] == expect, (action, r)
-        assert self.error == (expect not in ("ok", "accepted", "queued")), r
-        return r
-
-    def invalid(self, **args):
-        msg = self.request("tools/call", name="backmux_call",
-                           arguments=dict(target="backmux", **args))
-        assert msg["error"]["code"] == -32602, msg
-
-    def image(self):
-        _, block = self.blocks
-        assert block["type"] == "image" and block["mimeType"] == "image/png"
-        png = base64.b64decode(block["data"], validate=True)
-        assert png.startswith(b"\x89PNG\r\n\x1a\n") and png.endswith(b"IEND\xaeB`\x82")
-        return png
-
-    def follow(self, handle):
-        cursor = "1"
-        while True:
-            r = self.action("operation.read", id=handle, cursor=cursor, wait_ms=5000)
-            assert r["cursor"] != cursor, r
-            cursor = r["cursor"]
-            if r["data"]["state"] != "running":
-                return r["data"]["result"]
-
-    def close(self):
-        self.proc.stdin.close()
-        assert self.proc.wait(timeout=5) == 0
+FIFO_REQUESTED = os.getenv("BACKMUX_CONSOLE_TRANSPORT") == "fifo"
+SOCKETS_DENIED = bool(os.getenv("BACKMUX_TEST_SOCKETS_DENIED"))
+CAN_BROKER = not (FIFO_REQUESTED or SOCKETS_DENIED)
 
 
 def discovery():
@@ -101,6 +35,8 @@ def discovery():
     client.invalid(action="process.list", machine="local")
     client.invalid(args=["list"], action="process.list")
     client.invalid(action="step", arguments=dict(target="x", events=[]))
+    error = client.invalid(action="step", arguments=dict(target="x", events=[{"mouse": "click,18,6"}]))
+    assert "events[0].mouse" in error and "col and row" in error and "click,18,6" not in error
     client.invalid(action="send", arguments=dict(target="x", events=[{"text": "x", "extra": 1}]))
     client.invalid(action="resize", arguments=dict(target="x", cols=20, rows=0))
     client.invalid(action="wait", arguments={"target": "x", "when": {"match": "x", "regex": "x"}})
@@ -112,7 +48,49 @@ def discovery():
     client.invalid(args=["run", "--secret", "KEY=demo", "env"])
     spec = json.loads(client.tool("backmux_describe", target="backmux", action="step"))
     assert spec["inputSchema"]["required"] == ["target", "events"] and "verb" not in spec
-    assert "wait" in client.tool("backmux_describe", target="backmux", action="cli.wait")
+    for name in client.tool("backmux_catalog", group="cli").splitlines():
+        spec = json.loads(client.tool("backmux_describe", target="backmux", action=name))
+        assert spec["name"] == name
+        assert spec["usage"].strip() == cli("help", "--full", name.removeprefix("cli.")), name
+    alias = json.loads(cli("bmux", "bmux.help", '{"method":"bmux.sessions.changes"}'))
+    assert alias["action"] == "agent.changes"
+    shared = json.loads(client.tool("backmux_describe", target="backmux", action=alias["action"]))
+    for field in ("inputSchema", "example", "returns"):
+        assert alias[field] == shared[field], alias
+    client.invalid(action="bmux.help")
+
+
+def pending_reads(op):
+    # A read deadline returns the current cursor. Cancelling the JSON-RPC
+    # request releases its slot without cancelling the operation.
+    current = action("operation.read", id=op, cursor="1", wait_ms=10)
+    assert current["cursor"] == "1" and current["data"]["state"] == "running", current
+    requests = []
+    for index in range(16):
+        client.seq += 1
+        request_id = client.seq if index % 2 else f"reader-{index}"
+        requests.append(request_id)
+        req = dict(jsonrpc="2.0", id=request_id, method="tools/call",
+                   params=dict(name="backmux_call", arguments=dict(
+                       target="backmux", action="operation.read", background=False,
+                       arguments=dict(id=op, cursor="1", wait_ms=15000))))
+        client.proc.stdin.write(json.dumps(req) + "\n")
+
+    def cancel(request_id, reason):
+        msg = dict(jsonrpc="2.0", method="notifications/cancelled",
+                   params=dict(requestId=request_id, reason=reason))
+        client.proc.stdin.write(json.dumps(msg) + "\n")
+
+    cancel(requests[0], {})  # An invalid reason must not remove a pending read.
+    cancel("not-a-request", "unknown")
+    overflow = client.request("tools/call", name="backmux_call",
+                              arguments=dict(target="backmux", action="operation.read",
+                                             arguments=dict(id=op, cursor="1", wait_ms=15000)))
+    assert overflow["error"]["code"] == -32000, overflow
+    for request_id in requests:
+        cancel(request_id, "Finished reading.")
+    client.request("ping")
+    assert action("operation.read", id=op)["data"]["state"] == "running"
 
 
 def screens():
@@ -127,6 +105,14 @@ def screens():
                when={"match": "A B", "timeout_ms": 3000}, observe={"format": "json"})["data"]
     assert r["delivery"] == "sent" and r["condition"] == "match"
     assert r["after_seq"] > r["before_seq"] and r["target"] == target
+    for fmt in ("text", "ruler"):
+        marker = "frame-" + fmt
+        snapshot = action("step", target=target, events=[{"text": marker}, {"key": "Enter"}],
+                          when={"match": marker, "timeout_ms": 3000}, observe={"format": fmt})["data"]
+        assert snapshot["format"] == fmt and snapshot["process"] == target
+        assert marker in snapshot["text"] and "lines" not in snapshot
+        assert ("0|" in snapshot["text"]) == (fmt == "ruler")
+        assert marker in action("peek", target=target, format=fmt)["data"]["text"]
     r = action("step", target=target, events=[{"paste": "once"}], expect="timeout",
                when={"match": "absent", "timeout_ms": 100}, observe={"format": "png"})
     assert r["data"]["delivery"] == "sent" and r["error"]["cli_status"] == 7
@@ -143,7 +129,10 @@ def screens():
     assert r["error"]["cli_status"] == 9 and r["data"]["delivery"] == "undelivered"
     action("resize", target=target, cols=64, rows=18)
     assert action("peek", target=target)["data"]["cols"] == 64
-    op = action("wait", target=target, background=True, expect="accepted")["data"]["id"]
+    accepted = action("wait", target=target, background=True, expect="accepted")
+    assert accepted["cursor"] == "1", accepted
+    op = accepted["data"]["id"]
+    pending_reads(op)
     # A pending long read must leave the connection available for cancellation.
     ids = []
     for method, opts in [("operation.read", dict(cursor="1", wait_ms=15000)),
@@ -158,7 +147,9 @@ def screens():
     replies = {m["id"]: m["result"] for m in
                (json.loads(client.proc.stdout.readline()) for _ in ids)}
     read = json.loads(replies[ids[0]]["content"][0]["text"])
-    assert read["data"]["state"] == "cancelled", read
+    cancelled = json.loads(replies[ids[1]]["content"][0]["text"])
+    assert cancelled["data"]["cancel_requested"], cancelled
+    assert read["data"]["state"] == "cancelled" and read["data"]["cancel_requested"], read
     assert client.follow(op)["status"] == "cancelled"
     assert action("process.info", target=target)["data"]["state"] == "running"
     stream = action("logs.read", target=target, follow=True, expect="accepted")["data"]["id"]
@@ -175,9 +166,84 @@ def screens():
     assert action("wait", target=job)["data"]["exit_code"] == 17
     assert any(t["id"] == target for t in action("process.list", all=True)["data"]["records"])
     assert action("record.show", target=target)["data"]["id"] == target
-    assert action("record.runs", target=target)["data"]["runs"]
+    runs = action("record.runs", target=target)["data"]["runs"]
+    assert runs[0]["recording"] == dict(run=1, process=target, start_ns=str(runs[0]["start_ns"]))
+    elapsed = int(runs[0]["duration_ns"]) // 1_000_000
+    error = action("recording.peek", target=target, run=1, at_ms=elapsed + 1, expect="error")
+    assert error["error"]["code"] == "invalid_operand" and error["error"]["message"]
     action("recording.peek", target=target, run=1, at_ms=0, format="png")
     client.image()
+
+
+def retained_logs():
+    # The first match is beyond the capture limit of a command response.
+    program = ("import sys; sys.stdout.write(('x'*1023+'\\n')*8193 + 'trace A\\ntrace B\\n'); "
+               "sys.stderr.write('last line\\n')")
+    cli("server", "-w", "--name", "longlog", "--", sys.executable, "-c", program)
+    target = action("process.info", target="longlog")["data"]["id"]
+    assert action("wait", target=target)["data"]["exit_code"] == 0
+    page = action("logs.search", target=target, query="trace", limit=1)
+    start = 8193 * 1024
+    assert page["data"]["lines"] == [dict(id=f"line-{start}", text="trace A\n")], page
+    assert not page["data"]["eof"] and int(page["cursor"]) == start + 8, page
+    end = action("logs.search", target="longlog", cursor=page["cursor"], limit=2)
+    assert end["data"]["lines"] == [dict(id=f"line-{start+8}", text="trace B\n"),
+                                    dict(id=f"line-{start+16}", text="last line\n")], end
+    assert end["data"]["eof"] and int(end["cursor"]) == start + 26, end
+    wrong = action("logs.search", target=target, cursor=str(start+1), expect="error")
+    assert wrong["error"]["code"] == "invalid_operand", wrong
+
+
+def investigations():
+    program = Path(__file__).resolve().with_name("adjacent_regions.py")
+    target = action("process.launch", mode="pty", name="regions", argv=[sys.executable, str(program)],
+                    cols=60, rows=16)["data"]["target"]
+    cli("wait", target, "--match", "DONE", "--timeout", "5000")
+    action("step", target=target, events=[{"key": "Enter"}],
+           when={"exit": True, "timeout_ms": 5000}, observe={"format": "png"})
+    client.image()
+    handle = action("recording.search.open", target=target, region={"row": 5, "col": 4},
+                    query="L05")["data"]["id"]
+
+    def read(**edit):
+        if edit:
+            action("recording.search.edit", id=handle, **edit)
+        r = action("recording.search.read", id=handle, until="complete", wait_ms=5000)
+        assert r["data"]["done"] and not r.get("next"), r
+        return r["data"]
+
+    page = read()
+    assert page["matches"] == 1 and page["bounds"] == dict(top=1, left=0, bottom=10, right=27)
+    row = page["rows"][page["selected"]]
+    assert row["kind"] == "screen" and row["text"] == "L05"
+    excluded = read(command="exclude", occurrence=row["occurrence"])
+    assert excluded["matches"] == 0 and excluded["examples"] == [row["occurrence"]]
+    bookmark = action("recording.search.save", id=handle)["data"]["bookmark"]
+    assert read(command="undo")["rows"] == [row]
+    assert read(region={"row": 5, "col": 34})["state"] == "no_matches"
+    assert read(region={"row": 12, "col": 53})["state"] == "no_region"
+    all_rows = read(region="all", query="L0")
+    assert all_rows["matches"] == 10
+    selected = read(command="select", occurrence=all_rows["rows"][7]["occurrence"])
+    assert selected["rows"][selected["selected"]]["text"] == "L07"
+    assert read(command="line", line=99999)["edit_error"]["code"] == "not_visible"
+    action("recording.search.close", id=handle)
+    assert action("recording.search.read", id=handle, expect="error")["error"]["code"] == "search_closed"
+
+    reader = Client("--control")
+    try:
+        restored = reader.action("recording.search.restore", bookmark=bookmark)["data"]["id"]
+        assert restored != handle
+        reader.action("recording.search.close", id=handle, expect="error")
+        saved = reader.action("recording.search.read", id=restored, until="complete", wait_ms=5000)["data"]
+        assert saved["examples"] == [row["occurrence"]] and saved["matches"] == 0
+        assert saved["bounds"] == page["bounds"]
+        reader.action("recording.search.close", id=restored)
+        frame = reader.action("recording.reconstruct", occurrence=row["occurrence"], cols=120, rows=45)["data"]
+        assert frame["cols"] == 60 and frame["rows"] == 16
+        assert frame["lines"][1:11] == [f"L{i:02}" for i in range(5, 15)]
+    finally:
+        reader.close()
 
 
 def workspace():
@@ -189,8 +255,14 @@ def workspace():
     assert len(action("zone.list", terminal=t)["data"]["zones"]) == 9
     action("pane.open", terminal=t, argv=["cat"], name="right")
     assert len(action("pane.list", zone=1)["data"]["panes"]) == 2
-    r = action("pane.swap", target="left", other="right")["data"]
+    left_id = action("process.info", target="left")["data"]["id"]
+    cli("rename", "left", "renamed")
+    r = action("pane.swap", target="renamed", other="right")["data"]
     assert len(r["homes"]) == 2
+    assert action("process.info", target="renamed")["data"]["id"] == left_id
+    cli("rename", "renamed", "left")
+    cli("swap", "left", "right")
+    cli("swap", "right", "left")
     action("pane.move", target="left", to=dict(zone=1, window=1, quad="B"))
     action("pane.zoom", target="right", on=True)
     view = action("view.set", width=3, height=3)["data"]["view"]
@@ -236,11 +308,86 @@ def agents():
     assert len(action("agent.changes", broker=broker)["data"]["files"]) == 2
     page = action("agent.events", broker=broker, limit=1)
     assert len(page["data"]["events"]) == 1
+    assert page["data"]["has_more"]
+    assert action("agent.events", **page["next"]["arguments"])["cursor"] != page["cursor"]
     assert action("agent.events", broker=broker, limit=1) == page
+    previous = page["data"]["reference"]
+    assert previous == dict(broker=broker, sessionId="fake-session-1", segment=1)
+    attached_session(client, broker)
+    handle = action("agent.prompt", broker=broker, text="tools", expect="accepted")["data"]["id"]
+    declined = client.follow(handle)
+    assert declined["error"]["code"] == "permission_required", declined
     action("agent.clear", broker=broker)
     assert sessions.read_text().splitlines() == ["null", "null"]
     action("agent.release", broker=broker)
+    messages(client, broker)
     cli("end", broker)
+    current = action("agent.history", broker=broker, limit=1)
+    assert current["data"]["sessions"][0]["segment"] == 2
+    older = action("agent.history", **current["next"]["arguments"])
+    assert older["data"]["sessions"] == [previous]
+    assert len(action("agent.changes", broker=broker, reference=previous)["data"]["files"]) == 2
+    assert not action("agent.changes", broker=broker)["data"]["files"]
+    stale = action("agent.events", broker=broker, reference=previous, cursor="2:0", expect="error")
+    assert stale["error"]["code"] == "stale_reference"
+    params = json.dumps({"broker": broker, "reference": previous, "limit": 1})
+    assert json.loads(cli("bmux", "bmux.sessions.events", params)) == page
+
+
+def preview_sessions():
+    harness = Path(__file__).resolve().with_name("fake_acp_v2.py")
+    broker = cli("acp", "--serve", "--no-sandbox", "--name", "preview", "--", "python3", str(harness))
+    try:
+        action("agent.attach", broker=broker)
+        status = action("agent.status", broker=broker)["data"]
+        assert status["protocol_version"] == 2 and status["session_methods"]["list"]
+        page = action("agent.discover", broker=broker)
+        assert page["data"]["sessions"][0]["sessionId"] == status["session"]
+        assert page["data"]["sessions"][0]["title"] == "Fixture"
+        action("agent.configure", broker=broker, key="model", value="Model Two")
+        action("agent.configure", broker=broker, key="checks", value=True)
+        opts = action("agent.options", broker=broker)["data"]["configOptions"]
+        assert [opt["currentValue"] for opt in opts] == ["two", True]
+        bad = action("agent.configure", broker=broker, key="checks", value="maybe", expect="error")
+        assert bad["error"]["code"] == "invalid_option"
+        for task in ["work", "late", "background"]:
+            handle = action("agent.prompt", broker=broker, text=task, expect="accepted")["data"]["id"]
+            reply = client.follow(handle)
+            assert reply["status"] == "ok", reply
+            if task != "background":
+                assert reply["data"]["text"] == "**Final** " + task + ".\n", reply
+        session = f"backmux:{broker}:1"
+        messages = action("history.read", session=session)["data"]["messages"]
+        assert [m["text"] for m in messages] == [
+            "work", "**Final** work.\n", "late", "**Final** late.\n", "background",
+        ], messages
+        hits = action("history.search", session=session, query="final")["data"]["matches"]
+        assert [m["message"] for m in hits] == [3, 1], hits
+        status = action("agent.status", broker=broker)["data"]
+        terminal = next(a for a in status["activities"] if a["kind"] == "terminal")
+        assert terminal["cancel"] and terminal["id"] == "tests"
+        target = {k: terminal[k] for k in ("sessionId", "id", "kind")}
+        action("agent.cancel", broker=broker, activity=target, expect="accepted")
+        action("agent.discover", broker=broker)
+        stale = action("agent.cancel", broker=broker, activity=target, expect="error")
+        assert stale["error"]["code"] == "not_cancellable"
+        handle = action("agent.prompt", broker=broker, text="changes", expect="accepted")["data"]["id"]
+        assert client.follow(handle)["status"] == "ok"
+        summary = action("agent.changes", broker=broker, diff=True)
+        files = summary["data"]["files"]
+        assert [f["operation"] for f in files] == ["modify", "move", "delete", "copy"], files
+        assert files[0]["source"] == "git_patch" and files[0]["diff"].startswith("@@ -11,2 +11,3 @@")
+        assert (files[0]["added"], files[0]["removed"]) == (2, 1)
+        assert files[1]["old_path"].endswith("/old.svg") and files[1]["path"].endswith("/new.svg")
+        assert files[2]["file_type"] == "binary"
+        assert all(f["added"] is f["removed"] is f["diff"] is None for f in files[1:])
+        action("agent.clear", broker=broker)
+        assert action("agent.changes", broker=broker)["data"]["files"] == []
+        params = dict(broker=broker, reference=summary["data"]["reference"], diff=True)
+        assert json.loads(cli("bmux", "bmux.sessions.changes", json.dumps(params))) == summary
+        action("agent.release", broker=broker)
+    finally:
+        cli("end", broker)
 
 
 def peer():
@@ -272,43 +419,25 @@ def peer():
         cli("end", "editor", env=env)
 
 
-def credentials():
-    secret = "test-only-credential"
-    cli("secret", "set", "demo", input=secret)
-    masked = Client("--control")
-    try:
-        desc = json.loads(masked.tool("backmux_describe", target="backmux", action="credentials.list"))["description"]
-        assert "confirm with the user" in desc and "last five characters" in desc
-        assert desc in masked.tool("backmux_catalog", group="access")
-        listing = masked.action("credentials.list")["data"]
-        assert "demo" in listing["names"]
-        assert listing["masked"]["demo"] == "*" * (len(secret) - 5) + secret[-5:]
-        assert secret not in json.dumps(listing)
-        images = []
-        for key, value in [("credentials", "demo"), ("env", "*" * len(secret))]:
-            target = masked.action("process.launch", mode="pty", cols=60, rows=15,
-                                   argv=["sh", "-c", 'echo "$TOKEN"; echo READY; exec cat'],
-                                   **{key: {"TOKEN": value}})["data"]["target"]
-            masked.action("wait", target=target, when=dict(match="READY", timeout_ms=3000))
-            assert masked.action("peek", target=target)["data"]["lines"][0] == "*" * len(secret)
-            masked.action("peek", target=target, format="png", no_footer=True)
-            images.append(masked.image())
-            masked.action("process.end", target=target)
-        assert images[0] == images[1]
-    finally:
-        masked.close()
-        cli("secret", "rm", "demo")
-
-
 def administration():
     admin = Client("--control", "--policy", "system")
     identity = admin.action("access.self")["data"]
+    console = identity["console"]
+    if CAN_BROKER:
+        assert console == dict(transport="unix", reason="socket_available"), console
+    else:
+        assert console["transport"] == "fifo", console
+        assert console["reason"] == ("fifo_requested" if FIFO_REQUESTED else "socket_denied"), console
+        result = admin.action("sandbox.launch", kind="agent", policy="system", expect="error",
+                              launch=dict(name="bound", command=["/bin/true"]))
+        assert "sockets are unavailable, so no ACP broker can start" in result["error"]["message"], result
+        assert "bound" not in cli("list"), "failed launch left a process record"
     assert identity["sandbox_admin"] and identity["mcp_euid"] == os.geteuid()
     assert admin.action("policy.show", name="system")["data"]["origin"] == "builtin"
     admin.action("policy.save", name="demo", text="sandbox on\npermission default allow\n")
     assert admin.action("policy.show", name="demo")["data"]["origin"] == "file"
     admin.action("policy.rm", name="demo")
-    if os.getenv("BACKMUX_CONSOLE_TRANSPORT") != "fifo":
+    if CAN_BROKER:
         cli("secret", "set", "worker-key", input="worker-test-value")
         harness = Path(__file__).resolve().with_name("fake_acp_agent.py")
         sessions = Path.home() / "supported.jsonl"
@@ -346,12 +475,16 @@ client = Client("--control")
 action = client.action
 try:
     discovery()
+    collaboration(client)
     administration()
-    credentials()
+    credentials(client)
     peer()
     screens()
-    if os.getenv("BACKMUX_CONSOLE_TRANSPORT") != "fifo":
+    retained_logs()
+    investigations()
+    if CAN_BROKER:
         agents()
+        preview_sessions()
     workspace()
 finally:
     client.close()

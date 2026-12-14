@@ -1,6 +1,5 @@
 /* The first stage reads logical lines on both sides of the selected line.
- * Each additional stage reads its predecessor's matches. Stages retain
- * line references so Backspace can display the previous matches immediately. */
+ * A refinement reads references from the nearest retained prefix. */
 #include "backmux/config.h"
 #include "archive.h"
 
@@ -152,6 +151,52 @@ int archive_search_init(struct archive_search *search, const char *path) {
     return -1;
 }
 
+static void release_stage(struct archive_stage *stage) {
+    if (!stage->joined) pthread_join(stage->thread, NULL);
+    free(stage->before.refs);
+    free(stage->after.refs);
+    free(stage->query);
+    free(stage);
+}
+
+static void stop_stage(struct archive_search *search, struct archive_stage *stage) {
+    pthread_mutex_lock(&search->mutex);
+    stage->stop = true;
+    pthread_cond_broadcast(&search->changed);
+    pthread_mutex_unlock(&search->mutex);
+    release_stage(stage);
+}
+
+/* Only the viewer edits the chain. A completed child has stopped reading
+ * its parent. Join outside the lock before dropping any references. */
+void archive_search_collect(struct archive_search *search) {
+    struct archive_stage *tip = search->stage;
+    if (tip && !tip->query) tip = tip->parent;
+    if (!tip || tip->joined) return;
+    pthread_mutex_lock(&search->mutex);
+    bool settled = tip->done && !tip->failed;
+    pthread_mutex_unlock(&search->mutex);
+    if (!settled) return;
+
+    size_t total = (size_t)(search->last - search->first + 1);
+    size_t hits = tip->before.count + tip->after.count;
+    for (struct archive_stage **link = &tip; *link;) {
+        struct archive_stage *stage = *link;
+        if (!stage->joined) {
+            pthread_join(stage->thread, NULL);
+            stage->joined = true;
+        }
+        size_t count = stage->before.count + stage->after.count;
+        bool broad = hits <= total / 2 && count >= total - (total / 100 * 15 + total % 100 * 15 / 100);
+        if (stage != tip && (strlen(stage->query) <= 3 || broad)) {
+            *link = stage->parent;
+            release_stage(stage);
+        } else {
+            link = &stage->parent;
+        }
+    }
+}
+
 int archive_search_push(struct archive_search *search, const char *query, uint64_t selected) {
     if (!search->stage) search->origin = selected;
     struct archive_stage *stage = calloc(1, sizeof(*stage));
@@ -159,6 +204,17 @@ int archive_search_push(struct archive_search *search, const char *query, uint64
     atomic_init(&stage->stop, false);
     stage->search = search;
     stage->parent = search->stage;
+    /* During a paste, keep the outward scan and its latest refinement.
+     * Each intermediate query would otherwise need its own live reader. */
+    struct archive_stage *superseded = NULL;
+    if (query && stage->parent && stage->parent->parent) {
+        pthread_mutex_lock(&search->mutex);
+        if (!stage->parent->parent->done) {
+            superseded = stage->parent;
+            stage->parent = superseded->parent;
+        }
+        pthread_mutex_unlock(&search->mutex);
+    }
     stage->query = query ? strdup(query) : NULL;
     if ((query && !stage->query) || pthread_create(&stage->thread, NULL, run_stage, stage) != 0) {
         free(stage->query);
@@ -166,22 +222,15 @@ int archive_search_push(struct archive_search *search, const char *query, uint64
         return -1;
     }
     search->stage = stage;
+    if (superseded) stop_stage(search, superseded);
     return 0;
 }
 
 void archive_search_pop(struct archive_search *search) {
     struct archive_stage *stage = search->stage;
     if (!stage) return;
-    pthread_mutex_lock(&search->mutex);
-    stage->stop = true;
-    pthread_cond_broadcast(&search->changed);
-    pthread_mutex_unlock(&search->mutex);
-    pthread_join(stage->thread, NULL);
     search->stage = stage->parent;
-    free(stage->before.refs);
-    free(stage->after.refs);
-    free(stage->query);
-    free(stage);
+    stop_stage(search, stage);
 }
 
 void archive_search_close(struct archive_search *search) {

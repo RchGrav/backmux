@@ -89,11 +89,24 @@ pub(super) struct InlineTerminal<B: ScrollRegionBackend = CrosstermBackend<io::S
     terminal: Terminal<B>,
     state: PinnedViewportState,
     reading: Option<Reading>,
+    mouse_captured: bool,
 }
 
 impl InlineTerminal<CrosstermBackend<io::Stdout>> {
     pub(super) fn new_stdout(height: u16, term_width: u16, term_height: u16) -> io::Result<Self> {
         Self::new_with(CrosstermBackend::new(io::stdout()), height, term_width, term_height)
+    }
+
+    pub(super) fn capture_mouse(&mut self, enable: bool) -> io::Result<()> {
+        if enable != self.mouse_captured {
+            if enable {
+                crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture)?;
+            } else {
+                crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture)?;
+            }
+            self.mouse_captured = enable;
+        }
+        Ok(())
     }
 
     pub(super) fn resize_stdout(
@@ -177,6 +190,7 @@ impl<B: ScrollRegionBackend> InlineTerminal<B> {
         Ok(Self {
             terminal,
             reading: None,
+            mouse_captured: false,
             state: PinnedViewportState {
                 height: clamped,
                 term_w,

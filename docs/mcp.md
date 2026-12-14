@@ -71,7 +71,7 @@ For upstream tools, use `{"target":"server/tool","arguments":{}}`. An upstream t
 | `records` | Inspect records and runs, protect retained data, export files, search logs or read a frame with `recording.peek`. |
 | `agents` | Start an ACP broker, attach as controller, inspect options, prompt, steer, cancel, review events or changes, and release control. |
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
-| `messages` | Read the inbox or received messages and monitor delivery. Send a message as this session with `backmux_msg`. |
+| `messages` | Send a message, delegate a task, read a process’s message history or follow an outside sender’s inbox. |
 | `settings` | Read and change settings or register upstream MCP commands. Restart the broker to reload the upstream registry. |
 | `access` | Inspect the connection or list vault names and masked keys. |
 | `sandbox` | Manage policy overrides and networks. Use `policy.apply` as the ACP controller to change live permission answers. Filesystem changes require a new launch. |
@@ -80,16 +80,73 @@ For upstream tools, use `{"target":"server/tool","arguments":{}}`. An upstream t
 
 A pane has a home such as `2Cz3` for window 2, quad C in zone 3. Detaching a pane leaves the process running. Opening an ended process with `pane.open` can start it again. Use `argv` for a new program. A terminal handle expires when that compositor exits.
 
-With `backmux_delegate`, supply an agent and a message. Adding a harness starts a broker and requests an interface pane. If the pane fails, use `/resume ID` with the returned broker ID. Check delivery before assigning the same task again.
+## Exchange messages and delegate work
+
+Use the `messages` group for typed requests through `backmux_call`.
+The compact tools use the same arguments and the sender identity of this session.
+Omit `from` and `as`.
+
+| Action | Compact tool | Example arguments |
+| --- | --- | --- |
+| `message.send` | `backmux_msg` | `{"target":"reviewer","text":"Check the test results."}` |
+| `agent.delegate` | `backmux_delegate` | `{"agent":"reviewer","message":"Review the changes.","harness":"agy"}` |
+
+Omit `harness` to send the task to an existing recipient.
+Specifying a harness starts a separate broker and requests an interface pane.
+With an unrestricted control session, `host` and `cwd` select the machine and working directory for the launch.
+The sandbox bridge inherits its broker’s working directory and sandbox policy.
+
+A typed reply reports `data.broker` and `data.pane` when it can identify the new broker.
+If `data.pane.opened` is false, use `/resume ID` with that broker ID.
+Check delivery before repeating the task.
+A failed pane request can still leave a running broker with a queued task.
+A background launch reports the broker ID in a `started` event, followed by a `pane` event.
+
+Check `data.delivery` for a typed action or the delivery block from a compact tool.
+A compact delegation that starts a broker puts the pane report first.
+
+| Delivery status | Meaning |
+| --- | --- |
+| `sent` | The destination accepted the message. The recipient may still need to act on it. |
+| `inbox` | The sandbox bridge saved the message for a non-harness pane without typing into its terminal. |
+| `queued` | Check `position` and `reason` when present. A linked machine can hold a message for up to one hour. |
+
+Use `message.received` with `target` for a process’s history.
+Add the six-digit hexadecimal delivery `id` to read a single message.
+An ACP broker’s history can include pending messages.
+For senders outside managed processes, the first message creates an inbox.
+Use `message.monitor` for unread and incoming replies.
+Use `inbox.read` to list retained messages and mark them read for every reader of that inbox.
+
+## Check the local transport
+
+Before starting an Agent Client Protocol (ACP) broker, call `access.self`.
+Check `data.console` for the server's local transport probe.
+The result applies to a new local console. Existing endpoints and remote machines can use different transports.
+
+| `transport` | `reason` | Effect |
+| --- | --- | --- |
+| `unix` | `socket_available` | The socket probe succeeded. Check broker permissions and harness requirements separately. |
+| `fifo` | `fifo_requested` | The server uses `BACKMUX_CONSOLE_TRANSPORT=fifo`. Start a server without that setting to use a broker. |
+| `fifo` | `socket_denied` | The system denied Unix sockets. Use a host that permits them to start a broker. |
+| `null` | `probe_failed` | The probe failed for another reason. Check `errno`. |
 
 ## Follow work
 
 Use `"background":true` beside `action` for a long command. Prompts and remote sign-in run in the background by default. Log following and message monitoring return operations automatically.
 
-1. Save the returned `data.id`.
-2. Call `operation.read` with that ID, cursor `"1"` and a wait limit such as `"wait_ms":30000`.
-3. Read `data.events` and keep the returned `cursor`. Reusing a cursor replays that page.
-4. Check `data.result` when work finishes. Use `operation.cancel` to stop waiting on a command or cancel a prompt.
+1. Save the returned `data.id` and `cursor`.
+2. Call `operation.read` with that ID, cursor and a wait limit such as `"wait_ms":30000`.
+3. Read `data.events` and keep the returned `cursor`. A previous cursor reads from the same position.
+4. Keep reading while `data.has_more` is true or `data.state` is `running`.
+5. Check `data.result` for the outcome.
+
+One connection can wait on 16 reads at once.
+A [cancellation notification](https://modelcontextprotocol.io/specification/2025-06-18/basic/utilities/cancellation) with the matching request ID discards a pending `operation.read` or `recording.search.read`.
+A reply can already be in transit.
+Use a new request ID to resume reading from the same cursor.
+To stop the work, call `operation.cancel` or `recording.search.close` with its handle.
+A notification cannot interrupt a synchronous command.
 
 Operations belong to one connection. The broker keeps up to 64 operations, including up to 16 active ones. It discards the oldest completed entry when space is needed. Cancelling a command can leave a managed program running. Check its record before issuing another launch.
 
@@ -111,14 +168,35 @@ The preview appears in the MCP result and may remain in conversation history.
 
 Use `credentials` on `process.launch` or `agent.start` to map environment variables to vault names, for example `{"TOKEN":"build-key"}`. The selected program receives the value. A remote harness also receives its mapped credentials. Only select programs and machines you trust.
 
-The broker loads its text masker when the connection opens. Restart it after changing the vault. The masker matches stored values of at least eight bytes. Process snapshots use cell masking before rendering. Transformed values, short secrets and arbitrary output can still reveal sensitive data. Sharing a display with `/view on` exposes visible panes and overlays. Use `/view off` or Ctrl-Space V to revoke access.
+The MCP broker checks the current vault before returning output.
+This includes credentials first saved after the connection opened.
+A change to the vault does not change a running program's environment.
+
+If a vault change invalidates an operation's output, the read returns `vault_changed` with the operation ID and state.
+The operation can still run or complete.
+Check the state before repeating any action.
+Use `operation.cancel` to request cancellation of work still running.
+Check `data.cancel_requested` and `data.state` separately.
+A completed operation can finish before the request reaches it.
+When the vault changes, the cancellation reply reports `data.output_error` and omits retained output.
+Reopen an affected recording search or restore its bookmark to apply the new mask.
+
+Backmux masks matching values of at least eight bytes.
+It masks matching cells before rendering screen images.
+Transformed, short or partly visible values can still reveal sensitive information.
+Sharing a display with `/view on` exposes visible panes and overlays.
+Use `/view off` or Ctrl-Space V to revoke access.
+See [credential masking](secrets.md) for the differences between live output and saved data.
 
 ## Limits
 
 - Administrative actions use the local host. Remote administration requires a separately authorized broker there.
 - `sandbox.inspect` reports recorded settings and leaves unverified isolation unknown. A successful launch alone cannot verify operating system isolation.
 - Operations and ACP controller connections expire when the MCP transport closes. ACP broker records and event logs have their own lifetimes.
-- Log search uses up to 8 MiB per captured stream. It reads stdout followed by stderr. Use returned line IDs only with the same retained output. Supply up to eight exclusions.
+- Local log search reads stdout followed by stderr. Each line and the combined text of a page can use up to 8 MiB.
+  Keep the same retained output when reusing line IDs or cursors. They count masked UTF-8 bytes, including line endings.
+  Supply up to eight exclusions. Removing an exclusion restores matching lines when you search again.
+  The command fallback still has the broker's capture limit per stream.
 - Recording playback uses the user store. Logical recordings render at 80 columns by 24 rows. Spatial recordings use the recorded screen.
 - The direct server limits each captured stream to 1 MiB. The broker limits each command stream and retained operation updates to 8 MiB.
 - Use a terminal for interactive SSH enrollment and raw vault entry. The direct server and broker omit `connect` and raw `secret` tools.

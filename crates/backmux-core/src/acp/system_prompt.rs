@@ -8,6 +8,7 @@ pub(crate) static BACKMUX_SYSTEM_PREFIX: std::sync::LazyLock<String> =
 
 pub(super) fn supported(init: &Value) -> bool {
     init["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_object()
+        || init["capabilities"]["session"]["systemPrompt"].is_object()
 }
 
 fn prefixed(text: &str) -> String {

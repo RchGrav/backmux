@@ -48,6 +48,7 @@ pub struct ClientHandle {
     pub writer: ClientWriter,
     pub role: ClientRole,
     pub joined: bool,
+    pub standard_resume: bool,
     /// False until the client sends its first message other than
     /// `_backmux/ping`. A connection that is never registered (a liveness
     /// probe) cannot take the controller slot and causes no events.
@@ -72,6 +73,7 @@ pub struct ReplayJob {
     pub after_seq: u64,
     pub upto_seq: u64,
     pub session_id: String,
+    pub synthesize_prompts: bool,
 }
 
 enum Item {
@@ -215,6 +217,9 @@ fn stream_replay(stream: &UnixStream, job: &ReplayJob, queue: &ClientQueue) -> b
     let read = EventLog::stream_from(&job.path, job.after_seq, |rec| {
         if rec.seq > job.upto_seq {
             return false;
+        }
+        if !job.synthesize_prompts && rec.dir == super::event_log::EventDir::C2a {
+            return true;
         }
         for notif in replay_notifications_for(&rec, &job.session_id) {
             let Ok(line) = serde_json::to_string(&notif) else {

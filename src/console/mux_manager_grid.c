@@ -168,7 +168,8 @@ void mux_manager_cell_text(const struct mux *m, char *text, size_t size) {
     bool kept;
     int column = g->column;
     if (column == COL_NAME) {
-        char runs[64], stamp[40] = "", created[32] = "", tags[32] = "", frees[40] = "";
+        char runs[64], stamp[40] = "", created[32] = "", tags[32] = "";
+        char frees[sizeof(" · Estimated purge size ") + sizeof(bytes) - 1] = "";
         size_t tagged = mux_manager_tag_count(g);
         run_summary(g, runs, sizeof(runs));
         if (item->created_ns > 0) backmux_format_rfc3339_utc_from_ns(item->created_ns, stamp, sizeof(stamp));

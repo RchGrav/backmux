@@ -2,8 +2,8 @@
 //!
 //! Holds all unanswered `a2c` requests (`session/request_permission`, `fs/*`,
 //! `terminal/*`, etc.) across controller disconnects and control handovers.
-//! Pending requests are never dropped or auto-approved; they are re-issued to
-//! the next controller with fresh broker-assigned JSON-RPC request IDs.
+//! The broker assigns new request IDs on handover. Policy decisions,
+//! cancellation and loss of the controller can resolve pending permissions.
 
 use serde_json::{json, Value};
 
@@ -140,7 +140,7 @@ impl BrokerState {
                 }
                 let err_msg = e.to_string();
                 let method = req.method.clone();
-                let tool_call = req.params.get("toolCall").cloned().unwrap_or(Value::Null);
+                let tool_call = super::activity::permission_call(&req.params);
                 // Restore the pending request so a transient write failure never drops it.
                 self.pending_a2c.push_front(req);
                 eprintln!("backmux: warning: failed to forward client response to agent: {err_msg}");
@@ -167,7 +167,7 @@ impl BrokerState {
                 self.record_and_broadcast_broker_event(json!({
                     "type": "permission_answered",
                     "sessionId": self.session_id,
-                    "toolCall": req.params.get("toolCall").cloned().unwrap_or(Value::Null),
+                    "toolCall": super::activity::permission_call(&req.params),
                     "decidedBy": "client",
                     "outcome": outcome,
                     "answeredBy": client_id,
@@ -184,5 +184,56 @@ impl BrokerState {
                 break;
             }
         }
+    }
+}
+
+impl BrokerState {
+    /// A client request ID is local to its connection. Never forward a
+    /// cancellation for an unknown ID or a different client's request.
+    pub(crate) fn withdraw_client_request(&mut self, client: ClientId, params: &Value) -> Result<(), AcpError> {
+        let Some(id) = params.get("requestId").and_then(|v| serde_json::from_value::<JsonRpcId>(v.clone()).ok()) else {
+            return Ok(());
+        };
+        let Some((&agent, _)) = self.in_flight_c2a.iter().find(|(_, (cid, rid))| *cid == client && *rid == id) else {
+            return Ok(());
+        };
+        let notice = json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":agent}});
+        self.write_agent_json(&notice)?;
+        self.event_log.append(EventDir::C2a,notice)?;
+        Ok(())
+    }
+
+    /// Remove the request before notifying the controller. A late reply or
+    /// repeated cancellation then cannot resolve it a second time.
+    pub(crate) fn withdraw_agent_request(&mut self, params: &Value) -> Result<(), AcpError> {
+        let Some(id) = params.get("requestId").and_then(|v| serde_json::from_value::<JsonRpcId>(v.clone()).ok()) else {
+            return Ok(());
+        };
+        let Some(index) = self.pending_a2c.items.iter().position(|r| r.agent_id == id) else {
+            return Ok(());
+        };
+        let pending = &self.pending_a2c.items[index];
+        let permission = pending.method == "session/request_permission";
+        let outcome = json!({"outcome":"cancelled"});
+        let response = if permission {
+            JsonRpcResponse::ok(id,json!({"outcome":outcome}))
+        } else if pending.method == "elicitation/create" {
+            JsonRpcResponse::ok(id,json!({"action":"cancel"}))
+        } else {
+            JsonRpcResponse::err(id,-32800,"Request cancelled.")
+        };
+        self.write_agent_json(&response)?;
+        let req = self.pending_a2c.items.remove(index);
+        if let Some((client,rid))=req.sent_to {
+            self.send_json_to(client,&json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":rid}}));
+        }
+        self.event_log.append(EventDir::C2a,serde_json::to_value(&response).map_err(|e| AcpError::Json(e.to_string()))?)?;
+        if permission {
+            self.record_and_broadcast_broker_event(json!({
+                "type":"permission_answered","decidedBy":"cancel","sessionId":self.session_id,
+                "toolCall":super::activity::permission_call(&req.params),"outcome":outcome
+            }));
+        }
+        Ok(())
     }
 }

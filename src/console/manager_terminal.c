@@ -1,7 +1,39 @@
 #include "mux_manager.h"
 #include "mux_export.h"
 
-static int panel_loop(struct mux *m) {
+static bool watch_inventory(struct backmux_event_watch *events, const struct backmux_store *store) {
+    backmux_event_watch_init(events);
+    if (!store) return true;
+    if (!backmux_event_watch_add_dir(events, store->record_dir)) return false;
+    return !strcmp(store->record_dir, store->log_dir) || backmux_event_watch_add_dir(events, store->log_dir);
+}
+
+static bool list_visible(const struct mux_manager *g) {
+    return g && !g->playback_only && !g->player && !g->export_step && !g->editing && !g->naming;
+}
+
+static int live_commands(struct mux *m) {
+    /* Neither a foreground process group change nor an argv change generates
+     * a store event. Recheck only running rows on the visible tab. */
+    struct mux_manager *g = m->manager;
+    int64_t due = g->kinds_at + 1000 - m->now;
+    bool live = false;
+    for (size_t i = 0; i < g->count; i++) {
+        if (g->kinds[i] != PK_TTY && g->kinds[i] != PK_SCROLL) continue;
+        if (due > 0) return (int)due;
+        live = true;
+        char *command = g->command ? g->command[i] : NULL;
+        if (mux_record_look(m, g->items[i].id, command, MANAGER_COMMAND_MAX) != g->kinds[i]) {
+            mux_manager_reread(m);
+            return 1000;
+        }
+    }
+    if (!live) return -1;
+    g->kinds_at = m->now;
+    return 1000;
+}
+
+static int panel_loop(struct mux *m, struct backmux_event_watch *inventory, bool armed) {
     struct backmux_term_saved terminal;
     if (backmux_term_input_enter(STDIN_FILENO, BACKMUX_TERM_INPUT_RAW, &terminal) != 0) return -1;
     struct backmux_term_signals signals;
@@ -11,17 +43,19 @@ static int panel_loop(struct mux *m) {
     char *buffer = NULL;
     size_t capacity = 0;
     int rc = 0;
+    bool opening = true;
     while (m->fl == FL_MANAGER && !backmux_term_stop_signal()) {
         struct winsize ws;
         if (backmux_term_size(&ws) != 0) ws = (struct winsize){.ws_row = 24, .ws_col = 80};
         m->arows = m->trows = ws.ws_row;
         m->tcols = ws.ws_col;
-        struct comp_want want = {0};
+        struct comp_want want = {.mouse = BACKMUX_MOUSE_DRAG};
         size_t len = 0;
         m->now = mux_mono_ms();
-        mux_export_tick(m);
-        /* a process that started or ended while the list is up */
-        if (m->manager) mux_manager_look(m);
+        bool list = list_visible(m->manager);
+        int timeout = -1;
+        if (list && armed) timeout = live_commands(m);
+        if (list && !armed) mux_manager_look(m);
         if (comp_set_size(m->comp, m->trows, m->tcols) != 0) { rc = -1; break; }
         comp_begin(m->comp, NULL);
         mux_manager_draw(m, &want);
@@ -29,17 +63,40 @@ static int panel_loop(struct mux *m) {
             (len && backmux_write_all(STDOUT_FILENO, buffer, len) != 0)) { rc = -1; break; }
         if (m->fl != FL_MANAGER) { rc = -1; break; }
 
-        struct pollfd input[] = {{.fd = STDIN_FILENO, .events = POLLIN},
-                                 {.fd = mux_manager_search_fd(m), .events = POLLIN},
-                                 {.fd = mux_manager_watch_fd(m), .events = POLLIN}};
-        int ready = poll(input, 3, mux_manager_moving(m) ? MUX_FRAME_MS : MUX_LOOK_MS);
-        if (ready < 0 && errno != EINTR) { rc = -1; break; }
-        if (ready <= 0) continue;
+        struct pollfd input[7] = {{.fd = STDIN_FILENO, .events = POLLIN},
+                                  {.fd = mux_manager_search_fd(m), .events = POLLIN},
+                                  {.fd = mux_manager_watch_fd(m), .events = POLLIN},
+                                  {.fd = backmux_term_signal_fd(&signals), .events = POLLIN},
+                                  {.fd = list ? inventory->watch_fd : -1, .events = POLLIN}};
+        mux_export_fds(m, input + 5);
+        /* Fall back when the filesystem lacks notifications or the signal
+         * pipe could not be created. */
+        if (((list && !armed) || input[3].fd < 0 || mux_export_needs_probe(m)) &&
+            (timeout < 0 || timeout > MUX_LOOK_MS)) timeout = MUX_LOOK_MS;
+        if (mux_manager_moving(m)) timeout = MUX_FRAME_MS;
+        int ready = poll(input, sizeof(input) / sizeof(*input), timeout);
+        if (ready < 0) {
+            if (errno == EINTR) continue;
+            rc = -1;
+            break;
+        }
+        m->now = mux_mono_ms();
+        mux_export_ready(m, input + 5);
+        if (input[3].revents) backmux_term_signal_drain(&signals);
+        if (input[4].revents) {
+            (void)backmux_event_watch_drain(inventory);
+            /* A new terminal's log can appear before its process record.
+             * Follow the opening selection until the user takes control. */
+            if (opening) m->manager->follow = true;
+            mux_manager_reread(m);
+        }
         if (input[2].revents) mux_manager_growth(m);
         if (!input[0].revents) continue;
         unsigned char key[4096];
         ssize_t size = read(STDIN_FILENO, key, sizeof(key));
+        if (size < 0 && errno == EINTR) continue;
         if (size <= 0) break;
+        opening = false;
         m->now = mux_mono_ms();
         if (mux_handle_input(m, key, (size_t)size)) break;
     }
@@ -60,11 +117,14 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
     m->panel = true;
     m->now = mux_mono_ms();
     m->comp = comp_new();
+    struct backmux_event_watch inventory;
+    bool armed = watch_inventory(&inventory, store);
     bool ready = false;
     if (path) ready = mux_manager_open_player(m, path, run);
     else { mux_manager_open(m); ready = m->manager != NULL; }
     if (ready && line) ready = recording_player_line(m->manager->player, line);
-    int rc = ready && m->comp ? panel_loop(m) : -1;
+    int rc = ready && m->comp ? panel_loop(m, &inventory, armed) : -1;
+    backmux_event_watch_close(&inventory);
     mux_manager_close(m);
     mux_export_forget(m);
     comp_free(m->comp);

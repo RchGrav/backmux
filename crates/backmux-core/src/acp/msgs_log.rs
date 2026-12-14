@@ -4,7 +4,7 @@
 //!   `<6-hex-id> <unix_secs> <from_call> <sender_or_dash> <hextext>\n`
 //! Followed (for ACP broker messages) by a metadata comment line:
 //!   `#key - <32-hex-key> <6-hex-id>\n`
-//! C readers (`screen_cmds.c`, `help_reader.c`) parse with `%7s %lld %d %77s`,
+//! C readers (`acp_msg.c`, `help_reader.c`) parse with `%7s %lld %d %77s`,
 //! which cleanly skips `#key - ...` because `-` fails `%lld`.
 
 use std::collections::{HashMap, HashSet};

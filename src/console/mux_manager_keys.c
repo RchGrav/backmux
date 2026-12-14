@@ -124,6 +124,12 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *manager = m->manager;
     m->dirty = true;
     if (!len) return;
+    if (mux_manager_resize_hint(m) && !(len == 1 && key[0] == 27)) {
+        if (!manager->export_step && !manager->editing && !manager->filtering &&
+            !manager->naming && !manager->renaming && len == 1 && (key[0] == 'q' || key[0] == 3))
+            m->fl = FL_NONE;
+        return;
+    }
     if (manager->export_step) {
         const struct backmux_session_item *item = manager->count ? &manager->items[manager->selected] : NULL;
         if (item || manager->export_step == EXPORT_DONE) export_key(m, item, key, len);
@@ -172,6 +178,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         (void)mux_manager_remote_key(m, key, len);
         return;
     }
+    if (len == 1 && (key[0] == 'q' || key[0] == 3)) { m->fl = FL_NONE; return; }
     if (mux_manager_tab_key(m, key, len)) return;
     if (len == 1 && key[0] == '/') {
         manager->filtering = true;
@@ -187,7 +194,6 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         (void)mux_manager_layout_key(m, key, len);
         return;
     }
-    if (len == 1 && (key[0] == 'q' || key[0] == 3)) { m->fl = FL_NONE; return; }
     const struct backmux_session_item *item = &manager->items[manager->selected];
     if (mux_manager_grid_key(m, key, len)) return;
     if (mux_manager_layout_key(m, key, len) || len != 1) return; /* a layout's keys take Delete too */
@@ -217,7 +223,7 @@ static int column_at(const struct mux_manager *manager, int col) {
  * playback, a press on the bar's row seeks. */
 void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
     struct mux_manager *manager = m->manager;
-    if (!manager) return;
+    if (!manager || mux_manager_resize_hint(m)) return;
     if (manager->export_step == EXPORT_FILENAME) {
         mux_export_dialog_mouse(m, b, col, row, release);
         return;

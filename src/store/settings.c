@@ -216,7 +216,7 @@ int backmux_fx_percent(const char *value, bool saved) {
     if (!*value || strspn(value, "0123456789") != strlen(value)) return 0;
     long percent = strtol(value, NULL, 10);
     if (saved && percent >= 10 && percent < BACKMUX_FX_MIN_PERCENT) return BACKMUX_FX_MIN_PERCENT;
-    return percent >= BACKMUX_FX_MIN_PERCENT && percent <= 100 ? (int)percent : 0;
+    return percent >= BACKMUX_FX_MIN_PERCENT && percent <= BACKMUX_FX_MAX_PERCENT ? (int)percent : 0;
 }
 
 /* Older terminals wrote autoload-Z on every save and load. Those entries
@@ -239,7 +239,7 @@ int backmux_autoload_set(const char *home, const char *name, int zone) {
         if (got < 0) return -1;
         bool matches = got == 0 && !strcmp(was, name);
         if (matches == (z == zone)) continue;
-        snprintf(keys[count], sizeof(keys[count]), "layout-default-%d", z);
+        snprintf(keys[count], sizeof(keys[count]), "layout-default-%c", '0' + z);
         names[count] = keys[count];
         values[count++] = z == zone ? name : NULL;
     }

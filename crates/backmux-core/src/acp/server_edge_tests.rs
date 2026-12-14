@@ -358,7 +358,7 @@ fn broker_restart_session_resume_and_fallback_session_replaced() {
                 line.clear();
                 match m["method"].as_str().unwrap_or("") {
                     "initialize" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": 2, "agentCapabilities": {}}})).unwrap(),
-                    "session/resume" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32000, "message": "not found"}})).unwrap(),
+                    "session/resume" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32002, "message": "Session not found"}})).unwrap(),
                     "session/new" => writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "sess-2"}})).unwrap(),
                     _ => {}
                 }

@@ -2,6 +2,7 @@
  * (mux_field.h). Why one editor: every field in the terminal moves and
  * deletes the same way, as a text field does in other programs. */
 #include "mux_field.h"
+#include "mux_utf8.h"
 
 static bool continuation(unsigned char b) {
     return (b & 0xc0) == 0x80;
@@ -42,11 +43,6 @@ static bool is(const unsigned char *key, size_t n, const char *seq) {
     return n == strlen(seq) && !memcmp(key, seq, n);
 }
 
-/* The bytes of one UTF-8 character that starts with b. */
-static size_t char_bytes(unsigned char b) {
-    return b < 0x80 ? 1 : (b & 0xe0) == 0xc0 ? 2 : (b & 0xf0) == 0xe0 ? 3 : (b & 0xf8) == 0xf0 ? 4 : 1;
-}
-
 /* Text typed or pasted, put in at the cursor a character at a time.
  * Control bytes, bytes the field does not allow, and stray continuation
  * bytes are left out; a character that no longer fits ends it. */
@@ -55,9 +51,9 @@ static bool insert(char *text, size_t max, size_t *cur, const unsigned char *key
     size_t len = strlen(text), at = *cur;
     bool changed = false;
     for (size_t i = 0; i < n;) {
-        size_t bytes = char_bytes(key[i]);
-        if (bytes > n - i) bytes = n - i;
-        bool ok = !continuation(key[i]);
+        size_t bytes = mux_utf8_span(key + i, n - i);
+        if (!bytes) break;
+        bool ok = bytes > 1 || key[i] < 0x80;
         for (size_t k = i; k < i + bytes && ok; k++)
             ok = key[k] >= 0x20 && key[k] != 0x7f && (!allowed || allowed(key[k]));
         if (ok && len + bytes > max) break;

@@ -4,14 +4,13 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::acp::event_log::EventLog;
+use crate::acp::event_log::{segment_path,EventLog};
 use crate::acp::policy::{default_policy, parse_policy_text, BrokerPolicy};
 use crate::acp::server::{run_acp_server, AcpServerConfig};
 use crate::acp::server_fix_tests::{is_event, join};
@@ -102,45 +101,6 @@ fn ask_without_controller_denies_immediately_and_logs_no_controller() {
     let home = store.join("home");
     fs::create_dir_all(&home).unwrap();
 
-    let got_answer: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
-    let got_c = Arc::clone(&got_answer);
-
-    let (broker, agent, _) = start_with_policy(
-        &store,
-        &home,
-        "pn1",
-        "s-pn",
-        BrokerPolicy::Ask,
-        false,
-        move |m, w| {
-            if m["method"] == "session/prompt" {
-                writeln!(
-                    w,
-                    "{}",
-                    perm_request(
-                        401,
-                        "s-pn",
-                        Some("execute"),
-                        json!([
-                            {"optionId": "ok", "name": "Allow", "kind": "allow_once"},
-                            {"optionId": "no", "name": "Reject", "kind": "reject_once"},
-                        ])
-                    )
-                )
-                .unwrap();
-            } else if m.get("method").is_none() && m["id"] == 401 {
-                *got_c.lock().unwrap() = Some(m["result"]["outcome"].clone());
-            }
-        },
-    );
-
-    // Connect a controller, trigger prompt, then disconnect BEFORE the agent answers? Even simpler:
-    // connect an OBSERVER (so no controller exists) and send an unsolicited agent permission via
-    // a second test — here let's connect controller, send prompt, wait? Actually if we trigger
-    // via a controller that disconnects? Better: emit permission directly on startup with no controller!
-    drop(broker.shutdown_and_join());
-    let _ = agent.join();
-
     let (c2a_r, c2a_w) = crate::acp::server_tests::pipe_pair();
     let (a2c_r, mut a2c_w) = crate::acp::server_tests::pipe_pair();
     let (ans_tx, ans_rx) = mpsc::channel();
@@ -159,7 +119,7 @@ fn ask_without_controller_denies_immediately_and_logs_no_controller() {
             };
             writeln!(a2c_w, "{r}").unwrap();
         }
-        // No controller is connected: agent requests permission -> must be denied immediately!
+        // The adapter requests permission before any client connects.
         writeln!(
             a2c_w,
             "{}",
@@ -206,14 +166,16 @@ fn ask_without_controller_denies_immediately_and_logs_no_controller() {
         "ask with no controller must deny immediately"
     );
 
-    let seg1 = PathBuf::from(format!("{}.1", broker2.event_log_path.display()));
+    // The broker delivers the answer before it appends the audit event.
+    // Join the writer before checking its final records.
+    let seg1 = segment_path(&broker2.event_log_path, 1);
+    broker2.shutdown_and_join().unwrap();
+    a2.join().unwrap();
     let records = EventLog::read_from(&seg1, 0).unwrap();
     assert!(records
         .iter()
         .any(|r| r.msg["type"] == "permission_answered" && r.msg["decidedBy"] == "no_controller"));
 
-    broker2.shutdown_and_join().unwrap();
-    let _ = a2.join();
     let _ = fs::remove_dir_all(&store);
 }
 

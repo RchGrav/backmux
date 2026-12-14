@@ -21,8 +21,8 @@ static void prepare_exit_stdin(void) {
     }
 }
 
-/* Continuous pane effects use the simulation's native clock at 100%.
- * Navigation and one-shot transitions retain their previous top rate. */
+/* At 100%, continuous pane effects use the simulation's native clock.
+ * One-shot transitions run at four times that rate. */
 #define RATE_UNIT 400 /* quarter percentages preserve the ripple rate at low speeds */
 static int effect_rate(const struct mux_fx_slot *s) {
     if (s->kind == FX_RIPPLE) return 3 * g_motion_percent;
@@ -149,7 +149,9 @@ void mux_fx_set_speed(struct mux *m, int percent, bool save) {
         f->screen.virt_anchor = mux_fx_virt_now(&f->screen, now);
         f->screen.real_anchor = now;
     }
-    g_motion_percent = percent < BACKMUX_FX_MIN_PERCENT ? BACKMUX_FX_MIN_PERCENT : percent > 100 ? 100 : percent;
+    if (percent < BACKMUX_FX_MIN_PERCENT) percent = BACKMUX_FX_MIN_PERCENT;
+    if (percent > BACKMUX_FX_MAX_PERCENT) percent = BACKMUX_FX_MAX_PERCENT;
+    g_motion_percent = percent;
     if (save) {
         const char *home = backmux_console_home();
         char value[8];

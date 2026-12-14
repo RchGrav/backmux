@@ -150,10 +150,11 @@ pub(crate) fn want_local_sandbox(config: &AcpServerConfig) -> bool {
 /// a short bounded window so closing the socket never sends `ECONNRESET`.
 pub(crate) fn reject_pending_clients(
     listener: &std::os::unix::net::UnixListener,
-    err_msg: &str,
+    error: &AcpError,
 ) {
     use std::io::{Read, Write};
     use std::net::Shutdown;
+    let (code, message) = error.startup_error();
     let _ = listener.set_nonblocking(true);
     for _ in 0..16 {
         let Ok((mut stream, _)) = listener.accept() else {
@@ -178,7 +179,7 @@ pub(crate) fn reject_pending_clients(
         let line = serde_json::json!({
             "jsonrpc": "2.0",
             "id": req_id,
-            "error": { "code": -32000, "message": err_msg }
+            "error": { "code": code, "message": message }
         })
         .to_string();
         let _ = stream.write_all(line.as_bytes());
@@ -306,4 +307,25 @@ pub(crate) fn spawn_agent_process(
         sandboxed: false,
         effective_policy,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn queued_clients_receive_the_original_startup_error() {
+    use std::os::unix::net::{UnixListener, UnixStream};
+    let tmp = tempfile::tempdir().unwrap();
+    let socket = tmp.path().join("broker");
+    let listener = UnixListener::bind(&socket).unwrap();
+    for (err, expected) in [
+        (AcpError::Protocol("Cannot open the gateway.".into()), -32603),
+        (AcpError::Rpc {code: -32000, message: "Authentication required".into()}, -32000),
+    ] {
+        let mut client = UnixStream::connect(&socket).unwrap();
+        client.write_all(b"{\"id\":42}\n").unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        reject_pending_clients(&listener, &err);
+        let reply: serde_json::Value = serde_json::from_reader(client).unwrap();
+        assert_eq!(reply["id"], 42);
+        assert_eq!(reply["error"]["code"], expected);
+    }
 }

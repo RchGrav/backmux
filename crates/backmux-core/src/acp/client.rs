@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use super::lifecycle::{PromptProgress, Support};
 use crate::acp::protocol::{
     backmux_mcp_server_config, AuthenticateParams, InitializeParams, InitializeResult, JsonRpcId,
     JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpServerConfig,
@@ -72,6 +73,7 @@ pub struct AcpClient<R: BufRead, W: Write> {
     next_id: i64,
     backmux_bin: String,
     permission_policy: PermissionPolicy,
+    support: Support,
     steering_supported: bool,
     system_prompt_supported: bool,
     auth_status_supported: bool,
@@ -88,6 +90,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             next_id: 1,
             backmux_bin: "backmux".to_string(),
             permission_policy: PermissionPolicy::Ask,
+            support: Support::default(),
             steering_supported: false,
             system_prompt_supported: false,
             auth_status_supported: false,
@@ -183,6 +186,8 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let req = JsonRpcRequest::new(id.clone(), method, params);
         self.write_json(&req)?;
         let deadline = self.read_timeout.map(|d| Instant::now() + d);
+        let mut progress = PromptProgress::default();
+        let wait_for_idle = self.support.version == 2 && method == "session/prompt" && expected_session_id.is_some();
 
         loop {
             if let Some(dl) = deadline {
@@ -246,7 +251,15 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
                     if let Ok(update) = serde_json::from_value::<SessionUpdateParams>(
                         notif.params.unwrap_or(Value::Null),
                     ) {
+                        if expected_session_id.is_some_and(|sid| sid != update.session_id) {
+                            continue;
+                        }
                         on_update(&update);
+                        if wait_for_idle {
+                            if let Some(done) = progress.on_update(&update.update) {
+                                return Ok(done);
+                            }
+                        }
                     }
                 }
                 continue;
@@ -261,10 +274,16 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             if let Some(err) = resp.error {
                 return Err(AcpError::Rpc {
                     code: err.code,
-                    message: err.message,
+                    message: super::error::diagnostic(Some(&err.message), err.data.as_ref()),
                 });
             }
-            return Ok(resp.result.unwrap_or(Value::Null));
+            let result = resp.result.unwrap_or(Value::Null);
+            if !wait_for_idle {
+                return Ok(result);
+            }
+            if let Some(done) = progress.on_response(self.support.version, result) {
+                return Ok(done);
+            }
         }
     }
 
@@ -304,7 +323,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let params = InitializeParams::new(ACP_PROTOCOL_VERSION, client_name, client_version);
         let raw = match self.call_with_handlers(
             "initialize",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
+            Some(params.wire()),
             None,
             |_| {},
             |_| None,
@@ -315,7 +334,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
                     InitializeParams::new(ACP_MAX_PROTOCOL_VERSION, client_name, client_version);
                 self.call_with_handlers(
                     "initialize",
-                    Some(serde_json::to_value(retry).map_err(|e| AcpError::Json(e.to_string()))?),
+                    Some(retry.wire()),
                     None,
                     |_| {},
                     |_| None,
@@ -323,58 +342,34 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             }
             Err(e) => return Err(e),
         };
+        let support = Support::from_init(&raw).map_err(AcpError::Protocol)?;
+        let methods = super::auth::parse_auth_methods(&raw);
         self.system_prompt_supported = super::system_prompt::supported(&raw);
         let res: InitializeResult =
             serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))?;
-        if res.protocol_version < 1 || res.protocol_version > ACP_MAX_PROTOCOL_VERSION {
-            return Err(AcpError::Protocol(format!(
-                "agent returned unsupported protocolVersion {}",
-                res.protocol_version
-            )));
-        }
-        self.steering_supported = res.steering_supported();
+        self.support = support;
+        self.steering_supported = support.version == 2 || res.steering_supported();
         self.auth_status_supported = res.auth_status_supported();
-        self.auth_method_ids = res
-            .auth_methods
-            .iter()
-            .filter_map(|m| m.get("id").and_then(Value::as_str).map(String::from))
-            .collect();
+        self.auth_method_ids = methods.into_iter()
+            .filter(|m| m.kind == "agent").map(|m| m.id).collect();
         Ok(res)
     }
 
-    /// Sends ACP `authenticate`. Validates `method_id` against the agent's
-    /// advertised `authMethods` (when any are advertised), and only reports
-    /// `authenticatedFromVault: true` after a vault-backed `authenticate` RPC
-    /// actually runs and succeeds.
+    /// Asks the adapter to perform an advertised agent sign-in. Credentials
+    /// belong to the launch environment. The RPC carries only the method ID.
     pub fn authenticate(
         &mut self,
         method_id: &str,
-        vault: Option<&Vault>,
-        secret_name: Option<&str>,
+        _vault: Option<&Vault>,
+        _secret_name: Option<&str>,
     ) -> Result<Value, AcpError> {
-        let has_vault_secret =
-            matches!((vault, secret_name), (Some(v), Some(n)) if v.get(n).is_some());
-        if !self.auth_method_ids.is_empty() && !self.auth_method_ids.iter().any(|m| m == method_id)
-        {
+        if !self.auth_method_ids.iter().any(|m| m == method_id) {
             return Err(AcpError::Protocol(format!(
-                "auth method '{method_id}' is not advertised by agent"
+                "The agent did not advertise '{method_id}' for protocol sign-in."
             )));
         }
-        let params = AuthenticateParams {
-            method_id: method_id.to_string(),
-        };
-        let res = self.call_with_handlers(
-            "authenticate",
-            Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
-            None,
-            |_| {},
-            |_| None,
-        )?;
-        if has_vault_secret {
-            Ok(json!({ "authenticatedFromVault": true, "result": res }))
-        } else {
-            Ok(res)
-        }
+        let method = if self.support.version == 2 { "auth/login" } else { "authenticate" };
+        self.call_simple(method, &AuthenticateParams { method_id: method_id.to_string() }, None)
     }
 
     fn call_simple<T: serde::Serialize>(
@@ -449,7 +444,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         self.cancel_handle().cancel(session_id)
     }
 
-    /// Resumes an existing ACP v2 session without replaying history.
+    /// Resumes an existing session without replaying history.
     pub fn session_resume(
         &mut self,
         session_id: &str,
@@ -460,6 +455,9 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let bm_cfg = backmux_mcp_server_config(&self.backmux_bin, backmux_session_id);
         if !extra_mcp_servers.iter().any(|s| s.name == bm_cfg.name) {
             extra_mcp_servers.push(bm_cfg);
+        }
+        if !self.support.resume {
+            return Err(AcpError::Protocol("The agent does not support session/resume.".into()));
         }
         let params = SessionResumeParams {
             session_id: session_id.to_string(),
@@ -472,12 +470,14 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
 
     /// Cleanly closes an active ACP session (`session/close`).
     pub fn session_close(&mut self, session_id: &str) -> Result<Value, AcpError> {
+        if !self.support.close {
+            return Err(AcpError::Protocol("The agent does not support session/close.".into()));
+        }
         let params = SessionCloseParams { session_id: session_id.to_string() };
         self.call_simple("session/close", &params, Some(session_id))
     }
 
-    /// Sends a mid-turn steering prompt (`_session/steering`) when advertised
-    /// in `initialize` `_meta`.
+    /// Sends a v2 mid-turn prompt or the adapter's advertised v1 extension.
     pub fn session_steering(&mut self, session_id: &str, text: &str) -> Result<Value, AcpError> {
         if !self.steering_supported {
             return Err(AcpError::Protocol(
@@ -488,6 +488,9 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             session_id: session_id.to_string(),
             prompt: vec![json!({ "type": "text", "text": text })],
         };
+        if self.support.version == 2 {
+            return self.call_simple("session/prompt", &params, None);
+        }
         self.call_simple("_session/steering", &params, Some(session_id))
     }
 }

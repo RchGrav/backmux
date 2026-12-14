@@ -8,10 +8,11 @@ use super::{
     session_mgr::{self, FolderSession},
     wakeup::WakeSender,
 };
+use crate::acp::probe::CancelPipe;
 use crate::history::{self, Catalog};
 use std::{
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, mpsc, Arc},
+    sync::{mpsc, Arc},
     thread,
 };
 
@@ -24,7 +25,7 @@ pub(super) fn prepare(
     store: &Path,
     cwd: &Path,
     id: &str,
-    cancel: &AtomicBool,
+    cancel: &Arc<CancelPipe>,
 ) -> Result<(String, String), String> {
     let mut cat = Catalog::open(store, cwd, cancel, false)?;
     cat.scan(store, None, Some(id));
@@ -45,7 +46,7 @@ fn rows(
     store: &Path,
     cwd: &Path,
     query: Option<&str>,
-    cancel: &AtomicBool,
+    cancel: &Arc<CancelPipe>,
 ) -> Result<ResultPage, String> {
     let mut cat = Catalog::open(store, cwd, cancel, false)?;
     cat.scan(store, None, None);
@@ -56,7 +57,7 @@ fn rows(
     };
     let mut skipped = 0;
     for s in &cat.sessions {
-        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        if cancel.is_cancelled() {
             return Err("History search cancelled.".into());
         }
         if query.is_none()
@@ -110,9 +111,10 @@ impl PendingTask {
         source: Option<String>,
         agent: Option<String>,
         wake: Option<WakeSender>,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel =
+            CancelPipe::new().map_err(|e| format!("Cannot start the history search. {e}"))?;
         let flag = cancel.clone();
         thread::spawn(move || {
             let result = match source {
@@ -125,7 +127,7 @@ impl PendingTask {
                 w.wake()
             }
         });
-        Self::History { rx, cancel }
+        Ok(Self::History { rx, cancel })
     }
 }
 
@@ -146,17 +148,19 @@ impl AgentPane {
                 "Finish or cancel the current task before opening history.".into(),
             )];
         }
-        self.pending = Some(PendingTask::history(
+        let task = PendingTask::history(
             store,
             self.cwd.clone(),
             query,
             source,
             agent,
             self.wake.clone(),
-        ));
-        vec![TranscriptEntry::Notice(
-            "Reading project history… (Esc to cancel)".into(),
-        )]
+        );
+        match task {
+            Ok(task) => self.pending = Some(task),
+            Err(error) => return vec![TranscriptEntry::Notice(error)],
+        }
+        Vec::new()
     }
     pub(super) fn history_ready(
         &mut self,
@@ -175,7 +179,7 @@ impl AgentPane {
                         "No matching sessions in this project.".into(),
                     ))
                 } else {
-                    self.resume_picker = Some(ResumePicker::new(rows))
+                    self.resume_picker = Some(ResumePicker::new(rows).with_wake(self.wake.clone()))
                 }
                 out
             }

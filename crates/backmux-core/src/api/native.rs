@@ -1,0 +1,347 @@
+use super::{operations::Operation, Config, Error, DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
+use crate::vault::mask::{mask_json_value, MaskStream, SecretMasker};
+use serde_json::{json, Value};
+use std::{
+    io::{Read, Write},
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
+
+pub(crate) struct Runner<'a> {
+    pub config: &'a Config,
+    pub masker: Option<&'a SecretMasker>,
+    pub(super) operation: Option<&'a Arc<Operation>>,
+    pub stream_masker: Option<&'a Arc<SecretMasker>>,
+    pub exec_result: bool,
+    pub probe: bool,
+    pub timeout: Duration,
+    pub broker_pid: Option<i64>,
+    pub wait_result: bool,
+    pub frame: bool,
+    pub terminal_pid: Option<u32>,
+    pub cwd: Option<&'a str>,
+    pub isolation: Option<&'a [String]>,
+}
+
+pub(crate) struct Output {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub image: Option<Arc<[u8]>>,
+    pub truncated: bool,
+    pub metadata: Option<String>,
+}
+
+const LIMIT: usize = 8 * 1024 * 1024;
+fn drain(
+    mut pipe: impl Read,
+    stream: Option<(Arc<Operation>, Arc<SecretMasker>)>,
+    channel: &str,
+) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    if let Some((op, masker)) = stream {
+        let mut mask = MaskStream::new(masker);
+        let mut decoder = crate::utf8::Decoder::default();
+        let mut chunk = [0; 16384];
+        loop {
+            let n = match pipe.read(&mut chunk) {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                other => other?,
+            };
+            let bytes = if n == 0 {
+                mask.finish()
+            } else {
+                mask.push(&chunk[..n])
+            };
+            let text = decoder.push(bytes, n == 0);
+            if !text.is_empty() {
+                // Keep a bounded diagnostic for clients that read only the
+                // final error. Events still contain the full masked stream.
+                if channel == "stderr" && buf.len() < 4096 {
+                    let end = text.floor_char_boundary((4096 - buf.len()).min(text.len()));
+                    buf.extend_from_slice(&text.as_bytes()[..end]);
+                }
+                op.update(json!({"stream":channel,"text":text}));
+            }
+            if n == 0 {
+                break;
+            }
+        }
+    } else {
+        pipe.by_ref().take(LIMIT as u64 + 1).read_to_end(&mut buf)?;
+        std::io::copy(&mut pipe, &mut std::io::sink())?;
+    }
+    Ok(buf)
+}
+
+impl<'a> Runner<'a> {
+    pub fn new(config: &'a Config, masker: Option<&'a SecretMasker>) -> Self {
+        Self {
+            config,
+            masker,
+            timeout: DEFAULT_CALL_TIMEOUT,
+            operation: None,
+            stream_masker: None,
+            exec_result: false,
+            probe: false,
+            broker_pid: None,
+            wait_result: false,
+            frame: false,
+            terminal_pid: None,
+            cwd: None,
+            isolation: None,
+        }
+    }
+
+    pub fn run(&self, args: &[String], stdin: Option<&str>) -> Result<Output, Error> {
+        self.config.check(args)?;
+        self.execute(args, stdin)
+    }
+
+    // Internal delegation builds its own arguments after checking the host policy.
+    pub(crate) fn execute(&self, args: &[String], stdin: Option<&str>) -> Result<Output, Error> {
+        let cfg = self.config;
+        let caller = &cfg.caller_sandbox;
+        let mut cmd = Command::new(&cfg.backmux_bin);
+        let delivery = args[0] == "msg" && stdin.is_some();
+        if let Some(text) = stdin.filter(|_| delivery) {
+            cmd.env("BACKMUX_API_MSG_SIZE", text.len().to_string());
+            if !matches!(cfg.session_id.as_str(), "" | "default") {
+                cmd.env("BACKMUX_ID", &cfg.session_id);
+            }
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        }
+        let auth = args[0] == "remote" && args.get(1).is_some_and(|s| s == "agent-auth");
+        if auth {
+            cmd.env("BACKMUX_MCP_AUTH", "1");
+        }
+        if let Some(pid) = self.terminal_pid {
+            cmd.env("BACKMUX_MCP_TERMINAL_PID", pid.to_string());
+        }
+        if args[0] == "peek" {
+            cmd.env("BACKMUX_MCP_PEEK", "1");
+        }
+        if self.exec_result {
+            cmd.env("BACKMUX_MCP_EXEC_RESULT", "1");
+        }
+        if self.probe {
+            cmd.env("BACKMUX_MCP_PROBE", "1");
+        }
+        if self.frame {
+            cmd.env("BACKMUX_MCP_FRAME", "1");
+        }
+        if let Some(pid) = self.broker_pid {
+            cmd.env("BACKMUX_MCP_CONSOLE_PID", pid.to_string());
+        }
+        if self.wait_result && args[0] == "wait" {
+            cmd.env("BACKMUX_MCP_WAIT_RESULT", "1");
+        }
+        cmd.args(args)
+            .env("BACKMUX_SESSION_ID", &cfg.session_id)
+            .stdin(if stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(dir) = &caller.cwd {
+            cmd.current_dir(dir);
+        }
+        if let Some(dir) = self.cwd {
+            cmd.current_dir(dir);
+        }
+        if caller.sandboxed {
+            cmd.env("BACKMUX_MASK_ENV", "1")
+                .env("BACKMUX_BRIDGE_SAFE_MSG", "1");
+            if !caller.operator && matches!(args.first().map(String::as_str), Some("ps" | "list")) {
+                let ids =
+                    super::bridge_guard::allowed_ids(&cfg.backmux_bin, &cfg.session_id, caller)?;
+                cmd.env("BACKMUX_BRIDGE_ALLOWED_IDS", ids.join(","));
+            }
+        }
+        let child = if let Some(op) = self.operation {
+            op.spawn(&mut cmd, delivery)?
+        } else {
+            Arc::new(Mutex::new(
+                cmd.spawn().map_err(|e| Error::Io(e.to_string()))?,
+            ))
+        };
+        let (id, out, err, input) = {
+            let mut c = child.lock().unwrap();
+            (
+                c.id(),
+                c.stdout.take().unwrap(),
+                c.stderr.take().unwrap(),
+                c.stdin.take(),
+            )
+        };
+        if let Some(mut pipe) = input {
+            let bytes = stdin.unwrap().as_bytes().to_vec();
+            thread::spawn(move || pipe.write_all(&bytes));
+        }
+        let stream = if matches!(args[0].as_str(), "logs" | "tail" | "monitor" | "inbox")
+            && (matches!(args[0].as_str(), "tail" | "monitor")
+                || args
+                    .iter()
+                    .any(|s| matches!(s.as_str(), "--follow" | "-f" | "--monitor")))
+        {
+            self.operation.cloned().zip(self.stream_masker.cloned())
+        } else {
+            None
+        };
+        let streaming = stream.is_some();
+        let stderr_stream = stream.clone();
+        let (out_tx, out_rx) = std::sync::mpsc::channel();
+        let (err_tx, err_rx) = std::sync::mpsc::channel();
+        let login = self.operation.cloned().filter(|_| auth);
+        thread::spawn(move || {
+            let result = if let Some(op) = login {
+                use std::io::{BufRead, BufReader};
+                BufReader::new(out)
+                    .lines()
+                    .try_for_each(|line| {
+                        let phase = line?;
+                        op.update(json!({"phase":phase}));
+                        Ok::<_, std::io::Error>(())
+                    })
+                    .map(|_| Vec::new())
+            } else {
+                drain(out, stream, "stdout")
+            };
+            out_tx.send(result)
+        });
+        thread::spawn(move || err_tx.send(drain(err, stderr_stream, "stderr")));
+        let timeout = if self.operation.is_some() {
+            self.timeout
+        } else {
+            self.timeout.min(MAX_CALL_TIMEOUT)
+        };
+        let deadline = std::time::Instant::now() + timeout;
+        let status = crate::acp::pid_wait::wait_for_exit(id, timeout, |block| {
+            let mut c = child.lock().unwrap();
+            if block {
+                c.wait().map(Some)
+            } else {
+                c.try_wait()
+            }
+        });
+        let code = match status {
+            Ok(Some(st)) => st.code().unwrap_or(-1),
+            other => {
+                let mut c = child.lock().unwrap();
+                super::operations::terminate(&mut c, delivery);
+                let _ = c.wait();
+                return Err(Error::Io(match other {
+                    Err(e) => e.to_string(),
+                    _ => format!("Backmux timed out after {} ms.", timeout.as_millis()),
+                }));
+            }
+        };
+        let read = |rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| {
+            rx.recv_timeout(
+                deadline
+                    .saturating_duration_since(std::time::Instant::now())
+                    .min(Duration::from_secs(2)),
+            )
+            .map_err(|_| Error::Io("Output pipe remained open after command exit.".into()))?
+            .map_err(|e| Error::Io(e.to_string()))
+        };
+        let out = read(out_rx)?;
+        let mut err = read(err_rx)?;
+        if code == 0 && streaming {
+            err.clear();
+        }
+        let mask = |bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes);
+            self.masker
+                .map_or_else(|| text.to_string(), |m| m.mask_str(&text))
+        };
+        let truncated = out.len() > LIMIT || err.len() > LIMIT;
+        let (metadata, out) = if self.exec_result && out.starts_with(b"exec\0") {
+            (Some("exec".into()), &out[5..])
+        } else if self.frame && code == 0 {
+            let split = out
+                .iter()
+                .position(|b| *b == 0)
+                .ok_or_else(|| Error::Io("Missing frame metadata.".into()))?;
+            (Some(mask(&out[..split])), &out[split + 1..])
+        } else {
+            (None, out.as_slice())
+        };
+        let png = (self.frame || args[0] == "peek") && out.starts_with(b"\x89PNG\r\n\x1a\n");
+        Ok(Output {
+            metadata,
+            code,
+            stdout: if png {
+                String::new()
+            } else if self.probe || args.iter().any(|a| a == "--json") {
+                if let (Some(masker), Ok(mut data)) =
+                    (self.masker, serde_json::from_slice::<Value>(out))
+                {
+                    mask_json_value(&mut data, masker);
+                    data.to_string()
+                } else {
+                    mask(out)
+                }
+            } else {
+                mask(out)
+            },
+            stderr: mask(&err),
+            truncated,
+            image: (png && !truncated && code == 0).then(|| Arc::from(out)),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{operations::Operations, Reply};
+
+    #[test]
+    fn streaming_preserves_character_boundaries_after_secret_masking() {
+        let secret = "secret-12345";
+        let mask = Arc::new(SecretMasker::from_pairs([("key", secret)]).unwrap());
+        let text = format!("before 🚀{secret} café ✓after");
+        let expected = mask.mask_str(&text);
+        let mut ops = Operations::default();
+        let id = ops
+            .start(Default::default(), move |op| {
+                struct SingleByte<'a>(&'a [u8]);
+                impl Read for SingleByte<'_> {
+                    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                        self.0.read(&mut buf[..1])
+                    }
+                }
+                let bytes = SingleByte(text.as_bytes());
+                drain(bytes, Some((op.clone(), mask)), "stdout").unwrap();
+                Reply::ok(Value::Null)
+            })
+            .unwrap()
+            .body["data"]["id"]
+            .clone();
+        let mut cursor = json!("1");
+        let mut content = String::new();
+        loop {
+            let page = ops
+                .prepare(json!({"id":id,"cursor":cursor,"wait_ms":3000}), false)
+                .unwrap()
+                .wait()
+                .unwrap()
+                .body;
+            assert_ne!(page["cursor"], cursor);
+            for event in page["data"]["events"].as_array().unwrap() {
+                content.push_str(event["text"].as_str().unwrap_or(""));
+            }
+            cursor = page["cursor"].clone();
+            if page["data"]["state"] != "running" && page["data"]["has_more"] == false {
+                break;
+            }
+        }
+        assert_eq!(content, expected);
+    }
+}

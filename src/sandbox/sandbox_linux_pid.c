@@ -58,11 +58,14 @@ static void on_pdeath_alarm(int sig) {
     if (g_parent_died && p > 0) (void)kill(p, SIGKILL);
 }
 
-static void install_signal_forwarders(pid_t child, bool outer_sup) {
+static void install_signal_handlers(pid_t child, bool outer_sup, bool relay) {
     g_fwd_pid = (sig_atomic_t)child;
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
-    sa.sa_handler = forward_signal;
+    /* A group signal already reaches the workload. Relaying it from both
+     * supervisors can interrupt a program while it handles the first signal.
+     * An ACP broker or probe signals only the outer supervisor. */
+    sa.sa_handler = relay ? forward_signal : SIG_IGN;
     /* Normal forwarded signals keep the caller's own grace period (no alarm).
      * Mask all 5 forwarded signals during forward_signal so a second early
      * signal cannot interrupt g_pending_mask |= bit and erase a bit. */
@@ -75,7 +78,7 @@ static void install_signal_forwarders(pid_t child, bool outer_sup) {
     for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
         (void)sigaction(sigs[i], &sa, NULL);
     }
-    if (outer_sup) {
+    if (outer_sup && relay) {
         /* Dedicated parent-death signal (SIGUSR2 via PR_SET_PDEATHSIG) arms a
          * 1 s SIGALRM -> SIGKILL escalation so a dead broker/interface cleans
          * up private HOME/root folders without cutting normal SIGTERM grace. */
@@ -142,7 +145,7 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
     g_init_pid = 0;
     g_parent_died = 0;
     g_pending_mask = 0;
-    install_signal_forwarders(0, true);
+    install_signal_handlers(0, true, cfg->signal_supervisor);
     pid_t init_pid = fork();
     if (init_pid < 0) {
         int saved = errno;
@@ -328,7 +331,7 @@ int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg,
     if (keep_fd > 2) close(keep_fd);
     detach_stdio();
     backmux_sandbox_filter_env_cfg(NULL);
-    install_signal_forwarders(work_pid, false);
+    install_signal_handlers(work_pid, false, cfg->signal_supervisor);
     /* Notify outer supervisor that PID 1 signal forwarders are live. */
     void (*old_pipe)(int) = signal(SIGPIPE, SIG_IGN);
     char rdy = 'r';

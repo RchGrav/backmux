@@ -204,6 +204,10 @@ impl Vault {
         self.secrets.keys().map(String::as_str).collect()
     }
 
+    pub(crate) fn previews(&self) -> Vec<(String, String)> {
+        self.secrets.iter().map(|(name, value)| (name.clone(), preview(value).1)).collect()
+    }
+
     /// Builds a `SecretMasker` covering all secrets currently in the vault.
     pub fn masker(&self) -> Result<SecretMasker, VaultError> {
         SecretMasker::from_pairs(

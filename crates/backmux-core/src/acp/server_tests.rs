@@ -21,36 +21,39 @@ use crate::acp::server::{spawn_broker_on_streams, BrokerHandle};
 use crate::acp::sock::connect_unix_socket;
 use crate::vault::mask::SecretMasker;
 
-pub(crate) struct PipeReader(Arc<Mutex<(Vec<u8>, bool)>>);
-pub(crate) struct PipeWriter(Arc<Mutex<(Vec<u8>, bool)>>);
+#[derive(Default)]
+struct Buffer {
+    bytes: std::collections::VecDeque<u8>,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Pipe {
+    data: Mutex<Buffer>,
+    ready: std::sync::Condvar,
+}
+
+pub(crate) struct PipeReader(Arc<Pipe>);
+pub(crate) struct PipeWriter(Arc<Pipe>);
 
 pub(crate) fn pipe_pair() -> (PipeReader, PipeWriter) {
-    let shared = Arc::new(Mutex::new((Vec::new(), false)));
+    let shared = Arc::new(Pipe::default());
     (PipeReader(Arc::clone(&shared)), PipeWriter(shared))
 }
 
 impl Read for PipeReader {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        loop {
-            let mut g = self.0.lock().unwrap();
-            if !g.0.is_empty() {
-                let n = out.len().min(g.0.len());
-                out[..n].copy_from_slice(&g.0[..n]);
-                g.0.drain(..n);
-                return Ok(n);
-            }
-            if g.1 {
-                return Ok(0);
-            }
-            drop(g);
-            thread::sleep(Duration::from_millis(2));
-        }
+        if out.is_empty() { return Ok(0); }
+        let data = self.0.data.lock().unwrap();
+        let mut data = self.0.ready.wait_while(data, |d| d.bytes.is_empty() && !d.closed).unwrap();
+        data.bytes.read(out)
     }
 }
 
 impl Write for PipeWriter {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().0.extend_from_slice(data);
+        self.0.data.lock().unwrap().bytes.extend(data);
+        self.0.ready.notify_one();
         Ok(data.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -62,7 +65,8 @@ impl crate::acp::agent_writer::AgentStdinWrite for PipeWriter {}
 
 impl Drop for PipeWriter {
     fn drop(&mut self) {
-        self.0.lock().unwrap().1 = true;
+        self.0.data.lock().unwrap().closed = true;
+        self.0.ready.notify_one();
     }
 }
 
@@ -260,11 +264,12 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
     }
     let session_updates: Vec<&Value> = replayed
         .iter()
-        .filter(|f| f["method"] == "session/update" && f["params"]["update"]["sessionUpdate"] != "replay_complete")
+        .filter(|f| f["method"] == "session/update" && !matches!(f["params"]["update"]["sessionUpdate"].as_str(), Some("replay_complete" | "state_update")))
         .collect();
     assert_eq!(session_updates.len(), 4);
     assert_eq!(session_updates[0]["params"]["update"]["sessionUpdate"], "user_message_chunk");
-    assert!(replayed.iter().any(|f| f["method"] == "session/update" && f["params"]["update"]["sessionUpdate"] == "replay_complete"));
+    let marker = replayed.iter().position(|f| f["params"]["update"]["sessionUpdate"] == "replay_complete").unwrap();
+    assert_eq!(replayed[marker + 1]["params"]["update"]["state"], "idle");
     assert_eq!(replayed.last().unwrap()["method"], "_backmux/event");
     assert_eq!(replayed.last().unwrap()["params"]["_meta"]["backmux"]["replay_complete"], true);
 
@@ -275,7 +280,7 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
     let (replayed2, _) = obs2.recv_until_id(1);
     let rem_updates: Vec<&Value> = replayed2
         .iter()
-        .filter(|f| f["method"] == "session/update" && f["params"]["update"]["sessionUpdate"] != "replay_complete")
+        .filter(|f| f["method"] == "session/update" && !matches!(f["params"]["update"]["sessionUpdate"].as_str(), Some("replay_complete" | "state_update")))
         .collect();
     assert_eq!(rem_updates.len(), 3);
 
@@ -314,7 +319,7 @@ fn controller_observer_allowlist_take_control_id_remap_and_errors() {
     let mismatch = c1.recv();
     assert_eq!(mismatch["error"]["code"], ERR_UNSUPPORTED_PROTOCOL_VERSION);
     assert_eq!(mismatch["error"]["data"]["requested"], 1);
-    assert_eq!(mismatch["error"]["data"]["supported"], 2);
+    assert_eq!(mismatch["error"]["data"]["supported"], json!([2]));
 
     c1.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 2}}));
     assert_eq!(c1.recv()["result"]["_meta"]["backmux"]["role"], "controller");
@@ -381,8 +386,8 @@ fn pending_permission_answered_by_controller_and_replayed_as_answered() {
     let masker = Arc::new(SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap());
     let (b2a_r, b2a_w) = pipe_pair();
     let (a2b_r, mut a2b_w) = pipe_pair();
-    let captured_perm_resp = Arc::new(Mutex::new(Value::Null));
-    let perm_clone = Arc::clone(&captured_perm_resp);
+    let (denied_tx, denied_rx) = std::sync::mpsc::channel();
+    let (answer_tx, answer_rx) = std::sync::mpsc::channel();
 
     let agent = thread::spawn(move || {
         let mut reader = BufReader::new(b2a_r);
@@ -409,6 +414,7 @@ fn pending_permission_answered_by_controller_and_replayed_as_answered() {
         if reader.read_line(&mut line).unwrap() > 0 {
             let denied: Value = serde_json::from_str(line.trim()).unwrap();
             assert_eq!(denied["result"]["outcome"]["outcome"], "cancelled");
+            denied_tx.send(()).unwrap();
         }
         // Wait for controller's prompt before sending the interactive permission request.
         line.clear();
@@ -421,7 +427,7 @@ fn pending_permission_answered_by_controller_and_replayed_as_answered() {
         }
         line.clear();
         if reader.read_line(&mut line).unwrap() > 0 {
-            *perm_clone.lock().unwrap() = serde_json::from_str(line.trim()).unwrap();
+            answer_tx.send(serde_json::from_str::<Value>(line.trim()).unwrap()).unwrap();
         }
         // Stay up until the broker ends, so the observer below still finds it.
         line.clear();
@@ -442,8 +448,7 @@ fn pending_permission_answered_by_controller_and_replayed_as_answered() {
     )
     .unwrap();
 
-    thread::sleep(Duration::from_millis(40));
-    assert!(captured_perm_resp.lock().unwrap().is_null(), "must never auto-approve");
+    denied_rx.recv_timeout(Duration::from_secs(3)).unwrap();
 
     let mut ctrl = TestClient::connect(&broker.socket_path);
     ctrl.send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}}));
@@ -469,11 +474,7 @@ fn pending_permission_answered_by_controller_and_replayed_as_answered() {
         "result": {"outcome": {"outcome": "selected", "optionId": "allow-once"}}
     }));
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while captured_perm_resp.lock().unwrap().is_null() && std::time::Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(5));
-    }
-    let got = captured_perm_resp.lock().unwrap().clone();
+    let got = answer_rx.recv_timeout(Duration::from_secs(3)).unwrap();
     assert_eq!(got["id"], 777);
     assert_eq!(got["result"]["outcome"]["optionId"], "allow-once");
 

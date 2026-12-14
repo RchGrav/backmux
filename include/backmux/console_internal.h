@@ -46,6 +46,13 @@
  * printed must show what it printed. */
 #define CONSOLE_FRAME_COMMIT 'C'
 #define CONSOLE_FRAME_HEADER_LEN 3
+
+/* Send the terminal size, if known, with the client mode in one write. */
+struct console_hello {
+    uint16_t rows, cols;
+    bool pane, stream, no_terminal, split;
+};
+int backmux_console_hello(int fd, struct console_hello hello);
 #define CONSOLE_OUTPUT_STDOUT 'O'
 #define CONSOLE_OUTPUT_STDERR 'E'
 

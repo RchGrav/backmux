@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -41,36 +40,14 @@ pub fn write(path: &Path, v: &impl Serialize) -> Result<()> {
     tmp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
 }
-pub fn append(store: &Path, name: &str, v: &impl Serialize) -> Result<()> {
-    let d = store.join("inference");
-    dir(&d)?;
-    let mut file = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .open(d.join(name))
-        .map_err(|e| e.to_string())?;
-    let mut line = serde_json::to_vec(v).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-    file.write_all(&line).map_err(|e| e.to_string())
-}
-pub fn records(store: &Path, name: &str) -> Vec<Value> {
-    fs::read_to_string(store.join("inference").join(name))
-        .unwrap_or_default()
-        .lines()
-        .rev()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
-}
+pub use super::journal::{append, records};
+
 pub fn credentials(store: &Path) -> Result<Vec<(String, String)>> {
     let v = Vault::open(store.join("vault")).map_err(|_| "Cannot open the vault.")?;
-    Ok(v.list()
-        .into_iter()
-        .filter_map(|n| Some((n.to_owned(), crate::vault::preview(v.get(n)?).1)))
-        .collect())
+    Ok(v.previews())
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
     pub id: String,
@@ -136,29 +113,33 @@ impl Endpoint {
             Self::builtin(Provider::Venice),
             Self::builtin(Provider::OpenRouter),
         ];
-        for f in fs::read_dir(store.join("inference/providers"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            if f.path().extension().and_then(|x| x.to_str()) != Some("json") {
-                continue;
-            }
-            if let Some(e) = fs::read(f.path())
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Self>(&b).ok())
-                .filter(|e| e.check().is_ok())
-            {
-                out.push(e)
-            }
+        if let Ok(ids) = super::saved::ids(&store.join("inference/providers")) {
+            out.extend(ids.filter_map(|id| Self::custom(store, &id).ok()));
         }
+        out[2..].sort_by(|a, b| a.id.cmp(&b.id));
         out
     }
     pub fn get(store: &Path, id: &str) -> Result<Self> {
-        Self::list(store)
-            .into_iter()
-            .find(|p| p.id == id)
-            .ok_or_else(|| format!("Unknown provider {id}."))
+        match id {
+            "venice" => Ok(Self::builtin(Provider::Venice)),
+            "openrouter" => Ok(Self::builtin(Provider::OpenRouter)),
+            _ => Self::custom(store, id),
+        }
+    }
+    fn custom(store: &Path, id: &str) -> Result<Self> {
+        if !valid(id) || matches!(id, "venice" | "openrouter" | "offline") {
+            return Err("Invalid custom provider ID.".into());
+        }
+        let path=store.join("inference/providers").join(format!("{id}.json"));
+        let endpoint:Self=super::saved::read(&path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("Unknown provider {id}."),
+            _ => format!("Cannot read the saved provider {id}."),
+        })?;
+        if endpoint.id != id {
+            return Err("The saved provider ID does not match the file name.".into());
+        }
+        endpoint.check()?;
+        Ok(endpoint)
     }
     pub(super) fn key(&self, store: &Path) -> Result<Option<zeroize::Zeroizing<String>>> {
         let Some(name) = self.credential.as_deref() else {
@@ -204,25 +185,35 @@ impl Endpoint {
         let path = store
             .join("inference/catalogs")
             .join(format!("{}.json", self.id));
-        fs::read(&path)
+        super::saved::read::<(String, Vec<Model>)>(&path)
             .ok()
-            .and_then(|b| serde_json::from_slice::<(String, Vec<Model>)>(&b).ok())
-            .filter(|(base, m)| base == &self.base && !m.is_empty())
-            .map(|(_, rows)| rows)
+            .filter(|(base, _)| base == &self.base)
+            .map(|(_, mut rows)| {
+                rows.retain(|m| {
+                    m.provider_id == self.id
+                        && super::models::valid_model_id(&m.id)
+                        && !m.name.chars().any(char::is_control)
+                });
+                rows
+            })
+            .filter(|rows| !rows.is_empty())
     }
+    pub(crate) fn current(&self, store: &Path) -> bool {
+        let path = store.join("inference/catalogs").join(format!("{}.json", self.id));
+        fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|a| a < Duration::from_secs(86400))
+    }
+
     pub fn catalog(&self, store: &Path, force: bool) -> Result<(Vec<Model>, Option<String>)> {
         self.check()?;
         let path = store
             .join("inference/catalogs")
             .join(format!("{}.json", self.id));
         let saved = self.cached(store);
-        if !force
-            && fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|a| a < Duration::from_secs(86400))
-        {
+        if !force && self.current(store) {
             if let Some(rows) = saved {
                 return Ok((rows, None));
             }
@@ -236,5 +227,31 @@ impl Endpoint {
                 .map(|rows| (rows, Some(format!("Cached catalog · {e}"))))
                 .ok_or(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn cached_models_must_belong_to_the_endpoint_and_have_routable_ids() {
+        let root = tempfile::tempdir().unwrap();
+        let ep = Endpoint::builtin(Provider::Venice);
+        let good = Provider::Venice
+            .parse(&json!({"data":[{"type":"text","id":"vendor/model:free"}]}))
+            .unwrap()
+            .pop()
+            .unwrap();
+        let mut old = good.clone();
+        old.id = "invalid|id".into();
+        let mut wrong = good.clone();
+        wrong.provider_id = "other".into();
+        let file = root.path().join("inference/catalogs/venice.json");
+        write(&file, &(&ep.base, [old, wrong, good])).unwrap();
+        let saved = ep.cached(root.path()).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].id, "vendor/model:free");
     }
 }

@@ -1,6 +1,8 @@
 #include "backmux/config.h"
 #include "backmux/core.h"
 #include "backmux/runtime_internal.h"
+#include "backmux/platform.h"
+#include "backmux/store.h"
 #include "indexed_log.h"
 
 static ssize_t read_at(int fd, void *buf, size_t size, off_t at) {
@@ -46,6 +48,11 @@ static bool include_time(const struct backmux_indexed_log *reader, uint64_t time
 
 static int print_data(struct backmux_indexed_log *reader, const char *buf, size_t n, unsigned stream, uint64_t time) {
     if (!n) return 0;
+    if (reader->sink) {
+        reader->stopped = !reader->sink(reader->sink_context, stream == BACKMUX_OUTPUT_STDERR,
+                                        (const unsigned char *)buf, n);
+        return reader->stopped ? -1 : 0;
+    }
     int fd = reader->merged_fd > 0 ? reader->merged_fd : stream == BACKMUX_OUTPUT_STDERR ? STDERR_FILENO : STDOUT_FILENO;
     if (!reader->timestamps || !time) {
         reader->line_start[stream] = buf[n - 1] == '\n';
@@ -95,6 +102,7 @@ static int print_span(struct backmux_indexed_log *reader, off_t end, unsigned st
         off_t remain = end - reader->next;
         size_t want = remain < (off_t)sizeof(buf) ? (size_t)remain : sizeof(buf);
         ssize_t n = read_at(reader->log, buf, want, reader->next);
+        if (n == 0 && reader->sink) return errno = EIO, -1;
         if (n == 0) break;
         if (n < 0) return -1;
         if (print_data(reader, buf, (size_t)n, stream, time) != 0) return -1;
@@ -132,6 +140,7 @@ int backmux_indexed_log_consume(struct backmux_indexed_log *reader, const char *
             errno = EINVAL;
             return -1;
         }
+        if (reader->sink && entry.offset + entry.length > (uint64_t)reader->limit) return errno = EIO, -1;
         if (reader->next < (off_t)entry.offset && print_span(reader, (off_t)entry.offset, 0, 0) != 0) return -1;
         off_t end = (off_t)(entry.offset + entry.length);
         if (reader->next < end &&
@@ -221,5 +230,83 @@ int backmux_indexed_log_seek_tail(struct backmux_indexed_log *reader, long lines
     }
     if (lines == 0) reader->next = end;
     else if (find_raw_tail(reader, &tail, 0, end) < 0) return -1;
+    return 0;
+}
+
+/* The ordinary CLI follows the output index as it grows. A search can
+ * make several passes, so pin the files and both ends for this request. */
+struct bm_log_snapshot {
+    int log, index;
+    off_t index_size, log_size, legacy_end;
+};
+
+void bm_log_close(struct bm_log_snapshot *s) {
+    if (!s) return;
+    if (s->log >= 0) close(s->log);
+    if (s->index >= 0) close(s->index);
+    free(s);
+}
+
+static int open_snapshot(struct bm_log_snapshot *s, const struct backmux_run_record *r) {
+    char boot[128];
+    enum run_state state = backmux_eval_state(r, backmux_boot_id_or_null(boot));
+    struct stat st;
+    s->index = backmux_output_index_open(r->log_path, false);
+    if (s->index >= 0) {
+        if (fstat(s->index, &st) != 0) return errno;
+        s->index_size = st.st_size - st.st_size % BACKMUX_OUTPUT_EVENT_SIZE;
+    } else if (errno != ENOENT || r->recipe.compressed_output) {
+        return errno == ENOENT ? EIO : errno;
+    } else if (state == STATE_CREATED) {
+        return 0;
+    }
+    s->log = backmux_open_owned_file_no_symlink(r->log_path, &st);
+    if (s->log < 0) return errno;
+    s->log_size = st.st_size;
+    if (s->index < 0 || state != STATE_RUNNING) {
+        s->legacy_end = r->recipe.compressed_output ? (off_t)r->log_start : st.st_size;
+        if (s->legacy_end < 0 || s->legacy_end > s->log_size) return EINVAL;
+    }
+    return 0;
+}
+
+int bm_log_open(const char *directory, const char *id, struct bm_log_snapshot **out) {
+    if (!out || !directory || !*directory || !backmux_valid_id(id)) return EINVAL;
+    *out = NULL;
+    char path[BACKMUX_PATH_MAX], expected[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(expected, sizeof(expected), "%s/%s.log", directory, id) != 0) return ENAMETOOLONG;
+    struct backmux_run_record r;
+    if (backmux_load_record_by_id(directory, id, &r, path, sizeof(path)) != 0) return ENOENT;
+    struct bm_log_snapshot *s = NULL;
+    int error = ENOENT;
+    if (r.has_log && !strcmp(r.id, id) && !strcmp(expected, r.log_path)) {
+        s = calloc(1, sizeof(*s));
+        if (s) {
+            s->log = s->index = -1;
+            error = open_snapshot(s, &r);
+        } else error = ENOMEM;
+    }
+    backmux_free_run_record(&r);
+    if (error) bm_log_close(s);
+    else *out = s;
+    return error;
+}
+
+int bm_log_visit(const struct bm_log_snapshot *s, bm_log_sink sink, void *ctx) {
+    if (!s || !sink) return EINVAL;
+    struct backmux_indexed_log reader = {
+        .log = s->log, .index = s->index, .until = UINT64_MAX, .limit = s->log_size,
+        .sink = sink, .sink_context = ctx,
+    };
+    char block[BACKMUX_OUTPUT_EVENT_SIZE * 512];
+    for (off_t offset = 0; offset < s->index_size;) {
+        off_t left = s->index_size - offset;
+        size_t want = left < (off_t)sizeof(block) ? (size_t)left : sizeof(block);
+        ssize_t n = read_at(s->index, block, want, offset);
+        if (n <= 0) return n < 0 ? errno : EIO;
+        if (backmux_indexed_log_consume(&reader, block, (size_t)n) != 0) return reader.stopped ? 0 : errno;
+        offset += n;
+    }
+    if (print_span(&reader, s->legacy_end, 0, 0) != 0 && !reader.stopped) return errno;
     return 0;
 }

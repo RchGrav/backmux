@@ -21,14 +21,18 @@ impl BrokerState {
     pub(crate) fn handle_initialize(&mut self, client_id: ClientId, id: Option<JsonRpcId>, params: Option<Value>) -> Result<(), AcpError> {
         let req_id = id.unwrap_or(JsonRpcId::Null);
         if let Some(req_ver) = params.as_ref().and_then(|p| p.get("protocolVersion")).and_then(Value::as_u64) {
-            if req_ver as u32 != self.protocol_version {
+            if req_ver < u64::from(self.protocol_version) {
                 let resp = JsonRpcResponse::err_with_data(
                     req_id, ERR_UNSUPPORTED_PROTOCOL_VERSION, "unsupported protocolVersion",
-                    json!({"requested": req_ver, "supported": self.protocol_version}),
+                    json!({"requested": req_ver, "supported": [self.protocol_version]}),
                 );
                 self.send_json_to(client_id, &resp);
                 return Ok(());
             }
+        }
+        if let Some(client) = self.clients.get_mut(&client_id) {
+            client.standard_resume = self.protocol_version == 2
+                && params.as_ref().is_some_and(|p| p["info"].is_object());
         }
         if let Some(name) = extract_client_name(params.as_ref()) {
             if let Some(c) = self.clients.get_mut(&client_id) {
@@ -50,17 +54,20 @@ impl BrokerState {
         }
         let mut result = self.cached_init_result.clone();
         // Joining clients cannot replace the system prompt chosen at broker launch.
-        if let Some(caps) = result.pointer_mut("/agentCapabilities/sessionCapabilities")
-            .and_then(Value::as_object_mut)
-        {
-            caps.remove("systemPrompt");
+        for path in ["/agentCapabilities/sessionCapabilities", "/capabilities/session"] {
+            if let Some(caps) = result.pointer_mut(path).and_then(Value::as_object_mut) {
+                caps.remove("systemPrompt");
+            }
         }
         let meta = json!({
             "role": self.client_role(client_id).as_str(),
             "sessionId": self.session_id,
+            "segment": self.event_log.segment(),
+            "activities": self.activities.iter().collect::<Vec<_>>(),
             "clientId": client_id,
             "controllerId": self.controller_id,
-            "activeTurns": self.running_prompts.len(),
+            "gateway": self.gateway.as_ref().map(|g| g.snapshot()),
+            "activeTurns": self.running_prompts.len().max(usize::from(self.turn_active())),
             "mcpConfigured": self.has_backmux_mcp,
             "builtinSystem": matches!(&self.policy, crate::acp::policy::BrokerPolicy::Named(p) if p.builtin_system),
             "policyMode": self.policy.mode_str(),
@@ -115,31 +122,42 @@ impl BrokerState {
             self.owner_claimed = true;
         }
         let upto_seq = self.event_log.last_seq();
-        let job = ReplayJob {
-            path: self.event_log.path().to_path_buf(),
-            after_seq: extract_replay_from(params.as_ref()),
-            upto_seq,
-            session_id: self.session_id.clone(),
-        };
-        let Some(pushed) = self.clients.get(&client_id).map(|c| c.writer.push_replay(job)) else {
-            return Ok(());
-        };
-        if let Err(e) = pushed {
-            self.drop_client(client_id, e);
-            return Ok(());
+        // Backmux clients historically requested a full replay by omitting
+        // the sequence. Standard v2 clients opt into replay with a cursor.
+        let replay = !self.clients.get(&client_id).is_some_and(|c| c.standard_resume)
+            || params.as_ref().is_some_and(|p| !p["replayFrom"].is_null());
+        if replay {
+            let job = ReplayJob {
+                path: self.event_log.path().to_path_buf(),
+                after_seq: extract_replay_from(params.as_ref()),
+                upto_seq,
+                session_id: self.session_id.clone(),
+                synthesize_prompts: !self.standard_v2(),
+            };
+            let Some(pushed) = self.clients.get(&client_id).map(|c| c.writer.push_replay(job)) else {
+                return Ok(());
+            };
+            if let Err(e) = pushed {
+                self.drop_client(client_id, e);
+                return Ok(());
+            }
         }
         if let Some(client) = self.clients.get_mut(&client_id) {
             client.joined = true;
         }
         self.ever_joined = true;
-        // The replay ends with the current turn state, then the marker.
-        if !self.send_turn_state(client_id) {
-            return Ok(());
-        }
-        for notif in replay_complete_notifications(&self.session_id, upto_seq, self.protocol_version) {
-            if !self.send_json_to(client_id, &notif) {
-                return Ok(());
+        if !self.send_turn_state(client_id) { return Ok(()); }
+        let markers = replay_complete_notifications(&self.session_id, upto_seq, self.protocol_version);
+        for notif in markers {
+            if notif["method"] == "session/update" && !replay { continue; }
+            if notif["method"] == "_backmux/event" && self.protocol_version == 2 {
+                // A live snapshot follows the standard marker even when idle.
+                let snapshot = json!({"jsonrpc":"2.0","method":"session/update","params":{
+                    "sessionId":self.session_id,"update":self.foreground.snapshot()
+                }});
+                if !self.send_json_to(client_id, &snapshot) { return Ok(()); }
             }
+            if !self.send_json_to(client_id, &notif) { return Ok(()); }
         }
         let mut result = self.session_result.clone();
         if let Some(obj) = result.as_object_mut() {
@@ -150,6 +168,9 @@ impl BrokerState {
         let meta = json!({
             "role": self.client_role(client_id).as_str(),
             "sessionId": self.session_id,
+            "segment": self.event_log.segment(),
+            "activities": self.activities.iter().collect::<Vec<_>>(),
+            "gateway": self.gateway.as_ref().map(|g| g.snapshot()),
             "policyMode": self.policy.mode_str(),
             "policyName": self.policy.policy_name(),
             "sandboxed": self.sandboxed,
@@ -179,7 +200,7 @@ impl BrokerState {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         if replace {
-            if !self.running_prompts.is_empty() || self.pending_new_session.is_some() {
+            if self.turn_active() || self.pending_new_session.is_some() {
                 let resp = JsonRpcResponse::err(
                     req_id,
                     -32002,
@@ -268,6 +289,7 @@ impl BrokerState {
             return false;
         }
         self.pending_new_session = None;
+        let pending_state = self.pending_state.take();
         let Some(result) = msg.get("result") else {
             return true;
         };
@@ -277,6 +299,8 @@ impl BrokerState {
         let old_sid = std::mem::replace(&mut self.session_id, new_sid.to_string());
         self.session_result = result.clone();
         self.running_prompts.clear();
+        self.foreground = Default::default();
+        self.activities = Default::default();
         self.turn_record = None;
         self.reset_operator_primer();
         for perm in self.pending_a2c.drain_permissions() {
@@ -295,6 +319,11 @@ impl BrokerState {
             "sessionId": new_sid,
             "reason": "clear",
         }));
+        if let Some(state) = pending_state.filter(|p| p["sessionId"] == self.session_id) {
+            // Clients could not apply the snapshot until they knew the new ID.
+            self.broadcast_to_joined(&json!({"jsonrpc":"2.0","method":"session/update","params":state}));
+            self.observe_foreground(&state);
+        }
         true
     }
 

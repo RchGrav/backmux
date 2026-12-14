@@ -45,7 +45,7 @@ pub struct SessionTarget {
     pub desired_policy: Option<PolicyChoice>,
 }
 
-/// Longest folded reasoning line, in characters after "Thinking… ".
+/// Maximum number of characters in the reasoning excerpt.
 const FOLD_CHARS: usize = 60;
 
 /// The kind of text block that is still open.
@@ -71,6 +71,8 @@ pub enum Live {
 #[derive(Debug, Default)]
 pub struct Stream {
     block: Block,
+    message: Option<usize>,
+    committed: bool,
     /// Open user or agent block's text not printed yet.
     tail: String,
     /// True when the open `Block::User` came from `_meta.backmux.msg`.
@@ -93,27 +95,41 @@ pub struct Stream {
 
 /// The text of a content block: its `text`, or a mark for other content.
 pub fn content_text(update: &Value) -> String {
-    let content = update.get("content").unwrap_or(update);
-    if let Some(text) = content.get("text").and_then(Value::as_str) {
-        return text.to_string();
-    }
-    match content.get("type").and_then(Value::as_str) {
-        Some(kind) => format!("[{kind}]"),
-        None => String::new(),
-    }
+    crate::acp::messages::content_text(update.get("content").unwrap_or(update))
 }
 
-/// The one-line form of reasoning text: "Thinking… " and its first words.
-pub fn fold_thought(text: &str) -> String {
-    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if words.chars().count() <= FOLD_CHARS {
-        return format!("Thinking… {words}").trim_end().to_string();
+/// Limit work on each redraw to the visible excerpt. The full text stays
+/// available in the detailed transcript.
+fn fold_thought(text: &str, live: bool) -> String {
+    let label = if live { "Thinking…" } else { "Reasoning" };
+    let mut excerpt = String::new();
+    let mut space = false;
+    let mut len = 0;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            space = len > 0;
+            continue;
+        }
+        if len + usize::from(space) >= FOLD_CHARS {
+            if !space {
+                if let Some(at) = excerpt.rfind(' ') {
+                    excerpt.truncate(at);
+                }
+            }
+            excerpt.push('…');
+            break;
+        }
+        if space {
+            excerpt.push(' ');
+            len += 1;
+            space = false;
+        }
+        excerpt.push(ch);
+        len += 1;
     }
-    let mut cut: String = words.chars().take(FOLD_CHARS).collect();
-    if let Some(space) = cut.rfind(' ') {
-        cut.truncate(space);
-    }
-    format!("Thinking… {cut}…")
+    if excerpt.is_empty() { return label.into(); }
+    let separator = if live { " " } else { " · " };
+    format!("{label}{separator}{excerpt}")
 }
 
 /// Formats a live `msg_queued` broker event as a concise transcript notice.
@@ -133,6 +149,32 @@ pub fn msg_queued_notice(event: &Value) -> Vec<TranscriptEntry> {
 }
 
 impl Stream {
+    /// A replacement discards the live tail and any partial Markdown table.
+    /// Lines already in terminal scrollback can only be corrected by appending.
+    pub(super) fn select_message(&mut self, index: Option<usize>, replaced: bool) -> Vec<TranscriptEntry> {
+        let mut out = Vec::new();
+        let changed = self.message != index;
+        let committed = self.committed || changed;
+        if changed {
+            out.extend(self.end_turn());
+            self.message = index;
+        } else if replaced {
+            self.block = Block::None;
+            self.tail.clear();
+            self.thought.clear();
+            self.user_from_msg = false;
+            self.pending_blank = false;
+            self.md.finish();
+        }
+        if replaced && committed {
+            out.push(TranscriptEntry::Dim("Message updated. Press Ctrl-O for the current transcript.".into()));
+        }
+        if changed || replaced {
+            self.committed = false;
+        }
+        out
+    }
+
     /// Sanitizes an incoming agent chunk, preserving escape-sequence state across chunks.
     pub fn sanitize_agent(&mut self, s: &str) -> String {
         self.agent_san.push(s)
@@ -189,6 +231,7 @@ impl Stream {
             let raw: String = self.tail.drain(..=nl).collect();
             let line = raw.trim_end_matches(['\n', '\r']);
             self.push_md_line(line, &mut out);
+            self.committed |= !out.is_empty();
         }
         out
     }
@@ -225,11 +268,19 @@ impl Stream {
         *self = Self::default();
     }
 
+    pub(super) fn activity(&self) -> &'static str {
+        match self.block {
+            Block::Thought => "Thinking",
+            Block::Agent => "Responding",
+            _ => "Working",
+        }
+    }
+
     /// The text still arriving, if any, for the live area above the input.
     pub fn live(&self) -> Option<Live> {
         match self.block {
             Block::Agent if !self.tail.is_empty() => Some(Live::Agent(self.md.render_live(&self.tail))),
-            Block::Thought => Some(Live::Thought(fold_thought(&self.thought))),
+            Block::Thought => Some(Live::Thought(fold_thought(&self.thought, true))),
             _ => None,
         }
     }
@@ -315,12 +366,13 @@ impl Stream {
             }
             Block::Thought => {
                 self.last_thought = std::mem::take(&mut self.thought);
-                out.push(TranscriptEntry::Dim(fold_thought(&self.last_thought)));
+                out.push(TranscriptEntry::Dim(fold_thought(&self.last_thought, false)));
                 self.need_gap_before_agent = true;
                 self.last_printed_nonblank = true;
             }
             Block::None => {}
         }
+        self.committed |= !out.is_empty();
         self.block = next;
         out
     }
@@ -350,13 +402,13 @@ mod tests {
         s.thought_chunk("files first.");
         assert_eq!(s.live(), Some(Live::Thought("Thinking… Let me look at the files first.".into())));
         let out = s.agent_chunk("Done.\n");
-        assert_eq!(out[0], TranscriptEntry::Dim("Thinking… Let me look at the files first.".into()));
+        assert_eq!(out[0], TranscriptEntry::Dim("Reasoning · Let me look at the files first.".into()));
         assert_eq!(out[1], TranscriptEntry::Separator);
         assert!(matches!(&out[2], TranscriptEntry::Styled(l) if l.to_string() == "Done."));
         assert_eq!(s.last_thought(), "Let me look at the files first.");
         let long = "word ".repeat(40);
-        let folded = fold_thought(&long);
-        assert!(folded.ends_with('…') && folded.chars().count() <= FOLD_CHARS + 12);
+        let folded = fold_thought(&long, false);
+        assert!(folded.ends_with('…') && folded.chars().count() <= FOLD_CHARS + 13);
     }
 
     #[test]

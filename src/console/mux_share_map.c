@@ -228,14 +228,15 @@ void share_took_over(struct mux *m) {
 
 void share_send_changes(struct mux *m) {
     struct mux_share *sh = m->share;
-    static char body[BUS_LINE_MAX], line[BUS_LINE_MAX];
+    /* Reserve room for the sequence, writer, request and base fields. */
+    static char body[BUS_LINE_MAX - 96], line[BUS_LINE_MAX];
     size_t k = 0;
     body[0] = '\0';
     for (int s = 0; s < MUX_SLOTS; s++) {
         const struct pane *p = m->base[s];
         if (!strcmp(p ? p->id : "", sh->synced[s])) continue;
         size_t was = k;
-        if ((k = put_place(body, k, sizeof(body) - 96, s, p)) == was) break; /* the rest goes in the next pass */
+        if ((k = put_place(body, k, sizeof(body), s, p)) == was) break; /* the rest goes in the next pass */
         snprintf(sh->synced[s], ID_STR_LEN, "%s", p ? p->id : "");
     }
     if (!k) return;

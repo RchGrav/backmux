@@ -77,7 +77,7 @@ if not line:
     print("no-broker")
 else:
     m = json.loads(line).get("result", {}).get("_meta", {}).get("backmux", {})
-    print(f"sandboxed={m.get('sandboxed')} fallback={bool(m.get('sandboxFallback'))} mode={m.get('policyMode')}")
+    print(f"sandboxed={m.get('sandboxed')} fallback={bool(m.get('sandboxFallback'))} mode={m.get('policyMode')} policy={m.get('policyName')}")
 p.stdin.close()
 p.wait(timeout=5)
 PY
@@ -146,16 +146,18 @@ echo "  PASS: /permissions allow-all applies only to the running agent"
 #    default.txt under --dangerously-skip-permissions, explicit --sandbox recall,
 #    and extended skip-flag conflict flags).
 if [ "$CAN_SANDBOX" -eq 1 ]; then
-  # Fake `claude` on host PATH that records whether the store canary is visible
-  # and its working directory, then exits.
+  # The broker launches the ACP adapter. Keep the worker running so the
+  # bridge must deliver a prompt before we check its sandbox and directory.
   mkdir -p "$WORK/dir_a" "$WORK/dir_b"
-  cat >"$WORK/bin/claude" <<EOF
+  cp "$FAKE" "$WORK/dir_b/worker.py"
+  mkfifo "$WORK/dir_b/prompts"
+  cat >"$WORK/bin/claude-agent-acp" <<EOF
 #!/bin/sh
 if [ -e "$CANARY" ]; then echo DELEGATED_CANARY_VISIBLE; else echo DELEGATED_CANARY_HIDDEN; fi >delegated_canary.txt
 pwd >delegated_cwd.txt
-printf 'ARGS:%s\n' "\$*"
+exec python3 worker.py --log prompts
 EOF
-  chmod +x "$WORK/bin/claude"
+  chmod +x "$WORK/bin/claude-agent-acp"
 
   # 3a. Host-side MCP bridge socket inside sandboxed ACP broker agent:
   #     catalog, list, msg, blocked `run`, masked inspect/info env values, and
@@ -258,11 +260,14 @@ while True:
         break
 p.stdin.close(); p.wait(timeout=5)
 PY
-  "$BM" wait del-worker --exit --timeout 8000 >/dev/null || true
+  IFS= read -r -t 8 prompt <>"$WORK/dir_b/prompts" || fail "delegated worker did not receive the task"
+  [[ "$prompt" == *"hi worker"* ]] || fail "unexpected delegated prompt: $prompt"
   grep -q 'hello from sandbox' "$STORE/logs/${PEER_BID}.acp.1" || fail "peer-broker did not receive sandboxed backmux_msg"
-  grep -qx 'DELEGATED_CANARY_HIDDEN' "$WORK/dir_b/delegated_canary.txt" || fail "backmux_delegate escaped sandbox: $(cat "$WORK/dir_b/delegated_canary.txt" 2>/dev/null)"
+  grep -qx 'DELEGATED_CANARY_HIDDEN' "$WORK/dir_b/delegated_canary.txt" || fail "unexpected store visibility: $(cat "$WORK/dir_b/delegated_canary.txt")"
   grep -qx "$WORK/dir_b" "$WORK/dir_b/delegated_cwd.txt" || fail "backmux_delegate ran in wrong cwd: $(cat "$WORK/dir_b/delegated_cwd.txt" 2>/dev/null)"
-  "$BM" inspect del-worker | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d.get("sandbox") is True and d.get("policy")=="default", d' || fail "delegated worker did not inherit sandbox/policy"
+  # The service runs on the host. Its broker reports the adapter's sandbox.
+  worker_id=$("$BM" info --json del-worker | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  [[ "$(broker_meta "$worker_id")" == "sandboxed=True fallback=False "*"policy=default" ]] || fail "delegated worker did not inherit sandbox/policy"
   # Host CLI inspect remains unmasked; BACKMUX_MASK_ENV=1 (bridge env) masks values.
   "$BM" inspect env-peer | grep -q 'TEST_TOKEN=super-secret-value-999' || fail "host CLI inspect unexpectedly masked TEST_TOKEN"
   BACKMUX_MASK_ENV=1 "$BM" inspect env-peer | grep -q 'TEST_TOKEN=\[masked\]' || fail "BACKMUX_MASK_ENV=1 did not mask TEST_TOKEN"

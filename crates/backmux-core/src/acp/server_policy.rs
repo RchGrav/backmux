@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventDir;
-use crate::acp::policy::{load_policy, BrokerPolicy, PermissionDecision, PolicySpec, ToolKind};
+use crate::acp::policy::{load_policy, named_decision, BrokerPolicy, PermissionDecision, ToolKind};
 use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER};
 use crate::acp::server_client::ClientId;
 use crate::acp::server_state::BrokerState;
@@ -78,20 +78,6 @@ pub(crate) fn select_permission_outcome(
     }
 }
 
-/// A named policy's decision for `kind`. An `allow` becomes `ask` when the
-/// agent runs outside a sandbox that the policy did not turn off, for example
-/// after `--no-sandbox` or a sandbox that failed to start. A policy with
-/// `sandbox off`, such as the built-in `system` role, keeps its `allow`: the
-/// person chose that access. `deny` rules always deny.
-pub(crate) fn named_decision(spec: &PolicySpec, kind: ToolKind, sandboxed: bool) -> PermissionDecision {
-    let d = spec.permission_for(kind);
-    if !sandboxed && d == PermissionDecision::Allow && spec.sandbox != Some(false) {
-        PermissionDecision::Ask
-    } else {
-        d
-    }
-}
-
 impl BrokerState {
     /// Effective decision for `kind` under the current policy; see
     /// `named_decision` for the rule outside a sandbox.
@@ -115,11 +101,7 @@ impl BrokerState {
         agent_id: &JsonRpcId,
         params: &Value,
     ) -> bool {
-        let kind_str = params
-            .get("toolCall")
-            .and_then(|tc| tc.get("kind"))
-            .and_then(Value::as_str);
-        let tool_kind = ToolKind::from_acp(kind_str);
+        let tool_kind = self.activities.permission_kind(params);
         let decision = self.effective_permission(tool_kind);
         let allow_always_ok = policy_allows_always_fallback(&self.policy);
         if decision != PermissionDecision::Ask {
@@ -195,7 +177,7 @@ impl BrokerState {
         let mut ev = json!({
             "type": "permission_answered",
             "sessionId": self.session_id,
-            "toolCall": params.get("toolCall").cloned().unwrap_or(Value::Null),
+            "toolCall": super::activity::permission_call(params),
             "toolKind": tool_kind.as_str(),
             "decision": decision.as_str(),
             "decidedBy": decided_by,
@@ -252,12 +234,7 @@ impl BrokerState {
         let open = self.pending_a2c.drain_permissions();
         let mut iter = open.into_iter();
         while let Some(req) = iter.next() {
-            let kind = ToolKind::from_acp(
-                req.params
-                    .get("toolCall")
-                    .and_then(|tc| tc.get("kind"))
-                    .and_then(Value::as_str),
-            );
+            let kind = self.activities.permission_kind(&req.params);
             let outcome =
                 select_permission_outcome(PermissionDecision::Deny, req.params.get("options"), false)
                     .unwrap_or_else(|| json!({"outcome": "cancelled"}));
@@ -368,12 +345,7 @@ impl BrokerState {
         let policy_snapshot = self.policy.clone();
         let allow_always_ok = policy_allows_always_fallback(&policy_snapshot);
         let to_answer = self.pending_a2c.drain_matching_permissions(|req| {
-            let kind_str = req
-                .params
-                .get("toolCall")
-                .and_then(|tc| tc.get("kind"))
-                .and_then(Value::as_str);
-            let tool_kind = ToolKind::from_acp(kind_str);
+            let tool_kind = self.activities.permission_kind(&req.params);
             let decision = match &policy_snapshot {
                 BrokerPolicy::Ask => PermissionDecision::Ask,
                 BrokerPolicy::AllowAll => PermissionDecision::Allow,
@@ -386,12 +358,7 @@ impl BrokerState {
         let pname = self.policy.policy_name().unwrap_or("default").to_string();
         let mut iter = to_answer.into_iter();
         while let Some(perm) = iter.next() {
-            let kind_str = perm
-                .params
-                .get("toolCall")
-                .and_then(|tc| tc.get("kind"))
-                .and_then(Value::as_str);
-            let tool_kind = ToolKind::from_acp(kind_str);
+            let tool_kind = self.activities.permission_kind(&perm.params);
             let decision = self.effective_permission(tool_kind);
             let Some(outcome) =
                 select_permission_outcome(decision, perm.params.get("options"), allow_always_ok)
@@ -415,6 +382,13 @@ impl BrokerState {
                     self.pending_a2c.push_front(r);
                 }
                 break;
+            }
+            // A command need not have a tool ID. Address the box by the
+            // controller's actual request ID even after control was transferred.
+            if self.standard_v2() {
+                if let Some((cid,rid))=perm.sent_to {
+                    self.send_json_to(cid,&json!({"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":rid}}));
+                }
             }
         }
 

@@ -20,10 +20,16 @@ throughout, and apply the product-language rules in [AGENTS.md](../AGENTS.md).
 | Keys: `help keys` and the Ctrl-Space ? panel | [keys/](../src/cli/help/keys/) | `help keys` prints the pages in order; [console/mux_help.c](../src/console/mux_help.c) draws the panel from `keys/prefix`, `keys/playback`, `keys/scrollback`, `keys/windows`, or `keys/terminal` (`?` in the Window Panel or Terminal zones), so the panel and the page cannot disagree. A line at the margin is a section; an indented line is a key, two or more spaces, then what it does. |
 | Additional examples and background | [extra/](../src/cli/help/extra/) | `help examples` and `help features`, listed by `help help`. |
 
-[scripts/gen_help.sh](../scripts/gen_help.sh) converts the text pages into
-`gen/help_text.c` during the build. [core/help.c](../src/core/help.c) prints
-those compiled lines. Installed binaries need neither the source files nor
-a network connection to show help. Keep `gen/` generated; edit the text.
+[scripts/gen_help.sh](../scripts/gen_help.sh) compiles the text pages into `gen/help_text.c`.
+[core/help.c](../src/core/help.c) looks up a page and passes its lines to the application.
+[help.rs](../crates/backmux-app/src/help.rs) selects and formats lines for the reader.
+The MCP command descriptions use the same compiled pages.
+Edit the source text under `src/cli/help/`.
+Installed binaries can display help offline.
+
+At widths from 20 through 79 columns, [layout.rs](../crates/backmux-app/src/help/layout.rs) wraps prose and adjusts two-column references.
+The terminal can wrap long command examples.
+Redirected output retains the source line breaks.
 
 Adding a command requires its parser row, dispatch, canonical help page,
 and a line in `index.txt`. An alias is named on its canonical command's
@@ -88,21 +94,17 @@ reader, reading only (help never makes an inbox, a record, or a directory):
 - **Facts a page can name:** the process's name and who started it, who last
   wrote to it (its `.msgs` log), an outside agent's existing inbox.
 
-A page marks blocks for one reader with a line of tags alone, `[agent]`,
-`[person]`, `[inside]`, `[outside]`, combined as `[agent inside]`; `[all]`
-ends the block. Lines name facts as `{name}`, `{parent}`, `{last_from}`,
-`{inbox}`, `{next}` (and `_raw` forms for the name a command takes); a line
-whose fact has no value is left out, and `{!key}` keeps a line only when it
-has none. [core/help.c](../src/core/help.c) prints with those rules and no
-IO of its own. Names show politely ("Your Agent ID: Sleek Carbon"), and
-targets accept that form back. The tool states facts about the process; it
-does not speak as a persona.
+Place reader tags on their own line.
+Use `[agent]`, `[person]`, `[inside]` or `[outside]`, or combine tags as `[agent inside]`.
+Use `[all]` to end a block.
+The application fills placeholders such as `{name}`, `{parent}`, `{last_from}`, `{inbox}` and `{next}`.
+Command targets can use the corresponding `_raw` forms.
+A missing value hides its line.
+Use `{!key}` to keep a line only when the value is missing.
 
-`backmux help --full PAGE` prints the whole page with no reader lines: for
-docs, for the tests (which also set `BACKMUX_TEST_HELP_READER`, honored only by
-`-DBACKMUX_TESTING` builds, so results don't depend on who runs the suite),
-and for writing instructions for a reader in another situation. Agent task
-pages stay within 25 lines and end with the next step.
+Run `backmux help --full PAGE` to include all reader blocks and omit lines with reader-specific placeholders.
+Test builds compiled with `-DBACKMUX_TESTING` also accept `BACKMUX_TEST_HELP_READER`.
+The help tests use this variable to select a reader independently of the invoking process.
 
 ## Write and verify a workflow
 

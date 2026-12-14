@@ -71,6 +71,7 @@ static int draw(struct archive_view *v, enum viewer_key key, size_t rows, size_t
     size_t page = rows > 3 ? rows - 3 : 1;
     uint64_t *shown = calloc(page, sizeof(*shown));
     if (!shown) return -1;
+    archive_search_collect(&v->search);
     pthread_mutex_lock(&v->search.mutex);
     const struct archive_stage *stage = v->search.stage;
     size_t count = stage ? stage->before.count + stage->after.count :
@@ -148,11 +149,12 @@ static int draw(struct archive_view *v, enum viewer_key key, size_t rows, size_t
         }
     }
     char footer[120], position[30];
+    const char *unit = stage ? (count == 1 ? "match" : "matches") : (count == 1 ? "line" : "lines");
     if (v->rejected) snprintf(footer, sizeof(footer), "Cannot change filter");
     else if (failed) snprintf(footer, sizeof(footer), "Search incomplete. A line could not be read.");
-    else if (!done) snprintf(footer, sizeof(footer), "Searching  %zu matches so far", count);
+    else if (!done) snprintf(footer, sizeof(footer), "Searching  %zu %s so far", count, unit);
     else if (stage && !count) snprintf(footer, sizeof(footer), "No matching lines");
-    else snprintf(footer, sizeof(footer), "%zu %s    Ctrl-H Help    Esc Close", count, stage ? "matches" : "lines");
+    else snprintf(footer, sizeof(footer), "%zu %s    Ctrl-H Help    Esc Close", count, unit);
     if (rows > 2) {
         snprintf(position, sizeof(position), "\033[%zu;1H\033[7m", rows);
         viewer_puts(position);
@@ -187,6 +189,19 @@ static void exclude_selected(struct archive_view *v) {
     }
 }
 
+/* A discarded prefix can be reconstructed in one pass. If the reader
+ * cannot start, keep the displayed filter consistent with the results. */
+static void restore_query(struct archive_view *v) {
+    const struct archive_stage *stage = v->search.stage;
+    size_t length = stage ? strlen(stage->query) : 0;
+    if (v->query_len > length && archive_search_push(&v->search, v->query, v->selected) != 0) {
+        v->query_len = length;
+        v->query[length] = 0;
+        v->rejected = true;
+    }
+    resume_exclusions(v);
+}
+
 static void filter_key(struct archive_view *v, enum viewer_key key, unsigned char ch) {
     if (key == VIEWER_KEY_NONE) return;
     v->rejected = false;
@@ -207,11 +222,12 @@ static void filter_key(struct archive_view *v, enum viewer_key key, unsigned cha
     } else if (key == VIEWER_KEY_BACKSPACE && v->query_len) {
         pause_exclusions(&v->search);
         do {
-            archive_search_pop(&v->search);
             ch = (unsigned char)v->query[--v->query_len];
         } while (v->query_len && (ch & 0xc0) == 0x80);
         v->query[v->query_len] = 0;
-        resume_exclusions(v);
+        while (v->search.stage && strlen(v->search.stage->query) > v->query_len)
+            archive_search_pop(&v->search);
+        restore_query(v);
     } else if (key == VIEWER_KEY_PRINTABLE && v->search.first) {
         if (v->query_len >= VIEWER_FILTER_MAX) return;
         pause_exclusions(&v->search);
@@ -231,19 +247,7 @@ static void filter_key(struct archive_view *v, enum viewer_key key, unsigned cha
 static void grow(struct archive_view *v) {
     while (v->search.stage) archive_search_pop(&v->search);
     if (!refresh(v)) { v->rejected = true; return; }
-    for (size_t i = 1; i <= v->query_len; i++) {
-        char saved = v->query[i];
-        v->query[i] = 0;
-        int rc = archive_search_push(&v->search, v->query, v->selected);
-        v->query[i] = saved;
-        if (rc != 0) {
-            v->query_len = i - 1;
-            v->query[i - 1] = 0;
-            v->rejected = true;
-            break;
-        }
-    }
-    resume_exclusions(v);
+    restore_query(v);
 }
 
 int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output,

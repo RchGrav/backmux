@@ -180,10 +180,10 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
    protocol. **(agreed)** The socket is bound and connected by a relative
    path from its directory, as `src/console/socket.c` does, so a long store
    path stays within the 104-byte (macOS) or 108-byte (Linux) socket path
-   limit. Where Unix sockets are denied (`BACKMUX_CONSOLE_TRANSPORT=fifo`),
-   no broker starts: `backmux acp` runs the agent directly, as before the
-   broker, and says that sharing and replay need sockets. A FIFO transport
-   for the broker comes later. **(filled in, 2026-12-09)** A running broker
+   limit. If the system denies Unix sockets or you set `BACKMUX_CONSOLE_TRANSPORT=fifo`,
+   `backmux acp` runs the agent without sharing or replay.
+   In that case, `--serve` and `--attach` return an error.
+   A running broker
    holds an exclusive lock on `console/<id>.acp.lock`, so a second broker
    for the same ID refuses to start. **(filled in, 2026-12-09)**
 6. A client that connects receives the event log from the start, then the

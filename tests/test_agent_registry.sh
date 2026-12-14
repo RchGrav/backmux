@@ -31,17 +31,20 @@ unset BACKMUX_ID BACKMUX_NAME
 
 cleanup() {
   local rc=$?
-  local id leaked
+  local id pid leaked=""
   for id in $("$BM" list 2>/dev/null | awk 'NR > 1 && $3 != "Service" { print $1 }'); do
     "$BM" end "$id" >/dev/null 2>&1 || true
     "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
   done
   for id in $("$BM" list 2>/dev/null | awk '$3 == "Service" { print $1 }'); do
+    pid=$("$BM" info --json "$id" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("pid") or "")')
     "$BM" end "$id" >/dev/null 2>&1 || true
     "$BM" wait "$id" --exit --timeout 5000 >/dev/null 2>&1 || true
+    if [ -n "$pid" ] && ps -p "$pid" -o args= 2>/dev/null | grep -qF 'acp _serve'; then
+      leaked+=" $pid"
+    fi
   done
   "$BM" purge all >/dev/null 2>&1 || true
-  leaked="$(ps aux 2>/dev/null | grep 'acp _serve' | grep -F "$BM" | grep -v grep || true)"
   rm -rf "$TMP"
   if [ -n "$leaked" ]; then
     echo "test_agent_registry: FAIL: leaked acp _serve broker(s) after cleanup:" >&2
@@ -341,7 +344,7 @@ expect ui-agy 'idle · no agent'
 "$BM" send ui-agy '/agent' --enter || fail "send /agent (agy) failed"
 expect ui-agy 'Google Antigravity'
 screen="$("$BM" peek ui-agy)"
-grep -q 'Google Antigravity  installed' <<<"$screen" \
+grep -q 'Google Antigravity  *installed' <<<"$screen" \
   || fail "local agy was not detected as installed: $screen"
 if grep -q 'antigravity-acp' <<<"$screen"; then
   fail "picker leaked raw antigravity-acp id: $screen"

@@ -89,6 +89,13 @@ pub(super) fn submit_input_with(
                 }
                 print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
+            CommandAction::Application { input, args } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                if let Err(message) = ctx.agent.run_application(args) {
+                    entries.push(TranscriptEntry::Notice(message));
+                }
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
             CommandAction::RunInTerminal { input, cmd, args } => {
                 run_in_terminal(ctx, terminal, input, &cmd, &args)?;
             }
@@ -111,6 +118,27 @@ pub(super) fn submit_input_with(
                     }
                 }
             }
+            CommandAction::Context(input) => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                if let Some((session, _)) = &ctx.agent.attached {
+                    entries.extend(session.usage.describe().lines().map(|s| TranscriptEntry::Plain(s.into())));
+                    let harness = super::format_ui::sanitize_agent_text(&session.target.harness);
+                    if let Some(route) = session.route() {
+                        let kind = if route.offline { "Offline" } else { "Routed" };
+                        entries.push(TranscriptEntry::Plain(format!(
+                            "{kind} · {harness} · {} · {}", route.provider, route.model
+                        )));
+                        entries.push(TranscriptEntry::Dim(format!("Broker {} · temporary home", session.target.broker_id)));
+                        entries.extend(session.gateway_usage().into_iter().map(TranscriptEntry::Plain));
+                        entries.push(TranscriptEntry::Dim("Usage history · /agent list, then u".into()));
+                    } else {
+                        entries.push(TranscriptEntry::Plain(format!("Native · {harness}")));
+                    }
+                } else {
+                    entries.push(TranscriptEntry::Notice("No agent is attached. Use /agent to choose one.".into()));
+                }
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
             CommandAction::Model { input, args } => {
                 let mut entries = vec![TranscriptEntry::UserMessage(input)];
                 entries.extend(ctx.agent.category_option_command("model", "model", &args));
@@ -119,6 +147,11 @@ pub(super) fn submit_input_with(
             CommandAction::Mode { input, args } => {
                 let mut entries = vec![TranscriptEntry::UserMessage(input)];
                 entries.extend(ctx.agent.category_option_command("mode", "mode", &args));
+                print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+            }
+            CommandAction::Activity { input, args } => {
+                let mut entries = vec![TranscriptEntry::UserMessage(input)];
+                entries.extend(ctx.agent.with_session(|s|s.activity_command(&args)));
                 print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
             }
             CommandAction::Options { input, args } => {
@@ -228,6 +261,7 @@ pub(super) fn run_in_terminal(
         &[TranscriptEntry::UserMessage(input)],
     )?;
     let height = terminal.get_frame().area().height;
+    terminal.capture_mouse(false)?;
     let entries = handoff::run_on_terminal(terminal.inner_mut(), cmd, args, ctx.cwd)?;
     let (term_w, term_h) = terminal::size()?;
     terminal.replace_stdout(height, term_w, term_h)?;

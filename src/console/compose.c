@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "mux_utf8.h"
 #include "backmux/core.h"
 #include "backmux/screen.h"
 #include "overlay.h"
@@ -331,19 +332,13 @@ void comp_fill(struct compositor *c, int row, int col, int n, const struct comp_
 /* One codepoint of UTF-8; malformed bytes read as U+FFFD, one at a time. */
 size_t comp_utf8_next(const char *s, size_t len, uint32_t *cp) {
     const unsigned char *u = (const unsigned char *)s;
-    size_t need = u[0] < 0x80 ? 1 : (u[0] & 0xe0) == 0xc0 ? 2 : (u[0] & 0xf0) == 0xe0 ? 3 : (u[0] & 0xf8) == 0xf0 ? 4 : 0;
-    if (need == 0 || need > len) {
+    size_t need = mux_utf8_span(u, len);
+    if (!need || (need == 1 && u[0] >= 0x80)) {
         *cp = 0xfffd;
         return 1;
     }
-    uint32_t v = need == 1 ? u[0] : need == 2 ? u[0] & 0x1fu : need == 3 ? u[0] & 0x0fu : u[0] & 0x07u;
-    for (size_t i = 1; i < need; i++) {
-        if ((u[i] & 0xc0) != 0x80) {
-            *cp = 0xfffd;
-            return 1;
-        }
-        v = (v << 6) | (u[i] & 0x3fu);
-    }
+    uint32_t v = need == 1 ? u[0] : u[0] & (0x7fu >> need);
+    for (size_t i = 1; i < need; i++) v = (v << 6) | (u[i] & 0x3fu);
     *cp = v;
     return need;
 }

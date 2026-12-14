@@ -20,7 +20,7 @@ use crate::acp::client::AcpError;
 /// Conservative threshold below macOS's 104-byte and Linux's 108-byte `sun_path`
 /// limit; paths at or above this length bind/connect via a short directory-fd or
 /// relative filename path.
-const DIRECT_SUN_PATH_MAX: usize = 96;
+pub(crate) const DIRECT_SUN_PATH_MAX: usize = 96;
 
 /// Serializes process-wide `umask` (and on non-Linux, `chdir`) during bind.
 static BIND_LOCK: Mutex<()> = Mutex::new(());
@@ -171,19 +171,30 @@ pub fn bind_unix_socket(path: &Path) -> Result<UnixListener, AcpError> {
     let tmp = path.with_file_name(format!(".{name}.new"));
     let _ = fs::remove_file(&tmp);
 
-    let old_umask = unsafe { libc::umask(0o077) };
-    let bind_res = with_parent_dir(&tmp, |p| UnixListener::bind(p));
-    unsafe {
-        libc::umask(old_umask);
-    }
-    let listener = bind_res?;
+    let listener = bind_private(&tmp)?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        AcpError::Io(format!("failed to place socket {}: {e}", path.display()))
+    })?;
+    Ok(listener)
+}
 
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))
-        .and_then(|_| fs::rename(&tmp, path))
-        .map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            AcpError::Io(format!("failed to place socket {}: {e}", path.display()))
-        })?;
+/// Binds in a private service directory. Reject an occupied name even if it
+/// belongs to another socket. Callers publish the endpoint after setup.
+pub(crate) fn bind_service_socket(path: &Path) -> Result<UnixListener, AcpError> {
+    let _guard = BIND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    bind_private(path)
+}
+
+fn bind_private(path: &Path) -> Result<UnixListener, AcpError> {
+    let old_umask = unsafe { libc::umask(0o077) };
+    let bind_res = with_parent_dir(path, |p| UnixListener::bind(p));
+    unsafe { libc::umask(old_umask) };
+    let listener = bind_res?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|e| {
+        let _ = fs::remove_file(path);
+        AcpError::Io(format!("failed to set socket permissions {}: {e}", path.display()))
+    })?;
     Ok(listener)
 }
 

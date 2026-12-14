@@ -36,7 +36,7 @@ mkdir "$tmp/src"
 # Anchor excludes to repo-root paths: a bare --exclude=backmux would also drop
 # the include/backmux/ header directory.
 tar --exclude='./.git' --exclude='./backmux' --exclude='./backmux-dynamic' --exclude='./backmux-test' \
-    --exclude='./obj' --exclude='./obj-test' \
+    --exclude='./obj' --exclude='./obj-test' --exclude='./obj-static' --exclude='./target' \
     --exclude='./backmux.dSYM' --exclude='./backmux-dynamic.dSYM' \
     -C "$src" -cf - . | tar -xf - -C "$tmp/src"
 

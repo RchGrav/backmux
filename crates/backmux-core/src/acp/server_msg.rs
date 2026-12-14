@@ -178,7 +178,7 @@ impl BrokerState {
 
         let queue_empty = waiting_count == 0;
         let not_replacing = self.pending_new_session.is_none();
-        let idle = self.running_prompts.is_empty() && not_replacing;
+        let idle = !self.turn_active() && not_replacing;
         let no_write = self.pending_msg_writes.is_empty();
         let live = !self.agent_exited && !self.writer_dead && !self.writer_backpressured;
         let can_direct =
@@ -387,7 +387,7 @@ impl BrokerState {
     }
 
     fn cancel_prompt_on_write_failure(&mut self, agent_id: i64) {
-        if self.running_prompts.remove(&agent_id) && self.running_prompts.is_empty() {
+        if self.running_prompts.remove(&agent_id) && self.running_prompts.is_empty() && !self.foreground.busy() {
             self.turn_record = None;
             self.record_and_broadcast_broker_event(json!({
                 "type": "turn_ended",
@@ -455,7 +455,7 @@ impl BrokerState {
                 || self.writer_dead
                 || self.writer_backpressured
                 || self.pending_new_session.is_some()
-                || !self.running_prompts.is_empty()
+                || self.turn_active()
                 || !self.pending_msg_writes.is_empty()
             {
                 return;

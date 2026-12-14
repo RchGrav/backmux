@@ -82,7 +82,11 @@ static bool add_vnode_watch(struct backmux_event_watch *w, int fd, const char *p
 bool backmux_event_watch_add_file(struct backmux_event_watch *w, int fd, const char *path) {
     if (!w) return false;
 #ifdef __linux__
-    (void)fd;
+    char proc[48];
+    if (!path && fd >= 0) {
+        snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
+        path = proc;
+    }
     if (!path || !path[0]) return false;
     int ifd = ensure_watch_fd(w);
     if (ifd < 0) return false;
@@ -125,6 +129,20 @@ bool backmux_event_watch_add_dir_create(struct backmux_event_watch *w, const cha
     return add_vnode_watch(w, -1, dir_path, NOTE_WRITE | NOTE_RENAME | NOTE_DELETE);
 #else
     return false;
+#endif
+}
+
+bool backmux_event_watch_add_dir_updates(struct backmux_event_watch *w, const char *dir_path) {
+#ifdef __linux__
+    if (!w || !dir_path || !dir_path[0]) return false;
+    int ifd = ensure_watch_fd(w);
+    uint32_t mask = IN_CREATE | IN_DELETE | IN_MODIFY | IN_MOVED_FROM | IN_MOVED_TO |
+                    IN_DELETE_SELF | IN_MOVE_SELF | IN_ONLYDIR;
+    if (ifd < 0 || inotify_add_watch(ifd, dir_path, mask) < 0) return false;
+    w->watching_path = true;
+    return true;
+#else
+    return backmux_event_watch_add_dir(w, dir_path);
 #endif
 }
 
@@ -194,17 +212,15 @@ static unsigned drain_watch_fd(struct backmux_event_watch *w) {
     for (;;) {
         ssize_t n = read(w->watch_fd, buf, sizeof(buf));
         if (n > 0) {
-            if (!w->subdir_name[0]) {
-                got |= BACKMUX_EVENT_PATH;
-                continue;
-            }
             size_t off = 0;
             while (off + sizeof(struct inotify_event) <= (size_t)n) {
                 struct inotify_event ev;
                 memcpy(&ev, buf + off, sizeof(ev));
                 size_t step = sizeof(struct inotify_event) + ev.len;
                 if (off + step > (size_t)n) break;
-                if ((ev.mask & IN_Q_OVERFLOW) != 0) {
+                if (ev.mask & (IN_ISDIR | IN_MOVE_SELF | IN_DELETE_SELF | IN_IGNORED | IN_Q_OVERFLOW))
+                    w->paths_changed = true;
+                if (!w->subdir_name[0] || (ev.mask & IN_Q_OVERFLOW)) {
                     got |= BACKMUX_EVENT_PATH;
                 } else if ((ev.mask & IN_ISDIR) != 0 && ev.len > 0) {
                     const char *name = buf + off + sizeof(struct inotify_event);
@@ -223,6 +239,7 @@ static unsigned drain_watch_fd(struct backmux_event_watch *w) {
         close(w->watch_fd);
         w->watch_fd = -1;
         w->watching_path = false;
+        w->paths_changed = true;
         got |= BACKMUX_EVENT_PATH;
         break;
     }
@@ -256,6 +273,8 @@ static unsigned drain_watch_fd(struct backmux_event_watch *w) {
         }
         if (n < 16) break;
     }
+    /* A directory vnode does not identify the entries that changed. */
+    if (got & BACKMUX_EVENT_PATH) w->paths_changed = true;
 #else
     (void)w;
 #endif

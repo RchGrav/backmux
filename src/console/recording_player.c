@@ -45,14 +45,9 @@ static void follow(struct recording_player *p) {
 }
 
 static bool select_run(struct recording_player *p, uint64_t run, int64_t now) {
-    uint64_t start, end, later_start, later_end;
-    if (!run || th_reader_run_range(p->recording.reader, run, &start, &end) != TH_OK || end < start) return false;
-    if (run != UINT64_MAX && th_reader_run_range(p->recording.reader, run + 1, &later_start, &later_end) == TH_OK) {
-        if (later_start > start && later_start <= end) end = later_start - 1;
-    } else {
-        uint64_t moves_end = backmux_moves_end(&p->recording.moves);
-        if (moves_end > end) end = moves_end;
-    }
+    uint64_t start, end;
+    if (!run || th_play_select_run(p->recording.reader, p->recording.moves.play, run, &start, &end) != TH_OK)
+        return false;
     play_search_close(&p->search);
     p->run = run;
     p->start = p->at = start;
@@ -172,11 +167,10 @@ void recording_player_growth(struct recording_player *p) {
     (void)backmux_event_watch_drain(&p->search.watch);
     uint64_t start, end, runs;
     if (th_reader_refresh(p->recording.reader) != TH_OK ||
-        th_reader_run_count(p->recording.reader, &runs) != TH_OK || p->run != runs ||
-        th_reader_run_range(p->recording.reader, p->run, &start, &end) != TH_OK) return;
+        th_reader_run_count(p->recording.reader, &runs) != TH_OK || p->run != runs) return;
     backmux_moves_refresh(&p->recording.moves);
-    uint64_t moves = backmux_moves_end(&p->recording.moves);
-    p->end = moves > end ? moves : end;
+    if (th_play_select_run(p->recording.reader, p->recording.moves.play, p->run, &start, &end) == TH_OK)
+        p->end = end;
 }
 
 int recording_player_search_fd(struct recording_player *p) {
@@ -187,8 +181,14 @@ void recording_player_find(struct recording_player *p, int row, int col) {
     play_search_open(&p->search, p->path, (th_scope){p->start, p->end, p->at, row, col});
 }
 
+static void seek_search_hit(struct recording_player *p) {
+    vcr_stop(&p->transport);
+    p->at = th_search_time(p->recording.reader, p->recording.moves.play, p->search.hit, p->start, p->end);
+}
+
 bool recording_player_key(struct recording_player *p, const unsigned char *key, size_t len, int64_t now) {
-    if (p->search.open && len == 1 && (key[0] == 16 || key[0] == 2 || key[0] == 14)) {
+    if (p->search.open && !p->search.help && len == 1 && (key[0] == 16 || key[0] == 2 || key[0] == 14)) {
+        p->search.pending_enter = false;
         p->search.landed = false;
         if (key[0] != 16) vcr_shuttle(&p->transport, key[0] == 2 ? -1 : 1);
         else if (recording_player_moving(p)) vcr_stop(&p->transport);
@@ -200,10 +200,7 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
         return true;
     }
     if (!p->ranging && play_search_key(&p->search, key, len)) {
-        if (!p->search.open && p->search.landed) {
-            vcr_stop(&p->transport);
-            p->at = th_search_time(p->recording.reader, p->recording.moves.play, p->search.hit, p->start, p->end);
-        }
+        if (!p->search.open && p->search.landed) seek_search_hit(p);
         return true;
     }
     if (!p->ranging && len == 1 && key[0] == 'f') {
@@ -279,6 +276,7 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
     memset(want, 0, sizeof(*want));
     want->mouse = BACKMUX_MOUSE_DRAG;
     if (rows < 2 || cols < 3) return 0;
+    if (play_search_update(&p->search)) seek_search_hit(p);
     if (recording_player_moving(p) && now > p->painted) {
         double step = (double)(now - p->painted) * 1000000 * p->transport.v;
         uint64_t left = p->transport.dir > 0 ? high(p) - p->at : p->at - low(p);

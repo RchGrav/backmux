@@ -139,6 +139,8 @@ fn agent_commands_collisions_and_dot_commands_route_correctly() {
     );
     let fake = AgentStatus {
         harness: "fake".into(),
+        provider: None,
+        context: None,
         model: None,
         thinking: None,
         mode: None,
@@ -188,7 +190,7 @@ fn agent_commands_collisions_and_dot_commands_route_correctly() {
         crate::ui::help_topics::reformat_for_interface(
             "Open backmux interface or run backmux bmux or backmux acp --serve or backmux mcp ls"
         ),
-        "Open backmux interface or run backmux bmux or backmux acp --serve or /mcp ls"
+        "Open backmux interface or run /bmux or backmux acp --serve or /mcp ls"
     );
     assert!(matches!(
         submit("/help", &cwd, Some(&fake), &cmds, true),
@@ -250,7 +252,8 @@ fn command_errors_offer_recovery_without_executing_a_guess() {
     let cwd = test_cwd();
     for (input, hint) in [
         ("/agnte", "/agent"),
-        ("/models", "/model"),
+        ("/moddel", "/model"),
+        ("/help models", "/model to change"),
         ("/scrollback", "PgUp"),
         ("/exit now", "without arguments"),
         ("/help agnet", "/agent"),
@@ -262,5 +265,22 @@ fn command_errors_offer_recovery_without_executing_a_guess() {
         assert!(entries.iter().any(|e| matches!(e,
             TranscriptEntry::Notice(s) | TranscriptEntry::Plain(s) if s.contains(hint)
         )), "{input}: {entries:?}");
+    }
+}
+
+#[test]
+fn provider_and_api_commands_keep_quoted_arguments_for_the_local_client() {
+    let cwd = test_cwd();
+    for (input, expected) in [
+        ("/provider list", vec!["provider", "list"]),
+        (".models --search 'deep code'", vec!["models", "--search", "deep code"]),
+        (r#"/bmux bmux.providers.inspect '{"provider":"venice"}'"#,
+         vec!["bmux", "bmux.providers.inspect", r#"{"provider":"venice"}"#]),
+    ] {
+        let CommandAction::Application {args, ..} = submit(input, &cwd, None, &[], false) else {
+            panic!("expected a local API command for {input}");
+        };
+        assert_eq!(args, expected);
+        crate::bmux::operations::parse(&args).unwrap();
     }
 }

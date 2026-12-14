@@ -42,6 +42,7 @@ pub(super) fn client_name(chat_name: Option<&str>) -> String {
 
 /// The agent this pane is attached to, if any.
 pub struct AgentPane {
+    pub(super) local: super::local_actions::Client,
     pub(super) changes: super::changes::Changes,
     pub(crate) store: Option<PathBuf>,
     pub(crate) cwd: PathBuf,
@@ -82,6 +83,7 @@ pub struct AgentPane {
 impl AgentPane {
     pub fn new(store: Option<PathBuf>, cwd: &Path, skip_permissions: bool) -> Self {
         Self {
+            local: Default::default(),
             changes: Default::default(),
             store,
             cwd: cwd.to_path_buf(),
@@ -146,16 +148,33 @@ impl AgentPane {
 
     /// Handles pending background tasks and what arrived on the connection.
     pub fn pump(&mut self) -> Option<Vec<TranscriptEntry>> {
-        if self.picker.as_mut().is_some_and(|p| p.browser.pump()) { return Some(Vec::new()); }
+        // One wake can cover several ready channels. Drain independent
+        // completions before polling the connection, even during a save.
+        let mut changed = self.picker.as_mut().is_some_and(|p| p.browser.pump());
+        changed |= self.resume_picker.as_mut().is_some_and(ResumePicker::pump);
+        let mut out = Vec::new();
         if let Some(rx) = self.pending_save_rx.take() {
             match rx.try_recv() {
                 Ok(entry) => {
-                    return Some(vec![entry, TranscriptEntry::Plain(String::new())]);
+                    changed = true;
+                    out.extend([entry, TranscriptEntry::Plain(String::new())]);
                 }
                 Err(TryRecvError::Empty) => self.pending_save_rx = Some(rx),
                 Err(TryRecvError::Disconnected) => {}
             }
         }
+        if let Some(entries) = self.pump_task() {
+            changed = true;
+            out.extend(entries);
+        }
+        if let Some(entries) = self.pump_connection() {
+            changed = true;
+            out.extend(entries);
+        }
+        changed.then_some(out)
+    }
+
+    fn pump_task(&mut self) -> Option<Vec<TranscriptEntry>> {
         if let Some(task) = self.pending.take() {
             match task.poll() {
                 TaskFinished::History(page) => return Some(self.history_ready(page)),
@@ -244,6 +263,10 @@ impl AgentPane {
                 }
             }
         }
+        None
+    }
+
+    fn pump_connection(&mut self) -> Option<Vec<TranscriptEntry>> {
         let (session, conn) = self.attached.as_mut()?;
         let events = conn.poll();
         if events.is_empty() {
@@ -340,7 +363,7 @@ impl AgentPane {
             let on_join = self.apply_on_join_actions();
             out.extend(self.apply(on_join));
             if self.pending_policy_restart.is_some()
-                && !self.attached.as_ref().is_some_and(|(s, _)| s.is_running())
+                && !self.attached.as_ref().is_some_and(|(s, _)| s.is_turn_running())
             {
                 if let Some(pol) = self.pending_policy_restart.take() {
                     out.extend(self.restart_with_policy(&pol));
@@ -462,8 +485,8 @@ impl AgentPane {
         let running = self
             .attached
             .as_ref()
-            .is_some_and(|(s, _)| s.is_running() && s.controlling());
-        running.then(|| self.with_session(Session::cancel))
+            .is_some_and(|(s, _)| s.is_turn_running() && s.controlling());
+        running.then(|| self.with_session(Session::cancel)).or_else(|| self.local.cancel())
     }
 
     /// The files that the session changed, when an agent is attached.
@@ -512,8 +535,11 @@ impl AgentPane {
     /// Copies the session's state into the status line and its commands into
     /// the menu.
     pub fn sync(&mut self, status: &mut StatusState, menu: &mut CommandMenu) {
+        status.api_status.clone_from(&self.local.status);
         status.policy = self.active_status_policy();
-        if self.pending.is_some() {
+        if matches!(self.pending, Some(PendingTask::History { .. })) {
+            status.api_status = Some("Reading history · Esc Cancel".into());
+        } else if self.pending.is_some() {
             status.session = SessionState::Connecting;
             status.agent = None;
             status.sandboxed = None;

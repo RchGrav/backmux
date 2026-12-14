@@ -54,6 +54,8 @@ impl Session {
     }
 
     pub(crate) fn apply_backmux_meta(&mut self, meta: &Value) {
+        self.activity.active.restore(&meta["activities"]);
+        self.update_gateway(meta);
         self.policy = parse_policy_meta(meta);
         if let Some(sb) = meta["sandboxed"].as_bool() {
             self.sandboxed = Some(sb);
@@ -64,7 +66,9 @@ impl Session {
     pub fn agent_status(&self) -> super::status::AgentStatus {
         super::status::AgentStatus {
             harness: self.target.harness.clone(),
-            model: self.routed_model.clone().or_else(|| self.config.current_name("model")),
+            provider: self.route().map(|r| if r.offline { "Offline".into() } else { r.provider.clone() }),
+            model: self.route().map(|r| r.model.clone()).or_else(|| self.config.current_name("model")),
+            context: self.usage.percent(),
             thinking: self.config.current_name("thought_level"),
             mode: self.config.current_name("mode"),
             speed: self.config.current_name("speed"),
@@ -80,39 +84,27 @@ impl Session {
         let Some((id, next)) = self.config.next_value("mode") else {
             return vec![notice("The agent offers no modes.")];
         };
-        let legacy = self.config.is_legacy_mode(&id);
-        self.set_config_option(&id, &next.value, legacy)
+        self.set_config_option(&id, &next.value)
     }
 
     /// Sets one config option value, using legacy `session/set_mode` or
     /// `session/set_model` for synthesized options and
     /// `session/set_config_option` otherwise.
-    pub fn set_config_option(&mut self, id: &str, value: &str, legacy_mode: bool) -> Vec<Effect> {
+    pub fn set_config_option(&mut self, id: &str, value: &str) -> Vec<Effect> {
         if !self.controlling {
             return vec![notice("This pane is watching. Press Ctrl-T to take control.")];
         }
-        if legacy_mode {
-            let params = json!({"sessionId": self.session_id, "modeId": value});
-            return vec![self.request(
-                "session/set_mode",
-                params,
-                Pending::SetMode(id.to_string(), value.to_string()),
-            )];
-        }
-        if self.config.is_legacy_model(id) {
-            let params = json!({"sessionId": self.session_id, "modelId": value});
-            return vec![self.request(
-                "session/set_model",
-                params,
-                Pending::SetModel(id.to_string(), value.to_string()),
-            )];
-        }
-        let params = json!({"sessionId": self.session_id, "configId": id, "value": value});
-        vec![self.request(
-            "session/set_config_option",
-            params,
-            Pending::SetConfig(id.to_string()),
-        )]
+        let request = self.config.request(&self.session_id, self.protocol as u32, id, &json!(value));
+        let (method, params) = match request {
+            Ok(r)=>r,
+            Err(message)=>return vec![notice(message)],
+        };
+        let kind=match method {
+            "session/set_mode"=>Pending::SetMode(id.into(),value.into()),
+            "session/set_model"=>Pending::SetModel(id.into(),value.into()),
+            _=>Pending::SetConfig(id.into()),
+        };
+        vec![self.request(method, params, kind)]
     }
 
     /// Sends `_backmux/set_policy` to change the broker's active permission

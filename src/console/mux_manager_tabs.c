@@ -71,6 +71,7 @@ void mux_manager_draw_tabs(struct mux *m, int y, int x, int width) {
     struct mux_manager *g = m->manager;
     int n = mux_manager_tabs(m);
     char label[TAB_COUNT][32];
+    bool fit = false;
     for (int counts = 1; counts >= 0; counts--) {
         int need = 0;
         for (int t = 0; t < n; t++) {
@@ -78,11 +79,19 @@ void mux_manager_draw_tabs(struct mux *m, int y, int x, int width) {
             else snprintf(label[t], sizeof(label[t]), " %s ", tab_names[t]);
             need += mux_text_cols(label[t]) + 1;
         }
-        if (need - 1 <= width) break;
+        if (need - 1 <= width) { fit = true; break; }
     }
     g->tabs_y = y;
     int at = 0;
     for (int t = 0; t < TAB_COUNT; t++) g->tab_w[t] = 0;
+    if (!fit) {
+        int t = g->tab;
+        snprintf(label[t], sizeof(label[t]), " %s %zu ", tab_names[t], g->tab_rows[t]);
+        g->tab_x[t] = x;
+        at = g->tab_w[t] = mux_put(m, y, x, width, label[t], &ST_SEL);
+        if (width >= at + 5) mux_put(m, y, x + at + 1, width - at - 1, "Tab→", &ST_KEY);
+        return;
+    }
     for (int t = 0; t < n && at < width; t++) {
         g->tab_x[t] = x + at;
         g->tab_w[t] = mux_put(m, y, x + at, width - at, label[t], t == g->tab ? &ST_SEL : &ST_BOX);

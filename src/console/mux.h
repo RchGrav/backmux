@@ -285,7 +285,7 @@ struct mux {
     off_t inbox_off;
     struct { char name[ALIAS_MAX_LEN + 1]; off_t off; } was[4]; /* chat names renamed from: read until restart */
     int64_t next_look;
-    /* input not yet whole: an escape sequence split across reads */
+    /* An escape sequence or UTF-8 input character split across reads. */
     unsigned char esc[64];
     size_t esc_len;
     unsigned char out[4096]; /* keys for the focused pane, sent at the end of a read */

@@ -1,11 +1,14 @@
 //! Selection and event handling for the agent connection screen.
+mod usage;
+mod launch;
+mod review;
 mod render;
 mod agents;
 use super::{agent_picker::PickerAction, wakeup::WakeSender};
 use crate::{
     acp::{probe_io::CancelPipe, registry::AgentEntry},
     bmux::{
-        evaluation,
+        evaluation, journal,
         gateway::{harness, Route},
         providers::{self, Endpoint},
         Model,
@@ -48,12 +51,11 @@ pub struct Browser {
     providers: Vec<Endpoint>,
     provider: usize,
     keys: Vec<(String, String)>,
-    key: usize,
     models: Vec<Model>,
     index: usize,
     history: Vec<Value>,
     offline_matrix: bool,
-    usage: Vec<Value>,
+    usage: Option<usage::Usage>,
     search: [String; 2],
     editing: bool,
     tools: bool,
@@ -64,11 +66,13 @@ pub struct Browser {
     note: String,
     confirm: Option<char>,
     budget: String,
+    budget_draft: String,
     fields: [String; 3],
     field: usize,
     pub(super) area: Cell<ratatui::layout::Rect>,
     pub(super) list_width: Cell<u16>,
     row: Cell<(usize, usize, usize)>,
+    review_hits: std::cell::RefCell<Vec<review::Hit>>,
 }
 impl std::fmt::Debug for Browser {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -97,32 +101,17 @@ impl Browser {
             .iter()
             .position(|p| Some(&p.id) == self.route.as_ref().map(|r| &r.provider))
             .unwrap_or(0);
-        self.keys = providers::credentials(store).unwrap_or_default();
-        self.choose_key();
+        self.refresh_keys();
         self.budget = "0.10".into();
         self.reload();
     }
     fn reload(&mut self) {
-        self.history = providers::records(&self.store, "compatibility.jsonl");
-        self.usage = providers::records(&self.store, "usage.jsonl");
-    }
-    fn choose_key(&mut self) {
-        let p = &self.providers[self.provider];
-        let wanted = self
-            .route
-            .as_ref()
-            .filter(|r| r.provider == p.id)
-            .and_then(|r| r.credential.as_ref())
-            .or(p.credential.as_ref());
-        self.key = self
-            .keys
-            .iter()
-            .position(|k| Some(&k.0) == wanted)
-            .unwrap_or(self.keys.len());
+        self.history = journal::latest_tests(&self.store, self.route.as_ref())
+            .unwrap_or_else(|e| { self.note = e; Vec::new() });
     }
     pub fn height(&self) -> u16 {
         match self.page {
-            Page::Review => 15,
+            Page::Review => 16,
             Page::Budget => 4,
             Page::Setup => 7,
             Page::Help => 12,
@@ -143,23 +132,7 @@ impl Browser {
         self.editing || !self.agents() || "/cvuh?pm".contains(c)
     }
     fn rows(&self) -> Vec<&Model> {
-        let q = self.search[1].trim().to_lowercase();
-        let mut rows: Vec<_> = self
-            .models
-            .iter()
-            .filter(|m| {
-                (!self.tools || m.tools == Some(true))
-                    && (m.id.to_lowercase().contains(&q) || m.name.to_lowercase().contains(&q))
-            })
-            .collect();
-        if self.cheap {
-            rows.sort_by(|a, b| {
-                a.input_usd_per_million
-                    .unwrap_or(f64::MAX)
-                    .total_cmp(&b.input_usd_per_million.unwrap_or(f64::MAX))
-            })
-        }
-        rows
+        Model::matching(&self.models, &self.search[1], self.tools, self.cheap)
     }
     fn spawn(&mut self, wake: Option<WakeSender>, job: impl FnOnce() -> Reply + Send + 'static) {
         let (tx, rx) = channel();
@@ -217,85 +190,6 @@ impl Browser {
         self.cancel = None;
         true
     }
-    fn save(&mut self) {
-        if let Err(e) = providers::write(&self.store.join("inference/selection.json"), &self.route)
-        {
-            self.note = e
-        }
-    }
-    fn change_key(&mut self) {
-        self.key = (self.key + 1) % (self.keys.len() + 1);
-        if let Some(route) = self.route.as_mut() {
-            route.credential = self.keys.get(self.key).map(|k| k.0.clone());
-            self.save()
-        }
-    }
-    fn review(&mut self, wake: Option<WakeSender>) {
-        if let Some(r) = &self.route {
-            self.provider = self
-                .providers
-                .iter()
-                .position(|p| p.id == r.provider)
-                .unwrap_or(0);
-            self.choose_key();
-            self.page = Page::Review;
-        } else {
-            self.catalog(false, wake)
-        }
-    }
-    fn launch(
-        &mut self,
-        action: char,
-        entry: &AgentEntry,
-        wake: Option<WakeSender>,
-    ) -> PickerAction {
-        let Some(mut route) = self.route.clone() else {
-            return PickerAction::Stay;
-        };
-        route.offline = matches!(action, 't' | 'o');
-        if !entry.is_runnable() {
-            self.note = "Install this adapter from Agents first.".into();
-            return PickerAction::Stay;
-        }
-        if !route.offline
-            && self.keys.get(self.key).is_none()
-            && self.providers[self.provider].credential.is_some()
-        {
-            self.note = "Choose a stored key with k.".into();
-            return PickerAction::Stay;
-        }
-        if matches!(action, 'o' | 'c') {
-            if !harness::supported(&entry.agent.id) {
-                self.note = "No supported endpoint. Use Enter on Agents for native sign-in.".into();
-                return PickerAction::Stay;
-            }
-            route.budget = None;
-            return PickerAction::Routed(entry.agent.id.clone(), route);
-        }
-        if !route.offline {
-            route.budget = self.budget.parse().ok();
-            if route.budget.is_none() || route.validate().is_err() {
-                self.note = "Set a positive USD test budget with b.".into();
-                return PickerAction::Stay;
-            }
-        }
-        let Ok(cancel) = CancelPipe::new() else {
-            self.note = "Cannot create test cancellation pipe.".into();
-            return PickerAction::Stay;
-        };
-        self.cancel = Some(cancel.clone());
-        let store = self.store.clone();
-        let entry = entry.clone();
-        self.note = format!(
-            "Testing {} · {} · Esc cancels",
-            entry.display_name(),
-            if route.offline { "offline" } else { "live" }
-        );
-        self.spawn(wake, move || {
-            Reply::Test(evaluation::test(&store, &entry, route, None, cancel))
-        });
-        PickerAction::Stay
-    }
     pub fn key(
         &mut self,
         k: KeyCode,
@@ -317,9 +211,12 @@ impl Browser {
             }
             return Some(PickerAction::Stay);
         }
-        if let Some(action) = self.confirm.take() {
-            if k == Char('y') {
-                return Some(self.launch(action, entry?, wake));
+        if let Some(action) = self.confirm {
+            if k == Esc {
+                self.confirm = None;
+            } else if k == Char('y') {
+                self.confirm = None;
+                return Some(self.launch(action, entry?, wake, true));
             }
             return Some(PickerAction::Stay);
         }
@@ -375,7 +272,6 @@ impl Browser {
                 self.page = Page::Agents
             } else {
                 self.provider = next - 1;
-                self.choose_key();
                 self.catalog(false, wake)
             }
             return Some(PickerAction::Stay);
@@ -392,10 +288,8 @@ impl Browser {
                 self.reload()
             }
             (_, Char('h')) => return Some(PickerAction::Resume),
-            (_, Char('u')) => {
-                self.page = Page::Usage;
-                self.reload()
-            }
+            (_, Char('u')) | (Page::Usage, Char('r')) => self.open_usage(),
+            (Page::Usage, Up | Down | Home | End | PageUp | PageDown) => self.navigate_usage(k),
             (_, Char('m')) => self.catalog(false, wake),
             (Page::Agents | Page::Matrix, Char('c')) | (Page::Matrix, Enter) => {
                 if entry.is_some() {
@@ -427,7 +321,6 @@ impl Browser {
             }
             (Page::Providers, Enter) => {
                 self.provider = self.index;
-                self.choose_key();
                 self.catalog(false, wake)
             }
             (Page::Models, Char('t')) => {
@@ -444,10 +337,12 @@ impl Browser {
                     self.route = Some(Route {
                         provider: m.provider_id.clone(),
                         model: m.id.clone(),
-                        credential: self.keys.get(self.key).map(|k| k.0.clone()),
+                        credential: self.route.as_ref().filter(|r| r.provider == m.provider_id)
+                            .and_then(|r| r.credential.clone()),
                         ..Default::default()
                     });
                     self.save();
+                    self.reload();
                     self.page = if entry.is_some() {
                         Page::Review
                     } else {
@@ -465,14 +360,16 @@ impl Browser {
                 });
             }
             (Page::Review, Char('k')) => self.change_key(),
-            (Page::Review, Char('b')) => self.page = Page::Budget,
-            (Page::Review, Char('t' | 'o')) => {
-                if let (Some(e), Char(c)) = (entry, k) {
-                    return Some(self.launch(c, e, wake));
+            (Page::Review, Char('b')) => {
+                self.budget_draft.clone_from(&self.budget);
+                self.page = Page::Budget;
+            }
+            (Page::Review, Enter | Char('t' | 'o' | 'c' | 'l')) => {
+                if let Some(e) = entry {
+                    let action = if let Char(c) = k { c } else { 'c' };
+                    return Some(self.launch(action, e, wake, false));
                 }
             }
-            (Page::Review, Char('l')) => self.confirm = Some('l'),
-            (Page::Review, Enter | Char('c')) => self.confirm = Some('c'),
             (Page::Review, Char('a')) => self.page = Page::Agents,
             _ => {}
         }
@@ -482,7 +379,7 @@ impl Browser {
         use KeyCode::*;
         let budget = self.page == Page::Budget;
         let s = if budget {
-            &mut self.budget
+            &mut self.budget_draft
         } else {
             &mut self.fields[self.field]
         };
@@ -492,7 +389,19 @@ impl Browser {
                 s.pop();
             }
             Delete => s.clear(),
-            Enter | Esc if budget => self.page = Page::Review,
+            Enter if budget => {
+                if !self.budget_draft.parse::<f64>().is_ok_and(|v| v.is_finite() && v > 0.) {
+                    self.note = "Enter a positive USD amount.".into();
+                    return;
+                }
+                self.note.clear();
+                self.budget.clone_from(&self.budget_draft);
+                self.page = Page::Review
+            }
+            Esc if budget => {
+                self.note.clear();
+                self.page = Page::Review;
+            }
             Esc => self.page = Page::Providers,
             Enter if self.field == 2 => {
                 let [id, base, key] = self.fields.clone();
@@ -507,11 +416,13 @@ impl Browser {
                 match ep.configure(&self.store) {
                     Ok(()) => {
                         self.providers = Endpoint::list(&self.store);
+                        self.models.clear();
                         self.index = self
                             .providers
                             .iter()
                             .position(|p| p.id == ep.id)
                             .unwrap_or(0);
+                        self.provider = self.index;
                         self.page = Page::Providers;
                         self.note.clear()
                     }
@@ -524,3 +435,6 @@ impl Browser {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

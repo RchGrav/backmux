@@ -328,6 +328,7 @@ fn run_sign_in(
 
     let header = format_login_header(&h.display_name, &prog, &args, &env);
     let height = terminal.get_frame().area().height;
+    terminal.capture_mouse(false)?;
     let (exit_code, handoff_entries) = run_signin_on_terminal(
         terminal.inner_mut(),
         &prog,
@@ -373,7 +374,7 @@ fn run_sign_in(
     }
 
     let mut ready = h;
-    ready.sign_in = SignInState::SignedIn;
+    ready.sign_in = SignInState::NeedsAdapter;
     ctx.setup.ask_start_with_harness(ready);
     Ok(())
 }
@@ -459,6 +460,7 @@ pub(super) fn format_reprobe_failure(display_name: &str, state: &SignInState) ->
                 format!("Could not verify sign-in for {name} ({clean}). Try again or press Esc to skip.")
             }
         }
+        SignInState::NotChecked => format!("Backmux did not check sign-in for {name}."),
         SignInState::NeedsAdapter => {
             format!("{name} needs its adapter downloaded before sign-in can be checked.")
         }
@@ -477,5 +479,7 @@ pub(super) fn format_reprobe_failure(display_name: &str, state: &SignInState) ->
             }
         }
         SignInState::SignedIn => format!("{name} is signed in."),
+        SignInState::NotRequired => format!("{name} does not require sign-in."),
+        SignInState::SessionReady => format!("{name} opened a session without confirming sign-in."),
     }
 }

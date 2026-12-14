@@ -1,8 +1,5 @@
-//! The agent's plan (ACP `plan` update) as a checklist.
-//!
-//! Each `plan` update replaces the whole plan. The checklist is shown in the
-//! live area above the input and printed to the transcript when the turn
-//! ends.
+//! Live ACP checklists and Markdown plans. Each turn commits its latest
+//! revisions to scrollback. Ctrl-O follows named plans across turns.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -17,10 +14,18 @@ pub struct PlanEntry {
     pub status: String,
 }
 
-/// The latest plan; empty when the agent sent none or it was printed.
+/// V1 replaces the single anonymous checklist. V2 replaces or removes a
+/// named document. Preserve insertion order across revisions.
 #[derive(Debug, Default)]
 pub struct Plan {
+    documents: Vec<Document>,
+}
+
+#[derive(Debug, Default)]
+struct Document {
+    id: Option<String>,
     entries: Vec<PlanEntry>,
+    markdown: Option<String>,
 }
 
 /// The checklist mark for a plan entry's status.
@@ -32,33 +37,67 @@ pub fn plan_mark(status: &str) -> &'static str {
     }
 }
 
-impl Plan {
-    /// Replaces the plan with the update's entries.
-    pub fn replace(&mut self, update: &Value) {
-        self.entries = update["entries"]
+impl Document {
+    fn parse(value: &Value) -> Option<Self> {
+        let plan = value.get("plan").unwrap_or(value);
+        let id = plan["planId"].as_str().map(str::to_string);
+        let clean = super::format_ui::sanitize_agent_text;
+        let markdown = match plan["type"].as_str() {
+            Some("markdown") => Some(clean(plan["content"].as_str()?)),
+            None | Some("items") => None,
+            _ => return None,
+        };
+        let entries = plan["entries"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|e| PlanEntry {
-                content: super::format_ui::sanitize_agent_text(
-                    e["content"].as_str().unwrap_or_default(),
-                ),
-                status: e["status"].as_str().unwrap_or("pending").to_string(),
+                content: clean(e["content"].as_str().unwrap_or_default()),
+                status: e["status"].as_str().unwrap_or("pending").into(),
             })
             .collect();
+        Some(Self {
+            id,
+            entries,
+            markdown,
+        })
     }
 
-    pub fn entries(&self) -> &[PlanEntry] {
-        &self.entries
+    fn text(&self) -> String {
+        self.markdown.clone().unwrap_or_else(|| {
+            self.entries
+                .iter()
+                .map(|e| format!("{} {}", plan_mark(&e.status), e.content))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    }
+
+    fn markdown_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let Some(text) = &self.markdown else {
+            return Vec::new();
+        };
+        let mut md = super::markdown::MarkdownStream::default();
+        md.set_width(width as u16);
+        let mut lines = Vec::new();
+        for line in text.lines() {
+            lines.extend(md.push_line(line));
+        }
+        lines.extend(md.finish());
+        super::input_wrap::wrap_styled_lines(&lines, width as u16)
     }
 
     /// The checklist rows for the live area, wrapped to `width`.
     pub fn lines(&self, width: usize) -> Vec<Line<'static>> {
-        if self.entries.is_empty() {
+        if self.entries.is_empty() && self.markdown.is_none() {
             return Vec::new();
         }
         let max_w = width.max(1);
-        let mut rows = vec![Line::from(Span::styled("Plan", Style::default().add_modifier(Modifier::BOLD)))];
+        let mut rows = vec![Line::from(Span::styled(
+            "Plan",
+            Style::default().add_modifier(Modifier::BOLD),
+        ))];
+        rows.extend(self.markdown_lines(width));
         for e in &self.entries {
             let style = match e.status.as_str() {
                 "completed" => Style::default().fg(Color::DarkGray),
@@ -79,16 +118,82 @@ impl Plan {
         }
         rows
     }
+}
 
-    /// The checklist as transcript entries; the plan is then empty.
-    pub fn take_entries(&mut self) -> Vec<TranscriptEntry> {
-        let entries = std::mem::take(&mut self.entries);
-        if entries.is_empty() {
-            return Vec::new();
+impl Plan {
+    pub fn replace(&mut self, update: &Value) {
+        if update["sessionUpdate"] == "plan_removed" {
+            if let Some(id) = update["planId"].as_str() {
+                self.documents.retain(|doc| doc.id.as_deref() != Some(id));
+            }
+            return;
         }
-        let mut out = vec![TranscriptEntry::Heading("Plan".to_string())];
-        out.extend(entries.iter().map(|e| TranscriptEntry::Plain(format!("  {} {}", plan_mark(&e.status), e.content))));
+        let Some(next) = Document::parse(update) else {
+            return;
+        };
+        if let Some(doc) = self.documents.iter_mut().find(|doc| doc.id == next.id) {
+            *doc = next;
+        } else {
+            self.documents.push(next);
+        }
+    }
+
+    pub fn entries(&self) -> &[PlanEntry] {
+        self.documents.last().map_or(&[], |d| d.entries.as_slice())
+    }
+
+    pub fn lines(&self, width: usize) -> Vec<Line<'static>> {
+        self.documents.iter().flat_map(|d| d.lines(width)).collect()
+    }
+
+    pub fn take_entries(&mut self) -> Vec<TranscriptEntry> {
+        let mut out = Vec::new();
+        for doc in self.documents.drain(..) {
+            if doc.entries.is_empty() && doc.markdown.is_none() {
+                continue;
+            }
+            out.push(TranscriptEntry::Heading("Plan".into()));
+            out.extend(
+                doc.markdown_lines(80)
+                    .into_iter()
+                    .map(TranscriptEntry::Styled),
+            );
+            out.extend(doc.entries.iter().map(|e| {
+                TranscriptEntry::Plain(format!("  {} {}", plan_mark(&e.status), e.content))
+            }));
+        }
         out
+    }
+}
+
+impl super::transcript_view::DetailedTranscript {
+    pub(super) fn plan(&mut self, sid: &str, prefix: &str, update: &Value) {
+        use super::transcript_view::DetailItem;
+        let Some(doc) = Document::parse(update) else {
+            return;
+        };
+        let Some(id) = doc.id.as_ref() else {
+            return;
+        };
+        let key = (sid.to_owned(), id.clone());
+        if update["sessionUpdate"] == "plan_removed" {
+            if let Some(i) = self.plans.remove(&key) {
+                if let DetailItem::Activity { text, .. } = &mut self.items[i] {
+                    text.clear();
+                }
+            }
+            return;
+        }
+        let item = DetailItem::Activity {
+            label: format!("{prefix}Plan"),
+            text: doc.text(),
+        };
+        if let Some(i) = self.plans.get(&key) {
+            self.items[*i] = item;
+        } else {
+            self.plans.insert(key, self.items.len());
+            self.items.push(item);
+        }
     }
 }
 
@@ -106,13 +211,22 @@ mod tests {
         ]}));
         assert_eq!(p.entries().len(), 2);
         p.replace(&json!({"entries": [{"content": "Read the code", "status": "completed"}]}));
-        assert_eq!(p.entries(), [PlanEntry { content: "Read the code".into(), status: "completed".into() }]);
+        assert_eq!(
+            p.entries(),
+            [PlanEntry {
+                content: "Read the code".into(),
+                status: "completed".into()
+            }]
+        );
         let rows: Vec<String> = p.lines(80).iter().map(|l| l.to_string()).collect();
         assert_eq!(rows, ["Plan", "  ☑ Read the code"]);
-        assert_eq!(p.take_entries(), vec![
-            TranscriptEntry::Heading("Plan".into()),
-            TranscriptEntry::Plain("  ☑ Read the code".into()),
-        ]);
+        assert_eq!(
+            p.take_entries(),
+            vec![
+                TranscriptEntry::Heading("Plan".into()),
+                TranscriptEntry::Plain("  ☑ Read the code".into()),
+            ]
+        );
         assert!(p.take_entries().is_empty());
         assert!(p.lines(80).is_empty());
     }

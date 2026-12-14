@@ -328,12 +328,21 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc >= 3 && !strcmp(argv[0], "add")) {
         if (backmux_remote_put(home, argv[1], argc - 2, argv + 2) != 0) {
             int err = errno;
-            if (err == EINVAL)
-                fprintf(stderr, "backmux: error: %s is not a valid name: use letters, digits, '-' and '_'\n", argv[1]);
+            if (!backmux_valid_alias(argv[1]))
+                fprintf(stderr, "backmux: error: use 1 to %d letters, digits, hyphens or underscores for the machine name. "
+                                "Avoid a leading hyphen or a %d-digit lowercase hexadecimal process ID.\n",
+                        ALIAS_MAX_LEN, ID_HEX_LEN);
+            else if (err == ENOEXEC)
+                fputs("backmux: error: specify a program for the remote command.\n", stderr);
+            else if (err == EILSEQ)
+                fputs("backmux: error: remove control characters from the remote command or use a script file.\n", stderr);
+            else if (err == E2BIG)
+                fprintf(stderr, "backmux: error: the quoted remote command exceeds %d bytes. Use a shorter command or a script file.\n",
+                        BACKMUX_PATH_MAX - 1);
             else if (err == ENOSPC)
                 fprintf(stderr, "backmux: error: %d remote machines are configured, the most there can be\n", BACKMUX_REMOTE_MAX);
             else fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(err));
-            return err == EINVAL ? BACKMUX_EXIT_USAGE : 1;
+            return err == EINVAL || err == ENOEXEC || err == EILSEQ || err == E2BIG ? BACKMUX_EXIT_USAGE : 1;
         }
         remote_forget(home, argv[1]);
         remote_claim_name(store, argv[1]);

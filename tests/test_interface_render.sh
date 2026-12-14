@@ -73,7 +73,11 @@ run_render_checks() {
   local tag="${cols}x${rows}"
   local pane="ren-${tag}"
 
-  "$BM" detach --name "$pane" --size "$cols" "$rows" -- "$BM" interface >/dev/null \
+  local project="$TMP/project-$tag"
+  mkdir "$project"
+  cp "$FAKE" "$project/"
+  mkfifo "$project/finish-interrupt"
+  (cd "$project" && "$BM" detach --name "$pane" --size "$cols" "$rows" -- "$BM" interface >/dev/null) \
     || fail "detach $pane failed"
   expect "$pane" 'idle · no agent'
   snap "$pane" "${tag}_0_start"
@@ -81,7 +85,7 @@ run_render_checks() {
     || fail "($tag) startup tip missing 'PgUp to scroll':"$'\n'"$(cat "$SNAP_FILE")"
 
   # Attach fake render agent.
-  "$BM" send "$pane" "/agent renderfake -- python3 $FAKE" --enter \
+  "$BM" send "$pane" "/agent renderfake -- python3 fake_render_agent.py" --enter \
     || fail "send /agent ($tag) failed"
   expect "$pane" 'idle · controller'
 
@@ -194,13 +198,21 @@ PY
   "$BM" send "$pane" 'hang' --enter || fail "send hang ($tag) failed"
   expect "$pane" 'slow-job' 6000
   "$BM" send "$pane" -k Escape || fail "send Esc hang ($tag) failed"
-  expect "$pane" 'Interrupted.' 5000
   expect "$pane" 'stopping' 5000
   snap "$pane" "${tag}_5_interrupt"
-  grep -q 'Interrupt sent.' "$SNAP_FILE" \
-    && fail "($tag) old 'Interrupt sent.' text still shown:\n$(cat "$SNAP_FILE")"
+  if grep -Fq 'Interrupted.' "$SNAP_FILE"; then
+    fail "($tag) reported cancellation before the agent replied"
+  fi
   # Input is immediately usable and queues a prompt while stopping (printed once when sent).
   "$BM" send "$pane" 'after-interrupt' --enter || fail "send queued prompt ($tag) failed"
+  expect "$pane" 'after-interrupt (queued' 5000
+  python3 - "$project/finish-interrupt" <<'PY'
+import signal, sys
+signal.alarm(5)
+with open(sys.argv[1], "wb", buffering=0) as gate:
+    gate.write(b"1")
+PY
+  expect "$pane" 'Interrupted.' 5000
   expect "$pane" 'Render reply to after-interrupt.' 10000
   expect "$pane" 'idle · controller' 6000
   "$BM" wait "$pane" --idle 250 --timeout 3000 >/dev/null || true
@@ -246,6 +258,14 @@ assert screen.count("~/.config/backmux/backmux_msg.json") == 1, f"{tag}: duplica
 assert "Message sent." in screen, f"{tag}: missing 'Message sent.':\n{screen}"
 assert '{"status":"sent"}' not in screen, f"{tag}: raw JSON leaked:\n{screen}"
 PY
+
+  "$BM" send "$pane" delivery --enter
+  expect "$pane" 'Finished message checks'
+  snap "$pane" "${tag}_5c_delivery"
+  for result in 'Message delivered to the inbox.' 'Message held until the link returns' \
+                'Queue position 3.' 'Use /resume abcdef012345.'; do
+    grep -Fq "$result" "$SNAP_FILE" || fail "($tag) missing $result"
+  done
 
   # --- Prefix-only / and . menus, collisions, dot plain text ---
   # /mo must NOT match /purge (whose description contains "Remove").

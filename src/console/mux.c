@@ -218,7 +218,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         return 3;
     }
     *out = console;
-    *fd_cap = 9 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 11 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     (void)mux_add_pane(m, first);
@@ -280,7 +280,6 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     }
     (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
     drop_ended(m);
-    mux_export_tick(m);
     if (mux_fx_detach_ready(m)) return BM_DETACH;
     if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
     /* One pane left and nothing floating: back to plain attach, the
@@ -338,6 +337,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     /* A resize during rendering has already interrupted the compositor
      * before it starts waiting. The pipe keeps that notification pending. */
     pfds[nf++] = (struct pollfd){.fd = backmux_term_signal_fd(&console->signals), .events = POLLIN};
+    mux_export_fds(m, pfds + nf);
+    nf += 2;
     console->input = -1;
     if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
         console->input = (int)nf;
@@ -395,6 +396,7 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     if (ready && pfds[2].revents) mux_play_growth(m);
     if (ready && pfds[3].revents) mux_manager_growth(m);
     if (ready && pfds[4].revents) backmux_term_signal_drain(&console->signals);
+    mux_export_ready(m, pfds + 5);
     if (ready && (pfds[0].revents || pfds[1].revents)) m->dirty = true;
     bus_poll_done(m->bus, pfds + console->bus_start, ready ? console->bus_count : 0, m->now);
     if (ready && console->requests >= 0 && pfds[console->requests].revents) {

@@ -59,28 +59,6 @@ fn reads_the_broker_from_a_record() {
 }
 
 #[test]
-fn live_brokers_drops_vanished_and_keeps_running() {
-    let ids = vec!["gone1".into(), "live1".into(), "stopped2".into()];
-    let live = live_brokers_from(&ids, |id| match id {
-        "live1" => Ok(BrokerRecord {
-            id: "live1".into(),
-            harness: "fake".into(),
-            host: None,
-            cwd: Some("/tmp".into()),
-        }),
-        "stopped2" => Err("Agent stopped2 is not running.".into()),
-        _ => Err(format!("No harness or agent is named {id}: no process matches '{id}'")),
-    });
-    assert_eq!(live.len(), 1);
-    assert_eq!(live[0].id, "live1");
-
-    // When every candidate has vanished, live_brokers_from yields empty so
-    // bare `/agent` falls through to the picker instead of printing an error.
-    let none = live_brokers_from(&["gone1".into()], |_| Err("no process matches".into()));
-    assert!(none.is_empty());
-}
-
-#[test]
 fn connection_connects_and_reports_early_broker_exit_immediately() {
     use crate::ui::agent_conn::{ConnEvent, Connection};
     use crate::ui::wakeup::Wakeup;

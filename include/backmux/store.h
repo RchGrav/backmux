@@ -204,6 +204,7 @@ void backmux_layouts_put_record(const char *home, const char *record_dir, const 
  * line; the layouts changed go into names ("a, b"). Returns how many. */
 int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap);
 #define BACKMUX_FX_MIN_PERCENT 20
+#define BACKMUX_FX_MAX_PERCENT 500
 /* Return 0 for invalid input. Saved settings may use the older speed range. */
 int backmux_fx_percent(const char *value, bool saved);
 /* The layout that loads into zone Z (1-9) when the machine's first
@@ -254,8 +255,9 @@ int backmux_remote_color_parse(const char *word);
 bool backmux_link_renamed(const struct backmux_store *store, const char *name, char *out, size_t n);
 /* Marks the machine linked or not ("link.NAME on" in the settings); 0 or -1. */
 int backmux_remote_link_put(const char *home, const char *name, bool on);
-/* Saves (argc > 0) or removes (argc 0) a machine. -1 with errno: EINVAL for a
- * name that is not a valid process name, ENOSPC past BACKMUX_REMOTE_MAX. */
+/* Save (argc > 0) or remove (argc 0) a machine. Report ENOEXEC for an
+ * empty program, EILSEQ for control characters, E2BIG for a command that
+ * does not fit and ENOSPC for more than BACKMUX_REMOTE_MAX entries. */
 int backmux_remote_put(const char *home, const char *name, int argc, char **argv);
 
 /* Operator inboxes (inbox.c): replies for a sender outside any process, under a

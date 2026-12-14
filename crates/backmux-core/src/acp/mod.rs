@@ -2,8 +2,13 @@
 
 pub mod archive_safe;
 pub mod agent_writer;
+pub(crate) mod activity;
+pub(crate) mod auth;
 pub mod broker;
+pub mod changes;
 pub mod client;
+pub mod config;
+pub mod connection;
 pub mod deploy;
 pub mod discover;
 pub mod error;
@@ -11,6 +16,10 @@ pub mod event_log;
 pub mod harnesses;
 pub mod home;
 pub mod install;
+pub mod launch;
+pub(crate) mod lifecycle;
+pub(crate) mod masking;
+pub(crate) mod messages;
 pub mod msg_client;
 pub mod msgs_log;
 pub mod operator;
@@ -21,10 +30,13 @@ pub mod policy_builtin;
 pub(crate) mod policy_store;
 pub mod probe;
 pub(crate) mod probe_io;
+pub(crate) mod probe_session;
 pub(crate) mod probe_proc;
 pub mod protocol;
 pub mod queue;
 pub(crate) mod queue_watch;
+pub(crate) mod prepared;
+pub mod records;
 pub mod registry;
 pub mod registry_detect;
 pub mod registry_net;
@@ -59,6 +71,8 @@ mod registry_security_tests;
 mod registry_tests;
 #[cfg(test)]
 mod server_clear_tests;
+#[cfg(test)]
+mod server_cancel_tests;
 #[cfg(test)]
 mod server_edge_tests;
 #[cfg(test)]
@@ -315,7 +329,7 @@ mod tests {
                         "id": id,
                         "result": { "resumed": true, "sessionId": msg["params"]["sessionId"] }
                     }),
-                    "_session/steering" => json!({
+                    "session/prompt" => json!({
                         "jsonrpc": "2.0",
                         "id": id,
                         "result": { "accepted": true }
@@ -354,7 +368,7 @@ mod tests {
 
         assert_eq!(
             *seen_methods.lock().unwrap(),
-            vec!["initialize", "session/resume", "_session/steering", "session/close"]
+            vec!["initialize", "session/resume", "session/prompt", "session/close"]
         );
 
         let comp = SessionUpdateParams {

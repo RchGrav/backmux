@@ -77,6 +77,9 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control [--policy system]] | --bridge <socket> | add <name> ... -- <cmd>... | ls | rm <name>"},
     {"acp", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux acp --attach <id> | --serve [--name <name>] [options] [<command>...] | [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
+    {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
+    {"models", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux models [--provider <id>] [options]"},
+    {"bmux", NULL, 0, 2, SPEC_OWN_HELP, "usage: backmux bmux [<operation> [<json>]]"},
     {"interface", NULL, 0, -1, SPEC_OWN_HELP,
      "usage: backmux interface [-c | -r [<target>]] [-n <name>] [--model <model>] [--permission-mode <mode>] [--add-dir <dir>]... [--dangerously-skip-permissions] [-p [--output-format text|json]] [<query>]"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,
@@ -122,7 +125,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "settings: detach-size COLS ROWS, chat-name NAME, agents NAME...,\n"
      "          slide on|off, autokey on|off, agent-features on|off,\n"
      "          default-agent ID, start shell|interface, wizard done|skipped,\n"
-     "          export-crt on|off, fx on|off, fx-speed 20..100,\n"
+     "          export-crt on|off, fx on|off, fx-speed 20..500,\n"
      "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
      "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,

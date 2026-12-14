@@ -7,7 +7,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::acp::harnesses::{all_harnesses, find_harness, same_harness_or_id};
 use crate::acp::probe::{
@@ -373,55 +374,39 @@ fn discover_and_probe_in(
     } else {
         None
     };
-    let results: Vec<(usize, DiscoveredHarness)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = candidates
-            .into_iter()
-            .map(|mut cand| {
-                let order = cand.order;
-                let mut fallback = cand.harness.clone();
-                fallback.sign_in = SignInState::Unknown("sign-in check crashed".into());
-                let cancel_ref = Arc::clone(cancel);
-                let preflight_ref = preflight_err.as_ref();
-                let handle = scope.spawn(move || {
-                    if let Some((argv, env)) = cand.probe {
-                        cand.harness.sign_in = probe_acp_command_with_sandbox(
-                            &argv,
-                            &env,
-                            cwd,
-                            timeout,
-                            &cancel_ref,
-                            sandbox_ref,
-                        );
-                    } else if let Some(err_state) = preflight_ref {
-                        cand.harness.sign_in = err_state.clone();
-                    }
-                    cand.harness.login_label = compute_login_label(
-                        &cand.harness.harness_name,
-                        cand.harness.cli_path.as_deref(),
-                        cand.harness.adapter_argv.as_deref(),
-                        &cand.harness.sign_in,
-                        path_var,
-                    );
-                    (cand.order, cand.harness)
-                });
-                (order, fallback, handle)
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|(order, fallback, h)| h.join().unwrap_or((order, fallback)))
-            .collect()
+    // A registry can contain dozens of separate runtimes. Limit concurrent
+    // processes and share the discovery deadline across all the workers.
+    let deadline = Instant::now() + timeout;
+    probe_candidates(&mut candidates, |cand| {
+        if let Some((argv, env)) = &cand.probe {
+            cand.harness.sign_in = match deadline.checked_duration_since(Instant::now()) {
+                Some(left) if !cancel.is_cancelled() => probe_acp_command_with_sandbox(
+                    argv, env, cwd, left, cancel, sandbox_ref,
+                ),
+                _ => SignInState::NotChecked,
+            };
+        } else if let Some(err_state) = &preflight_err {
+            cand.harness.sign_in = err_state.clone();
+        }
+        cand.harness.login_label = compute_login_label(
+            &cand.harness.harness_name,
+            cand.harness.cli_path.as_deref(),
+            cand.harness.adapter_argv.as_deref(),
+            &cand.harness.sign_in,
+            path_var,
+        );
     });
 
-    let mut ranked = results;
+    let mut ranked: Vec<_> = candidates.into_iter().map(|c| (c.order, c.harness)).collect();
     ranked.sort_by_key(|(order, h)| {
         let tier = match h.sign_in {
-            SignInState::SignedIn => 0u8,
-            SignInState::NeedsAdapter => 1u8,
-            SignInState::SignedOut { .. } => 2u8,
-            SignInState::SandboxUnavailable { .. } | SignInState::SandboxFailed(_) => 3u8,
-            SignInState::TimedOut => 4u8,
-            SignInState::Unknown(_) => 5u8,
+            SignInState::SignedIn | SignInState::NotRequired => 0u8,
+            SignInState::SessionReady => 1u8,
+            SignInState::NeedsAdapter | SignInState::NotChecked => 2u8,
+            SignInState::SignedOut { .. } => 3u8,
+            SignInState::SandboxUnavailable { .. } | SignInState::SandboxFailed(_) => 4u8,
+            SignInState::TimedOut => 5u8,
+            SignInState::Unknown(_) => 6u8,
         };
         (tier, *order)
     });
@@ -435,10 +420,45 @@ fn discover_and_probe_in(
         _ => "sandbox unavailable".into(),
     });
 
+    // The built-in inventory can locate installed CLIs but lacks platform
+    // archives. Look up installation options when the user selects an agent.
+    let fallback = reg.version == "fallback" && !allow_local;
     DiscoveryReport {
         harnesses: ranked.into_iter().map(|(_, h)| h).collect(),
-        registry_entries: entries,
+        registry_entries: if fallback { Vec::new() } else { entries },
         allow_local_archive: allow_local,
         sandbox_error,
     }
+}
+
+const MAX_PROBES: usize = 4;
+
+fn probe_candidates<T: Send>(items: &mut [T], probe: impl Fn(&mut T) + Sync) {
+    let workers = items.len().min(MAX_PROBES);
+    let remaining = Mutex::new(items.iter_mut());
+    let run = || loop {
+        let item = remaining.lock().unwrap_or_else(|e| e.into_inner()).next();
+        let Some(item) = item else { break };
+        probe(item);
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..workers {
+            // The discovery thread consumes the remaining jobs even if a
+            // system thread limit prevents us from starting another worker.
+            if std::thread::Builder::new().spawn_scoped(scope, run).is_err() {
+                break;
+            }
+        }
+        run();
+    });
+}
+
+#[test]
+fn large_registry_uses_bounded_workers_and_checks_each_candidate_once() {
+    let mut checked = vec![None; 80];
+    probe_candidates(&mut checked, |id| {
+        assert!(id.replace(std::thread::current().id()).is_none());
+    });
+    let workers: std::collections::HashSet<_> = checked.into_iter().map(Option::unwrap).collect();
+    assert!(workers.len() <= MAX_PROBES);
 }
