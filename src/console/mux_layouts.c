@@ -31,6 +31,7 @@
  * linked machine's layouts come in its list (link_lists.h), and a load of
  * one takes its running terminals. */
 #include "mux.h"
+#include "mux_share.h"
 #include "backmux/app.h"
 #include "link_lists.h"
 
@@ -377,6 +378,9 @@ void mux_serve_requests(struct mux *m) {
         !mux_read_small(req_path, req, sizeof(req)))
         return;
     unlink(req_path);
+    /* A bus event and a request can arrive in the same batch. Apply an
+     * incoming zone assignment before the request takes its snapshot. */
+    mux_share_sync(m);
     /* A rename can commit before this request, even when the status bar
      * is hidden. Resolve both names against the same refreshed map. */
     if (!strncmp(req, "workspace ", 10) || !strncmp(req, "swap ", 5) || !strncmp(req, "layout save ", 12)) {

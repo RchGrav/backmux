@@ -70,6 +70,9 @@ static const char *apply(struct mux *m, const struct bm_workspace_change *c) {
     int z = c->zone < 0 ? mux_view_zone(m) : c->zone;
     if (!strcmp(action, "zone.show")) {
         mux_go_zone(m, z);
+        /* Publish the move before the caller asks the other terminals
+         * which zones they show. */
+        mux_share_sync(m);
     } else if (!strcmp(action, "window.show")) {
         mux_align(m, c->window);
         mux_focus_in_view(m);

@@ -287,9 +287,15 @@ def workspace():
     assert len(terminals) == 2
     a, b = terminals
     if a["shared"] and b["shared"]:
-        changed = action("zone.show", terminal=a["terminal"], zone=b["zone"])["data"]
-        zones = {term["terminal"]: term["zone"] for term in changed["terminals"]}
-        assert zones == {a["terminal"]: b["zone"], b["terminal"]: a["zone"]}, zones
+        assert a["zone"] != b["zone"]
+        zones = {t["terminal"]: t["zone"] for t in terminals}
+        for current, other in [(a["terminal"], b["terminal"]), (b["terminal"], a["terminal"])]:
+            expected = {current: zones[other], other: zones[current]}
+            changed = action("zone.show", terminal=current, zone=expected[current])["data"]
+            assert {t["terminal"]: t["zone"] for t in changed["terminals"]} == expected, changed
+            listed = action("terminal.list")["data"]["terminals"]
+            assert {t["terminal"]: t["zone"] for t in listed} == expected, listed
+            zones = expected
 
 
 def agents():
