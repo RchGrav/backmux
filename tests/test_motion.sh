@@ -131,6 +131,18 @@ test_motion_controls() {
   "$b" wait motion --regex '\[-\] (─|━) 5A' --timeout 5000 || return 1
   "$b" wait motion --regex '\[\|\] (─|━) 1A' --timeout 5000 || return 1
   [ "$(pane_cols gc)" = 120 ] || return 1
+  printf '# Backmux layout 7\nview 0 0 2 2\npane 1A ga\npane 1B gb\npane 1C gc\npane 1D first\n' >"$dir/quad4" || return 1
+  "$b" config set slide off || return 1
+  "$b" layout load quad4 || return 1
+  "$b" wait motion --idle 160 --timeout 4000 || return 1
+  "$b" send motion --mouse press,59,17 --mouse drag,39,11 --mouse release,39,11 || return 1
+  "$b" wait motion --idle 160 --timeout 4000 || return 1
+  [ "$(pane_cols ga)/$(pane_rows ga)" = 39/10 ] || { echo "4-way drag got $(pane_cols ga)/$(pane_rows ga)" >&2; return 1; }
+  "$b" send motion --mouse click,80,5 || return 1
+  "$b" wait motion --match '━ 1B ━' --timeout 4000 || return 1
+  "$b" send motion --mouse click,39,5 --mouse click,39,5 || return 1
+  "$b" wait motion --idle 160 --timeout 4000 || return 1
+  [ "$(pane_cols ga)" = 59 ] && out_has '━ 1B ━' "$b" peek motion || { "$b" peek motion >&2; return 1; }
   "$b" end motion ga gb gc first >/dev/null 2>&1 || true
 }
 

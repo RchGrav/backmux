@@ -108,11 +108,69 @@ int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out) {
     return 0;
 }
 
-void comp_pointer(struct compositor *c, int x, int y) {
+static void indexed_rgb(uint8_t idx, uint8_t out[3]) {
+    static const uint8_t ansi[16][3] = {
+        {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},
+        {0x24, 0x72, 0xc8}, {0xbc, 0x3f, 0xbc}, {0x11, 0xa8, 0xcd}, {0xd8, 0xda, 0xdf},
+        {0x66, 0x66, 0x66}, {0xf1, 0x4c, 0x4c}, {0x23, 0xd1, 0x8b}, {0xf5, 0xf5, 0x43},
+        {0x3b, 0x8e, 0xea}, {0xd6, 0x70, 0xd6}, {0x29, 0xb8, 0xdb}, {0xff, 0xff, 0xff},
+    };
+    static const uint8_t cube[6] = {0x00, 0x5f, 0x87, 0xaf, 0xd7, 0xff};
+    if (idx < 16) memcpy(out, ansi[idx], 3);
+    else if (idx < 232) {
+        unsigned v = (unsigned)(idx - 16);
+        out[0] = cube[v / 36], out[1] = cube[(v / 6) % 6], out[2] = cube[v % 6];
+    } else {
+        uint8_t g = (uint8_t)(8 + (idx - 232) * 10);
+        out[0] = out[1] = out[2] = g;
+    }
+}
+
+static uint8_t clamp_channel(int v) {
+    return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v;
+}
+
+static void resolve_cell_colors(const struct backmux_cell *c, const uint8_t def_bg[3], uint8_t fg[3], uint8_t bg[3]) {
+    static const uint8_t def_fg[3] = {0xd8, 0xda, 0xdf};
+    if (c->flags & BACKMUX_CELL_FG_DEFAULT) memcpy(fg, def_fg, 3);
+    else if ((c->flags & BACKMUX_CELL_FG_INDEXED) && !c->fg[0] && !c->fg[1] && !c->fg[2]) indexed_rgb(c->fg_idx, fg);
+    else memcpy(fg, c->fg, 3);
+    if (c->flags & BACKMUX_CELL_BG_DEFAULT) memcpy(bg, def_bg, 3);
+    else if ((c->flags & BACKMUX_CELL_BG_INDEXED) && !c->bg[0] && !c->bg[1] && !c->bg[2]) indexed_rgb(c->bg_idx, bg);
+    else memcpy(bg, c->bg, 3);
+}
+
+void comp_pointer(struct compositor *c, int x, int y, const uint8_t theme_bg[3], bool pressed) {
     if (!c->frame || x < 0 || y < 0 || x >= c->cols || y >= c->rows) return;
+    uint8_t def_bg[3] = {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
+    if (theme_bg) memcpy(def_bg, theme_bg, 3);
     struct backmux_cell *cell = &c->frame[(size_t)y * c->cols + x];
-    if (!cell->width && x) cell--;
-    cell->attrs ^= BACKMUX_ATTR_REVERSE;
+    if (!cell->width && x) {
+        cell--;
+        x--;
+    }
+    uint8_t fg[3], bg[3];
+    resolve_cell_colors(cell, def_bg, fg, bg);
+    if (cell->attrs & BACKMUX_ATTR_REVERSE) {
+        uint8_t tmp[3];
+        memcpy(tmp, fg, 3), memcpy(fg, bg, 3), memcpy(bg, tmp, 3);
+        cell->attrs &= (uint8_t)~BACKMUX_ATTR_REVERSE;
+        cell->flags &= (uint8_t)~(BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_FG_INDEXED);
+        memcpy(cell->fg, fg, 3);
+    }
+    int luma = (299 * bg[0] + 587 * bg[1] + 114 * bg[2]) / 1000;
+    int dr = pressed ? 62 : 42, dg = pressed ? 70 : 48, db = pressed ? 88 : 60;
+    if (luma >= 170) dr = pressed ? -48 : -32, dg = pressed ? -44 : -28, db = pressed ? -36 : -22;
+    cell->flags &= (uint8_t)~(BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED);
+    cell->bg[0] = clamp_channel((int)bg[0] + dr);
+    cell->bg[1] = clamp_channel((int)bg[1] + dg);
+    cell->bg[2] = clamp_channel((int)bg[2] + db);
+    if (cell->width == 2 && x + 1 < c->cols && cell[1].width == 0) {
+        cell[1].attrs = cell->attrs;
+        cell[1].flags = cell->flags;
+        memcpy(cell[1].fg, cell->fg, 3);
+        memcpy(cell[1].bg, cell->bg, 3);
+    }
 }
 
 int comp_shown(const struct compositor *c, struct backmux_snapshot *out) {

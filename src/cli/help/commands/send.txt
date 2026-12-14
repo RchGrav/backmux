@@ -12,7 +12,8 @@ WHOLE TERMINAL
   Use zero-based columns and rows. The actions are move, click, scroll-up,
   scroll-down and drag. A drag includes the destination column and row.
   For example, backmux send --mux --mouse drag,59,20,46,20 drags to the left.
-  The inverted cell moves to the target and slows as it approaches.
+  The highlighted pointer cell moves to the target and eases out on approach.
+  When Slide is off, pointer actions jump directly without animation.
   Local input interrupts the action and hides the pointer. A drag can
   leave the divider at an intermediate position.
 

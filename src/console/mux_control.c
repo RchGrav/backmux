@@ -56,8 +56,15 @@ static void begin_motion(struct mux *m, int x, int y) {
     p->x = x;
     p->y = y;
     int distance = abs(x - p->from_x) + 2 * abs(y - p->from_y);
-    p->duration = distance ? 80 + (distance > 90 ? 180 : distance * 2) : 0;
-    p->duration /= motion_rate();
+    if (!g_slide || distance == 0) {
+        p->duration = 0;
+    } else {
+        int base = p->pressed ? 280 + (distance > 110 ? 440 : distance * 4)
+                              : 240 + (distance > 110 ? 330 : distance * 3);
+        int pct = g_motion_percent < 10 ? 10 : g_motion_percent > 100 ? 100 : g_motion_percent;
+        int scaled = base * 100 / pct;
+        p->duration = scaled > 2200 ? 2200 : scaled;
+    }
     p->start = p->next = m->now;
     p->active = true;
 }
@@ -78,13 +85,16 @@ void mux_motion_tick(struct mux *m) {
     }
     if (m->now - p->start < p->duration) {
         double t = (double)(m->now - p->start) / p->duration;
-        /* A short acceleration, then a longer glide. Offset the two axes
-         * slightly on approach. Keep drags on the requested line. */
-        double u = 1 - t;
-        double f = 1 - u * u * u * (1 + 3 * t);
-        double bend = p->pressed ? 0 : 0.24 * f * (1 - f);
+        /* Ease out smoothly so the eye follows the glide and sees it settle. */
+        double u = 1.0 - t;
+        double f = 1.0 - u * u * u;
+        double bend = p->pressed ? 0.0 : 0.16 * f * (1.0 - f);
         int x = (int)(p->from_x + (p->x - p->from_x) * (f + bend) + 0.5);
         int y = (int)(p->from_y + (p->y - p->from_y) * (f - bend) + 0.5);
+        if (x < 0) x = 0;
+        else if (x >= m->tcols) x = m->tcols - 1;
+        if (y < 0) y = 0;
+        else if (y >= m->trows) y = m->trows - 1;
         if (p->pressed && (x != m->pointer_x || y != m->pointer_y))
             pointer(m, 32, x, y, false);
         m->pointer_x = x;
@@ -97,6 +107,7 @@ void mux_motion_tick(struct mux *m) {
         pointer(m, 0, p->x, p->y, false);
         p->pressed = true;
         begin_motion(m, p->end_x, p->end_y);
+        if (g_slide && p->duration > 0) p->next = m->now + 48; /* brief grab settle before dragging */
         return;
     }
     p->active = false;

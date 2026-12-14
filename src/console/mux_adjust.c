@@ -54,19 +54,28 @@ bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (!motion) {
         int hit = (b & 3) == 0 ? dividers_at(m, row, col) : 0;
         struct pane *p = mux_pane_at(m, row, col);
-        /* a name box is for typing a new name, not for dragging */
-        if (hit && p && row == p->brow && col >= p->box_col && col < p->box_col + p->box_w) hit = 0;
+        /* Name boxes, orientation controls, and close buttons keep their own clicks. */
+        if (hit && p && row == p->brow) {
+            bool in_box = col >= p->box_col && col < p->box_col + p->box_w;
+            bool in_mark = p->mark_col >= 0 && col >= p->mark_col && col < p->mark_col + 3;
+            bool in_close = p->close_col >= 0 && col >= p->close_col - 1 && col <= p->close_col + 1;
+            if (in_box || in_mark || in_close) hit = 0;
+        }
         if (hit) mux_split_ratios(m, m->adj_ratio[0], m->adj_ratio[1]);
         if (hit && hit == m->adj_last && m->now - m->adj_press_ms < ADJUST_DOUBLE_MS) {
             move(m, hit, -1, -1);
-            hit = 0;
             mux_move_layout(m);
+            m->adj_drag = -1; /* consume the rest of this click so it never lands in the expanded pane */
+            m->adj_last = 0;
+            m->adj_press_ms = m->now;
+            return true;
         }
         m->adj_drag = m->adj_last = hit;
         m->adj_press_ms = m->now;
         return false;
     }
     if (!m->adj_drag) return false;
+    if (m->adj_drag < 0) return true;
     move(m, m->adj_drag, row, col);
     m->adj_last = 0; /* a drag is not the first press of two */
     mux_relayout(m);

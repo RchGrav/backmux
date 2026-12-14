@@ -41,7 +41,7 @@ void comp_free(struct compositor *c);
 int comp_set_size(struct compositor *c, int rows, int cols);
 void comp_size(const struct compositor *c, int *rows, int *cols);
 /* The frame composed so far, copied out (free out->cells with free()). */
-void comp_pointer(struct compositor *c, int x, int y);
+void comp_pointer(struct compositor *c, int x, int y, const uint8_t theme_bg[3], bool pressed);
 int comp_shown(const struct compositor *c, struct backmux_snapshot *out);
 int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out);
 /* Forget what the terminal shows and how it is set: the next frame clears

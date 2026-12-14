@@ -339,13 +339,22 @@ void mux_band_drag(struct mux *m, int d, int to) {
 }
 
 /* The divider through screen cell (row, col) across (a column line) or
- * down; -1 for none. */
+ * down; -1 for none. At a four-way cross, two colinear band dividers meet
+ * across a one-cell perpendicular divider gap and still count as hit. */
 int mux_band_divider_at(const struct mux *m, bool across, int row, int col) {
+    int line = across ? col : row, pos = across ? row : col;
     for (int d = 0; d < m->ndiv; d++) {
         const struct mux_divider *v = &m->div[d];
-        if (v->across == across && v->at == (across ? col : row) && (across ? row : col) >= v->from &&
-            (across ? row : col) < v->to)
+        if (v->across == across && v->at == line && pos >= v->from && pos < v->to)
             return d;
+    }
+    for (int d = 0; d < m->ndiv; d++) {
+        const struct mux_divider *v = &m->div[d];
+        if (v->across != across || v->at != line || v->to != pos) continue;
+        for (int u = 0; u < m->ndiv; u++) {
+            const struct mux_divider *w = &m->div[u];
+            if (w->across == across && w->at == line && w->from == pos + 1) return d;
+        }
     }
     return -1;
 }
