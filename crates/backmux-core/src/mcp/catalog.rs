@@ -27,6 +27,11 @@ impl McpServerConfig {
         if matches!(verb, "sandbox" | "network") {
             return self.admin();
         }
+        if self.caller_sandbox.operator
+            && matches!(verb, "config" | "layout" | "open" | "swap" | "rename" | "mcp")
+        {
+            return true;
+        }
         self.control
             && !self.caller_sandbox.sandboxed
             && self.verbs.iter().any(|v| v == verb)

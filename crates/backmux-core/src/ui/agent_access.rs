@@ -185,13 +185,29 @@ impl AgentPane {
                 }));
                 out
             }
-            AccessAction::Start { policy, folders } => {
+            AccessAction::Start {
+                policy,
+                folders,
+                save_default,
+            } => {
                 let Some((picker, then)) = self.access.take() else {
                     return Vec::new();
                 };
                 self.launch_policy = Some(policy.clone());
                 self.add_dirs = folders;
-                let mut out = vec![TranscriptEntry::Notice(format!("Access: {policy}."))];
+                let mut out = Vec::new();
+                if save_default {
+                    match super::setup::save_setting(super::setup::DEFAULT_POLICY_KEY, &policy) {
+                        Ok(()) => out.push(TranscriptEntry::Notice(format!(
+                            "Access: {policy} (saved as default-policy)."
+                        ))),
+                        Err(_) => out.push(TranscriptEntry::Notice(format!(
+                            "Access: {policy} (could not save default-policy)."
+                        ))),
+                    }
+                } else {
+                    out.push(TranscriptEntry::Notice(format!("Access: {policy}.")));
+                }
                 out.extend(self.start_with_access(&picker.agent_id, then));
                 out
             }

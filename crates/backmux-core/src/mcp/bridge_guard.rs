@@ -13,6 +13,7 @@
 //! - Record ID resolution uses a bounded event-driven wait timeout.
 
 use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::Duration;
@@ -225,6 +226,44 @@ fn require_allowed_target(
     )))
 }
 
+/// Validates that an operator `peek --image` / `-o` output path stays strictly
+/// inside `cwd` without parent traversal or symlink overwrite.
+fn validate_operator_output_path(raw: &str, cwd: Option<&Path>) -> Result<(), McpError> {
+    let Some(base) = cwd.and_then(|d| d.canonicalize().ok()) else {
+        return Err(McpError::InvalidArg(
+            "file-writing options (--image, -o) require a resolved working directory".to_string(),
+        ));
+    };
+    let p = Path::new(raw);
+    if raw.is_empty() || p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(McpError::InvalidArg(
+            "peek output path must stay inside the session working directory".to_string(),
+        ));
+    }
+    let joined: PathBuf = if p.is_absolute() { p.to_path_buf() } else { base.join(p) };
+    let Some(parent) = joined.parent() else {
+        return Err(McpError::InvalidArg("invalid peek output path".to_string()));
+    };
+    let Ok(parent_canon) = parent.canonicalize() else {
+        return Err(McpError::InvalidArg(
+            "peek output parent directory does not exist inside working directory".to_string(),
+        ));
+    };
+    if !parent_canon.starts_with(&base) {
+        return Err(McpError::InvalidArg(
+            "peek output path must stay inside the session working directory".to_string(),
+        ));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(&joined) {
+        if meta.file_type().is_symlink() || meta.is_dir() {
+            return Err(McpError::InvalidArg(
+                "peek output path must not be a symlink or directory".to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Validates and scopes `backmux_call` subcommands when invoked through the
 /// host-side MCP bridge of a sandboxed broker.
 pub(crate) fn check_bridge_call_scope(
@@ -241,18 +280,32 @@ pub(crate) fn check_bridge_call_scope(
     };
 
     if sub == "peek" {
-        for a in &args[1..] {
+        let mut i = 1;
+        while i < args.len() {
+            let a = args[i].as_str();
             if a == "--" {
                 break;
             }
             let f = flag_name(a);
-            if f == "--mux" { return Err(McpError::InvalidArg("Use backmux_view for terminal access.".into())); }
-            if f == "--image" || f == "-o" {
-                return Err(McpError::InvalidArg(
-                    "file-writing options (--image, -o) are not allowed via the sandboxed MCP bridge"
-                        .to_string(),
-                ));
+            if f == "--mux" {
+                return Err(McpError::InvalidArg("Use backmux_view for terminal access.".into()));
             }
+            if f == "--image" || f == "-o" {
+                if !caller_sandbox.operator {
+                    return Err(McpError::InvalidArg(
+                        "file-writing options (--image, -o) are not allowed via the sandboxed MCP bridge"
+                            .to_string(),
+                    ));
+                }
+                let out_path = if let Some((_, val)) = a.split_once('=') {
+                    val
+                } else {
+                    i += 1;
+                    args.get(i).map(String::as_str).unwrap_or("")
+                };
+                validate_operator_output_path(out_path, caller_sandbox.cwd.as_deref())?;
+            }
+            i += 1;
         }
     }
 
@@ -274,13 +327,13 @@ pub(crate) fn check_bridge_call_scope(
         }
         let pos = extract_positionals("msg", args);
         if let Some(target) = pos.first() {
-            if target.contains('@') {
+            if !caller_sandbox.operator && target.contains('@') {
                 return Err(McpError::InvalidArg(
                     "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
                         .to_string(),
                 ));
             }
-            if is_received {
+            if is_received && !caller_sandbox.operator {
                 let allowed = allowed_ids(backmux_bin, session_id, caller_sandbox)?;
                 require_allowed_target("msg --received", target, backmux_bin, &allowed)?;
             }
@@ -301,14 +354,25 @@ pub(crate) fn check_bridge_call_scope(
     }
 
     // stats --all reports every record, whatever the targets.
-    if sub == "stats" && args[1..].iter().take_while(|a| *a != "--").any(|a| a == "-a" || a == "--all") {
+    if !caller_sandbox.operator
+        && sub == "stats"
+        && args[1..]
+            .iter()
+            .take_while(|a| *a != "--")
+            .any(|a| a == "-a" || a == "--all")
+    {
         return Err(McpError::InvalidArg(
             "stats --all is not allowed via the sandboxed MCP bridge; name the records".to_string(),
         ));
     }
 
     let targets: Vec<String> = match sub {
-        "peek" | "logs" | "wait" | "inspect" | "info" | "stats" | "ports" => extract_positionals(sub, args),
+        "peek" | "logs" | "wait" | "inspect" | "info" | "stats" | "ports" => {
+            if caller_sandbox.operator {
+                return Ok(());
+            }
+            extract_positionals(sub, args)
+        }
         "resize" => extract_positionals("resize", args).into_iter().take(1).collect(),
         _ => return Ok(()),
     };
@@ -378,5 +442,22 @@ mod tests {
         assert!(check_bridge_call_scope("backmux", &stats_all, "a1b2c3d4e5f6", &sb).is_err());
         let stats_bare = vec!["stats".into(), "--no-stream".into()];
         assert!(check_bridge_call_scope("backmux", &stats_bare, "a1b2c3d4e5f6", &sb).is_err());
+
+        // Operator sessions allow peer inspection, linked remote messages, and cwd-scoped peek --image.
+        let tmp = std::env::temp_dir().join(format!("bx-op-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let op = CallerSandboxPolicy {
+            sandboxed: true,
+            operator: true,
+            cwd: Some(tmp.clone()),
+            ..CallerSandboxPolicy::default()
+        };
+        assert!(check_bridge_call_scope("backmux", &linked, "a1b2c3d4e5f6", &op).is_ok());
+        let ok_img = vec!["peek".into(), "peer".into(), "--image".into(), "shot.png".into()];
+        assert!(check_bridge_call_scope("backmux", &ok_img, "a1b2c3d4e5f6", &op).is_ok());
+        let esc_img = vec!["peek".into(), "peer".into(), "--image".into(), "../outside.png".into()];
+        assert!(check_bridge_call_scope("backmux", &esc_img, "a1b2c3d4e5f6", &op).is_err());
+        assert!(check_bridge_call_scope("backmux", &spoof, "a1b2c3d4e5f6", &op).is_err());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

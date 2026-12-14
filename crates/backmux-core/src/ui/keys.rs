@@ -139,7 +139,7 @@ pub(super) fn handle_key_event(
                     dismiss_for_edit(ctx);
                     return Ok(false);
                 }
-                KeyCode::Char('j' | 'k' | '?' | 'f' | 'x') => {}
+                KeyCode::Char('j' | 'k' | '?' | 'f' | 'x' | 'd') => {}
                 KeyCode::Char(c) if !c.is_control() => dismiss_for_edit(ctx),
                 _ => {}
             }

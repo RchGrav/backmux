@@ -33,8 +33,12 @@ pub enum AccessAction {
     Stay,
     /// Esc: start no agent; the interface stays idle.
     Cancel,
-    /// Enter: start the agent with this policy and these extra folders.
-    Start { policy: String, folders: Vec<String> },
+    /// Enter (or `d` to also persist `default-policy`): start the agent with this policy and folders.
+    Start {
+        policy: String,
+        folders: Vec<String>,
+        save_default: bool,
+    },
 }
 
 pub struct AccessPicker {
@@ -216,10 +220,14 @@ impl AccessPicker {
                 self.folders.pop();
             }
             KeyCode::Esc => return AccessAction::Cancel,
-            KeyCode::Enter => {
+            KeyCode::Enter | KeyCode::Char('d') => {
                 if let Some(role) = self.selected() {
                     let folders = if role.sandboxed { self.folders.clone() } else { Vec::new() };
-                    return AccessAction::Start { policy: role.name.clone(), folders };
+                    return AccessAction::Start {
+                        policy: role.name.clone(),
+                        folders,
+                        save_default: code == KeyCode::Char('d'),
+                    };
                 }
             }
             _ => {}
@@ -276,11 +284,14 @@ impl AccessPicker {
         ));
         if self.selected().is_some_and(|r| r.sandboxed) {
             lines.push(super::format_ui::styled_key_hints(
-                "f Add folder · x Remove last folder · Tab Edit prompt",
+                "d Save as default · f Add folder · x Remove last · Tab Edit prompt",
                 " · ",
             ));
         } else {
-            lines.push(super::format_ui::styled_key_hints("Tab Edit prompt", " · "));
+            lines.push(super::format_ui::styled_key_hints(
+                "d Save as default · Tab Edit prompt",
+                " · ",
+            ));
         }
         lines
     }

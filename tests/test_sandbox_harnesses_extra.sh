@@ -221,5 +221,36 @@ if [ -n "$REAL_AGY" ] && [ -x "$REAL_AGY" ]; then
     fi
 fi
 
+# 5. Cargo registry projection + credential hiding, and _bmux_relay harness unwrapping.
+CRH="$TEST_ROOT/cargo_relay_home"
+mkdir -p "$CRH/.config/backmux" "$CRH/.local/state/backmux" \
+         "$CRH/.cargo/registry/cache" "$CRH/.claude/hooks" \
+         "$CRH/.npm-global/bin" "$CRH/.npm-global/lib/node_modules/fake-claude/bin"
+printf 'crate-index-ok\n' > "$CRH/.cargo/registry/cache/sample.crate"
+printf '[net]\noffline = true\n' > "$CRH/.cargo/config.toml"
+printf '[registry]\ntoken = "secret-cargo-token"\n' > "$CRH/.cargo/credentials.toml"
+printf 'relay-hook-ok\n' > "$CRH/.claude/hooks/h.sh"
+printf 'NODE_MOD_OK\n' > "$CRH/.npm-global/lib/node_modules/fake-claude/helper.txt"
+cat > "$CRH/.npm-global/lib/node_modules/fake-claude/bin/claude.js" <<'EOF'
+#!/bin/sh
+set -e
+grep -q "crate-index-ok" "$HOME/.cargo/registry/cache/sample.crate"
+grep -q "offline = true" "$HOME/.cargo/config.toml"
+! test -e "$HOME/.cargo/credentials.toml"
+grep -q "relay-hook-ok" "$HOME/.claude/hooks/h.sh"
+echo CARGO_AND_RELAY_OK
+EOF
+chmod 755 "$CRH/.npm-global/lib/node_modules/fake-claude/bin/claude.js"
+ln -s "../lib/node_modules/fake-claude/bin/claude.js" "$CRH/.npm-global/bin/claude"
+out=""
+rc=0
+out="$(HOME="$CRH" XDG_CONFIG_HOME="$CRH/.config" XDG_STATE_HOME="$CRH/.local/state" \
+    "$BIN" run --sandbox --network none -- "$CRH/.npm-global/bin/claude" 2>&1)" || rc=$?
+if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "CARGO_AND_RELAY_OK"; then
+    pass "cargo registry/config projected RO while credentials.toml stays hidden"
+else
+    fail "cargo registry projection / credential hiding (rc=$rc out=$out)"
+fi
+
 echo "=== test_sandbox_harnesses_extra.sh: $PASS passed, $FAIL failed ==="
 [ "$FAIL" -eq 0 ]

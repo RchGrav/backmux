@@ -124,7 +124,7 @@ fn handle_msg_with_timeout(
             "'target' must not start with '-'".to_string(),
         ));
     }
-    if caller_sandbox.sandboxed && target.contains('@') {
+    if caller_sandbox.sandboxed && !caller_sandbox.operator && target.contains('@') {
         return Err(McpError::InvalidArg(
             "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
                 .to_string(),

@@ -249,7 +249,7 @@ pub(super) fn delegate_to(
             "agent must be non-empty and must not start with '-'".to_string(),
         ));
     }
-    if caller_sandbox.sandboxed && agent.contains('@') {
+    if caller_sandbox.sandboxed && !caller_sandbox.operator && agent.contains('@') {
         return Err(McpError::InvalidArg(
             "linked remote targets (name@machine) are not allowed via the sandboxed MCP bridge"
                 .to_string(),

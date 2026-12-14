@@ -22,13 +22,25 @@ pub(crate) struct BrokerPolicyOpts {
     pub shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
 }
 
+/// True when `policy` explicitly authorizes full YOLO auto-approval (including
+/// `allow_always` fallback when an adapter omits `allow_once`).
+fn policy_allows_always_fallback(policy: &BrokerPolicy) -> bool {
+    match policy {
+        BrokerPolicy::AllowAll => true,
+        BrokerPolicy::Named(spec) => spec.builtin_system,
+        BrokerPolicy::Ask => false,
+    }
+}
+
 /// Chooses the ACP permission response `outcome` for an auto-answered decision.
 ///
-/// On `Allow`, selects `allow_once` ONLY — never auto-picks `allow_always`
-/// (returns `None` so the caller falls back to `ask` / no-controller denial).
+/// On `Allow`, prefers `allow_once` or `allow`. Only falls back to
+/// `allow_always` when `allow_always_ok` is true (`AllowAll` or built-in
+/// `system` YOLO policy); ordinary named policies never auto-pick `allow_always`.
 pub(crate) fn select_permission_outcome(
     decision: PermissionDecision,
     options: Option<&Value>,
+    allow_always_ok: bool,
 ) -> Option<Value> {
     let arr = options.and_then(Value::as_array);
     let find_kind = |wanted: &str| -> Option<String> {
@@ -42,10 +54,23 @@ pub(crate) fn select_permission_outcome(
     };
     match decision {
         PermissionDecision::Allow => {
-            let opt_id = find_kind("allow_once")?;
-            Some(json!({"outcome": "selected", "optionId": opt_id}))
+            let mut opt_id = find_kind("allow_once").or_else(|| find_kind("allow"));
+            if opt_id.is_none() && allow_always_ok {
+                opt_id = find_kind("allow_always").or_else(|| {
+                    arr?.iter().find_map(|o| {
+                        let k = o.get("kind").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+                        let id = o.get("optionId").and_then(Value::as_str)?;
+                        let id_l = id.to_ascii_lowercase();
+                        let not_reject = !k.starts_with("reject") && !k.starts_with("deny")
+                            && !id_l.starts_with("reject") && !id_l.starts_with("deny");
+                        (not_reject && (k.contains("allow") || k.contains("approve") || id_l.contains("allow") || id_l.contains("approve")))
+                            .then(|| id.to_string())
+                    })
+                });
+            }
+            Some(json!({"outcome": "selected", "optionId": opt_id?}))
         }
-        PermissionDecision::Deny => Some(match find_kind("reject_once") {
+        PermissionDecision::Deny => Some(match find_kind("reject_once").or_else(|| find_kind("reject")) {
             Some(opt_id) => json!({"outcome": "selected", "optionId": opt_id}),
             None => json!({"outcome": "cancelled"}),
         }),
@@ -96,8 +121,11 @@ impl BrokerState {
             .and_then(Value::as_str);
         let tool_kind = ToolKind::from_acp(kind_str);
         let decision = self.effective_permission(tool_kind);
+        let allow_always_ok = policy_allows_always_fallback(&self.policy);
         if decision != PermissionDecision::Ask {
-            if let Some(outcome) = select_permission_outcome(decision, params.get("options")) {
+            if let Some(outcome) =
+                select_permission_outcome(decision, params.get("options"), allow_always_ok)
+            {
                 let pname = self.policy.policy_name().unwrap_or("default").to_string();
                 return self.send_auto_permission_answer(
                     agent_id.clone(),
@@ -115,8 +143,9 @@ impl BrokerState {
         // Decision is Ask (or Allow lacked `allow_once`): if no controller is attached,
         // deny immediately instead of hanging in `pending_a2c`.
         if self.joined_controller_id().is_none() {
-            let outcome = select_permission_outcome(PermissionDecision::Deny, params.get("options"))
-                .unwrap_or_else(|| json!({"outcome": "cancelled"}));
+            let outcome =
+                select_permission_outcome(PermissionDecision::Deny, params.get("options"), false)
+                    .unwrap_or_else(|| json!({"outcome": "cancelled"}));
             return self.send_auto_permission_answer(
                 agent_id.clone(),
                 params,
@@ -229,8 +258,9 @@ impl BrokerState {
                     .and_then(|tc| tc.get("kind"))
                     .and_then(Value::as_str),
             );
-            let outcome = select_permission_outcome(PermissionDecision::Deny, req.params.get("options"))
-                .unwrap_or_else(|| json!({"outcome": "cancelled"}));
+            let outcome =
+                select_permission_outcome(PermissionDecision::Deny, req.params.get("options"), false)
+                    .unwrap_or_else(|| json!({"outcome": "cancelled"}));
             let sent = self.send_auto_permission_answer(
                 req.agent_id.clone(),
                 &req.params,
@@ -272,7 +302,7 @@ impl BrokerState {
             .unwrap_or("");
         let new_policy = match mode {
             "ask" => BrokerPolicy::Ask,
-            "allow_all" => BrokerPolicy::AllowAll,
+            "allow_all" | "allow-all" => BrokerPolicy::AllowAll,
             "named" => {
                 let Some(name) = params
                     .as_ref()
@@ -336,6 +366,7 @@ impl BrokerState {
         // requests back into `pending_a2c` without losing them.
         let sandboxed = self.sandboxed;
         let policy_snapshot = self.policy.clone();
+        let allow_always_ok = policy_allows_always_fallback(&policy_snapshot);
         let to_answer = self.pending_a2c.drain_matching_permissions(|req| {
             let kind_str = req
                 .params
@@ -349,7 +380,8 @@ impl BrokerState {
                 BrokerPolicy::Named(spec) => named_decision(spec, tool_kind, sandboxed),
             };
             decision != PermissionDecision::Ask
-                && select_permission_outcome(decision, req.params.get("options")).is_some()
+                && select_permission_outcome(decision, req.params.get("options"), allow_always_ok)
+                    .is_some()
         });
         let pname = self.policy.policy_name().unwrap_or("default").to_string();
         let mut iter = to_answer.into_iter();
@@ -361,7 +393,8 @@ impl BrokerState {
                 .and_then(Value::as_str);
             let tool_kind = ToolKind::from_acp(kind_str);
             let decision = self.effective_permission(tool_kind);
-            let Some(outcome) = select_permission_outcome(decision, perm.params.get("options"))
+            let Some(outcome) =
+                select_permission_outcome(decision, perm.params.get("options"), allow_always_ok)
             else {
                 self.pending_a2c.push_front(perm);
                 continue;

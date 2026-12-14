@@ -70,7 +70,8 @@ static bool is_ro_system_mount(const char *path) {
 static bool is_covered_by_toolchain_dir(const struct backmux_sandbox_cfg *sb, const char *path) {
     if (!sb || !sb->home[0] || !path || path[0] != '/') return false;
     static const char *const rels[] = {
-        ".cargo/bin", ".rustup", ".nvm", ".fnm", ".local/share/fnm",
+        ".cargo/bin", ".rustup", ".nvm", ".fnm", ".local/bin",
+        ".local/lib/node_modules", ".local/share/fnm", ".cache/backmux/agents",
         ".local/share/uv", ".volta", ".bun/bin", "go/bin", "go/pkg/mod",
         ".pyenv/shims", ".pyenv/versions"
     };
@@ -466,6 +467,10 @@ static void configure_isolated_tool_caches(struct backmux_sandbox_cfg *sb) {
 
 void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int argc, char *const *argv) {
     if (!sb) return;
+    if (argc >= 5 && argv && argv[1] && strcmp(argv[1], "_bmux_relay") == 0) {
+        argv += 4;
+        argc -= 4;
+    }
     if (argc > 0 && argv && argv[0] && argv[0][0]) {
         char exec_path[BACKMUX_PATH_MAX];
         if (backmux_find_binary_path(argv[0], exec_path, sizeof(exec_path)) == 0) {

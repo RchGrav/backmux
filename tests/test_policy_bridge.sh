@@ -337,19 +337,25 @@ PY
   end_all
   echo "  PASS: symlinked npx ACP broker starts cleanly, mcp --bridge skips store init, and rm cleans .acp.sock/.acp.lock"
 
-  # 3g. PATH-resolved tool under $HOME/.local/bin exposes ONLY the resolved file
-  #     itself, NOT sibling files in $HOME/.local/bin.
-  mkdir -p "$HOME/.local/bin"
-  printf '#!/bin/sh\necho UV_OK\n' >"$HOME/.local/bin/uv"
-  printf 'SIBLING_SECRET\n' >"$HOME/.local/bin/sibling-tool"
-  chmod +x "$HOME/.local/bin/uv" "$HOME/.local/bin/sibling-tool"
-  sib_out=$(cd "$WORK" && PATH="$HOME/.local/bin:$PATH" \
+  # 3g. Non-toolchain PATH directory under $HOME exposes ONLY the resolved file
+  #     itself (not sibling files), while standard ~/.local/bin is mounted RO.
+  mkdir -p "$HOME/my-tools/bin" "$HOME/.local/bin"
+  printf '#!/bin/sh\necho UV_OK\n' >"$HOME/my-tools/bin/uv"
+  printf 'SIBLING_SECRET\n' >"$HOME/my-tools/bin/sibling-tool"
+  printf '#!/bin/sh\necho LOCAL_TOOL_OK\n' >"$HOME/.local/bin/local-tool"
+  chmod +x "$HOME/my-tools/bin/uv" "$HOME/my-tools/bin/sibling-tool" "$HOME/.local/bin/local-tool"
+  sib_out=$(cd "$WORK" && PATH="$HOME/my-tools/bin:$HOME/.local/bin:$PATH" \
     "$BM" run --sandbox --network none -- /bin/sh -c '
-      uv && test ! -e "'"$HOME/.local/bin/sibling-tool"'" && echo SIBLING_HIDDEN_OK
+      uv &&
+      "$HOME/.local/bin/local-tool" &&
+      ! (echo pwn >"'"$HOME/.local/bin/local-tool"'" 2>/dev/null) &&
+      test ! -e "'"$HOME/my-tools/bin/sibling-tool"'" &&
+      echo SIBLING_HIDDEN_OK
     ')
-  printf '%s' "$sib_out" | grep -q 'UV_OK' && printf '%s' "$sib_out" | grep -q 'SIBLING_HIDDEN_OK' \
-    || fail "HOME/.local/bin sibling isolation failed: $sib_out"
-  echo "  PASS: PATH tool under \$HOME/.local/bin exposes only itself, not sibling files"
+  printf '%s' "$sib_out" | grep -q 'UV_OK' && printf '%s' "$sib_out" | grep -q 'LOCAL_TOOL_OK' \
+    && printf '%s' "$sib_out" | grep -q 'SIBLING_HIDDEN_OK' \
+    || fail "HOME PATH tool sibling isolation / ~/.local/bin RO failed: $sib_out"
+  echo "  PASS: non-toolchain \$HOME PATH dir exposes only resolved tool; ~/.local/bin is mounted RO"
 
   # 3g2. npm-global layout under $HOME (`~/.npm-global/bin/codex` ->
   #      `../lib/node_modules/@openai/codex/bin/codex.js` reading `vendor/helper.txt`)

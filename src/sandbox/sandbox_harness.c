@@ -137,11 +137,23 @@ int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg,
                                         char *err, size_t err_cap) {
     if (!cfg || !cfg->enabled || !cfg->home[0] || argc <= 0 || !argv || !argv[0]) return 0;
 
-    char candidates[2][128];
+    const char *relay_id = NULL;
+    if (argc >= 5 && argv[1] && strcmp(argv[1], "_bmux_relay") == 0) {
+        relay_id = argv[3];
+        argv += 4;
+        argc -= 4;
+    }
+
+    char candidates[3][128];
     int nc = 0;
+    if (relay_id && relay_id[0]) {
+        normalize_prog_name(relay_id, candidates[nc], sizeof(candidates[0]));
+        if (candidates[nc][0]) nc++;
+    }
     normalize_prog_name(argv[0], candidates[nc], sizeof(candidates[0]));
+    int base_idx = nc;
     if (candidates[nc][0]) nc++;
-    if (nc > 0 && is_runner_prog(candidates[0])) {
+    if (nc > base_idx && nc < 3 && is_runner_prog(candidates[base_idx])) {
         for (int i = 1; i < argc; i++) {
             if (!argv[i] || !argv[i][0] || argv[i][0] == '-') continue;
             normalize_prog_name(argv[i], candidates[nc], sizeof(candidates[0]));

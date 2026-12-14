@@ -367,7 +367,7 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
                                 cfg->sandbox_dir, strerror(errno));
         return -1;
     }
-    char uv_cache[BACKMUX_PATH_MAX], go_cache[BACKMUX_PATH_MAX];
+    char uv_cache[BACKMUX_PATH_MAX], go_cache[BACKMUX_PATH_MAX], pip_cache[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(uv_cache, sizeof(uv_cache), "%s/uv", cache_root) == 0) {
         (void)mkdir(uv_cache, 0700);
     } else {
@@ -377,6 +377,11 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
         (void)mkdir(go_cache, 0700);
     } else {
         go_cache[0] = '\0';
+    }
+    if (backmux_checked_snprintf(pip_cache, sizeof(pip_cache), "%s/pip", cache_root) == 0) {
+        (void)mkdir(pip_cache, 0700);
+    } else {
+        pip_cache[0] = '\0';
     }
     /* Pass profile inline via -p so no temp file is created or leaked. */
     char *profile = build_sbpl_profile(cfg, cache_root, err, err_cap);
@@ -394,6 +399,7 @@ int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd,
     (void)setenv("npm_config_cache", cache_root, 1);
     if (uv_cache[0]) (void)setenv("UV_CACHE_DIR", uv_cache, 1);
     if (go_cache[0]) (void)setenv("GOCACHE", go_cache, 1);
+    if (pip_cache[0]) (void)setenv("PIP_CACHE_DIR", pip_cache, 1);
 
     int argc = 0;
     while (argv && argv[argc]) argc++;

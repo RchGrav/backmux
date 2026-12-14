@@ -301,18 +301,20 @@ impl AgentPane {
                 "No agent is attached. Run /agent to start one.".into(),
             )];
         };
-        if let PolicyChoice::Named(name) = &choice {
-            if let Ok(home) = resolve_home_dir() {
-                if let Ok(spec) = load_policy(&home, name) {
-                    let want_sandbox = spec.sandbox != Some(false);
-                    if want_sandbox != session.is_sandboxed() {
-                        if session.is_running() {
-                            self.pending_policy_restart = Some(name.clone());
-                            return vec![TranscriptEntry::Notice(format!(
-                                "Switching to '{name}' (temporary for this session) when the current turn ends; press Esc to interrupt now."
-                            ))];
+        if !self.explicit_no_sandbox && self.owned_broker.is_some() {
+            if let PolicyChoice::Named(name) = &choice {
+                if let Ok(home) = resolve_home_dir() {
+                    if let Ok(spec) = load_policy(&home, name) {
+                        let want_sandbox = spec.sandbox != Some(false);
+                        if want_sandbox != session.is_sandboxed() {
+                            if session.is_running() {
+                                self.pending_policy_restart = Some(name.clone());
+                                return vec![TranscriptEntry::Notice(format!(
+                                    "Switching to '{name}' (temporary for this session) when the current turn ends; press Esc to interrupt now."
+                                ))];
+                            }
+                            return self.restart_with_policy(name);
                         }
-                        return self.restart_with_policy(name);
                     }
                 }
             }
@@ -325,11 +327,12 @@ impl AgentPane {
             return Vec::new();
         };
         let harness = session.harness().to_string();
+        let cmd = self.last_command.clone();
         let mut out = vec![TranscriptEntry::Notice(format!(
             "Restarting {harness} under '{policy}' (temporary for this session; saved default unchanged)…"
         ))];
         self.attached = None;
-        out.extend(self.launch_broker(&harness, &[], Some(policy), false));
+        out.extend(self.launch_broker(&harness, &cmd, Some(policy), false));
         out
     }
 }

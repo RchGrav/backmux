@@ -119,6 +119,7 @@ skips the screen.
 Access screen keys:
   Up / Down, k / j        Move selection
   Enter                   Start the agent with the selected role
+  d                       Start and save the selected role as default-policy
   ?                       Show what each role can and cannot do
   f                       Add a folder (type its path, then Enter)
   x, Backspace            Remove the last added folder

@@ -9,11 +9,16 @@
 #   file ~/PATH       Read-only regular-file bind-mount if present on host (O_NOFOLLOW, S_ISREG).
 
 dir ~/.cargo/bin
+tmpfs_dir ~/.cargo/registry
+tmpfs_dir ~/.cargo/git
+file ~/.cargo/config.toml
 dir ~/.rustup
 dir ~/.nvm
 dir ~/.fnm
 dir ~/.local/bin
+dir ~/.local/lib/node_modules
 dir ~/.local/share/fnm
+dir ~/.cache/backmux/agents
 tmpfs_dir ~/.local/share/uv/python
 tmpfs_dir ~/.local/share/uv/tools
 tmpfs_dir ~/.local/share/pipx

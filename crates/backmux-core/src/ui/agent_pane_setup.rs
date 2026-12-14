@@ -244,6 +244,8 @@ impl AgentPane {
         if let Some(note) = self.release_owned_broker() {
             out.push(TranscriptEntry::Notice(note));
         }
+        self.last_command = command.to_vec();
+        self.explicit_no_sandbox = no_sandbox;
         let chosen = explicit_policy.map(str::to_string).or_else(|| self.launch_policy.clone());
         let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(chosen.as_deref(), no_sandbox);
         let (id, alias_note) = match start_broker(

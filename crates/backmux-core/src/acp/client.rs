@@ -279,7 +279,10 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         match self.permission_policy {
             PermissionPolicy::Deny => json!({ "outcome": "cancelled" }),
             PermissionPolicy::Auto => {
-                let chosen = params.options.iter().find(|o| o.kind == "allow_once");
+                let chosen = params
+                    .options
+                    .iter()
+                    .find(|o| o.kind == "allow_once" || o.kind == "allow");
                 match chosen {
                     Some(opt) => json!({ "outcome": "selected", "optionId": opt.option_id }),
                     None => json!({ "outcome": "cancelled" }),

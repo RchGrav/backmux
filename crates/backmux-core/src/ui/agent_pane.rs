@@ -74,6 +74,8 @@ pub struct AgentPane {
     pub(crate) transcript_view: TranscriptView,
     /// Policy switch queued to restart the broker once the current turn finishes.
     pub(crate) pending_policy_restart: Option<String>,
+    pub(crate) last_command: Vec<String>,
+    pub(crate) explicit_no_sandbox: bool,
     pub(crate) wake: Option<WakeSender>,
 }
 
@@ -106,6 +108,8 @@ impl AgentPane {
             pending_save_rx: None,
             transcript_view: TranscriptView::default(),
             pending_policy_restart: None,
+            last_command: Vec::new(),
+            explicit_no_sandbox: false,
             wake: None,
         }
     }
@@ -185,6 +189,8 @@ impl AgentPane {
                         entries.push(TranscriptEntry::Notice(note));
                     }
                     self.owned_broker = started.then(|| target.broker_id.clone());
+                    self.last_command.clear();
+                    self.explicit_no_sandbox = false;
                     if let Some(store) = self.store.clone() {
                         entries.extend(self.connect_target(&store, target));
                     }

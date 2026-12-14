@@ -44,13 +44,24 @@ fn enter_starts_the_selected_role_and_esc_cancels() {
     let mut p = picker(&home);
     assert_eq!(
         p.handle_key(KeyCode::Enter, &home),
-        AccessAction::Start { policy: "default".into(), folders: vec![] }
+        AccessAction::Start {
+            policy: "default".into(),
+            folders: vec![],
+            save_default: false,
+        }
     );
     p.handle_key(KeyCode::Down, &home);
     p.handle_key(KeyCode::Down, &home);
     p.handle_key(KeyCode::Down, &home);
     assert_eq!(p.selected().unwrap().name, "system");
-    assert!(matches!(p.handle_key(KeyCode::Enter, &home), AccessAction::Start { policy, .. } if policy == "system"));
+    assert_eq!(
+        p.handle_key(KeyCode::Char('d'), &home),
+        AccessAction::Start {
+            policy: "system".into(),
+            folders: vec![],
+            save_default: true,
+        }
+    );
     assert_eq!(p.handle_key(KeyCode::Esc, &home), AccessAction::Cancel);
     let _ = std::fs::remove_dir_all(&home);
 }

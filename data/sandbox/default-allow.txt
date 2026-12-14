@@ -324,3 +324,11 @@ docs.rs
 pkg.go.dev
 man7.org
 stackoverflow.com  # optional: community Q&A, not reference documentation
+
+[provider:venice]
+# Venice AI OpenAI-compatible inference API (https://docs.venice.ai).
+api.venice.ai
+
+[provider:openrouter]
+# OpenRouter inference API (https://openrouter.ai/docs).
+openrouter.ai
