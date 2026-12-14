@@ -3,7 +3,8 @@ usage: backmux config get <setting>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
-          default-agent <id>, default-policy <name>, start shell|interface,
+          default-agent <id>, default-policy <name>, editor <cmd>,
+          start shell|interface,
           wizard done|skipped, export-crt on|off, export-dest <dir>,
           export-speed <n>, export-font-size fit|8..128,
           export-autoplay on|off, export-loop on|off,
@@ -65,6 +66,12 @@ Read or change user defaults in ~/.config/backmux/config.
   default-policy <name>
     Apply this policy to future interface launches without asking for
     access. Use backmux config unset default-policy to ask again.
+
+  editor <cmd>
+    Default terminal editor opened in a pane when pressing e (Edit) in
+    the ACP file changes window. Precedence: editor setting, VISUAL,
+    EDITOR, then the first executable on PATH among nvim, vim, vi, nano,
+    emacs, and termide. Use backmux config unset editor to clear it.
 
   start shell|interface
     What bare backmux opens on a terminal: the shell (default when unset) or

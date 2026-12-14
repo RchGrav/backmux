@@ -89,3 +89,49 @@ struct bm_workspace_change {
 int bm_workspace_apply(struct mux *m, const struct bm_workspace_change *change, char *why, size_t capacity);
 /* The caller releases the returned JSON with free(). */
 char *bm_workspace_state(struct mux *m);
+
+/* Rust owns the ACP changes inbox and its event-watch descriptor.
+ * Returned string and span buffers are owned by the handle and remain valid
+ * until the next bm_changes_* call on that handle or bm_changes_close(). */
+struct bm_changes;
+struct bm_changes_bar {
+    size_t total_agents, total_files, unread_agents;
+    bool open;
+};
+struct bm_changes_span {
+    const char *text;
+    size_t len;
+    uint8_t role;
+    uint16_t row;
+};
+struct bm_changes_frame {
+    const char *title;
+    const struct bm_changes_span *spans;
+    size_t span_count;
+};
+enum {
+    BM_CHANGES_NONE = 0,
+    BM_CHANGES_REDRAW = 1,
+    BM_CHANGES_CLOSE = 2,
+    BM_CHANGES_NOTICE = 3,
+    BM_CHANGES_EDIT = 4
+};
+struct bm_changes_outcome {
+    int kind;
+    const char *notice;
+    const char *cwd;
+    const char *name;
+    const char *const *argv;
+};
+struct bm_changes *bm_changes_open(const char *store_base);
+void bm_changes_close(struct bm_changes *changes);
+int bm_changes_watch_fd(const struct bm_changes *changes);
+bool bm_changes_on_watch_ready(struct bm_changes *changes);
+struct bm_changes_bar bm_changes_bar(const struct bm_changes *changes);
+void bm_changes_toggle(struct bm_changes *changes, const char *active_broker);
+void bm_changes_hide(struct bm_changes *changes);
+struct bm_changes_outcome bm_changes_key(struct bm_changes *changes, const unsigned char *key, size_t len,
+                                         int body_rows, const char *home);
+struct bm_changes_outcome bm_changes_mouse(struct bm_changes *changes, int button, int body_row, int body_col,
+                                           bool release, int body_rows, const char *home);
+struct bm_changes_frame bm_changes_render(struct bm_changes *changes, int body_rows, int body_cols);

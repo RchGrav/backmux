@@ -15,7 +15,7 @@ struct help_line {
  * Ctrl-Space entries stand for the detach key and the prefix, and show the
  * configured ones. Entries are grouped by what they do and worded as a verb
  * and its object, so a key is found by the action wanted. */
-#define KEYS_MAX 48
+#define KEYS_MAX 56
 static struct help_line g_keys[KEYS_MAX];
 static char g_text[KEYS_MAX][2][48];
 

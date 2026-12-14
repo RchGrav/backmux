@@ -115,8 +115,8 @@ struct pick {
 };
 
 /* A clickable stretch of the bar, as last drawn. */
-enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_INFO, BA_SIZE, BA_LOCK, BA_HELP,
-               BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
+enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_INFO, BA_SIZE, BA_LOCK,
+               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -133,6 +133,8 @@ struct mux_copy_buffer {
 
 struct mux {
     struct mux_manager *manager;
+    struct bm_changes *changes;
+    struct float_win changes_win;
     int64_t workspace_started;
     struct mux_export_job *export_job;
     const struct backmux_store *store;
@@ -504,6 +506,13 @@ void mux_chat_click(struct mux *m, int row, int col);
 bool mux_chat_quick_keys(struct mux *m);
 void mux_chat_avoid(struct mux *m, struct pane *p, bool always); /* chat off p: if it covers it, or always */
 void mux_advertise(struct mux *m);
+/* mux_changes.c */
+bool mux_changes_open(const struct mux *m);
+void mux_changes_hide(struct mux *m);
+void mux_changes_toggle(struct mux *m);
+void mux_changes_key(struct mux *m, const unsigned char *k, size_t n);
+bool mux_changes_mouse(struct mux *m, int b, int row, int col, bool release);
+void mux_changes_draw(struct mux *m, struct comp_want *want);
 /* mux_draw.c */
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st);
 int mux_text_cols(const char *s);

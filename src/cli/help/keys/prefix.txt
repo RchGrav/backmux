@@ -42,5 +42,6 @@ Active process
 
 Chat and help
   c           Open, focus, hide chat
+  d           Review ACP file changes
   a           Authorize sign-in request
   ?           Show Help Screen

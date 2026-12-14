@@ -249,6 +249,7 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
 void mux_open_floater(struct mux *m, enum floater f) {
     if (m->chat && f != FL_NONE) chat_put_away(m->chat); /* the list and the Record Manager are up alone */
     mux_panels_stop(m); /* the map panels are hidden while either is up */
+    mux_changes_hide(m);
     /* The Record Manager takes the whole screen, and attaching from it adds
      * a pane: inline, the terminal goes to the alternate screen before the
      * manager draws, so the person's own screen - their lines above the
@@ -316,6 +317,9 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     case 'c':
         mux_chat_key_pressed(m);
+        return 0;
+    case 'd':
+        mux_changes_toggle(m);
         return 0;
     case 'a':
         mux_approval_authorize_newest(m);

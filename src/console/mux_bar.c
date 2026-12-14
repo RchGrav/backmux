@@ -65,6 +65,23 @@ void mux_draw_bar(struct mux *m) {
             snprintf(b->brief, sizeof(b->brief), " %.8s ", m->me);
         }
     }
+    if (m->changes) {
+        struct bm_changes_bar cb = bm_changes_bar(m->changes);
+        if (cb.total_files > 0 || cb.open || (m->active && m->active->interface)) {
+            const struct comp_style *cst = cb.open ? &ST_BTN_ON : cb.unread_agents ? &ST_BTN_UNREAD : &ST_BTN_OFF;
+            b = ITEM(0, 9, cst, BA_CHANGES);
+            if (cb.unread_agents > 0) {
+                snprintf(b->full, sizeof(b->full), " Changes \xe2\x97\x8f%zu ", cb.total_files);
+                snprintf(b->brief, sizeof(b->brief), " \xce\x94\xe2\x97\x8f%zu ", cb.total_files);
+            } else if (cb.total_files > 0) {
+                snprintf(b->full, sizeof(b->full), " Changes %zu ", cb.total_files);
+                snprintf(b->brief, sizeof(b->brief), " \xce\x94%zu ", cb.total_files);
+            } else {
+                snprintf(b->full, sizeof(b->full), " Changes ");
+                snprintf(b->brief, sizeof(b->brief), " \xce\x94 ");
+            }
+        }
+    }
     b = ITEM(0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO);
     snprintf(b->full, sizeof(b->full), " Info ");
     if (!m->first_run_hint) snprintf(b->brief, sizeof(b->brief), " i ");
@@ -220,6 +237,9 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
         m->fl = FL_NONE;
         if (m->chat && chat_visible(m->chat)) chat_put_away(m->chat);
         else mux_chat_key_pressed(m);
+        return;
+    case BA_CHANGES:
+        mux_changes_toggle(m);
         return;
     case BA_STOP_VIEW: (void)mux_command(m, 'V'); return;
     case BA_INFO: (void)mux_command(m, 'i'); return;

@@ -214,6 +214,8 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         mux_prompt_key(m, k, n);
     } else if (m->fl != FL_NONE) {
         mux_floater_key(m, k, n);
+    } else if (mux_changes_open(m)) {
+        mux_changes_key(m, k, n);
     } else if (m->mode != MODE_NONE && mux_mode_key(m, k, n)) {
         /* the arrows select or move: this was one of their keys */
     } else if (m->help) {
@@ -346,6 +348,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     /* help is drawn over chat: a press that closes it is not chat's either */
                     if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (mux_approval_mouse(m, mb, my - 1, mx - 1, release)) continue;
+                    if (mux_changes_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     /* the map panels take what is theirs first (mux_panels_first);
                      * chat picks out what is its own (its window, a drag of
                      * it) and hands the rest back. A press on chat brings it

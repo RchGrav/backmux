@@ -124,7 +124,7 @@ static void on_config_watch_event(struct mux *m) {
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, config, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, config, changes_fd, chat_start, chat_count, bus_start, bus_count;
 };
 
 int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t *fd_cap, size_t *pane_cap,
@@ -218,8 +218,9 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         return 3;
     }
     *out = console;
-    *fd_cap = 8 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 9 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
+    m->changes = bm_changes_open(store->base);
     (void)mux_add_pane(m, first);
     mux_pane_identify(m, first);
     mux_refresh_stats(m);
@@ -287,7 +288,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
      * here for good (backmux shell). */
     if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll && !mux_panels_shown(m) &&
-        !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+        !mux_changes_open(m) && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
          * be in the first */
         struct pane *p = NULL;
@@ -352,6 +353,12 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         console->config = (int)nf;
         pfds[nf++] = (struct pollfd){.fd = m->cfg_watch.watch_fd, .events = POLLIN};
     }
+    console->changes_fd = -1;
+    int cfd = m->changes ? bm_changes_watch_fd(m->changes) : -1;
+    if (cfd >= 0) {
+        console->changes_fd = (int)nf;
+        pfds[nf++] = (struct pollfd){.fd = cfd, .events = POLLIN};
+    }
     wait->pane_count = 0;
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
@@ -398,6 +405,9 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         if (backmux_event_watch_drain(&m->cfg_watch) & BACKMUX_EVENT_PATH) {
             on_config_watch_event(m);
         }
+    }
+    if (ready && console->changes_fd >= 0 && (pfds[console->changes_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
+        if (m->changes && bm_changes_on_watch_ready(m->changes)) m->dirty = true;
     }
     mux_play_tick(m);
     mux_link_wait_tick(m);
@@ -464,6 +474,10 @@ void bm_console_close(struct bm_console *console, int result) {
     backmux_term_signals_restore(&console->signals);
     mux_play_leave(m);
     mux_manager_close(m);
+    if (m->changes) {
+        bm_changes_close(m->changes);
+        m->changes = NULL;
+    }
     mux_export_forget(m);
     mux_slide_stop(m);
     mux_scroll_leave(m);

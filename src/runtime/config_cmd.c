@@ -16,7 +16,8 @@ static const char config_usage[] =
     "       backmux config unset <setting>\n"
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME...,\n"
     "          slide on|off, autokey on|off, agent-features on|off,\n"
-    "          default-agent ID, default-policy NAME, start shell|interface,\n"
+    "          default-agent ID, default-policy NAME, editor CMD,\n"
+    "          start shell|interface,\n"
     "          wizard done|skipped, export-crt on|off, export-dest DIR,\n"
     "          export-speed N, export-font-size fit|8..128,\n"
     "          export-autoplay on|off, export-loop on|off,\n"
@@ -306,6 +307,35 @@ static int parse_default_policy_value(int argc, char **argv, char *out, size_t n
     return 0;
 }
 
+/* Default external editor command for reviewing ACP file changes; empty clears it. */
+static int parse_editor_value(int argc, char **argv, char *out, size_t n) {
+    if (argc < 1) {
+        fprintf(stderr, "backmux: error: editor requires a command name or empty string\n");
+        return -1;
+    }
+    if (argc == 1 && argv[0][0] == '\0') {
+        out[0] = '\0';
+        return 0;
+    }
+    size_t used = 0;
+    for (int i = 0; i < argc; i++) {
+        if (!argv[i][0] || backmux_has_control_chars(argv[i])) {
+            fprintf(stderr, "backmux: error: editor must not contain control characters\n");
+            return -1;
+        }
+        size_t wlen = strlen(argv[i]);
+        if (used + (i ? 1 : 0) + wlen >= n || used + (i ? 1 : 0) + wlen > 240) {
+            fprintf(stderr, "backmux: error: editor command is too long\n");
+            return -1;
+        }
+        if (i) out[used++] = ' ';
+        memcpy(out + used, argv[i], wlen);
+        used += wlen;
+    }
+    out[used] = '\0';
+    return 0;
+}
+
 static const struct setting {
     const char *name;
     setting_parse parse;
@@ -320,6 +350,7 @@ static const struct setting {
     {"agent-features", parse_agent_features_value, "agent-features is unset: the interface shows its agent commands"},
     {"default-agent", parse_default_agent_value, "default-agent is unset: backmux interface starts idle with no agent"},
     {"default-policy", parse_default_policy_value, "default-policy is unset: backmux interface shows the access screen before starting"},
+    {"editor", parse_editor_value, "editor is unset: Edit uses VISUAL, EDITOR, or the first editor found on PATH"},
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
     {"wizard", parse_wizard_value, "wizard is unset: backmux interface runs first-run setup (unless agent-features is off)"},
     {"export-crt", parse_export_crt_value, "export-crt is unset: HTML and MP4 exports use the CRT view"},

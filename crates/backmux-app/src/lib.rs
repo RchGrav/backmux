@@ -3,6 +3,7 @@
 //! closed descriptors until Backmux handles them.
 extern crate backmux_core;
 
+mod changes;
 mod compositor;
 mod fill;
 mod zones;

@@ -3,6 +3,7 @@
 
 pub mod acp;
 pub mod bmux;
+pub mod changes_inbox;
 pub mod ffi_acp;
 pub mod ffi_acp_msg;
 pub mod ffi_mask;
