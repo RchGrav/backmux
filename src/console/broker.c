@@ -800,22 +800,9 @@ static void handle_signal(struct broker *b, struct control_client *c, const char
 static bool screen_matches(struct broker *b, struct wait_request *w) {
     struct backmux_snapshot snap;
     if (backmux_screen_snapshot(b->screen, &snap) != 0) return false;
-    size_t cap = (size_t)snap.rows * ((size_t)snap.cols * BACKMUX_CELL_UTF8 + 1) + 1;
-    char *text = malloc(cap);
+    char *text = backmux_snapshot_search_text(&snap);
     bool hit = false;
     if (text) {
-        size_t len = 0;
-        text[0] = '\0';
-        for (int r = 0; r < snap.rows; r++) {
-            backmux_snapshot_row_text(&snap, r, text + len, cap - len);
-            len += strlen(text + len);
-            /* A row that wrapped into the next is one line, not two: text
-             * cut by the right edge still matches (`wait --match` for a
-             * message whose header pushed it past the edge). */
-            bool wraps = r + 1 < snap.rows && backmux_screen_row_continues(b->screen, r + 1);
-            if (!wraps && len + 1 < cap) text[len++] = '\n';
-            text[len] = '\0';
-        }
         hit = w->match_regex ? (w->re_ok && regexec(&w->re, text, 0, NULL, 0) == 0) : strstr(text, w->match) != NULL;
         free(text);
     }

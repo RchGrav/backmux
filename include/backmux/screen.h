@@ -211,6 +211,8 @@ int backmux_snapshot_repaint(const struct backmux_snapshot *snap, char **buf, si
 int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char **buf, size_t *len, size_t *cap);
 /* One row's plain text into out (NUL-terminated, truncated to n). */
 void backmux_snapshot_row_text(const struct backmux_snapshot *snap, int row, char *out, size_t n);
+/* Join wrapped rows for screen conditions. The caller frees the returned text. */
+char *backmux_snapshot_search_text(const struct backmux_snapshot *snap);
 
 /* Default dark blue-grey terminal background shared by PNG/MP4 and HTML exports. */
 #define BACKMUX_THEME_BG_R 0x16u

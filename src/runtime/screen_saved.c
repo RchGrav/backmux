@@ -58,6 +58,7 @@ int backmux_saved_frame(const struct backmux_store *store, const struct backmux_
     /* A recall reuses the file name. Read the bytes and check the
      * execution under the same lock as record replacement. */
     int lock = backmux_store_lock(store->record_dir);
+    if (lock < 0) return errno;
     struct backmux_run_record current;
     int rc = ENOENT;
     if (backmux_load_record_by_id(store->record_dir, wanted->id, &current, record, sizeof(record)) == 0) {
@@ -73,15 +74,10 @@ int backmux_saved_frame(const struct backmux_store *store, const struct backmux_
 
 bool backmux_saved_match(const struct backmux_snapshot *snap, const char *match, bool regex, const char *since) {
     if (!match || (since && snap->meta.output_seq <= strtoull(since, NULL, 10))) return false;
-    char *text = NULL;
-    size_t n = 0;
-    FILE *f = open_memstream(&text, &n);
-    if (!f) return false;
-    bool ok = backmux_snapshot_write_text(snap, f, false) == 0;
-    if (fclose(f) || !text) ok = false;
-    bool hit = false;
-    if (ok && !regex) hit = strstr(text, match) != NULL;
-    if (ok && regex) {
+    char *text = backmux_snapshot_search_text(snap);
+    if (!text) return false;
+    bool hit = !regex && strstr(text, match) != NULL;
+    if (regex) {
         regex_t re;
         if (regcomp(&re, match, REG_EXTENDED | REG_NOSUB | REG_NEWLINE) == 0) {
             hit = regexec(&re, text, 0, NULL, 0) == 0;
