@@ -205,6 +205,12 @@ Install the binary into your user directory with `make install PREFIX="$HOME/.lo
 Add `$HOME/.local/bin` to `PATH` if your shell cannot find `backmux`.
 For staged packaging, set `DESTDIR` to a temporary root directory.
 
+On the development branch, use `make RELEASE_SIZE=1` for a compact build.
+Use `make install RELEASE_SIZE=1 PREFIX="$HOME/.local"` to install that build.
+Plain `make` selects the default build again.
+Each profile keeps its compiled objects, generated files, executable and local shim.
+Switching profiles reuses the cached files when the build inputs have not changed.
+
 On Linux, `make` links with `STATIC_LDFLAGS=-static` by default. With glibc this gives a GNU static binary with the `/etc/passwd`-only lookup described above. For a dynamic glibc build, run `make STATIC_LDFLAGS=` or `make backmux-dynamic`. For a musl static build, use a musl-targeting compiler and keep static linking. On macOS, `make` links dynamically.
 
 Use [Contributing](../CONTRIBUTING.md#release-builds) for cross-compilation and release builds.

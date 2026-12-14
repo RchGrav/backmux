@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+trap 'printf "installer test failed at line %s\n" "$LINENO" >&2' ERR
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then

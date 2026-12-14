@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+# The fixture builds use their own flags and have no parent jobserver.
+unset MAKEFLAGS MFLAGS
+trap 'printf "version test failed at line %s\n" "$LINENO" >&2' ERR
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -21,20 +24,34 @@ if [ "$snapshot_make" != "dev" ]; then
   exit 1
 fi
 
-# A profile switch must recompile the C objects even if both Rust archives exist.
+# Exercise the actual object and link rules with a small program. The
+# public executable must follow the selection even at equal timestamps.
 (
   cd "$snapshot"
   mkdir -p src/core
-  printf '%s\n' 'int fixture(void) { return 0; }' > src/core/profile.c
+  cat > src/core/profile.c <<'C'
+#include <stdio.h>
+int main(void) { puts(SELECTED_PROFILE ? "size" : "default"); }
+C
   printf '%s\n' '#!/bin/sh' 'echo "$@" >> flags' 'exec cc "$@"' > compiler
   chmod +x compiler
+  touch app.a th.a
   for profile in 0 1 1 0; do
-    make -s CC=./compiler RELEASE_SIZE="$profile" obj/core/profile.o
+    expected=default
+    if [ "$profile" = 1 ]; then expected=size; fi
+    make -s CC=./compiler RELEASE_SIZE="$profile" EXTRA_CPPFLAGS="-DSELECTED_PROFILE=$profile" \
+      'STATIC_OBJS=$(OBJ)/core/profile.o' STATIC_LDFLAGS= APP_LIB=app.a APP_SRCS= TH_LIB=th.a TH_SRCS= TH_LIBS= backmux
+    [ "$(./backmux)" = "$expected" ] || { echo "Expected the $expected executable." >&2; exit 1; }
+    if [ "$profile" = 1 ]; then touch -r obj/bin/backmux backmux; fi
   done
-  grep ' -c -o obj/core/profile.o' flags > compiles
-  [ "$(wc -l < compiles)" -eq 3 ]
-  sed -n '2p' compiles | grep -q -- '-Oz'
-  [ "$(grep -c -- '-Oz' compiles)" -eq 1 ]
+  grep ' -c -o .*/core/profile.o' flags > compiles
+  if [ "$(wc -l < compiles)" -ne 2 ] || [ "$(grep -c ' -o .*/bin/backmux ' flags)" -ne 2 ] ||
+      ! grep -q ' -Oz .* -c -o obj/profiles/size/core/profile.o' compiles ||
+      ! grep -q ' -c -o obj/core/profile.o' compiles; then
+    printf 'Expected one compile and link per profile. Observed commands follow.\n' >&2
+    cat flags >&2
+    exit 1
+  fi
 )
 
 # A pushed release tag is the release source of truth.

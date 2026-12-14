@@ -161,7 +161,7 @@ jobs:
         run: bash scripts/build_linux_target.sh "$TARGET" "$ARCHIVE_VERSION" dist
 
       - name: Check that the binary embeds all four shims
-        run: grep -q 'remote_embedded_count = 4;' gen/remote_embed.c
+        run: grep -q 'remote_embedded_count = 4;' gen/profiles/size/remote_embed.c
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v6
@@ -217,7 +217,7 @@ jobs:
           file backmux
 
       - name: Check that the binary embeds all four shims
-        run: grep -q 'remote_embedded_count = 4;' gen/remote_embed.c
+        run: grep -q 'remote_embedded_count = 4;' gen/profiles/size/remote_embed.c
 
       - name: Package tarball
         run: |

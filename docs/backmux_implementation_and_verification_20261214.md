@@ -82,6 +82,38 @@ Later checks cover changes made after that build.
 | 21:50–21:56 | Reproduced a search failure on a 9,699,804-byte log. Verified a two-line page, the last line and a page ending exactly at the limit. |
 | 21:57–22:01 | Paused a CLI waiter across two silent executions. The previous build returned 42 for the first execution. The revised build returned 19. |
 | 22:01–22:05 | Checked the execution change with 167 selected shell tests. All passed. Verified the libth tests, Clippy and the WebAssembly build. |
+| 22:06–22:10 | Fixed five libth Clippy diagnostics on Rust 1.100. The [hosted checks](https://github.com/RchGrav/libth/actions/runs/49405381566) passed at `9251f4c`. |
+| 22:12–22:24 | Separated the build profiles. Checked five selections and compared each executable with its local shim. Verified the four prebuilt shims separately. |
+
+## Build profile selection
+
+The default and compact builds now keep separate objects, generated sources, linked programs and local shims.
+Make compares the selected program with the public executable before replacing it by rename.
+The local shim comes from the same profile as the executable.
+
+I built a Linux x86-64 source snapshot with GCC and two parallel jobs.
+The test requested the static, dynamic and test programs and the local shim together.
+Each program contained one copy of its compressed shim.
+The decompressed bytes matched the stripped shim.
+The table gives SHA-256 prefixes for the static program and the compressed shim.
+
+| Selection | Static bytes | Program | Embedded shim | Elapsed |
+| --- | ---: | --- | --- | ---: |
+| Default | 30,249,664 | `d7b4932c5b44` | `8cd100f6ce58` | 206.662 s |
+| Compact | 15,228,768 | `25ab64ce5674` | `100d5036f464` | 179.258 s |
+| Default | 30,249,664 | `d7b4932c5b44` | `8cd100f6ce58` | 0.319 s |
+| Compact | 15,228,768 | `25ab64ce5674` | `100d5036f464` | 0.317 s |
+| Default | 30,249,664 | `d7b4932c5b44` | `8cd100f6ce58` | 0.316 s |
+
+All four program hashes matched their first builds on each return.
+The last three selections ran no compilation, link or Cargo build commands.
+The small regression test also passed with GNU Make 3.81 using whole-second timestamps.
+Run `python3 tests/check_build_profiles.py` for the full Linux check in a temporary directory.
+
+I separately supplied four prebuilt shims for Linux and macOS on x86-64 and Arm64.
+With `BUILD_SHIM=0`, both profiles embedded all four files.
+With `BUILD_SHIM=1`, each used its own Linux x86-64 shim and the other three files.
+I compared the embedded bytes without running the remote programs.
 
 ## Execution identity
 

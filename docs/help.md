@@ -20,7 +20,8 @@ throughout, and apply the product-language rules in [AGENTS.md](../AGENTS.md).
 | Keys: `help keys` and the Ctrl-Space ? panel | [keys/](../src/cli/help/keys/) | `help keys` prints the pages in order; [console/mux_help.c](../src/console/mux_help.c) draws the panel from `keys/prefix`, `keys/playback`, `keys/scrollback`, `keys/windows`, or `keys/terminal` (`?` in the Window Panel or Terminal zones), so the panel and the page cannot disagree. A line at the margin is a section; an indented line is a key, two or more spaces, then what it does. |
 | Additional examples and background | [extra/](../src/cli/help/extra/) | `help examples` and `help features`, listed by `help help`. |
 
-[scripts/gen_help.sh](../scripts/gen_help.sh) compiles the text pages into `gen/help_text.c`.
+[scripts/gen_help.sh](../scripts/gen_help.sh) compiles the text pages into `gen/help_text.c` by default.
+The compact build uses `gen/profiles/size/help_text.c`.
 [core/help.c](../src/core/help.c) looks up a page and passes its lines to the application.
 [help.rs](../crates/backmux-app/src/help.rs) selects and formats lines for the reader.
 The MCP command descriptions use the same compiled pages.

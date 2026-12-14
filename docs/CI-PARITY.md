@@ -102,6 +102,14 @@ Both macOS jobs run the platform smoke tests. On a release tag, the workflow
 publishes the archives, installer, and checksum manifest. It then verifies
 that the published installer downloads and runs the matching Linux binary.
 
+## Build profile check
+
+On Linux, initialize the libth submodule before running `python3 tests/check_build_profiles.py`.
+The check builds both profiles in a temporary copy.
+It compares the static, dynamic and test executables with each profile's cached binaries.
+It also compares each embedded shim with the stripped local shim.
+The check fails if a cached switch runs the C compiler, linker or Cargo.
+
 ## Static analysis parity
 
 cppcheck versions differ between local machines and GitHub runners. Keep the
