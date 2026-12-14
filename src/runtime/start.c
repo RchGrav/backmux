@@ -565,18 +565,13 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             pid_t target = fork();
             if (target < 0) child_fail_errno(io[HS_W]);
             if (target != 0) {
+                close(io[TP_W]);
                 backmux_child_secrets_clear();
                 /* Under the fallback (sockets denied, or forced), a passive
                  * lifetime lock on the log tells shells in other PID namespaces
                  * the process is alive - taken after the fork, so the target never
                  * holds it. The waiter itself is the original, below. */
                 if (g_liveness_lock) backmux_supervisor_lock_log(log_path);
-                /* Write the target pid BEFORE closing the handshake pipe, so
-                 * the parent never sees exec-success without a pid to read. */
-                if (io[TP_W] >= 0) {
-                    (void)backmux_write_all(io[TP_W], &target, sizeof(target));
-                    close(io[TP_W]);
-                }
                 close(io[HS_W]);
                 backmux_close_stdio_to_devnull();
                 signal(SIGTERM, SIG_IGN);
@@ -600,9 +595,11 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                 if (WIFSIGNALED(status)) _exit(128 + WTERMSIG(status));
                 _exit(255);
             }
-            /* Close waiter-only pipe ends before capture, sandbox setup, or exec
-             * so neither the workload nor any grandchild inherits them. */
-            if (io[TP_W] >= 0) close(io[TP_W]);
+            /* The program can outlive its waiter before fork returns there.
+             * Publish our own PID before exec can report success. */
+            target = getpid();
+            if (backmux_write_all(io[TP_W], &target, sizeof(target)) != 0) child_fail_errno(io[HS_W]);
+            close(io[TP_W]);
             if (io[RR_R] >= 0) close(io[RR_R]);
             if (io[DONE_W] >= 0) close(io[DONE_W]);
             if (io[LIVE_W] >= 0) close(io[LIVE_W]);
