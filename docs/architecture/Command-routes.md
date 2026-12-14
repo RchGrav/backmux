@@ -66,3 +66,64 @@ Rust dispatches `provider`, `models`, `acp test`, `bmux` and `_bmux_relay` in [m
 C also handles `_run`, `_sandbox-proxy`, `_open-url` and the private `mcp` forms `_peer`, `_filter`, `_workspace` and `_recording`. The public table does not describe these transports. `purge all` selects [a separate sweep](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/runtime/purge_all.c#L122). `peek`, `send`, `wait` and `msg` enter through [macro-generated option splitters](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/runtime/screen_cmds.c#L1272).
 
 The flags come from [the option definitions](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/cli/specs.c#L16). `0` means no shared flag bits. `OWN_HELP` preserves command-specific interpretation. `PURGE_FLAGS` combines ALL, SCOPE and STRICT. `PS_DOCKER` preserves command-specific option behavior.
+
+## Argument forms and transport reach
+
+The rows below join three independent observations. Usage comes from the compiled full help for each command in the test build. Direct means the argument-free MCP server advertised that name. Forward means the name occurs in the CLI's remote target dispatch table. Neither column certifies every flag combination. Separate peer calls and linked layout operations can reach other machines outside that table. Consult the linked handler above for behavior when usage is incomplete.
+
+| Command | Direct | Forward | Compiled usage after Backmux |
+| --- | --- | --- | --- |
+| call | yes | — | `call [--name <name>] [options] <program> [<args>...]` |
+| server | yes | — | `server [--name <name>] [-w] [options] <program> [<args>...]` |
+| detach | yes | — | `detach [--name <name>] [options] <program> [<args>...]` |
+| create | yes | — | `create [OPTIONS] <program> [<args>...]` |
+| run | yes | — | `run [OPTIONS] <program> [<args>...]` |
+| list | yes | — | `list [all] [-s\|--system] [-u\|--user] [-a\|--all] [--json] [<name>]` |
+| info | yes | yes | `info [--json] <target>` |
+| recall | yes | yes | `recall <target>` |
+| start | yes | yes | `start [OPTIONS] <target>...` |
+| restart | yes | yes | `restart [--signal SIGNAL] [--timeout SECONDS] <target>...` |
+| delete | yes | yes | `delete <target>` |
+| set | yes | yes | `set <target> <setting>[=<value>] / unset <target> <setting>` |
+| unset | yes | yes | `unset <target> <setting>` |
+| swap | yes | — | `swap <target>,<target> / swap <target> <target>` |
+| open | yes | — | `open [--name <name>] [--cwd <dir>] [--] <cmd...> / open <target>` |
+| layout | yes | — | `layout list \| save <name> \| load <name>[@<machine>] / layout default <name> <1-9\|off> / layout rm <name> \| rename <name> <new-name>` |
+| manager | — | — | `manager [list \| show <target> \| <operation> <target> ...]` |
+| connect | — | — | `connect [<user>@]<address> [-u <user>] [-k] [-p <password>]` |
+| remote | yes | — | `remote add <name> -- <command>... / remote ls / remote rm <name> / remote check <name> / remote link <name> / remote unlink <name> / remote color <name> [<color>] / remote rename <name> <new-name> / remote agent-install <name> <harness> / remote agent-auth <name> <harness> [-- <command>...]` |
+| mcp | — | — | `mcp [--session <id>] [--expose <csv>] [--broker] / mcp [--session <id>] --control [--policy system] / mcp --bridge <socket> / mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]... [--desc <text>] -- <cmd> [<args>...] / mcp ls / mcp rm <name>` |
+| acp | — | — | `acp --attach <id> / acp --serve [--name <name>] [--agent <harness>] [--policy <name>] [--sandbox\|--no-sandbox] [--host <name>] [--cwd <dir>] [--role <role>] [--vault] [--system-prompt <text>] [--secret ENV=NAME]... [--] [<command> [<args>...]] / acp --host <name> [--cwd <dir>] [--] <command> [<args>...] / acp [--agent <harness>] [--session <id>] [--role <role>] [--vault] [--host <name>] [--cwd <dir>] [--] [<command> [<args>...]]` |
+| interface | — | — | `interface [-c \| -r [<target>]] [-n <name>] [--model <model>] [--permission-mode <mode>] [--add-dir <dir>]... [--dangerously-skip-permissions] [-p [--output-format text\|json]] [<query>]` |
+| ps | yes | — | `ps [OPTIONS]` |
+| end | yes | yes | `end [--print] <target>...` |
+| stop | yes | yes | `stop [--signal SIGNAL] [--timeout SECONDS] <target>...` |
+| kill | yes | yes | `kill [--signal SIGNAL] [--print] <target>...` |
+| tail | yes | yes | `tail <target>` |
+| logs | yes | yes | `logs [OPTIONS] <target>` |
+| inspect | yes | yes | `inspect [--format FORMAT] <target>...` |
+| top | — | yes | `top <target> [ps options]` |
+| exec | yes | yes | `exec [OPTIONS] <target> PROGRAM [ARG...]` |
+| ports | yes | yes | `ports <target>` |
+| stats | yes | yes | `stats [OPTIONS] [<target>...]` |
+| peek | yes | yes | `peek <target> [--json] [--ruler] [--last-alt] [--image <file> [--no-ruler] [--cursor-ring] [--scale <n>] [--no-footer] [--no-mouse-marker] [--text]] / peek --mux [--image <file>] [--ruler]` |
+| send | yes | yes | `send <target> [<text>]... [--text <text>] [-k <key>]... [--keys "K1 K2"] [--enter] [--paste <text>\|-] [--stdin] [--seq] [--mouse <action>,<col>,<row>[,<button>]] [--wait <ms> [--timeout <ms>]] / send --mux --mouse <action>,<col>,<row>[,<end-col>,<end-row>] / send --mux --share <broker-id>\|off` |
+| wait | yes | yes | `wait <target> [<target>...] / wait <target> [--idle [<ms>]] [--match <text> \| --regex <re>] [--since <seq>] [--exit] [--timeout <ms>]` |
+| msg | yes | yes | `msg <target> <text>... [--stdin] [--no-enter] [--as <pane>] [--wait-reply [--timeout <ms>]] [-- <text>...] / msg [<target>] --received [<id>] [--as <pane>]` |
+| inbox | yes | — | `inbox [<name>] [--wait \| --monitor] [--timeout <ms>]` |
+| monitor | yes | — | `monitor [<name>] [--timeout <ms>]` |
+| resize | yes | yes | `resize <target> <cols> <rows>   (or <cols>x<rows>)` |
+| config | yes | — | `config get <setting> / config set <setting> <value> / config unset <setting>` |
+| secret | — | — | `secret set <name> / secret ls / secret rm <name> / secret get <name>` |
+| network | — | — | `network ls / network create <name> --allow <host>... [--from <network>] / network inspect <name> / network rm <name> / network connect <network> <target> / network disconnect <target>` |
+| sandbox | — | — | `sandbox setup [--print] [--bin <path>]` |
+| shell | — | — | `shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm] [<shell> [<args>...]]` |
+| attach | — | yes | `attach <target> [--detach-keys <keys>] [--no-stdin]` |
+| console | — | — | `attach <target> [--detach-keys <keys>] [--no-stdin]` |
+| purge | yes | — | `purge [all\|lost] [-a\|--all] [-s\|--system] [-u\|--user]` |
+| prune | — | — | `purge [all\|lost] [-a\|--all] [-s\|--system] [-u\|--user]` |
+| drop | — | — | `purge [all\|lost] [-a\|--all] [-s\|--system] [-u\|--user]` |
+| rm | yes | — | `rm [OPTIONS] TARGET [TARGET...]` |
+| save | yes | yes | `save <target>` |
+| rename | yes | yes | `rename <target> <name>` |
+| help | yes | — | `help [--full] [<task>\|<command>]` |
