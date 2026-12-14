@@ -53,6 +53,42 @@ C
   fi
 )
 
+# Simulate an edit after Cargo reads a source but before it writes the
+# archive. Fixed times make the ordering independent of clock resolution.
+(
+  cd "$snapshot"
+  cat > cargo-test <<'SH'
+#!/bin/sh
+set -eu
+echo build >> builds
+cp input.rs library.a
+if [ ! -f edited ]; then
+  touch -t 202001010000 library.a.started.tmp
+  echo second > input.rs
+  touch -t 202101010000 input.rs
+  touch -t 202201010000 library.a
+  touch edited
+fi
+SH
+  chmod +x cargo-test
+  echo first > input.rs
+  build_archive() {
+    make -s CARGO=./cargo-test APP_LIB=library.a APP_SRCS=input.rs library.a "$@"
+  }
+  build_archive -n >/dev/null
+  [ ! -f builds ]
+  build_archive
+  grep -qx first library.a
+  build_archive
+  grep -qx second library.a
+  build_archive
+  [ "$(wc -l < builds)" -eq 2 ]
+  rm library.a
+  build_archive
+  [ "$(wc -l < builds)" -eq 3 ]
+  grep -qx second library.a
+)
+
 # A pushed release tag is the release source of truth.
 tag_value="$(GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.8.7 bash .github/scripts/resolve_version.sh)"
 if [ "$tag_value" != "9.8.7" ]; then

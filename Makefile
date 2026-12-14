@@ -159,16 +159,28 @@ ifeq (,$(strip $(foreach mode,n q t,$(findstring $(mode),$(firstword -$(MAKEFLAG
 CARGO_ENV := +$(CARGO_ENV)
 endif
 
-# Cargo's C dependencies also link into Rust tools, so keep Backmux's CFLAGS separate.
-$(TH_LIB): $(TH_SRCS)
-	$(CARGO_ENV) $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p libth $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+# A source can change after Cargo reads it and before it writes the archive.
+# Compare inputs with the start of the last successful build. Keep the
+# archive's own modification time for the linker. A supplied archive with
+# an empty source list belongs to the caller (tests/test_build.sh).
+define cargo_archive
+ifneq ($$(strip $$($(1)_SRCS)),)
+$$($(1)_LIB).started: $$($(1)_SRCS) $$(if $$(wildcard $$($(1)_LIB)),,FORCE)
+	@mkdir -p $$(dir $$@)
+	@touch $$@.tmp
+	$$(CARGO_ENV) $$(CARGO) build --locked --release --target-dir $$(TH_TARGET_DIR) -p $(2) $$(TH_TARGET_FLAG) $$(TH_CARGOFLAGS)
+	@test -f $$($(1)_LIB) && mv -f $$@.tmp $$@
 
-$(APP_LIB): $(APP_SRCS)
-	$(CARGO_ENV) $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-app $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
+# Cargo can replace the archive while Make updates its prerequisite.
+# Restat it before comparing the archive with the linked binary.
+$$($(1)_LIB): $$($(1)_LIB).started FORCE
+	@test -f $$@
+endif
+endef
 
-$(CORE_LIB): $(CORE_SRCS)
-	$(CARGO_ENV) $(CARGO) build --locked --release --target-dir $(TH_TARGET_DIR) -p backmux-core $(TH_TARGET_FLAG) $(TH_CARGOFLAGS)
-
+$(eval $(call cargo_archive,TH,libth))
+$(eval $(call cargo_archive,APP,backmux-app))
+$(eval $(call cargo_archive,CORE,backmux-core))
 
 $(OBJ)/vterm/%.o: third_party/libvterm/src/%.c Makefile
 	@mkdir -p $(dir $@)
