@@ -19,6 +19,16 @@ pub struct bm_masker_t {
     inner: Arc<SecretMasker>,
 }
 
+impl bm_masker_t {
+    /// Borrow this handle from the caller's stack for one synchronous
+    /// render. The application keeps the compiled patterns unchanged.
+    pub fn shared(masker: &Arc<SecretMasker>) -> Option<Self> {
+        (!masker.is_empty()).then(|| Self {
+            inner: Arc::clone(masker),
+        })
+    }
+}
+
 /// Opaque C handle to a streaming secret masker.
 #[repr(C)]
 pub struct bm_mask_stream_t {

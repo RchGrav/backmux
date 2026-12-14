@@ -6,16 +6,7 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/store.h"
-#include "remote_internal.h"
-
-/* Borrow a process record and its evaluated state from the native store.
- * Only the trusted host selects a directory. Names go through the same
- * resolver as info, with no system store or privilege escalation. */
-struct bm_process_snapshot {
-    struct backmux_run_record record;
-    char store_id[LINKED_TOKEN_LEN + 1];
-    char *details;
-};
+#include "process_adapter.h"
 
 void bm_process_close(struct bm_process_snapshot *s) {
     if (!s) return;
@@ -92,7 +83,8 @@ int bm_process_open(const char *directory, const char *token, bool details, stru
     *out = NULL;
     struct bm_process_snapshot *s = calloc(1, sizeof(*s));
     if (!s) return ENOMEM;
-    int rc = read_process(s, &store, token, details, fields);
+    s->store = store;
+    int rc = read_process(s, &s->store, token, details, fields);
     if (rc) bm_process_close(s);
     else *out = s;
     return rc;

@@ -254,6 +254,14 @@ impl Host {
                 Err(err) => return Ok(err),
             }
         }
+        if action["group"] == "tui" && background == Some(true) && args["target"].is_string() {
+            let runner = Runner::new(&self.config, Some(&self.masker));
+            match runner.local_plan(name, &args) {
+                Ok(Some(plan)) => return self.background(move |job| job.execute_terminal(plan)),
+                Ok(None) => {}
+                Err(err) => return Ok(err),
+            }
+        }
         if name == "message.monitor"
             || args["follow"] == true
             || background.unwrap_or(name == "agent.auth")

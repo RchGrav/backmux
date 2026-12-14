@@ -18,6 +18,8 @@ use std::{
     time::Duration,
 };
 
+mod terminal;
+
 #[repr(C)]
 struct Fields {
     store: *const c_char,
@@ -97,12 +99,12 @@ impl Drop for Watch<'_> {
     }
 }
 
-fn with_fields<T>(
+fn open<T>(
     dir: &Path,
     target: &str,
     details: bool,
     read: impl FnOnce(&Fields) -> io::Result<T>,
-) -> io::Result<T> {
+) -> io::Result<(Snapshot, T)> {
     let dir = CString::new(dir.as_os_str().as_bytes())?;
     let name = CString::new(target)?;
     let mut snapshot = ptr::null_mut();
@@ -115,8 +117,8 @@ fn with_fields<T>(
             &mut snapshot,
             fields.as_mut_ptr(),
         ))?;
-        let _lease = Snapshot(snapshot);
-        read(fields.assume_init_ref())
+        let lease = Snapshot(snapshot);
+        Ok((lease, read(fields.assume_init_ref())?))
     }
 }
 
@@ -191,62 +193,84 @@ impl ProcessSource for Processes {
             .map_err(invalid)
     }
 
+    fn terminal(
+        &self,
+        dir: &Path,
+        target: &ProcessObservation,
+    ) -> io::Result<Box<dyn backmux_core::api::terminal::Endpoint>> {
+        let (snapshot, record) = open(dir, target.id.id(), false, observation)?;
+        let current = record.observed;
+        if !current.console
+            || current.id != target.id
+            || current.store != target.store
+            || current.execution != target.execution
+            || current.broker_pid != target.broker_pid
+            || (current.execution.is_none()
+                && (current.pid != target.pid || current.start_ns != target.start_ns))
+        {
+            return Err(io::Error::from_raw_os_error(libc::ESTALE));
+        }
+        Ok(Box::new(snapshot))
+    }
+
     fn info(&self, dir: &Path, target: &str) -> io::Result<serde_json::Value> {
-        with_fields(dir, target, true, |f| {
+        open(dir, target, true, |f| {
             let text = unsafe { CStr::from_ptr(f.details) }.to_string_lossy();
             serde_json::from_str(&text).map_err(invalid)
         })
+        .map(|(_, value)| value)
     }
 
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord> {
-        with_fields(dir, target, false, |f| {
-            let copy = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-            let store = StoreRef::try_from(copy(f.store)).map_err(invalid)?;
-            let id = backmux_core::api::ProcessRef::try_from(copy(f.id)).map_err(invalid)?;
-            let name = copy(f.name);
-            let key = copy(f.execution);
-            let execution = if key.is_empty() {
+        open(dir, target, false, observation).map(|(_, record)| record)
+    }
+}
+fn observation(f: &Fields) -> io::Result<ProcessRecord> {
+    let copy = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    let store = StoreRef::try_from(copy(f.store)).map_err(invalid)?;
+    let id = backmux_core::api::ProcessRef::try_from(copy(f.id)).map_err(invalid)?;
+    let name = copy(f.name);
+    let key = copy(f.execution);
+    let execution = if key.is_empty() {
+        None
+    } else {
+        Some(ExecutionRef {
+            store: store.clone(),
+            process: id.clone(),
+            id: ExecutionId::try_from(key).map_err(invalid)?,
+        })
+    };
+    let state = match unsafe { CStr::from_ptr(f.state) }.to_bytes() {
+        b"created" => ProcessState::Created,
+        b"running" => ProcessState::Running,
+        b"exited" => ProcessState::Exited,
+        b"lost" => ProcessState::Lost,
+        b"failed" => ProcessState::Failed,
+        b"unknown" => ProcessState::Unknown,
+        _ => return Err(invalid(())),
+    };
+    Ok(ProcessRecord {
+        observed: ProcessObservation {
+            id,
+            store,
+            execution,
+            state,
+            name: (!name.is_empty()).then_some(name),
+            kind: copy(f.kind),
+            start_ns: (f.start_ns > 0).then(|| f.start_ns.to_string()),
+            pid: (f.pid > 1).then_some(f.pid),
+            broker_pid: (f.broker_pid > 1).then_some(f.broker_pid),
+            exit_code: if f.exit_code < 0 {
                 None
             } else {
-                Some(ExecutionRef {
-                    store: store.clone(),
-                    process: id.clone(),
-                    id: ExecutionId::try_from(key).map_err(invalid)?,
-                })
-            };
-            let state = match unsafe { CStr::from_ptr(f.state) }.to_bytes() {
-                b"created" => ProcessState::Created,
-                b"running" => ProcessState::Running,
-                b"exited" => ProcessState::Exited,
-                b"lost" => ProcessState::Lost,
-                b"failed" => ProcessState::Failed,
-                b"unknown" => ProcessState::Unknown,
-                _ => return Err(invalid(())),
-            };
-            Ok(ProcessRecord {
-                observed: ProcessObservation {
-                    id,
-                    store,
-                    execution,
-                    state,
-                    name: (!name.is_empty()).then_some(name),
-                    kind: copy(f.kind),
-                    start_ns: (f.start_ns > 0).then(|| f.start_ns.to_string()),
-                    pid: (f.pid > 1).then_some(f.pid),
-                    broker_pid: (f.broker_pid > 1).then_some(f.broker_pid),
-                    exit_code: if f.exit_code < 0 {
-                        None
-                    } else {
-                        Some(f.exit_code.try_into().map_err(invalid)?)
-                    },
-                    term_signal: u8::try_from(f.term_signal).ok().filter(|s| *s > 0),
-                    records_exit: f.records_exit,
-                    auto_remove: f.auto_remove,
-                    console: f.console,
-                },
-                watch_pid: f.watch_pid,
-                recent: copy(f.recent),
-            })
-        })
-    }
+                Some(f.exit_code.try_into().map_err(invalid)?)
+            },
+            term_signal: u8::try_from(f.term_signal).ok().filter(|s| *s > 0),
+            records_exit: f.records_exit,
+            auto_remove: f.auto_remove,
+            console: f.console,
+        },
+        watch_pid: f.watch_pid,
+        recent: copy(f.recent),
+    })
 }

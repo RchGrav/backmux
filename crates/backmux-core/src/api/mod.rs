@@ -28,6 +28,7 @@ mod references;
 mod reply;
 mod screen;
 mod services;
+pub mod terminal;
 mod validation;
 mod workspace;
 

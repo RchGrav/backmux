@@ -55,6 +55,11 @@ pub trait ProcessWatch {
 /// changes, process exit and the caller's cancellation descriptor.
 pub trait ProcessSource: Sync {
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
+    fn terminal(
+        &self,
+        dir: &Path,
+        target: &ProcessObservation,
+    ) -> io::Result<Box<dyn super::terminal::Endpoint>>;
     fn info(&self, dir: &Path, target: &str) -> io::Result<Value>;
     /// Release the name of an exited --rm process if it still has this execution.
     fn settle(&self, dir: &Path, execution: &ExecutionRef);
@@ -133,7 +138,7 @@ impl Runner<'_> {
         SOURCE.get().copied()
     }
 
-    fn authorize_process(&self, verb: &str, token: &str) -> Result<(), Reply> {
+    pub(super) fn authorize_process(&self, verb: &str, token: &str) -> Result<(), Reply> {
         if token.is_empty() || token.starts_with('-') || token.contains('\0') {
             return Err(Reply::fail(
                 "invalid_target",

@@ -1,3 +1,5 @@
+mod screen;
+
 use super::{operations::Operation, Config, Error, DEFAULT_CALL_TIMEOUT, MAX_CALL_TIMEOUT};
 use crate::vault::mask::{mask_json_value, MaskStream, SecretMasker};
 use serde_json::{json, Value};

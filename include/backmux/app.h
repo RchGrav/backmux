@@ -64,6 +64,36 @@ void bm_process_settle(const char *directory, const char *id, const char *execut
  * No matching execution returns ENOENT. Success writes the exit code
  * and terminating signal (zero for an ordinary exit). */
 int bm_process_removed(const char *directory, const char *id, const char *execution, int *code, int *term_signal);
+/* Terminal calls borrow the process observation, input and wake descriptor
+ * for one call. Each returns zero or an errno. A time limit is in milliseconds.
+ * Free each successful reply and frame payload with free(). A complete write
+ * can have no acknowledgement. Never repeat input on that evidence alone. */
+int bm_terminal_keys(const char *const *keys, size_t count);
+int bm_terminal_exchange(struct bm_process_snapshot *target, const unsigned char *request, size_t len,
+                         int timeout_ms, int wake, unsigned char **reply, size_t *reply_len, bool *submitted);
+struct bm_masker;
+struct bm_frame_options {
+    struct bm_masker *masker; /* borrowed through render, null if the vault is empty */
+    bool alt, png, ruler, cursor_ring, no_ruler, no_mouse_marker, no_footer;
+    int scale, timeout_ms, wake;
+};
+struct bm_frame_data {
+    unsigned char *bytes;
+    size_t len;
+    uint64_t seq;
+    uint32_t idle_ms;
+    int exit_code, mouse, mouse_row, mouse_col;
+    uint16_t rows, cols, cursor_row, cursor_col;
+    bool running, cursor_visible, alt_screen, paste, cursor_keys, size_by_agent;
+    char title[256];
+};
+/* Null wire input selects the saved frame of the same execution. Text
+ * includes a newline per row. A missing exit or mouse coordinate is -1. */
+int bm_terminal_frame(struct bm_process_snapshot *target, const unsigned char *wire, size_t len,
+                      const struct bm_frame_options *options, struct bm_frame_data *out);
+/* Check a final screen with the same match rules as the command. */
+int bm_terminal_match(struct bm_process_snapshot *target, const char *pattern, bool regex, const char *since,
+                      int timeout_ms, int wake, bool *hit, uint64_t *seq, int *exit_code);
 /* Probe the local console transport for a new process. */
 bool bm_console_use_fifo(void);
 struct bm_console;

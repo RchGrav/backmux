@@ -160,7 +160,7 @@ impl Host {
 impl Runner<'_> {
     /// The current run can finish or be recalled between the first read
     /// and watch registration. Observe again before the first blocking wait.
-    fn wait_execution(
+    pub(in crate::api) fn wait_execution(
         &self,
         wanted: &ExecutionRef,
         timeout: Duration,
