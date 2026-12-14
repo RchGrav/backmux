@@ -10,3 +10,7 @@ This investigation follows work from a caller to the component that can observe 
 | libth | [5a5a774c3414731e7072b08f5d5144b487bdb73c](https://github.com/RchGrav/libth/commit/5a5a774c3414731e7072b08f5d5144b487bdb73c) | Git entry at crates/libth and the observed main tip |
 
 The [evidence ledger](Evidence.md) records investigation passes, source locations and unresolved questions. The [repository map](Repository-map.md) separates build inputs from architecture and test material. This branch carries research only. Implementation statements refer to the pinned sources. Recommendations describe prospective work.
+
+## Operation inventory
+
+[C · Internal API inventory](C-Internal-API.md) connects the [command table](Command-routes.md), [MCP actions](Action-routes.md), [host methods](Host-methods.md) and four symbol indexes. It distinguishes command reuse from direct service calls.

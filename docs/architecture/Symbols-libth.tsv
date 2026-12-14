@@ -1,0 +1,632 @@
+file	line	symbol	visibility	signature	matching_header
+src/anchor.rs	24	check_entry	pub	pub fn check_entry(key: &Key, value: &[u8], cols: u32, rows: u32) -> Result<()>	
+src/anchor.rs	83	State::validate	pub	pub fn validate(&self) -> Result<()>	
+src/anchor.rs	122	State::check_row	pub(crate)	pub(crate) fn check_row(&self, buf: u8, row: u32) -> Result<()>	
+src/anchor.rs	174	State::encode_anchor	pub	pub fn encode_anchor(&self) -> Vec<u8>	
+src/anchor.rs	204	State::decode_anchor	pub	pub fn decode_anchor(bytes: &[u8]) -> Result<State>	
+src/beats.rs	75	SpanRecorder::new	pub	pub fn new(start_ns: u64, mut initial: State, delay_ns: u64) -> Result<SpanRecorder>	
+src/beats.rs	86	SpanRecorder::skip_idle	pub(crate)	pub(crate) fn skip_idle(mut self) -> Self	
+src/beats.rs	97	SpanRecorder::state	pub	pub fn state(&self) -> &State	
+src/beats.rs	102	SpanRecorder::has_pending	pub(crate)	pub(crate) fn has_pending(&self) -> bool	
+src/beats.rs	113	SpanRecorder::record	pub	pub fn record(&mut self, time_ns: u64, tx: &Transaction) -> Result<()>	
+src/beats.rs	130	SpanRecorder::advance	pub	pub fn advance(&mut self, time_ns: u64) -> Result<Vec<SealedGop>>	
+src/beats.rs	148	SpanRecorder::end	pub	pub fn end(mut self, time_ns: u64) -> Result<Vec<SealedGop>>	
+src/btree.rs	102	Tree::floor	pub	pub fn floor(&self, io: &dyn Storage, end: u64, key: (u64, u64)) -> Result<Option<Entry>>	
+src/btree.rs	137	Tree::get	pub	pub fn get(&self, io: &dyn Storage, end: u64, key: (u64, u64)) -> Result<Option<Entry>>	
+src/btree.rs	143	Tree::scan	pub	pub fn scan(&self, io: &dyn Storage, end: u64, from: (u64, u64), each: &mut dyn FnMut(&Entry) -> bool) -> Result<()>	
+src/btree.rs	266	TreeWriter::open	pub	pub fn open(kind: u8, root: u64) -> TreeWriter	
+src/btree.rs	271	TreeWriter::insert	pub	pub fn insert(&mut self, io: &dyn Storage, end: u64, e: Entry) -> Result<()>	
+src/btree.rs	294	TreeWriter::flush	pub	pub fn flush(&mut self, io: &mut dyn Storage, records: &mut RecordWriter) -> Result<u64>	
+src/btree.rs	303	TreeWriter::settle	pub	pub fn settle(&mut self, root_offset: u64)	
+src/btree.rs	308	TreeWriter::tree	pub	pub fn tree(&self) -> Tree	
+src/calls.rs	119	CallLog<S>::new	pub	pub fn new(out: S) -> CallLog<S>	
+src/calls.rs	132	CallLog<S>::into_storage	pub	pub fn into_storage(self) -> S	
+src/calls.rs	288	Replay::new	pub	pub fn new() -> Replay	
+src/calls.rs	295	Replay::apply	pub	pub fn apply<C: Calls>(&mut self, w: &mut C, bytes: &[u8]) -> Result<usize>	
+src/cell.rs	38	Cell::empty	pub	pub fn empty() -> Cell	
+src/cell.rs	43	Cell::glyph	pub	pub fn glyph(text: &str, width: u8, style: Style) -> Cell	
+src/cell.rs	49	Cell::continuation	pub	pub fn continuation(style: Style) -> Cell	
+src/cell.rs	66	Cell::encode	pub	pub fn encode(&self) -> Result<Vec<u8>>	
+src/cell.rs	83	Cell::decode	pub	pub fn decode(bytes: &[u8]) -> Result<Cell>	
+src/cell.rs	118	normalized_blank	pub	pub fn normalized_blank(value: &[u8]) -> Result<Option<Vec<u8>>>	
+src/cell.rs	123	blank_normal_form	pub	pub fn blank_normal_form(c: &Cell) -> Option<Cell>	
+src/cell.rs	149	RowMeta::encode	pub	pub fn encode(&self) -> Vec<u8>	
+src/cell.rs	158	RowMeta::decode	pub	pub fn decode(bytes: &[u8]) -> Result<RowMeta>	
+src/cell.rs	184	Cursor::encode	pub	pub fn encode(&self) -> Vec<u8>	
+src/cell.rs	192	Cursor::decode	pub	pub fn decode(bytes: &[u8]) -> Result<Cursor>	
+src/change.rs	27	Change::between	pub	pub fn between(key: Key, before: Option<Vec<u8>>, after: Option<Vec<u8>>) -> Change	
+src/change.rs	39	Change::apply	pub	pub fn apply(&self, s: &mut State) -> Result<()>	
+src/change.rs	47	Change::undo	pub	pub fn undo(&self, s: &mut State) -> Result<()>	
+src/change.rs	79	diff	pub	pub fn diff(before: &State, after: &State) -> Vec<Change>	
+src/change.rs	86	diff_with_scrolls	pub	pub fn diff_with_scrolls(before: &State, after: &State) -> Vec<Change>	
+src/change.rs	93	diff_after_scroll	pub	pub fn diff_after_scroll(before: &State, after: &State, source: u32, dest: u32, count: u32) -> Vec<Change>	
+src/change.rs	98	diff_outside	pub(crate)	pub(crate) fn diff_outside(before: &State, after: &State, shift: Option<&RowShift>) -> Vec<Change>	
+src/checked.rs	34	Touched::play	pub(crate)	pub(crate) fn play(&mut self, tx: &Transaction, s: &mut State, forward: bool) -> Result<()>	
+src/checked.rs	78	Touched::check	pub(crate)	pub(crate) fn check(&mut self, s: &State) -> Result<()>	
+src/clip.rs	34	Reader<S>::export	pub	pub fn export(&mut self, file: File, start: u64, end: u64, progress: impl FnMut(u64)) -> Result<()>	
+src/clip.rs	39	export	pub(crate)	pub(crate) fn export<S: Storage>( source: &mut Reader<S>, file: File, start: u64, end: u64, mut progress: impl FnMut(u64), ) -> Result<()>	
+src/commit.rs	48	Commit::encode	pub	pub fn encode(&self) -> Vec<u8>	
+src/commit.rs	54	Commit::decode	pub	pub fn decode(payload: &[u8]) -> Result<Commit>	
+src/commit.rs	83	write_commit	pub	pub fn write_commit(io: &mut dyn Storage, records: &mut RecordWriter, commit: &Commit) -> Result<(u64, u64)>	
+src/commit.rs	139	recover	pub	pub fn recover(io: &dyn Storage) -> Result<Option<Recovered>>	
+src/commit.rs	150	recover_earlier	pub(crate)	pub(crate) fn recover_earlier(io: &dyn Storage, offset: u64, previous: u64) -> Result<Option<Recovered>>	
+src/component.rs	44	page_payload	pub	pub fn page_payload(index: u32, codec: u16, uncompressed: &[u8], data: &[u8]) -> Vec<u8>	
+src/component.rs	56	component_payload	pub	pub fn component_payload(kind: u16, length: u64, left: u64, right: u64, pages: &[u64]) -> Vec<u8>	
+src/component.rs	72	write_component	pub	pub fn write_component(io: &mut dyn Storage, records: &mut RecordWriter, kind: u16, payload: &[u8], level: i32) -> Result<u64>	
+src/component.rs	93	page_size	pub	pub fn page_size(kind: u16) -> usize	
+src/component.rs	141	ComponentReader::read	pub	pub fn read(&mut self, io: &dyn Storage, offset: u64, end: u64, want: u16) -> Result<Arc<Vec<u8>>>	
+src/component.rs	229	ComponentReader::read_range	pub	pub fn read_range(&mut self, io: &dyn Storage, offset: u64, end: u64, from: u64, len: u64) -> Result<Vec<u8>>	
+src/component.rs	272	ComponentReader::forget	pub	pub fn forget(&mut self)	
+src/crc.rs	24	crc32c	pub	pub fn crc32c(bytes: &[u8]) -> u32	
+src/ffi.rs	29	code	pub(crate)	pub(crate) fn code(r: Result<()>) -> c_int	
+src/ffi.rs	36	shared	pub(crate)	pub(crate) unsafe fn shared<'a, T>(p: *const T) -> Result<&'a T>	
+src/ffi.rs	40	unique	pub(crate)	pub(crate) unsafe fn unique<'a, T>(p: *mut T) -> Result<&'a mut T>	
+src/ffi.rs	63	HostIo::for_calls	pub(crate)	pub(crate) fn for_calls(io: th_io) -> Result<HostIo>	
+src/ffi.rs	71	HostIo::new	pub(crate)	pub(crate) fn new(io: th_io) -> Result<HostIo>	
+src/ffi.rs	182	th_state::boxed	pub(crate)	pub(crate) fn boxed(state: State) -> *mut th_state	
+src/ffi.rs	191	bytes_of	pub(crate)	pub(crate) unsafe fn bytes_of<'a>(p: *const c_char, len: usize) -> Result<&'a [u8]>	
+src/ffi.rs	198	style_in	pub(crate)	pub(crate) fn style_in(st: &th_style) -> Style	
+src/ffi.rs	202	style_out	pub(crate)	pub(crate) fn style_out(st: &Style) -> th_style	
+src/ffi.rs	217	th_state_create	C ABI	pub unsafe extern "C" fn th_state_create(out: *mut *mut th_state, cols: u32, rows: u32) -> c_int	include/th.h
+src/ffi.rs	225	th_state_destroy	C ABI	pub unsafe extern "C" fn th_state_destroy(s: *mut th_state)	include/th.h
+src/ffi.rs	232	th_state_clone	C ABI	pub unsafe extern "C" fn th_state_clone(src: *const th_state, out: *mut *mut th_state) -> c_int	include/th.h
+src/ffi.rs	240	th_state_get_dims	C ABI	pub unsafe extern "C" fn th_state_get_dims(s: *const th_state, cols_out: *mut u32, rows_out: *mut u32) -> c_int	include/th.h
+src/ffi.rs	248	th_state_get_active_buffer	C ABI	pub unsafe extern "C" fn th_state_get_active_buffer(s: *const th_state, buf_out: *mut u8) -> c_int	include/th.h
+src/ffi.rs	256	th_state_get_cursor	C ABI	pub unsafe extern "C" fn th_state_get_cursor(s: *const th_state, buf: u8, out: *mut th_cursor) -> c_int	include/th.h
+src/ffi.rs	265	th_state_get_cell	C ABI	pub unsafe extern "C" fn th_state_get_cell(s: *const th_state, buf: u8, row: u32, col: u32, out: *mut th_cell) -> c_int	include/th.h
+src/ffi.rs	282	th_state_get_row_meta	C ABI	pub unsafe extern "C" fn th_state_get_row_meta(s: *const th_state, buf: u8, row: u32, out: *mut th_row_meta) -> c_int	include/th.h
+src/ffi.rs	294	th_state_set_cell	C ABI	pub unsafe extern "C" fn th_state_set_cell(s: *mut th_state, buf: u8, row: u32, col: u32, cell: *const th_cell) -> c_int	include/th.h
+src/ffi.rs	313	th_state_set_row_meta	C ABI	pub unsafe extern "C" fn th_state_set_row_meta(s: *mut th_state, buf: u8, row: u32, meta: *const th_row_meta) -> c_int	include/th.h
+src/ffi.rs	321	th_state_set_cursor	C ABI	pub unsafe extern "C" fn th_state_set_cursor(s: *mut th_state, buf: u8, cursor: *const th_cursor) -> c_int	include/th.h
+src/ffi.rs	332	th_state_set_active_buffer	C ABI	pub unsafe extern "C" fn th_state_set_active_buffer(s: *mut th_state, buf: u8) -> c_int	include/th.h
+src/ffi.rs	337	th_state_set_title	C ABI	pub unsafe extern "C" fn th_state_set_title(s: *mut th_state, title: *const c_char, len: usize) -> c_int	include/th.h
+src/ffi.rs	348	th_state_resize	C ABI	pub unsafe extern "C" fn th_state_resize(s: *mut th_state, cols: u32, rows: u32) -> c_int	include/th.h
+src/ffi.rs	355	th_writer_open	C ABI	pub unsafe extern "C" fn th_writer_open(out: *mut *mut th_writer, io: *const th_io, cfg: *const th_writer_cfg) -> c_int	include/th.h
+src/ffi.rs	373	th_set_keyframe_seconds	C ABI	pub unsafe extern "C" fn th_set_keyframe_seconds(w: *mut th_writer, seconds: u32) -> c_int	include/th.h
+src/ffi.rs	378	th_begin_run	C ABI	pub unsafe extern "C" fn th_begin_run(w: *mut th_writer, time_ns: u64, transport: c_int, term_model: *const c_char, term_model_len: usize, run_id_out: *mut u64) -> c_int	include/th.h
+src/ffi.rs	392	th_begin_spatial_span	C ABI	pub unsafe extern "C" fn th_begin_spatial_span(w: *mut th_writer, time_ns: u64, initial: *const th_state, span_id_out: *mut u64) -> c_int	include/th.h
+src/ffi.rs	412	th_diff_states	C ABI	pub unsafe extern "C" fn th_diff_states(before: *const th_state, after: *const th_state, event_kind: u8, w: *mut th_writer, time_ns: u64) -> c_int	include/th.h
+src/ffi.rs	430	th_record_scroll	C ABI	pub unsafe extern "C" fn th_record_scroll(w: *mut th_writer, after: *const th_state, time_ns: u64, source: u32, dest: u32, count: u32) -> c_int	include/th.h
+src/ffi.rs	444	th_advance_time	C ABI	pub unsafe extern "C" fn th_advance_time(w: *mut th_writer, time_ns: u64) -> c_int	include/th.h
+src/ffi.rs	449	th_publish_idle_time	C ABI	pub unsafe extern "C" fn th_publish_idle_time(w: *mut th_writer, time_ns: u64) -> c_int	include/th.h
+src/ffi.rs	454	th_end_span	C ABI	pub unsafe extern "C" fn th_end_span(w: *mut th_writer, time_ns: u64) -> c_int	include/th.h
+src/ffi.rs	459	th_end_run	C ABI	pub unsafe extern "C" fn th_end_run(w: *mut th_writer, time_ns: u64, exit_kind: c_int, exit_value: i32) -> c_int	include/th.h
+src/ffi.rs	467	th_commit	C ABI	pub unsafe extern "C" fn th_commit(w: *mut th_writer) -> c_int	include/th.h
+src/ffi.rs	472	th_sync	C ABI	pub unsafe extern "C" fn th_sync(w: *mut th_writer) -> c_int	include/th.h
+src/ffi.rs	479	th_writer_close	C ABI	pub unsafe extern "C" fn th_writer_close(w: *mut th_writer) -> c_int	include/th.h
+src/ffi_calls.rs	26	Sink::archive	pub(crate)	pub(crate) fn archive(&mut self) -> Result<&mut Writer<HostIo>>	
+src/ffi_calls.rs	33	Sink::archive_ref	pub(crate)	pub(crate) fn archive_ref(&self) -> Result<&Writer<HostIo>>	
+src/ffi_calls.rs	99	th_writer_open_calls	C ABI	pub unsafe extern "C" fn th_writer_open_calls(out: *mut *mut th_writer, io: *const th_io) -> c_int	include/th.h
+src/ffi_calls.rs	108	th_calls_open	C ABI	pub unsafe extern "C" fn th_calls_open(out: *mut *mut th_calls) -> c_int	include/th.h
+src/ffi_calls.rs	116	th_calls_apply	C ABI	pub unsafe extern "C" fn th_calls_apply(c: *mut th_calls, w: *mut th_writer, bytes: *const u8, len: usize, used_out: *mut usize) -> c_int	include/th.h
+src/ffi_calls.rs	127	th_calls_close	C ABI	pub unsafe extern "C" fn th_calls_close(c: *mut th_calls)	include/th.h
+src/ffi_html.rs	75	th_play_export_html_fd	C ABI	pub unsafe extern "C" fn th_play_export_html_fd( p: *mut th_play, archive: *mut th_reader, fd: c_int, title: *const c_char, theme: *const u8, from_ns: u64, to_ns: u64, level: c_int, crt: bool, cols: u16, progress: th_progress_fn, ctx: *mut std::ffi::c_void, ) -> c_int	include/th_rec.h
+src/ffi_html.rs	105	th_play_export_html_opts_fd	C ABI	pub unsafe extern "C" fn th_play_export_html_opts_fd( p: *mut th_play, archive: *mut th_reader, fd: c_int, title: *const c_char, theme: *const u8, from_ns: u64, to_ns: u64, level: c_int, opts: *const th_html_export_opts, progress: th_progress_fn, ctx: *mut std::ffi::c_void, ) -> c_int	include/th_rec.h
+src/ffi_html.rs	148	th_play_export_html	C ABI	pub unsafe extern "C" fn th_play_export_html( p: *mut th_play, archive: *mut th_reader, page: *const c_char, title: *const c_char, theme: *const u8, from_ns: u64, to_ns: u64, level: c_int, crt: bool, cols: u16, ) -> c_int	include/th_rec.h
+src/ffi_lines.rs	71	th_register_theme	C ABI	pub unsafe extern "C" fn th_register_theme(w: *mut th_writer, theme: *const th_theme, theme_id_out: *mut u32) -> c_int	include/th.h
+src/ffi_lines.rs	85	th_register_hyperlink	C ABI	pub unsafe extern "C" fn th_register_hyperlink(w: *mut th_writer, link: *const th_hyperlink, hyperlink_id_out: *mut u32) -> c_int	include/th.h
+src/ffi_lines.rs	94	th_begin_logical_span	C ABI	pub unsafe extern "C" fn th_begin_logical_span(w: *mut th_writer, time_ns: u64, span_id_out: *mut u64) -> c_int	include/th.h
+src/ffi_lines.rs	105	th_begin_line	C ABI	pub unsafe extern "C" fn th_begin_line(w: *mut th_writer, time_ns: u64, source: c_int, line_id_out: *mut u64) -> c_int	include/th.h
+src/ffi_lines.rs	115	th_edit_line	C ABI	pub unsafe extern "C" fn th_edit_line(w: *mut th_writer, time_ns: u64, line_id: u64, edit: *const th_text_edit) -> c_int	include/th.h
+src/ffi_lines.rs	129	th_keep_line	C ABI	pub unsafe extern "C" fn th_keep_line(w: *mut th_writer, line_id: u64) -> c_int	include/th.h
+src/ffi_lines.rs	134	th_end_line	C ABI	pub unsafe extern "C" fn th_end_line(w: *mut th_writer, time_ns: u64, line_id: u64, ending: c_int) -> c_int	include/th.h
+src/ffi_lines.rs	143	th_flush	C ABI	pub unsafe extern "C" fn th_flush(w: *mut th_writer) -> c_int	include/th.h
+src/ffi_lines.rs	151	th_reader_line_range	C ABI	pub unsafe extern "C" fn th_reader_line_range(r: *const th_reader, first_out: *mut u64, last_out: *mut u64) -> c_int	include/th.h
+src/ffi_lines.rs	161	th_get_line_version	C ABI	pub unsafe extern "C" fn th_get_line_version(r: *mut th_reader, line_id: u64, at_time_ns: u64, info_out: *mut th_line_info) -> c_int	include/th.h
+src/ffi_lines.rs	186	th_read_line_glyphs	C ABI	pub unsafe extern "C" fn th_read_line_glyphs(r: *mut th_reader, line_id: u64, version: u64, start_glyph: u64, max_glyphs: usize, glyphs_out: *mut th_glyph, count_out: *mut usize) -> c_int	include/th.h
+src/ffi_lines.rs	208	th_read_line_text	C ABI	pub unsafe extern "C" fn th_read_line_text(r: *mut th_reader, line_id: u64, text: *mut *const c_char, len: *mut usize) -> c_int	include/th.h
+src/ffi_lines.rs	224	th_line_rows	C ABI	pub unsafe extern "C" fn th_line_rows(r: *mut th_reader, line_id: u64, at_time_ns: u64, width: u32, starts_out: *mut u64, max: usize, count_out: *mut usize) -> c_int	include/th.h
+src/ffi_lines.rs	241	th_layout_viewport	C ABI	pub unsafe extern "C" fn th_layout_viewport(r: *mut th_reader, anchor_line_id: u64, anchor_glyph: u64, width: u32, height: u32, at_time_ns: u64, viewport_out: *mut th_state) -> c_int	include/th.h
+src/ffi_lines.rs	251	th_reader_beat_time	C ABI	pub unsafe extern "C" fn th_reader_beat_time(r: *mut th_reader, playhead_ns: u64, time_out: *mut u64) -> c_int	include/th.h
+src/ffi_lines.rs	262	th_layout_played	C ABI	pub unsafe extern "C" fn th_layout_played(r: *mut th_reader, width: u32, height: u32, time_ns: u64, spread: bool, viewport_out: *mut th_state) -> c_int	include/th.h
+src/ffi_lines.rs	272	th_layout_playback	C ABI	pub unsafe extern "C" fn th_layout_playback(r: *mut th_reader, width: u32, height: u32, time_ns: u64, spread: bool, out: *mut th_state, count: *mut u64, up: *mut u64) -> c_int	include/th.h
+src/ffi_lines.rs	284	th_play_lines_wheel	C ABI	pub unsafe extern "C" fn th_play_lines_wheel(r: *mut th_reader, delta: i32, changed: *mut bool) -> c_int	include/th.h
+src/ffi_output.rs	22	th_compress_output	C ABI	pub unsafe extern "C" fn th_compress_output( src: *const c_char, len: usize, dst: *mut c_char, cap: usize, written: *mut usize, ) -> c_int	include/th.h
+src/ffi_output.rs	40	th_decompress_output	C ABI	pub unsafe extern "C" fn th_decompress_output( src: *const c_char, len: usize, dst: *mut c_char, cap: usize, written: *mut usize, ) -> c_int	include/th.h
+src/ffi_reader.rs	39	th_reader_open	C ABI	pub unsafe extern "C" fn th_reader_open(out: *mut *mut th_reader, io: *const th_io) -> c_int	include/th.h
+src/ffi_reader.rs	53	th_reader_refresh	C ABI	pub unsafe extern "C" fn th_reader_refresh(r: *mut th_reader) -> c_int	include/th.h
+src/ffi_reader.rs	58	th_reader_committed_end	C ABI	pub unsafe extern "C" fn th_reader_committed_end(r: *const th_reader, offset_out: *mut u64) -> c_int	include/th.h
+src/ffi_reader.rs	66	th_reader_close	C ABI	pub unsafe extern "C" fn th_reader_close(r: *mut th_reader)	include/th.h
+src/ffi_reader.rs	77	th_reader_time_range	C ABI	pub unsafe extern "C" fn th_reader_time_range(r: *const th_reader, first_ns_out: *mut u64, through_ns_out: *mut u64) -> c_int	include/th.h
+src/ffi_reader.rs	87	th_reader_run_count	C ABI	pub unsafe extern "C" fn th_reader_run_count(r: *const th_reader, count_out: *mut u64) -> c_int	include/th.h
+src/ffi_reader.rs	95	th_reader_run_range	C ABI	pub unsafe extern "C" fn th_reader_run_range(r: *const th_reader, run: u64, first_ns_out: *mut u64, through_ns_out: *mut u64) -> c_int	include/th.h
+src/ffi_reader.rs	106	th_seek_time	C ABI	pub unsafe extern "C" fn th_seek_time(r: *mut th_reader, target_ns: u64, out: *mut th_seek_result) -> c_int	include/th.h
+src/ffi_reader.rs	111	th_seek_time_tier	C ABI	pub unsafe extern "C" fn th_seek_time_tier(r: *mut th_reader, target_ns: u64, tier: c_int, out: *mut th_seek_result) -> c_int	include/th.h
+src/ffi_reader.rs	130	th_advance_playhead	C ABI	pub unsafe extern "C" fn th_advance_playhead(r: *mut th_reader, wall_delta_ns: u64, rate: f64, hold: *mut bool, out: *mut th_seek_result) -> c_int	include/th.h
+src/ffi_reader.rs	195	th_get_state	C ABI	pub unsafe extern "C" fn th_get_state(r: *const th_reader, state_out: *mut *const th_state) -> c_int	include/th.h
+src/ffi_reader.rs	208	th_reader_export_range	C ABI	pub unsafe extern "C" fn th_reader_export_range( r: *mut th_reader, fd: c_int, start: u64, end: u64, progress: Option<extern "C" fn(*mut std::ffi::c_void, u64)>, context: *mut std::ffi::c_void, ) -> c_int	include/th.h
+src/ffi_rec.rs	52	path	pub(crate)	pub(crate) unsafe fn path<'a>(p: *const c_char) -> Result<&'a Path>	
+src/ffi_rec.rs	68	th_rec_create	C ABI	pub unsafe extern "C" fn th_rec_create(file: *const c_char, rows: u16, cols: u16, origin_ns: u64, level: c_int, out: *mut *mut th_rec) -> c_int	include/th_rec.h
+src/ffi_rec.rs	82	th_rec_create_spool	C ABI	pub unsafe extern "C" fn th_rec_create_spool(file: *const c_char, rows: u16, cols: u16, origin_ns: u64, out: *mut *mut th_rec) -> c_int	include/th_rec.h
+src/ffi_rec.rs	94	th_rec_rx_open	C ABI	pub unsafe extern "C" fn th_rec_rx_open(file: *const c_char, level: c_int, out: *mut *mut th_rec_rx) -> c_int	include/th_rec.h
+src/ffi_rec.rs	103	th_rec_rx_chunk	C ABI	pub unsafe extern "C" fn th_rec_rx_chunk(rx: *mut th_rec_rx, record: *const u8, len: usize) -> c_int	include/th_rec.h
+src/ffi_rec.rs	109	th_rec_rx_finish	C ABI	pub unsafe extern "C" fn th_rec_rx_finish(rx: *mut th_rec_rx, end_ns: u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	118	th_rec_rx_close	C ABI	pub unsafe extern "C" fn th_rec_rx_close(rx: *mut th_rec_rx)	include/th_rec.h
+src/ffi_rec.rs	126	th_rec_append	C ABI	pub unsafe extern "C" fn th_rec_append(file: *const c_char, rows: u16, cols: u16, now_ns: u64, level: c_int, out: *mut *mut th_rec) -> c_int	include/th_rec.h
+src/ffi_rec.rs	138	th_rec_write	C ABI	pub unsafe extern "C" fn th_rec_write(r: *mut th_rec, now_ns: u64, row: u16, col: u16, cells: *const th_rec_cell, count: usize) -> c_int	include/th_rec.h
+src/ffi_rec.rs	161	th_rec_cursor	C ABI	pub unsafe extern "C" fn th_rec_cursor(r: *mut th_rec, now_ns: u64, row: u16, col: u16) -> c_int	include/th_rec.h
+src/ffi_rec.rs	166	th_rec_cursor_flags	C ABI	pub unsafe extern "C" fn th_rec_cursor_flags(r: *mut th_rec, now_ns: u64, flags: u8) -> c_int	include/th_rec.h
+src/ffi_rec.rs	171	th_rec_scroll	C ABI	pub unsafe extern "C" fn th_rec_scroll(r: *mut th_rec, now_ns: u64, top: u16, bottom: u16, rows_up: i32) -> c_int	include/th_rec.h
+src/ffi_rec.rs	176	th_rec_scroll_rows	C ABI	pub unsafe extern "C" fn th_rec_scroll_rows(r: *mut th_rec, now_ns: u64, top: u16, bottom: u16, k: i32, wraps: u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	181	th_rec_resize	C ABI	pub unsafe extern "C" fn th_rec_resize(r: *mut th_rec, now_ns: u64, rows: u16, cols: u16) -> c_int	include/th_rec.h
+src/ffi_rec.rs	186	th_rec_screen	C ABI	pub unsafe extern "C" fn th_rec_screen(r: *mut th_rec, now_ns: u64, alternate: c_int) -> c_int	include/th_rec.h
+src/ffi_rec.rs	191	th_rec_extra	C ABI	pub unsafe extern "C" fn th_rec_extra(r: *mut th_rec, now_ns: u64, data: *const u8, len: usize) -> c_int	include/th_rec.h
+src/ffi_rec.rs	199	th_rec_region	C ABI	pub unsafe extern "C" fn th_rec_region(r: *mut th_rec, now: u64, change: *const crate::rec::regions::RegionChange) -> c_int	include/th_rec.h
+src/ffi_rec.rs	204	th_rec_bell	C ABI	pub unsafe extern "C" fn th_rec_bell(r: *mut th_rec, now_ns: u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	211	th_rec_change_begin	C ABI	pub unsafe extern "C" fn th_rec_change_begin(r: *mut th_rec) -> c_int	include/th_rec.h
+src/ffi_rec.rs	216	th_rec_change_end	C ABI	pub unsafe extern "C" fn th_rec_change_end(r: *mut th_rec) -> c_int	include/th_rec.h
+src/ffi_rec.rs	223	th_rec_before_beat	C ABI	pub unsafe extern "C" fn th_rec_before_beat(r: *mut th_rec, now_ns: u64, out: *mut u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	232	th_rec_flush	C ABI	pub unsafe extern "C" fn th_rec_flush(r: *mut th_rec) -> c_int	include/th_rec.h
+src/ffi_rec.rs	237	th_rec_sync	C ABI	pub unsafe extern "C" fn th_rec_sync(r: *mut th_rec) -> c_int	include/th_rec.h
+src/ffi_rec.rs	243	th_rec_finish	C ABI	pub unsafe extern "C" fn th_rec_finish(r: *mut th_rec, now_ns: u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	252	th_rec_abort	C ABI	pub unsafe extern "C" fn th_rec_abort(r: *mut th_rec)	include/th_rec.h
+src/ffi_rec.rs	260	th_rec_recover	C ABI	pub unsafe extern "C" fn th_rec_recover(file: *const c_char, level: c_int, recovered_out: *mut c_int) -> c_int	include/th_rec.h
+src/ffi_rec.rs	271	th_play_open	C ABI	pub unsafe extern "C" fn th_play_open(file: *const c_char, out: *mut *mut th_play) -> c_int	include/th_rec.h
+src/ffi_rec.rs	294	th_play_open_io	C ABI	pub unsafe extern "C" fn th_play_open_io(io: *const th_play_io, out: *mut *mut th_play) -> c_int	include/th_rec.h
+src/ffi_rec.rs	311	th_play_kept_end	C ABI	pub unsafe extern "C" fn th_play_kept_end(p: *const th_play, offset_out: *mut u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	319	th_play_close	C ABI	pub unsafe extern "C" fn th_play_close(p: *mut th_play)	include/th_rec.h
+src/ffi_rec.rs	326	th_play_range	C ABI	pub unsafe extern "C" fn th_play_range(p: *mut th_play, origin_ns_out: *mut u64, end_ns_out: *mut u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	336	th_play_seek	C ABI	pub unsafe extern "C" fn th_play_seek(p: *mut th_play, time_ns: u64, spread: bool) -> c_int	include/th_rec.h
+src/ffi_rec.rs	346	th_play_refresh	C ABI	pub unsafe extern "C" fn th_play_refresh(p: *mut th_play) -> c_int	include/th_rec.h
+src/ffi_rec.rs	371	th_play_get_screen	C ABI	pub unsafe extern "C" fn th_play_get_screen(p: *const th_play, out: *mut th_play_screen) -> c_int	include/th_rec.h
+src/ffi_rec.rs	382	th_play_get_cell	C ABI	pub unsafe extern "C" fn th_play_get_cell(p: *const th_play, row: u16, col: u16, out: *mut th_rec_cell) -> c_int	include/th_rec.h
+src/ffi_rec.rs	400	th_play_fill_state	C ABI	pub unsafe extern "C" fn th_play_fill_state(p: *mut th_play, out: *mut th_state) -> c_int	include/th_rec.h
+src/ffi_rec.rs	450	th_play_scrollback_at	C ABI	pub unsafe extern "C" fn th_play_scrollback_at(p: *mut th_play, at: u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	460	th_play_scrollback_count	C ABI	pub unsafe extern "C" fn th_play_scrollback_count(p: *mut th_play, rows_out: *mut u64) -> c_int	include/th_rec.h
+src/ffi_rec.rs	472	th_play_scrollback_view	C ABI	pub unsafe extern "C" fn th_play_scrollback_view( p: *mut th_play, scroll_up: u64, rows: u32, cols: u32, out: *mut th_state, ) -> c_int	include/th_rec.h
+src/ffi_rec.rs	484	th_play_wheel	C ABI	pub unsafe extern "C" fn th_play_wheel(p: *mut th_play, row: u16, col: u16, delta: i32, changed: *mut bool) -> c_int	include/th_rec.h
+src/ffi_rec.rs	493	th_play_scrollbar	C ABI	pub unsafe extern "C" fn th_play_scrollbar(p: *const th_play, count: *mut u64, up: *mut u64) -> c_int	include/th_rec.h
+src/ffi_search/landing.rs	31	th_search_time	C ABI	pub unsafe extern "C" fn th_search_time(r: *mut th_reader, p: *mut th_play, h: Hit, first: u64, last: u64) -> u64	include/th_search.h
+src/ffi_search/landing.rs	36	th_search_line	C ABI	pub unsafe extern "C" fn th_search_line(r: *mut th_reader, line: u64, out: &mut Hit) -> c_int	include/th_search.h
+src/ffi_search/landing.rs	51	th_search_frame	C ABI	pub unsafe extern "C" fn th_search_frame( h: Hit, r: *mut th_reader, p: *mut th_play, out: *mut th_state, w: u32, height: u32, ) -> c_int	include/th_search.h
+src/ffi_search.rs	354	th_search_open	C ABI	pub unsafe extern "C" fn th_search_open(file: *const c_char, scope: Scope) -> *mut Search	include/th_search.h
+src/ffi_search.rs	395	th_search_fd	C ABI	pub unsafe extern "C" fn th_search_fd(p: *const Search) -> c_int	include/th_search.h
+src/ffi_search.rs	399	th_search_close	C ABI	pub unsafe extern "C" fn th_search_close(p: *mut Search)	include/th_search.h
+src/ffi_search.rs	405	th_search_source	C ABI	pub unsafe extern "C" fn th_search_source(p: &Search, s: Scope)	include/th_search.h
+src/ffi_search.rs	409	th_search_edit	C ABI	pub unsafe extern "C" fn th_search_edit( p: &Search, q: *const c_char, action: i32, h: *const Hit, height: usize, generation: u64, )	include/th_search.h
+src/ffi_search.rs	426	th_search_page	C ABI	pub unsafe extern "C" fn th_search_page(p: &mut Search) -> Info	include/th_search.h
+src/ffi_search.rs	434	th_search_row	C ABI	pub unsafe extern "C" fn th_search_row(p: &Search, i: usize, hit: &mut Hit) -> *const c_char	include/th_search.h
+src/gop.rs	34	RunRecord::encode	pub	pub fn encode(&self) -> Vec<u8>	
+src/gop.rs	44	RunRecord::decode	pub	pub fn decode(bytes: &[u8]) -> Result<RunRecord>	
+src/gop.rs	82	SpanRecord::encode	pub	pub fn encode(&self) -> Vec<u8>	
+src/gop.rs	90	SpanRecord::decode	pub	pub fn decode(bytes: &[u8]) -> Result<SpanRecord>	
+src/gop.rs	147	GopRecord::encode	pub	pub fn encode(&self) -> Vec<u8>	
+src/gop.rs	162	GopRecord::decode	pub	pub fn decode(bytes: &[u8]) -> Result<GopRecord>	
+src/gop.rs	203	GopRecord::active	pub(crate)	pub(crate) fn active(&self, range: std::ops::Range<usize>) -> impl DoubleEndedIterator<Item = u32> + '_	
+src/gop.rs	209	GopRecord::beat_count	pub	pub fn beat_count(&self) -> u32	
+src/gop.rs	214	GopRecord::event_time	pub(crate)	pub(crate) fn event_time(&self, beat: u32, event: usize, total: usize) -> u64	
+src/gop.rs	220	GopRecord::beat_in_second	pub(crate)	pub(crate) fn beat_in_second(&self, span_start: u64, beat: u32) -> u32	
+src/io.rs	79	FileStorage::new	pub	pub fn new(file: File) -> FileStorage	
+src/journal.rs	18	encode_journal	pub	pub fn encode_journal(journal: &[Numbered]) -> Vec<u8>	
+src/journal.rs	30	journal_size	pub(crate)	pub(crate) fn journal_size(journal: &[Transaction]) -> u64	
+src/journal.rs	119	decode_journal	pub	pub fn decode_journal(bytes: &[u8]) -> Result<Vec<Numbered>>	
+src/key.rs	34	Key::global	pub	pub fn global(index: u64) -> Key	
+src/key.rs	38	Key::cursor	pub	pub fn cursor(buffer: u8) -> Key	
+src/key.rs	42	Key::row	pub	pub fn row(buffer: u8, row: u32) -> Key	
+src/key.rs	46	Key::cell	pub	pub fn cell(buffer: u8, row: u32, col: u32) -> Key	
+src/key.rs	50	Key::palette	pub	pub fn palette(index: u8) -> Key	
+src/key.rs	54	Key::hyperlink	pub	pub fn hyperlink(id: u32) -> Key	
+src/key.rs	59	Key::row_of	pub	pub fn row_of(&self) -> Option<u32>	
+src/key.rs	67	Key::col_of	pub	pub fn col_of(&self) -> Option<u32>	
+src/key.rs	72	Key::on_row	pub	pub fn on_row(&self, row: u32) -> Key	
+src/key.rs	79	Key::put	pub	pub fn put(&self, out: &mut Vec<u8>)	
+src/key.rs	85	Key::get	pub	pub fn get(r: &mut Reader) -> Result<Key>	
+src/layout.rs	41	Reader<S>::entry	pub(crate)	pub(crate) fn entry(&mut self, slab_ref: u64, bound: u64) -> Result<Entry>	
+src/layout.rs	53	Reader<S>::line_range	pub	pub fn line_range(&self) -> Result<Option<(u64, u64)>>	
+src/layout.rs	65	Reader<S>::span_at	pub	pub fn span_at(&mut self, time_ns: u64) -> Result<SpanRecord>	
+src/layout.rs	73	Reader<S>::span_at_or_before	pub(crate)	pub(crate) fn span_at_or_before(&mut self, time_ns: u64) -> Result<SpanRecord>	
+src/layout.rs	81	Reader<S>::line_version	pub	pub fn line_version(&mut self, line_id: u64, at_ns: Option<u64>) -> Result<LineVersion>	
+src/layout.rs	86	Reader<S>::line_version_by	pub	pub fn line_version_by(&mut self, line_id: u64, cut: Cut) -> Result<LineVersion>	
+src/layout.rs	131	Reader<S>::line_version_keys	pub(crate)	pub(crate) fn line_version_keys(&self, first: u64) -> Result<Vec<(u64, u64, u64, u64)>>	
+src/layout.rs	141	Reader<S>::line_version_at	pub(crate)	pub(crate) fn line_version_at(&mut self, key: (u64, u64, u64, u64)) -> Result<LineVersion>	
+src/layout.rs	150	Reader<S>::line_version_number	pub	pub fn line_version_number(&mut self, line_id: u64, version: u64) -> Result<LineVersion>	
+src/layout.rs	195	Reader<S>::line_metas	pub	pub fn line_metas(&mut self, v: &LineVersion) -> Result<Vec<GlyphMeta>>	
+src/layout.rs	208	Reader<S>::line_glyphs	pub	pub fn line_glyphs(&mut self, v: &LineVersion, start: u64, max: usize) -> Result<Vec<Glyph>>	
+src/layout.rs	235	Reader<S>::line_text	pub	pub fn line_text(&mut self, v: &LineVersion) -> Result<Vec<u8>>	
+src/layout.rs	251	Reader<S>::last_line_at	pub	pub fn last_line_at(&mut self, at_ns: Option<u64>) -> Result<Option<u64>>	
+src/layout.rs	256	Reader<S>::last_line_by	pub	pub fn last_line_by(&mut self, cut: Cut) -> Result<Option<u64>>	
+src/layout.rs	301	Reader<S>::line_rows	pub	pub fn line_rows(&mut self, v: &LineVersion, width: u32) -> Result<Vec<u64>>	
+src/layout.rs	311	Reader<S>::layout_viewport	pub	pub fn layout_viewport(&mut self, anchor_line: u64, anchor_glyph: u64, width: u32, height: u32, at_ns: Option<u64>) -> Result<State>	
+src/layout.rs	317	Reader<S>::layout_by	pub	pub fn layout_by(&mut self, anchor_line: u64, anchor_glyph: u64, width: u32, height: u32, cut: Cut) -> Result<State>	
+src/lib.rs	92	Error::code	pub	pub fn code(self) -> i32	
+src/lines.rs	71	LineBook::open	pub(crate)	pub(crate) fn open(io: &dyn Storage, end: u64, commit: &Commit) -> Result<LineBook>	
+src/lines.rs	114	LineBook::has_pending	pub(crate)	pub(crate) fn has_pending(&self) -> bool	
+src/lines.rs	207	Writer<S>::begin_logical_span	pub	pub fn begin_logical_span(&mut self, time_ns: u64) -> Result<u64>	
+src/lines.rs	224	Writer<S>::register_theme	pub	pub fn register_theme(&mut self, theme: &[u8; THEME_LEN]) -> Result<u32>	
+src/lines.rs	237	Writer<S>::register_hyperlink	pub	pub fn register_hyperlink(&mut self, id_param: &[u8], uri: &[u8]) -> Result<u32>	
+src/lines.rs	286	Writer<S>::begin_line	pub	pub fn begin_line(&mut self, time_ns: u64, source: u8) -> Result<u64>	
+src/lines.rs	304	Writer<S>::edit_line	pub	pub fn edit_line(&mut self, time_ns: u64, line_id: u64, start: u64, removed: u64, inserted: &[GlyphRef], theme_id: u32, cursor_glyph: u64) -> Result<()>	
+src/lines.rs	331	Writer<S>::keep_line	pub	pub fn keep_line(&mut self, line_id: u64) -> Result<()>	
+src/lines.rs	338	Writer<S>::end_line	pub	pub fn end_line(&mut self, time_ns: u64, line_id: u64, ending: u8) -> Result<()>	
+src/lines.rs	369	Writer<S>::end_open_lines	pub(crate)	pub(crate) fn end_open_lines(&mut self, time_ns: u64)	
+src/lines.rs	383	Writer<S>::flush_lines	pub	pub fn flush_lines(&mut self) -> Result<()>	
+src/motion.rs	28	diff	pub(crate)	pub(crate) fn diff(before: &State, after: &State, hint: Option<Move>) -> Vec<Change>	
+src/played.rs	29	Cut::at	pub	pub fn at(at_ns: Option<u64>) -> Cut	
+src/played.rs	34	Cut::holds	pub	pub fn holds(self, time_ns: u64, ordinal: u64) -> bool	
+src/played.rs	46	Reader<S>::beat_start	pub	pub fn beat_start(&self, at_ns: u64) -> Result<u64>	
+src/played.rs	67	Reader<S>::beat_time	pub	pub fn beat_time(&mut self, at_ns: u64) -> Result<u64>	
+src/played.rs	87	Reader<S>::played_cut	pub	pub fn played_cut(&mut self, at_ns: u64, spread: bool) -> Result<Cut>	
+src/played.rs	108	Reader<S>::search_fraction	pub(crate)	pub(crate) fn search_fraction(&self, cut: Cut) -> Result<f64>	
+src/played.rs	122	Reader<S>::layout_played	pub	pub fn layout_played(&mut self, width: u32, height: u32, at_ns: u64, spread: bool) -> Result<State>	
+src/played.rs	143	LineViewport::wheel	pub	pub fn wheel(&mut self, delta: i32) -> bool	
+src/played.rs	151	LineViewport::scrollbar	pub	pub fn scrollbar(&self) -> (u64, u64)	
+src/played.rs	155	LineViewport::layout	pub	pub fn layout<S: Storage>(&mut self, r: &mut Reader<S>, width: u32, height: u32, cut: Cut) -> Result<State>	
+src/reader.rs	77	Reader<S>::open	pub	pub fn open(io: S) -> Result<Reader<S>>	
+src/reader.rs	88	Reader<S>::refresh	pub	pub fn refresh(&mut self) -> Result<()>	
+src/reader.rs	101	Reader<S>::seek_with_recovery	pub(crate)	pub(crate) fn seek_with_recovery<T>(&mut self, mut time_ns: u64, mut read: impl FnMut(&mut Self, u64) -> Result<T>) -> Result<T>	
+src/reader.rs	121	Reader<S>::committed_through_ns	pub	pub fn committed_through_ns(&self) -> u64	
+src/reader.rs	129	Reader<S>::catalog_entry	pub(crate)	pub(crate) fn catalog_entry(&self, object: u64, id: u64) -> Result<Option<crate::btree::Entry>>	
+src/reader.rs	133	Reader<S>::timeline	pub(crate)	pub(crate) fn timeline(&self) -> Tree	
+src/reader.rs	147	Reader<S>::run	pub	pub fn run(&self, run_id: u64) -> Result<RunRecord>	
+src/reader.rs	156	Reader<S>::committed_run_count	pub	pub fn committed_run_count(&self) -> Result<u64>	
+src/reader.rs	162	Reader<S>::span	pub	pub fn span(&self, span_id: u64) -> Result<SpanRecord>	
+src/reader.rs	170	Reader<S>::capture	pub(crate)	pub(crate) fn capture(&mut self, offset: u64, named_by: u64) -> Result<State>	
+src/reader.rs	176	Reader<S>::journal	pub	pub fn journal(&mut self, gop: &GopRecord, gop_offset: u64, beat: u32) -> Result<Vec<Numbered>>	
+src/reader.rs	199	Reader<S>::step	pub(crate)	pub(crate) fn step(&mut self, state: &mut State, touched: &mut Touched, gop: &GopRecord, gop_offset: u64, beat: u32, forward: bool) -> Result<()>	
+src/reader.rs	213	Reader<S>::gop_at	pub	pub fn gop_at(&mut self, time_ns: u64) -> Result<Option<(GopRecord, u64, SpanRecord)>>	
+src/reader.rs	251	Reader<S>::playback_viewport	pub	pub fn playback_viewport(&mut self, time_ns: u64, cols: u32, rows: u32) -> Result<State>	
+src/reader.rs	259	Reader<S>::playback_frame	pub	pub fn playback_frame(&mut self, time_ns: u64, cols: u32, rows: u32) -> Result<Frame<'_>>	
+src/reader.rs	276	Reader<S>::landed_screen	pub(crate)	pub(crate) fn landed_screen(&self) -> Option<(&State, (u64, u64))>	
+src/reader.rs	292	Reader<S>::next_generation	pub(crate)	pub(crate) fn next_generation(&mut self) -> u64	
+src/reader.rs	298	Reader<S>::seek_time	pub	pub fn seek_time(&mut self, time_ns: u64) -> Result<Seek>	
+src/reader.rs	302	Reader<S>::seek_tier	pub	pub fn seek_tier(&mut self, time_ns: u64, tier: SeekTier) -> Result<Seek>	
+src/reader.rs	306	Reader<S>::seek_tier_once	pub(crate)	pub(crate) fn seek_tier_once(&mut self, time_ns: u64, tier: SeekTier) -> Result<Seek>	
+src/reader.rs	314	Reader<S>::place	pub(crate)	pub(crate) fn place(&mut self, time_ns: u64, tier: SeekTier) -> Result<Landing>	
+src/reader_checkpoint.rs	92	Reader<S>::boundary	pub	pub fn boundary(&mut self, gop: &GopRecord, owner: u64, beat: u32) -> Result<State>	
+src/reader_playhead.rs	30	beat_at	pub(crate)	pub(crate) fn beat_at(gop: &GopRecord, time_ns: u64, tier: SeekTier) -> u32	
+src/reader_playhead.rs	35	Playhead::open	pub(crate)	pub(crate) fn open<S: Storage>(reader: &mut Reader<S>, gop: GopRecord, offset: u64, span_start: u64, beat: u32) -> Result<Self>	
+src/reader_playhead.rs	42	Playhead::screen	pub(crate)	pub(crate) fn screen(&self) -> (&State, (u64, u64))	
+src/reader_playhead.rs	46	Playhead::offset	pub(crate)	pub(crate) fn offset(&self) -> u64	
+src/reader_playhead.rs	55	Playhead::carry	pub(crate)	pub(crate) fn carry<S: Storage>(mut self, reader: &mut Reader<S>, gop: GopRecord, offset: u64) -> Result<Option<Self>>	
+src/reader_playhead.rs	85	Playhead::at_end	pub(crate)	pub(crate) fn at_end<S: Storage>(&mut self, reader: &mut Reader<S>) -> Result<Landing>	
+src/reader_playhead.rs	97	Playhead::contains	pub(crate)	pub(crate) fn contains(&self, time_ns: u64) -> bool	
+src/reader_playhead.rs	133	Playhead::seek	pub(crate)	pub(crate) fn seek<S: Storage>(&mut self, reader: &mut Reader<S>, time_ns: u64, tier: SeekTier) -> Result<Landing>	
+src/rec/bitmap.rs	9	candidate	pub(super)	pub(super) fn candidate(f: &Frame, rows: &[Option<Vec<super::Cell>>]) -> Option<Vec<u8>>	
+src/rec/bitmap.rs	46	apply	pub(super)	pub(super) fn apply(rd: &mut Rd, frame: &mut Frame, glyph_count: u32) -> Result<()>	
+src/rec/chunk/widths.rs	7	Chunk::widths	pub(crate)	pub(crate) fn widths(&self) -> Result<Vec<(u64, u16)>>	
+src/rec/chunk.rs	47	seal	pub(crate)	pub(crate) fn seal(start_ns: u64, base: Option<(u64, u8)>, body: Vec<u8>, offsets: &[u32], map: u16, glyphs: &Glyphs) -> Result<Vec<u8>>	
+src/rec/chunk.rs	86	pack	pub	pub fn pack(record: &[u8], level: i32) -> Result<Vec<u8>>	
+src/rec/chunk.rs	117	LeadIn::len	pub	pub fn len(&self) -> usize	
+src/rec/chunk.rs	122	LeadIn::is_compressed	pub	pub fn is_compressed(&self) -> bool	
+src/rec/chunk.rs	126	LeadIn::parse	pub	pub fn parse(bytes: &[u8]) -> Result<LeadIn>	
+src/rec/chunk.rs	172	Chunk::version	pub	pub fn version(&self) -> u8	
+src/rec/chunk.rs	178	Chunk::scrolls	pub	pub fn scrolls(&self) -> &[ScrollRef]	
+src/rec/chunk.rs	184	Chunk::parse	pub	pub fn parse(bytes: &[u8]) -> Result<(Chunk, usize)>	
+src/rec/chunk.rs	250	Chunk::from_tail	pub	pub fn from_tail(start_ns: u64, leans: Option<(u64, u8)>, mut body: Vec<u8>, base: Option<&Chunk>) -> Result<Chunk>	
+src/rec/chunk.rs	307	Chunk::record	pub	pub fn record(&self) -> Result<Vec<u8>>	
+src/rec/chunk.rs	313	Chunk::beats	pub	pub fn beats(&self) -> Result<u32>	
+src/rec/chunk.rs	333	Chunk::slices	pub	pub fn slices(&self) -> usize	
+src/rec/chunk.rs	338	Chunk::map	pub	pub fn map(&self) -> u16	
+src/rec/chunk.rs	343	Chunk::glyphs	pub	pub fn glyphs(&self) -> &Glyphs	
+src/rec/chunk.rs	349	Chunk::base	pub	pub fn base(&self) -> Option<(u64, usize)>	
+src/rec/chunk.rs	353	Chunk::full_at_with_pos	pub(crate)	pub(crate) fn full_at_with_pos(&self, slice: usize) -> Result<(Frame, usize)>	
+src/rec/chunk.rs	367	Chunk::diff_at_with_pos	pub(crate)	pub(crate) fn diff_at_with_pos(&self, slice: usize, base_full: &Frame) -> Result<(Frame, usize)>	
+src/rec/chunk.rs	377	Chunk::slice_bytes	pub(crate)	pub(crate) fn slice_bytes(&self, slice: usize) -> &[u8]	
+src/rec/chunk.rs	407	Chunk::slice_start	pub	pub fn slice_start(&self, slice: usize, base: Option<&Chunk>) -> Result<Frame>	
+src/rec/chunk.rs	419	Chunk::seek	pub	pub fn seek(&self, beat: u32, base: Option<&Chunk>, notes: Option<&mut Vec<Note>>) -> Result<Frame>	
+src/rec/chunk.rs	426	Chunk::seek_part	pub	pub fn seek_part(&self, beat: u32, part: f64, base: Option<&Chunk>, mut notes: Option<&mut Vec<Note>>) -> Result<Frame>	
+src/rec/file.rs	39	io	pub(crate)	pub(crate) fn io<T>(r: std::io::Result<T>) -> Result<T>	
+src/rec/file.rs	89	Src::len	pub(crate)	pub(crate) fn len(&mut self) -> Result<u64>	
+src/rec/file.rs	99	Src::read_at	pub(crate)	pub(crate) fn read_at(&mut self, pos: u64, buf: &mut [u8]) -> Result<()>	
+src/rec/file.rs	119	beside	pub(crate)	pub(crate) fn beside(path: &Path, suffix: &str) -> PathBuf	
+src/rec/file.rs	148	load	pub(crate)	pub(crate) fn load(src: &mut Src, e: &Entry) -> Result<Chunk>	
+src/rec/file.rs	177	live	pub(crate)	pub(crate) fn live(src: &mut Src, entries: &[Entry], closing: Option<&[u8]>, tail: Option<&[u8]>) -> Vec<Chunk>	
+src/rec/file.rs	230	Recording::open	pub	pub fn open(path: &Path) -> Result<Recording>	
+src/rec/file.rs	241	Recording::from_calls	pub	pub fn from_calls(calls: Calls) -> Result<Recording>	
+src/rec/file.rs	251	Recording::refresh_changed	pub	pub fn refresh_changed(&mut self) -> Result<bool>	
+src/rec/file.rs	268	Recording::refresh	pub	pub fn refresh(&mut self) -> Result<()>	
+src/rec/file.rs	273	Recording::from_bytes	pub	pub fn from_bytes(file: Vec<u8>) -> Result<Recording>	
+src/rec/file.rs	300	Recording::kept_end	pub	pub fn kept_end(&self) -> u64	
+src/rec/file.rs	305	Recording::origin_ns	pub	pub fn origin_ns(&self) -> u64	
+src/rec/file.rs	310	Recording::chunks	pub	pub fn chunks(&self) -> &[Entry]	
+src/rec/file.rs	317	Recording::full_chunks	pub	pub fn full_chunks(&self) -> Vec<u64>	
+src/rec/file.rs	323	Recording::end_ns	pub	pub fn end_ns(&mut self) -> Result<u64>	
+src/rec/file.rs	337	Recording::text	pub	pub fn text(&self, glyph: u32) -> Option<&[u8]>	
+src/rec/file.rs	343	Recording::shown	pub	pub fn shown(&self) -> Option<u64>	
+src/rec/file.rs	348	Recording::starts	pub(crate)	pub(crate) fn starts(&self) -> Vec<u64>	
+src/rec/file.rs	353	Recording::record	pub	pub fn record(&mut self, start_ns: u64) -> Result<Vec<u8>>	
+src/rec/file.rs	369	Recording::cached_chunks	pub	pub fn cached_chunks(&self) -> usize	
+src/rec/file.rs	373	Recording::chunk	pub(crate)	pub(crate) fn chunk(&self, start_ns: u64) -> Option<&Chunk>	
+src/rec/file.rs	377	Recording::chunk_for_time	pub(crate)	pub(crate) fn chunk_for_time(&self, time_ns: u64) -> Option<&Chunk>	
+src/rec/file.rs	387	Recording::glyphs_at	pub	pub fn glyphs_at(&mut self, time_ns: u64) -> Result<&super::moves::Glyphs>	
+src/rec/file.rs	405	Recording::prepare_chunk	pub(crate)	pub(crate) fn prepare_chunk(&mut self, time_ns: u64) -> Result<u64>	
+src/rec/file.rs	421	Recording::seek	pub	pub fn seek(&mut self, time_ns: u64, notes: Option<&mut Vec<Note>>) -> Result<Frame>	
+src/rec/file.rs	428	Recording::seek_spread	pub	pub fn seek_spread(&mut self, time_ns: u64, notes: Option<&mut Vec<Note>>) -> Result<Frame>	
+src/rec/file_index.rs	22	index_bytes	pub(crate)	pub(crate) fn index_bytes(entries: &[Entry], end_ns: u64) -> Vec<u8>	
+src/rec/file_index.rs	74	scan	pub(crate)	pub(crate) fn scan(src: &mut Src) -> Result<Scan>	
+src/rec/frame.rs	21	Screen::cell	pub	pub fn cell(&self, i: usize) -> Cell	
+src/rec/frame.rs	24	Screen::set	pub	pub fn set(&mut self, i: usize, c: &Cell)	
+src/rec/frame.rs	47	Frame::new	pub	pub fn new(rows: u16, cols: u16) -> Frame	
+src/rec/frame.rs	52	Frame::cells	pub	pub fn cells(&self) -> usize	
+src/rec/frame.rs	56	Frame::index	pub	pub fn index(&self, row: u16, col: u16) -> usize	
+src/rec/frame.rs	61	Frame::resize	pub	pub fn resize(&mut self, rows: u16, cols: u16)	
+src/rec/frame.rs	90	Frame::encode_full	pub	pub fn encode_full(&self, out: &mut Vec<u8>)	
+src/rec/frame.rs	101	Frame::encode_diff	pub	pub fn encode_diff(&self, base: &Frame, out: &mut Vec<u8>) -> bool	
+src/rec/frame.rs	115	Frame::decode	pub(crate)	pub(crate) fn decode(rd: &mut Rd, base: Option<&Frame>) -> Result<Frame>	
+src/rec/frame.rs	155	Frame::skip	pub(crate)	pub(crate) fn skip(rd: &mut Rd) -> Result<u16>	
+src/rec/html.rs	114	Theme::pack_bytes	pub(crate)	pub(crate) fn pack_bytes(&self) -> Vec<u8>	
+src/rec/html.rs	142	base64	pub(crate)	pub(crate) fn base64(out: &mut dyn Write, bytes: &[u8]) -> std::io::Result<()>	
+src/rec/html.rs	154	escape	pub(crate)	pub(crate) fn escape(text: &str) -> String	
+src/rec/html.rs	158	safe_json_script	pub(crate)	pub(crate) fn safe_json_script(json: &str) -> String	
+src/rec/html.rs	162	json_string	pub(crate)	pub(crate) fn json_string(s: &str) -> String	
+src/rec/html.rs	180	write_page_open	pub(crate)	pub(crate) fn write_page_open(out: &mut dyn Write, page: bool, title: &str) -> Result<()>	
+src/rec/html.rs	194	write_markup	pub(crate)	pub(crate) fn write_markup(out: &mut dyn Write, crt: bool, opts: &HtmlOptions) -> Result<()>	
+src/rec/html.rs	252	write_scripts	pub(crate)	pub(crate) fn write_scripts(out: &mut dyn Write) -> Result<()>	
+src/rec/html.rs	269	extract_segment	pub(crate)	pub(crate) fn extract_segment( rec: &mut Recording, range_ns: Option<(u64, u64)>, level: Option<i32>, cols: Option<u16>, extra_end_ns: Option<u64>, ) -> Result<ExtractedSegment>	
+src/rec/html.rs	356	Recording::export_html	pub	pub fn export_html(&mut self, what: &Export, out: &mut dyn Write) -> Result<()>	
+src/rec/html.rs	361	Recording::export_html_with_lines	pub	pub fn export_html_with_lines<S: Storage>(&mut self, what: &Export, archive: &mut Reader<S>, out: &mut dyn Write) -> Result<()>	
+src/rec/html.rs	366	Recording::export_html_with_options	pub	pub fn export_html_with_options(&mut self, what: &Export, opts: &HtmlOptions, out: &mut dyn Write) -> Result<()>	
+src/rec/html.rs	371	Recording::export_html_with_lines_options	pub	pub fn export_html_with_lines_options<S: Storage>(&mut self, what: &Export, opts: &HtmlOptions, archive: &mut Reader<S>, out: &mut dyn Write) -> Result<()>	
+src/rec/mod.rs	93	color_indexed	pub	pub fn color_indexed(i: u8) -> u32	
+src/rec/mod.rs	96	color_rgb	pub	pub fn color_rgb(r: u8, g: u8, b: u8) -> u32	
+src/rec/mod.rs	100	put_var	pub(crate)	pub(crate) fn put_var(out: &mut Vec<u8>, mut n: u64)	
+src/rec/mod.rs	108	zig	pub(crate)	pub(crate) fn zig(n: i64) -> u64	
+src/rec/mod.rs	112	unzig	pub(crate)	pub(crate) fn unzig(n: u64) -> i64	
+src/rec/mod.rs	123	Rd<'a>::new	pub	pub fn new(b: &'a [u8]) -> Rd<'a>	
+src/rec/mod.rs	126	Rd<'a>::end	pub	pub fn end(&self) -> bool	
+src/rec/mod.rs	129	Rd<'a>::byte	pub	pub fn byte(&mut self) -> Result<u8>	
+src/rec/mod.rs	134	Rd<'a>::var	pub	pub fn var(&mut self) -> Result<u64>	
+src/rec/mod.rs	148	Rd<'a>::var32	pub	pub fn var32(&mut self) -> Result<u32>	
+src/rec/mod.rs	151	Rd<'a>::take	pub	pub fn take(&mut self, n: usize) -> Result<&'a [u8]>	
+src/rec/motion.rs	43	cell_hash	pub	pub fn cell_hash(col: u16, c: &Cell) -> u64	
+src/rec/motion.rs	73	RowHashes::new	pub	pub fn new(rows: u16, cols: u16) -> Self	
+src/rec/motion.rs	81	RowHashes::recompute_from_frame	pub	pub fn recompute_from_frame(&mut self, f: &Frame)	
+src/rec/motion.rs	102	RowHashes::update_cell	pub	pub fn update_cell(&mut self, screen: u8, row: u16, col: u16, old: &Cell, new: &Cell)	
+src/rec/motion.rs	109	RowHashes::apply_scroll	pub	pub fn apply_scroll(&mut self, screen: u8, top: u16, bottom: u16, k: i32)	
+src/rec/motion.rs	122	RowHashes::memory_bytes	pub	pub fn memory_bytes(&self) -> usize	
+src/rec/motion.rs	129	row_equals_slice	pub	pub fn row_equals_slice(before: &Screen, cols: usize, rb: usize, after_row: &[Cell]) -> bool	
+src/rec/motion.rs	205	find_best_scroll	pub	pub fn find_best_scroll( before: &Screen, rows: u16, cols: u16, before_hashes: &[u64], after_hashes: &[u64], staged_rows: &[Option<Vec<Cell>>], dirty: &[bool], ) -> Option<ScrollCandidate>	
+src/rec/motion_stage.rs	48	MotionStage::new	pub	pub fn new(rows: u16, cols: u16) -> Self	
+src/rec/motion_stage.rs	67	MotionStage::has_staged	pub	pub fn has_staged(&self) -> bool	
+src/rec/motion_stage.rs	71	MotionStage::staged_beat	pub	pub fn staged_beat(&self) -> u64	
+src/rec/motion_stage.rs	75	MotionStage::staged_ns	pub	pub fn staged_ns(&self) -> u64	
+src/rec/motion_stage.rs	79	MotionStage::memory_bytes	pub	pub fn memory_bytes(&self) -> usize	
+src/rec/motion_stage.rs	96	MotionStage::clear_stage	pub	pub fn clear_stage(&mut self)	
+src/rec/motion_stage.rs	108	MotionStage::stage_write	pub	pub fn stage_write( &mut self, frame: &Frame, glyphs: &Glyphs, now_ns: u64, beat: u64, row: u16, col: u16, cells: &[super::recorder::CellIn], )	
+src/rec/motion_stage.rs	185	MotionStage::has_net_changes	pub	pub fn has_net_changes(&mut self, frame: &Frame) -> bool	
+src/rec/motion_stage.rs	216	MotionStage::commit	pub	pub fn commit( &mut self, body: &mut Vec<u8>, w: &mut MoveWriter, frame: &mut Frame, glyphs: &mut Glyphs, old_glyphs: Option<&Glyphs>, restore_cursor: bool, ) -> Result<()>	
+src/rec/moves.rs	64	Glyphs::len	pub	pub fn len(&self) -> u32	
+src/rec/moves.rs	67	Glyphs::is_empty	pub	pub fn is_empty(&self) -> bool	
+src/rec/moves.rs	70	Glyphs::text	pub	pub fn text(&self, id: u32) -> Option<&[u8]>	
+src/rec/moves.rs	73	Glyphs::find	pub	pub fn find(&self, text: &[u8]) -> Option<u32>	
+src/rec/moves.rs	82	Glyphs::define	pub(crate)	pub(crate) fn define(&mut self, text: &[u8]) -> Result<u32>	
+src/rec/moves.rs	112	MoveWriter::reset	pub	pub fn reset(&mut self)	
+src/rec/moves.rs	116	MoveWriter::go	pub	pub fn go(&mut self, out: &mut Vec<u8>, f: &mut Frame, row: u16, col: u16)	
+src/rec/moves.rs	145	MoveWriter::write	pub	pub fn write(&mut self, out: &mut Vec<u8>, f: &mut Frame, row: u16, col: u16, cells: &[Cell]) -> Result<bool>	
+src/rec/moves.rs	229	MoveWriter::scroll	pub	pub fn scroll(&mut self, out: &mut Vec<u8>, f: &mut Frame, top: u16, bottom: u16, k: i32) -> Result<()>	
+src/rec/moves.rs	233	MoveWriter::scroll_rows	pub(super)	pub(super) fn scroll_rows(&mut self, out: &mut Vec<u8>, f: &mut Frame, (top, bottom): (u16, u16), k: i32, wraps: Option<u64>) -> Result<()>	
+src/rec/moves.rs	244	MoveWriter::resize	pub	pub fn resize(&mut self, out: &mut Vec<u8>, f: &mut Frame, rows: u16, cols: u16)	
+src/rec/moves.rs	251	MoveWriter::cursor_flags	pub	pub fn cursor_flags(&mut self, out: &mut Vec<u8>, f: &mut Frame, flags: u8)	
+src/rec/moves.rs	256	MoveWriter::bell	pub	pub fn bell(&mut self, out: &mut Vec<u8>)	
+src/rec/moves.rs	260	MoveWriter::screen	pub	pub fn screen(&mut self, out: &mut Vec<u8>, f: &mut Frame, alternate: bool)	
+src/rec/moves.rs	265	MoveWriter::extra	pub	pub fn extra(&mut self, out: &mut Vec<u8>, f: &mut Frame, bytes: &[u8])	
+src/rec/moves.rs	272	MoveWriter::beats	pub	pub fn beats(&mut self, out: &mut Vec<u8>, n: u32)	
+src/rec/moves.rs	283	MoveWriter::slice_end	pub(crate)	pub(crate) fn slice_end(out: &mut Vec<u8>)	
+src/rec/moves.rs	288	MoveWriter::one	pub(crate)	pub(crate) fn one(out: &mut Vec<u8>)	
+src/rec/moves.rs	292	MoveWriter::define	pub(crate)	pub(crate) fn define(out: &mut Vec<u8>, text: &[u8])	
+src/rec/moves.rs	299	check_scroll	pub(super)	pub(super) fn check_scroll(f: &Frame, top: u16, bottom: u16, k: i32) -> Result<()>	
+src/rec/moves.rs	308	scroll_apply	pub(super)	pub(super) fn scroll_apply(f: &mut Frame, top: u16, bottom: u16, k: i32) -> [Vec<u32>; LAYERS]	
+src/rec/page_lines.rs	100	page_lines	pub	pub fn page_lines<S: Storage>(r: &mut Reader<S>, origin_ns: u64, from_ns: u64, to_ns: u64, step: &mut dyn FnMut(u64, u64)) -> Result<Vec<u8>>	
+src/rec/play.rs	23	undo	pub	pub fn undo(f: &mut Frame, notes: &mut Vec<Note>, keep: usize)	
+src/rec/play.rs	63	moves_in_beat	pub(crate)	pub(crate) fn moves_in_beat(b: &[u8], at: usize) -> Result<usize>	
+src/rec/play.rs	67	walk_beat	pub(super)	pub(super) fn walk_beat(b: &[u8], at: usize, mut visit: impl FnMut(u8, usize)) -> Result<usize>	
+src/rec/play.rs	157	Player::advance	pub(super)	pub(super) fn advance(&mut self, op: u8)	
+src/rec/play.rs	167	Player::run	pub(crate)	pub(crate) fn run(&mut self, rd: &mut Rd, f: &mut Frame, glyphs: &Glyphs, until: u32, notes: Option<&mut Vec<Note>>) -> Result<bool>	
+src/rec/play.rs	173	Player::run_defining	pub(crate)	pub(crate) fn run_defining(&mut self, rd: &mut Rd, f: &mut Frame, glyphs: &mut Glyphs, until: u32, notes: Option<&mut Vec<Note>>) -> Result<bool>	
+src/rec/play.rs	178	Player::apply	pub(crate)	pub(crate) fn apply(&mut self, op: u8, rd: &mut Rd, f: &mut Frame, glyphs: &Glyphs, notes: Option<&mut Vec<Note>>) -> Result<()>	
+src/rec/playhead.rs	47	Playhead::reset	pub	pub fn reset(&mut self)	
+src/rec/playhead.rs	53	Playhead::frame	pub	pub fn frame(&self) -> Option<&Frame>	
+src/rec/playhead.rs	60	Playhead::position	pub(super)	pub(super) fn position(&self) -> Result<(u64, u64, usize, usize)>	
+src/rec/playhead.rs	69	Playhead::seek	pub	pub fn seek(&mut self, rec: &mut Recording, time_ns: u64, spread: bool) -> Result<&Frame>	
+src/rec/playhead.rs	82	Playhead::seek_move	pub	pub fn seek_move(&mut self, rec: &mut Recording, time_ns: u64, move_index: usize) -> Result<&Frame>	
+src/rec/playhead.rs	93	Playhead::search_fraction	pub(crate)	pub(crate) fn search_fraction(&self, rec: &Recording) -> Result<f64>	
+src/rec/playhead.rs	103	Playhead::changes	pub(super)	pub(super) fn changes(&mut self, rec: &mut Recording, beat: u64) -> Result<Vec<usize>>	
+src/rec/playhead.rs	123	Playhead::bookmark	pub(super)	pub(super) fn bookmark(&self) -> Result<Bookmark>	
+src/rec/playhead.rs	130	Playhead::restore	pub(super)	pub(super) fn restore(&mut self, rec: &mut Recording, at: Bookmark) -> Result<&Frame>	
+src/rec/presentation.rs	26	ControlVisibility::as_str	pub	pub fn as_str(self) -> &'static str	
+src/rec/presentation.rs	35	ControlVisibility::parse	pub	pub fn parse(s: &str) -> Option<Self>	
+src/rec/presentation.rs	79	CrtProfile::as_str	pub	pub fn as_str(self) -> &'static str	
+src/rec/presentation.rs	96	CrtProfile::parse	pub	pub fn parse(s: &str) -> Option<Self>	
+src/rec/presentation.rs	144	PresentationCue::new	pub	pub fn new(at_sec: f64, action: PresentationAction) -> Self	
+src/rec/presentation.rs	304	PresentationSpec::to_json	pub	pub fn to_json(&self) -> String	
+src/rec/presentation.rs	347	export_presentation_html	pub	pub fn export_presentation_html( title: &str, page: bool, opts: &HtmlOptions, spec: &PresentationSpec, inputs: &mut [SegmentInput<'_>], out: &mut dyn Write, ) -> Result<()>	
+src/rec/receive.rs	35	Receiver::open	pub	pub fn open(path: &Path, level: i32) -> Result<Receiver>	
+src/rec/receive.rs	54	Receiver::chunk	pub	pub fn chunk(&mut self, record: &[u8]) -> Result<()>	
+src/rec/receive.rs	75	Receiver::finish	pub	pub fn finish(mut self, end_ns: u64) -> Result<()>	
+src/rec/recorder.rs	75	Recorder::new	pub	pub fn new(rows: u16, cols: u16, origin_ns: u64) -> Recorder	
+src/rec/recorder.rs	97	Recorder::set_motion_compensation	pub	pub fn set_motion_compensation(&mut self, enabled: bool)	
+src/rec/recorder.rs	106	Recorder::motion_stats	pub	pub fn motion_stats(&self) -> MotionStats	
+src/rec/recorder.rs	110	Recorder::motion_inferred_scrolls	pub	pub fn motion_inferred_scrolls(&self) -> &[InferredScroll]	
+src/rec/recorder.rs	114	Recorder::motion_memory_bytes	pub	pub fn motion_memory_bytes(&self) -> usize	
+src/rec/recorder.rs	119	Recorder::frame	pub	pub fn frame(&self) -> &Frame	
+src/rec/recorder.rs	124	Recorder::glyphs	pub	pub fn glyphs(&self) -> &Glyphs	
+src/rec/recorder.rs	130	Recorder::tail	pub	pub fn tail(&self) -> Option<Tail<'_>>	
+src/rec/recorder.rs	136	Recorder::take_chunks	pub	pub fn take_chunks(&mut self) -> Vec<Vec<u8>>	
+src/rec/recorder.rs	141	Recorder::finish	pub	pub fn finish(&mut self) -> Result<()>	
+src/rec/recorder.rs	152	Recorder::begin_change	pub	pub fn begin_change(&mut self)	
+src/rec/recorder.rs	156	Recorder::end_change	pub	pub fn end_change(&mut self)	
+src/rec/recorder.rs	157	Recorder::changing	pub(super)	pub(super) fn changing(&self) -> bool	
+src/rec/recorder.rs	159	Recorder::try_end_change	pub	pub fn try_end_change(&mut self) -> Result<()>	
+src/rec/recorder.rs	195	Recorder::write	pub	pub fn write(&mut self, now_ns: u64, row: u16, col: u16, cells: &[CellIn]) -> Result<bool>	
+src/rec/recorder.rs	256	Recorder::cursor	pub	pub fn cursor(&mut self, now_ns: u64, row: u16, col: u16) -> Result<()>	
+src/rec/recorder.rs	270	Recorder::scroll	pub	pub fn scroll(&mut self, now_ns: u64, top: u16, bottom: u16, k: i32) -> Result<()>	
+src/rec/recorder.rs	274	Recorder::scroll_rows	pub	pub fn scroll_rows(&mut self, now_ns: u64, top: u16, bottom: u16, k: i32, wraps: Option<u64>) -> Result<()>	
+src/rec/recorder.rs	289	Recorder::resize	pub	pub fn resize(&mut self, now_ns: u64, rows: u16, cols: u16) -> Result<()>	
+src/rec/recorder.rs	306	Recorder::cursor_flags	pub	pub fn cursor_flags(&mut self, now_ns: u64, flags: u8) -> Result<()>	
+src/rec/recorder.rs	317	Recorder::screen	pub	pub fn screen(&mut self, now_ns: u64, alternate: bool) -> Result<()>	
+src/rec/recorder.rs	328	Recorder::extra	pub	pub fn extra(&mut self, now_ns: u64, bytes: &[u8]) -> Result<()>	
+src/rec/recorder.rs	343	Recorder::before_beat	pub	pub fn before_beat(&self, now_ns: u64) -> Result<u64>	
+src/rec/recorder.rs	351	Recorder::bell	pub	pub fn bell(&mut self, now_ns: u64) -> Result<()>	
+src/rec/regions/search.rs	207	scan	pub	pub fn scan<S: Sink>(path: &Path, s: Scope, sink: &mut S) -> Result<()>	
+src/rec/regions.rs	161	Regions::refresh	pub	pub fn refresh(&mut self)	
+src/rec/regions.rs	168	Regions::active	pub	pub fn active(&self) -> bool	
+src/rec/regions.rs	172	Regions::scrollbar	pub	pub fn scrollbar(&self) -> (usize, usize)	
+src/rec/regions.rs	179	Regions::select	pub	pub fn select(&mut self, rec: &mut Recording, ph: &Playhead) -> Result<()>	
+src/rec/regions.rs	330	Regions::wheel	pub	pub fn wheel(&mut self, rec: &mut Recording, ph: &Playhead, row: u16, col: u16, delta: i32) -> Result<bool>	
+src/rec/regions.rs	371	Regions::overlay	pub	pub fn overlay(&mut self, rec: &mut Recording, ph: &Playhead, out: &mut State) -> Result<()>	
+src/rec/regions.rs	457	super::recorder::Recorder::region	pub	pub fn region(&mut self, now: u64, change: &RegionChange) -> Result<()>	
+src/rec/regions.rs	476	super::recorder::Recorder::marker	pub(crate)	pub(crate) fn marker(&mut self, now: u64, mark: &[u8]) -> Result<()>	
+src/rec/replay.rs	62	load_chunk_records	pub	pub fn load_chunk_records(path: &Path) -> Result<(u64, Vec<Vec<u8>>)>	
+src/rec/replay.rs	149	extract_replay	pub	pub fn extract_replay(path: &Path) -> Result<LoadedRecording>	
+src/rec/replay.rs	421	replay_into	pub	pub fn replay_into(rec: &mut Recorder, events: &[ReplayEvent]) -> Result<()>	
+src/rec/replay.rs	455	frames_equivalent	pub	pub fn frames_equivalent(a: &Frame, ga: &Glyphs, b: &Frame, gb: &Glyphs) -> bool	
+src/rec/save.rs	24	private	pub(crate)	pub(crate) fn private() -> OpenOptions	
+src/rec/save.rs	54	FileRecorder::create	pub	pub fn create(path: &Path, rows: u16, cols: u16, origin_ns: u64, level: i32) -> Result<FileRecorder>	
+src/rec/save.rs	69	FileRecorder::append	pub	pub fn append(path: &Path, rows: u16, cols: u16, now_ns: u64, level: i32) -> Result<FileRecorder>	
+src/rec/save.rs	111	FileRecorder::spool	pub	pub fn spool(path: &Path, rows: u16, cols: u16, origin_ns: u64) -> Result<FileRecorder>	
+src/rec/save.rs	133	FileRecorder::recorder	pub	pub fn recorder(&mut self) -> &mut Recorder	
+src/rec/save.rs	165	FileRecorder::flush	pub	pub fn flush(&mut self) -> Result<()>	
+src/rec/save.rs	204	FileRecorder::sync	pub	pub fn sync(&mut self) -> Result<()>	
+src/rec/save.rs	214	FileRecorder::finish	pub	pub fn finish(mut self, now_ns: u64) -> Result<()>	
+src/rec/save.rs	242	recover	pub	pub fn recover(path: &Path, level: i32) -> Result<bool>	
+src/rec/scroll_index/fidelity.rs	5	verify_seek_move_fidelity	pub	pub fn verify_seek_move_fidelity(th5_path: &std::path::Path) -> Result<(usize, usize, f64)>	
+src/rec/scroll_index.rs	54	ScrollIndex::encode	pub	pub fn encode(&self) -> Vec<u8>	
+src/rec/scroll_index.rs	75	ScrollIndex::decode	pub	pub fn decode(bytes: &[u8]) -> Result<Self>	
+src/rec/scroll_index.rs	100	ScrollIndex::encoded_sizes	pub	pub fn encoded_sizes(&self, zstd_level: i32) -> Result<(usize, usize)>	
+src/rec/scroll_index.rs	106	ScrollIndex::memory_bytes	pub	pub fn memory_bytes(&self) -> usize	
+src/rec/scroll_index.rs	156	capture_row	pub	pub fn capture_row(frame: &Frame, glyphs: &Glyphs, row: u16, time_ns: u64, top: u16, bottom: u16, explicit: bool) -> EvictedRow	
+src/rec/scroll_index.rs	194	measure_parallel_thst_bytes	pub	pub fn measure_parallel_thst_bytes(rows: &[&EvictedRow], origin_ns: u64) -> Result<usize>	
+src/rec/scroll_index.rs	261	analyze_scrollback	pub	pub fn analyze_scrollback( index: &ScrollIndex, evicted: &[EvictedRow], origin_ns: u64, rec: &mut Recording, ) -> Result<ScrollbackReport>	
+src/rec/scrollback.rs	26	scan_chunk_scrolls	pub(crate)	pub(crate) fn scan_chunk_scrolls(start_ns: u64, body: &[u8], offsets: &[u32]) -> ScrollIndex	
+src/rec/scrollback.rs	205	SpatialScrollback::reset	pub	pub fn reset(&mut self)	
+src/rec/scrollback.rs	216	SpatialScrollback::select	pub	pub fn select(&mut self, position: Option<u64>)	
+src/rec/scrollback.rs	223	SpatialScrollback::ensure_built	pub	pub fn ensure_built(&mut self, rec: &mut Recording, playhead: &mut Playhead) -> Result<()>	
+src/rec/scrollback.rs	306	SpatialScrollback::evicted_count	pub	pub fn evicted_count(&self) -> u64	
+src/rec/scrollback.rs	311	SpatialScrollback::region	pub	pub fn region(&self) -> (u16, u16)	
+src/rec/scrollback.rs	319	SpatialScrollback::fill_viewport	pub	pub fn fill_viewport( &mut self, rec: &mut Recording, playhead: &mut Playhead, scroll_up: u64, view_rows: u32, view_cols: u32, out: &mut State, ) -> Result<()>	
+src/rec/scrollback.rs	450	state_cell	pub(crate)	pub(crate) fn state_cell(rec: &Recording, c: &[u32; 6], before: Option<&[u32; 6]>) -> Result<StateCell>	
+src/rec/seed.rs	9	dictionary	pub(super)	pub(super) fn dictionary(record: &[u8]) -> Result<Vec<u8>>	
+src/rec/seed.rs	21	first	pub(super)	pub(super) fn first(src: &mut Src) -> Result<Vec<u8>>	
+src/rec/seed.rs	40	pack	pub(super)	pub(super) fn pack(record: &[u8], level: i32, seed: &mut Vec<u8>) -> Result<Vec<u8>>	
+src/rec/seed.rs	56	expand	pub(super)	pub(super) fn expand(record: &[u8], seed: &[u8]) -> Result<Vec<u8>>	
+src/rec/v6_dict.rs	67	run_track_b	pub	pub fn run_track_b(th5_path: &std::path::Path, zstd_level: i32) -> Result<TrackBReport>	
+src/rec/v6_fx.rs	104	run_track_fx	pub	pub fn run_track_fx(path: &std::path::Path, zstd_level: i32, max_frames: usize) -> Result<TrackFxReport>	
+src/rec/v6_hybrid.rs	49	HybridDicts::new	pub	pub fn new() -> Self	
+src/rec/v6_hybrid.rs	58	HybridDicts::intern_glyph	pub	pub fn intern_glyph(&mut self, text: &[u8]) -> Result<u32>	
+src/rec/v6_hybrid.rs	65	HybridDicts::intern_style	pub	pub fn intern_style(&mut self, st: StyleTuple) -> u32	
+src/rec/v6_hybrid.rs	76	HybridDicts::intern_cell	pub	pub fn intern_cell(&mut self, gid: u32, sid: u32) -> u32	
+src/rec/v6_hybrid.rs	87	HybridDicts::encode_tables	pub	pub fn encode_tables(&self, from_g: u32, from_s: usize, from_c: usize) -> Vec<u8>	
+src/rec/v6_hybrid.rs	163	encode_hybrid	pub	pub fn encode_hybrid(loaded: &LoadedRecording, zstd_level: i32) -> Result<HybridArchive>	
+src/rec/v6_hybrid.rs	168	encode_hybrid_with_policy	pub	pub fn encode_hybrid_with_policy( loaded: &LoadedRecording, zstd_level: i32, policy: HybridPolicy, ) -> Result<HybridArchive>	
+src/rec/v6_hybrid_play.rs	15	seek_hybrid	pub	pub fn seek_hybrid( arch: &HybridArchive, time_ns: u64, spread: bool, notes_out: Option<&mut Vec<Note>>, ) -> Result<Frame>	
+src/rec/v6_hybrid_play.rs	114	verify_hybrid_reverse_slice	pub	pub fn verify_hybrid_reverse_slice(arch: &HybridArchive, chunk_idx: usize, slice_idx: usize) -> Result<(usize, usize)>	
+src/rec/v6_residuals.rs	66	run_track_c	pub	pub fn run_track_c(th5_path: &std::path::Path, zstd_level: i32) -> Result<TrackCReport>	
+src/rec/v6_space_pen.rs	20	put_beats	pub(super)	pub(super) fn put_beats(out: &mut Vec<u8>, n: u32)	
+src/rec/v6_space_pen.rs	45	put_scroll	pub(super)	pub(super) fn put_scroll(out: &mut Vec<u8>, f: &mut Frame, top: u16, bottom: u16, k: i32) -> Result<()>	
+src/rec/v6_space_pen.rs	67	write_space_preserving	pub(super)	pub(super) fn write_space_preserving( out: &mut Vec<u8>, pen: &mut Pen, f: &mut Frame, row: u16, col: u16, cells: &[Cell], ) -> usize	
+src/rec/v6_space_pen.rs	160	decode_space_preserving	pub(super)	pub(super) fn decode_space_preserving(bytes: &[u8], mut f: Frame, glyph_count: u32) -> Result<Frame>	
+src/rec/v6_system.rs	51	run_track_d	pub	pub fn run_track_d(path: &std::path::Path, zstd_level: i32) -> Result<TrackDReport>	
+src/rec/v6_track_ab.rs	43	run_track_a	pub	pub fn run_track_a( base_th5: &std::path::Path, arch: &HybridArchive, sample_beats: &[u64], ) -> Result<TrackAReport>	
+src/rec/v6_track_ab.rs	559	run_track_b_sparse	pub	pub fn run_track_b_sparse(arch: &HybridArchive, zstd_level: i32) -> Result<TrackBSparseReport>	
+src/rec/v6_track_cde.rs	50	run_track_cd	pub	pub fn run_track_cd(loaded: &LoadedRecording, zstd_level: i32) -> Result<TrackCDReport>	
+src/rec/v6_track_cde.rs	154	run_track_e_layers	pub	pub fn run_track_e_layers(loaded: &LoadedRecording, zstd_level: i32) -> Result<TrackELayerReport>	
+src/record.rs	36	write_file_header	pub	pub fn write_file_header(io: &mut dyn Storage, session_id: &[u8; 16]) -> Result<()>	
+src/record.rs	49	read_file_header	pub	pub fn read_file_header(io: &dyn Storage) -> Result<[u8; 16]>	
+src/record.rs	75	RecordWriter::new	pub	pub fn new(next_sequence: u64) -> RecordWriter	
+src/record.rs	80	RecordWriter::append	pub	pub fn append(&mut self, io: &mut dyn Storage, kind: u16, payload: &[u8]) -> Result<u64>	
+src/record.rs	100	read_record	pub	pub fn read_record(io: &dyn Storage, offset: u64, end: u64) -> Result<(RecordHeader, Vec<u8>)>	
+src/shift.rs	36	RowShift::between	pub(crate)	pub(crate) fn between(before: &State, after: &State, source: u32, dest: u32, count: u32) -> Option<Self>	
+src/shift.rs	57	RowShift::affects	pub	pub fn affects(&self, key: &Key) -> bool	
+src/shift.rs	79	RowShift::apply	pub	pub fn apply(&self, s: &mut State) -> Result<()>	
+src/shift.rs	85	RowShift::undo	pub	pub fn undo(&self, s: &mut State) -> Result<()>	
+src/shift.rs	126	RowShift::normalize_rows	pub(crate)	pub(crate) fn normalize_rows(&mut self, s: &State, cols: u32, rows: u32) -> Result<()>	
+src/shift.rs	156	moved_rows	pub(crate)	pub(crate) fn moved_rows(top: u32, bottom: u32, d: i32, k: u32) -> ((u32, u32), (u32, u32))	
+src/shift.rs	166	row_keys	pub(crate)	pub(crate) fn row_keys(buffer: u8, (first, last): (u32, u32), cols: u32) -> impl Iterator<Item = Key>	
+src/state.rs	22	check_geometry	pub	pub fn check_geometry(cols: u32, rows: u32) -> Result<()>	
+src/state.rs	49	State::new	pub	pub fn new(cols: u32, rows: u32) -> Result<State>	
+src/state.rs	84	State::dims	pub	pub fn dims(&self) -> (u32, u32)	
+src/state.rs	93	State::get	pub	pub fn get(&self, key: &Key) -> Option<&[u8]>	
+src/state.rs	97	State::len	pub	pub fn len(&self) -> usize	
+src/state.rs	101	State::is_empty	pub	pub fn is_empty(&self) -> bool	
+src/state.rs	105	State::iter	pub	pub fn iter(&self) -> impl Iterator<Item = (&Key, &[u8])>	
+src/state.rs	109	State::active_buffer	pub	pub fn active_buffer(&self) -> u8	
+src/state.rs	113	State::cursor	pub	pub fn cursor(&self, buffer: u8) -> Result<Cursor>	
+src/state.rs	117	State::cell	pub	pub fn cell(&self, buffer: u8, row: u32, col: u32) -> Result<Cell>	
+src/state.rs	121	State::row_meta	pub	pub fn row_meta(&self, buffer: u8, row: u32) -> Result<RowMeta>	
+src/state.rs	140	State::set_cell	pub	pub fn set_cell(&mut self, buffer: u8, row: u32, col: u32, cell: &Cell) -> Result<()>	
+src/state.rs	150	State::set_row_meta	pub	pub fn set_row_meta(&mut self, buffer: u8, row: u32, meta: &RowMeta) -> Result<()>	
+src/state.rs	164	State::set_cursor	pub	pub fn set_cursor(&mut self, buffer: u8, cursor: &Cursor) -> Result<()>	
+src/state.rs	173	State::set_active_buffer	pub	pub fn set_active_buffer(&mut self, buffer: u8) -> Result<()>	
+src/state.rs	182	State::set_modes	pub	pub fn set_modes(&mut self, flags: u64) -> Result<()>	
+src/state.rs	190	State::set_mouse	pub	pub fn set_mouse(&mut self, mode: u8) -> Result<()>	
+src/state.rs	198	State::set_title	pub	pub fn set_title(&mut self, title: &[u8]) -> Result<()>	
+src/state.rs	207	State::set_default_colors	pub	pub fn set_default_colors(&mut self, rgb: [u8; 9])	
+src/state.rs	211	State::set_palette	pub	pub fn set_palette(&mut self, index: u8, rgb: [u8; 3])	
+src/state.rs	215	State::set_hyperlink	pub	pub fn set_hyperlink(&mut self, id: u32, id_param: &[u8], uri: &[u8]) -> Result<()>	
+src/state.rs	228	State::resize	pub	pub fn resize(&mut self, cols: u32, rows: u32) -> Result<()>	
+src/state.rs	259	State::normalize_spatial_blanks	pub	pub fn normalize_spatial_blanks(&mut self) -> Result<()>	
+src/state.rs	272	State::normalize_row	pub(crate)	pub(crate) fn normalize_row(&mut self, buffer: u8, row: u32, cols: u32) -> Result<Vec<Key>>	
+src/state.rs	289	State::on_spatial_row	pub(crate)	pub(crate) fn on_spatial_row(&self, key: &Key) -> bool	
+src/style.rs	19	Color::indexed	pub	pub fn indexed(i: u8) -> Color	
+src/style.rs	23	Color::rgb	pub	pub fn rgb(r: u8, g: u8, b: u8) -> Color	
+src/style.rs	79	Style::check	pub	pub fn check(&self) -> Result<()>	
+src/style.rs	90	Style::plain_but_background	pub	pub fn plain_but_background(&self) -> bool	
+src/style.rs	98	Style::put	pub	pub fn put(&self, out: &mut Vec<u8>)	
+src/style.rs	107	Style::get	pub	pub fn get(r: &mut Reader) -> Result<Style>	
+src/sweep.rs	45	is_blank	pub	pub fn is_blank(value: &Option<Vec<u8>>) -> bool	
+src/sweep.rs	52	cleared	pub	pub fn cleared(base: &State, window: &[Vec<Step>]) -> Vec<[bool; 2]>	
+src/sweep.rs	137	sweep_beat	pub	pub fn sweep_beat(window: &mut [Vec<Step>], beat: std::ops::Range<usize>, cleared: &[[bool; 2]])	
+src/sweep.rs	197	take_for_capture	pub	pub fn take_for_capture(ahead: &mut [Vec<Step>], cleared: [bool; 2]) -> Vec<Step>	
+src/text.rs	71	Glyph::as_ref	pub	pub fn as_ref(&self) -> GlyphRef<'_>	
+src/text.rs	78	GlyphRef<'_>::check	pub	pub fn check(&self) -> Result<()>	
+src/text.rs	107	SlabRef::store	pub(crate)	pub(crate) fn store(&self, offset: u64)	
+src/text.rs	138	Tree::glyphs	pub	pub fn glyphs(&self) -> u64	
+src/text.rs	145	Tree::bytes	pub	pub fn bytes(&self) -> u64	
+src/text.rs	153	Tree::height	pub	pub fn height(&self) -> u8	
+src/text.rs	160	Tree::slab_ref	pub	pub fn slab_ref(&self) -> u64	
+src/text.rs	276	edit	pub	pub fn edit(root: Option<&Tree>, start: u64, removed: u64, inserted: &[GlyphRef], theme: u32) -> Result<Option<Tree>>	
+src/text.rs	311	LineVersion::encode	pub	pub fn encode(&self, out: &mut Vec<u8>)	
+src/text.rs	368	encode_leaf	pub	pub fn encode_leaf(l: &Leaf, text_component: u64, byte_offset: u64, out: &mut Vec<u8>)	
+src/text.rs	382	encode_node	pub	pub fn encode_node(n: &Node, out: &mut Vec<u8>)	
+src/text.rs	393	encode_hyperlink	pub	pub fn encode_hyperlink(id: u32, id_param: &[u8], uri: &[u8], out: &mut Vec<u8>)	
+src/text.rs	402	decode_entry	pub	pub fn decode_entry(slab: &[u8], at: usize, slab_offset: u64) -> Result<Entry>	
+src/text.rs	463	row_starts	pub	pub fn row_starts(glyphs: &[GlyphMeta], width: u32) -> Vec<u64>	
+src/txn.rs	41	Transaction::apply	pub	pub fn apply(&self, s: &mut State) -> Result<()>	
+src/txn.rs	46	Transaction::undo	pub	pub fn undo(&self, s: &mut State) -> Result<()>	
+src/txn.rs	77	record	pub	pub fn record(state: &mut State, tx: &Transaction) -> Result<Option<Transaction>>	
+src/txn.rs	87	to_changes	pub	pub fn to_changes(steps: Vec<Step>) -> Vec<Change>	
+src/txn.rs	100	record_steps	pub	pub fn record_steps(state: &mut State, tx: &Transaction) -> Result<Vec<Step>>	
+src/wire.rs	16	Reader<'a>::new	pub	pub fn new(buf: &'a [u8]) -> Self	
+src/wire.rs	20	Reader<'a>::remaining	pub	pub fn remaining(&self) -> usize	
+src/wire.rs	24	Reader<'a>::bytes	pub	pub fn bytes(&mut self, n: usize) -> Result<&'a [u8]>	
+src/wire.rs	33	Reader<'a>::u8	pub	pub fn u8(&mut self) -> Result<u8>	
+src/wire.rs	37	Reader<'a>::u16	pub	pub fn u16(&mut self) -> Result<u16>	
+src/wire.rs	41	Reader<'a>::u32	pub	pub fn u32(&mut self) -> Result<u32>	
+src/wire.rs	45	Reader<'a>::u64	pub	pub fn u64(&mut self) -> Result<u64>	
+src/wire.rs	49	Reader<'a>::i32	pub	pub fn i32(&mut self) -> Result<i32>	
+src/wire.rs	53	Reader<'a>::blob	pub	pub fn blob(&mut self) -> Result<&'a [u8]>	
+src/wire.rs	58	Reader<'a>::optional_blob	pub	pub fn optional_blob(&mut self) -> Result<Option<&'a [u8]>>	
+src/wire.rs	68	Reader<'a>::varint	pub	pub fn varint(&mut self) -> Result<u64>	
+src/wire.rs	85	Reader<'a>::finish	pub	pub fn finish(&self) -> Result<()>	
+src/wire.rs	96	put_varint	pub	pub fn put_varint(out: &mut Vec<u8>, mut v: u64)	
+src/wire.rs	104	put_u16	pub	pub fn put_u16(out: &mut Vec<u8>, v: u16)	
+src/wire.rs	108	put_u32	pub	pub fn put_u32(out: &mut Vec<u8>, v: u32)	
+src/wire.rs	112	put_u64	pub	pub fn put_u64(out: &mut Vec<u8>, v: u64)	
+src/wire.rs	116	put_i32	pub	pub fn put_i32(out: &mut Vec<u8>, v: i32)	
+src/wire.rs	122	put_blob	pub	pub fn put_blob(out: &mut Vec<u8>, bytes: &[u8])	
+src/wire.rs	127	put_optional_blob	pub	pub fn put_optional_blob(out: &mut Vec<u8>, bytes: Option<&[u8]>)	
+src/writer.rs	82	Writer<S>::open	pub	pub fn open(mut io: S, cfg: WriterConfig) -> Result<Writer<S>>	
+src/writer.rs	138	Writer<S>::set_keyframe_seconds	pub(crate)	pub(crate) fn set_keyframe_seconds(&mut self, seconds: u32) -> Result<()>	
+src/writer.rs	183	Writer<S>::at	pub(crate)	pub(crate) fn at(&mut self, time_ns: u64) -> Result<()>	
+src/writer.rs	197	Writer<S>::begin_run	pub	pub fn begin_run(&mut self, time_ns: u64, transport: u8, terminal_model: &[u8]) -> Result<u64>	
+src/writer.rs	211	Writer<S>::begin_spatial_span	pub	pub fn begin_spatial_span(&mut self, time_ns: u64, initial: State) -> Result<u64>	
+src/writer.rs	235	Writer<S>::state	pub	pub fn state(&self) -> Option<&State>	
+src/writer.rs	239	Writer<S>::record_transaction	pub	pub fn record_transaction(&mut self, time_ns: u64, tx: &Transaction) -> Result<()>	
+src/writer.rs	250	Writer<S>::advance_time	pub	pub fn advance_time(&mut self, time_ns: u64) -> Result<()>	
+src/writer.rs	256	Writer<S>::publish_idle_time	pub	pub fn publish_idle_time(&mut self, time_ns: u64) -> Result<()>	
+src/writer.rs	273	Writer<S>::end_span	pub	pub fn end_span(&mut self, time_ns: u64) -> Result<()>	
+src/writer.rs	295	Writer<S>::end_run	pub	pub fn end_run(&mut self, time_ns: u64, exit_kind: u8, exit_value: i32) -> Result<()>	
+src/writer.rs	309	Writer<S>::commit	pub	pub fn commit(&mut self) -> Result<()>	
+src/writer.rs	341	Writer<S>::sync	pub	pub fn sync(&mut self) -> Result<()>	
+src/writer.rs	345	Writer<S>::catalog	pub	pub fn catalog(&self) -> Tree	
+src/writer.rs	349	Writer<S>::storage	pub	pub fn storage(&self) -> &S	
+src/writer.rs	353	Writer<S>::into_storage	pub	pub fn into_storage(self) -> S	
+src/writer_gop.rs	25	Writer<S>::seal_due	pub(crate)	pub(crate) fn seal_due(&mut self, time_ns: u64) -> Result<()>	
+src/writer_gop.rs	41	Writer<S>::write_gop	pub(crate)	pub(crate) fn write_gop(&mut self, mut gop: SealedGop) -> Result<bool>	
+src/writer_gop.rs	83	Writer<S>::checkpoint_due	pub(crate)	pub(crate) fn checkpoint_due(&self, pending: u64) -> bool	
+src/writer_gop.rs	90	Writer<S>::write_gop_part	pub(crate)	pub(crate) fn write_gop_part(&mut self, gop_index: u64, start_ns: u64, end_ns: u64, sealed: Vec<SealedBeat>, checkpoint: Option<&State>) -> Result<bool>	
+src/writer_gop.rs	126	Writer<S>::flush_group	pub(crate)	pub(crate) fn flush_group(&mut self, checkpoint: Option<&State>) -> Result<()>	
+src/zstd_native.rs	15	compress	pub(crate)	pub(crate) fn compress(page: &[u8], level: i32) -> Result<Option<Vec<u8>>>	
+src/zstd_native.rs	32	compress_stepped	pub(crate)	pub(crate) fn compress_stepped(page: &[u8], level: i32, step: &mut dyn FnMut(usize, usize)) -> Result<Option<Vec<u8>>>	
+src/zstd_native.rs	62	decompress	pub(crate)	pub(crate) fn decompress(frame: &[u8], length: usize) -> Result<Vec<u8>>	
+src/zstd_web.rs	8	decompress	pub(crate)	pub(crate) fn decompress(frame: &[u8], length: usize) -> Result<Vec<u8>>	

@@ -37,3 +37,9 @@ The changes below identify when to compare implementations. The source at the pi
 - [90534cd8](https://github.com/RchGrav/backmux/commit/90534cd88c15bfd077009a9436e9fa9064c505ce) recording: fix blank-cell L_ATTR thrashing, revert record-pushline double-recording, skip ended-pane play refresh, bump libth
 - [130c429f](https://github.com/RchGrav/backmux/commit/130c429f5e36ee1108fe181164ee2ca11920b143) docs: events plan records the two poll audits and what is still open
 - [4e65e286](https://github.com/RchGrav/backmux/commit/4e65e28642239cec107602724820d1ba69a56b2e) remote: link, unlink and rename wait on events
+
+## Pass 2 — Routes and execution
+
+The [internal API inventory](C-Internal-API.md) traces the three catalogs. The first pass missed the argument-free C MCP server. It advertises 40 command tools in this build. The Rust broker advertises five discovery tools by default. We requested every action description from each of three independent brokers. Basic, control and control with system policy described 19, 106 and 120 actions respectively. These are successful descriptions, not completed operations.
+
+The Linux build linked the application, shim and test binary. Backmux application tests passed 11 cases. The core crate passed 366, failed 80 and ignored one. A Python Unix-domain socket creation attempt independently returned EPERM. Of the 80 failures, 76 printed “Operation not permitted”. Four other failures need separate interpretation. The first selected shell run lacked the thst_text example. Building that prerequisite and repeating the selection gave 39 passes and zero failures.

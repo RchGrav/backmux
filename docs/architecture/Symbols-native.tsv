@@ -1,0 +1,898 @@
+file	line	symbol	visibility	signature	matching_header
+src/access/invocation.c	8	backmux_detect_invocation	external	int backmux_detect_invocation(struct backmux_invocation *inv, bool requested_system)	include/backmux/access.h
+src/access/invocation.c	56	backmux_init_invoking_user_store	external	int backmux_init_invoking_user_store(const struct backmux_invocation *inv, struct backmux_store *store)	include/backmux/access.h
+src/access/invocation.c	64	backmux_init_personal_store	external	int backmux_init_personal_store(const struct backmux_invocation *inv, struct backmux_store *store)	include/backmux/access.h
+src/access/invocation.c	73	backmux_resolve_home	external	int backmux_resolve_home(const struct backmux_invocation *inv, char *out, size_t cap)	include/backmux/access.h
+src/access/invocation.c	82	backmux_inv_home	external	const char *backmux_inv_home(const struct backmux_invocation *inv, char *out, size_t cap)	include/backmux/access.h
+src/cli/docker_run.c	178	backmux_cli_docker_run_words	external	int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***argv_out, const char **workdir_out)	include/backmux/cli.h
+src/cli/exec.c	115	backmux_cli_exec_action	external	int backmux_cli_exec_action(const struct backmux_invocation *inv, const struct backmux_store *user, const struct backmux_store *system, int argc, char **argv)	include/backmux/cli.h
+src/cli/interface.c	69	backmux_cli_interface	external	int backmux_cli_interface(const char *version, const struct backmux_store *store, int argc, char **argv)	include/backmux/cli.h
+src/cli/launch_dispatch.c	11	cli_default_shell	external	const char *cli_default_shell(char *buf, size_t n)	src/cli/launch_dispatch.h
+src/cli/launch_dispatch.c	25	cli_bare_argv	external	bool cli_bare_argv(int *argc, char ***argv, int *exit_rc)	src/cli/launch_dispatch.h
+src/cli/launch_dispatch.c	58	cli_parse_launch_verb	external	bool cli_parse_launch_verb(int argc, char **argv, int *argi, struct cli_run_options *run, bool *tail, bool *console_mode, bool *force_raw, struct backmux_cli_owned_opts *oo, int *exit_rc)	src/cli/launch_dispatch.h
+src/cli/launch_dispatch.c	145	cli_parse_shell_verb	external	bool cli_parse_shell_verb(int argc, char **argv, int *argi, struct cli_run_options *run, bool *tail, bool *console_mode, bool force_raw, struct backmux_cli_owned_opts *oo, bool *shell_mode, int *exit_rc)	src/cli/launch_dispatch.h
+src/cli/launch_dispatch.c	201	cli_dispatch_launch	external	int cli_dispatch_launch(struct cli_launch_ctx *ctx)	src/cli/launch_dispatch.h
+src/cli/launch_values.c	16	cli_parse_restart_policy_arg	external	int cli_parse_restart_policy_arg(const char *arg, char out[64])	src/cli/launch_values.h
+src/cli/launch_values.c	41	cli_restart_policy_arg_enabled	external	bool cli_restart_policy_arg_enabled(const char *arg)	src/cli/launch_values.h
+src/cli/launch_values.c	45	cli_parse_restart_delay_arg	external	int cli_parse_restart_delay_arg(const char *arg, int *out)	src/cli/launch_values.h
+src/cli/launch_values.c	94	cli_configure_detach_keys_option	external	int cli_configure_detach_keys_option(const char *value)	src/cli/launch_values.h
+src/cli/launch_values.c	120	cli_append_env_assignment	external	int cli_append_env_assignment(const char *arg, char ***env_out, int *envc_out)	src/cli/launch_values.h
+src/cli/launch_values.c	153	cli_append_env_file	external	int cli_append_env_file(const char *path, char ***env_out, int *envc_out)	src/cli/launch_values.h
+src/cli/main.c	20	backmux_cli_main	external	int backmux_cli_main(int argc, char **argv)	include/backmux/app.h
+src/cli/mcp.c	380	backmux_cli_mcp	external	int backmux_cli_mcp(const char *version, int argc, char **argv)	include/backmux/cli.h
+src/cli/run_options.c	24	cli_free_run_options	external	void cli_free_run_options(struct cli_run_options *run)	src/cli/run_options.h
+src/cli/run_options.c	34	cli_start_options_from_run	external	struct backmux_start_options cli_start_options_from_run(const struct cli_run_options *run, bool tail, bool console_mode, bool interactive_stdin, int argc, char **argv)	src/cli/run_options.h
+src/cli/run_options.c	137	cli_refuse_verb_name	external	int cli_refuse_verb_name(const char *name)	src/cli/run_options.h
+src/cli/run_options.c	206	cli_validate_sandbox_options	external	int cli_validate_sandbox_options(const struct cli_run_options *run)	src/cli/run_options.h
+src/cli/run_options.c	274	cli_parse_run_options	external	int cli_parse_run_options(int argc, char **argv, int *index, struct cli_run_options *run, bool *tail, bool *console_mode, bool *parsed)	src/cli/run_options.h
+src/cli/specs.c	187	backmux_cli_collect_owned_args	external	int backmux_cli_collect_owned_args(const char *command, int argc, char **argv, char **cmd_argv, int *cmd_argc, struct backmux_cli_owned_opts *opts)	include/backmux/cli.h
+src/cli/specs.c	263	backmux_show_help_for	external	int backmux_show_help_for(const char *topic, bool full)	include/backmux/cli.h
+src/cli/specs.c	302	backmux_show_help	external	int backmux_show_help(const char *topic)	include/backmux/cli.h
+src/cli/specs.c	309	backmux_help_command	external	int backmux_help_command(int argc, char **argv)	include/backmux/cli.h
+src/cli/specs.c	324	backmux_cli_verb_names	external	size_t backmux_cli_verb_names(const char **out, size_t max)	include/backmux/cli.h
+src/cli/specs.c	331	backmux_cli_command_is_parser_owned	external	bool backmux_cli_command_is_parser_owned(const char *s)	include/backmux/cli.h
+src/cli/specs.c	335	backmux_cli_command_usage	external	const char *backmux_cli_command_usage(const char *s)	include/backmux/cli.h
+src/cli/specs.c	340	backmux_cli_command_canon	external	const char *backmux_cli_command_canon(const char *s)	include/backmux/cli.h
+src/cli/specs.c	346	backmux_validate_owned_command_arity	external	int backmux_validate_owned_command_arity(const char *command, int argc)	include/backmux/cli.h
+src/core/capture.c	6	backmux_capture_gap	external	int backmux_capture_gap(const char *log_path, const char *suffix, uint64_t through)	include/backmux/core.h
+src/core/fs.c	28	backmux_chmod_dir_no_symlink	external	int backmux_chmod_dir_no_symlink(const char *dir, mode_t mode)	include/backmux/core.h
+src/core/fs.c	35	backmux_chown_dir_no_symlink_if_root	external	int backmux_chown_dir_no_symlink_if_root(const char *dir, uid_t uid, gid_t gid)	include/backmux/core.h
+src/core/fs.c	43	backmux_path_exists	external	bool backmux_path_exists(const char *path)	include/backmux/core.h
+src/core/fs.c	48	backmux_mkdir_p_mode	external	int backmux_mkdir_p_mode(const char *dir, mode_t mode)	include/backmux/core.h
+src/core/fs.c	82	backmux_open_owned_file_no_symlink	external	int backmux_open_owned_file_no_symlink(const char *path, struct stat *st_out)	include/backmux/core.h
+src/core/fs.c	104	backmux_read_owned_file_capped	external	int backmux_read_owned_file_capped(const char *path, size_t max, char **out, size_t *len_out)	include/backmux/core.h
+src/core/fs.c	142	backmux_same_owned_files	external	bool backmux_same_owned_files(const char *a, const char *b, size_t max)	include/backmux/core.h
+src/core/fs.c	152	backmux_read_owned_file_no_symlink	external	int backmux_read_owned_file_no_symlink(const char *path, char **out)	include/backmux/core.h
+src/core/fs.c	161	backmux_open_unique_temp	external	int backmux_open_unique_temp(const char *dir, const char *prefix, mode_t mode, char *tmp, size_t tmp_n)	include/backmux/core.h
+src/core/fs.c	184	backmux_open_append_no_symlink	external	int backmux_open_append_no_symlink(const char *path)	include/backmux/core.h
+src/core/fs.c	219	backmux_supervisor_lock_log	external	void backmux_supervisor_lock_log(const char *log_path)	include/backmux/core.h
+src/core/help.c	14	backmux_help_exists	external	bool backmux_help_exists(const char *name)	include/backmux/help_text.h
+src/core/help.c	18	backmux_help_lines	external	const char *const *backmux_help_lines(const char *name)	include/backmux/help_text.h
+src/core/help.c	88	backmux_help_print_view	external	int backmux_help_print_view(const char *name, const struct backmux_help_view *view)	include/backmux/help_text.h
+src/core/help.c	104	backmux_help_print	external	int backmux_help_print(const char *name)	include/backmux/help_text.h
+src/core/json.c	5	backmux_json_escape	external	void backmux_json_escape(FILE *f, const char *s)	include/backmux/core.h
+src/core/json.c	28	backmux_write_json_argv	external	int backmux_write_json_argv(FILE *f, int argc, char **argv)	include/backmux/core.h
+src/core/json.c	116	backmux_parse_json_string	external	int backmux_parse_json_string(const char *p, char *out, size_t n, const char **endp)	include/backmux/core.h
+src/core/json.c	160	backmux_json_value_length	external	int backmux_json_value_length(const char *value, size_t *length)	include/backmux/core.h
+src/core/json.c	167	backmux_json_find_key	external	int backmux_json_find_key(const char *j, const char *k, const char **v)	include/backmux/core.h
+src/core/json.c	196	backmux_json_get_i64	external	int backmux_json_get_i64(const char *j, const char *k, int64_t *out)	include/backmux/core.h
+src/core/json.c	207	backmux_json_get_u64	external	int backmux_json_get_u64(const char *j, const char *k, uint64_t *out)	include/backmux/core.h
+src/core/json.c	218	backmux_json_get_bool	external	int backmux_json_get_bool(const char *j, const char *k, bool *out)	include/backmux/core.h
+src/core/json.c	233	backmux_json_get_str	external	int backmux_json_get_str(const char *j, const char *k, char *out, size_t n)	include/backmux/core.h
+src/core/json.c	239	backmux_free_argv_alloc	external	void backmux_free_argv_alloc(char **argv, int argc)	include/backmux/core.h
+src/core/json.c	292	backmux_json_get_argv_alloc	external	int backmux_json_get_argv_alloc(const char *j, char ***argv_out, int *argc_out)	include/backmux/core.h
+src/core/json.c	296	backmux_json_get_env_alloc	external	int backmux_json_get_env_alloc(const char *j, char ***env_out, int *envc_out)	include/backmux/core.h
+src/core/json.c	300	backmux_json_get_secrets_alloc	external	int backmux_json_get_secrets_alloc(const char *j, char ***out, int *count_out)	include/backmux/core.h
+src/core/json.c	304	backmux_json_get_str_array_alloc	external	int backmux_json_get_str_array_alloc(const char *j, const char *key, char ***out, int *count_out)	include/backmux/core.h
+src/core/json.c	308	backmux_json_get_argv_display	external	int backmux_json_get_argv_display(const char *j, char *out, size_t n)	include/backmux/core.h
+src/core/sha256.c	44	backmux_sha256_init	external	void backmux_sha256_init(struct sha256_ctx *c)	include/backmux/core.h
+src/core/sha256.c	51	backmux_sha256_update	external	void backmux_sha256_update(struct sha256_ctx *c, const void *data, size_t n)	include/backmux/core.h
+src/core/sha256.c	68	backmux_sha256_final	external	void backmux_sha256_final(struct sha256_ctx *c, unsigned char out[32])	include/backmux/core.h
+src/core/sha256.c	88	backmux_sha256_update_nul_field	external	void backmux_sha256_update_nul_field(struct sha256_ctx *ctx, const char *s)	include/backmux/core.h
+src/core/sha256.c	95	backmux_hex_encode	external	void backmux_hex_encode(const unsigned char *bytes, size_t n, char *out, size_t out_n)	include/backmux/core.h
+src/core/util.c	5	backmux_sig_note	external	void backmux_sig_note(const struct backmux_invocation *inv, const char *fmt, ...)	include/backmux/core.h
+src/core/util.c	13	backmux_die_errno	external	_Noreturn void backmux_die_errno(const char *msg)	include/backmux/core.h
+src/core/util.c	20	backmux_has_control_chars	external	bool backmux_has_control_chars(const char *s)	include/backmux/core.h
+src/core/util.c	29	backmux_checked_snprintf	external	int backmux_checked_snprintf(char *dst, size_t n, const char *fmt, ...)	include/backmux/core.h
+src/core/util.c	41	backmux_has_suffix	external	bool backmux_has_suffix(const char *s, const char *suffix)	include/backmux/core.h
+src/core/util.c	46	backmux_write_all	external	int backmux_write_all(int fd, const void *buf, size_t n)	include/backmux/core.h
+src/core/util.c	64	backmux_monotonic_ms	external	int64_t backmux_monotonic_ms(void)	include/backmux/core.h
+src/core/util.c	71	backmux_close_stdio_to_devnull	external	void backmux_close_stdio_to_devnull(void)	include/backmux/core.h
+src/core/util.c	118	backmux_format_argv_human	external	int backmux_format_argv_human(char *dst, size_t n, int argc, char **argv)	include/backmux/core.h
+src/core/util.c	135	backmux_read_exec_handshake_msg	external	int backmux_read_exec_handshake_msg(int fd, int *child_errno, char *msg, size_t msg_cap)	include/backmux/core.h
+src/core/util.c	167	backmux_read_exec_handshake	external	int backmux_read_exec_handshake(int fd, int *child_errno)	include/backmux/core.h
+src/core/util.c	171	backmux_write_exec_handshake_msg	external	void backmux_write_exec_handshake_msg(int fd, int err_no, const char *msg)	include/backmux/core.h
+src/core/util.c	176	backmux_format_rfc3339_utc_from_ns	external	void backmux_format_rfc3339_utc_from_ns(int64_t unix_ns, char *out, size_t n)	include/backmux/core.h
+src/core/util.c	186	backmux_format_duration_human	external	void backmux_format_duration_human(int64_t seconds, char *out, size_t n)	include/backmux/core.h
+src/core/util.c	225	backmux_parse_rfc3339_utc_to_ns	external	bool backmux_parse_rfc3339_utc_to_ns(const char *s, int64_t *out_ns)	include/backmux/core.h
+src/core/util.c	236	backmux_run_id_display	external	const char *backmux_run_id_display(const char *id, char out[ID_DISPLAY_HEX_LEN + 1])	include/backmux/core.h
+src/core/util.c	249	backmux_copy_argv	external	int backmux_copy_argv(char ***out, int argc, char **argv)	include/backmux/core.h
+src/core/util.c	271	backmux_term_size_valid	external	bool backmux_term_size_valid(long cols, long rows)	include/backmux/core.h
+src/core/util.c	295	backmux_parse_term_size	external	int backmux_parse_term_size(const char *first, const char *second, int *cols, int *rows, char *why, size_t why_n)	include/backmux/core.h
+src/core/util.c	359	backmux_strip_controls	external	size_t backmux_strip_controls(char *t, size_t n)	include/backmux/core.h
+src/core/validate.c	12	backmux_valid_id	external	bool backmux_valid_id(const char *id)	include/backmux/core.h
+src/core/validate.c	16	backmux_record_json_filename_id	external	bool backmux_record_json_filename_id(const char *name, char *id, size_t n)	include/backmux/core.h
+src/core/validate.c	31	backmux_parse_label	external	bool backmux_parse_label(const char *word, int *zone, int *win, char *quad)	include/backmux/core.h
+src/core/validate.c	53	backmux_format_label	external	void backmux_format_label(char *out, size_t n, int zone, int win, char quad)	include/backmux/core.h
+src/core/validate.c	60	backmux_valid_id_prefix	external	bool backmux_valid_id_prefix(const char *id)	include/backmux/core.h
+src/core/validate.c	66	backmux_valid_at_machine	external	bool backmux_valid_at_machine(const char *word)	
+src/core/validate.c	77	backmux_valid_alias	external	bool backmux_valid_alias(const char *alias)	include/backmux/core.h
+src/core/validate.c	94	backmux_friendly_name	external	bool backmux_friendly_name(const char *word, char *out, size_t n)	include/backmux/core.h
+src/core/validate.c	111	backmux_name_starts_like	external	bool backmux_name_starts_like(const char *s, const char *want, size_t n)	include/backmux/core.h
+src/core/validate.c	124	backmux_friendly_display	external	void backmux_friendly_display(const char *name, char *out, size_t n)	include/backmux/core.h
+src/core/validate.c	141	backmux_valid_record	external	bool backmux_valid_record(const struct backmux_run_record *r)	include/backmux/core.h
+src/core/validate.c	158	backmux_parse_uid_env	external	int backmux_parse_uid_env(const char *s, uid_t *out)	include/backmux/core.h
+src/core/validate.c	167	backmux_parse_gid_env	external	int backmux_parse_gid_env(const char *s, gid_t *out)	include/backmux/core.h
+src/core/words.c	29	backmux_split_words	external	int backmux_split_words(const char *line, char ***argv_out, int *argc_out)	include/backmux/core.h
+src/link/link.c	8	remote_put_u16	external	void remote_put_u16(unsigned char *p, uint16_t v)	include/backmux/link.h
+src/link/link.c	12	remote_get_u16	external	uint16_t remote_get_u16(const unsigned char *p)	include/backmux/link.h
+src/link/link.c	16	remote_put_u32	external	void remote_put_u32(unsigned char *p, uint32_t v)	include/backmux/link.h
+src/link/link.c	20	remote_get_u32	external	uint32_t remote_get_u32(const unsigned char *p)	include/backmux/link.h
+src/link/link.c	24	remote_put_u64	external	void remote_put_u64(unsigned char *p, uint64_t v)	include/backmux/link.h
+src/link/link.c	29	remote_get_u64	external	uint64_t remote_get_u64(const unsigned char *p)	include/backmux/link.h
+src/link/link.c	33	remote_link_init	external	void remote_link_init(struct remote_link *l, int in, int out)	include/backmux/link.h
+src/link/link.c	39	remote_link_free	external	void remote_link_free(struct remote_link *l)	include/backmux/link.h
+src/link/link.c	57	remote_link_send	external	int remote_link_send(struct remote_link *l, unsigned char type, uint32_t channel, const void *head, size_t hn, const void *body, size_t bn)	include/backmux/link.h
+src/link/link.c	72	remote_link_queued	external	size_t remote_link_queued(const struct remote_link *l)	include/backmux/link.h
+src/link/link.c	76	remote_link_flush	external	int remote_link_flush(struct remote_link *l)	include/backmux/link.h
+src/link/link.c	99	remote_link_read	external	void remote_link_read(struct remote_link *l)	include/backmux/link.h
+src/link/link.c	120	remote_link_next	external	bool remote_link_next(struct remote_link *l, struct remote_frame *f)	include/backmux/link.h
+src/platform/boot.c	19	backmux_current_boot_id	external	bool backmux_current_boot_id(char *buf, size_t n)	include/backmux/platform.h
+src/platform/boot.c	45	backmux_boot_id_or_null	external	const char *backmux_boot_id_or_null(char buf[128])	include/backmux/platform.h
+src/platform/event_wait.c	17	backmux_event_watch_init	external	void backmux_event_watch_init(struct backmux_event_watch *w)	include/backmux/platform.h
+src/platform/event_wait.c	23	backmux_event_watch_add_fd	external	int backmux_event_watch_add_fd(struct backmux_event_watch *w, int fd)	include/backmux/platform.h
+src/platform/event_wait.c	39	backmux_event_watch_remove_fd	external	void backmux_event_watch_remove_fd(struct backmux_event_watch *w, int slot)	include/backmux/platform.h
+src/platform/event_wait.c	82	backmux_event_watch_add_file	external	bool backmux_event_watch_add_file(struct backmux_event_watch *w, int fd, const char *path)	include/backmux/platform.h
+src/platform/event_wait.c	101	backmux_event_watch_add_dir	external	bool backmux_event_watch_add_dir(struct backmux_event_watch *w, const char *dir_path)	include/backmux/platform.h
+src/platform/event_wait.c	116	backmux_event_watch_add_dir_create	external	bool backmux_event_watch_add_dir_create(struct backmux_event_watch *w, const char *dir_path)	include/backmux/platform.h
+src/platform/event_wait.c	131	backmux_event_watch_add_dir_subdirs	external	bool backmux_event_watch_add_dir_subdirs(struct backmux_event_watch *w, const char *dir_path, const char *target_subdir)	include/backmux/platform.h
+src/platform/event_wait.c	164	backmux_event_watch_add_pid	external	bool backmux_event_watch_add_pid(struct backmux_event_watch *w, pid_t pid)	include/backmux/platform.h
+src/platform/event_wait.c	265	backmux_event_watch_wait	external	unsigned backmux_event_watch_wait(struct backmux_event_watch *w, int timeout_ms)	include/backmux/platform.h
+src/platform/event_wait.c	325	backmux_event_watch_drain	external	unsigned backmux_event_watch_drain(struct backmux_event_watch *w)	include/backmux/platform.h
+src/platform/event_wait.c	330	backmux_event_watch_close	external	void backmux_event_watch_close(struct backmux_event_watch *w)	include/backmux/platform.h
+src/platform/open_url.c	31	backmux_url_openable	external	bool backmux_url_openable(const char *url)	include/backmux/platform.h
+src/platform/open_url.c	40	backmux_open_url	external	int backmux_open_url(const char *url)	include/backmux/platform.h
+src/platform/paths.c	19	backmux_resolve_env_or_passwd_home	external	int backmux_resolve_env_or_passwd_home(char *out, size_t cap)	include/backmux/platform.h
+src/platform/paths.c	35	backmux_home_dir	external	const char *backmux_home_dir(char *out, size_t cap)	include/backmux/platform.h
+src/platform/paths.c	39	backmux_lookup_passwd_by_uid	external	int backmux_lookup_passwd_by_uid(uid_t uid, struct backmux_passwd_entry *out)	include/backmux/platform.h
+src/platform/paths.c	85	backmux_resolve_binary_path	external	int backmux_resolve_binary_path(const char *argv0, char *out, size_t n)	include/backmux/platform.h
+src/platform/paths.c	123	backmux_find_binary_path	external	int backmux_find_binary_path(const char *argv0, char *out, size_t n)	include/backmux/platform.h
+src/platform/paths.c	157	backmux_absolute_existing_path_from_cwd	external	int backmux_absolute_existing_path_from_cwd(const char *token, const char *cwd, char *out, size_t n)	include/backmux/platform.h
+src/platform/paths.c	165	backmux_resolve_existing_path_from_cwd	external	int backmux_resolve_existing_path_from_cwd(const char *token, const char *cwd, char *out, size_t n)	include/backmux/platform.h
+src/platform/paths.c	175	backmux_path_is_within_dir	external	bool backmux_path_is_within_dir(const char *path, const char *dir)	include/backmux/platform.h
+src/platform/paths.c	185	backmux_resolve_self_executable_path	external	int backmux_resolve_self_executable_path(const char *argv0, char *out, size_t n)	include/backmux/platform.h
+src/platform/process.c	20	backmux_proc_read_ids	external	int backmux_proc_read_ids(pid_t pid, pid_t *pgid_out, pid_t *sid_out, char *state_out)	include/backmux/platform.h
+src/platform/process.c	29	backmux_proc_read_cpu_rss	external	int backmux_proc_read_cpu_rss(pid_t pid, uint64_t *cpu, uint64_t *rss)	include/backmux/platform.h
+src/platform/process.c	42	backmux_proc_fd_target	external	int backmux_proc_fd_target(pid_t pid, int fd, char *out, size_t n)	include/backmux/platform.h
+src/platform/process.c	46	backmux_proc_socket_inodes	external	int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long, void *), void *ctx, bool *denied)	include/backmux/platform.h
+src/platform/process.c	50	backmux_scan_listening_sockets	external	int backmux_scan_listening_sockets(const unsigned long long *inodes, size_t count, int (*cb)(const char *, void *), void *ctx)	include/backmux/platform.h
+src/platform/process.c	92	backmux_proc_read_ids	external	int backmux_proc_read_ids(pid_t pid, pid_t *pgid_out, pid_t *sid_out, char *state_out)	include/backmux/platform.h
+src/platform/process.c	103	backmux_proc_read_cpu_rss	external	int backmux_proc_read_cpu_rss(pid_t pid, uint64_t *cpu_ticks_out, uint64_t *rss_bytes_out)	include/backmux/platform.h
+src/platform/process.c	125	backmux_proc_fd_target	external	int backmux_proc_fd_target(pid_t pid, int fd, char *out, size_t n)	include/backmux/platform.h
+src/platform/process.c	137	backmux_proc_socket_inodes	external	int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long, void *), void *ctx, bool *denied)	include/backmux/platform.h
+src/platform/process.c	224	backmux_scan_listening_sockets	external	int backmux_scan_listening_sockets(const unsigned long long *inodes, size_t count, int (*cb)(const char *, void *), void *ctx)	include/backmux/platform.h
+src/platform/process.c	238	backmux_read_proc_stat_tokens	external	int backmux_read_proc_stat_tokens(pid_t pid, char *state_out, uint64_t *starttime_out)	include/backmux/platform.h
+src/platform/process.c	264	backmux_proc_exe_path	external	int backmux_proc_exe_path(pid_t pid, char *out, size_t size)	include/backmux/platform.h
+src/platform/process.c	283	backmux_read_proc_exe	external	int backmux_read_proc_exe(pid_t pid, uint64_t *dev, uint64_t *ino)	include/backmux/platform.h
+src/platform/process.c	351	backmux_group_session_liveness	external	enum group_liveness backmux_group_session_liveness(pid_t pgid, pid_t sid)	include/backmux/platform.h
+src/platform/process.c	370	backmux_session_liveness	external	enum group_liveness backmux_session_liveness(pid_t sid)	include/backmux/platform.h
+src/platform/process.c	384	backmux_count_session_escapees	external	int backmux_count_session_escapees(pid_t sid, pid_t expected_pgid)	include/backmux/platform.h
+src/platform/process.c	398	backmux_for_each_group_process	external	int backmux_for_each_group_process(pid_t pgid, pid_t sid, int (*cb)(pid_t, void *), void *ctx, bool *denied)	include/backmux/platform.h
+src/platform/process.c	410	backmux_for_each_session_process	external	int backmux_for_each_session_process(pid_t sid, int (*cb)(pid_t, void *), void *ctx, bool *denied)	include/backmux/platform.h
+src/platform/process.c	427	backmux_signal_session	external	int backmux_signal_session(pid_t sid, pid_t skip_pgid, int sig, int *eperm_out)	include/backmux/platform.h
+src/platform/process.c	436	backmux_kill_session_remaining	external	int backmux_kill_session_remaining(pid_t sid)	include/backmux/platform.h
+src/platform/process.c	440	backmux_leader_present	external	bool backmux_leader_present(pid_t pid)	include/backmux/platform.h
+src/platform/process.c	451	backmux_group_exists	external	int backmux_group_exists(pid_t pgid)	include/backmux/platform.h
+src/platform/process.c	456	backmux_pid_has_file_open	external	bool backmux_pid_has_file_open(pid_t pid, uint64_t dev, uint64_t ino)	include/backmux/platform.h
+src/platform/process.c	498	backmux_current_pid_ns	external	uint64_t backmux_current_pid_ns(void)	include/backmux/console_internal.h
+src/platform/process.c	517	backmux_proc_parent_and_name	external	int backmux_proc_parent_and_name(pid_t pid, pid_t *ppid_out, char *name, size_t n)	include/backmux/platform.h
+src/platform/procinfo.c	45	backmux_proc_cmdline	external	int backmux_proc_cmdline(pid_t pid, char *out, size_t n, size_t *len)	include/backmux/platform.h
+src/platform/procinfo.c	118	backmux_proc_argv	external	int backmux_proc_argv(pid_t pid, char ***argv_out, int *argc_out)	include/backmux/platform.h
+src/platform/procinfo.c	184	backmux_proc_foreground_group	external	int backmux_proc_foreground_group(pid_t pid, pid_t *pgid_out)	include/backmux/platform.h
+src/platform/procinfo.c	203	backmux_proc_for_each_child	external	int backmux_proc_for_each_child(pid_t pid, int (*cb)(pid_t child, void *ctx), void *ctx)	include/backmux/platform.h
+src/platform/procinfo.c	225	backmux_proc_terminal_size	external	int backmux_proc_terminal_size(pid_t pid, unsigned *rows, unsigned *cols)	include/backmux/platform.h
+src/platform/procinfo.c	245	backmux_system_cpu_times	external	int backmux_system_cpu_times(uint64_t *busy, uint64_t *total)	include/backmux/platform.h
+src/platform/procinfo.c	271	backmux_system_memory	external	int backmux_system_memory(uint64_t *total, uint64_t *available)	include/backmux/platform.h
+src/platform/procinfo.c	298	backmux_proc_cwd	external	int backmux_proc_cwd(pid_t pid, char *out, size_t n)	include/backmux/platform.h
+src/platform/self_exe_fd.c	38	backmux_capture_self_exe_fd	external	void backmux_capture_self_exe_fd(void)	include/backmux/platform.h
+src/platform/self_exe_fd.c	73	backmux_get_self_exe_fd	external	int backmux_get_self_exe_fd(struct stat *startup_st)	include/backmux/platform.h
+src/platform/self_exe_fd.c	79	backmux_get_self_exe_errno	external	int backmux_get_self_exe_errno(void)	include/backmux/platform.h
+src/platform/self_exe_fd.c	83	backmux_self_exe_unchanged	external	bool backmux_self_exe_unchanged(void)	include/backmux/platform.h
+src/platform/self_exe_fd.c	91	backmux_capture_self_exe_fd	external	void backmux_capture_self_exe_fd(void)	include/backmux/platform.h
+src/platform/self_exe_fd.c	92	backmux_get_self_exe_fd	external	int backmux_get_self_exe_fd(struct stat *startup_st)	include/backmux/platform.h
+src/platform/self_exe_fd.c	93	backmux_get_self_exe_errno	external	int backmux_get_self_exe_errno(void)	include/backmux/platform.h
+src/platform/self_exe_fd.c	94	backmux_self_exe_unchanged	external	bool backmux_self_exe_unchanged(void)	include/backmux/platform.h
+src/platform/shells.c	14	backmux_shells_list	external	int backmux_shells_list(char (*out)[BACKMUX_PATH_MAX], int max)	include/backmux/platform.h
+src/platform/shells.c	33	backmux_shell_resolve	external	int backmux_shell_resolve(const char *value, char *out, size_t n)	include/backmux/platform.h
+src/platform/unix_peers.c	17	backmux_unix_socket_peers	external	int backmux_unix_socket_peers(int (*cb)(unsigned long long inode, unsigned long long peer, void *ctx), void *ctx)	include/backmux/platform.h
+src/platform/unix_peers.c	63	backmux_for_each_pid	external	int backmux_for_each_pid(int (*cb)(pid_t pid, void *ctx), void *ctx)	include/backmux/platform.h
+src/platform/unix_peers.c	77	backmux_for_each_pid	external	int backmux_for_each_pid(int (*cb)(pid_t, void *), void *ctx)	include/backmux/platform.h
+src/platform/unix_peers.c	81	backmux_unix_socket_peers	external	int backmux_unix_socket_peers(int (*cb)(unsigned long long, unsigned long long, void *), void *ctx)	include/backmux/platform.h
+src/runtime/acp_msg.c	57	backmux_acp_msg_deliver	external	int backmux_acp_msg_deliver(const struct backmux_store *target_store, const struct backmux_store *user_store, const char *target_id, const char *target_label, bool submit, bool linked, const char *self_id, const char *self_name, const char *opname, const char *text, size_t text_len)	include/backmux/runtime_internal.h
+src/runtime/acp_msg.c	176	backmux_acp_msg_show_queued	external	int backmux_acp_msg_show_queued(const struct backmux_store *target_store, const struct backmux_store *user_store, const struct backmux_run_record *r, const char *target_label, const char *want, bool *found)	include/backmux/runtime_internal.h
+src/runtime/acp_msg.c	200	backmux_acp_msg_has_pending	external	bool backmux_acp_msg_has_pending(const struct backmux_store *store, const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/call.c	44	backmux_find_record_token	external	int backmux_find_record_token(const struct backmux_store *store, const char *token, char out[ID_STR_LEN])	include/backmux/runtime_internal.h
+src/runtime/call.c	187	backmux_cmd_redial	external	int backmux_cmd_redial(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, bool tail, bool console_mode, bool auto_remove, bool wait, bool interactive_stdin, bool explicit_session_mode, const char *restart_policy, int restart_delay_seconds, int size_cols, int size_rows, const char *token, bool *redialed)	include/backmux/runtime.h
+src/runtime/call.c	254	backmux_start_retained	external	int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_run_record *r, bool attached, int signal, int timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/call.c	266	backmux_start_retained_home	external	int backmux_start_retained_home(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_run_record *r, const char *home, bool here)	include/backmux/runtime_internal.h
+src/runtime/call.c	273	backmux_start_retained_shell	external	int backmux_start_retained_shell(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/call.c	411	backmux_cmd_rename_action	external	int backmux_cmd_rename_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *target_token, const char *new_name)	include/backmux/runtime.h
+src/runtime/call.c	423	backmux_cmd_save_action	external	int backmux_cmd_save_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *target_token)	include/backmux/runtime.h
+src/runtime/child_env.c	62	backmux_child_identity_prepare	external	void backmux_child_identity_prepare(const char *id, const char *name, bool tty)	include/backmux/runtime_internal.h
+src/runtime/child_env.c	134	backmux_child_secrets_clear	external	void backmux_child_secrets_clear(void)	include/backmux/runtime_internal.h
+src/runtime/child_env.c	143	backmux_child_secrets_free_masker	external	void backmux_child_secrets_free_masker(struct bm_masker *masker)	include/backmux/runtime_internal.h
+src/runtime/child_env.c	147	backmux_child_secrets_prepare	external	int backmux_child_secrets_prepare(const struct backmux_invocation *inv, const struct backmux_store *store, int secretc, char **secrets, struct bm_masker **out_masker)	include/backmux/runtime_internal.h
+src/runtime/child_env.c	209	backmux_apply_child_env	external	int backmux_apply_child_env(int envc, char **env, bool clean_base, const char *child_home)	include/backmux/runtime_internal.h
+src/runtime/commands.c	34	backmux_note_attached_elsewhere	external	void backmux_note_attached_elsewhere(const char *label, pid_t by, const struct backmux_store *a, const struct backmux_store *b)	include/backmux/runtime_internal.h
+src/runtime/commands.c	49	backmux_call_still_running	external	bool backmux_call_still_running(const struct backmux_store *store, const char *id)	include/backmux/runtime_internal.h
+src/runtime/commands.c	144	backmux_after_attach	external	bool backmux_after_attach(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_run_record *r, const char *label, bool unseen)	include/backmux/runtime_internal.h
+src/runtime/commands.c	219	backmux_note_enclosing_call	external	void backmux_note_enclosing_call(const struct backmux_store *a, const struct backmux_store *b)	include/backmux/runtime_internal.h
+src/runtime/commands.c	234	backmux_cmd_console_action	external	int backmux_cmd_console_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *id_token)	include/backmux/runtime.h
+src/runtime/commands.c	271	backmux_usage	external	void backmux_usage(void)	include/backmux/runtime.h
+src/runtime/config_cmd.c	386	backmux_saved_detach_size	external	int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, int *rows)	include/backmux/runtime.h
+src/runtime/config_cmd.c	407	backmux_cmd_config_action	external	int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/connect.c	200	backmux_cmd_connect_action	external	int backmux_cmd_connect_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv)	include/backmux/remote.h
+src/runtime/create.c	10	backmux_create_process	external	int backmux_create_process(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_start_options *opts)	include/backmux/runtime.h
+src/runtime/docker_lifecycle.c	128	backmux_cmd_docker_lifecycle	external	int backmux_cmd_docker_lifecycle(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *verb, int argc, char **argv, bool print_cmd)	include/backmux/runtime.h
+src/runtime/exec.c	29	backmux_cmd_exec_request	external	int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user, const struct backmux_store *system, const char *token, const char *body, size_t size)	include/backmux/runtime.h
+src/runtime/format.c	6	backmux_render_json_format	external	bool backmux_render_json_format(FILE *f, const char *format, const char *doc)	include/backmux/runtime_internal.h
+src/runtime/help_reader.c	132	backmux_help_reader_view	external	void backmux_help_reader_view(struct backmux_help_view *view, bool full)	include/backmux/runtime.h
+src/runtime/history_gc.c	24	backmux_collect_history	external	int backmux_collect_history(const struct backmux_store *store, const char *boot, bool include_lost, int *removed)	include/backmux/runtime_internal.h
+src/runtime/inbox.c	51	backmux_operator_name	external	int backmux_operator_name(const struct backmux_store *store, bool create, char *name, size_t n, bool *made)	include/backmux/runtime.h
+src/runtime/inbox.c	60	backmux_inbox_target	external	bool backmux_inbox_target(const struct backmux_store *store, const char **word)	include/backmux/runtime.h
+src/runtime/inbox.c	71	backmux_operator_name_peek	external	int backmux_operator_name_peek(const struct backmux_store *store, bool person, char *name, size_t n)	include/backmux/runtime.h
+src/runtime/inbox.c	85	backmux_person_chat_name	external	int backmux_person_chat_name(const struct backmux_store *store, const char *own, char *name, size_t n)	include/backmux/runtime.h
+src/runtime/inbox.c	98	backmux_person_chat_rename	external	int backmux_person_chat_rename(const struct backmux_store *store, const char *to, char *from, size_t n)	include/backmux/runtime.h
+src/runtime/inbox.c	162	backmux_operator_first_note	external	void backmux_operator_first_note(const char *name)	include/backmux/runtime.h
+src/runtime/inbox.c	195	backmux_parse_inbox_timeout_ms	external	int backmux_parse_inbox_timeout_ms(const char *text, long *value)	include/backmux/runtime_internal.h
+src/runtime/inbox.c	209	backmux_inbox_wait	external	int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_t from_off, bool forever_each, long timeout_ms)	include/backmux/runtime.h
+src/runtime/inbox.c	334	backmux_cmd_inbox_action	external	int backmux_cmd_inbox_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/inbox.c	340	backmux_cmd_monitor_action	external	int backmux_cmd_monitor_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/indexed_log.c	12	backmux_indexed_log_open	external	int backmux_indexed_log_open(struct backmux_indexed_log *reader, const char *path, off_t start)	src/runtime/indexed_log.h
+src/runtime/indexed_log.c	25	backmux_indexed_log_close	external	void backmux_indexed_log_close(struct backmux_indexed_log *reader)	src/runtime/indexed_log.h
+src/runtime/indexed_log.c	68	backmux_indexed_log_copy	external	int backmux_indexed_log_copy(const char *path, int out)	src/runtime/indexed_log.h
+src/runtime/indexed_log.c	120	backmux_indexed_log_consume	external	int backmux_indexed_log_consume(struct backmux_indexed_log *reader, const char *data, size_t size)	src/runtime/indexed_log.h
+src/runtime/indexed_log.c	144	backmux_indexed_log_drain_legacy	external	int backmux_indexed_log_drain_legacy(struct backmux_indexed_log *reader)	src/runtime/indexed_log.h
+src/runtime/indexed_log.c	184	backmux_indexed_log_seek_tail	external	int backmux_indexed_log_seek_tail(struct backmux_indexed_log *reader, long lines)	src/runtime/indexed_log.h
+src/runtime/inspect.c	133	backmux_write_process_json	external	int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker, const struct backmux_store *store)	include/backmux/runtime_internal.h
+src/runtime/inspect.c	227	backmux_cmd_inspect_action	external	int backmux_cmd_inspect_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/launch_copy.c	13	backmux_launch_copy	external	int backmux_launch_copy(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_run_record *record, const char *home)	include/backmux/runtime_internal.h
+src/runtime/layout_cmd.c	193	backmux_cmd_layout_action	external	int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/linked_chat.c	87	linked_chat_collect	external	size_t linked_chat_collect(const struct backmux_store *store, struct linked_chat_feed *f, char *out, size_t cap)	src/runtime/remote_internal.h
+src/runtime/linked_chat.c	141	linked_chat_keep	external	void linked_chat_keep(const struct backmux_store *store, const char *machine, const char *peer_id, const char *line)	src/runtime/remote_internal.h
+src/runtime/linked_commands.c	74	linked_words_back	external	int linked_words_back(const struct backmux_store *store, const char *machine, char **words, int n, const char *sender, bool quiet)	src/runtime/remote_internal.h
+src/runtime/linked_commands.c	103	linked_command_back	external	int linked_command_back(const struct backmux_store *store, const char *machine, const char *verb, int argc, char **argv, int target, const char *name)	src/runtime/remote_internal.h
+src/runtime/linked_commands.c	205	linked_run_back	external	int linked_run_back(const char *home, const char *name, const char *token)	src/runtime/remote_internal.h
+src/runtime/linked_files.c	62	linked_files_serve	external	int linked_files_serve(const struct backmux_store *store, const char *id, int in, int out)	
+src/runtime/linked_files.c	95	linked_files_forget	external	void linked_files_forget(const struct backmux_store *store, const char *name)	src/runtime/remote_internal.h
+src/runtime/linked_files.c	106	linked_files_exec	external	int linked_files_exec(const struct backmux_store *store, const char *home, const char *name, const char *id)	src/runtime/remote_internal.h
+src/runtime/linked_find.c	13	backmux_linked_find	external	int backmux_linked_find(const struct backmux_store *store, const char *word, bool prefix, struct backmux_linked_hit *hit)	include/backmux/runtime_internal.h
+src/runtime/linked_held.c	71	linked_grace_ms	external	int64_t linked_grace_ms(void)	src/runtime/remote_internal.h
+src/runtime/linked_held.c	209	linked_hold	external	int linked_hold(const struct backmux_store *store, const char *id, const char *by, const char *addr, const char *gen, bool resume, int in, int out)	src/runtime/remote_internal.h
+src/runtime/linked_layouts.c	49	linked_layouts_list	external	size_t linked_layouts_list(const char *home, char *out, size_t cap)	src/runtime/remote_internal.h
+src/runtime/linked_machines.c	57	linked_path	external	int linked_path(const struct backmux_store *store, const char *name, const char *suffix, char *out, size_t n)	src/runtime/remote_internal.h
+src/runtime/linked_machines.c	69	linked_host	external	void linked_host(char *out, size_t n)	src/runtime/remote_internal.h
+src/runtime/linked_machines.c	112	linked_self_id	external	int linked_self_id(const struct backmux_store *store, char out[LINKED_TOKEN_LEN + 1])	src/runtime/remote_internal.h
+src/runtime/linked_machines.c	396	linked_run	external	int linked_run(const struct backmux_store *store, const char *home, const char *name)	src/runtime/remote_internal.h
+src/runtime/linked_machines.c	469	linked_serve	external	int linked_serve(const struct backmux_store *store, const char *from)	src/runtime/remote_internal.h
+src/runtime/linked_msgs.c	41	backmux_linked_sender	external	bool backmux_linked_sender(const struct backmux_store *store, char *out, size_t n)	include/backmux/remote.h
+src/runtime/linked_msgs.c	218	linked_queue_waiting	external	bool linked_queue_waiting(const struct backmux_store *store, const char *machine)	src/runtime/remote_internal.h
+src/runtime/linked_msgs.c	244	linked_flush	external	int linked_flush(const struct backmux_store *store, const char *home, const char *machine)	src/runtime/remote_internal.h
+src/runtime/linked_msgs.c	287	linked_msg	external	int linked_msg(const struct backmux_store *store, const char *home, const char *machine, const char *name, int argc, char **argv, int target)	src/runtime/remote_internal.h
+src/runtime/linked_open.c	25	linked_held_by	external	bool linked_held_by(const struct backmux_store *store, const char *id, char *by, size_t n)	src/runtime/remote_internal.h
+src/runtime/linked_open.c	39	linked_open_there	external	int linked_open_there(const struct backmux_store *store, const char *by, const char *what, const char *from, const char *name)	src/runtime/remote_internal.h
+src/runtime/linked_open.c	72	linked_open_pane	external	int linked_open_pane(const struct backmux_store *store, int argc, char **argv)	src/runtime/remote_internal.h
+src/runtime/linked_person.c	84	linked_person_collect	external	size_t linked_person_collect(const struct backmux_store *store, const char *home, const char *keep_as, struct linked_person *p, char *out, size_t cap)	src/runtime/remote_internal.h
+src/runtime/linked_person.c	186	linked_person_line	external	bool linked_person_line(const struct backmux_store *store, const char *home, const char *keep_as, bool joins, const char *line)	src/runtime/remote_internal.h
+src/runtime/linked_relay.c	218	linked_console_exec	external	int linked_console_exec(const struct backmux_store *store, const char *home, const char *name, const char *id, const char *gen)	src/runtime/remote_internal.h
+src/runtime/linked_rename.c	66	linked_rename	external	int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	51	linked_copy_both	external	void linked_copy_both(int a_in, int a_out, int b_in, int b_out)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	68	linked_socket	external	int linked_socket(const struct backmux_store *store, const char *file, bool listening)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	92	linked_serve_console	external	int linked_serve_console(const struct backmux_store *store, int argc, char **argv)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	110	linked_random_hex	external	int linked_random_hex(char *out, size_t hexlen)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	122	linked_valid_token	external	bool linked_valid_token(const char *t)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	130	linked_back	external	int linked_back(const struct backmux_store *store, const char *name, const char *id, const char *gen, bool resume)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	160	linked_reverse	external	int linked_reverse(const struct backmux_store *store, const char *home, int argc, char **argv)	src/runtime/remote_internal.h
+src/runtime/linked_streams.c	180	linked_serve_accept	external	int linked_serve_accept(const struct backmux_store *store, const char *token)	src/runtime/remote_internal.h
+src/runtime/list.c	397	backmux_cmd_list	external	int backmux_cmd_list(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *name_filter, enum backmux_list_scope scope, bool live_only, bool json)	include/backmux/runtime.h
+src/runtime/list.c	426	backmux_cmd_ps	external	int backmux_cmd_ps(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/list.c	493	backmux_auto_removed_exit	external	bool backmux_auto_removed_exit(const struct backmux_store *store, const char *token, int *code)	include/backmux/runtime_internal.h
+src/runtime/list.c	541	backmux_prune_one_run	external	int backmux_prune_one_run(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale, bool *removed)	include/backmux/runtime_internal.h
+src/runtime/list.c	545	backmux_prune_one_run_ex	external	int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale, bool allow_unknown, const char *op, bool *removed)	include/backmux/runtime_internal.h
+src/runtime/list.c	803	backmux_cmd_purge_action	external	int backmux_cmd_purge_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int lost, bool system_scope)	include/backmux/runtime.h
+src/runtime/list_native.c	78	backmux_list_output	external	int backmux_list_output(const struct list_rows *rows, bool json)	src/runtime/list_rows.h
+src/runtime/log_time.c	6	backmux_log_now	external	uint64_t backmux_log_now(void)	src/runtime/indexed_log.h
+src/runtime/log_time.c	88	backmux_log_time	external	bool backmux_log_time(const char *text, uint64_t now, uint64_t *time)	src/runtime/indexed_log.h
+src/runtime/logs.c	115	backmux_follow_indexed_log	external	int backmux_follow_indexed_log(const struct backmux_store *store, const struct backmux_run_record *r, bool from_end, bool follow)	include/backmux/runtime_internal.h
+src/runtime/logs.c	139	backmux_cmd_view_action	external	int backmux_cmd_view_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/manager.c	164	backmux_cmd_manager_action	external	int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system, int argc, char **argv, bool json)	include/backmux/runtime.h
+src/runtime/manager_recording.c	326	backmux_manager_recording	external	int backmux_manager_recording(const struct backmux_session_item *item, const struct backmux_store *store, const char *home, int argc, char **argv, bool json)	include/backmux/runtime_internal.h
+src/runtime/manager_recording.c	513	backmux_mcp_recording	external	int backmux_mcp_recording(const struct backmux_store *store, char **args)	include/backmux/runtime.h
+src/runtime/manager_recording.c	543	backmux_mcp_filter	external	int backmux_mcp_filter(int argc, char **args)	include/backmux/runtime.h
+src/runtime/mcp_cmd.c	110	backmux_cmd_mcp_action	external	int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs)	include/backmux/runtime.h
+src/runtime/msg_sender.c	151	backmux_msg_sender	external	int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN])	include/backmux/runtime.h
+src/runtime/mux_cmd.c	24	backmux_remember_agent	external	void backmux_remember_agent(const struct backmux_invocation *inv, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/mux_cmd.c	49	backmux_prepare_mux	external	void backmux_prepare_mux(const struct backmux_invocation *inv, const struct backmux_store *store)	include/backmux/runtime.h
+src/runtime/mux_cmd.c	174	backmux_place_to_id	external	int backmux_place_to_id(const struct backmux_store *user_store, const char *word, char *id, size_t idn, char *name, size_t nn)	include/backmux/runtime_internal.h
+src/runtime/mux_cmd.c	230	backmux_shown_in_terminal	external	bool backmux_shown_in_terminal(const struct backmux_store *user_store)	include/backmux/runtime.h
+src/runtime/mux_cmd.c	259	backmux_pick_target_terminal	external	pid_t backmux_pick_target_terminal(const struct backmux_store *user_store, const char *verb)	include/backmux/runtime_internal.h
+src/runtime/mux_cmd.c	328	backmux_ask_terminal_pid	external	int backmux_ask_terminal_pid(const struct backmux_store *store, pid_t target, const char *body, int wait_ms, char *answer, size_t an)	include/backmux/runtime_internal.h
+src/runtime/mux_cmd.c	339	backmux_ask_terminal	external	int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb, char *answer, size_t an)	include/backmux/runtime_internal.h
+src/runtime/mux_cmd.c	348	backmux_cmd_swap_action	external	int backmux_cmd_swap_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/mux_cmd.c	380	backmux_workspace_request	external	int backmux_workspace_request(const struct backmux_store *store, const char *selector, const char *request)	include/backmux/runtime.h
+src/runtime/mux_view.c	28	backmux_mux_pointer	external	int backmux_mux_pointer(const struct backmux_store *store, int argc, char **argv)	include/backmux/runtime_internal.h
+src/runtime/mux_view.c	47	backmux_mux_snapshot	external	int backmux_mux_snapshot(const struct backmux_store *store, struct backmux_snapshot *snap)	include/backmux/runtime_internal.h
+src/runtime/network_cmd.c	390	backmux_cmd_network_action	external	int backmux_cmd_network_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/observe.c	7	backmux_port_list_free	external	void backmux_port_list_free(struct backmux_port_list *list)	include/backmux/observe.h
+src/runtime/observe.c	37	backmux_observe_run_pids	external	int backmux_observe_run_pids(const struct backmux_run_record *r, pid_t **pids_out, size_t *count_out, bool *denied)	include/backmux/observe.h
+src/runtime/observe.c	118	backmux_observe_run_ports	external	int backmux_observe_run_ports(const struct backmux_run_record *r, struct backmux_port_list *out, bool *denied)	include/backmux/observe.h
+src/runtime/observe.c	142	backmux_observe_run_ports	external	int backmux_observe_run_ports(const struct backmux_run_record *r, struct backmux_port_list *out, bool *denied)	include/backmux/observe.h
+src/runtime/observe.c	152	backmux_observe_run_ports_column	external	void backmux_observe_run_ports_column(const struct backmux_run_record *r, char *out, size_t n)	include/backmux/observe.h
+src/runtime/pane_open.c	93	backmux_lone_machine	external	const char *backmux_lone_machine(const char *word)	include/backmux/runtime.h
+src/runtime/pane_open.c	102	backmux_lone_layout	external	bool backmux_lone_layout(const char *word)	include/backmux/runtime.h
+src/runtime/pane_open.c	263	backmux_open_as_pane	external	int backmux_open_as_pane(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv, int cmd_argc, char **cmd_argv, bool plain, bool named)	include/backmux/runtime.h
+src/runtime/pane_open.c	281	backmux_cmd_open_action	external	int backmux_cmd_open_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/policy_apply.c	32	backmux_policy_plan_free	external	void backmux_policy_plan_free(struct backmux_policy_plan *plan)	include/backmux/runtime_internal.h
+src/runtime/policy_apply.c	175	backmux_policy_prepare_sandbox	external	int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_start_options *opts, const char *cwd, bool *allow_skip_perms_out, struct backmux_sandbox_cfg **sandbox_out, char *err_out, size_t err_cap)	include/backmux/runtime_internal.h
+src/runtime/policy_apply.c	261	backmux_policy_apply	external	int backmux_policy_apply(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_start_options *opts, const char *cwd, struct backmux_policy_plan *plan, struct backmux_sandbox_cfg **sandbox_out)	include/backmux/runtime_internal.h
+src/runtime/policy_apply.c	286	backmux_policy_prepare_launch	external	int backmux_policy_prepare_launch(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_start_options *opts, const char *cwd, int *argc_inout, char ***observed_out, char ***launch_out, struct backmux_sandbox_cfg **sandbox_out)	include/backmux/runtime_internal.h
+src/runtime/ports.c	14	backmux_cmd_ports_action	external	int backmux_cmd_ports_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *id_token)	include/backmux/runtime.h
+src/runtime/ps.c	17	backmux_ps_parse	external	int backmux_ps_parse(int argc, char **argv, struct backmux_ps_options *opts)	src/runtime/list_rows.h
+src/runtime/ps.c	214	backmux_ps_output	external	int backmux_ps_output(const struct list_rows *rows, const struct backmux_ps_options *opts)	src/runtime/list_rows.h
+src/runtime/purge_all.c	122	backmux_cmd_purge_all_action	external	int backmux_cmd_purge_all_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, bool system_scope)	include/backmux/runtime.h
+src/runtime/remote_acp.c	204	backmux_cmd_acp_action	external	int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv)	include/backmux/remote.h
+src/runtime/remote_acp_sandbox.c	206	remote_acp_sandbox_spawn	external	int remote_acp_sandbox_spawn(void *vctx, const char *id, const char *cwd, const char *policy_name, const char *mcp_bridge_dir, const char *const *argv, size_t argc, const char *const *env_pairs, size_t env_count, bm_acp_sandbox_child_t *out, char *err, size_t err_cap)	src/runtime/remote_internal.h
+src/runtime/remote_acp_sandbox.c	467	backmux_acp_sandbox_spawn	external	int backmux_acp_sandbox_spawn(void *vctx, const char *id, const char *cwd, const char *policy_name, const char *mcp_bridge_dir, const char *const *argv, size_t argc, const char *const *env_pairs, size_t env_count, bm_acp_sandbox_child_t *out, char *err, size_t err_cap)	include/backmux/runtime.h
+src/runtime/remote_acp_sandbox.c	499	backmux_cleanup_mcp_bridge_dir	external	void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id)	include/backmux/runtime_internal.h
+src/runtime/remote_acp_serve.c	86	backmux_validate_add_dir	external	int backmux_validate_add_dir(const struct backmux_store *store, const char *dir, char *resolved_out, size_t out_cap, char *err, size_t err_cap)	include/backmux/runtime.h
+src/runtime/remote_acp_serve.c	141	remote_acp_run_broker	external	int remote_acp_run_broker(const struct backmux_store *store, const char *host, const char *cwd, const char *agent, const char *session_id, const char *role, bool use_vault, int argc, char **argv)	src/runtime/remote_internal.h
+src/runtime/remote_acp_serve.c	176	remote_acp_serve	external	int remote_acp_serve(const struct backmux_store *store, int argc, char **argv)	src/runtime/remote_internal.h
+src/runtime/remote_acp_serve.c	380	remote_acp_serve_as_record	external	int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host, const char *cwd, const char *agent, const char *policy, const char *role, const char *system_prompt, int sandbox_mode, bool use_vault, const char *const *refs, int ref_count, const char *const *add_dirs, int add_dir_count, int argc, char **argv)	src/runtime/remote_internal.h
+src/runtime/remote_agent.c	47	remote_agent_install	external	int remote_agent_install(const char *home, const char *host, const char *harness)	src/runtime/remote_internal.h
+src/runtime/remote_agent.c	233	remote_agent_auth	external	int remote_agent_auth(const struct backmux_store *store, const char *home, const char *host, const char *harness, int extra_argc, char **extra_argv)	src/runtime/remote_internal.h
+src/runtime/remote_auth_approval.c	40	remote_auth_approve_start	external	enum shim_oauth_decision remote_auth_approve_start(void *vctx, const char *url, char *err, size_t err_n)	src/runtime/remote_internal.h
+src/runtime/remote_auth_approval.c	99	remote_auth_approve_poll	external	enum shim_oauth_decision remote_auth_approve_poll(struct remote_auth_approval *ctx, char *err, size_t err_n)	src/runtime/remote_internal.h
+src/runtime/remote_auth_approval.c	124	remote_auth_approve_cancel	external	void remote_auth_approve_cancel(struct remote_auth_approval *ctx)	src/runtime/remote_internal.h
+src/runtime/remote_builds.c	55	remote_build_count	external	int remote_build_count(void)	src/runtime/remote_builds.h
+src/runtime/remote_builds.c	60	remote_build_hash	external	const char *remote_build_hash(int i)	src/runtime/remote_builds.h
+src/runtime/remote_builds.c	65	remote_build_for	external	int remote_build_for(const char *os, const char *arch)	src/runtime/remote_builds.h
+src/runtime/remote_builds.c	72	remote_build_bytes	external	int remote_build_bytes(int i, const unsigned char **data, size_t *len)	src/runtime/remote_builds.h
+src/runtime/remote_cmd.c	46	remote_link_start	external	void remote_link_start(const char *name)	src/runtime/remote_internal.h
+src/runtime/remote_cmd.c	116	remote_link_stop	external	void remote_link_stop(const struct backmux_store *store, const char *name)	src/runtime/remote_internal.h
+src/runtime/remote_cmd.c	267	backmux_cmd_remote_action	external	int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv)	include/backmux/remote.h
+src/runtime/remote_connect.c	20	transport_start	external	int transport_start(struct transport *t, char **command, const char *script, bool own_session)	src/runtime/remote_internal.h
+src/runtime/remote_connect.c	65	transport_stop	external	void transport_stop(struct transport *t)	src/runtime/remote_internal.h
+src/runtime/remote_connect.c	76	transport_shim_script	external	int transport_shim_script(char *out, size_t n)	src/runtime/remote_internal.h
+src/runtime/remote_connect.c	107	transport_upload	external	int transport_upload(char **command, const char *os, const char *arch, char *why, size_t wn)	src/runtime/remote_internal.h
+src/runtime/remote_connect.c	171	transport_preamble	external	int transport_preamble(struct transport *t, char *why, size_t wn, char *os, char *arch)	src/runtime/remote_internal.h
+src/runtime/remote_forward.c	55	linked_verb_forwarded	external	bool linked_verb_forwarded(const char *verb, bool *terminal)	src/runtime/remote_internal.h
+src/runtime/remote_forward.c	92	backmux_mcp_peer	external	int backmux_mcp_peer(const char *machine)	include/backmux/remote.h
+src/runtime/remote_forward.c	104	backmux_remote_forward	external	bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc)	include/backmux/remote.h
+src/runtime/remote_probe.c	44	remote_forget	external	void remote_forget(const char *home, const char *name)	src/runtime/remote_internal.h
+src/runtime/remote_probe.c	57	remote_remembered	external	int remote_remembered(const char *home, const struct backmux_remote *m, struct remote_system *out)	src/runtime/remote_internal.h
+src/runtime/remote_probe.c	85	remote_write_whole	external	void remote_write_whole(const char *path, const char *text, size_t n)	src/runtime/remote_internal.h
+src/runtime/remote_probe.c	142	remote_identify	external	int remote_identify(const char *home, const struct backmux_remote *m, char **transport, bool batch, struct remote_system *out, char *why, size_t wn)	src/runtime/remote_internal.h
+src/runtime/remote_rename.c	54	remote_claim_name	external	void remote_claim_name(const struct backmux_store *store, const char *name)	src/runtime/remote_internal.h
+src/runtime/remote_rename.c	58	remote_rename	external	int remote_rename(const struct backmux_store *store, const char *home, const char *old, const char *name)	src/runtime/remote_internal.h
+src/runtime/remote_signin.c	15	remote_is_ssh	external	bool remote_is_ssh(const char *word)	src/runtime/remote_internal.h
+src/runtime/remote_signin.c	21	remote_signin_reason	external	const char *remote_signin_reason(const char *said)	src/runtime/remote_internal.h
+src/runtime/remote_signin.c	30	remote_failure_status	external	void remote_failure_status(const char *said, char *out, size_t n)	src/runtime/remote_internal.h
+src/runtime/remote_signin.c	36	remote_last_error	external	bool remote_last_error(int fd, char *line, size_t n)	src/runtime/remote_internal.h
+src/runtime/remove.c	42	backmux_remove_target	external	int backmux_remove_target(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *token)	include/backmux/runtime_internal.h
+src/runtime/remove.c	230	backmux_cmd_rm_action	external	int backmux_cmd_rm_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv, bool force)	include/backmux/runtime.h
+src/runtime/resolve.c	17	backmux_parse_id_token	external	enum id_token_scope backmux_parse_id_token(const char *token, const char **id_out)	include/backmux/runtime.h
+src/runtime/resolve.c	46	backmux_record_matches_alias_intent	external	bool backmux_record_matches_alias_intent(const char *command, const struct backmux_run_record *r, enum run_state st)	include/backmux/runtime_internal.h
+src/runtime/resolve.c	134	backmux_report_ambiguous	external	int backmux_report_ambiguous(const struct backmux_store *store, const char *token, bool name_prefix)	include/backmux/runtime_internal.h
+src/runtime/resolve.c	168	backmux_count_name_prefix	external	int backmux_count_name_prefix(const struct backmux_store *store, const char *prefix, const char *command, char matched[ID_STR_LEN])	include/backmux/runtime_internal.h
+src/runtime/resolve.c	244	backmux_report_not_found	external	int backmux_report_not_found(const char *token)	include/backmux/runtime_internal.h
+src/runtime/resolve.c	249	backmux_report_requires_root	external	int backmux_report_requires_root(const char *token)	include/backmux/runtime_internal.h
+src/runtime/resolve.c	452	backmux_resolve_action_token	external	int backmux_resolve_action_token(const struct backmux_invocation *inv, const struct backmux_store *current_user_store, const struct backmux_store *system_store, const char *command, const char *token, bool all, struct backmux_resolved_target **targets_out, int *count_out)	include/backmux/runtime_internal.h
+src/runtime/resolve.c	473	backmux_resolve_quiet	external	int backmux_resolve_quiet(const struct backmux_invocation *inv, const struct backmux_store *current_user_store, const struct backmux_store *system_store, const char *command, const char *token, struct backmux_resolved_target **targets_out, int *count_out)	include/backmux/runtime_internal.h
+src/runtime/resolve.c	482	backmux_token_resolves	external	bool backmux_token_resolves(const struct backmux_invocation *inv, const struct backmux_store *current_user_store, const struct backmux_store *system_store, const char *command, const char *token)	include/backmux/runtime_internal.h
+src/runtime/restart_policy.c	8	backmux_restart_policy_enabled	external	bool backmux_restart_policy_enabled(const char *policy)	include/backmux/runtime_internal.h
+src/runtime/restart_policy.c	12	backmux_restart_status_failed	external	bool backmux_restart_status_failed(int status)	include/backmux/runtime_internal.h
+src/runtime/restart_policy.c	17	backmux_restart_should_run_again	external	bool backmux_restart_should_run_again(const char *policy, int status, int failures)	include/backmux/runtime_internal.h
+src/runtime/restart_supervisor.c	76	backmux_run_restart_supervisor	external	_Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_supervisor_cfg *cfg)	include/backmux/runtime_internal.h
+src/runtime/restore.c	60	backmux_restore_free	external	void backmux_restore_free(struct backmux_restore *p)	include/backmux/runtime_internal.h
+src/runtime/restore.c	142	backmux_restore_plan	external	int backmux_restore_plan(const struct backmux_run_record *r, bool workload, struct backmux_restore *p)	include/backmux/runtime_internal.h
+src/runtime/sandbox_prep.c	50	backmux_sandbox_collect_hidden_paths	external	int backmux_sandbox_collect_hidden_paths(const struct backmux_store *store, const char *home, char out[][BACKMUX_PATH_MAX], int cap)	include/backmux/runtime_internal.h
+src/runtime/sandbox_prep.c	106	backmux_sandbox_prepare	external	int backmux_sandbox_prepare(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_start_options *opts, const char *cwd, struct backmux_sandbox_cfg **out, char *err_out, size_t err_cap)	include/backmux/runtime_internal.h
+src/runtime/sandbox_prep.c	268	backmux_sandbox_exec_or_fail	external	void backmux_sandbox_exec_or_fail(const struct backmux_sandbox_cfg *cfg, int handshake_fd, const char *exec_path, char *const *argv)	include/backmux/runtime_internal.h
+src/runtime/sandbox_prep.c	293	backmux_recipe_copy_sandbox	external	int backmux_recipe_copy_sandbox(struct backmux_recipe *dst, const struct backmux_start_options *opts)	include/backmux/runtime_internal.h
+src/runtime/sandbox_prep.c	322	backmux_recipe_free_launch_lists	external	void backmux_recipe_free_launch_lists(struct backmux_recipe *r)	include/backmux/runtime_internal.h
+src/runtime/sandbox_prep.c	333	backmux_report_start_failure	external	int backmux_report_start_failure(const char *name, int err_no, const char *detail)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy.c	254	backmux_sandbox_get_private_self_bin	external	int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap, char *err_out, size_t err_cap)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy.c	275	backmux_sandbox_proxy_start	external	int backmux_sandbox_proxy_start(const struct backmux_store *store, const char *id, struct backmux_sandbox_cfg *cfg, char *err_out, size_t err_cap)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy_ctl.c	29	backmux_sandbox_network_live_switch	external	int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *home, const char *net_name, const char *target_token)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy_gc.c	19	backmux_sandbox_remove_dir_tree	external	void backmux_sandbox_remove_dir_tree(const char *dir)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy_gc.c	93	backmux_sandbox_gc_stale_dirs	external	void backmux_sandbox_gc_stale_dirs(const char *store_base)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy_gc.c	128	backmux_sandbox_remove_dir_tree	external	void backmux_sandbox_remove_dir_tree(const char *dir)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy_gc.c	129	backmux_sandbox_gc_stale_dirs	external	void backmux_sandbox_gc_stale_dirs(const char *store_base)	include/backmux/runtime_internal.h
+src/runtime/sandbox_proxy_main.c	72	backmux_cmd_sandbox_proxy_main	external	int backmux_cmd_sandbox_proxy_main(int argc, char **argv)	include/backmux/runtime.h
+src/runtime/sandbox_proxy_main.c	180	backmux_cmd_sandbox_proxy_main	external	int backmux_cmd_sandbox_proxy_main(int argc, char **argv)	include/backmux/runtime.h
+src/runtime/sandbox_runtime_paths.c	132	backmux_sandbox_has_writable_symlink_component	external	bool backmux_sandbox_has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path)	include/backmux/runtime_internal.h
+src/runtime/sandbox_runtime_paths.c	468	backmux_sandbox_expose_runtime_paths	external	void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int argc, char *const *argv)	include/backmux/runtime_internal.h
+src/runtime/sandbox_setup.c	126	backmux_cmd_sandbox_action	external	int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/sandbox_setup.c	269	backmux_bridge_id_allowed	external	bool backmux_bridge_id_allowed(const char *id)	include/backmux/runtime_internal.h
+src/runtime/screen_cmds.c	921	backmux_cmd_resize_action	external	int backmux_cmd_resize_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/secret_cmd.c	276	backmux_cmd_secret_action	external	int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/secret_mask.c	20	backmux_secret_masker_open	external	struct backmux_secret_masker *backmux_secret_masker_open(const struct backmux_store *user_store, bool *out_error)	include/backmux/runtime_internal.h
+src/runtime/secret_mask.c	58	backmux_secret_mask_frame	external	int backmux_secret_mask_frame(const struct backmux_store *store, struct backmux_snapshot *snap)	include/backmux/runtime_internal.h
+src/runtime/secret_mask.c	67	backmux_secret_mask_buf	external	int backmux_secret_mask_buf(struct backmux_secret_masker *m, const void *buf, size_t len, uint8_t **out, size_t *out_len)	include/backmux/runtime_internal.h
+src/runtime/secret_mask.c	76	backmux_secret_mask_write	external	int backmux_secret_mask_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len)	include/backmux/runtime_internal.h
+src/runtime/secret_mask.c	93	backmux_secret_mask_write_wrapped	external	int backmux_secret_mask_write_wrapped(struct backmux_secret_masker *m, int fd, const void *buf, size_t len, const bool *wrapped_rows, int nrows)	include/backmux/runtime_internal.h
+src/runtime/secret_mask.c	159	backmux_secret_mask_stream_finish	external	int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd)	include/backmux/runtime_internal.h
+src/runtime/secret_mask.c	170	backmux_secret_mask_stream_write	external	int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, const void *buf, size_t len)	include/backmux/runtime_internal.h
+src/runtime/secret_mask.c	194	backmux_secret_masker_close	external	void backmux_secret_masker_close(struct backmux_secret_masker *m)	include/backmux/runtime_internal.h
+src/runtime/settings.c	50	backmux_cmd_set_action	external	int backmux_cmd_set_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv, bool unset, const char *scoped_target)	include/backmux/runtime.h
+src/runtime/settings.c	337	backmux_cmd_info_action	external	int backmux_cmd_info_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *token, bool json)	include/backmux/runtime.h
+src/runtime/settings.c	443	backmux_cmd_recall_action	external	int backmux_cmd_recall_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *token)	include/backmux/runtime.h
+src/runtime/settings.c	473	backmux_cmd_delete_action	external	int backmux_cmd_delete_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *token)	include/backmux/runtime.h
+src/runtime/shell_run.c	224	backmux_shell_run	external	int backmux_shell_run(const char *arg)	include/backmux/runtime.h
+src/runtime/shim_apply.c	40	shim_apply_open	external	int shim_apply_open(struct shim_apply *a, const char *log_path, int out)	src/runtime/shim_relay.h
+src/runtime/shim_apply.c	203	shim_apply_log	external	int shim_apply_log(struct shim_apply *a, uint64_t offset, const unsigned char *p, size_t n)	src/runtime/shim_relay.h
+src/runtime/shim_apply.c	232	shim_apply_state	external	void shim_apply_state(struct shim_apply *a, uint64_t run, uint64_t first, bool ended)	src/runtime/shim_relay.h
+src/runtime/shim_apply.c	305	shim_apply_keep_place	external	int shim_apply_keep_place(struct shim_apply *a)	src/runtime/shim_relay.h
+src/runtime/shim_apply.c	313	shim_apply_drop_place	external	void shim_apply_drop_place(struct shim_apply *a)	src/runtime/shim_relay.h
+src/runtime/shim_apply.c	317	shim_apply_reconnect	external	void shim_apply_reconnect(struct shim_apply *a)	src/runtime/shim_relay.h
+src/runtime/shim_apply.c	322	shim_apply_close	external	void shim_apply_close(struct shim_apply *a)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	145	shim_oauth_init	external	void shim_oauth_init(struct shim_oauth *o)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	162	shim_oauth_set_approval	external	void shim_oauth_set_approval(struct shim_oauth *o, shim_oauth_approve_fn fn, void *ctx)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	168	shim_oauth_failed	external	bool shim_oauth_failed(const struct shim_oauth *o, char *err, size_t err_n)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	174	shim_oauth_wake_fd	external	int shim_oauth_wake_fd(const struct shim_oauth *o)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	178	shim_oauth_active_port	external	uint16_t shim_oauth_active_port(const struct shim_oauth *o)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	182	shim_oauth_on_disconnect	external	void shim_oauth_on_disconnect(struct shim_oauth *o)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	189	shim_oauth_stop	external	void shim_oauth_stop(struct shim_oauth *o, struct remote_link *flush_closes)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	202	shim_oauth_destroy	external	void shim_oauth_destroy(struct shim_oauth *o)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	236	shim_oauth_approve_pending	external	void shim_oauth_approve_pending(struct shim_oauth *o, struct remote_link *link)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	286	shim_oauth_on_port	external	void shim_oauth_on_port(struct shim_oauth *o, struct remote_link *link, uint16_t port)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	317	shim_oauth_scan_output	external	void shim_oauth_scan_output(struct shim_oauth *o, struct remote_link *link, const unsigned char *data, size_t len)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	361	shim_oauth_scan_flush	external	void shim_oauth_scan_flush(struct shim_oauth *o, struct remote_link *link)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	368	shim_oauth_on_tcp	external	void shim_oauth_on_tcp(struct shim_oauth *o, struct remote_link *link, const struct remote_frame *f)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	381	shim_oauth_drain	external	void shim_oauth_drain(struct shim_oauth *o, struct remote_link *link)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	402	shim_oauth_next_ms	external	int64_t shim_oauth_next_ms(const struct shim_oauth *o)	src/runtime/shim_relay.h
+src/runtime/shim_oauth.c	407	shim_oauth_tick	external	void shim_oauth_tick(struct shim_oauth *o, struct remote_link *link)	src/runtime/shim_relay.h
+src/runtime/shim_relay.c	223	shim_relay_checkpoint	external	int shim_relay_checkpoint(struct shim_apply *a, struct remote_link *ack)	src/runtime/shim_relay.h
+src/runtime/shim_relay.c	487	backmux_remote_relay	external	int backmux_remote_relay(const struct backmux_store *store, int argc, char **argv)	src/runtime/shim_relay.h
+src/runtime/shorten.c	49	backmux_shorten_word	external	int backmux_shorten_word(const char *word, bool lone, const char *const *verbs, size_t nverbs, const char **verb_out, char *name_out, size_t name_n)	include/backmux/runtime.h
+src/runtime/signal.c	164	backmux_signal_one_timeout	external	int backmux_signal_one_timeout(const struct backmux_store *store, const char *id, int sig, int graceful, bool print_cmd, int timeout, bool *already_done)	include/backmux/runtime_internal.h
+src/runtime/signal.c	255	backmux_signal_one	external	int backmux_signal_one(const struct backmux_store *store, const char *id, int sig, int graceful, bool print_cmd, bool *already_done)	include/backmux/runtime_internal.h
+src/runtime/signal.c	260	backmux_cmd_signal_action	external	int backmux_cmd_signal_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *command, int argc, char **argv, int sig, bool graceful, bool all, bool print_cmd)	include/backmux/runtime.h
+src/runtime/signal.c	370	backmux_resolve_single	external	int backmux_resolve_single(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *command, const char *verb, const char *token, struct backmux_resolved_target *out, bool *hit)	include/backmux/runtime_internal.h
+src/runtime/signal.c	393	backmux_load_target_record	external	int backmux_load_target_record(const struct backmux_resolved_target *target, bool need_log, struct backmux_run_record *r, char *path, size_t path_len, bool *ok)	include/backmux/runtime_internal.h
+src/runtime/signal.c	461	backmux_print_run_log	external	int backmux_print_run_log(const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/signal.c	487	backmux_tail_log_until_exit	external	int backmux_tail_log_until_exit(const struct backmux_store *store, const struct backmux_run_record *r, bool from_end, bool follow_until_exit)	include/backmux/runtime_internal.h
+src/runtime/signal.c	656	backmux_follow_launched_call	external	int backmux_follow_launched_call(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_run_record *r, const char *label, int notify_fd, int live_fd)	include/backmux/runtime_internal.h
+src/runtime/signal.c	715	backmux_cmd_tail_action	external	int backmux_cmd_tail_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *id_token)	include/backmux/runtime.h
+src/runtime/signal.c	736	backmux_cmd_tail_if_call	external	int backmux_cmd_tail_if_call(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *word)	include/backmux/runtime.h
+src/runtime/signal_many.c	128	backmux_signal_targets	external	int backmux_signal_targets(const struct backmux_invocation *inv, struct backmux_resolved_target *targets, int ntargets, const char *command, int sig, bool graceful, bool print_cmd)	include/backmux/runtime_internal.h
+src/runtime/start.c	220	backmux_perform_start_options	external	int backmux_perform_start_options(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_start_options *opts)	include/backmux/runtime.h
+src/runtime/start_remote.c	22	remote_put_quoted	external	int remote_put_quoted(char *dst, size_t n, size_t *at, const char *word)	src/runtime/remote_internal.h
+src/runtime/start_remote.c	135	backmux_start_remote	external	int backmux_start_remote(const struct backmux_invocation *inv, const struct backmux_store *store, const struct backmux_start_options *opts)	include/backmux/runtime.h
+src/runtime/start_remote.c	173	backmux_remote_unconfirmed	external	void backmux_remote_unconfirmed(const struct backmux_run_record *r)	include/backmux/runtime.h
+src/runtime/start_store.c	13	backmux_start_target_is_within_invoking_home	external	bool backmux_start_target_is_within_invoking_home(const struct backmux_invocation *inv, bool owned, const char *command, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/start_store.c	65	backmux_ensure_start_store_for_command	external	int backmux_ensure_start_store_for_command(const struct backmux_invocation *inv, bool requested_system, bool owned, const char *command, int argc, char **argv, struct backmux_store *store)	include/backmux/runtime.h
+src/runtime/state.c	13	backmux_report_session_escapees	external	void backmux_report_session_escapees(const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/state.c	151	backmux_eval_state	external	enum run_state backmux_eval_state(const struct backmux_run_record *r, const char *current_boot)	include/backmux/runtime_internal.h
+src/runtime/state.c	155	backmux_call_records_exit	external	bool backmux_call_records_exit(const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/state.c	159	backmux_call_elsewhere	external	bool backmux_call_elsewhere(const struct backmux_run_record *r, const char *current_boot)	include/backmux/runtime_internal.h
+src/runtime/state.c	165	backmux_rollback_spawned_group	external	void backmux_rollback_spawned_group(pid_t pid, pid_t pgid)	include/backmux/runtime_internal.h
+src/runtime/state.c	197	backmux_wait_target_group_gone	external	bool backmux_wait_target_group_gone(const struct backmux_run_record *r, int timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/state.c	230	backmux_wait_session_gone	external	void backmux_wait_session_gone(pid_t sid, int timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/state.c	254	backmux_target_session_live	external	bool backmux_target_session_live(const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/state.c	267	backmux_deliver_session_signal	external	int backmux_deliver_session_signal(const struct backmux_run_record *r, int sig, bool *already_done)	include/backmux/runtime_internal.h
+src/runtime/state.c	284	backmux_wait_target_session_gone	external	bool backmux_wait_target_session_gone(const struct backmux_run_record *r, int timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/state.c	308	backmux_kill_target_session	external	bool backmux_kill_target_session(const struct backmux_run_record *r, int timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/state.c	344	backmux_after_signal	external	bool backmux_after_signal(const struct backmux_run_record *r, int sig, int graceful, int timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/state.c	355	backmux_state_str	external	const char *backmux_state_str(enum run_state s)	include/backmux/runtime_internal.h
+src/runtime/stats.c	201	backmux_cmd_stats_action	external	int backmux_cmd_stats_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/top.c	72	backmux_cmd_top	external	int backmux_cmd_top(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv)	include/backmux/runtime.h
+src/runtime/wait_record.c	10	backmux_record_watch_init	external	void backmux_record_watch_init(struct backmux_record_watch *rw, const char *record_dir)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	18	backmux_record_watch_pid	external	pid_t backmux_record_watch_pid(const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	23	backmux_record_watch_arm	external	bool backmux_record_watch_arm(struct backmux_record_watch *rw, pid_t pid)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	37	backmux_record_watch_wait	external	void backmux_record_watch_wait(struct backmux_record_watch *rw, int64_t left_ms)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	50	backmux_wait_program_gone	external	void backmux_wait_program_gone(const struct backmux_run_record *r)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	66	backmux_record_watch_close	external	void backmux_record_watch_close(struct backmux_record_watch *rw)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	73	backmux_wait_record_exit	external	int backmux_wait_record_exit(const struct backmux_store *store, const char *id, const char *label, long timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	147	backmux_auto_remove_settle	external	void backmux_auto_remove_settle(const struct backmux_store *store, const char *id, int timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	192	backmux_wait_token_exit	external	int backmux_wait_token_exit(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, const char *token, long timeout_ms)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	219	backmux_signal_pipe_open	external	int backmux_signal_pipe_open(int fds[2])	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	235	backmux_signal_pipe_send	external	void backmux_signal_pipe_send(int fd, char b)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	255	backmux_mark_finished_and_notify	external	void backmux_mark_finished_and_notify(const struct backmux_store *store, const char *id, int status, pid_t pid, int record_ready_fd, int done_fd)	include/backmux/runtime_internal.h
+src/runtime/wait_record.c	290	backmux_foreground_exit_status	external	int backmux_foreground_exit_status(const struct backmux_store *store, const char *id)	include/backmux/runtime_internal.h
+src/sandbox/sandbox_env.c	29	backmux_sandbox_filter_env_cfg	external	void backmux_sandbox_filter_env_cfg(const struct backmux_sandbox_cfg *cfg)	include/backmux/sandbox.h
+src/sandbox/sandbox_env.c	110	backmux_sandbox_filter_env	external	void backmux_sandbox_filter_env(void)	include/backmux/sandbox.h
+src/sandbox/sandbox_env.c	114	backmux_sandbox_close_extra_fds_keep2	external	void backmux_sandbox_close_extra_fds_keep2(int keep1, int keep2)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_env.c	155	backmux_sandbox_close_extra_fds	external	void backmux_sandbox_close_extra_fds(int keep_fd)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_harness.c	135	backmux_sandbox_apply_harness_paths	external	int backmux_sandbox_apply_harness_paths(struct backmux_sandbox_cfg *cfg, int argc, char *const *argv, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_harness_fs.c	97	backmux_sandbox_harness_ensure_dir	external	int backmux_sandbox_harness_ensure_dir(const char *base_dir, const char *rel_path, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_harness_fs.c	105	backmux_sandbox_harness_ensure_placeholder	external	int backmux_sandbox_harness_ensure_placeholder(const char *base_dir, const char *name, int kind, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_harness_fs.c	156	backmux_sandbox_harness_ensure_file	external	int backmux_sandbox_harness_ensure_file(const char *home, const char *rel_path, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_harness_fs.c	205	backmux_sandbox_harness_check_file	external	int backmux_sandbox_harness_check_file(const char *home, const char *rel_path, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_landlock.c	27	backmux_sandbox_linux_landlock_scope	external	int backmux_sandbox_linux_landlock_scope(char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux.c	154	backmux_sandbox_apply	external	int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_linux.c	184	backmux_sandbox_exec	external	int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd, const char *exec_path, char *const *argv, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_linux.c	209	backmux_sandbox_probe_userns	external	int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_linux.c	279	backmux_sandbox_probe_userns	external	int backmux_sandbox_probe_userns(const struct backmux_sandbox_cfg *cfg, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_linux_exec.c	211	backmux_sandbox_linux_mount_exec	external	int backmux_sandbox_linux_mount_exec(const struct backmux_sandbox_cfg *cfg, const char *newroot, const char *mounted_root, const char *exec_path, char *const *argv, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_git.c	260	backmux_sandbox_linux_mount_cwd_and_git	external	int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cfg, const char *newroot, char *mounted_root, size_t mounted_cap, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_git_priv.c	14	backmux_sandbox_git_open_nofollow_read	external	int backmux_sandbox_git_open_nofollow_read(const char *path, bool want_dir, struct stat *st_out)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_git_priv.c	39	backmux_sandbox_git_read_small_text	external	int backmux_sandbox_git_read_small_text(const char *path, char *buf, size_t cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_git_priv.c	130	backmux_sandbox_git_mount_private_file	external	int backmux_sandbox_git_mount_private_file(const char *stage_dir, int *counter, const char *host_path, const char *newroot, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_git_priv.c	168	backmux_sandbox_git_mount_private_dir	external	int backmux_sandbox_git_mount_private_dir(const char *host_path, const char *newroot, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_home.c	91	backmux_sandbox_home_create	external	int backmux_sandbox_home_create(const struct backmux_sandbox_cfg *cfg, char *home_dir, size_t home_cap, char *root_dir, size_t root_cap, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_home.c	137	backmux_sandbox_home_cleanup	external	void backmux_sandbox_home_cleanup(const char *home_dir, const char *root_dir)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_home.c	192	backmux_sandbox_linux_mount_home_cwd	external	int backmux_sandbox_linux_mount_home_cwd(const struct backmux_sandbox_cfg *cfg, const char *newroot, char *dst_home, size_t dst_cap, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_home.c	230	backmux_sandbox_linux_mount_toolchains_ro	external	int backmux_sandbox_linux_mount_toolchains_ro(const struct backmux_sandbox_cfg *cfg, const char *newroot, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_net.c	132	backmux_sandbox_net_close	external	void backmux_sandbox_net_close(struct backmux_sandbox_net_bridge *b)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_net.c	147	backmux_sandbox_net_setup	external	int backmux_sandbox_net_setup(struct backmux_sandbox_net_bridge *b, const struct backmux_sandbox_cfg *cfg, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_net.c	202	backmux_sandbox_net_apply_env	external	void backmux_sandbox_net_apply_env(uint16_t proxy_port)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_net.c	337	backmux_sandbox_net_loop	external	void backmux_sandbox_net_loop(struct backmux_sandbox_net_bridge *b, pid_t work_pid, int *work_status, bool *have_work_status)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_paths.c	10	backmux_sandbox_preserve_mount_flags	external	unsigned long backmux_sandbox_preserve_mount_flags(const char *path)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_paths.c	36	backmux_sandbox_open_nofollow	external	int backmux_sandbox_open_nofollow(const char *path, bool want_dir)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_paths.c	84	backmux_sandbox_mkdir_p	external	int backmux_sandbox_mkdir_p(const char *path, mode_t mode)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_paths.c	105	backmux_sandbox_join_newroot	external	int backmux_sandbox_join_newroot(const char *newroot, const char *abs_path, char *out, size_t cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_paths.c	180	backmux_sandbox_bind_mount_fd	external	int backmux_sandbox_bind_mount_fd(int src_fd, bool is_dir, const char *dst, bool ro, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_paths.c	201	backmux_sandbox_bind_mount_path	external	int backmux_sandbox_bind_mount_path(const char *src, const char *dst, bool ro, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_pid.c	112	backmux_sandbox_linux_pid_exec	external	int backmux_sandbox_linux_pid_exec(const struct backmux_sandbox_cfg *cfg, const char *home_dir, const char *root_dir, int keep_fd, const char *exec_path, char *const *argv, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_root.c	280	backmux_sandbox_linux_root	external	int backmux_sandbox_linux_root(const struct backmux_sandbox_cfg *cfg, const char *private_home, const char *newroot_mp, const char *exec_path, char *const *argv, bool with_pidns, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_rw_root.c	8	backmux_sandbox_is_under_rw_root	external	bool backmux_sandbox_is_under_rw_root(const struct backmux_sandbox_cfg *cfg, const char *p)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_rw_root.c	408	backmux_sandbox_linux_rw_roots	external	int backmux_sandbox_linux_rw_roots(const struct backmux_sandbox_cfg *cfg, const char *newroot, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_tmpfs_root.c	10	backmux_sandbox_is_under_tmpfs_root	external	bool backmux_sandbox_is_under_tmpfs_root(const struct backmux_sandbox_cfg *cfg, const char *p)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_tmpfs_root.c	59	backmux_sandbox_copy_seed_to_path	external	int backmux_sandbox_copy_seed_to_path(const char *src, const char *dst, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_tmpfs_root.c	321	backmux_sandbox_project_dir_tmpfs	external	int backmux_sandbox_project_dir_tmpfs(const char *host_dir, const char *dst_dir, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_linux_tmpfs_root.c	411	backmux_sandbox_linux_tmpfs_roots	external	int backmux_sandbox_linux_tmpfs_roots(const struct backmux_sandbox_cfg *cfg, const char *newroot, char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_macos.c	337	backmux_sandbox_apply	external	int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_macos.c	350	backmux_sandbox_exec	external	int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd, const char *exec_path, char *const *argv, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_seccomp.c	68	backmux_sandbox_linux_seccomp	external	int backmux_sandbox_linux_seccomp(char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_seccomp.c	242	backmux_sandbox_linux_seccomp	external	int backmux_sandbox_linux_seccomp(char *err, size_t err_cap)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_spec.c	7	backmux_sandbox_set_err	external	void backmux_sandbox_set_err(char *err, size_t err_cap, const char *fmt, ...)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_spec.c	15	backmux_sandbox_is_root	external	bool backmux_sandbox_is_root(void)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_spec.c	37	backmux_sandbox_path_is_under	external	bool backmux_sandbox_path_is_under(const char *path, const char *prefix)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_spec.c	64	backmux_sandbox_cwd_is_home	external	bool backmux_sandbox_cwd_is_home(const struct backmux_sandbox_cfg *cfg)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_spec.c	115	backmux_sandbox_is_dangerous_host_path	external	bool backmux_sandbox_is_dangerous_host_path(const struct backmux_sandbox_cfg *cfg, const char *path, const char **reason_out)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_spec.c	120	backmux_sandbox_is_dangerous_cwd	external	bool backmux_sandbox_is_dangerous_cwd(const struct backmux_sandbox_cfg *cfg, const char *path, const char **reason_out)	src/sandbox/sandbox_internal.h
+src/sandbox/sandbox_spec.c	125	backmux_sandbox_parse_mount	external	int backmux_sandbox_parse_mount(const char *spec, struct backmux_sandbox_mount *out, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_spec.c	190	backmux_sandbox_validate_tmpfs	external	int backmux_sandbox_validate_tmpfs(const char *path, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_spec.c	214	backmux_sandbox_validate_network	external	int backmux_sandbox_validate_network(const char *net, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_spec.c	245	backmux_sandbox_parse_port	external	int backmux_sandbox_parse_port(const char *spec, struct backmux_sandbox_port *out, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_spec.c	305	backmux_sandbox_validate_cfg	external	int backmux_sandbox_validate_cfg(const struct backmux_sandbox_cfg *cfg, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_stub.c	6	backmux_sandbox_apply	external	int backmux_sandbox_apply(const struct backmux_sandbox_cfg *cfg, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/sandbox/sandbox_stub.c	14	backmux_sandbox_exec	external	int backmux_sandbox_exec(const struct backmux_sandbox_cfg *cfg, int keep_fd, const char *exec_path, char *const *argv, char *err, size_t err_cap)	include/backmux/sandbox.h
+src/screen/history_frame.c	63	backmux_recording_snapshot	external	bool backmux_recording_snapshot(const th_state *s, struct backmux_snapshot *out)	include/backmux/recording.h
+src/screen/lines.c	18	backmux_lines_init	external	void backmux_lines_init(struct backmux_lines *l, uint8_t *cells, int w, int h)	include/backmux/screen.h
+src/screen/lines.c	29	backmux_lines_arm	external	int backmux_lines_arm(const struct backmux_lines *l, int x, int y, unsigned dir)	include/backmux/screen.h
+src/screen/lines.c	41	backmux_lines_hline	external	void backmux_lines_hline(struct backmux_lines *l, int y, int x0, int x1, int weight)	include/backmux/screen.h
+src/screen/lines.c	52	backmux_lines_vline	external	void backmux_lines_vline(struct backmux_lines *l, int x, int y0, int y1, int weight)	include/backmux/screen.h
+src/screen/lines.c	63	backmux_lines_rect	external	void backmux_lines_rect(struct backmux_lines *l, int x, int y, int w, int h, int weight)	include/backmux/screen.h
+src/screen/lines.c	71	backmux_lines_cut	external	void backmux_lines_cut(struct backmux_lines *l, int x, int y, int w, int h)	include/backmux/screen.h
+src/screen/lines.c	83	backmux_lines_weight	external	int backmux_lines_weight(const struct backmux_lines *l, int x, int y)	include/backmux/screen.h
+src/screen/lines.c	92	backmux_line_piece	external	uint32_t backmux_line_piece(int up, int down, int left, int right)	include/backmux/screen.h
+src/screen/lines.c	108	backmux_lines_piece	external	uint32_t backmux_lines_piece(const struct backmux_lines *l, int x, int y)	include/backmux/screen.h
+src/screen/links.c	47	backmux_screen_init_links	external	void backmux_screen_init_links(struct backmux_screen *s)	src/screen/screen_impl.h
+src/screen/links.c	52	backmux_screen_free_links	external	void backmux_screen_free_links(struct backmux_screen *s)	src/screen/screen_impl.h
+src/screen/links.c	59	backmux_screen_link	external	const char *backmux_screen_link(const struct backmux_screen *s, unsigned id)	include/backmux/screen.h
+src/screen/marks.c	24	backmux_marks	external	const uint32_t *backmux_marks(uint32_t id)	include/backmux/screen.h
+src/screen/marks.c	33	backmux_marks_of	external	uint32_t backmux_marks_of(const uint32_t *chars, size_t n)	include/backmux/screen.h
+src/screen/marks.c	43	backmux_marks_add	external	uint32_t backmux_marks_add(uint32_t id, uint32_t cp)	include/backmux/screen.h
+src/screen/marks.c	53	backmux_cell_utf8	external	size_t backmux_cell_utf8(const struct backmux_cell *c, char *buf)	include/backmux/screen.h
+src/screen/render.c	374	backmux_glyph_pixels	external	void backmux_glyph_pixels(const struct backmux_cell *cell, uint8_t ink[2][16])	include/backmux/screen.h
+src/screen/render.c	496	backmux_render_options_init	external	void backmux_render_options_init(struct backmux_render_options *o)	include/backmux/screen.h
+src/screen/render.c	581	backmux_snapshot_render_rgb	external	int backmux_snapshot_render_rgb(const struct backmux_snapshot *snap, const struct backmux_render_options *o, uint8_t **rgb_out, int *w_out, int *h_out)	include/backmux/screen.h
+src/screen/render.c	591	backmux_snapshot_write_png	external	int backmux_snapshot_write_png(const struct backmux_snapshot *snap, const struct backmux_render_options *o, FILE *f)	include/backmux/screen.h
+src/screen/render_png.c	172	backmux_render_write_png_scanlines	external	int backmux_render_write_png_scanlines(uint8_t *px, int w, int h, FILE *f)	
+src/screen/screen.c	66	backmux_screen_new	external	struct backmux_screen *backmux_screen_new(int rows, int cols)	include/backmux/screen.h
+src/screen/screen.c	100	backmux_screen_free	external	void backmux_screen_free(struct backmux_screen *s)	include/backmux/screen.h
+src/screen/screen.c	111	backmux_screen_feed	external	void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n)	include/backmux/screen.h
+src/screen/screen.c	115	backmux_screen_resize	external	void backmux_screen_resize(struct backmux_screen *s, int rows, int cols)	include/backmux/screen.h
+src/screen/screen.c	119	backmux_screen_row_continues	external	bool backmux_screen_row_continues(const struct backmux_screen *s, int row)	include/backmux/screen.h
+src/screen/screen.c	124	backmux_screen_size	external	void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols)	include/backmux/screen.h
+src/screen/screen.c	128	backmux_screen_modes	external	void backmux_screen_modes(const struct backmux_screen *s, struct backmux_screen_modes *m)	include/backmux/screen.h
+src/screen/screen.c	143	backmux_screen_take_output	external	size_t backmux_screen_take_output(struct backmux_screen *s, char *buf, size_t cap)	include/backmux/screen.h
+src/screen/screen.c	152	backmux_screen_discard_output	external	void backmux_screen_discard_output(struct backmux_screen *s)	include/backmux/screen.h
+src/screen/screen.c	156	backmux_screen_title	external	const char *backmux_screen_title(const struct backmux_screen *s)	include/backmux/screen.h
+src/screen/screen.c	160	backmux_screen_cursor_style	external	int backmux_screen_cursor_style(const struct backmux_screen *s)	include/backmux/screen.h
+src/screen/screen.c	166	backmux_screen_take_bells	external	unsigned backmux_screen_take_bells(struct backmux_screen *s)	include/backmux/screen.h
+src/screen/screen.c	172	backmux_char_width	external	int backmux_char_width(uint32_t cp)	include/backmux/screen.h
+src/screen/screen.c	230	backmux_screen_send_key	external	int backmux_screen_send_key(struct backmux_screen *s, const char *name)	include/backmux/screen.h
+src/screen/screen.c	268	backmux_screen_send_paste	external	void backmux_screen_send_paste(struct backmux_screen *s, const char *text, size_t n)	include/backmux/screen.h
+src/screen/screen.c	274	backmux_screen_send_mouse	external	int backmux_screen_send_mouse(struct backmux_screen *s, const char *action, int button, int row, int col)	include/backmux/screen.h
+src/screen/screen.c	306	backmux_screen_mouse_event	external	void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_event ev, int button, int row, int col, int mods)	include/backmux/screen.h
+src/screen/screen.c	330	backmux_screen_snapshot	external	int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out)	include/backmux/screen.h
+src/screen/screen.c	356	backmux_snapshot_free	external	void backmux_snapshot_free(struct backmux_snapshot *snap)	include/backmux/screen.h
+src/screen/screen.c	364	backmux_utf8_encode	external	size_t backmux_utf8_encode(uint32_t cp, char *out, size_t n)	include/backmux/screen.h
+src/screen/screen.c	392	backmux_snapshot_row_text	external	void backmux_snapshot_row_text(const struct backmux_snapshot *snap, int row, char *out, size_t n)	include/backmux/screen.h
+src/screen/screen.c	413	backmux_snapshot_write_text	external	int backmux_snapshot_write_text(const struct backmux_snapshot *snap, FILE *f, bool ruler)	include/backmux/screen.h
+src/screen/screen.c	512	backmux_snapshot_row_ansi	external	int backmux_snapshot_row_ansi(const struct backmux_snapshot *snap, int row, char **buf, size_t *len, size_t *cap)	include/backmux/screen.h
+src/screen/screen.c	556	backmux_snapshot_repaint	external	int backmux_snapshot_repaint(const struct backmux_snapshot *snap, char **buf, size_t *len, size_t *cap)	include/backmux/screen.h
+src/screen/screen_hooks.c	54	backmux_screen_init_selection	external	void backmux_screen_init_selection(struct backmux_screen *s)	src/screen/screen_impl.h
+src/screen/screen_hooks.c	58	backmux_screen_take_clipboard	external	bool backmux_screen_take_clipboard(struct backmux_screen *s, char **out, size_t *len)	include/backmux/screen.h
+src/screen/screen_hooks.c	74	backmux_screen_cell_of	external	void backmux_screen_cell_of(const struct backmux_screen *s, const VTermScreenCell *vc, struct backmux_cell *hc)	src/screen/screen_impl.h
+src/screen/screen_hooks.c	176	backmux_screen_cursor	external	void backmux_screen_cursor(const struct backmux_screen *s, int *row, int *col)	include/backmux/screen.h
+src/screen/screen_hooks.c	187	backmux_screen_set_hooks	external	void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_screen_hooks *hooks, void *ctx)	include/backmux/screen.h
+src/screen/screen_hooks.c	199	backmux_screen_palette	external	void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3])	include/backmux/screen.h
+src/screen/snapshot_format.c	39	backmux_snapshot_serialize	external	int backmux_snapshot_serialize(const struct backmux_snapshot *snap, unsigned char **out, size_t *out_len)	include/backmux/screen.h
+src/screen/snapshot_format.c	108	backmux_snapshot_parse	external	int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_snapshot *snap)	include/backmux/screen.h
+src/shim/holder.c	349	shim_holder_run	external	_Noreturn void shim_holder_run(const struct shim_start *s, int ready)	src/shim/shim.h
+src/shim/main.c	129	main	external	int main(void)	
+src/shim/spool.c	12	spool_open	external	int spool_open(struct spool *s)	src/shim/shim.h
+src/shim/spool.c	35	spool_append	external	int spool_append(struct spool *s, unsigned char type, const void *head, size_t hn, const void *body, size_t bn)	src/shim/shim.h
+src/shim/spool.c	49	spool_read	external	ssize_t spool_read(const struct spool *s, uint64_t at, void *buf, size_t cap)	src/shim/shim.h
+src/shim/spool.c	67	spool_ack	external	void spool_ack(struct spool *s, uint64_t upto)	src/shim/shim.h
+src/shim/th5.c	76	th5_spool_collect	external	void th5_spool_collect(struct th5_spool *t, struct spool *log, bool finished)	src/shim/shim.h
+src/shim/tunnel.c	15	shim_tunnel_init	external	void shim_tunnel_init(struct shim_tunnel *t)	src/shim/shim.h
+src/shim/tunnel.c	34	shim_tunnel_close_all	external	void shim_tunnel_close_all(struct shim_tunnel *t)	src/shim/shim.h
+src/shim/tunnel.c	147	shim_tunnel_frame	external	void shim_tunnel_frame(struct shim_tunnel *t, struct remote_link *link, const struct remote_frame *f)	src/shim/shim.h
+src/shim/tunnel.c	162	shim_tunnel_poll_fill	external	int shim_tunnel_poll_fill(const struct shim_tunnel *t, struct pollfd *p, int *map, int max_fds, bool allow_read)	src/shim/shim.h
+src/shim/tunnel.c	183	shim_tunnel_poll_handle	external	void shim_tunnel_poll_handle(struct shim_tunnel *t, struct remote_link *link, const struct pollfd *p, const int *map, int nfds)	src/shim/shim.h
+src/shim/tunnel.c	311	shim_tunnel_find_listen_port	external	uint16_t shim_tunnel_find_listen_port(pid_t child_pgid)	src/shim/shim.h
+src/shim/tunnel.c	321	shim_tunnel_find_listen_port	external	uint16_t shim_tunnel_find_listen_port(pid_t child_pgid)	src/shim/shim.h
+src/store/approvals.c	10	backmux_approval_valid_id	external	bool backmux_approval_valid_id(const char *id)	include/backmux/approvals.h
+src/store/approvals.c	21	backmux_approval_dir	external	int backmux_approval_dir(const struct backmux_store *store, char *out, size_t n)	include/backmux/approvals.h
+src/store/approvals.c	26	backmux_approval_req_path	external	int backmux_approval_req_path(const struct backmux_store *store, const char *id, char *out, size_t n)	include/backmux/approvals.h
+src/store/approvals.c	31	backmux_approval_dec_path	external	int backmux_approval_dec_path(const struct backmux_store *store, const char *id, char *out, size_t n)	include/backmux/approvals.h
+src/store/approvals.c	36	backmux_approval_url_host	external	int backmux_approval_url_host(const char *url, char *out, size_t n)	include/backmux/approvals.h
+src/store/approvals.c	97	backmux_approval_write_req	external	int backmux_approval_write_req(const struct backmux_store *store, const struct backmux_approval_req *req)	include/backmux/approvals.h
+src/store/approvals.c	138	backmux_approval_read_req	external	int backmux_approval_read_req(const struct backmux_store *store, const char *id, struct backmux_approval_req *out)	include/backmux/approvals.h
+src/store/approvals.c	161	backmux_approval_read_decision	external	int backmux_approval_read_decision(const struct backmux_store *store, const char *id, struct backmux_approval_decision *out)	include/backmux/approvals.h
+src/store/approvals.c	180	backmux_approval_cleanup	external	void backmux_approval_cleanup(const struct backmux_store *store, const char *id)	include/backmux/approvals.h
+src/store/artifacts.c	5	backmux_unlink_log_artifacts	external	void backmux_unlink_log_artifacts(const char *log_path)	include/backmux/store.h
+src/store/artifacts.c	20	backmux_recording_suffix	external	bool backmux_recording_suffix(const char *suffix)	include/backmux/store.h
+src/store/artifacts.c	28	backmux_recording_duplicate	external	bool backmux_recording_duplicate(int dir, const char *name, const struct stat *st)	include/backmux/store.h
+src/store/artifacts.c	41	backmux_recording_exists	external	bool backmux_recording_exists(const struct backmux_store *store, const char *id)	include/backmux/store.h
+src/store/artifacts.c	48	backmux_recording_disk_bytes	external	int backmux_recording_disk_bytes(const struct backmux_store *store, uint64_t *bytes)	include/backmux/store.h
+src/store/artifacts.c	139	backmux_sweep_auth_wraps	external	void backmux_sweep_auth_wraps(const char *store_base)	include/backmux/store.h
+src/store/atomic.c	11	backmux_atomic_write_json	external	int backmux_atomic_write_json(const char *dir, const char *final_name, mode_t mode, bool chown_root, backmux_json_emit_fn emit, void *ctx, char *out_path, size_t out_n)	src/store/store_internal.h
+src/store/atomic.c	66	backmux_store_lock	external	int backmux_store_lock(const char *record_dir)	include/backmux/store.h
+src/store/atomic.c	78	backmux_store_unlock	external	void backmux_store_unlock(int fd)	include/backmux/store.h
+src/store/chat_log.c	16	backmux_chat_path	external	int backmux_chat_path(const struct backmux_store *s, const char *name, const char *what, char *out, size_t n)	include/backmux/store.h
+src/store/chat_log.c	24	backmux_chat_log_line	external	void backmux_chat_log_line(const struct backmux_store *s, const char *name, bool mine, const char *peer, const char *text, size_t len)	include/backmux/store.h
+src/store/chat_log.c	58	backmux_chat_log_inbox	external	void backmux_chat_log_inbox(const struct backmux_store *s, const char *inbox, const char *into, off_t from)	include/backmux/store.h
+src/store/history.c	6	backmux_process_keep_running	external	bool backmux_process_keep_running(const struct backmux_run_record *r)	include/backmux/store.h
+src/store/history.c	17	backmux_history_read	external	int backmux_history_read(const struct backmux_store *store, const char *id, struct backmux_history *history)	include/backmux/store.h
+src/store/history.c	39	backmux_history_write	external	int backmux_history_write(const struct backmux_store *store, const char *id, const struct backmux_history *history)	include/backmux/store.h
+src/store/history.c	47	backmux_media_exists	external	bool backmux_media_exists(const struct backmux_store *store, const char *id, const char *suffix)	include/backmux/store.h
+src/store/history.c	55	backmux_history_retain_name	external	int backmux_history_retain_name(const struct backmux_store *store, const struct backmux_run_record *r)	include/backmux/store.h
+src/store/history.c	79	backmux_coverage_read	external	struct backmux_coverage backmux_coverage_read(const struct backmux_store *store, const char *id)	include/backmux/store.h
+src/store/history.c	88	backmux_coverage_print	external	void backmux_coverage_print(FILE *out, const struct backmux_coverage *c)	include/backmux/store.h
+src/store/inbox.c	36	backmux_inbox_dir	external	int backmux_inbox_dir(const struct backmux_store *s, char *out, size_t n)	include/backmux/store.h
+src/store/inbox.c	53	backmux_inbox_live_left_s	external	long backmux_inbox_live_left_s(const struct backmux_store *s, const char *name)	include/backmux/store.h
+src/store/inbox.c	64	backmux_inbox_live	external	bool backmux_inbox_live(const struct backmux_store *s, const char *name)	include/backmux/store.h
+src/store/inbox.c	68	backmux_inbox_msgs_path	external	int backmux_inbox_msgs_path(const struct backmux_store *s, const char *name, char *out, size_t n)	include/backmux/store.h
+src/store/inbox.c	72	backmux_inbox_touch	external	void backmux_inbox_touch(const struct backmux_store *s, const char *name)	include/backmux/store.h
+src/store/inbox.c	87	backmux_inbox_owner	external	int backmux_inbox_owner(const struct backmux_store *s, const char *name, char *program, size_t n)	include/backmux/store.h
+src/store/inbox.c	100	backmux_inbox_find	external	int backmux_inbox_find(const struct backmux_store *s, const char *key, char *name, size_t n)	include/backmux/store.h
+src/store/inbox.c	134	backmux_inbox_claim	external	int backmux_inbox_claim(const struct backmux_store *s, const char *name, const char *key)	include/backmux/store.h
+src/store/inbox.c	150	backmux_inbox_person_key	external	void backmux_inbox_person_key(char *key, size_t n)	include/backmux/store.h
+src/store/inbox.c	155	backmux_inbox_renamed	external	bool backmux_inbox_renamed(const struct backmux_store *s, const char *name)	include/backmux/store.h
+src/store/inbox.c	165	backmux_inbox_rename	external	int backmux_inbox_rename(const struct backmux_store *s, const char *from, const char *to, const char *key)	include/backmux/store.h
+src/store/inbox.c	191	backmux_inbox_release	external	void backmux_inbox_release(const struct backmux_store *s, const char *name)	include/backmux/store.h
+src/store/inbox.c	195	backmux_inbox_deliver	external	int backmux_inbox_deliver(const struct backmux_store *s, const char *name, const char *from, const char *text, size_t len)	include/backmux/store.h
+src/store/inbox.c	243	backmux_inbox_size	external	off_t backmux_inbox_size(const struct backmux_store *s, const char *name)	include/backmux/store.h
+src/store/inbox.c	250	backmux_inbox_read	external	int backmux_inbox_read(const struct backmux_store *s, const char *name, off_t from_off, off_t *end_off, backmux_inbox_fn fn, void *ctx)	include/backmux/store.h
+src/store/inbox.c	311	backmux_inbox_seen	external	off_t backmux_inbox_seen(const struct backmux_store *s, const char *name)	include/backmux/store.h
+src/store/inbox.c	322	backmux_inbox_mark_seen	external	int backmux_inbox_mark_seen(const struct backmux_store *s, const char *name, off_t off)	include/backmux/store.h
+src/store/layout.c	22	backmux_init_user_store_from_home	external	int backmux_init_user_store_from_home(const char *home, struct backmux_store *store)	include/backmux/store.h
+src/store/layout.c	40	backmux_ensure_user_store_for_current_user	external	int backmux_ensure_user_store_for_current_user(struct backmux_store *store)	include/backmux/store.h
+src/store/layout.c	52	backmux_ensure_invoking_user_store	external	int backmux_ensure_invoking_user_store(const struct backmux_invocation *inv, struct backmux_store *store)	include/backmux/store.h
+src/store/layout.c	74	backmux_init_system_store	external	int backmux_init_system_store(struct backmux_store *store)	include/backmux/store.h
+src/store/layout.c	91	backmux_ensure_system_store	external	int backmux_ensure_system_store(struct backmux_store *store)	include/backmux/store.h
+src/store/layout_records.c	24	backmux_record_json_line	external	char *backmux_record_json_line(const char *record_dir, const char *id)	include/backmux/store.h
+src/store/layout_records.c	112	backmux_layouts_drop_record	external	void backmux_layouts_drop_record(const char *home, const char *id)	include/backmux/store.h
+src/store/layout_records.c	134	backmux_layouts_forget	external	int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap)	include/backmux/store.h
+src/store/layout_records.c	172	backmux_layouts_put_record	external	void backmux_layouts_put_record(const char *home, const char *record_dir, const char *id)	include/backmux/store.h
+src/store/lifecycle.c	96	backmux_reserve_run_id	external	int backmux_reserve_run_id(const struct backmux_store *store, const char *resolved_exec_path, int argc, char **argv, const char *cwd, int64_t start_unix_ns, char out_id[ID_STR_LEN])	include/backmux/store.h
+src/store/lifecycle.c	109	backmux_abort_run_reservation	external	void backmux_abort_run_reservation(const struct backmux_store *store, const char *id)	include/backmux/store.h
+src/store/lifecycle.c	117	backmux_claim_existing_run	external	int backmux_claim_existing_run(const struct backmux_store *store, const char *id)	include/backmux/store.h
+src/store/lifecycle.c	145	backmux_release_existing_run	external	void backmux_release_existing_run(const struct backmux_store *store, const char *id, int fd)	include/backmux/store.h
+src/store/lifecycle.c	161	backmux_existing_run_claimed	external	bool backmux_existing_run_claimed(const struct backmux_store *store, const char *id)	include/backmux/store.h
+src/store/lifecycle.c	177	backmux_free_run_record	external	void backmux_free_run_record(struct backmux_run_record *r)	include/backmux/store.h
+src/store/lifecycle.c	230	backmux_mark_run_finished	external	int backmux_mark_run_finished(const struct backmux_store *store, const char *id, int status, pid_t pid)	
+src/store/lifecycle.c	302	backmux_mark_run_finished_wait	external	int backmux_mark_run_finished_wait(const struct backmux_store *store, const char *id, int status, pid_t pid, int timeout_ms)	include/backmux/store.h
+src/store/names.c	49	backmux_run_name_exists	external	int backmux_run_name_exists(const struct backmux_store *store, const char *name, const char *ignore_id)	include/backmux/store.h
+src/store/names.c	69	backmux_pick_run_name_locked	external	int backmux_pick_run_name_locked(const struct backmux_store *store, const char *id, const char *requested, char out[ALIAS_MAX_LEN + 1])	include/backmux/store.h
+src/store/names.c	117	backmux_generate_run_name_for_id	external	int backmux_generate_run_name_for_id(const struct backmux_store *store, const char *id, const char *requested, char out[ALIAS_MAX_LEN + 1])	include/backmux/store.h
+src/store/networks.c	29	backmux_net_list_free	external	void backmux_net_list_free(struct backmux_net_list *list)	include/backmux/network.h
+src/store/networks.c	66	backmux_network_name_valid	external	bool backmux_network_name_valid(const char *name)	include/backmux/network.h
+src/store/networks.c	77	backmux_network_name_is_builtin	external	bool backmux_network_name_is_builtin(const char *name)	include/backmux/network.h
+src/store/networks.c	107	backmux_network_host_valid	external	bool backmux_network_host_valid(const char *host)	include/backmux/network.h
+src/store/networks.c	128	backmux_network_host_allowed	external	bool backmux_network_host_allowed(const struct backmux_net_list *list, const char *host)	include/backmux/network.h
+src/store/networks.c	162	backmux_networks_dir	external	int backmux_networks_dir(const char *home, char *out, size_t n)	include/backmux/network.h
+src/store/networks.c	168	backmux_allow_d_dir	external	int backmux_allow_d_dir(const char *home, char *out, size_t n)	include/backmux/network.h
+src/store/networks.c	174	backmux_network_file_path	external	int backmux_network_file_path(const char *home, const char *name, char *out, size_t n)	include/backmux/network.h
+src/store/networks.c	248	backmux_network_parse_text	external	int backmux_network_parse_text(const char *text, const char *source, struct backmux_net_list *out, char *err, size_t err_n)	include/backmux/network.h
+src/store/networks.c	265	backmux_network_parse_lines	external	int backmux_network_parse_lines(const char *const *lines, const char *source, struct backmux_net_list *out, char *err, size_t err_n)	include/backmux/network.h
+src/store/networks.c	285	backmux_network_names_free	external	void backmux_network_names_free(char **names, size_t count)	include/backmux/network.h
+src/store/networks.c	344	backmux_network_list_user	external	int backmux_network_list_user(const char *home, char ***names_out, size_t *count_out)	include/backmux/network.h
+src/store/networks.c	350	backmux_network_load	external	int backmux_network_load(const char *home, const char *name, struct backmux_net_list *out, char *err, size_t err_n)	include/backmux/network.h
+src/store/networks.c	429	backmux_network_load_filtered	external	int backmux_network_load_filtered(const char *home, const char *name, const char *const *exclude_sections, size_t exclude_count, struct backmux_net_list *out, char *err, size_t err_n)	include/backmux/network.h
+src/store/networks.c	458	backmux_network_write_atomic	external	int backmux_network_write_atomic(const char *home, const char *name, const char *content, size_t len)	include/backmux/network.h
+src/store/networks.c	479	backmux_network_remove	external	int backmux_network_remove(const char *home, const char *name)	include/backmux/network.h
+src/store/public_index.c	53	backmux_write_public_index_atomic	external	int backmux_write_public_index_atomic(const struct backmux_store *store, const struct backmux_run_record *r, const char *observed_ports_csv)	include/backmux/store.h
+src/store/public_index.c	63	backmux_load_public_index	external	int backmux_load_public_index(const char *path, struct backmux_public_index *pi)	include/backmux/store.h
+src/store/public_index.c	108	backmux_load_public_index_by_id	external	int backmux_load_public_index_by_id(const struct backmux_store *store, const char *id, struct backmux_public_index *pi)	include/backmux/store.h
+src/store/reconcile.c	25	backmux_record_needs_prior_boot_reconcile	external	bool backmux_record_needs_prior_boot_reconcile(const struct backmux_run_record *r, const char *current_boot)	include/backmux/store.h
+src/store/reconcile.c	72	backmux_reconcile_prior_boot_record	external	int backmux_reconcile_prior_boot_record(const struct backmux_store *store, const char *id, const char *current_boot)	include/backmux/store.h
+src/store/reconcile.c	130	backmux_reconcile_prior_boot	external	void backmux_reconcile_prior_boot(const struct backmux_store *store)	include/backmux/store.h
+src/store/record.c	87	backmux_record_init_running	external	void backmux_record_init_running(struct backmux_run_record *r, const char *id, const char *log_path, pid_t pid, pid_t pgid, pid_t sid, int64_t start_unix_ns, int64_t created_unix_ns)	include/backmux/store.h
+src/store/record.c	114	backmux_emit_kv	external	void backmux_emit_kv(FILE *f, bool *first, const char *key)	src/store/store_internal.h
+src/store/record.c	119	backmux_emit_kv_str	external	void backmux_emit_kv_str(FILE *f, bool *first, const char *key, const char *val)	src/store/store_internal.h
+src/store/record.c	152	backmux_record_initial_launch	external	void backmux_record_initial_launch(struct backmux_run_record *r, int argc, char **argv, const char *cwd)	include/backmux/store.h
+src/store/record.c	277	backmux_write_record_atomic	external	int backmux_write_record_atomic(const char *dir, const struct backmux_run_record *r, int argc, char **argv, char *out_json_path, size_t out_n)	include/backmux/store.h
+src/store/record.c	294	backmux_record_execution_type	external	const char *backmux_record_execution_type(const struct backmux_run_record *r)	include/backmux/store.h
+src/store/record.c	299	backmux_argv_is_acp_broker	external	bool backmux_argv_is_acp_broker(int argc, char *const *argv)	include/backmux/store.h
+src/store/record.c	307	backmux_record_is_acp_broker	external	bool backmux_record_is_acp_broker(const struct backmux_run_record *r)	include/backmux/store.h
+src/store/record_read.c	11	backmux_record_checked_i64_to_pid	external	int backmux_record_checked_i64_to_pid(int64_t v, pid_t *out)	src/store/store_internal.h
+src/store/record_read.c	140	backmux_load_record	external	int backmux_load_record(const char *path, struct backmux_run_record *r)	include/backmux/store.h
+src/store/record_read.c	149	backmux_parse_record_json	external	int backmux_parse_record_json(const char *j, struct backmux_run_record *r)	include/backmux/store.h
+src/store/record_read.c	187	backmux_load_record_by_id	external	int backmux_load_record_by_id(const char *dir, const char *id, struct backmux_run_record *r, char *path, size_t n)	include/backmux/store.h
+src/store/remotes.c	39	backmux_remotes_read	external	int backmux_remotes_read(const char *home, struct backmux_remote *list, int max)	include/backmux/store.h
+src/store/remotes.c	45	backmux_remote_find	external	int backmux_remote_find(const char *home, const char *name, struct backmux_remote *out)	include/backmux/store.h
+src/store/remotes.c	57	backmux_remote_put	external	int backmux_remote_put(const char *home, const char *name, int argc, char **argv)	include/backmux/store.h
+src/store/remotes.c	79	backmux_remote_link_put	external	int backmux_remote_link_put(const char *home, const char *name, bool on)	include/backmux/store.h
+src/store/remotes.c	88	backmux_remote_color_put	external	int backmux_remote_color_put(const char *home, const char *name, int color)	include/backmux/store.h
+src/store/remotes.c	99	backmux_remote_color_get	external	int backmux_remote_color_get(const char *home, const char *name)	include/backmux/store.h
+src/store/remotes.c	107	backmux_link_renamed	external	bool backmux_link_renamed(const struct backmux_store *store, const char *name, char *out, size_t n)	include/backmux/store.h
+src/store/remotes.c	134	backmux_remote_color_name	external	const char *backmux_remote_color_name(int color)	include/backmux/store.h
+src/store/remotes.c	138	backmux_remote_color_parse	external	int backmux_remote_color_parse(const char *word)	include/backmux/store.h
+src/store/resolve.c	10	backmux_resolve_record_id	external	int backmux_resolve_record_id(const char *dir, const char *token, char *resolved, size_t n)	include/backmux/store.h
+src/store/resolve.c	37	backmux_for_each_record	external	int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *ctx)	include/backmux/store.h
+src/store/session_list.c	102	backmux_session_list	external	int backmux_session_list(const struct backmux_store *store, struct backmux_session_item **out, size_t *count)	include/backmux/store.h
+src/store/settings.c	16	backmux_settings_path	external	int backmux_settings_path(const char *home, char *out, size_t n)	include/backmux/store.h
+src/store/settings.c	30	backmux_layouts_dir	external	int backmux_layouts_dir(const char *home, char *out, size_t n)	include/backmux/store.h
+src/store/settings.c	57	backmux_settings_get	external	int backmux_settings_get(const char *home, const char *name, char *value, size_t n)	include/backmux/store.h
+src/store/settings.c	88	backmux_settings_put_many	external	int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count)	include/backmux/store.h
+src/store/settings.c	178	backmux_settings_put	external	int backmux_settings_put(const char *home, const char *name, const char *value)	include/backmux/store.h
+src/store/settings.c	182	backmux_settings_each	external	int backmux_settings_each(const char *home, const char *prefix, backmux_setting_fn fn, void *ctx)	include/backmux/store.h
+src/store/settings.c	213	backmux_fx_percent	external	int backmux_fx_percent(const char *value, bool saved)	include/backmux/store.h
+src/store/settings.c	224	backmux_autoload_get	external	int backmux_autoload_get(const char *home, int zone, char *name, size_t n)	include/backmux/store.h
+src/store/settings.c	231	backmux_autoload_set	external	int backmux_autoload_set(const char *home, const char *name, int zone)	include/backmux/store.h
+src/store/settings.c	249	backmux_export_crt_default	external	bool backmux_export_crt_default(const char *home)	include/backmux/store.h
+src/store/settings.c	255	backmux_export_prefs_load	external	void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *out)	include/backmux/store.h
+src/store/settings.c	291	backmux_export_prefs_save	external	void backmux_export_prefs_save(const char *home, const struct backmux_export_prefs *prefs, bool save_html_opts)	include/backmux/store.h
+src/store/settings.c	321	backmux_setup_is_pending	external	bool backmux_setup_is_pending(const char *home)	include/backmux/store.h
+src/store/settings.c	331	backmux_shell_start_cmd	external	unsigned char backmux_shell_start_cmd(const char *home)	include/backmux/store.h
+src/store/settings.c	335	backmux_valid_agent_id	external	bool backmux_valid_agent_id(const char *s)	include/backmux/store.h
+src/store/term_state.c	46	backmux_argv_is_hosting_shell	external	bool backmux_argv_is_hosting_shell(int argc, char **argv)	include/backmux/store.h
+src/store/term_state.c	126	backmux_free_term_state	external	void backmux_free_term_state(struct backmux_term_state *t)	include/backmux/store.h
+src/store/term_state.c	134	backmux_observe_terminal	external	int backmux_observe_terminal(const struct backmux_run_record *r, struct backmux_term_state *t)	include/backmux/store.h
+src/store/term_state.c	234	backmux_refresh_terminal	external	int backmux_refresh_terminal(const char *record_dir, const char *id)	include/backmux/store.h
+src/term/line.c	12	backmux_term_line_init	external	void backmux_term_line_init(struct backmux_term_line *l, int echo_fd)	include/backmux/term.h
+src/term/line.c	40	backmux_term_line_feed	external	int backmux_term_line_feed(struct backmux_term_line *l, unsigned char c, backmux_term_detach_sink sink, void *ctx, bool *eof)	include/backmux/term.h
+src/term/line.c	112	backmux_term_line_discard	external	void backmux_term_line_discard(struct backmux_term_line *l)	include/backmux/term.h
+src/term/output.c	21	backmux_output_event_decode	external	bool backmux_output_event_decode(const unsigned char bytes[BACKMUX_OUTPUT_EVENT_SIZE], struct backmux_output_event *event)	include/backmux/output.h
+src/term/output.c	34	backmux_output_index_path	external	int backmux_output_index_path(const char *log, char *out, size_t n)	include/backmux/output.h
+src/term/output.c	44	backmux_output_index_open	external	int backmux_output_index_open(const char *log, bool write)	include/backmux/output.h
+src/term/output.c	61	backmux_output_index_append	external	int backmux_output_index_append(int fd, uint64_t offset, uint32_t stream, uint32_t length)	include/backmux/output.h
+src/term/output.c	73	backmux_output_index_for_writer	external	int backmux_output_index_for_writer(const char *path, int log)	include/backmux/output.h
+src/term/output.c	88	backmux_output_resume	external	off_t backmux_output_resume(const char *path, int log, off_t compressed_from)	include/backmux/output.h
+src/term/output.c	112	backmux_output_write_compressed	external	int backmux_output_write_compressed(int log, int index, uint64_t *offset, uint32_t stream, const char *bytes, size_t size)	include/backmux/output.h
+src/term/output.c	134	backmux_output_read_compressed	external	int backmux_output_read_compressed(int fd, const struct backmux_output_event *event, char bytes[BACKMUX_OUTPUT_BLOCK_SIZE], size_t *size)	include/backmux/output.h
+src/term/output_capture.c	62	backmux_output_capture_close	external	void backmux_output_capture_close(struct backmux_output_capture *capture)	include/backmux/output.h
+src/term/output_capture.c	93	backmux_output_capture_set_masker	external	void backmux_output_capture_set_masker(struct backmux_output_capture *capture, struct bm_masker *masker)	include/backmux/output.h
+src/term/output_capture.c	97	backmux_output_capture_set_live	external	void backmux_output_capture_set_live(struct backmux_output_capture *capture, int fd)	include/backmux/output.h
+src/term/output_capture.c	106	backmux_output_capture_set_stop_fd	external	void backmux_output_capture_set_stop_fd(struct backmux_output_capture *capture, int fd)	include/backmux/output.h
+src/term/output_capture.c	110	backmux_output_capture_set_return_on_exit	external	void backmux_output_capture_set_return_on_exit(struct backmux_output_capture *capture, bool on)	include/backmux/output.h
+src/term/output_capture.c	114	backmux_output_capture_set_on_exit	external	void backmux_output_capture_set_on_exit(struct backmux_output_capture *capture, void (*cb)(void *ctx, int status), void *ctx)	include/backmux/output.h
+src/term/output_capture.c	121	backmux_output_capture_open	external	int backmux_output_capture_open(struct backmux_output_capture *capture, const char *path)	include/backmux/output.h
+src/term/output_capture.c	175	backmux_output_capture_next_worker	external	int backmux_output_capture_next_worker(struct backmux_output_capture *capture)	include/backmux/output.h
+src/term/output_capture.c	187	backmux_output_capture_child	external	int backmux_output_capture_child(struct backmux_output_capture *capture)	include/backmux/output.h
+src/term/output_capture.c	195	backmux_output_capture_finish	external	void backmux_output_capture_finish(struct backmux_output_capture *capture)	include/backmux/output.h
+src/term/output_capture.c	256	backmux_output_capture_sleep	external	void backmux_output_capture_sleep(struct backmux_output_capture *capture, int seconds, volatile sig_atomic_t *stop)	include/backmux/output.h
+src/term/output_capture.c	296	backmux_output_capture_wait	external	int backmux_output_capture_wait(struct backmux_output_capture *capture, pid_t child, int *status, volatile sig_atomic_t *stop)	include/backmux/output.h
+src/term/output_mask.c	16	backmux_output_zero_bytes	external	void backmux_output_zero_bytes(void *p, size_t n)	src/term/output_internal.h
+src/term/output_mask.c	29	backmux_output_live_drop	external	void backmux_output_live_drop(struct backmux_output_capture *capture)	src/term/output_internal.h
+src/term/output_mask.c	35	backmux_output_live_flush	external	void backmux_output_live_flush(struct backmux_output_capture *capture)	src/term/output_internal.h
+src/term/output_mask.c	125	backmux_output_capture_write	external	void backmux_output_capture_write(struct backmux_output_capture *capture, unsigned stream, const char *buf, size_t n)	include/backmux/output.h
+src/term/output_mask.c	131	backmux_output_save	external	void backmux_output_save(struct backmux_output_capture *capture, struct bm_mask_stream **ms, unsigned stream, const char *buf, size_t n)	src/term/output_internal.h
+src/term/output_mask.c	150	backmux_output_flush_stream	external	void backmux_output_flush_stream(struct backmux_output_capture *capture, struct bm_mask_stream **ms, unsigned stream)	src/term/output_internal.h
+src/term/output_mask.c	163	backmux_output_flush_mask	external	void backmux_output_flush_mask(struct backmux_output_capture *capture)	src/term/output_internal.h
+src/term/pump.c	11	backmux_term_pump_master_filtered	external	ssize_t backmux_term_pump_master_filtered(int master, char *buf, size_t n, backmux_term_pump_filter filter, void *ctx)	include/backmux/term.h
+src/term/pump.c	37	backmux_term_detach_init	external	void backmux_term_detach_init(struct backmux_term_detach *d, const unsigned char *keys, size_t nkeys)	include/backmux/term.h
+src/term/pump.c	52	backmux_term_detach_set_commands	external	void backmux_term_detach_set_commands(struct backmux_term_detach *d, const unsigned char *cmds, size_t n)	include/backmux/term.h
+src/term/pump.c	58	backmux_term_detach_set_interrupt	external	void backmux_term_detach_set_interrupt(struct backmux_term_detach *d, unsigned char intr)	include/backmux/term.h
+src/term/pump.c	62	backmux_term_detach_flush	external	int backmux_term_detach_flush(struct backmux_term_detach *d, backmux_term_detach_sink sink, void *ctx)	include/backmux/term.h
+src/term/pump.c	71	backmux_term_detach_feed	external	int backmux_term_detach_feed(struct backmux_term_detach *d, unsigned char c, backmux_term_detach_sink sink, void *ctx, int *completed)	include/backmux/term.h
+src/term/spawn.c	57	backmux_fork_lock	external	void backmux_fork_lock(void)	include/backmux/term.h
+src/term/spawn.c	63	backmux_fork_unlock	external	void backmux_fork_unlock(void)	include/backmux/term.h
+src/term/spawn.c	69	backmux_fork_reset_child	external	void backmux_fork_reset_child(void)	include/backmux/term.h
+src/term/spawn.c	75	backmux_cloexec_pipe	external	int backmux_cloexec_pipe(int fds[2])	include/backmux/term.h
+src/term/spawn.c	202	backmux_term_pty_spawn	external	int backmux_term_pty_spawn(const struct backmux_term_spawn *spec, int *master_out, pid_t *pid_out)	include/backmux/term.h
+src/term/spawn.c	226	backmux_term_pipe_spawn	external	int backmux_term_pipe_spawn(const struct backmux_term_spawn *spec, int *in_w_out, int *out_r_out, int *err_r_out, pid_t *pid_out)	include/backmux/term.h
+src/term/tty.c	10	backmux_term_input_enter	external	int backmux_term_input_enter(int fd, enum backmux_term_input_mode mode, struct backmux_term_saved *saved)	include/backmux/term.h
+src/term/tty.c	34	backmux_term_input_restore	external	void backmux_term_input_restore(struct backmux_term_saved *saved)	include/backmux/term.h
+src/term/tty.c	91	backmux_term_signals_install	external	void backmux_term_signals_install(struct backmux_term_signals *s, bool want_interrupt)	include/backmux/term.h
+src/term/tty.c	113	backmux_term_signal_fd	external	int backmux_term_signal_fd(const struct backmux_term_signals *s)	include/backmux/term.h
+src/term/tty.c	117	backmux_term_signal_drain	external	void backmux_term_signal_drain(const struct backmux_term_signals *s)	include/backmux/term.h
+src/term/tty.c	128	backmux_term_take_resized	external	bool backmux_term_take_resized(void)	include/backmux/term.h
+src/term/tty.c	134	backmux_term_stop_signal	external	int backmux_term_stop_signal(void)	include/backmux/term.h
+src/term/tty.c	138	backmux_term_take_interrupt	external	bool backmux_term_take_interrupt(void)	include/backmux/term.h
+src/term/tty.c	144	backmux_term_signals_restore	external	void backmux_term_signals_restore(struct backmux_term_signals *s)	include/backmux/term.h
+src/term/tty.c	158	backmux_term_reraise_stop	external	void backmux_term_reraise_stop(void)	include/backmux/term.h
+src/term/tty.c	166	backmux_term_size	external	int backmux_term_size(struct winsize *ws)	include/backmux/term.h
+src/term/tty.c	176	backmux_term_ask_cursor	external	void backmux_term_ask_cursor(unsigned short *row, unsigned short *col)	include/backmux/term.h
+src/viewer/archive.c	52	backmux_archive_open_io	external	th_reader *backmux_archive_open_io(const struct backmux_recording_io *io)	include/backmux/recording.h
+src/viewer/archive.c	59	viewer_open_archive	external	th_reader *viewer_open_archive(const char *log_path, int *fd)	src/viewer/archive.h
+src/viewer/archive.c	68	viewer_open_archive_file	external	th_reader *viewer_open_archive_file(const char *path, int *fd)	src/viewer/archive.h
+src/viewer/archive_export.c	93	backmux_recording_export_video	external	int backmux_recording_export_video(struct backmux_recording *r, uint64_t start, uint64_t end, bool crt, const char *path, FILE *progress)	include/backmux/recording.h
+src/viewer/archive_html.c	16	backmux_recording_export_html	external	int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, uint64_t end, const struct backmux_html_export_opts *opts, FILE *out, FILE *sink)	include/backmux/recording.h
+src/viewer/archive_moves.c	10	backmux_moves_open	external	void backmux_moves_open(struct backmux_moves *moves, const char *archive_path)	include/backmux/recording.h
+src/viewer/archive_moves.c	20	backmux_moves_open_io	external	void backmux_moves_open_io(struct backmux_moves *moves, const struct backmux_recording_io *io)	include/backmux/recording.h
+src/viewer/archive_moves.c	26	backmux_moves_close	external	void backmux_moves_close(struct backmux_moves *moves)	include/backmux/recording.h
+src/viewer/archive_moves.c	32	backmux_moves_refresh	external	void backmux_moves_refresh(struct backmux_moves *moves)	include/backmux/recording.h
+src/viewer/archive_moves.c	39	backmux_moves_end	external	uint64_t backmux_moves_end(struct backmux_moves *moves)	include/backmux/recording.h
+src/viewer/archive_moves.c	45	backmux_moves_state	external	const th_state *backmux_moves_state(struct backmux_moves *moves, uint64_t time_ns, bool spread)	include/backmux/recording.h
+src/viewer/archive_moves.c	55	backmux_moves_wheel	external	bool backmux_moves_wheel(struct backmux_moves *moves, th_reader *reader, int row, int col, bool up)	include/backmux/recording.h
+src/viewer/archive_raw.c	20	archive_raw_open	external	int archive_raw_open(struct archive_raw *raw, const char *path)	src/viewer/archive.h
+src/viewer/archive_raw.c	25	archive_raw_close	external	void archive_raw_close(struct archive_raw *raw)	src/viewer/archive.h
+src/viewer/archive_raw.c	30	archive_raw_refresh	external	int archive_raw_refresh(struct archive_raw *raw, uint64_t *first, uint64_t *last)	src/viewer/archive.h
+src/viewer/archive_raw.c	79	archive_raw_line	external	int archive_raw_line(const struct archive_raw *raw, uint64_t ref, char *buffer, size_t cap, size_t *len)	src/viewer/archive.h
+src/viewer/archive_raw.c	89	archive_raw_match	external	int archive_raw_match(const struct archive_raw *raw, uint64_t ref, const char *query, const atomic_bool *stop, bool *matched)	src/viewer/archive.h
+src/viewer/archive_raw.c	116	archive_raw_profile	external	int archive_raw_profile(const struct archive_raw *raw, uint64_t ref, const atomic_bool *stop, struct viewer_profile *profile)	src/viewer/archive.h
+src/viewer/archive_replay.c	18	backmux_recording_open	external	int backmux_recording_open(struct backmux_recording *recording, const char *path)	include/backmux/recording.h
+src/viewer/archive_replay.c	25	backmux_recording_open_io	external	int backmux_recording_open_io(struct backmux_recording *recording, const struct backmux_recording_io *io)	include/backmux/recording.h
+src/viewer/archive_replay.c	32	backmux_recording_close	external	void backmux_recording_close(struct backmux_recording *recording)	include/backmux/recording.h
+src/viewer/archive_replay.c	40	backmux_recording_frame	external	int backmux_recording_frame(struct backmux_recording *recording, uint64_t time_ns, bool spread, unsigned cols, unsigned rows, struct backmux_snapshot *out, th_cursor *cursor)	include/backmux/recording.h
+src/viewer/archive_replay.c	63	backmux_recording_copy	external	int backmux_recording_copy(const struct backmux_recording *recording, FILE *out)	include/backmux/recording.h
+src/viewer/archive_search.c	133	archive_search_init	external	int archive_search_init(struct archive_search *search, const char *path)	src/viewer/archive.h
+src/viewer/archive_search.c	155	archive_search_push	external	int archive_search_push(struct archive_search *search, const char *query, uint64_t selected)	src/viewer/archive.h
+src/viewer/archive_search.c	172	archive_search_pop	external	void archive_search_pop(struct archive_search *search)	src/viewer/archive.h
+src/viewer/archive_search.c	187	archive_search_close	external	void archive_search_close(struct archive_search *search)	src/viewer/archive.h
+src/viewer/archive_search.c	195	archive_search_ref	external	uint64_t archive_search_ref(const struct archive_stage *stage, size_t index)	src/viewer/archive.h
+src/viewer/archive_tty.c	249	backmux_log_archive_tty	external	int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output, const struct backmux_view_events *events)	include/backmux/log_viewer.h
+src/viewer/clock.c	13	viewer_timecode	external	void viewer_timecode(uint64_t us, char out[16])	src/viewer/viewer.h
+src/viewer/clock.c	15	viewer_rate_text	external	void viewer_rate_text(double v, char out[8])	src/viewer/viewer.h
+src/viewer/clock.c	37	viewer_transport_pointer	external	bool viewer_transport_pointer(struct viewer_state *state, const struct viewer_pointer *pointer)	src/viewer/viewer.h
+src/viewer/clock.c	59	viewer_render_transport	external	int viewer_render_transport(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/clock.c	124	viewer_render_big_clock	external	int viewer_render_big_clock(struct viewer_state *state, bool whole)	src/viewer/viewer.h
+src/viewer/clock.c	171	viewer_render_clock	external	int viewer_render_clock(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/crt_frame.c	37	crt_frame_new	external	struct crt_frame *crt_frame_new(void)	src/viewer/crt_frame.h
+src/viewer/crt_frame.c	48	crt_frame_free	external	void crt_frame_free(struct crt_frame *crt)	src/viewer/crt_frame.h
+src/viewer/crt_frame.c	262	crt_frame_render	external	const uint8_t *crt_frame_render(struct crt_frame *crt, const uint8_t *src, int src_w, int src_h)	src/viewer/crt_frame.h
+src/viewer/filter.c	26	backmux_log_filter_options_init	external	void backmux_log_filter_options_init(struct backmux_log_filter_options *opts)	include/backmux/log_viewer.h
+src/viewer/filter.c	34	backmux_log_filter_result_free	external	void backmux_log_filter_result_free(struct backmux_log_filter_result *result)	include/backmux/log_viewer.h
+src/viewer/filter.c	55	viewer_profile_feed	external	void viewer_profile_feed(struct viewer_profile_builder *builder, const char *text, size_t len)	src/viewer/profile.h
+src/viewer/filter.c	68	viewer_profile_finish	external	struct viewer_profile viewer_profile_finish(struct viewer_profile_builder *builder)	src/viewer/profile.h
+src/viewer/filter.c	73	viewer_profile_text	external	struct viewer_profile viewer_profile_text(const char *text, size_t len)	src/viewer/profile.h
+src/viewer/filter.c	79	viewer_profile_matches	external	bool viewer_profile_matches(const struct viewer_profile *a, const struct viewer_profile *b, double threshold)	src/viewer/profile.h
+src/viewer/filter.c	215	backmux_log_filter_fd	external	int backmux_log_filter_fd(int fd, const struct backmux_log_filter_options *in_opts, struct backmux_log_filter_result *result)	include/backmux/log_viewer.h
+src/viewer/filter.c	307	backmux_log_filter_backward_fd	external	int backmux_log_filter_backward_fd(int fd, const struct backmux_log_filter_options *in_opts, off_t anchor_offset, size_t byte_budget, struct backmux_log_filter_result *result)	include/backmux/log_viewer.h
+src/viewer/index.c	5	backmux_logidx_map_free	external	void backmux_logidx_map_free(struct backmux_logidx_map *m)	include/backmux/log_viewer.h
+src/viewer/index.c	11	backmux_logidx_map_find	external	const struct backmux_logidx_record *backmux_logidx_map_find(const struct backmux_logidx_map *m, off_t offset)	include/backmux/log_viewer.h
+src/viewer/index.c	26	backmux_logidx_record_stream	external	enum backmux_log_stream backmux_logidx_record_stream(uint16_t meta)	include/backmux/log_viewer.h
+src/viewer/index.c	33	backmux_logidx_format_time	external	size_t backmux_logidx_format_time(uint64_t ts_us, enum backmux_ts_mode mode, bool utc, char *out, size_t n)	include/backmux/log_viewer.h
+src/viewer/nav.c	14	viewer_screen_follow_tick	external	int viewer_screen_follow_tick(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	39	viewer_drain_console	external	bool viewer_drain_console(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	67	viewer_page_down	external	void viewer_page_down(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	121	viewer_clear_local_scan_limit	external	void viewer_clear_local_scan_limit(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	126	viewer_pin_to_oldest_visible_page	external	void viewer_pin_to_oldest_visible_page(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	145	viewer_enter_browsing_mode	external	void viewer_enter_browsing_mode(struct viewer_state *state, bool stabilize_visible_page)	src/viewer/viewer.h
+src/viewer/nav.c	157	viewer_jump_to_newest_page	external	void viewer_jump_to_newest_page(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	175	viewer_perform_jump	external	void viewer_perform_jump(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	192	viewer_page_up	external	void viewer_page_up(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	270	viewer_handle_key_down	external	void viewer_handle_key_down(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/nav.c	280	viewer_handle_key_up	external	void viewer_handle_key_up(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	17	viewer_free_examples	external	void viewer_free_examples(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	32	viewer_cache_free	external	void viewer_cache_free(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	114	viewer_cache_invalidate	external	void viewer_cache_invalidate(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	125	viewer_refresh_terminal_size	external	bool viewer_refresh_terminal_size(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	143	viewer_current_page_anchor	external	off_t viewer_current_page_anchor(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	148	viewer_reset_filter_navigation	external	void viewer_reset_filter_navigation(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	186	viewer_body_rows	external	size_t viewer_body_rows(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	193	viewer_configure_probe_opts	external	void viewer_configure_probe_opts(const struct viewer_state *state, struct backmux_log_filter_options *opts)	src/viewer/viewer.h
+src/viewer/page.c	200	viewer_scan_budget_floor	external	size_t viewer_scan_budget_floor(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	226	viewer_handle_follow_tick	external	int viewer_handle_follow_tick(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	267	viewer_mark_newer_before_quit	external	int viewer_mark_newer_before_quit(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	292	viewer_toggle_example	external	int viewer_toggle_example(struct viewer_state *state, const char *line)	src/viewer/viewer.h
+src/viewer/page.c	355	viewer_refill_cache	external	int viewer_refill_cache(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	415	viewer_continuation_pending	external	bool viewer_continuation_pending(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/page.c	425	viewer_continue_scan_tick	external	int viewer_continue_scan_tick(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	17	viewer_reload_idx	external	void viewer_reload_idx(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	107	backmux_log_screen_repaint	external	int backmux_log_screen_repaint(int log_fd, off_t end, bool from_start, int out_fd)	include/backmux/log_viewer.h
+src/viewer/play.c	138	viewer_now_ms	external	uint64_t viewer_now_ms(void)	src/viewer/viewer.h
+src/viewer/play.c	145	viewer_playback_edge_offset	external	off_t viewer_playback_edge_offset(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	154	viewer_playback_anchor	external	void viewer_playback_anchor(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	165	viewer_now_us	external	uint64_t viewer_now_us(void)	src/viewer/viewer.h
+src/viewer/play.c	199	viewer_playback_elapsed_us	external	uint64_t viewer_playback_elapsed_us(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	204	viewer_playback_total_us	external	uint64_t viewer_playback_total_us(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	209	viewer_playback_fraction	external	double viewer_playback_fraction(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	227	viewer_playback_seek	external	void viewer_playback_seek(struct viewer_state *state, bool to_end)	src/viewer/viewer.h
+src/viewer/play.c	231	viewer_playback_scrub	external	void viewer_playback_scrub(struct viewer_state *state, size_t column, size_t last)	src/viewer/viewer.h
+src/viewer/play.c	238	viewer_playback_enter	external	void viewer_playback_enter(struct viewer_state *state, bool at_end, int dir, bool paused)	src/viewer/viewer.h
+src/viewer/play.c	249	viewer_playback_leave	external	void viewer_playback_leave(struct viewer_state *state, bool to_tail)	src/viewer/viewer.h
+src/viewer/play.c	265	viewer_playback_tick	external	int viewer_playback_tick(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	308	viewer_transport_space	external	void viewer_transport_space(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/play.c	322	viewer_transport_rate	external	void viewer_transport_rate(struct viewer_state *state, int dir)	src/viewer/viewer.h
+src/viewer/render.c	440	viewer_render	external	int viewer_render(struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/term.c	25	viewer_frame_begin	external	void viewer_frame_begin(void)	src/viewer/viewer.h
+src/viewer/term.c	30	viewer_frame_end	external	int viewer_frame_end(void)	src/viewer/viewer.h
+src/viewer/term.c	37	viewer_write_all	external	int viewer_write_all(int fd, const char *buf, size_t n)	src/viewer/viewer.h
+src/viewer/term.c	64	viewer_puts	external	int viewer_puts(const char *s)	src/viewer/viewer.h
+src/viewer/term.c	68	viewer_raw_terminal_enter	external	int viewer_raw_terminal_enter(struct raw_terminal *raw)	src/viewer/viewer.h
+src/viewer/term.c	88	viewer_raw_terminal_leave	external	void viewer_raw_terminal_leave(struct raw_terminal *raw)	src/viewer/viewer.h
+src/viewer/term.c	105	viewer_byte_ready	external	bool viewer_byte_ready(int timeout_ms)	src/viewer/viewer.h
+src/viewer/term.c	136	viewer_read_key	external	enum viewer_key viewer_read_key(unsigned char *printable, int timeout_ms, struct viewer_pointer *pointer)	src/viewer/viewer.h
+src/viewer/term.c	199	viewer_run_label	external	const char *viewer_run_label(const struct viewer_state *state)	src/viewer/viewer.h
+src/viewer/term.c	218	viewer_make_bar	external	char *viewer_make_bar(size_t width, const char *left, const char *right)	src/viewer/viewer.h
+src/viewer/term.c	231	viewer_put_capped	external	int viewer_put_capped(const char *s, size_t max)	src/viewer/viewer.h
+src/viewer/tty.c	8	backmux_log_viewer_tty_fd	external	int backmux_log_viewer_tty_fd(int fd, const char *title, const struct backmux_log_filter_options *opts, const struct backmux_log_viewer_follow *follow, const struct backmux_log_viewer_context *context, bool debug_stats)	include/backmux/log_viewer.h
