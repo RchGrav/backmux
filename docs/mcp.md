@@ -56,6 +56,18 @@ With protocol version `2024-11-05`, read the first text block as JSON. With `202
 
 Check `status`, `data.delivery` and any `error.phase` before sending more input. A timeout can follow successful delivery. If delivery is uncertain, inspect the screen before repeating input. A wait for process exit reports the program's status in `data.exit_code`.
 
+A local `step` uses the counter from just before input as its starting point.
+Check `data.before_seq` for that counter and `data.after_seq` for the broker's screen wait result.
+A later capture can have a higher `data.output_seq`.
+Use `when.since` with `wait` to require output after a saved counter.
+A matching line may already have been visible when the counter changed.
+Check `data.execution` before comparing counters across requests.
+Recall can start another execution of the same process record.
+
+Live and saved screen searches join wrapped rows.
+A capture keeps the visible rows separate.
+To look for the last alternate screen, request `"last_alt":true` in the capture options.
+
 For native commands, request `cli.VERB` from `backmux_describe`. Pass each argument separately, for example `{"target":"backmux","args":["logs","editor","--tail","20"]}`. Native help includes interactive and privileged forms. A command may require a terminal or additional access.
 
 For upstream tools, use `{"target":"server/tool","arguments":{}}`. An upstream tool named `peek` keeps its server prefix.

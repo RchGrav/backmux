@@ -21,7 +21,7 @@ A method count alone cannot measure process launches.
 | 0. Adapter contracts | Shell tests cover native and Docker syntax. MCP tests compare process details, acceptance, cancellation and restored waits across direct and broker connections. | Compare all four launch modes across adapters. Record stdout, stderr, tool errors and stored effects separately. |
 | 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Compare supervised retries, remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
 | 2. Discovery | The action catalog supplies schemas, examples and descriptions. The host exposes a method catalog. Local help reads the compiled pages. | Share result variants, operation lifetimes, permissions and links to related calls. Repeat the discovery measurements. |
-| 3. Console transaction | Local step resolution uses a copied process observation. The CLI and broker order final screen publication before the exit stamp. | Local input, screen conditions, capture and resize still invoke Backmux. Preserve the pre-input counter and any delivery evidence on failure. |
+| 3. Console transaction | Local step, input, screen waits, capture and resize use the broker directly. The CLI and the service share saved screen matching and rendering. | Move the remaining CLI request encoding into the same service. Check older brokers, public records and reconnects. |
 | 4. Launch and wait | Local exit waits use record and process events. Native foreground and attachment paths check execution identity. | Move launch planning and the publication receipt below the command adapter. Keep child setup isolated where it changes process-wide state. |
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
 | 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
@@ -33,6 +33,18 @@ A method count alone cannot measure process launches.
 - The [process service](../crates/backmux-core/src/api/process.rs) copies the observation before the [native adapter](../crates/backmux-app/src/process.rs) releases its handle.
 - The [application header](../include/backmux/app.h) specifies borrowing and destruction for the C interfaces.
 - The [MCP guide](mcp.md) describes the wire format, access modes and connection limits.
+
+The [terminal service](../crates/backmux-core/src/api/terminal.rs) accepts typed input, conditions and capture options.
+`Host::step` returns delivery evidence independently of the wait and capture results.
+The [native endpoint](../crates/backmux-app/src/process/terminal.rs) checks the stored execution and broker after connecting.
+The endpoint sends no input on a mismatch.
+A send can reach the broker even if the client loses the acknowledgement.
+
+The local action path requires an application process source and an absolute store directory.
+Requests for system records, unresolved local records and hosts without that source can use the command adapter.
+The command adapter can find public records in the system store.
+A registered machine can handle a forwarded request.
+The direct route never retries a submitted transaction through a command.
 
 A process name can be reassigned. A process ID can survive recall.
 The execution reference contains a store ID, the process ID and a distinct execution ID.

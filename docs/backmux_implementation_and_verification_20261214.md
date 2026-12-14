@@ -93,6 +93,31 @@ Later checks cover changes made after that build.
 | 22:44–22:51 | Reproduced a skipped Rust edit during compilation. Checked the build start time and verified five profile selections again. All three cached switches reused the original binaries. |
 | 22:48–22:52 | Restricted automatic removal to the selected execution. All 62 selected Linux tests passed, including Docker, MCP, removal and wait checks. |
 | 22:50–22:52 | Ran the seven previously skipped Vim and HTML tests in an isolated container. Rebuilt the Linux test image with Node.js and verified its tool paths. |
+| 22:54–23:00 | Held the parent after fork. A short program could finish before the parent learned its PID. The child now reports its PID before exec. |
+| 23:00–23:08 | Scoped signal handling to the client thread. Made concurrent PNG checksum initialization safe. Added a direct local terminal service and kept the command fallback. |
+| 23:08–23:13 | Checked delivery before timeout, cancellation, disabled mouse reporting, alternate screens and saved exit status. Eight concurrent PNGs matched the CLI after a vault change. |
+| 23:09 | Reproduced a workspace failure. Two terminals reported the same zone immediately after a swap. |
+| 23:13 | Held a client after connection and recalled the process. The client reported `run_changed` and `undelivered`. The replacement received no input. |
+| 23:16–23:18 | Joined soft wraps for live and saved searches. Verified a split word and a space at the right edge. The PNG remained byte-identical. |
+| 23:18 | Disabled the Linux descriptor path in a test client with a long store path. The client created and removed 28 temporary links. |
+| 23:19–23:20 | Checked a malformed regular expression before delivery. Local socket and FIFO tests verified that the terminal received no input for the invalid request. |
+
+## Terminal transactions
+
+An isolated Linux client ran seven local requests against a shell in a 64×15 terminal.
+It inspected the process, sent two steps, waited for a match, sent input, resized the terminal and read the screen.
+One step timed out after sending input.
+Tracing counted ten Backmux command launches through the previous adapter and zero through the new service.
+The counts exclude the test driver and the MCP server itself.
+Both versions produced byte-identical PNGs during execution and after the program exited with status 33.
+
+A separate timing test used an 80×24 shell with echo disabled.
+Each step sent a unique input line and waited for its reply.
+Each run had five warmup calls and 30 measured calls.
+The two command runs had medians of 7.054 and 7.386 milliseconds.
+The two direct runs had medians of 2.753 and 2.839 milliseconds.
+These local measurements preceded the final validation changes.
+They exclude authentication, remote hosts and inference.
 
 ## Build profile selection
 
@@ -274,20 +299,23 @@ A local pass does not establish the status of a new hosted run.
 | Linux check | Observed result |
 | --- | --- |
 | Strict Clang 18 build and tests | 15 application tests passed. 588 core tests passed and one was ignored. The main shell suite passed 441 and skipped 17. |
-| Strict GCC build and tests | 15 application tests passed. 588 core tests passed and one was ignored. The main shell suite passed 440 and skipped 17. |
-| GCC with AddressSanitizer and UndefinedBehaviorSanitizer | 15 application tests and 583 core tests passed. One core test was ignored. The main shell suite passed 439 tests and skipped 17. |
+| Strict GCC build and tests | 15 application tests passed. 591 core tests passed and one was ignored. The main shell suite passed 442 and skipped 17. |
+| GCC with AddressSanitizer and UndefinedBehaviorSanitizer | 15 application tests and 591 core tests passed. One core test was ignored. The main shell suite passed 442 tests and skipped 17. |
 | Standalone libth | 125 tests passed and two were ignored. [Clippy and the WebAssembly build passed](https://github.com/RchGrav/libth/actions/runs/49405381566). |
 | Static analysis | The local cppcheck run completed with exit status zero. |
 | Search integration | Native and Chromium playback checks passed against the same generated recording. |
 
-The full runs used isolated source copies and skipped tests that needed sudo.
+The full local compiler runs preceded the direct terminal changes.
+They used isolated source copies and skipped tests that needed sudo.
 They included other suites after the main shell test summary.
+A separate root-runner test in an isolated Linux container passed all 459 cases with networking disabled.
+All ten [hosted jobs for `433ce92`](https://github.com/RchGrav/backmux/actions/runs/49413678420) passed, including both macOS architectures.
 
 ## Remaining checks
 
 - Verify a saved execution across a machine restart and a peer reconnection. The new host test used the same local store.
-- Exercise terminal input, condition waits and screen capture through the same internal interface.
-- Check the hosted builds on Linux and macOS. The local runs used Linux and skipped tests requiring elevated privileges.
+- Check both directions of a zone swap. Identify when the primary terminal publishes the new assignments.
+- Check the direct terminal service against older brokers and during remote reconnection.
 - Test remote reconnection between physical machines. The linked machine measurements used separate local stores.
 - Confirm provider sign-in, billing and harness continuity with authorized accounts. Local inference fixtures cannot establish those results.
 - Repeat long recording searches, cancellation and collaborative editing under concurrent load.
