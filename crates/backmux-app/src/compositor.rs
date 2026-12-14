@@ -35,6 +35,8 @@ struct Wait {
     effect: i64,
     motion: i64,
     request_pending: bool,
+    requested_zone: c_int,
+    zone_deadline: i64,
 }
 
 impl Wait {
@@ -50,6 +52,9 @@ impl Wait {
             if due >= 0 {
                 delay = delay.min(due);
             }
+        }
+        if self.requested_zone > 0 {
+            delay = delay.min((self.zone_deadline - monotonic_ms()).max(0));
         }
         delay as c_int
     }

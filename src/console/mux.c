@@ -316,8 +316,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     /* Fall back to the existing chat refresh on filesystems without
      * directory events. Subscribe before the first request check. */
     mux_motion_tick(m);
-    if (!m->motion.active && (wait->request_pending || !m->requests.watching_path)) {
-        mux_serve_requests(m);
+    if (!m->motion.active && !wait->requested_zone && (wait->request_pending || !m->requests.watching_path)) {
+        mux_serve_requests(m, &wait->requested_zone);
+        if (wait->requested_zone) wait->zone_deadline = m->now + 10000;
         wait->request_pending = false;
     }
     mux_chat_look(m);
@@ -327,6 +328,15 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     mux_fx_weather_tick(m);
     int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
     mux_share_sync(m);
+    if (wait->requested_zone) {
+        int z = wait->requested_zone - 1;
+        bool changed = mux_view_zone(m) != z;
+        bool confirmed = !changed && mux_share_zone_confirmed(m, z);
+        if (confirmed || changed || !m->bus || m->now >= wait->zone_deadline) {
+            bm_workspace_zone_reply(m, m->workspace_started, confirmed);
+            wait->requested_zone = 0;
+        }
+    }
     if (!hold) mux_render(m);
 
     size_t nf = 0;

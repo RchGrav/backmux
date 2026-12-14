@@ -1,5 +1,30 @@
 use super::{actions::Reply, native::Runner};
+use crate::{events::Notification, vault::mask::mask_json_value};
 use serde_json::{json, Value};
+use std::{
+    io,
+    os::fd::{AsFd, BorrowedFd},
+    path::Path,
+    sync::OnceLock,
+    time::Duration,
+};
+
+#[derive(Clone, Copy)]
+pub enum TerminalSelection {
+    All,
+    Current,
+    Pid(u32),
+}
+
+/// A compositor owns its live state. The client passes a single structured
+/// request and receives a snapshot from each selected terminal.
+pub type WorkspaceExchange =
+    fn(&Path, TerminalSelection, &Value, Duration, BorrowedFd<'_>) -> io::Result<Vec<Value>>;
+static EXCHANGE: OnceLock<WorkspaceExchange> = OnceLock::new();
+
+pub fn install_workspace_exchange(exchange: WorkspaceExchange) -> Result<(), WorkspaceExchange> {
+    EXCHANGE.set(exchange)
+}
 
 pub(super) fn pid(handle: &Value) -> Result<u32, Reply> {
     handle
@@ -54,15 +79,70 @@ impl Runner<'_> {
         self.typed(open, &args)
     }
 
-    fn request(&self, name: &str, x: &Value) -> Result<Vec<Value>, Reply> {
-        let selector = if name == "terminal.list" {
-            "all".into()
+    fn exchange_workspace(&self, name: &str, x: &Value) -> Result<Vec<Value>, Reply> {
+        let selection = if name == "terminal.list" {
+            TerminalSelection::All
         } else if let Some(handle) = x.get("terminal") {
-            pid(handle)?.to_string()
+            TerminalSelection::Pid(pid(handle)?)
         } else {
-            "current".into()
+            TerminalSelection::Current
         };
         let body = json!({"action":name,"arguments":x});
+        if let Some(exchange) = EXCHANGE
+            .get()
+            .filter(|_| self.config.store_dir.is_absolute())
+        {
+            let wake =
+                Notification::new().map_err(|e| Reply::fail("transport", &e.to_string(), name))?;
+            if let Some(op) = self.operation {
+                let sender = wake.sender();
+                op.on_cancel(move || sender.wake());
+            }
+            match exchange(
+                &self.config.store_dir,
+                selection,
+                &body,
+                self.timeout,
+                wake.as_fd(),
+            ) {
+                Ok(mut states) => {
+                    if let Some(mask) = self.masker {
+                        for state in &mut states {
+                            mask_json_value(state, mask);
+                        }
+                    }
+                    return Ok(states);
+                }
+                // Only lock contention before a mutation may use the blocking
+                // command adapter. Its wait can be cancelled as a child process.
+                Err(e) if e.raw_os_error() == Some(libc::EBUSY) => (),
+                Err(e) => {
+                    let code = match e.raw_os_error() {
+                        Some(libc::ECANCELED) => "cancelled",
+                        Some(libc::ETIMEDOUT) => "timeout",
+                        Some(libc::EMSGSIZE) => "invalid_operand",
+                        Some(libc::ENOENT) => {
+                            return Err(Reply::fail(
+                                "terminal_unavailable",
+                                "The selected terminal is unavailable.",
+                                name,
+                            ))
+                        }
+                        _ if e.kind() == io::ErrorKind::InvalidData => "invalid_result",
+                        _ => "command_failed",
+                    };
+                    let message = self
+                        .masker
+                        .map_or_else(|| e.to_string(), |m| m.mask_str(&e.to_string()));
+                    return Err(Reply::fail(code, &message, name));
+                }
+            }
+        }
+        let selector = match selection {
+            TerminalSelection::All => "all".into(),
+            TerminalSelection::Current => "current".into(),
+            TerminalSelection::Pid(pid) => pid.to_string(),
+        };
         let args = [
             "mcp".into(),
             "_workspace".into(),
@@ -90,6 +170,26 @@ impl Runner<'_> {
             .collect()
     }
 
+    fn request(&self, name: &str, x: &Value) -> Result<Vec<Value>, Reply> {
+        let states = self.exchange_workspace(name, x)?;
+        for state in &states {
+            if !state["terminal"].is_string()
+                || !["panes", "zones"].iter().all(|key| {
+                    state[*key]
+                        .as_array()
+                        .is_some_and(|items| items.iter().all(Value::is_object))
+                })
+            {
+                return Err(Reply::fail(
+                    "invalid_result",
+                    "Incomplete workspace snapshot.",
+                    name,
+                ));
+            }
+        }
+        Ok(states)
+    }
+
     pub fn workspace(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
         if !self.config.control || self.config.caller_sandbox.sandboxed {
             return Err(Reply::fail(
@@ -113,7 +213,16 @@ impl Runner<'_> {
             .pop()
             .ok_or_else(|| Reply::fail("terminal_unavailable", "Open a Backmux terminal.", name))?;
         if matches!(name, "zone.show" | "zone.list" | "pane.list") {
-            let all = self.request("terminal.list", &json!({}))?;
+            let all = self
+                .request("terminal.list", &json!({}))
+                .map_err(|mut err| {
+                    if name == "zone.show" {
+                        // The move already reached the selected compositor.
+                        err.body["status"] = json!("partial");
+                        err.body["data"] = state.clone();
+                    }
+                    err
+                })?;
             let same = all
                 .iter()
                 .filter(|t| t["map"] == state["map"])

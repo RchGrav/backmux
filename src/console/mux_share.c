@@ -393,6 +393,16 @@ bool mux_share_zone_taken(const struct mux *m, int z) {
     return mux_share_zone_owner(m, z) != 0;
 }
 
+bool mux_share_zone_confirmed(const struct mux *m, int z) {
+    if (!m->share || !m->bus || !m->share->joined || bus_role(m->bus) == BUS_WAITING) return false;
+    if (z < 0 || z >= MUX_ZONES || m->share->zone_pid[z] != (int)getpid()) return false;
+    /* The primary sends both assignments of a swap. The first can arrive
+     * while the previous zone still names this terminal. */
+    for (int i = 0; i < MUX_ZONES; i++)
+        if (i != z && m->share->zone_pid[i] == (int)getpid()) return false;
+    return true;
+}
+
 void mux_share_broadcast(struct mux *m, const char *line) {
     if (!m || !m->bus || !line || !line[0]) return;
     if (bus_role(m->bus) == BUS_WAITING) return;

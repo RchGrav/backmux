@@ -56,6 +56,7 @@ pub use recording::{
 };
 pub use references::{OccurrenceRef, ProcessRef, RunRef, SessionRef};
 pub use reply::Reply;
+pub use workspace::{install_workspace_exchange, TerminalSelection, WorkspaceExchange};
 pub(crate) use services::session_method;
 pub use services::BMUX_CATALOG;
 pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);

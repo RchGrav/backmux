@@ -179,8 +179,18 @@ void share_zone_follow(struct mux *m) {
     if (z != sh->sent_zone) { /* moved here: take it */
         if (sh->taking != z) {
             sh->taking = z;
-            if (primary(m)) share_prim_takes(m, SELF, me, z);
-            else share_say(m, -1, "takes z=%d pid=%d", z, me);
+            if (primary(m)) {
+                share_prim_takes(m, SELF, me, z);
+                /* A peer can ask for this zone back before the next pass.
+                 * The primary already knows its own assignment. */
+                if (sh->zone_pid[z] == me) {
+                    sh->sent_zone = z;
+                    sh->taking = -1;
+                    sh->nwanting = 0;
+                    sh->last_vx = m->vx;
+                    sh->last_vy = m->vy;
+                }
+            } else share_say(m, -1, "takes z=%d pid=%d", z, me);
         }
         return;
     }

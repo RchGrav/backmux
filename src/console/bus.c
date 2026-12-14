@@ -418,6 +418,11 @@ void bus_poll_done(struct bus *b, const struct pollfd *pfds, int n, int64_t now_
     }
 }
 
+void bus_receive_pending(struct bus *b) {
+    if (b && b->role == BUS_CLIENT && conn_read(&b->up, from_primary, b, -1) != 0)
+        lost_primary(b, mono_ms());
+}
+
 int64_t bus_due_in(const struct bus *b, int64_t now_ms) {
     (void)now_ms;
     if (!b || b->role != BUS_WAITING) return -1;

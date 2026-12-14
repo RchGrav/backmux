@@ -445,7 +445,7 @@ void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now);
 int mux_sync_wait(const struct mux *m);
 void mux_layouts_read(struct mux *m);
 void mux_manager_name_layout(struct mux *m);
-void mux_serve_requests(struct mux *m);
+void mux_serve_requests(struct mux *m, int *requested_zone);
 void mux_place_parts(struct mux *m);
 void mux_animate_layout(struct mux *m, const struct mux_part *old, int n);
 struct mux_part mux_translate(struct mux_part from, struct mux_part to, double e);

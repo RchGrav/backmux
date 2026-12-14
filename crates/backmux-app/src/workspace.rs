@@ -1,8 +1,18 @@
 //! A workspace request runs on the compositor thread. The console retains
 //! the pane objects and applies the same operations as keyboard input.
+use backmux_core::api::TerminalSelection;
 use libc::{c_char, c_void};
 use serde_json::{json, Value};
 use std::ffi::{CStr, CString};
+use std::{
+    io,
+    os::{
+        fd::{AsRawFd, BorrowedFd},
+        unix::ffi::OsStrExt,
+    },
+    path::Path,
+    time::Duration,
+};
 
 #[repr(C)]
 struct Change {
@@ -68,7 +78,12 @@ unsafe fn snapshot(m: *mut c_void, handle: &str) -> Result<Value, String> {
     Ok(state)
 }
 
-unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Value, String> {
+enum Response {
+    Snapshot(Value),
+    AwaitZone(i32),
+}
+
+unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Response, String> {
     let name = req["action"].as_str().ok_or("Missing action.")?;
     let a = &req["arguments"];
     if !backmux_core::api::valid_workspace_request(name, a) {
@@ -79,7 +94,7 @@ unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Value, Str
     }
     let before = snapshot(m, handle)?;
     if name.ends_with(".list") {
-        return Ok(before);
+        return Ok(Response::Snapshot(before));
     }
     let num = |v: &Value| v.as_i64().unwrap_or(-1) as i32;
     let window = |v: &Value| (num(&v["zone"]) - 1) * 9 + num(&v["window"]) - 1;
@@ -140,6 +155,9 @@ unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Value, Str
     };
     let mut why = [0; 4096];
     let code = bm_workspace_apply(m, &change, why.as_mut_ptr(), why.len());
+    if code == 0 && name == "zone.show" && before["shared"] == true {
+        return Ok(Response::AwaitZone(change.zone + 1));
+    }
     let mut after = snapshot(m, handle)?;
     let homes = |s: &Value| -> Result<std::collections::BTreeMap<String, Value>, String> {
         s["panes"]
@@ -172,25 +190,114 @@ unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Value, Str
     if code != 0 {
         after["error"] = json!(CStr::from_ptr(why.as_ptr()).to_string_lossy());
     }
-    Ok(after)
+    Ok(Response::Snapshot(after))
 }
 
 /// # Safety
-/// The compositor and terminated request remain live through the reply.
+/// The compositor and terminated request remain live for this call.
 #[no_mangle]
 pub unsafe extern "C" fn bm_workspace_request(
     m: *mut c_void,
     started: i64,
     request: *const c_char,
-) {
+) -> i32 {
     let handle = format!("T{}-{started}", std::process::id());
     let result = serde_json::from_slice(CStr::from_ptr(request).to_bytes())
         .map_err(|e| e.to_string())
         .and_then(|req| process(m, &handle, req));
+    match result {
+        Ok(Response::AwaitZone(z)) => return z,
+        Ok(Response::Snapshot(state)) => reply(m, Ok(state)),
+        Err(error) => reply(m, Err(error)),
+    }
+    0
+}
+
+/// # Safety
+/// The compositor borrows the request slot until this call returns.
+#[no_mangle]
+pub unsafe extern "C" fn bm_workspace_zone_reply(m: *mut c_void, started: i64, confirmed: bool) {
+    let handle = format!("T{}-{started}", std::process::id());
+    let result = snapshot(m, &handle).map(|mut state| {
+        // Showing a zone does not move panes between homes.
+        state["homes"] = json!([]);
+        if !confirmed {
+            state["error"] =
+                json!("The primary terminal did not confirm this zone. Check terminal.list.");
+        }
+        state
+    });
+    reply(m, result);
+}
+
+unsafe fn reply(m: *mut c_void, result: Result<Value, String>) {
     let (status, text) = match result {
         Ok(data) => (0, data.to_string()),
         Err(e) => (-1, e),
     };
     let response = CString::new(text).unwrap_or_default();
     bm_workspace_reply(m, status, response.as_ptr());
+}
+
+extern "C" {
+    fn bm_workspace_exchange(
+        directory: *const c_char,
+        selector: i32,
+        request: *const c_char,
+        timeout_ms: i32,
+        wake: i32,
+        context: *mut c_void,
+        receive: unsafe extern "C" fn(*mut c_void, bool, *const c_char),
+    ) -> i32;
+}
+
+pub fn exchange(
+    dir: &Path,
+    selection: TerminalSelection,
+    body: &Value,
+    limit: Duration,
+    cancel: BorrowedFd<'_>,
+) -> io::Result<Vec<Value>> {
+    unsafe extern "C" fn receive(context: *mut c_void, ok: bool, text: *const c_char) {
+        let result = &mut *context.cast::<io::Result<Vec<Value>>>();
+        let Ok(states) = result else { return };
+        let bytes = CStr::from_ptr(text);
+        if !ok {
+            *result = Err(io::Error::other(bytes.to_string_lossy().into_owned()));
+            return;
+        }
+        match serde_json::from_slice(bytes.to_bytes()) {
+            Ok(v @ Value::Object(_)) => states.push(v),
+            _ => {
+                *result = Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "The terminal returned an invalid snapshot.",
+                ))
+            }
+        }
+    }
+
+    let selector = match selection {
+        TerminalSelection::All => 0,
+        TerminalSelection::Current => -1,
+        TerminalSelection::Pid(id) => i32::try_from(id).map_err(|_| io::ErrorKind::InvalidInput)?,
+    };
+    let dir = CString::new(dir.as_os_str().as_bytes())?;
+    let request = CString::new(body.to_string())?;
+    let mut result: io::Result<Vec<Value>> = Ok(Vec::new());
+    let rc = unsafe {
+        bm_workspace_exchange(
+            dir.as_ptr(),
+            selector,
+            request.as_ptr(),
+            limit.as_millis().clamp(1, i32::MAX as u128) as i32,
+            cancel.as_raw_fd(),
+            std::ptr::addr_of_mut!(result).cast(),
+            receive,
+        )
+    };
+    if rc != 0 && result.is_ok() {
+        return Err(io::Error::from_raw_os_error(rc));
+    }
+    result
 }

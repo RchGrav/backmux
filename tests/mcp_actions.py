@@ -7,6 +7,7 @@ import sys
 from mcp_collaboration import collaboration, messages
 from mcp_credentials import attached_session, credentials
 from mcp_driver import Client, PREFERENCE, binary, cli
+from mcp_workspace import cancel_pending_move
 
 
 FIFO_REQUESTED = os.getenv("BACKMUX_CONSOLE_TRANSPORT") == "fifo"
@@ -492,5 +493,6 @@ try:
         agents()
         preview_sessions()
     workspace()
+    cancel_pending_move(client)
 finally:
     client.close()

@@ -37,6 +37,7 @@ void mux_remember_window(struct mux *m);
 /* A different terminal's local PID, or zero for this terminal or no owner. */
 int mux_share_zone_owner(const struct mux *m, int z);
 bool mux_share_zone_taken(const struct mux *m, int z);
+bool mux_share_zone_confirmed(const struct mux *m, int z);
 /* This terminal is the machine's first: it holds the bus, and its map
  * holds only its own pane. A terminal that joins another, or could not
  * (another version holds the bus), is not. With FIFO consoles there is no

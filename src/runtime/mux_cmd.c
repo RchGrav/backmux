@@ -4,6 +4,7 @@
  * backmux swap, which finds the terminal showing the panes and asks it
  * (backmux_ask_terminal, which backmux layout uses as well). */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -194,11 +195,6 @@ int backmux_place_to_id(const struct backmux_store *user_store, const char *word
     return found == 1 ? 0 : found > 1 && !let ? 2 : 1;
 }
 
-/* Ask the terminal showing panes: from inside a pane, that pane's terminal;
- * otherwise the one terminal with panes (several: the caller must say from
- * inside one). The request goes in chat/mux.<pid>.ask; the answer comes in
- * chat/mux.<pid>.result within wait_ms. 0 and *answer "ok..." or "error
- * WHY"; -1 when there was nobody to ask (said on stderr). */
 /* The live terminals with panes (chat/mux.<pid>), up to 16, each with
  * whether it shows the pane here (BACKMUX_ID). */
 static int scan_terminals(const char *dir, struct mux_seen seen[16]) {
@@ -238,9 +234,7 @@ bool backmux_shown_in_terminal(const struct backmux_store *user_store) {
     return false;
 }
 
-static pid_t pick_target_terminal(const struct backmux_store *user_store, const char *dir, const char *verb) {
-    struct mux_seen seen[16];
-    int nseen = scan_terminals(dir, seen);
+static pid_t select_terminal(const struct backmux_store *user_store, const struct mux_seen *seen, int nseen, const char *verb) {
     int pick = -1;
     for (int i = 0; i < nseen; i++)
         if (seen[i].has_here) pick = i;
@@ -249,6 +243,7 @@ static pid_t pick_target_terminal(const struct backmux_store *user_store, const 
     for (int i = 0; i < nseen && pick < 0 && primary; i++)
         if (seen[i].pid == primary) pick = i;
     if (pick < 0) {
+        if (!verb) return -1;
         if (nseen == 0) fprintf(stderr, "backmux: no terminal is showing panes (backmux shell, or Ctrl-Space Enter while attached)\n");
         else fprintf(stderr, "backmux: several terminals have panes; run backmux %s inside the one you mean\n", verb);
         return -1;
@@ -259,7 +254,9 @@ static pid_t pick_target_terminal(const struct backmux_store *user_store, const 
 pid_t backmux_pick_target_terminal(const struct backmux_store *user_store, const char *verb) {
     char dir[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0) return -1;
-    return pick_target_terminal(user_store, dir, verb);
+    struct mux_seen seen[16];
+    int n = scan_terminals(dir, seen);
+    return select_terminal(user_store, seen, n, verb);
 }
 
 static uint64_t ask_now_ms(void) {
@@ -269,7 +266,7 @@ static uint64_t ask_now_ms(void) {
 }
 
 static int ask_locked(const struct backmux_store *user_store, pid_t target, const char *body, int wait_ms,
-                             char *answer, size_t an) {
+                      char *answer, size_t an, int wake) {
     answer[0] = '\0';
     char dir[BACKMUX_PATH_MAX], req[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX + 8], res[BACKMUX_PATH_MAX];
     if (target <= 0 || backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", user_store->base) != 0 ||
@@ -282,27 +279,45 @@ static int ask_locked(const struct backmux_store *user_store, pid_t target, cons
     backmux_event_watch_init(&w);
     (void)backmux_event_watch_add_dir(&w, dir);
     (void)backmux_event_watch_add_pid(&w, target);
+    int slot = wake < 0 ? -1 : backmux_event_watch_add_fd(&w, wake);
+    if (wake >= 0 && (slot < 0 || (backmux_event_watch_wait(&w, 0) & BACKMUX_EVENT_FD))) {
+        backmux_event_watch_close(&w);
+        errno = slot < 0 ? EIO : ECANCELED;
+        return -1;
+    }
     int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0 || backmux_write_all(fd, body, strlen(body)) != 0 || close(fd) != 0 || rename(tmp, req) != 0) {
+    int err = fd < 0 || backmux_write_all(fd, body, strlen(body)) != 0 ? errno : 0;
+    if (fd >= 0 && close(fd) != 0 && !err) err = errno;
+    if (!err && rename(tmp, req) != 0) err = errno;
+    if (err) {
         if (fd >= 0) unlink(tmp);
         backmux_event_watch_close(&w);
-        fprintf(stderr, "backmux: error: cannot reach the terminal: %s\n", strerror(errno));
+        if (wake < 0) fprintf(stderr, "backmux: error: cannot reach the terminal: %s\n", strerror(err));
+        errno = err;
         return -1;
     }
     /* Wait on directory/exit kernel events until the compositor writes res or the deadline expires. */
     uint64_t deadline = ask_now_ms() + (uint64_t)(wait_ms > 0 ? wait_ms : 0);
+    bool exited = false;
     for (;;) {
         int rfd = open(res, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (rfd >= 0) {
-            ssize_t n = read(rfd, answer, an - 1);
+            size_t used = 0;
+            while (used + 1 < an) {
+                ssize_t n = read(rfd, answer + used, an - 1 - used);
+                if (n < 0 && errno == EINTR) continue;
+                if (n <= 0) break;
+                used += (size_t)n;
+            }
             close(rfd);
             unlink(res);
-            answer[n > 0 ? n : 0] = '\0';
+            answer[used] = '\0';
             answer[strcspn(answer, "\n")] = '\0';
             backmux_event_watch_close(&w);
             return 0;
         }
-        if (kill(target, 0) != 0 && errno == ESRCH) {
+        if (exited || (kill(target, 0) != 0 && errno == ESRCH)) {
+            (void)unlink(req);
             snprintf(answer, an, "error the terminal exited");
             backmux_event_watch_close(&w);
             return 0;
@@ -310,30 +325,49 @@ static int ask_locked(const struct backmux_store *user_store, pid_t target, cons
         uint64_t now = ask_now_ms();
         if (now >= deadline) break;
         int rem = (int)(deadline - now);
-        if (w.watching_path || w.watching_pid) {
-            (void)backmux_event_watch_wait(&w, rem);
-        } else {
-            /* Fallback only when the OS provides neither directory nor pid watches. */
-            int step = rem < 50 ? rem : 50;
-            struct timespec sl = {0, (long)step * 1000000L};
-            nanosleep(&sl, NULL);
+        /* A PID watch alone cannot report replies on a filesystem
+         * without directory events. */
+        if (!w.watching_path && rem > 50) rem = 50;
+        unsigned events = backmux_event_watch_wait(&w, rem);
+        /* Exit and the final reply may arrive together. Read the reply first. */
+        exited = (events & BACKMUX_EVENT_PID) != 0;
+        if (events & BACKMUX_EVENT_FD) {
+            /* Withdraw an unclaimed request. Once claimed, keep the
+             * slot until the compositor returns its result. */
+            if (!unlink(req)) {
+                backmux_event_watch_close(&w);
+                errno = ECANCELED;
+                return -1;
+            }
+            backmux_event_watch_remove_fd(&w, slot);
         }
     }
+    (void)unlink(req);
     backmux_event_watch_close(&w);
+    if (wake >= 0) { errno = ETIMEDOUT; return -1; }
     snprintf(answer, an, "error the terminal did not answer");
     return 0;
 }
 
 /* Each terminal has one request and reply slot shared by all callers. */
-int backmux_ask_terminal_pid(const struct backmux_store *store, pid_t target, const char *body, int wait_ms,
-                             char *answer, size_t an) {
+static int ask_terminal(const struct backmux_store *store, pid_t target, const char *body, int wait_ms,
+                        char *answer, size_t an, int wake) {
     char path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(path, sizeof(path), "%s/chat/mux.%d.lock", store->base, (int)target) != 0) return -1;
     int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return -1;
-    int rc = flock(fd, LOCK_EX) == 0 ? ask_locked(store, target, body, wait_ms, answer, an) : -1;
+    int rc = flock(fd, wake < 0 ? LOCK_EX : LOCK_EX | LOCK_NB);
+    if (!rc) rc = ask_locked(store, target, body, wait_ms, answer, an, wake);
+    else if (errno == EWOULDBLOCK) errno = EBUSY;
+    int saved = errno;
     close(fd);
+    errno = saved;
     return rc;
+}
+
+int backmux_ask_terminal_pid(const struct backmux_store *store, pid_t target, const char *body, int wait_ms,
+                             char *answer, size_t an) {
+    return ask_terminal(store, target, body, wait_ms, answer, an, -1);
 }
 
 int backmux_ask_terminal(const struct backmux_store *user_store, const char *body, int wait_ms, const char *verb,
@@ -377,41 +411,61 @@ int backmux_cmd_swap_action(const struct backmux_invocation *inv,
 
 /* Private MCP transport. The compositor verifies the terminal handle
  * before applying a request. Only inventory can address several terminals. */
-int backmux_workspace_request(const struct backmux_store *store, const char *selector, const char *request) {
+static int workspace_exchange(const struct backmux_store *store, int selector, const char *request, int timeout_ms,
+                             int wake, void *context, bm_workspace_receive receive) {
     char dir[BACKMUX_PATH_MAX], body[4096];
-    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", store->base) != 0) return 1;
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s/chat", store->base) != 0) return ENAMETOOLONG;
     struct mux_seen seen[16];
     int n = scan_terminals(dir, seen);
-    bool list = !strcmp(selector, "all");
-    pid_t target = 0;
+    bool list = selector == 0;
     if (list) request = "{\"action\":\"terminal.list\",\"arguments\":{}}";
-    else if (!strcmp(selector, "current")) target = pick_target_terminal(store, dir, "mcp");
-    else {
-        long pid = strtol(selector, NULL, 10);
-        if (pid <= 1 || pid > INT_MAX) return 1;
-        target = (pid_t)pid;
-    }
-    if (backmux_checked_snprintf(body, sizeof(body), "workspace %s", request) != 0) return 1;
+    if (selector == -1) selector = select_terminal(store, seen, n, wake < 0 ? "mcp" : NULL);
+    if (backmux_checked_snprintf(body, sizeof(body), "workspace %s", request) != 0) return EMSGSIZE;
     char *answer = malloc(131072);
-    if (!answer) return 1;
-    int rc = 10;
+    if (!answer) return ENOMEM;
+    int err = list ? 0 : ENOENT;
+    uint64_t deadline = ask_now_ms() + (unsigned)timeout_ms;
     for (int i = 0; i < n; i++) {
-        if (!list && seen[i].pid != target) continue;
-        if (backmux_ask_terminal_pid(store, seen[i].pid, body, 15000, answer, 131072) != 0) {
-            rc = 10;
+        if (!list && seen[i].pid != selector) continue;
+        uint64_t now = ask_now_ms();
+        if (wake >= 0 && now >= deadline) { err = ETIMEDOUT; break; }
+        int remaining = wake >= 0 && deadline - now < 15000 ? (int)(deadline - now) : 15000;
+        if (ask_terminal(store, seen[i].pid, body, remaining, answer, 131072, wake)) {
+            err = errno ? errno : EIO;
             break;
         }
-        if (strncmp(answer, "ok ", 3)) {
-            fprintf(stderr, "%s\n", answer);
-            rc = 1;
-            break;
-        }
-        puts(answer + 3);
-        rc = 0;
-        if (!list) break;
+        bool ok = !strncmp(answer, "ok ", 3);
+        receive(context, ok, ok ? answer + 3 : answer);
+        err = ok ? 0 : EPROTO;
+        if (!list || err) break;
     }
     free(answer);
-    if (list && !n) return 0;
-    if (rc == 10) fputs("backmux: the selected terminal is unavailable\n", stderr);
-    return rc;
+    return err;
+}
+
+int bm_workspace_exchange(const char *directory, int selector, const char *request, int timeout_ms,
+                          int wake, void *context, bm_workspace_receive receive) {
+    struct backmux_store store;
+    if (backmux_init_user_store_dir(directory, &store)) return EINVAL;
+    return workspace_exchange(&store, selector, request, timeout_ms, wake, context, receive);
+}
+
+static void print_answer(void *context, bool ok, const char *text) {
+    (void)context;
+    fprintf(ok ? stdout : stderr, "%s\n", text);
+}
+
+int backmux_workspace_request(const struct backmux_store *store, const char *selector, const char *request) {
+    int target = 0;
+    if (!strcmp(selector, "current")) target = -1;
+    else if (strcmp(selector, "all")) {
+        long pid = strtol(selector, NULL, 10);
+        if (pid <= 1 || pid > INT_MAX) return 1;
+        target = (int)pid;
+    }
+    int err = workspace_exchange(store, target, request, 0, -1, NULL, print_answer);
+    if (!err) return 0;
+    if (err == EPROTO || err == EMSGSIZE || err == ENOMEM) return 1;
+    fputs("backmux: the selected terminal is unavailable\n", stderr);
+    return 10;
 }

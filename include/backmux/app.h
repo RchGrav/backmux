@@ -135,6 +135,8 @@ struct bm_wait {
     /* Relative delays in milliseconds. Negative values disable a deadline. */
     int64_t refresh, scroll, link, flash, chat, hold, bus, approval, effect, motion;
     bool request_pending;
+    int requested_zone; /* 1 through 9 until the primary confirms the move */
+    int64_t zone_deadline;
 };
 
 /* A non-null output transfers one close obligation, including on early detach.
@@ -166,7 +168,16 @@ int bm_pull_home(uint64_t free_homes, uint64_t visible);
 /* Workspace requests run on the compositor thread. Rust borrows the mux
  * and request for this call. C copies the reply before returning. */
 struct mux;
-void bm_workspace_request(struct mux *m, int64_t started, const char *request);
+/* Select all terminals (0), the current terminal (-1), or one PID.
+ * Input strings and the cancellation descriptor are borrowed for the call.
+ * The receiver copies each reply before returning. Return zero or an errno. */
+typedef void (*bm_workspace_receive)(void *context, bool ok, const char *reply);
+int bm_workspace_exchange(const char *directory, int selector, const char *request, int timeout_ms,
+                          int wake, void *context, bm_workspace_receive receive);
+/* Zero means the call sent a reply. A positive zone needs an assignment
+ * from the primary before bm_workspace_zone_reply takes the snapshot. */
+int bm_workspace_request(struct mux *m, int64_t started, const char *request);
+void bm_workspace_zone_reply(struct mux *m, int64_t started, bool confirmed);
 void bm_workspace_reply(struct mux *m, int status, const char *text);
 /* The compositor borrows the strings through bm_workspace_apply. */
 struct bm_workspace_change {

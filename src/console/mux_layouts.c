@@ -31,6 +31,7 @@
  * linked machine's layouts come in its list (link_lists.h), and a load of
  * one takes its running terminals. */
 #include "mux.h"
+#include "bus.h"
 #include "mux_share.h"
 #include "backmux/app.h"
 #include "link_lists.h"
@@ -372,14 +373,16 @@ int mux_layout_autoload_zone(const struct mux *m, const char *name) {
 /* chat/mux.<pid>.ask holds one request - "swap A B", "layout save NAME",
  * "layout load NAME[@MACHINE]", "open ID FROM [MACHINE NAME]" (mux_open.c) - and the
  * answer goes in chat/mux.<pid>.result. */
-void mux_serve_requests(struct mux *m) {
-    char req_path[BACKMUX_PATH_MAX], req[4096];
-    if (backmux_checked_snprintf(req_path, sizeof(req_path) - 8, "%s/chat/mux.%d.ask", m->store->base, (int)getpid()) != 0 ||
-        !mux_read_small(req_path, req, sizeof(req)))
-        return;
-    unlink(req_path);
-    /* A bus event and a request can arrive in the same batch. Apply an
-     * incoming zone assignment before the request takes its snapshot. */
+void mux_serve_requests(struct mux *m, int *requested_zone) {
+    char req_path[BACKMUX_PATH_MAX], claimed[BACKMUX_PATH_MAX + 8], req[4096];
+    if (backmux_checked_snprintf(req_path, sizeof(req_path), "%s/chat/mux.%d.ask", m->store->base, (int)getpid()) ||
+        backmux_checked_snprintf(claimed, sizeof(claimed), "%s.claim", req_path) || rename(req_path, claimed)) return;
+    size_t len = mux_read_small(claimed, req, sizeof(req));
+    unlink(claimed);
+    if (!len) return;
+    /* The request file may have appeared after the last batch of bus
+     * events. Apply queued assignments before taking the snapshot. */
+    bus_receive_pending(m->bus);
     mux_share_sync(m);
     /* A rename can commit before this request, even when the status bar
      * is hidden. Resolve both names against the same refreshed map. */
@@ -390,7 +393,7 @@ void mux_serve_requests(struct mux *m) {
         }
     }
     if (!strncmp(req, "workspace ", 10)) {
-        bm_workspace_request(m, m->workspace_started, req + 10);
+        *requested_zone = bm_workspace_request(m, m->workspace_started, req + 10);
         return;
     }
     char verb[16] = "", a[96] = "", b[160] = "", why2[4096] = "Invalid terminal request";

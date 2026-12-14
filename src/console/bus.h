@@ -53,6 +53,9 @@ int bus_peer_pid(const struct bus *b, int peer);
 int bus_poll_fds(struct bus *b, struct pollfd *pfds, int max);
 /* After poll: reads, accepts, and runs the succession's timers. */
 void bus_poll_done(struct bus *b, const struct pollfd *pfds, int n, int64_t now_ms);
+/* Apply messages already available from the primary before a request
+ * received through another channel reads the shared map. */
+void bus_receive_pending(struct bus *b);
 /* Milliseconds until the bus needs bus_poll_done without input, or -1. */
 int64_t bus_due_in(const struct bus *b, int64_t now_ms);
 /* One line to the primary from a copy that is not on the bus: it connects,
