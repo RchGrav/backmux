@@ -1,0 +1,55 @@
+# Backmux application interface
+
+Use the Rust application interface for new local consumers.
+Keep command syntax, MCP framing and interactive drawing in their adapters.
+A call through the shared interface can still start a command.
+The sections below identify those cases and the evidence needed to replace them.
+
+## Consolidation record
+
+The [API design](https://github.com/RchGrav/backmux/blob/b1ff9f28455e0fa1ef17390e485dbd9f914db722/docs/architecture/D-API-design.md),
+[gap analysis](https://github.com/RchGrav/backmux/blob/b1ff9f28455e0fa1ef17390e485dbd9f914db722/docs/architecture/G-Gaps.md)
+and [roadmap](https://github.com/RchGrav/backmux/blob/b1ff9f28455e0fa1ef17390e485dbd9f914db722/docs/architecture/H-Roadmap.md)
+describe the research baseline at `a9ad0ec`.
+Its inventory counted 107 of 120 MCP actions using a native command on their ordinary local path.
+That ratio describes the earlier tree.
+The catalog at `9462429` lists 132 actions.
+A method count alone cannot measure process launches.
+
+| Roadmap stage | Implemented and exercised | Work still open |
+| --- | --- | --- |
+| 0. Adapter contracts | Shell tests cover native and Docker syntax. MCP tests compare process details, acceptance, cancellation and restored waits across direct and broker connections. | Compare all four launch modes across adapters. Record stdout, stderr, tool errors and stored effects separately. |
+| 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Compare supervised retries, remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
+| 2. Discovery | The action catalog supplies schemas, examples and descriptions. The host exposes a method catalog. Local help reads the compiled pages. | Share result variants, operation lifetimes, permissions and links to related calls. Repeat the discovery measurements. |
+| 3. Console transaction | Local step resolution uses a copied process observation. The CLI and broker order final screen publication before the exit stamp. | Local input, screen conditions, capture and resize still invoke Backmux. Preserve the pre-input counter and any delivery evidence on failure. |
+| 4. Launch and wait | Local exit waits use record and process events. Native foreground and attachment paths check execution identity. | Move launch planning and the publication receipt below the command adapter. Keep child setup isolated where it changes process-wide state. |
+| 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
+| 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
+
+## Call and ownership boundaries
+
+- [Application](../crates/backmux-core/src/api/application.rs) exposes the bmux methods and access to a host.
+- [Host](../crates/backmux-core/src/api/mod.rs) owns action state. The [dispatcher](../crates/backmux-core/src/api/dispatch.rs) routes requests and subscriptions.
+- The [process service](../crates/backmux-core/src/api/process.rs) copies the observation before the [native adapter](../crates/backmux-app/src/process.rs) releases its handle.
+- The [application header](../include/backmux/app.h) specifies borrowing and destruction for the C interfaces.
+- The [MCP guide](mcp.md) describes the wire format, access modes and connection limits.
+
+A process name can be reassigned. A process ID can survive recall.
+The execution reference contains a store ID, the process ID and a distinct execution ID.
+The store ID selects no path and grants no permissions.
+The caller must supply the original store context and pass the current access checks.
+A removal receipt can expire even if a client still has the reference.
+
+## Future consumers
+
+A persistent interpreter could save a reference and a pending wait beside its serialized interpreter state.
+On restore, reopen the host with the current caller's authority.
+Resolve the reference before deciding whether to continue waiting.
+Treat an unavailable status as a distinct outcome.
+Keep descriptors, native pointers, temporary operation IDs and credentials out of the serialized state.
+
+A future remote controller needs an authenticated machine binding in addition to the local reference.
+A browser or view-only session needs a separate access decision for each operation and event stream.
+A client that cannot confirm input delivery must inspect the terminal before deciding whether to repeat it.
+These are design constraints for future consumers.
+This checkpoint does not start a web server or embed an interpreter.

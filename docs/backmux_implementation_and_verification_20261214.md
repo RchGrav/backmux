@@ -2,8 +2,9 @@
 
 Backmux now shares an application programming interface (API) for local actions, background operations and recording investigation.
 The tests below cover a development tree based on `a9ad0ec`, including changes recovered after a Windows Subsystem for Linux (WSL) restart.
-Backmux uses [libth ed80253](https://github.com/RchGrav/libth/commit/ed8025363582a6efa1ace7aa6f5794081deae45c) for recording and search.
+Backmux uses [libth 9251f4c](https://github.com/RchGrav/libth/commit/9251f4c89f70da65d8c419857edc5bd433c6c836) for recording and search.
 The installed executable remained unchanged.
+The [consolidation record](internal-api.md) maps the current implementation to roadmap stages 0 through 6.
 
 ## Work log
 
@@ -87,6 +88,11 @@ Later checks cover changes made after that build.
 | 22:24–22:31 | Fixed the standalone profile test's compiler path for Cargo dependencies. The clean five-build check passed in 345 seconds. Removed the empty archive that the macOS linker rejected. |
 | 22:25 | Paused the broker during exit. A screen wait missed the final output. After recall, the same wait could match the preceding execution's screen. |
 | 22:26–22:31 | Fixed test file ownership and MCP driver identity. All eight root-runner cases passed under Podman and as a local user. The local container used a temporary machine ID. |
+| 22:31–22:37 | Ordered final screen publication and exit stamps. A stopped broker reproduced a missed match. After recall, the previous screen no longer satisfied a wait. |
+| 22:37–22:44 | Read process observations from the local store. Bound background waits before acceptance. Restored a saved execution in a new MCP host. |
+| 22:44–22:51 | Reproduced a skipped Rust edit during compilation. Checked the build start time and verified five profile selections again. All three cached switches reused the original binaries. |
+| 22:48–22:52 | Restricted automatic removal to the selected execution. All 62 selected Linux tests passed, including Docker, MCP, removal and wait checks. |
+| 22:50–22:52 | Ran the seven previously skipped Vim and HTML tests in an isolated container. Rebuilt the Linux test image with Node.js and verified its tool paths. |
 
 ## Build profile selection
 
@@ -111,6 +117,9 @@ The table gives SHA-256 prefixes for the static program and the compressed shim.
 All four program hashes matched their first builds on each return.
 The last three selections ran no compilation, link or Cargo build commands.
 The small regression test also passed with GNU Make 3.81 using whole-second timestamps.
+A separate check simulated a Rust edit made after Cargo read the source.
+Make now compares input times with the start of the last successful build.
+A second clean profile test took 390 seconds and verified all five selections again.
 Run `python3 tests/check_build_profiles.py` for the full Linux check in a temporary directory.
 
 I separately supplied four prebuilt shims for Linux and macOS on x86-64 and Arm64.
@@ -134,7 +143,17 @@ Removing the process record removes this history.
 On Linux I stopped a waiter after it registered its directory watch.
 I let both executions finish before continuing the waiter.
 The old waiter then returned 19. A new wait returned 42.
-This checks a paused CLI process. Restoring a serialized reference in a new application host still needs separate verification.
+I also saved the execution reference, closed the MCP host and started a second host.
+I renamed the process and reused its original name for a program that exited 71.
+The first execution exited 19. Recall produced exit 42.
+A new broker connection returned 19 for the saved reference and 42 for the current process.
+A changed store, unknown execution and deleted record each returned an error.
+
+The [exit wait guide](mcp.md#resume-an-exit-wait) describes the reference format.
+The test also recovered separate exits of 51 and 72 after automatic removal.
+These receipts last up to one minute.
+Cancelling the background wait left the program running.
+This checks application recovery without a Python interpreter.
 
 ## Session investigation
 
@@ -254,10 +273,10 @@ A local pass does not establish the status of a new hosted run.
 
 | Linux check | Observed result |
 | --- | --- |
-| Strict Clang 18 build and tests | 11 application tests passed. 545 core tests passed and one was ignored. The main shell suite passed 436 and skipped 17. |
-| Strict GCC build and tests | 11 application tests passed. 505 core tests passed and one was ignored. The main shell suite passed 435 and skipped 17. |
+| Strict Clang 18 build and tests | 15 application tests passed. 588 core tests passed and one was ignored. The main shell suite passed 441 and skipped 17. |
+| Strict GCC build and tests | 15 application tests passed. 588 core tests passed and one was ignored. The main shell suite passed 440 and skipped 17. |
 | GCC with AddressSanitizer and UndefinedBehaviorSanitizer | 15 application tests and 583 core tests passed. One core test was ignored. The main shell suite passed 439 tests and skipped 17. |
-| Standalone libth | 123 tests passed and two were ignored. Clippy and the WebAssembly build passed. |
+| Standalone libth | 125 tests passed and two were ignored. [Clippy and the WebAssembly build passed](https://github.com/RchGrav/libth/actions/runs/49405381566). |
 | Static analysis | The local cppcheck run completed with exit status zero. |
 | Search integration | Native and Chromium playback checks passed against the same generated recording. |
 
@@ -266,7 +285,7 @@ They included other suites after the main shell test summary.
 
 ## Remaining checks
 
-- Verify a restored execution wait in a second host after a rename, recall, removal and interrupted connection.
+- Verify a saved execution across a machine restart and a peer reconnection. The new host test used the same local store.
 - Exercise terminal input, condition waits and screen capture through the same internal interface.
 - Check the hosted builds on Linux and macOS. The local runs used Linux and skipped tests requiring elevated privileges.
 - Test remote reconnection between physical machines. The linked machine measurements used separate local stores.
