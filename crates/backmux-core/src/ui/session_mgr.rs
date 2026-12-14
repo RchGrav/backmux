@@ -223,9 +223,10 @@ fn parse_broker_session(store: &Path, rec: &Value, matches: &impl Fn(&Path)->boo
     if !matches(Path::new(&cwd)) {
         return None;
     }
-    let running = broker_socket_path(store, &id)
+    let sock_live = broker_socket_path(store, &id)
         .ok()
         .is_some_and(|sock| connect_unix_socket(&sock).is_ok());
+    let running = sock_live || record_pid_alive(rec);
     let log_base = store.join("logs").join(format!("{id}.acp"));
     let seg = latest_segment(&log_base).ok().flatten();
     if !running && seg.is_none() {
@@ -275,6 +276,30 @@ fn parse_record_ts_ms(val: &Value) -> Option<u64> {
         return Some(n.saturating_mul(1000));
     }
     parse_rfc3339_ms(val.as_str()?)
+}
+
+fn record_pid_alive(rec: &Value) -> bool {
+    if rec.get("exit_code").is_some() || rec.get("ended_at").is_some() {
+        return false;
+    }
+    if let Some(st) = rec["state"].as_str() {
+        if st != "running" {
+            return false;
+        }
+    }
+    let Some(pid) = rec["pid"].as_i64().filter(|&p| p > 1 && p <= i64::from(i32::MAX)) else {
+        return false;
+    };
+    #[cfg(unix)]
+    unsafe {
+        libc::kill(pid as i32, 0) == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
 }
 
 /// Parses an RFC3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ` or fractional) into epoch ms.

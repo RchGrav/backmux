@@ -2,6 +2,8 @@
 //! in tool calls (live and replayed). Each path keeps the first old text and
 //! the latest new text, so its diff is the session's net change to the file.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::diff::{diff_text, FileDiff};
@@ -17,10 +19,22 @@ pub struct ChangedFile {
     pub diff: FileDiff,
 }
 
+#[derive(Debug, Default)]
+struct PendingToolEdit {
+    kind: String,
+    path: Option<String>,
+    full_content: Option<String>,
+    old_snippet: Option<String>,
+    new_snippet: Option<String>,
+    saw_explicit_diff: bool,
+    recorded: bool,
+}
+
 /// The session's changed files, in the order of their first change.
 #[derive(Debug, Default)]
 pub struct SessionDiffs {
     files: Vec<ChangedFile>,
+    pending: HashMap<String, PendingToolEdit>,
 }
 
 impl SessionDiffs {
@@ -32,8 +46,11 @@ impl SessionDiffs {
         self.files.is_empty()
     }
 
-    /// Records the diff items of a `tool_call` or `tool_call_update`.
+    /// Records the diff items of a `tool_call` or `tool_call_update`, falling
+    /// back to completed `kind: "edit"` tool metadata (`rawInput` / `locations`)
+    /// for ACP adapters like OpenCode that omit `type: "diff"` content items.
     pub fn note(&mut self, update: &Value) {
+        let mut saw_diff = false;
         for item in update["content"].as_array().into_iter().flatten() {
             if item["type"] != "diff" {
                 continue;
@@ -41,8 +58,70 @@ impl SessionDiffs {
             let (Some(raw_path), Some(new)) = (item["path"].as_str(), item["newText"].as_str()) else {
                 continue;
             };
+            saw_diff = true;
             let path = super::format_ui::sanitize_agent_text(raw_path);
             self.change(&path, item["oldText"].as_str(), new);
+        }
+
+        let Some(id) = update["toolCallId"].as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let entry = self.pending.entry(id.to_string()).or_default();
+        if saw_diff {
+            entry.saw_explicit_diff = true;
+            return;
+        }
+        if let Some(k) = update["kind"].as_str() {
+            entry.kind = k.to_string();
+        }
+        if let Some(loc_path) = update["locations"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|l| l["path"].as_str().or_else(|| l.as_str()))
+            .filter(|s| !s.is_empty())
+        {
+            entry.path = Some(super::format_ui::sanitize_agent_text(loc_path));
+        }
+        let raw = &update["rawInput"];
+        if raw.is_object() {
+            for key in ["filePath", "file_path", "path"] {
+                if let Some(p) = raw[key].as_str().filter(|s| !s.is_empty()) {
+                    entry.path = Some(super::format_ui::sanitize_agent_text(p));
+                    break;
+                }
+            }
+            for key in ["content", "newText", "file_text"] {
+                if let Some(c) = raw[key].as_str() {
+                    entry.full_content = Some(c.to_string());
+                    break;
+                }
+            }
+            for key in ["oldString", "old_str", "oldText"] {
+                if let Some(o) = raw[key].as_str() {
+                    entry.old_snippet = Some(o.to_string());
+                    break;
+                }
+            }
+            for key in ["newString", "new_str"] {
+                if let Some(n) = raw[key].as_str() {
+                    entry.new_snippet = Some(n.to_string());
+                    break;
+                }
+            }
+        }
+
+        let completed = update["status"].as_str() == Some("completed");
+        if completed && !entry.recorded && !entry.saw_explicit_diff && entry.kind == "edit" {
+            if let Some(path) = entry.path.clone() {
+                entry.recorded = true;
+                let old = entry.old_snippet.clone();
+                let new_val = entry
+                    .full_content
+                    .clone()
+                    .or_else(|| entry.new_snippet.clone())
+                    .unwrap_or_default();
+                self.change(&path, old.as_deref(), &new_val);
+            }
         }
     }
 
@@ -102,5 +181,26 @@ mod tests {
         d.note(&json!({"content": [{"type": "diff", "oldText": "a"}, {"type": "terminal", "terminalId": "x"}]}));
         d.note(&json!({"status": "completed"}));
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn records_completed_edit_tool_calls_without_diff_content_items() {
+        let mut d = SessionDiffs::default();
+        d.note(&json!({
+            "toolCallId": "op1",
+            "kind": "edit",
+            "status": "in_progress",
+            "locations": [{"path": "fib.py"}],
+            "rawInput": {"filePath": "fib.py", "content": "def fib(n):\n    return n\n"}
+        }));
+        assert!(d.is_empty());
+        d.note(&json!({
+            "toolCallId": "op1",
+            "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "Wrote file successfully."}}]
+        }));
+        assert_eq!(d.files().len(), 1);
+        assert_eq!(d.files()[0].path, "fib.py");
+        assert_eq!(d.files()[0].diff.added, 2);
     }
 }

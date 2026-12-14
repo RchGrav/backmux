@@ -430,8 +430,25 @@ int backmux_open_agent_view(const char *broker, char *view, size_t cap, char *er
         snprintf(err, en, "Cannot locate the Backmux executable.");
         return -1;
     }
+    char cwd[BACKMUX_PATH_MAX] = "";
+    struct backmux_store st;
+    if (backmux_ensure_user_store_for_current_user(&st) == 0) {
+        struct backmux_run_record r;
+        char rpath[BACKMUX_PATH_MAX];
+        if (backmux_load_record_by_id(st.record_dir, broker, &r, rpath, sizeof(rpath)) == 0) {
+            for (int i = 3; i + 1 < r.recipe.argc && r.recipe.argv && r.recipe.argv[i]; i++) {
+                if (!strcmp(r.recipe.argv[i], "--")) break;
+                if (!strcmp(r.recipe.argv[i], "--cwd") && r.recipe.argv[i + 1]) {
+                    snprintf(cwd, sizeof(cwd), "%s", r.recipe.argv[i + 1]);
+                    break;
+                }
+            }
+            if (!cwd[0] && r.recipe.has_working) snprintf(cwd, sizeof(cwd), "%s", r.recipe.working);
+            backmux_free_run_record(&r);
+        }
+    }
     char *args[] = {"-dt", "--rm", "--", self, "interface", "-r", (char *)broker, NULL};
-    if (mux_run_self(args, err, en, view, cap) == 0 && backmux_valid_id(view)) return 0;
+    if (mux_run_self_in(cwd[0] ? cwd : NULL, args, err, en, view, cap) == 0 && backmux_valid_id(view)) return 0;
     if (!*err) snprintf(err, en, "Run backmux interface -r %s.", broker);
     return -1;
 }

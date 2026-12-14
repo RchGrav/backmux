@@ -176,17 +176,29 @@ fn build_agent_changes(
         rev_hash = fnv64(rev_hash, display.as_bytes());
         rev_hash = fnv64(rev_hash, live_after.as_bytes());
 
-        let diff = if live_after == rec.new {
+        let effective_old = match rec.old.as_deref() {
+            Some(old_snip)
+                if !rec.new.is_empty()
+                    && live_after != rec.new
+                    && live_after.len() > rec.new.len()
+                    && live_after.contains(&rec.new) =>
+            {
+                Some(live_after.replacen(&rec.new, old_snip, 1))
+            }
+            other => other.map(str::to_string),
+        };
+
+        let diff = if live_after == rec.new && effective_old.as_deref() == rec.old.as_deref() {
             rec.diff.clone()
         } else {
-            diff_text(rec.old.as_deref(), &live_after)
+            diff_text(effective_old.as_deref(), &live_after)
         };
         total_added += diff.added;
         total_removed += diff.removed;
         files.push(TrackedFile {
             display_path: display,
             abs_path: abs,
-            old: rec.old.clone(),
+            old: effective_old,
             recorded_new: rec.new.clone(),
             live_after,
             on_disk,
@@ -355,5 +367,42 @@ mod tests {
         let argv =
             resolve_editor_command(Some(tmp.path()), 42, Path::new("/work/src/main.rs")).unwrap();
         assert_eq!(argv, ["nvim", "-u", "NONE", "+42", "/work/src/main.rs"]);
+    }
+
+    #[test]
+    fn snippet_only_edit_reconstructs_full_file_before_baseline_from_live_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file_path = tmp.path().join("lib.py");
+        fs::write(&file_path, "def header():\n    pass\n\ndef calc():\n    return 42\n").unwrap();
+        let mut diffs = SessionDiffs::default();
+        diffs.note(&serde_json::json!({
+            "toolCallId": "snip1",
+            "kind": "edit",
+            "status": "completed",
+            "rawInput": {
+                "filePath": "lib.py",
+                "oldString": "def calc():\n    return 1\n",
+                "newString": "def calc():\n    return 42\n"
+            }
+        }));
+        let info = FolderSession {
+            broker_id: "0123456789ab".to_string(),
+            record_name: None,
+            explicit_name: Some("agent".to_string()),
+            harness: "opencode".to_string(),
+            host: None,
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            running: true,
+            first_prompt: None,
+            last_ts_ms: 1,
+        };
+        let mut dirs = BTreeSet::new();
+        let agent = build_agent_changes(&info, diffs.files(), 0, 10, &mut dirs);
+        assert_eq!(agent.files.len(), 1);
+        assert_eq!((agent.added, agent.removed), (1, 1));
+        assert_eq!(
+            agent.files[0].old.as_deref(),
+            Some("def header():\n    pass\n\ndef calc():\n    return 1\n")
+        );
     }
 }

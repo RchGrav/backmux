@@ -104,7 +104,7 @@ done
 # 1. The screen lists the built-in roles; ? shows what each can and cannot do.
 open_ui acc-help
 screen="$("$BM" peek acc-help)"
-for want in 'default' 'open-network' 'system' 'f add a folder' '? what each role can do'; do
+for want in 'default' 'open-network' 'system' 'd Save as default' 'f Add folder' '? Role details'; do
   grep -qF -- "$want" <<<"$screen" || fail "screen lacks '$want': $screen"
 done
 "$BM" send acc-help '?' >/dev/null
