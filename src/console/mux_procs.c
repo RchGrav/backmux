@@ -70,8 +70,34 @@ static void command_text(int argc, char **argv, char *out, size_t n) {
  * terminal's program (an idle shell shows as itself, since the grid has no
  * SHELL column); a process without a terminal, its own arguments. When
  * none can be read, or the process has ended, its launch command. */
+static void acp_command_summary(const struct backmux_run_record *r, char *out, size_t n) {
+    char agent[AGENT_NAME_MAX] = "";
+    (void)backmux_agent_of_record(r, agent, sizeof(agent));
+    bool is_operator = false;
+    const char *prog_after_dd = NULL;
+    for (int i = 3; i < r->recipe.argc && r->recipe.argv && r->recipe.argv[i]; i++) {
+        if (!strcmp(r->recipe.argv[i], "--")) {
+            if (i + 1 < r->recipe.argc && r->recipe.argv[i + 1]) {
+                const char *b = strrchr(r->recipe.argv[i + 1], '/');
+                prog_after_dd = b ? b + 1 : r->recipe.argv[i + 1];
+            }
+            break;
+        }
+        if (!strcmp(r->recipe.argv[i], "--role") && i + 1 < r->recipe.argc && r->recipe.argv[i + 1]) {
+            if (!strcmp(r->recipe.argv[++i], "operator")) is_operator = true;
+        }
+    }
+    const char *label = (agent[0] && strcmp(agent, "ACP") != 0) ? agent
+                        : (prog_after_dd && prog_after_dd[0]) ? prog_after_dd : "acp";
+    snprintf(out, n, "%s \xc2\xb7 %s", is_operator ? "agent" : "subagent", label);
+}
+
 static void command_now(const struct backmux_run_record *r, int cat, char *out, size_t n) {
     out[0] = '\0';
+    if (backmux_record_is_acp_broker(r)) {
+        acp_command_summary(r, out, n);
+        return;
+    }
     struct backmux_term_state t = {0};
     if (cat == PK_TTY && backmux_observe_terminal(r, &t) == 0) {
         if (t.hosting_shell && t.workload_argc > 0) command_text(t.workload_argc, t.workload_argv, out, n);
@@ -86,15 +112,34 @@ static void command_now(const struct backmux_run_record *r, int cat, char *out, 
     if (!out[0] && r->recipe.argv) command_text(r->recipe.argc, r->recipe.argv, out, n);
 }
 
-int mux_record_look(const struct mux *m, const char *id, char *command, size_t n) {
+int mux_record_look_meta(const struct mux *m, const char *id, char *command, size_t n, bool *acp_out,
+                         char *view_broker, size_t vb_n) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
-    command[0] = '\0';
+    if (command && n) command[0] = '\0';
+    if (acp_out) *acp_out = false;
+    if (view_broker && vb_n) view_broker[0] = '\0';
     if (backmux_load_record_by_id(m->store->record_dir, id, &r, path, sizeof(path)) != 0) return -1;
     int cat = record_cat(&r);
-    command_now(&r, cat, command, n);
+    if (acp_out) *acp_out = backmux_record_is_acp_broker(&r);
+    if (command && n) command_now(&r, cat, command, n);
+    if (view_broker && vb_n && r.auto_remove && r.recipe.argc >= 4 && r.recipe.argv &&
+        r.recipe.argv[0] && r.recipe.argv[1] && !strcmp(r.recipe.argv[1], "interface")) {
+        const char *b = strrchr(r.recipe.argv[0], '/');
+        const char *exe = b ? b + 1 : r.recipe.argv[0];
+        if ((!strcmp(exe, "backmux") || !strcmp(exe, "backmux-test") ||
+             !strcmp(r.recipe.argv[0], "/proc/self/exe")) &&
+            (!strcmp(r.recipe.argv[2], "-r") || !strcmp(r.recipe.argv[2], "--resume")) &&
+            backmux_valid_id(r.recipe.argv[3])) {
+            snprintf(view_broker, vb_n, "%s", r.recipe.argv[3]);
+        }
+    }
     backmux_free_run_record(&r);
     return cat;
+}
+
+int mux_record_look(const struct mux *m, const char *id, char *command, size_t n) {
+    return mux_record_look_meta(m, id, command, n, NULL, NULL, 0);
 }
 
 int mux_record_pick(const struct mux *m, const char *id, struct pick *p) {
@@ -271,6 +316,8 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
         return true;
     }
     if (cat == PK_SCROLL && p->acp) {
+        struct pane *ep = mux_pane_for_record(m, p->id);
+        if (ep) return mux_take_place(m, NULL, ep) == 0;
         if (backmux_open_agent_view(p->id, id, sizeof(id), err, sizeof(err)) != 0) {
             mux_notice(m, "Cannot open %s. %s", p->name, err);
             return false;

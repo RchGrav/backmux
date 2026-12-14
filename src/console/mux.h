@@ -64,6 +64,7 @@ struct pane {
     pid_t pid;
     char agent[AGENT_NAME_MAX];
     char program[64];
+    char broker[ID_STR_LEN]; /* ACP broker shown by a backmux interface pane; "" none */
     bool interface;
     uint64_t cpu_prev;
     int64_t cpu_at;
@@ -405,6 +406,7 @@ struct pane *mux_pane_open(const char *id, const char *name, const char *sock, i
 struct pane *mux_pane_over(const char *id, const char *name, const char *sock, int fd, int w, int rows, int cols,
                            int refusal_ms, const char **why, bool *busy);
 void mux_pane_identify(struct mux *m, struct pane *p);
+struct pane *mux_pane_for_record(const struct mux *m, const char *id);
 void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);
 int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on);
@@ -469,6 +471,8 @@ struct pane *mux_back_of(const struct mux *m, const struct pane *p);
  * Manager's Command column): a hosting shell's foreground workload, else
  * the terminal's program; for an ended process, its launch command. */
 int mux_record_look(const struct mux *m, const char *id, char *command, size_t n);
+int mux_record_look_meta(const struct mux *m, const char *id, char *command, size_t n, bool *acp_out,
+                         char *view_broker, size_t vb_n);
 /* Attach a running terminal as a pane, open a process without a terminal
  * in a viewer pane, or start an ended process again. New panes use
  * free subquads. A failed launch returns false with a notice. */

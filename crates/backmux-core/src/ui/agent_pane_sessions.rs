@@ -358,6 +358,32 @@ impl AgentPane {
     /// Atomically shuts down `self.owned_broker` if no other registered client
     /// is attached. Fail-safe: keeps the broker running and returns a notice if
     /// another client is attached or if the shutdown RPC cannot be confirmed.
+    /// Atomically updates `<store>/console/<BACKMUX_ID>.broker` so the Backmux
+    /// compositor knows which ACP broker this interface pane currently displays.
+    pub(crate) fn sync_pane_broker_marker(&self) {
+        let Some(store) = self.store.as_deref() else {
+            return;
+        };
+        let Ok(pane_id) = std::env::var("BACKMUX_ID") else {
+            return;
+        };
+        if !(12..=32).contains(&pane_id.len()) || !pane_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return;
+        }
+        let dir = store.join("console");
+        let path = dir.join(format!("{pane_id}.broker"));
+        if let Some((session, _)) = &self.attached {
+            let tmp = dir.join(format!("{pane_id}.broker.tmp"));
+            if std::fs::write(&tmp, format!("{}\n", session.broker_id())).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            } else {
+                let _ = std::fs::remove_file(&tmp);
+            }
+        } else {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
     pub(crate) fn release_owned_broker(&mut self) -> Option<String> {
         let broker_id = self.owned_broker.take()?;
         let conn = if self
@@ -365,7 +391,9 @@ impl AgentPane {
             .as_ref()
             .is_some_and(|(s, _)| s.broker_id() == broker_id)
         {
-            self.attached.take().map(|(_, c)| c)
+            let c = self.attached.take().map(|(_, c)| c);
+            self.sync_pane_broker_marker();
+            c
         } else {
             None
         };
@@ -396,6 +424,7 @@ impl AgentPane {
         }
         let notice = self.release_owned_broker();
         self.attached = None;
+        self.sync_pane_broker_marker();
         notice
     }
 }

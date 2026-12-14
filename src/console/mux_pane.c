@@ -258,6 +258,37 @@ static bool foreground_program(pid_t pid, char *out, size_t n) {
     return named;
 }
 
+static void resolve_interface_resume_arg(const struct mux *m, int argc, char *const *argv, char *out, size_t n) {
+    out[0] = '\0';
+    for (int i = 2; i < argc && argv && argv[i]; i++) {
+        const char *tok = NULL;
+        if ((!strcmp(argv[i], "-r") || !strcmp(argv[i], "--resume")) && i + 1 < argc && argv[i + 1] &&
+            argv[i + 1][0] && argv[i + 1][0] != '-') {
+            tok = argv[++i];
+        } else if (!strncmp(argv[i], "--resume=", 9) && argv[i][9]) {
+            tok = argv[i] + 9;
+        }
+        if (!tok) continue;
+        if (backmux_valid_id(tok)) {
+            snprintf(out, n, "%.*s", ID_STR_LEN - 1, tok);
+        } else {
+            char resolved[ID_STR_LEN] = "";
+            if (backmux_resolve_record_id(m->store->record_dir, tok, resolved, sizeof(resolved)) == 0)
+                snprintf(out, n, "%.*s", ID_STR_LEN - 1, resolved);
+        }
+        break;
+    }
+}
+
+struct pane *mux_pane_for_record(const struct mux *m, const char *id) {
+    if (!m || !id || !id[0]) return NULL;
+    for (int s = 0; s < MUX_SLOTS; s++)
+        if (m->base[s] && !strcmp(m->base[s]->id, id)) return m->base[s];
+    for (int s = 0; s < MUX_SLOTS; s++)
+        if (m->base[s] && m->base[s]->broker[0] && !strcmp(m->base[s]->broker, id)) return m->base[s];
+    return NULL;
+}
+
 /* The Window Panel shows the foreground program or the launch name
  * when the terminal has no foreground job. */
 void mux_pane_identify(struct mux *m, struct pane *p) {
@@ -266,6 +297,7 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     if (!p->id[0] || backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) != 0) return;
     p->pid = r.pid;
     p->interface = false;
+    p->broker[0] = '\0';
     p->agent[0] = '\0';
     (void)backmux_agent_of_record(&r, p->agent, sizeof(p->agent));
     if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
@@ -276,9 +308,26 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
              !strcmp(r.recipe.argv[0], "/proc/self/exe")) &&
             !strcmp(r.recipe.argv[1], "interface");
     }
+    if (p->interface) {
+        char bpath[BACKMUX_PATH_MAX], raw[ID_STR_LEN + 16];
+        if (backmux_checked_snprintf(bpath, sizeof(bpath), "%s/%s.broker", m->store->console_dir, p->id) == 0) {
+            size_t got = mux_read_small(bpath, raw, sizeof(raw));
+            while (got > 0 && (raw[got - 1] == '\n' || raw[got - 1] == '\r' || raw[got - 1] == ' ')) raw[--got] = '\0';
+            if (backmux_valid_id(raw)) snprintf(p->broker, sizeof(p->broker), "%.*s", ID_STR_LEN - 1, raw);
+        }
+        if (!p->broker[0]) resolve_interface_resume_arg(m, r.recipe.argc, r.recipe.argv, p->broker, sizeof(p->broker));
+    }
     if (!p->interface && !p->agent[0] && r.pid > 0 && !r.has_exit_code)
         (void)foreground_program(r.pid, p->program, sizeof(p->program));
     if (r.has_name && r.name[0]) snprintf(p->name, sizeof(p->name), "%s", r.name); /* renamed elsewhere */
+    if (r.auto_remove && p->interface && p->broker[0]) {
+        struct backmux_run_record br;
+        char br_path[BACKMUX_PATH_MAX];
+        if (backmux_load_record_by_id(m->store->record_dir, p->broker, &br, br_path, sizeof(br_path)) == 0) {
+            if (br.has_name && br.name[0]) snprintf(p->name, sizeof(p->name), "%s", br.name);
+            backmux_free_run_record(&br);
+        }
+    }
     backmux_free_run_record(&r);
 }
 

@@ -365,6 +365,7 @@ impl AgentPane {
             Session::new(target),
             Connection::open_with_wake(sock, CONNECT_WAIT, self.wake.clone()),
         ));
+        self.sync_pane_broker_marker();
         Vec::new()
     }
 }

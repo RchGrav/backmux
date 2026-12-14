@@ -350,6 +350,7 @@ impl AgentPane {
         out.extend(extra_notices);
         if ended {
             self.attached = None;
+            self.sync_pane_broker_marker();
             self.pending_first_run_save = None;
             self.transcript_view.close();
             if let Some(note) = self.clear_deferred_prompts(
@@ -448,6 +449,7 @@ impl AgentPane {
                 out.push(TranscriptEntry::Notice(note));
             }
             self.attached = None;
+            self.sync_pane_broker_marker();
             self.transcript_view.close();
             out.push(TranscriptEntry::Notice("Agent startup cancelled.".into()));
             if let Some(note) = self.clear_deferred_prompts(

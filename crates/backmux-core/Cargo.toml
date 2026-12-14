@@ -32,3 +32,4 @@ reqwest = {version="0.13",default-features=false,features=["rustls","stream","js
 futures-util = "0.3"
 async-stream = "0.3"
 tempfile = "3"
+th = { package = "libth", path = "../libth" }

@@ -25,7 +25,7 @@ struct pane *mux_back_of(const struct mux *m, const struct pane *p) {
 int mux_open_request(struct mux *m, const char *id, const char *from, const char *machine, const char *name, char *why,
                      size_t wn) {
     struct pick pick;
-    struct pane *was = pane_of(m, id);
+    struct pane *was = mux_pane_for_record(m, id);
     if (!backmux_valid_id(id)) {
         snprintf(why, wn, "no process ID to open");
         return -1;
@@ -43,12 +43,12 @@ int mux_open_request(struct mux *m, const char *id, const char *from, const char
         snprintf(lm, sizeof(lm), "%s", machine);
         snprintf(ln, sizeof(ln), "%s", name && backmux_valid_alias(name) ? name : id);
     }
-    if (kind != PK_TTY) {
+    if (kind != PK_TTY && !(kind == PK_SCROLL && pick.acp)) {
         snprintf(why, wn, "%s", kind == PK_ENDED ? "it has ended" : "it has no terminal to show");
         return -1;
     }
-    bool ok = linked ? mux_links_attach(m, lm, id, ln, false) : mux_launch_pick(m, &pick, PK_TTY);
-    struct pane *np = ok ? pane_of(m, id) : NULL;
+    bool ok = linked ? mux_links_attach(m, lm, id, ln, false) : mux_launch_pick(m, &pick, kind);
+    struct pane *np = ok ? mux_pane_for_record(m, id) : NULL;
     if (!np && ok && linked) np = mux_link_waiting(m, id); /* on the map once its stream is up */
     if (!np) {
         snprintf(why, wn, "%s", m->notice[0] ? m->notice : "it could not be shown");

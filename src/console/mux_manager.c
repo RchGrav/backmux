@@ -45,16 +45,19 @@ void mux_manager_selected(struct mux *m) {
 struct listed {
     struct backmux_session_item item;
     int kind;
+    bool acp;
+    char view_broker[ID_STR_LEN];
     size_t order;
     char command[MANAGER_COMMAND_MAX];
 };
 
-/* Running terminals first, then running processes without a terminal, then
- * ended processes, then logs and recordings with no process record; within
- * each, the order the store gave (newest first). */
+/* Running terminals and running ACP agents first, then running processes
+ * without a terminal, then ended processes, then logs and recordings with no
+ * process record; within each, the order the store gave (newest first). */
 static int by_kind(const void *a, const void *b) {
     const struct listed *x = a, *y = b;
-    int kx = x->kind < 0 ? PK_CATS : x->kind, ky = y->kind < 0 ? PK_CATS : y->kind;
+    int kx = x->kind < 0 ? PK_CATS : (x->kind == PK_SCROLL && x->acp ? PK_TTY : x->kind);
+    int ky = y->kind < 0 ? PK_CATS : (y->kind == PK_SCROLL && y->acp ? PK_TTY : y->kind);
     if (kx != ky) return kx - ky;
     return (x->order > y->order) - (x->order < y->order);
 }
@@ -111,6 +114,8 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     struct mux_manager *manager = m->manager;
     struct backmux_session_item *items;
     size_t count;
+    for (int s = 0; s < MUX_SLOTS; s++)
+        if (m->base[s]) mux_pane_identify(m, m->base[s]);
     char current[ID_STR_LEN] = "", layout[ALIAS_MAX_LEN + 1] = "", machine[ALIAS_MAX_LEN + 1] = "";
     int named = 0; /* a layout's or a machine's row, selected by its name (and a linked layout's machine) */
     if (!selected && manager->selected < manager->count) {
@@ -142,11 +147,29 @@ void mux_manager_refresh(struct mux *m, const char *selected) {
     }
     for (size_t i = 0; i < count; i++) {
         list[i] = (struct listed){.item = items[i], .kind = -1, .order = i};
-        if (items[i].has_record) list[i].kind = mux_record_look(m, items[i].id, list[i].command, sizeof(list[i].command));
+        if (items[i].has_record)
+            list[i].kind = mux_record_look_meta(m, items[i].id, list[i].command, sizeof(list[i].command),
+                                                &list[i].acp, list[i].view_broker, sizeof(list[i].view_broker));
     }
+    /* Hide disposable unnamed --rm `interface -r <broker>` view wrappers when
+     * the target ACP broker record itself is listed. */
+    size_t unwrapped = 0;
+    for (size_t i = 0; i < count; i++) {
+        bool drop = false;
+        if (list[i].view_broker[0]) {
+            for (size_t j = 0; j < count; j++) {
+                if (j != i && !strcmp(list[j].item.id, list[i].view_broker)) {
+                    drop = true;
+                    break;
+                }
+            }
+        }
+        if (!drop) list[unwrapped++] = list[i];
+    }
+    count = unwrapped;
     for (size_t j = 0; j < nlinked; j++, count++) {
         struct listed *l = &list[count];
-        *l = (struct listed){.kind = linked[j].kind, .order = count};
+        *l = (struct listed){.kind = linked[j].kind, .acp = linked[j].acp, .order = count};
         l->item.saved = linked[j].saved;
         snprintf(l->item.id, sizeof(l->item.id), "%s", linked[j].id);
         snprintf(l->item.name, sizeof(l->item.name), "%s", linked[j].name);
@@ -242,7 +265,8 @@ void mux_manager_open(struct mux *m) {
         return;
     }
     m->manager->follow = true; /* on the tab that holds the active pane's row */
-    mux_manager_refresh(m, m->active ? m->active->id : NULL);
+    const char *active_id = m->active ? (m->active->broker[0] ? m->active->broker : m->active->id) : NULL;
+    mux_manager_refresh(m, active_id);
 }
 
 /* Select the first row of a kind (enum pick_cat), on the tab that holds
@@ -250,12 +274,19 @@ void mux_manager_open(struct mux *m) {
 void mux_manager_select_kind(struct mux *m, int kind) {
     struct mux_manager *manager = m->manager;
     if (manager) mux_manager_open_tab(m, mux_manager_tab_of_kind(kind));
-    for (size_t i = 0; manager && i < manager->count; i++)
-        if (manager->kinds[i] == kind) {
+    for (size_t i = 0; manager && i < manager->count; i++) {
+        bool match = manager->kinds[i] == kind;
+        if (!match && kind == PK_TTY && manager->kinds[i] == PK_SCROLL && !manager->items[i].machine[0]) {
+            bool acp = false;
+            (void)mux_record_look_meta(m, manager->items[i].id, NULL, 0, &acp, NULL, 0);
+            match = acp;
+        }
+        if (match) {
             manager->selected = i;
             mux_manager_selected(m);
             return;
         }
+    }
 }
 
 bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run) {

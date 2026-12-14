@@ -3,6 +3,7 @@
 mod adapter;
 mod databases;
 mod files;
+mod recordings;
 
 use crate::acp::{
     event_log::{latest_segment, segment_path, EventDir, EventLog},
@@ -31,6 +32,7 @@ impl Turns {
         let role = match role {
             "user" => "user",
             "assistant" => "assistant",
+            "terminal" => "terminal",
             _ => return,
         };
         if !text.trim().is_empty() {
@@ -55,6 +57,7 @@ impl Turns {
 #[derive(Clone)]
 enum Source {
     Broker(PathBuf),
+    Recording(PathBuf),
     Json(PathBuf),
     OpenCode(PathBuf),
     Agy(PathBuf),
@@ -210,7 +213,10 @@ impl<'a> Catalog<'a> {
                 }
             }
         }
-        if !only.is_some_and(|id| id.starts_with("backmux:")) {
+        if wanted("terminal") && store.is_absolute() {
+            self.scan_recordings(store);
+        }
+        if !only.is_some_and(|id| id.starts_with("backmux:") || id.starts_with("terminal:")) {
             let mut reg = registry::load_registry_env_cancellable(&self.home, self.cancel);
             for builtin in registry::builtin_fallback_registry().agents {
                 if !reg
@@ -252,8 +258,10 @@ impl<'a> Catalog<'a> {
             }
         }
         self.sessions.retain(|s| {
-            harness.is_none_or(|h| same_harness_or_id(&s.harness, h))
-                && only.is_none_or(|id| id == s.id)
+            harness.is_none_or(|h| {
+                same_harness_or_id(&s.harness, h)
+                    || (h.eq_ignore_ascii_case("terminal") && s.id.starts_with("terminal:"))
+            }) && only.is_none_or(|id| id == s.id)
         });
         self.sessions
             .sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms).then(a.id.cmp(&b.id)));
@@ -280,6 +288,7 @@ impl<'a> Catalog<'a> {
                 })
                 .map_err(|_| "Cannot read the broker log.")?;
             }
+            Source::Recording(path) => self.read_recording(path, &mut turns)?,
             Source::Json(path) => self.read_file(s, path, &mut turns)?,
             Source::OpenCode(path) => databases::read_opencode(path, s, &mut turns)?,
             Source::Agy(path) => databases::read_agy(path, s, &mut turns)?,

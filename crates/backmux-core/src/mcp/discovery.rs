@@ -302,14 +302,7 @@ pub(super) fn delegate_to(
     // delegated session available over its socket.
     let pane = run_backmux_cli(
         backmux_bin,
-        &[
-            "open".into(),
-            "--".into(),
-            backmux_bin.into(),
-            "interface".into(),
-            "-r".into(),
-            id.clone(),
-        ],
+        &["open".into(), id.clone()],
         session_id,
         masker,
         DEFAULT_CALL_TIMEOUT,

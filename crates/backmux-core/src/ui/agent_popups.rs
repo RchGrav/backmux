@@ -332,6 +332,7 @@ impl AgentPane {
             "Restarting {harness} under '{policy}' (temporary for this session; saved default unchanged)…"
         ))];
         self.attached = None;
+        self.sync_pane_broker_marker();
         out.extend(self.launch_broker(&harness, &cmd, Some(policy), false));
         out
     }

@@ -90,14 +90,12 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
  * Return whether that pane is visible in this terminal. */
 static bool pane_place(const struct mux *m, const char *id, char out[16]) {
     out[0] = '\0';
-    for (int s = 0; s < MUX_SLOTS; s++) {
-        if (!m->base[s] || !id[0] || strcmp(m->base[s]->id, id)) continue;
-        char at[BACKMUX_LABEL_MAX];
-        mux_pane_where(m, m->base[s], at, sizeof(at));
-        snprintf(out, 16, "Pane %s", at);
-        return m->base[s]->visible;
-    }
-    return false;
+    struct pane *p = mux_pane_for_record(m, id);
+    if (!p) return false;
+    char at[BACKMUX_LABEL_MAX];
+    mux_pane_where(m, p, at, sizeof(at));
+    snprintf(out, 16, "Pane %s", at);
+    return p->visible;
 }
 
 static void state_text(const struct mux *m, size_t row, bool letter, char *out, size_t size) {
@@ -201,7 +199,8 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         bool visible = pane_place(m, item->id, place);
         const char *enter = mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
                             : !mux_manager_enter_opens(m) ? (g->run_count ? "Play" : NULL)
-                            : kind == PK_SCROLL && g->detail.acp && !strcmp(g->detail.id, item->id) ? "Attach agent"
+                            : kind == PK_SCROLL && g->detail.acp && !strcmp(g->detail.id, item->id)
+                                ? (!place[0] ? "Attach agent" : visible ? "Select pane" : "Move here")
                             : kind == PK_SCROLL ? "Open output" : kind == PK_ENDED ? "Launch"
                             : !place[0] ? "Attach"
                             : visible ? "Select pane" : "Move here";
