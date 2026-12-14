@@ -46,6 +46,15 @@ The command adapter can find public records in the system store.
 A registered machine can handle a forwarded request.
 The direct route never retries a submitted transaction through a command.
 
+The [workspace client](../crates/backmux-core/src/api/workspace.rs) uses the compositor request handler directly for local views and changes.
+The compositor still owns each pane.
+The selected terminal checks the complete handle before applying a request.
+The client can withdraw a request before the compositor claims it.
+A claimed request may take effect even if the caller cancels.
+On a shared map, the compositor waits for the primary to confirm the zone assignment.
+An unavailable application adapter or a busy request slot can still use the isolated command.
+The trace covered an initial inventory and two swaps, each followed by another inventory.
+
 A process name can be reassigned. A process ID can survive recall.
 The execution reference contains a store ID, the process ID and a distinct execution ID.
 The store ID selects no path and grants no permissions.

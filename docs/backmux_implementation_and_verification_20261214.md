@@ -118,6 +118,11 @@ The two command runs had medians of 7.054 and 7.386 milliseconds.
 The two direct runs had medians of 2.753 and 2.839 milliseconds.
 These local measurements preceded the final validation changes.
 They exclude authentication, remote hosts and inference.
+| 23:21–23:24 | Paused the receiving terminal in each direction. All eight replies showed a duplicate zone even though both terminals eventually displayed the correct panes. |
+| 23:24–23:26 | Applied pending assignments before reading the view. The same eight swaps passed. The Codex ACP interface ran local commands against two test terminals. |
+| 23:27–23:33 | Reused the compositor request handler directly. Cancelling a pending move withdrew its request before the paused terminal resumed. Both terminals kept their zones. |
+| 23:33–23:37 | The faster path exposed an early reply after layout changes. Waited for confirmed ownership and applied queued bus messages before reading the map. |
+| 23:37 | Verified 100 rapid swaps and three runs of the layout sequence. All 25 related shell tests passed. The workspace trace used zero internal commands, down from seven. |
 
 ## Build profile selection
 
@@ -314,7 +319,7 @@ All ten [hosted jobs for `433ce92`](https://github.com/RchGrav/backmux/actions/r
 ## Remaining checks
 
 - Verify a saved execution across a machine restart and a peer reconnection. The new host test used the same local store.
-- Check both directions of a zone swap. Identify when the primary terminal publishes the new assignments.
+- Check a zone move during primary handover and with a terminal from an older build.
 - Check the direct terminal service against older brokers and during remote reconnection.
 - Test remote reconnection between physical machines. The linked machine measurements used separate local stores.
 - Confirm provider sign-in, billing and harness continuity with authorized accounts. Local inference fixtures cannot establish those results.
