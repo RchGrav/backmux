@@ -3249,7 +3249,7 @@ test_sudo_system_start_of_home_executable_uses_user_store() {
 # after a sudo rename. The user can still peek the ended process.
 test_sudo_home_tty_call_files_stay_users() {
   [ "$ROOT_ACTOR_AVAILABLE" -eq 1 ] || skip "no root actor"
-  local app out id store json log screen owner f tries=0
+  local app out id store json log screen owner f
   app="$ACTOR_HOME/bin/home-tty"
   mkdir -p "$ACTOR_HOME/bin" || return 1
   printf '#!/bin/sh\necho home-tty-ran\n' >"$app" || return 1
@@ -3259,15 +3259,11 @@ test_sudo_home_tty_call_files_stay_users() {
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || { printf '%s\n' "$out" >&2; return 1; }
   store="$ACTOR_HOME/.local/state/backmux"
-  # The waiter stamps the exit and the broker saves the screen; give both a moment.
-  while :; do
-    json=$(root_record_path "$id" "$store" 2>/dev/null) || json=""
-    screen=$(root_find_prefixed_artifact "$store" "$id" ".screen" 2>/dev/null) || screen=""
-    if [ -n "$json" ] && [ -n "$screen" ] && as_root grep -q '"exit_code"' "$json"; then break; fi
-    tries=$((tries + 1))
-    [ "$tries" -lt 50 ] || { echo "no exit stamp or saved screen for $id" >&2; return 1; }
-    sleep 0.1
-  done
+  # The broker publishes the saved screen before it stamps the exit.
+  [ "$(as_user "$BACKMUX_TEST_REAL_BIN" wait "$id" --exit --timeout 5000)" = 0 ] || return 1
+  json=$(root_record_path "$id" "$store") || return 1
+  screen=$(root_find_prefixed_artifact "$store" "$id" ".screen") || return 1
+  as_root grep -q '"exit_code"' "$json" || return 1
   log=$(root_log_path "$id" "$store") || return 1
   for f in "$json" "$log" "$screen"; do
     owner=$(root_file_owner "$f") || return 1
@@ -5355,7 +5351,7 @@ test_plain_d_leaves_nothing_behind_dw_waits() {
     else
       is_backmux_process "$parent" || { echo "-dw has no waiter (parent: $parent)" >&2; return 1; }
       if [ "$(uname -s)" = Linux ] && [ -r "/proc/$parent/wchan" ]; then
-        [ "$(cat "/proc/$parent/wchan")" = do_wait ] || { echo "waiter not blocked in waitpid: $(cat "/proc/$parent/wchan")" >&2; return 1; }
+        [ "$(as_user cat "/proc/$parent/wchan")" = do_wait ] || { echo "waiter not blocked in waitpid: $(as_user cat "/proc/$parent/wchan")" >&2; return 1; }
       fi
     fi
   done
