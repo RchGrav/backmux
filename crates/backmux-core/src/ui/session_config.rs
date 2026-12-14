@@ -34,6 +34,8 @@ pub struct ConfigOptions {
     items: Vec<Value>,
     /// True when the `mode` option was synthesized from legacy v1 `result["modes"]`.
     legacy_mode: bool,
+    /// True when the `model` option was synthesized from legacy `result["models"]`.
+    legacy_model: bool,
 }
 
 impl ConfigOptions {
@@ -41,7 +43,8 @@ impl ConfigOptions {
     pub fn replace(&mut self, list: Option<&Value>) {
         if let Some(arr) = list.and_then(Value::as_array) {
             let has_mode = arr.iter().any(|o| category_of(o) == Some("mode"));
-            let prev_legacy = if self.legacy_mode && !has_mode {
+            let has_model = arr.iter().any(|o| category_of(o) == Some("model"));
+            let prev_legacy_mode = if self.legacy_mode && !has_mode {
                 self.items
                     .iter()
                     .find(|o| category_of(o) == Some("mode"))
@@ -49,28 +52,49 @@ impl ConfigOptions {
             } else {
                 None
             };
+            let prev_legacy_model = if self.legacy_model && !has_model {
+                self.items
+                    .iter()
+                    .find(|o| category_of(o) == Some("model"))
+                    .cloned()
+            } else {
+                None
+            };
             self.items = arr.clone();
             if has_mode {
                 self.legacy_mode = false;
-            } else if let Some(legacy) = prev_legacy {
+            } else if let Some(legacy) = prev_legacy_mode {
+                self.items.push(legacy);
+            }
+            if has_model {
+                self.legacy_model = false;
+            } else if let Some(legacy) = prev_legacy_model {
                 self.items.push(legacy);
             }
         }
     }
 
     /// Replaces options from a `session/new`, `session/resume`, or `session/load`
-    /// result. Synthesizes a `mode` option from legacy v1 `result["modes"]`
-    /// (`availableModes`/`currentModeId`) when `configOptions` omits `mode`.
+    /// result. Synthesizes `mode` from `result["modes"]` and `model` from
+    /// `result["models"]` when `configOptions` omits those categories.
     pub fn replace_from_result(&mut self, result: &Value) {
         if let Some(arr) = result.get("configOptions").and_then(Value::as_array) {
             self.items = arr.clone();
             self.legacy_mode = false;
+            self.legacy_model = false;
         }
         let has_mode = self.items.iter().any(|o| category_of(o) == Some("mode"));
         if !has_mode {
             if let Some(synth) = synthesize_legacy_modes(result.get("modes")) {
                 self.items.push(synth);
                 self.legacy_mode = true;
+            }
+        }
+        let has_model = self.items.iter().any(|o| category_of(o) == Some("model"));
+        if !has_model {
+            if let Some(synth) = synthesize_legacy_models(result.get("models")) {
+                self.items.push(synth);
+                self.legacy_model = true;
             }
         }
     }
@@ -123,6 +147,15 @@ impl ConfigOptions {
             && self
                 .by_id(id)
                 .is_some_and(|o| category_of(o) == Some("mode"))
+    }
+
+    /// True if option `id` was synthesized from legacy `result["models"]`
+    /// and should be updated with `session/set_model`.
+    pub fn is_legacy_model(&self, id: &str) -> bool {
+        self.legacy_model
+            && self
+                .by_id(id)
+                .is_some_and(|o| category_of(o) == Some("model"))
     }
 
     /// Lists all reported session config options.
@@ -226,6 +259,41 @@ fn synthesize_legacy_modes(modes: Option<&Value>) -> Option<Value> {
         "id": "mode",
         "name": "Mode",
         "category": "mode",
+        "type": "select",
+        "currentValue": current,
+        "options": opts,
+    }))
+}
+
+fn synthesize_legacy_models(models: Option<&Value>) -> Option<Value> {
+    let models = models?;
+    let avail = models.get("availableModels").and_then(Value::as_array)?;
+    if avail.is_empty() {
+        return None;
+    }
+    let opts: Vec<Value> = avail
+        .iter()
+        .filter_map(|m| {
+            let id = m
+                .get("modelId")
+                .or_else(|| m.get("id"))
+                .and_then(Value::as_str)?;
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(id);
+            Some(json!({"value": id, "name": name}))
+        })
+        .collect();
+    if opts.is_empty() {
+        return None;
+    }
+    let current = models
+        .get("currentModelId")
+        .and_then(Value::as_str)
+        .map(|s| Value::String(s.to_string()))
+        .unwrap_or(Value::Null);
+    Some(json!({
+        "id": "model",
+        "name": "Model",
+        "category": "model",
         "type": "select",
         "currentValue": current,
         "options": opts,
@@ -352,5 +420,24 @@ mod tests {
         assert_eq!(mode.current_name.as_deref(), Some("Ask"));
         let (_, next) = c.next_value("mode").unwrap();
         assert_eq!(next.value, "code");
+    }
+
+    #[test]
+    fn synthesizes_legacy_models_when_config_options_omits_model() {
+        let mut c = ConfigOptions::default();
+        c.replace_from_result(&json!({
+            "models": {
+                "currentModelId": "claude-sonnet-4",
+                "availableModels": [
+                    {"modelId": "claude-sonnet-4", "name": "Claude Sonnet 4"},
+                    {"modelId": "claude-opus-4", "name": "Claude Opus 4"}
+                ]
+            }
+        }));
+        let model = c.find("model").unwrap();
+        assert!(c.is_legacy_model("model"));
+        assert_eq!(model.current_name.as_deref(), Some("Claude Sonnet 4"));
+        let (_, matched) = c.match_value("model", "Claude Opus 4").unwrap();
+        assert_eq!(matched.value, "claude-opus-4");
     }
 }

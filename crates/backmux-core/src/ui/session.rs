@@ -41,6 +41,8 @@ pub(crate) enum Pending {
     SetConfig(String),
     /// Legacy v1 `session/set_mode` for `(option_id, mode_value)`.
     SetMode(String, String),
+    /// Legacy `session/set_model` for `(option_id, model_value)`.
+    SetModel(String, String),
     /// `_backmux/set_policy`.
     SetPolicy,
 }
@@ -70,6 +72,8 @@ pub struct Session {
     pub(crate) sandboxed: Option<bool>,
     pub(super) commands: Option<Vec<HarnessCommand>>,
     pub(super) pending_commands: HashMap<String, Vec<HarnessCommand>>,
+    pub(super) reported_title: Option<String>,
+    pub(crate) usage_badge: Option<String>,
     pub(super) stream: Stream,
     pub(super) transcript: DetailedTranscript,
 }
@@ -115,6 +119,8 @@ impl Session {
             sandboxed: None,
             commands: None,
             pending_commands: HashMap::new(),
+            reported_title: None,
+            usage_badge: None,
             stream: Stream::default(),
             transcript: DetailedTranscript::default(),
         }
@@ -236,6 +242,11 @@ impl Session {
         self.commands.take()
     }
 
+    /// Any session title reported via ACP `session_info_update`, once after each change.
+    pub fn take_reported_title(&mut self) -> Option<String> {
+        self.reported_title.take()
+    }
+
     pub fn set_width(&mut self, w: u16) { self.stream.set_width(w); }
     pub fn live(&self) -> Option<Live> {
         self.stream.live()
@@ -293,7 +304,7 @@ impl Session {
         }
         if !self.controlling {
             return vec![notice(
-                "This pane is watching, so the message was not sent. Ctrl-T to take control.",
+                "This pane is watching, so nothing was sent. Press Ctrl-T to take control.",
             )];
         }
         if self.is_clearing() || (self.prompts_running > 0 && self.protocol < 2) {
@@ -315,7 +326,7 @@ impl Session {
             return vec![notice("The agent is still connecting.")];
         }
         if !self.controlling {
-            return vec![notice("This pane is watching. Ctrl-T to take control.")];
+            return vec![notice("This pane is watching. Press Ctrl-T to take control.")];
         }
         if self.is_clearing() {
             return vec![notice("Already starting a new session…")];
@@ -449,7 +460,7 @@ impl Session {
                     ]));
                 } else {
                     out.push(notice(format!(
-                        "Attaching to {display}. This pane is watching. Ctrl-T to take control."
+                        "Attaching to {display}. This pane is watching. Press Ctrl-T to take control."
                     )));
                 }
                 out.push(self.request(method, params, Pending::Join));
@@ -483,7 +494,7 @@ impl Session {
                 let value = self.config.current_name_of(&id);
                 vec![notice(format!("{}: {}", self.config.option_name(&id), value.unwrap_or_default()))]
             }
-            Pending::SetMode(id, val) => {
+            Pending::SetMode(id, val) | Pending::SetModel(id, val) => {
                 self.config.set_current_by_id(&id, &val);
                 let value = self.config.current_name_of(&id);
                 vec![notice(format!("{}: {}", self.config.option_name(&id), value.unwrap_or(val)))]

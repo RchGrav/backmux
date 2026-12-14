@@ -129,7 +129,7 @@ expect ui-b '> slow question'
 expect ui-b 'Fake reply to slow question.'
 expect ui-b 'idle · watching'
 "$BM" send ui-b 'from the watcher' --enter || fail "send text to ui-b failed"
-expect ui-b 'the message was not sent. Ctrl-T to take control'
+expect ui-b 'nothing was sent. Press Ctrl-T to take control'
 "$BM" send ui-b -k C-t || fail "send C-t failed"
 expect ui-b 'This pane controls the session'
 expect ui-b 'idle · controller'

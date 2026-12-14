@@ -75,7 +75,7 @@ impl Session {
     /// Shift-Tab: the next value of the `mode` option.
     pub fn cycle_mode(&mut self) -> Vec<Effect> {
         if !self.controlling {
-            return vec![notice("This pane is watching. Ctrl-T to take control.")];
+            return vec![notice("This pane is watching. Press Ctrl-T to take control.")];
         }
         let Some((id, next)) = self.config.next_value("mode") else {
             return vec![notice("The agent offers no modes.")];
@@ -84,11 +84,12 @@ impl Session {
         self.set_config_option(&id, &next.value, legacy)
     }
 
-    /// Sets one config option value, using legacy `session/set_mode` for v1
-    /// synthesized modes and `session/set_config_option` otherwise.
+    /// Sets one config option value, using legacy `session/set_mode` or
+    /// `session/set_model` for synthesized options and
+    /// `session/set_config_option` otherwise.
     pub fn set_config_option(&mut self, id: &str, value: &str, legacy_mode: bool) -> Vec<Effect> {
         if !self.controlling {
-            return vec![notice("This pane is watching. Ctrl-T to take control.")];
+            return vec![notice("This pane is watching. Press Ctrl-T to take control.")];
         }
         if legacy_mode {
             let params = json!({"sessionId": self.session_id, "modeId": value});
@@ -96,6 +97,14 @@ impl Session {
                 "session/set_mode",
                 params,
                 Pending::SetMode(id.to_string(), value.to_string()),
+            )];
+        }
+        if self.config.is_legacy_model(id) {
+            let params = json!({"sessionId": self.session_id, "modelId": value});
+            return vec![self.request(
+                "session/set_model",
+                params,
+                Pending::SetModel(id.to_string(), value.to_string()),
             )];
         }
         let params = json!({"sessionId": self.session_id, "configId": id, "value": value});
@@ -115,7 +124,7 @@ impl Session {
             _ => None,
         };
         if !self.controlling {
-            return vec![notice("This pane is watching. Ctrl-T to take control.")];
+            return vec![notice("This pane is watching. Press Ctrl-T to take control.")];
         }
         let params = match choice {
             PolicyChoice::Ask => json!({"mode": "ask"}),

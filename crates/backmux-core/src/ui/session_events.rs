@@ -89,6 +89,50 @@ impl Session {
                 }
                 Vec::new()
             }
+            "current_model_update" => {
+                if let Some(model) = update["currentModelId"]
+                    .as_str()
+                    .or_else(|| update["modelId"].as_str())
+                {
+                    self.config.set_current("model", model);
+                }
+                Vec::new()
+            }
+            "session_info_update" => {
+                if let Some(raw) = update["title"].as_str().filter(|s| !s.trim().is_empty()) {
+                    let clean = super::session_name::sanitize_session_name(raw);
+                    if !clean.is_empty() {
+                        self.reported_title = Some(clean);
+                    }
+                }
+                Vec::new()
+            }
+            "usage_update" => {
+                if let (Some(used), Some(size)) = (
+                    update["used"].as_u64(),
+                    update["size"].as_u64().filter(|&s| s > 0),
+                ) {
+                    let pct = ((used.saturating_mul(100)) / size).min(999);
+                    self.usage_badge = Some(format!("{pct}% ctx"));
+                }
+                Vec::new()
+            }
+            "compaction_update" => {
+                let replayed = params["_meta"]["backmux"]["replayed"]
+                    .as_bool()
+                    .unwrap_or(false);
+                let status = update["status"].as_str().unwrap_or("completed");
+                if !replayed && status == "completed" {
+                    let mut out = self.stream.close();
+                    out.extend(self.flush_tool_group());
+                    out.push(TranscriptEntry::Dim("Context compacted.".to_string()));
+                    out.push(blank());
+                    self.stream.note_blank_emitted();
+                    out
+                } else {
+                    Vec::new()
+                }
+            }
             _ => Vec::new(),
         };
         if entries.is_empty() {
@@ -218,7 +262,7 @@ impl Session {
                     _ if self.controlling && !was => "This pane controls the session.".to_string(),
                     _ if self.controlling => String::new(),
                     Some(_) if was => {
-                        format!("Control moved to {name}. This pane is watching. Ctrl-T to take control.")
+                        format!("Control moved to {name}. This pane is watching. Press Ctrl-T to take control.")
                     }
                     Some(_) => format!("Control moved to {name}."),
                     None => "No client controls the session.".to_string(),
@@ -310,7 +354,8 @@ impl Session {
         self.turn.reset();
         self.stream.reset();
         self.transcript.clear();
-        self.config.replace(result.get("configOptions"));
+        self.usage_badge = None;
+        self.config.replace_from_result(result);
         if let Some(list) = result.get("availableCommands") {
             self.set_commands(list);
             self.pending_commands.remove(&self.session_id);
@@ -367,7 +412,7 @@ impl Session {
         }
         if code == Some(ERR_READ_ONLY_OBSERVER) {
             self.controlling = false;
-            out.push(notice("This pane is watching, so the broker refused the request. Ctrl-T to take control."));
+            out.push(notice("This pane is watching, so the broker refused the request. Press Ctrl-T to take control."));
         } else {
             if matches!(kind, Pending::Initialize | Pending::Join) {
                 self.startup_error_shown = true;

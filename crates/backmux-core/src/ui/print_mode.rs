@@ -337,6 +337,13 @@ fn drive_print_session(
                                 });
                                 conn.send(resp.to_string());
                             }
+                        } else if let Some(req_id) = msg.get("id") {
+                            let resp = json!({
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "error": {"code": -32601, "message": "method not found"},
+                            });
+                            conn.send(resp.to_string());
                         }
                         continue;
                     }
@@ -386,7 +393,7 @@ fn drive_print_session(
                             if cfg.skip_permissions {
                                 opt_queue.push((
                                     "_backmux/set_policy".to_string(),
-                                    json!({"mode": "allow-all"}),
+                                    json!({"mode": "allow_all"}),
                                 ));
                             }
                             if let Some(model) = cfg.model.as_deref() {
@@ -486,6 +493,11 @@ fn resolve_option_call(
             "session/set_mode".to_string(),
             json!({"sessionId": session_id, "modeId": val.value}),
         ))
+    } else if config.is_legacy_model(&opt.id) {
+        Ok((
+            "session/set_model".to_string(),
+            json!({"sessionId": session_id, "modelId": val.value}),
+        ))
     } else {
         Ok((
             "session/set_config_option".to_string(),
@@ -508,9 +520,37 @@ fn describe_permission(params: &Value) -> String {
 
 fn pick_allow_option(params: &Value) -> Option<String> {
     let opts = params.get("options")?.as_array()?;
+    let id_of = |o: &Value| o.get("optionId").and_then(Value::as_str).map(str::to_string);
+    for wanted in ["allow_once", "allow", "allow_always"] {
+        if let Some(id) = opts
+            .iter()
+            .find(|o| o.get("kind").and_then(Value::as_str) == Some(wanted))
+            .and_then(id_of)
+        {
+            return Some(id);
+        }
+    }
     opts.iter()
-        .find(|o| matches!(o.get("kind").and_then(Value::as_str), Some("allow_once" | "allow_always")))
-        .or_else(|| opts.first())
-        .and_then(|o| o.get("optionId").and_then(Value::as_str))
-        .map(str::to_string)
+        .find(|o| {
+            let kind = o
+                .get("kind")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let oid = o
+                .get("optionId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let not_reject = !kind.starts_with("reject")
+                && !kind.starts_with("deny")
+                && !oid.starts_with("reject")
+                && !oid.starts_with("deny");
+            not_reject
+                && (kind.contains("allow")
+                    || kind.contains("approve")
+                    || oid.contains("allow")
+                    || oid.contains("approve"))
+        })
+        .and_then(id_of)
 }

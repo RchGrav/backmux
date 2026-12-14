@@ -272,7 +272,7 @@ expect "$h5" edge-pane-b 'This pane is watching'
 expect "$h5" edge-pane-b 'idle · watching'
 
 send_case "$h5" edge-pane-b 'keep this prompt' --enter
-expect "$h5" edge-pane-b 'the message was not sent. Ctrl-T to take control.'
+expect "$h5" edge-pane-b 'nothing was sent. Press Ctrl-T to take control.'
 expect "$h5" edge-pane-b '> keep this prompt'
 
 # Pane A must still hold control (never stolen by Pane B).

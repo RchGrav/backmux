@@ -184,6 +184,12 @@ fn agent_commands_collisions_and_dot_commands_route_correctly() {
         crate::ui::help_topics::reformat_for_interface("Run backmux attach foo or backmux list"),
         "Run /attach foo or /list"
     );
+    assert_eq!(
+        crate::ui::help_topics::reformat_for_interface(
+            "Open backmux interface or run backmux bmux or backmux acp --serve or backmux mcp ls"
+        ),
+        "Open backmux interface or run backmux bmux or backmux acp --serve or /mcp ls"
+    );
     assert!(matches!(
         submit("/help", &cwd, Some(&fake), &cmds, true),
         CommandAction::Append(_)

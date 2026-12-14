@@ -18,7 +18,8 @@ use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
     backmux_mcp_bridge_config, backmux_mcp_server_config_with_role, InitializeParams, JsonRpcId,
-    JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams, ACP_PROTOCOL_VERSION,
+    JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams,
+    ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION, ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
 use crate::acp::transport::resolve_backmux_bin;
 use crate::vault::mask::SecretMasker;
@@ -171,7 +172,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         "backmux-broker",
         env!("CARGO_PKG_VERSION"),
     );
-    let init_result = send_rpc(
+    let init_result = match send_rpc(
         agent_in,
         agent_out,
         event_log,
@@ -179,7 +180,26 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         &mut next_id,
         "initialize",
         serde_json::to_value(init_params).map_err(|e| AcpError::Json(e.to_string()))?,
-    )?;
+    ) {
+        Ok(res) => res,
+        Err(AcpError::Rpc { code, .. }) if code == ERR_UNSUPPORTED_PROTOCOL_VERSION => {
+            let retry_params = InitializeParams::new(
+                ACP_MAX_PROTOCOL_VERSION,
+                "backmux-broker",
+                env!("CARGO_PKG_VERSION"),
+            );
+            send_rpc(
+                agent_in,
+                agent_out,
+                event_log,
+                masker,
+                &mut next_id,
+                "initialize",
+                serde_json::to_value(retry_params).map_err(|e| AcpError::Json(e.to_string()))?,
+            )?
+        }
+        Err(e) => return Err(e),
+    };
     let protocol_version = init_result
         .get("protocolVersion")
         .and_then(Value::as_u64)

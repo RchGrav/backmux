@@ -1,3 +1,10 @@
+[agent]
+Start a background ACP broker with backmux acp --serve --agent <harness>.
+Attach standard input and output to a broker with backmux acp --attach <id>.
+Message a running broker with backmux msg <target> "<prompt>".
+
+The whole page: backmux help --full acp
+[person]
 usage: backmux acp --attach <id>
        backmux acp --serve [--name <name>] [--agent <harness>]
                    [--policy <name>] [--sandbox|--no-sandbox]
@@ -14,56 +21,53 @@ Run or attach to an ACP agent
 backmux acp bridges an ACP (Agent Client Protocol) client on standard input
 and output to an agent harness or to a running ACP broker.
 
-  --attach <id>      connect standard input and output to an ACP broker socket
-  --serve            start an ACP broker as a server record and print its ID
-  --name <name>      the broker record's name (with --serve)
-  --host <name>      remote machine (from backmux remote add) or SSH host
-  --cwd <dir>        session working directory (absolute path on remote host)
-  --agent <harness>  registered harness (claude, codex, opencode, agy, gemini)
-  --policy <name>    permission policy in ~/.config/backmux/policies/ (with
-                     --serve); defaults to "default" for local brokers
-  --sandbox          require Backmux's sandbox for local agent (with --serve);
-                     fails launch instead of falling back on kernel refusal
-  --no-sandbox       run local agent unsandboxed with ask mode (with --serve);
-                     policy allow rules ask instead unless allow-all is chosen
-  --session <id>     inject backmux mcp --session <id> into ACP sessions
-  --role <role>      set BACKMUX_ROLE (only "operator" is supported: full help
-                     and turn-1 operator context primer on new sessions)
+  --attach <id>      Connect standard input and output to an ACP broker socket
+  --serve            Start an ACP broker as a server record and print its ID
+  --name <name>      Name the broker record (with --serve)
+  --host <name>      Run on a remote machine or SSH host
+  --cwd <dir>        Set the session working directory
+  --agent <harness>  Select a harness (claude, codex, opencode, agy, gemini)
+  --policy <name>    Select a policy in ~/.config/backmux/policies/ (defaults
+                     to "default" for local --serve brokers)
+  --sandbox          Require Backmux's sandbox for a local --serve agent and
+                     fail if the kernel refuses setup
+  --no-sandbox       Run a local --serve agent without a sandbox; policy allow
+                     rules ask instead unless allow-all is active
+  --session <id>     Inject backmux mcp --session <id> into ACP sessions
+  --role <role>      Set BACKMUX_ROLE ("operator" enables full help and the
+                     first-turn operator primer on new sessions)
   --system-prompt <text>
-                     With --serve, append text after the Backmux preference.
-                     Launch arguments can expose this text. Omit secrets.
-                     Backmux warns and omits the text if the harness lacks
-                     ACP system prompt support.
-  --secret ENV=NAME  with --serve, pass vault secret NAME as ENV to the
-                     harness, including a remote harness. Use up to 64
-                     mappings. These override default harness mappings.
-  --vault            load vault secrets and mask secret values in output
+                     Append text after the Backmux prompt on --serve. Launch
+                     arguments can expose this text, so omit secrets. Backmux
+                     warns if the harness lacks ACP system prompt support.
+  --secret ENV=NAME  Pass vault secret NAME as ENV to a --serve harness,
+                     including on a remote host (up to 64 mappings)
+  --vault            Load vault secrets and mask secret values in output
 
 With --host alone, backmux acp forwards JSON-RPC lines to <command> on the
 remote machine and clears clientCapabilities. With --agent, --session, or
---vault, backmux acp runs the ACP broker with automatic MCP injection and
-streaming secret masking on stdout and stderr.
+--vault, backmux acp injects Backmux's MCP (Model Context Protocol) server and
+masks vault secrets on standard output and standard error.
 
-A local broker launched with the built-in system policy and no sandbox
-offers its harness an MCP server with --control --policy system. The harness
-can run programs as your account. See backmux help mcp for access details.
+A local broker launched with the built-in system policy and no sandbox passes
+--control --policy system to its MCP server. The harness can then run programs
+as your user account. See backmux help mcp for access details.
 
 With --serve, backmux acp starts the broker as a server record and prints the
-record's ID. The broker runs the harness that --agent names, or <command> when
-one is given. With both, <command> runs and --agent names the harness. Clients
-connect with backmux acp --attach <id> or /agent <id> in backmux interface.
-In the terminal, press Ctrl-Space r and select a running broker. Press
-Enter to open its interface. Ctrl-Space c lists agents in chat. Both
-lists include brokers on linked machines as name@machine.
+record ID. The broker runs the harness named by --agent, or <command> when
+given. Clients connect with backmux acp --attach <id> or /agent <id> in
+backmux interface. Press Ctrl-Space [ or Ctrl-Space r in the terminal to
+select a running broker and open its interface. Ctrl-Space c lists agents in
+chat, including brokers on linked machines as name@machine.
 
-Messages sent with backmux msg arrive as ACP session/prompt requests, or wait
-in a durable on-disk queue while the broker is busy, starting, or stopped;
-queued messages survive restarts and backmux purge. list, logs, and end treat
-the broker as any server.
+Messages sent with backmux msg arrive as ACP session/prompt requests. If the
+broker is busy, starting, or stopped, messages wait in a durable on-disk
+queue that survives restarts and backmux purge. Commands such as list, logs,
+and end manage the broker like any server record.
 
-Where Unix sockets are unavailable (BACKMUX_CONSOLE_TRANSPORT=fifo), no ACP
-broker starts: backmux acp runs the agent directly, without sharing or
-replay, and says so on standard error. --attach and --serve then fail.
+When BACKMUX_CONSOLE_TRANSPORT=fifo disables Unix sockets, no ACP broker
+starts. backmux acp runs the agent directly without sharing or replay, and
+--attach and --serve return an error.
 
 See backmux help mcp and backmux help secret.
 
@@ -72,8 +76,7 @@ Test installed registry agents on Linux
   backmux acp test <id>...|--all --live --provider <id> --model <id>
                    --budget <USD> [--secret <vault-name>]
 
-Backmux runs each adapter in a disposable project with bubblewrap.
-Offline tests simulate inference. Live tests can spend provider credit.
-Backmux reserves estimated costs against one budget for the command.
-Each JSON line reports one adapter. An absent field means no observation.
-Use backmux bmux to list the internal operations.
+Backmux runs each adapter in a disposable project inside bubblewrap. Offline
+tests simulate inference. Live tests spend provider credit within one shared
+USD budget for the command. Each output line reports one adapter as JSON.
+Use backmux bmux to list internal operations.

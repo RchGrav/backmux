@@ -191,7 +191,8 @@ fn related_for_shared(cmd: &str) -> &'static str {
     }
 }
 
-/// Rewrites `backmux <cmd>` command references to `/<cmd>` for the interface prompt.
+/// Rewrites `backmux <cmd>` command references to `/<cmd>` for the interface prompt
+/// when `<cmd>` is a registered Backmux slash command.
 pub fn reformat_for_interface(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
@@ -202,11 +203,20 @@ pub fn reformat_for_interface(line: &str) -> String {
                 .next_back()
                 .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '/');
         let after = &rest[pos + "backmux ".len()..];
-        let next_is_cmd = after
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_lowercase());
-        if before_ok && next_is_cmd {
+        let cmd_end = after
+            .find(|c: char| !c.is_ascii_lowercase() && !c.is_ascii_digit() && c != '-')
+            .unwrap_or(after.len());
+        let cmd_word = &after[..cmd_end];
+        let rest_after_cmd = after[cmd_end..].trim_start();
+        let protocol_stdio = cmd_word == "acp"
+            || (cmd_word == "mcp"
+                && (rest_after_cmd.is_empty() || rest_after_cmd.starts_with('-')));
+        let known_cmd = !cmd_word.is_empty()
+            && !protocol_stdio
+            && super::registry::BACKMUX_COMMANDS
+                .iter()
+                .any(|c| c.name == cmd_word);
+        if before_ok && known_cmd {
             out.push_str(&rest[..pos]);
             out.push('/');
             rest = after;

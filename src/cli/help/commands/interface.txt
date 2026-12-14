@@ -154,6 +154,7 @@ Commands:
   /help cli [topic]       Show command-line help
   /agent [--policy <name>] [--no-sandbox] [<harness>|list|default|<id>]
                           Browse, install, set default, start, or attach agent
+  /history [<phrase>]     Search or read project messages across harnesses
   /resume [<name|id>]     Resume an earlier session in this folder (alias:
                           /continue)
   /rename [<name>]        Show or change the current session name
@@ -252,32 +253,28 @@ Agent connections
   Press v for compatibility results, u for usage or ? for controls.
 
 Agents: While attached, /agent opens the agent selector. Esc closes it.
-When detached, /agent attaches to the only live broker for this directory
-or opens the selector if there are none or several. The selector lists
-agents as Installed (including built-in CLIs on PATH whose ACP
-adapter downloads when started), Available to install, or Unsupported (use
-/agent list to open it at any time). Choosing an available agent or an
-installed CLI without a cached adapter installs the adapter into
-~/.cache/backmux/agents/<id>/<version>/ (prompting once when no SHA-256
-digest is listed, and refusing any mismatched digest) and starts its ACP
-broker. /agent default [<id>|none] shows, sets, or clears the default-agent
-setting. With agent-features on and default-agent set, backmux interface
-starts a fresh session in the current directory after access selection.
-Press Esc to cancel startup. Use -c, -r, or /resume to continue or resume an
-earlier session. While idle with default-agent set, submitting a prompt starts
-the default agent and sends that prompt to it. /agent <harness> -- <command>
-runs <command> as the agent, and /agent <id> attaches to a running broker.
-Agents started with /agent or default-agent run sandboxed under the default
-policy unless --no-sandbox or a policy with sandbox off is given. Policy
-errors or sandbox refusals (missing user namespaces, AppArmor, or root) refuse
-the launch with the reason and setup command; pass --no-sandbox to run
-unsandboxed with ask permissions. Brokers started by the interface run with
---role operator: the agent and its backmux mcp server receive
-BACKMUX_ROLE=operator (so backmux help shows full pane and command help), and
-the broker prepends a compact operator context block to the first prompt of a
-new session (hidden from the transcript and replay). Exiting the interface
-ends a broker that this interface started unless another client is attached;
-brokers attached via /agent <id> or /resume of a running broker keep running.
+When detached, /agent attaches to the single live broker for this folder or
+opens the selector when none or several exist. The selector groups agents into
+Installed, Available to install, and Unsupported. Run /agent list to open the
+selector at any time. Selecting an available agent or a CLI without a cached
+adapter installs the adapter into ~/.cache/backmux/agents/<id>/<version>/ and
+starts its ACP (Agent Client Protocol) broker. Backmux prompts once when no
+SHA-256 digest is listed and refuses any mismatched digest.
+
+Run /agent default [<id>|none] to show, set, or clear default-agent. With
+agent-features on and default-agent set, submitting a prompt while detached
+starts the default agent after access selection and sends the prompt. Use -c,
+-r, or /resume to reopen an earlier session. Run /agent <harness> -- <command>
+to launch a custom agent command, or /agent <id> to attach to a live broker.
+
+Agents started by the interface run sandboxed under the default policy unless
+--no-sandbox or a policy with sandbox off is chosen. Kernel or policy refusals
+stop the launch and show the setup command. Brokers started by the interface
+set BACKMUX_ROLE=operator on the agent and its MCP (Model Context Protocol)
+server and prepend an operator context block to the first prompt of a new
+session. Exiting the interface stops a broker that this pane started unless
+another client remains attached. Brokers attached with /agent <id> or /resume
+keep running when the interface exits.
 
 When this pane attaches, the broker replays the session's agent messages,
 reasoning, and tool calls. Enter sends the input as a prompt. The agent's
@@ -337,14 +334,13 @@ call commits with its final status. A watching pane shows no box; its status
 line says "waiting for <controller>", and it shows who answered. With ask and
 no controller attached, the broker denies the request immediately.
 
-Permissions: /permissions [ask|allow-all|<policy>] changes only permission
-answers on a running agent; a running agent cannot gain a sandbox after
-launch. On an unsandboxed agent, a named policy's allow rules ask instead
-(deny rules still deny); only explicit allow-all or
---dangerously-skip-permissions allows every tool call, and allow-all reverts
-to the agent's launch policy when that controller detaches or releases
-control. In -p/--print mode, permission requests are refused with a message
-on stderr and nonzero exit unless --dangerously-skip-permissions is set.
+Permissions: /permissions [ask|allow-all|<policy>] updates permission answers
+on a running agent. A running agent cannot enter a sandbox after launch. On an
+unsandboxed agent, a named policy's allow rules ask instead while deny rules
+still deny. Explicit allow-all or --dangerously-skip-permissions allows every
+tool call and reverts to the launch policy when that controller detaches. In
+-p/--print mode, Backmux refuses permission requests and exits nonzero unless
+--dangerously-skip-permissions is set.
 
 Session options: /model, /mode, and /options open an inline picker or apply a
 value directly (by raw value or display name). Shift-Tab cycles mode. The

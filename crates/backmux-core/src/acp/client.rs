@@ -13,6 +13,7 @@ use crate::acp::protocol::{
     RequestPermissionParams, SessionCancelParams, SessionCloseParams, SessionNewParams,
     SessionNewResult, SessionPromptParams, SessionPromptResult, SessionResumeParams,
     SessionSteeringParams, SessionUpdateParams, ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION,
+    ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
 pub use crate::acp::error::AcpError;
 use crate::vault::Vault;
@@ -298,13 +299,27 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         client_version: &str,
     ) -> Result<InitializeResult, AcpError> {
         let params = InitializeParams::new(ACP_PROTOCOL_VERSION, client_name, client_version);
-        let raw = self.call_with_handlers(
+        let raw = match self.call_with_handlers(
             "initialize",
             Some(serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?),
             None,
             |_| {},
             |_| None,
-        )?;
+        ) {
+            Ok(res) => res,
+            Err(AcpError::Rpc { code, .. }) if code == ERR_UNSUPPORTED_PROTOCOL_VERSION => {
+                let retry =
+                    InitializeParams::new(ACP_MAX_PROTOCOL_VERSION, client_name, client_version);
+                self.call_with_handlers(
+                    "initialize",
+                    Some(serde_json::to_value(retry).map_err(|e| AcpError::Json(e.to_string()))?),
+                    None,
+                    |_| {},
+                    |_| None,
+                )?
+            }
+            Err(e) => return Err(e),
+        };
         self.system_prompt_supported = super::system_prompt::supported(&raw);
         let res: InitializeResult =
             serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))?;

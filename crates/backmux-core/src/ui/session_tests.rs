@@ -499,3 +499,49 @@ fn sandbox_status_requires_broker_evidence() {
     s.apply_backmux_meta(&json!({"sandboxed": true}));
     assert_eq!(s.sandboxed, Some(true));
 }
+
+#[test]
+fn legacy_model_selection_and_v2_updates_route_cleanly() {
+    let mut s = Session::new(target(true));
+    s.start();
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 2,
+        "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 1}}}}));
+    feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {
+        "sessionId": "s1",
+        "models": {
+            "currentModelId": "sonnet-4",
+            "availableModels": [
+                {"modelId": "sonnet-4", "name": "Sonnet 4"},
+                {"modelId": "opus-4", "name": "Opus 4"}
+            ]
+        },
+        "_meta": {"backmux": {"role": "controller"}}
+    }}));
+    assert_eq!(s.agent_status().model.as_deref(), Some("Sonnet 4"));
+
+    let reqs = sends(&s.set_config_option("model", "opus-4", false));
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0]["method"], "session/set_model");
+    assert_eq!(reqs[0]["params"]["modelId"], "opus-4");
+    let mid = reqs[0]["id"].as_u64().unwrap();
+    let reply = printed(&feed(&mut s, json!({"jsonrpc": "2.0", "id": mid, "result": {}})));
+    assert!(reply.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m == "Model: Opus 4")));
+
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s1", "update": {"sessionUpdate": "current_model_update", "currentModelId": "sonnet-4"}}
+    }));
+    assert_eq!(s.agent_status().model.as_deref(), Some("Sonnet 4"));
+
+    feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s1", "update": {"sessionUpdate": "session_info_update", "title": "\x1b[31mRefactor ACP"}}
+    }));
+    assert_eq!(s.take_reported_title().as_deref(), Some("Refactor ACP"));
+
+    let compact = printed(&feed(&mut s, json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s1", "update": {"sessionUpdate": "compaction_update", "status": "completed"}}
+    })));
+    assert!(compact.iter().any(|e| matches!(e, TranscriptEntry::Dim(m) if m == "Context compacted.")));
+}

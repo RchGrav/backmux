@@ -284,6 +284,22 @@ impl AgentPane {
         }
         let mut extra_notices = Vec::new();
         if !ended && session.is_joined() {
+            if let Some(title) = session.take_reported_title() {
+                if self.session_name.is_none() {
+                    super::session_mgr::write_terminal_title(&title);
+                    if let Some(store) = self.store.as_deref() {
+                        if super::session_mgr::load_session_name(store, session.broker_id())
+                            .is_none()
+                        {
+                            let _ = super::session_mgr::save_session_name(
+                                store,
+                                session.broker_id(),
+                                &title,
+                            );
+                        }
+                    }
+                }
+            }
             if let Some(save) = self.pending_first_run_save.take() {
                 let (tx, rx) = mpsc::channel();
                 let wake = self.wake.clone();
