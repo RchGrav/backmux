@@ -23,7 +23,7 @@ jobs:
         with:
           submodules: true
       - name: Install the TUIs the screen tests drive
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
       - name: Allow unprivileged user namespaces, so the sandbox suites run instead of skipping
         run: |
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
@@ -47,7 +47,7 @@ jobs:
         with:
           submodules: true
       - name: Install the TUIs the screen tests drive
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
       - name: Allow unprivileged user namespaces, so the sandbox suites run instead of skipping
         run: |
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
@@ -66,7 +66,7 @@ jobs:
         with:
           submodules: true
       - name: Install the TUIs the screen tests drive
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
       - name: Allow unprivileged user namespaces, so the sandbox suites run instead of skipping
         run: |
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
@@ -92,7 +92,7 @@ jobs:
         with:
           submodules: true
       - name: Install the TUIs the screen tests drive
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
       - name: Suite with every console forced onto FIFOs
         run: BACKMUX_CONSOLE_TRANSPORT=fifo make test CFLAGS="-std=c11 -Wall -Wextra -Wpedantic -Werror -O2"
       - name: Suite with Unix sockets denied, as some sandboxes do (the fallback runs for real)
@@ -133,7 +133,7 @@ jobs:
         with:
           submodules: true
       - name: Install the TUIs the screen tests drive
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tmux whiptail vim-tiny micro
+        run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
       - name: Allow unprivileged user namespaces, so the sandbox suites run instead of skipping
         run: |
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
@@ -163,7 +163,7 @@ jobs:
         with:
           submodules: true
       - name: Install cppcheck
-        run: sudo apt-get update && sudo apt-get install -y cppcheck
+        run: bash .github/scripts/ubuntu_packages.sh cppcheck
       - name: Static analysis for suspicious patterns before release
         run: cppcheck --enable=warning,performance,portability --error-exitcode=1 --max-configs=1 --suppress=missingIncludeSystem --suppress=normalCheckLevelMaxBranches --std=c11 -Iinclude src/
 
