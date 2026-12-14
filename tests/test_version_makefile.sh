@@ -35,12 +35,11 @@ int main(void) { puts(SELECTED_PROFILE ? "size" : "default"); }
 C
   printf '%s\n' '#!/bin/sh' 'echo "$@" >> flags' 'exec cc "$@"' > compiler
   chmod +x compiler
-  touch app.a th.a
   for profile in 0 1 1 0; do
     expected=default
     if [ "$profile" = 1 ]; then expected=size; fi
     make -s CC=./compiler RELEASE_SIZE="$profile" EXTRA_CPPFLAGS="-DSELECTED_PROFILE=$profile" \
-      'STATIC_OBJS=$(OBJ)/core/profile.o' STATIC_LDFLAGS= APP_LIB=app.a APP_SRCS= TH_LIB=th.a TH_SRCS= TH_LIBS= backmux
+      'STATIC_OBJS=$(OBJ)/core/profile.o' STATIC_LDFLAGS= APP_LIB= APP_SRCS= TH_LIB= TH_SRCS= TH_LIBS= backmux
     [ "$(./backmux)" = "$expected" ] || { echo "Expected the $expected executable." >&2; exit 1; }
     if [ "$profile" = 1 ]; then touch -r obj/bin/backmux backmux; fi
   done

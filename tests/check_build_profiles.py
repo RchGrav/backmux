@@ -50,13 +50,13 @@ def check(tree, jobs):
     # Count compiler and linker invocations without counting target detection.
     compiler = tree / "compiler"
     compiler.write_text("""#!/bin/sh
-if [ "$1" != -dumpmachine ]; then printf '%s\\n' "$*" >> commands; fi
+if [ "$1" != -dumpmachine ]; then printf '%s\\n' "$*" >> "$(dirname "$0")/commands"; fi
 exec cc "$@"
 """)
     compiler.chmod(0o755)
     cargo = tree / "cargo-wrapper"
     cargo.write_text("""#!/bin/sh
-printf 'cargo %s\\n' "$*" >> commands
+printf 'cargo %s\\n' "$*" >> "$(dirname "$0")/commands"
 exec cargo "$@"
 """)
     cargo.chmod(0o755)
@@ -65,8 +65,8 @@ exec cargo "$@"
     for size in (0, 1, 0, 1, 0):
         commands = tree / "commands"
         commands.write_text("")
-        subprocess.run(["make", "-s", f"-j{jobs}", f"RELEASE_SIZE={size}", "CC=./compiler",
-                        "CARGO=./cargo-wrapper", *PROGRAMS], check=True, cwd=tree)
+        subprocess.run(["make", "-s", f"-j{jobs}", f"RELEASE_SIZE={size}", f"CC={compiler.resolve()}",
+                        f"CARGO={cargo.resolve()}", *PROGRAMS], check=True, cwd=tree)
         other, hashes = verify(tree, size, other)
         print("compact" if size else "default", hashes, flush=True)
         if size in results:
