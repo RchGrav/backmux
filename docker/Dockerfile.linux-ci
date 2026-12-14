@@ -6,6 +6,8 @@
 # Linux exactly like CI" is one command from a Mac.
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
+# The pane and map tests match Unicode box characters in the terminal.
+ENV LANG=C.UTF-8
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
       gcc-aarch64-linux-gnu \
