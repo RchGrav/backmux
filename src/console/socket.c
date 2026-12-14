@@ -22,9 +22,21 @@ int backmux_format_console_sock_path(const struct backmux_store *store,
     return backmux_checked_snprintf(out, n, "%s/%s.sock", store->console_dir, id);
 }
 
-/* Clients can connect from any thread. Short paths need no directory
- * switch. Linux also accepts a short descriptor path for a deep store.
- * Only the isolated launcher or a legacy command can change directory. */
+/* Keep the socket in the private store. Where a descriptor path is
+ * unavailable, a short private link avoids changing the client's cwd.
+ * Remove the link as soon as connect finishes, including on cancellation. */
+static int short_link(const char *path, char *dir, char *link, size_t len) {
+    if (path[0] != '/') return EINVAL;
+    if (!mkdtemp(dir)) return errno;
+    int err = ENAMETOOLONG;
+    if (!backmux_checked_snprintf(link, len, "%s/s", dir)) {
+        if (!symlink(path, link)) return 0;
+        err = errno;
+    }
+    rmdir(dir);
+    return err;
+}
+
 static int console_socket_in_dir(const char *sock_path, bool bind_listener, const struct backmux_control *ctl) {
     struct sockaddr_un addr;
     char dir[BACKMUX_PATH_MAX];
@@ -47,6 +59,8 @@ static int console_socket_in_dir(const char *sock_path, bool bind_listener, cons
 
     int err = 0;
     int cwd_fd = -1, dir_fd = -1;
+    char tmp[] = "/tmp/backmux-client.XXXXXX";
+    bool linked = false;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         return -1;
@@ -68,8 +82,11 @@ static int console_socket_in_dir(const char *sock_path, bool bind_listener, cons
             indirect = dir_fd >= 0 && backmux_checked_snprintf(addr.sun_path, sizeof(addr.sun_path),
                        "/proc/self/fd/%d/%s", dir_fd, slash + 1) == 0 && access("/proc/self/fd", X_OK) == 0;
 #endif
-            if (!indirect) {
-                if (ctl) { err = ENAMETOOLONG; goto out; }
+            if (!indirect && ctl) {
+                err = short_link(sock_path, tmp, addr.sun_path, sizeof(addr.sun_path));
+                if (err) goto out;
+                linked = true;
+            } else if (!indirect) {
                 memcpy(addr.sun_path, slash + 1, namelen + 1);
                 goto relative;
             }
@@ -124,6 +141,10 @@ relative:
         }
     }
 out:
+    if (linked) {
+        unlink(addr.sun_path);
+        rmdir(tmp);
+    }
     if (dir_fd >= 0) close(dir_fd);
     if (cwd_fd >= 0) close(cwd_fd);
     if (err) {
