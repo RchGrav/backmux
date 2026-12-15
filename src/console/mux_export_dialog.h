@@ -33,6 +33,9 @@ enum export_field {
     EXF_CTRL_FONT,
     EXF_CTRL_TIME,
     EXF_CTRL_CRT,
+    EXF_LCD,
+    EXF_POINTER,
+    EXF_STREAM,
     EXF_SAVE,
     EXF_CANCEL,
     EXF_COUNT
@@ -50,11 +53,14 @@ struct export_dialog {
     bool crt;
     bool autoplay;
     bool loop;
-    bool classic, studio, wide, filter;
+    bool classic, studio, wide, filter, lcd, pointer, stream;
     uint32_t controls;
     struct folder_browser browser;
     struct folder_rect rects[EXF_COUNT];
 };
+
+void mux_chapters_open(struct mux *m, unsigned char action);
+bool mux_chapters_key(struct mux *m, const unsigned char *key, size_t len);
 
 /* Loads saved destination and HTML export preferences into dlg. */
 void mux_export_dialog_init(struct export_dialog *dlg, const char *home);

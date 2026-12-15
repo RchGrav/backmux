@@ -72,6 +72,9 @@ THE RECORD MANAGER (Ctrl-Space r)
   chosen: a press or drag on the bar moves the nearer end. Space
   switches the end the keys move: Left and Right finely, Up and Down a
   block. ? shows the keys. Enter confirms the clip, then the file type.
+  In clip selection, a adds a chapter and l lists chapters. In the
+  list, r renames, +/- moves, Delete removes, c adds the latest mux
+  recording, a returns to pick another clip and Enter saves as HTML.
   On Save Export, edit Filename and Destination, or choose [ Browse… ] to
   open Select Folder (Tab completes paths, Enter opens a folder, Left or
   Backspace goes to parent, PgUp/PgDn scrolls, New Folder creates one).

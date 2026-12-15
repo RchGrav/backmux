@@ -59,11 +59,13 @@ bool play_search_key(struct play_search *s, const unsigned char *key, size_t n) 
     }
     if (key[0] == 8) {s->help = true; return true;}
     if (key[0] == 22) {s->quote = true; return true;}
-    bool literal = s->quote;
+
     s->quote = false;
     int action = 0;
     if (key[0] == 27 && n > 1) {
-        switch (key[n - 1]) {
+        if (n == 4 && !memcmp(key, "\033[2~", 4)) action = 4;
+        else if (n == 4 && !memcmp(key, "\033[3~", 4)) action = 5;
+        else switch (key[n - 1]) {
         case 'A': action = -1; break;
         case 'B': action = 1; break;
         case 'H': action = -3; break;
@@ -100,15 +102,11 @@ bool play_search_key(struct play_search *s, const unsigned char *key, size_t n) 
         case 25: s->source = !s->source; return true;
         case 26: action = 5; break;
         case 18: action = 6; s->query[0] = 0; break;
-        case ' ':
-            if (!literal) action = 4;
-            else if (len + 1 < sizeof(s->query)) {s->query[len] = ' '; s->query[len + 1] = 0;}
-            break;
         case 127:
             if (len) {
                 do { --len; } while (len && (s->query[len] & 0xc0) == 0x80);
                 s->query[len] = 0;
-            }
+            } else if (s->page.examples) action = 5;
             break;
         default:
             if (key[0] < 32 || len + n >= sizeof(s->query)) return true;
@@ -180,8 +178,8 @@ static void search_bar(const struct play_search *s, struct compositor *c, int y,
     char count[48];
     snprintf(count, sizeof(count), "  Exclusions %zu", s->page.examples);
     const char *hints[] = {
-        "  Space exclude  Enter seek  Esc close  Ctrl-H help",
-        "  Space exclude  Enter seek  Ctrl-H help",
+        "  Ins hide  Del undo  Enter seek  Ctrl-C close  Ctrl-H help",
+        "  Ins hide  Del undo  Enter seek  Ctrl-H help",
         "  Enter seek  Ctrl-H help", "  Ctrl-H help", ""
     };
     const char *region[] = {
@@ -261,18 +259,18 @@ void play_search_draw(struct play_search *s, struct compositor *c, int y, int x,
     }
     if (s->help) {
         const char *compact[] = {
-            "Search controls", "Type to refine", "Backspace to broaden", "Ctrl-V Space for a space",
-            "Space or click to exclude",
+            "Search controls", "Type to refine", "Backspace to broaden", "Space joins words",
+            "Insert or click to exclude",
             "Ctrl-Z undo   Ctrl-R reset", "Ctrl-F whole recording", "Up Down Home End", "Enter seek   Esc close",
             "f returns to results"
         };
         const char *help[] = {
-            "Search controls", "Type to refine   Backspace to broaden   Ctrl-V Space for a space",
-            "Space or click excludes similar rows   Ctrl-Z undoes the last exclusion",
+            "Search controls", "Type to refine   Backspace to broaden   Space joins words",
+            "Insert or click excludes similar rows   Ctrl-Z undoes the last exclusion",
             "Ctrl-R resets the query and exclusions   Ctrl-G selects a line or row",
             "Up Down PgUp PgDn move   Home selects the first match   End follows the newest",
             "Ctrl-L numbers   Ctrl-T timestamp   Ctrl-U time zone or elapsed",
-            "Ctrl-W wrapping   Ctrl-Y source   Enter seeks   Esc closes   f returns",
+            "Ctrl-W wrapping   Ctrl-Y source   Enter seeks   Ctrl-C closes   f returns",
             "Ctrl-F switches from region history to the whole recording",
             "Ctrl-P play or pause   Ctrl-B rewind   Ctrl-N forward"
         };

@@ -30,7 +30,7 @@ int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, u
     memcpy(theme, fg, sizeof(fg));
     memcpy(theme + sizeof(fg), default_bg, sizeof(default_bg));
     memcpy(theme + sizeof(fg) + sizeof(bg), palette, sizeof(palette));
-    if (sink) {
+    if (sink && opts->chapter_count <= 1) {
         fputs("000\n", sink);
         fflush(sink);
     }
@@ -54,12 +54,13 @@ int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, u
     /* The chunks are copied as they were compressed; reading the lines of
      * text and compressing them is the long part, and libth reports it. */
     if (fflush(out) != 0 ||
-        th_play_export_html_views_fd(r->moves.play, r->reader, fileno(out), "Backmux recording", theme, start, end, -1,
-                                    &th_opts, opts->views, sink ? report : NULL, sink) != TH_OK) {
+        th_play_export_chapter_fd(r->moves.play, r->reader, fileno(out), "Backmux recording", theme, start, end, -1,
+                                    &th_opts, opts->views, sink && opts->chapter_count <= 1 ? report : NULL, sink, opts->chapter_index,
+                                    opts->chapter_count ? opts->chapter_count : 1, opts->chapter_name) != TH_OK) {
         errno = EIO;
         return -1;
     }
-    if (sink) {
+    if (sink && opts->chapter_count <= 1) {
         fputs("100\n", sink);
         fflush(sink);
     }

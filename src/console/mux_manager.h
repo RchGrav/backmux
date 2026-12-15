@@ -14,7 +14,7 @@
 
 /* RANGE: the clip to export, chosen on the player's bar (a recording
  * only); then the file type, then the filename. */
-enum export_step { EXPORT_CLOSED, EXPORT_RANGE, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_SAVING, EXPORT_DONE };
+enum export_step { EXPORT_CLOSED, EXPORT_CHAPTERS, EXPORT_RANGE, EXPORT_FORMAT, EXPORT_FILENAME, EXPORT_SAVING, EXPORT_DONE };
 enum export_kind { EXPORT_HTML, EXPORT_VIDEO, EXPORT_ARCHIVE, EXPORT_LOG };
 
 struct export_choice { const char *command, *label, *filename; };
@@ -37,6 +37,10 @@ enum manager_form_field {
 };
 #define PAGE_FIELDS FORM_FIELDS /* the most fields a page has */
 enum manager_page { PAGE_PROCESS, PAGE_REMOTE, PAGE_LAYOUT };
+
+struct export_chapter {
+    char id[ID_STR_LEN], run[32], from[32], to[32], name[128], path[BACKMUX_PATH_MAX];
+};
 
 struct mux_manager {
     struct backmux_session_item *items; /* the rows the filter shows */
@@ -80,6 +84,9 @@ struct mux_manager {
     bool removing;         /* d pressed once on a machine */
     bool renaming;         /* typing (into input) a new name for rename_from */
     char rename_from[ALIAS_MAX_LEN + 1];
+    struct export_chapter chapters[32];
+    int chapter_count, chapter;
+    bool editing_title, use_chapters;
     enum export_step export_step;
     enum export_kind export_kind;
     char input[BACKMUX_PATH_MAX];

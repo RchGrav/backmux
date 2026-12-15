@@ -20,7 +20,7 @@ async function check() {
         const call = (method, ...args) => page.evaluate(([m, a]) => window.THPlayer.first()[m](...a), [method, args]);
         await call('takeControl');
         await call('seek', 2);
-        assert.deepEqual(await call('getViews'), ['terminal', 'classic', 'studio', 'wide']);
+        assert.deepEqual(await call('getViews'), ['terminal', 'classic', 'studio', 'wide', 'lcd']);
         assert.equal(await call('setScene', { view: 'unknown' }), false);
         for (const view of ['classic', 'studio', 'wide']) {
             await call('setScene', { view, angle: 0, zoom: 0 });
@@ -44,6 +44,20 @@ async function check() {
                 assert(Math.abs(hit.row - 12) < 2 && Math.abs(hit.col - 40) < 6);
             }
         }
+        await call('setScene', { view: 'studio', angle: 0, tilt: 0, zoom: 0 });
+        const knob = page.locator('[data-hw=brightness]');
+        const kb = await knob.boundingBox();
+        const brightness = (await call('getState')).crtParams.brightness;
+        await page.mouse.move(kb.x + kb.width/2, kb.y + kb.height/2);
+        await page.mouse.down();
+        await page.mouse.move(kb.x + kb.width/2, kb.y - 10);
+        await page.mouse.up();
+        assert((await call('getState')).crtParams.brightness > brightness);
+        assert.equal(await page.locator('[data-case] title').count(), 0);
+        await call('setScene',{view:'lcd',preset:'ark',mode:'manual',angle:0});
+        assert.equal((await call('getState')).view,'lcd');
+        await call('setScene',{view:'auto'});
+        assert.equal((await call('getState')).view,'wide');
         await page.locator('[data-settings]').click();
         assert(await page.locator('[data-angle]').isVisible());
         await page.keyboard.press('Escape');

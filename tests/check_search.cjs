@@ -1,6 +1,5 @@
 // Run after check_search.py with the same artifact directory.
 const {chromium} = require('playwright-core');
-const {pathToFileURL} = require('node:url');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -23,7 +22,8 @@ const oracle = JSON.parse(fs.readFileSync(path.join(folder, 'oracle.json')));
             };
         });
         const open = async name => {
-            await p.goto(pathToFileURL(path.join(folder, name + '.html')).href);
+            await p.goto('about:blank');
+            await p.setContent(fs.readFileSync(path.join(folder,name+'.html'),'utf8'));
             await p.locator('[data-th-recording]').focus();
         };
         const press = key => p.keyboard.press(key);
@@ -76,7 +76,7 @@ const oracle = JSON.parse(fs.readFileSync(path.join(folder, 'oracle.json')));
             await press('r');
             await ready('error', 0, errorsInSource.length);
             await press('Home');
-            await press('Space');
+            await press('Insert');
             await ready('error', 1, afterFirst.length);
             await click(.1, .02, 'left');
             await ready('error', 2, 1);
@@ -92,9 +92,19 @@ const oracle = JSON.parse(fs.readFileSync(path.join(folder, 'oracle.json')));
             assert.ok((await text()).includes('comparingdestinationandsourceerror#2783checksummismatch'));
             await press('f');
             await ready('error', 2, 1);
-            await press('Control+z');
+            await press('Delete');
             await ready('error', 1, afterFirst.length);
-            await press('Escape');
+            await press('Delete');
+            await ready('error',0,errorsInSource.length);
+            await press('Control+r');
+            await p.keyboard.type('CHECKSUM, mismatch');
+            await ready('CHECKSUM, mismatch',0,1);
+            await press('Insert');
+            await ready('CHECKSUM, mismatch',1,0);
+            await press('Delete');
+            await ready('CHECKSUM, mismatch',0,1);
+            await press('Control+c');
+            await p.waitForSelector('[data-search]',{state:'detached'});
         }
         await open('audit');
         await seek(1);

@@ -83,6 +83,8 @@ struct backmux_html_export_opts {
     const char *control_visibility; /* optional: always|button|on-complete|hidden */
     const char *presentation_json;  /* optional JSON presentation timeline */
     const char *aspect_ratio;       /* optional: 4:3|16:9|fit-browser */
+    size_t chapter_index, chapter_count;
+    const char *chapter_name;
     bool no_filter;                 /* true to omit the embedded log filter */
 };
 

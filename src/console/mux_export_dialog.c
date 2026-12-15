@@ -79,7 +79,7 @@ void mux_export_dialog_init(struct export_dialog *dlg, const char *home) {
     dlg->loop = prefs.loop;
     dlg->controls = prefs.controls;
     dlg->classic = prefs.crt;
-    dlg->filter = true;
+    dlg->pointer = dlg->filter = true;
     dlg->focus = EXF_FILENAME;
 }
 
@@ -220,7 +220,7 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     snprintf(ctrl_arg, sizeof(ctrl_arg), "%u", (unsigned)(dlg->controls & BACKMUX_HTML_CTRL_ALL));
 
     char views[48];
-    char *args[28] = {"manager"};
+    char *args[32 + 32 * 6] = {"manager"};
     size_t n = 1;
     if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
     args[n++] = "export";
@@ -231,6 +231,25 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     if (kind == EXPORT_HTML) {
         snprintf(views, sizeof(views), "terminal%s%s%s", dlg->classic ? ",classic" : "",
                  dlg->studio ? ",studio" : "", dlg->wide ? ",wide" : "");
+        if (dlg->lcd) strcat(views, ",lcd");
+        if (!dlg->pointer) args[n++] = "--no-pointer";
+        if (dlg->stream) args[n++] = "--stream";
+        if (g->use_chapters) {
+            for (int i = 0; i < g->chapter_count; i++) {
+                struct export_chapter *ch = &g->chapters[i];
+                if (ch->path[0]) {
+                    args[n++] = "--screen";
+                    args[n++] = ch->path;
+                } else {
+                    args[n++] = "--clip";
+                    args[n++] = ch->id;
+                    args[n++] = ch->run;
+                    args[n++] = ch->from;
+                    args[n++] = ch->to;
+                }
+                args[n++] = ch->name;
+            }
+        }
         args[n++] = "--views";
         args[n++] = views;
         if (!dlg->filter) args[n++] = "--no-filter";
@@ -243,8 +262,8 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
         args[n++] = "--controls";
         args[n++] = ctrl_arg;
     }
-    if (g->export_run && kind <= EXPORT_VIDEO) args[n++] = run;
-    if (g->export_run && kind <= EXPORT_VIDEO && g->export_part) {
+    if (!g->use_chapters && g->export_run && kind <= EXPORT_VIDEO) args[n++] = run;
+    if (!g->use_chapters && g->export_run && kind <= EXPORT_VIDEO && g->export_part) {
         args[n++] = from;
         args[n++] = to;
     }
@@ -261,14 +280,17 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
 }
 
 static void toggle_field(struct export_dialog *dlg, enum export_field f) {
-    if (f == EXF_CRT) {
+    if (f == EXF_LCD) dlg->lcd = !dlg->lcd;
+    else if (f == EXF_POINTER) dlg->pointer = !dlg->pointer;
+    else if (f == EXF_STREAM) dlg->stream = !dlg->stream;
+    else if (f == EXF_CRT) {
         dlg->crt = !dlg->crt;
-        if (dlg->crt && !dlg->classic && !dlg->studio && !dlg->wide) dlg->classic = true;
+        if (dlg->crt && !dlg->classic && !dlg->studio && !dlg->wide && !dlg->lcd) dlg->classic = true;
     } else if (f == EXF_FILTER) dlg->filter = !dlg->filter;
     else if (f == EXF_CLASSIC || f == EXF_STUDIO || f == EXF_WIDE) {
         bool *view = f == EXF_CLASSIC ? &dlg->classic : f == EXF_STUDIO ? &dlg->studio : &dlg->wide;
         *view = !*view;
-        if (!dlg->classic && !dlg->studio && !dlg->wide) dlg->crt = false;
+        if (!dlg->classic && !dlg->studio && !dlg->wide && !dlg->lcd) dlg->crt = false;
     } else if (f == EXF_AUTOPLAY) dlg->autoplay = !dlg->autoplay;
     else if (f == EXF_LOOP) dlg->loop = !dlg->loop;
     else {
@@ -296,12 +318,13 @@ void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *ite
     bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
     bool esc = len == 1 && key[0] == 27;
     bool tab = len == 1 && key[0] == '\t';
+    g->status[0] = '\0';
     bool shift_tab = len == 3 && !memcmp(key, "\033[Z", 3);
     int mod = 0;
     char arrow = mux_arrow_of(key, len, &mod, false);
     if (esc) {
         g->status[0] = '\0';
-        g->export_step = EXPORT_FORMAT;
+        g->export_step = g->use_chapters ? EXPORT_CHAPTERS : EXPORT_FORMAT;
         return;
     }
     struct export_layout box = mux_export_dialog_layout(m);
@@ -317,7 +340,7 @@ void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *ite
         if (dlg->focus == EXF_BROWSE) {
             char dir[BACKMUX_PATH_MAX];
             folder_browser_open(&dlg->browser, resolve_dest(dlg->dest, dir, sizeof(dir)) ? dir : NULL);
-        } else if (dlg->focus == EXF_CANCEL) { g->status[0] = '\0'; g->export_step = EXPORT_FORMAT; }
+        } else if (dlg->focus == EXF_CANCEL) { g->status[0] = '\0'; g->export_step = g->use_chapters ? EXPORT_CHAPTERS : EXPORT_FORMAT; }
         else trigger_save(m, item);
         return;
     }
@@ -329,7 +352,7 @@ void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *ite
                 char dir[BACKMUX_PATH_MAX];
                 folder_browser_open(&dlg->browser, resolve_dest(dlg->dest, dir, sizeof(dir)) ? dir : NULL);
             } else if (dlg->focus == EXF_SAVE) trigger_save(m, item);
-            else if (dlg->focus == EXF_CANCEL) { g->status[0] = '\0'; g->export_step = EXPORT_FORMAT; }
+            else if (dlg->focus == EXF_CANCEL) { g->status[0] = '\0'; g->export_step = g->use_chapters ? EXPORT_CHAPTERS : EXPORT_FORMAT; }
             else toggle_field(dlg, dlg->focus);
         }
         return;
@@ -381,10 +404,89 @@ void mux_export_dialog_mouse(struct mux *m, int b, int col, int row, bool releas
             if (g->count) trigger_save(m, &g->items[g->selected]);
         } else if (f == EXF_CANCEL) {
             g->status[0] = '\0';
-            g->export_step = EXPORT_FORMAT;
+            g->export_step = g->use_chapters ? EXPORT_CHAPTERS : EXPORT_FORMAT;
         } else {
             toggle_field(dlg, f);
         }
         return;
     }
+}
+
+/* Keep the list across visits to Clip Selection, independent of the current row. */
+void mux_chapters_open(struct mux *m, unsigned char action) {
+    struct mux_manager *g = m->manager;
+    g->status[0] = 0;
+    g->editing_title = false;
+    g->export_step = EXPORT_CHAPTERS;
+    g->export_kind = EXPORT_HTML;
+    if (action == 'l') return;
+    if (g->chapter_count >= 32) {
+        snprintf(g->status, sizeof(g->status), "Remove a chapter before adding another.");
+        return;
+    }
+    struct export_chapter *c = &g->chapters[g->chapter_count];
+    memset(c, 0, sizeof(*c));
+    if (action == 'c') {
+        char path[BACKMUX_PATH_MAX];
+        FILE *file = backmux_checked_snprintf(path, sizeof(path), "%s/compositor-latest.path", m->store->base)
+                         ? NULL : fopen(path, "r");
+        bool found = file && fgets(c->path, sizeof(c->path), file);
+        if (file) fclose(file);
+        c->path[strcspn(c->path, "\r\n")] = 0;
+        if (!found || !c->path[0] || access(c->path, R_OK)) {
+            snprintf(g->status, sizeof(g->status), "No mux recording. Use the prefix and R to record.");
+            return;
+        }
+    } else {
+        g->export_part = recording_player_range_part(g->player, &g->export_from, &g->export_to);
+        snprintf(c->id, sizeof(c->id), "%s", g->items[g->selected].id);
+        snprintf(c->run, sizeof(c->run), "%" PRIu64, recording_player_run(g->player));
+        if (g->export_part) part_text(g, c->from, c->to);
+    }
+    g->chapter = g->chapter_count++;
+}
+
+bool mux_chapters_key(struct mux *m, const unsigned char *key, size_t len) {
+    struct mux_manager *g = m->manager;
+    int i = g->chapter, n = g->chapter_count;
+    struct export_chapter *list = g->chapters;
+    bool enter = len == 1 && (key[0] == '\r' || key[0] == '\n');
+    bool esc = len == 1 && key[0] == 27;
+    if (g->editing_title) {
+        if (enter || esc) {
+            if (enter) memcpy(list[i].name, g->input, strlen(g->input)+1);
+            g->editing_title = false;
+        } else mux_field_key(g->input, sizeof(list[i].name)-1, &g->cursor, key, len, NULL);
+        return false;
+    }
+    int mod;
+    char arrow = mux_arrow_of(key, len, &mod, false);
+    if (esc) {
+        g->use_chapters = false;
+        g->export_step = EXPORT_RANGE;
+    } else if (len == 1 && key[0] == 'a') return true;
+    else if (len == 1 && key[0] == 'c') mux_chapters_open(m, 'c');
+    else if (!n) return false;
+    else if (arrow == 'A' && i) g->chapter--;
+    else if (arrow == 'B' && i+1 < n) g->chapter++;
+    else if (len == 1 && (key[0] == '+' || key[0] == '-')) {
+        int j = i + (key[0] == '+' ? 1 : -1);
+        if (j >= 0 && j < n) {
+            struct export_chapter tmp = list[i];
+            list[i] = list[j];
+            list[j] = tmp;
+            g->chapter = j;
+        }
+    } else if (len == 4 && !memcmp(key, "\033[3~", 4)) {
+        memmove(list+i, list+i+1, (size_t)(n-i-1)*sizeof(*list));
+        if (--g->chapter_count == i && i) g->chapter--;
+    } else if (len == 1 && key[0] == 'r') {
+        g->editing_title = true;
+        snprintf(g->input, sizeof(g->input), "%s", list[i].name);
+        g->cursor = strlen(g->input);
+    } else if (enter) {
+        g->use_chapters = true;
+        mux_export_dialog_enter_save(m);
+    }
+    return false;
 }

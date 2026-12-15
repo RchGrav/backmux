@@ -1,0 +1,7 @@
+{
+  "autoplay": true,
+  "actions": [
+    {"at": 0, "action": "scene", "view": "lcd", "preset": "ark", "mode": "transition", "osd": true, "reveal": true},
+    {"at": 0, "action": "handoff"}
+  ]
+}

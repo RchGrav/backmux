@@ -12,8 +12,8 @@
     {"at": 4, "action": "search-type", "text": "s"},
     {"at": 4.9, "action": "search-key", "key": "Backspace"},
     {"at": 5.7, "action": "search-key", "key": "Home"},
-    {"at": 6.5, "action": "search-key", "key": " "},
-    {"at": 7.8, "action": "search-key", "key": " "},
+    {"at": 6.5, "action": "search-key", "key": "Insert"},
+    {"at": 7.8, "action": "search-key", "key": "Insert"},
     {"at": 9.5, "action": "search-key", "key": "Enter"},
     {"at": 12, "action": "search-open"},
     {"at": 13, "action": "handoff"}

@@ -154,6 +154,11 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     draw_checkbox(m, dlg, EXF_CTRL_TIME, y + 15, col2, inner - inner / 2, "Time display", (c & BACKMUX_HTML_CTRL_TIME) != 0);
     draw_checkbox(m, dlg, EXF_CTRL_CRT, y + 16, x + 2, col_w, "CRT control", (c & BACKMUX_HTML_CTRL_CRT) != 0);
 
+    if (!g->status[0]) {
+        draw_checkbox(m, dlg, EXF_LCD, y + 17, x + 2, 13, "LCD", dlg->lcd);
+        draw_checkbox(m, dlg, EXF_POINTER, y + 17, x + 15, 17, "Pointer", dlg->pointer);
+        draw_checkbox(m, dlg, EXF_STREAM, y + 17, x + 32, inner - 30, "Live client", dlg->stream);
+    }
     if (g->status[0]) mux_put(m, y + 17, x + 2, inner, g->status, &ST_HEAD);
     draw_actions(m, dlg, y + 18, x, w);
 }

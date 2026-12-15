@@ -66,6 +66,10 @@ grep -q '"font":14' "$TEST_ROOT/cli-default.html" || fail "CLI default font size
 grep -q 'data-agent-harness="no"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-agent-harness=no"
 grep -q 'data-mouse-reporting="off"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-mouse-reporting=off"
 
+"$BM" manager export plainrec html "$TEST_ROOT/screen.html" --screen "$ROOT/player-demo/nyan.th5" 'Mux </script>' --views lcd --no-pointer --stream || fail "mux screen export"
+grep -q 'data-views="16"' "$TEST_ROOT/screen.html" || fail "LCD view missing"
+if grep -q 'Mux </script>' "$TEST_ROOT/screen.html"; then fail "unsafe chapter name"; fi
+
 # Each extra monitor adds one compressed drawing. Terminal-only excludes the CRT renderer.
 for views in terminal terminal,classic terminal,classic,studio all; do
   "$BM" manager export plainrec html "$TEST_ROOT/$views.html" --views "$views" || fail "export $views"
@@ -225,6 +229,22 @@ grep -q 'export-dest .*out/exports' "$HOME/.config/backmux/config" || fail "expo
 [ "$("$BM" config get export-speed)" = "0.0001" ] || fail "export-speed 0.0001 was not persisted"
 [ "$("$BM" config get export-font-size)" = "64" ] || fail "export-font-size 64 was not persisted"
 [ "$("$BM" config get export-autoplay)" = "on" ] || fail "export-autoplay on was not persisted"
+
+# A named clip and another run share a single script and timeline.
+"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "dismiss export"
+"$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "clip for chapters"
+"$BM" send mgr a && "$BM" wait mgr --match 'HTML Chapters' --timeout 5000 >/dev/null || fail "chapters"
+"$BM" send mgr r --text 'First frame' -k Enter a || fail "name chapter"
+"$BM" wait mgr --match 'Select a recording' --timeout 5000 >/dev/null || fail "return to recordings"
+"$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "second clip"
+"$BM" send mgr a && "$BM" wait mgr --match 'First frame' --timeout 5000 >/dev/null || fail "retain chapter"
+"$BM" send mgr r --text 'Repeat' -k Enter -k Enter || fail "finish chapters"
+"$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || fail "save chapters"
+"$BM" send mgr --text 'chapters' -k Enter
+"$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "chapter export"; }
+file="$TEST_ROOT/out/exports/chapters.html"
+grep -q '"name":"First frame"' "$file" && grep -q '"name":"Repeat"' "$file" || fail "chapter names"
+[ "$(grep -c "const packed=" "$file")" = 1 ] || fail "duplicated player"
 
 # Reopen Save Export and verify non-CRT settings (0.0001, 64, [x] Autoplay) loaded back into dialog.
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "dismiss export complete"

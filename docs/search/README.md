@@ -5,10 +5,10 @@ In an exported HTML player, click **Find** or focus the terminal and press **f**
 
 ## Find an occurrence
 
-1. Type part of a line. The search matches literal text and respects case. Use Ctrl-V then Space for a literal space.
-2. Press Space on a selected example or click a result to hide similar output.
+1. Type a word or phrase. Space joins words. Search ignores case and common punctuation.
+2. Press Insert on a selected example or click a result to hide similar output.
 3. Press Enter to pause playback at the selected occurrence. Examine the surrounding activity with the playback controls.
-4. Press f to return to the results. Press Esc to close the results.
+4. Press f to return to the results. Press Ctrl-C to close the results without leaving fullscreen.
 
 Search starts near the playback position. Results appear in time order as the search reaches earlier and later output.
 Searching means more results may arrive. No matches means the worker examined the available source.
@@ -16,12 +16,12 @@ The source is the open recording or the current exported segment or clip.
 
 | Key | Operation |
 | --- | --- |
-| Backspace | Remove the last character and restore candidates for the shorter text |
+| Backspace | Remove a character or undo the last exclusion when empty |
 | Up, Down, wheel | Move the selection |
 | PgUp, PgDn | Move by a page |
 | Home, End | Select the oldest match or follow the newest match |
 | Ctrl-G, number, Enter | Select a matching line or row by number |
-| Ctrl-Z | Remove the last exclusion |
+| Delete or Ctrl-Z | Remove the last exclusion |
 | Ctrl-R | Clear the search text and all exclusions |
 | Ctrl-L, Ctrl-W, Ctrl-Y | Toggle numbers, wrapping or source labels |
 | Ctrl-T, Ctrl-U | Cycle timestamp formats or switch between local time, UTC and elapsed time |

@@ -10,8 +10,9 @@ Playback
   /           Toggle large timecode
   f           Search the recording or return to results
   Right-click  Filter history in the selected region
-  Search      Type to refine, Backspace to broaden, Space to exclude
-              Ctrl-Z undo exclusion, Ctrl-R reset, Enter seek, Esc close
+  Search      Type a phrase. Insert or click hides similar rows.
+              Delete or Ctrl-Z undo, Ctrl-R reset, Enter seek, Ctrl-C close
+              Backspace removes a character or undoes a hide when empty.
               Ctrl-H search controls, Ctrl-F whole recording
   Wheel       Scroll the terminal or region under the pointer
   Click       Use a button, or seek on the bar

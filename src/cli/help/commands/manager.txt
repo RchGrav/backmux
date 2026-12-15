@@ -27,6 +27,9 @@ reports inventory and flags.
   export <target> archive|log <path>      Copy a recording or raw log
   export <target> html <path> [--crt|--no-crt] [--speed <n>]
                               [--views all|<list>] [--filter|--no-filter]
+                              [--no-pointer] [--stream]
+                              [--clip ID RUN FROM TO NAME]...
+                              [--screen PATH NAME]...
                               [--aspect 4:3|16:9|fit-browser]
                               [--presentation <file>]
                               [--font-size fit|8..128]
@@ -107,11 +110,16 @@ directory. launch starts in the caller's current directory. relaunch starts
 in the directory that recall uses and ignores multi.
 
 HTML includes the compressed recording and a standalone player.
---views takes all or a comma-separated list of terminal,classic,studio,wide.
+--views takes all or a comma-separated list of terminal,classic,studio,wide,lcd.
 The default includes terminal and classic. --aspect 16:9 selects wide
 instead of classic. Classic and studio have 4:3 screens. With fit-browser
 the image fills the stage. --no-filter omits search. For the smallest
-page, use --views terminal --no-filter.
+page, use --views terminal --no-filter --no-pointer. Add --stream only
+for a live client. With chapters, the ordered list replaces the single
+clip. Repeat --clip ID RUN FROM TO NAME or --screen PATH NAME up to 32
+times. Use the exact record ID, seconds for FROM and TO, or two empty
+strings for the whole run. PATH is a Format 6 screen file. A blank NAME
+gives the chapter a number.
 
 On the CLI, HTML defaults to font size 14, speed 1, autoplay off, loop off, all controls
 visible, and CRT from export-crt (default on). Pass --speed, --font-size,

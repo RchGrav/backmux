@@ -11,6 +11,7 @@ static void open_export(struct mux *m, const struct backmux_session_item *item) 
     struct mux_manager *manager = m->manager;
     const char *home = backmux_console_home();
     manager->export_kind = item->recording ? EXPORT_HTML : EXPORT_LOG;
+    manager->use_chapters = false;
     manager->export_part = false;
     mux_export_dialog_init(&manager->export_dlg, home);
     manager->export_run = 0;
@@ -52,6 +53,8 @@ static void range_key(struct mux *m, const unsigned char *key, size_t len) {
     manager->export_help = len == 1 && key[0] == '?';
     if (len == 1 && key[0] == 27) {
         close_export(manager);
+    } else if (len == 1 && (key[0] == 'a' || key[0] == 'c' || key[0] == 'l')) {
+        mux_chapters_open(m, key[0]);
     } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
         manager->export_run = recording_player_run(manager->player);
         manager->export_part = recording_player_range_part(manager->player, &manager->export_from, &manager->export_to);
@@ -71,6 +74,15 @@ static void export_key(struct mux *m, const struct backmux_session_item *item, c
     if (manager->export_step == EXPORT_RANGE) {
         if (manager->player) range_key(m, key, len);
         else close_export(manager);
+    } else if (manager->export_step == EXPORT_CHAPTERS) {
+        if (mux_chapters_key(m, key, len)) {
+            close_export(manager);
+            if (manager->player) {
+                recording_player_close(manager->player);
+                manager->player = NULL;
+            }
+            snprintf(manager->status, sizeof(manager->status), "%d chapters. Select a recording, then press x and a.", manager->chapter_count);
+        }
     } else if (manager->export_step == EXPORT_FILENAME) {
         mux_export_dialog_key(m, item, key, len);
     } else if (len == 1 && key[0] == 27) {

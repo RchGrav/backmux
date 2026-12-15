@@ -146,6 +146,23 @@ always plays the latest run, and `r` launches without attaching, in the
 directory that `backmux manager` was run from.
 
 Use `[` and `]` to switch runs in playback.
+
+Press `f` during playback or use **Ctrl-Space F** in a live pane to search.
+Right-click a scrolling region to search its history. Type a phrase with
+spaces. Case and common punctuation are ignored. Insert or a click hides
+similar rows. Delete or Ctrl-Z restores the last group. Backspace erases a
+character, then restores a group when the query is empty. Enter jumps to
+the matching frame. Ctrl-C closes search.
+
+For a [chaptered HTML export](../player-demo/README.md), press `x`, mark a
+range and press `a`. In HTML Chapters use `r` to rename, `+` or `-` to
+move, Delete to remove or `c` to include the latest mux recording.
+A blank title uses the chapter number. Press `a` to choose another
+recording and repeat `x`, `a`. Use `l` in clip selection to reopen the
+list. Enter in the list opens Save Export. The clips share a timeline.
+The LCD, recorded pointer, live client and search are separate choices.
+Ctrl-Space R cycles mux capture through screen, screen with effects, and
+off. Effects become part of the captured frames when enabled.
 Press `x` to export. For a recording, the export starts with clip
 selection on the playback bar: all of the run is chosen, the bar filled
 between the clip's start and end, and the Clip Selection window in the

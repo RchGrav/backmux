@@ -233,8 +233,42 @@ static bool parse_html_controls(const char *arg, uint32_t *out) {
     return true;
 }
 
+/* The save dialog passes a complete ordered list. Open one recording at a time. */
+struct chapter_arg { char *id, *range[3], *name, *screen; };
+
+static int export_chapters(const struct backmux_store *store, const struct backmux_html_export_opts *options,
+                           struct chapter_arg *list, FILE *out, FILE *progress) {
+    for (size_t i = 0; i < options->chapter_count; i++) {
+        struct chapter_arg *ch = list + i;
+        struct backmux_html_export_opts opts = *options;
+        opts.chapter_index = i;
+        opts.chapter_name = ch->name;
+        struct backmux_recording rec = {0};
+        int rc = -1;
+        if (ch->screen) {
+            if (th_play_open(ch->screen, &rec.moves.play) != TH_OK) { errno = EINVAL; return -1; }
+            rc = backmux_recording_export_html(&rec, 0, 0, &opts, out, NULL);
+            th_play_close(rec.moves.play);
+        } else {
+            if (!*ch->id || strchr(ch->id, '/') || open_recording(store, ch->id, &rec)) return -1;
+            uint64_t run, first, last;
+            if (export_range(&rec, *ch->range[1] ? 3 : 1, ch->range, &run, &first, &last)) {
+                record_export_meta(store, ch->id, run, last, &opts.cols, &opts.agent_harness, &opts.mouse_reporting);
+                rc = backmux_recording_export_html(&rec, first, last, &opts, out, NULL);
+            } else errno = EINVAL;
+            backmux_recording_close(&rec);
+        }
+        if (rc) return rc;
+        if (progress) {
+            fprintf(progress, "%03u\n", (unsigned)((i+1)*99/options->chapter_count));
+            fflush(progress);
+        }
+    }
+    return 0;
+}
+
 static int export_file(const struct backmux_store *store, const char *id, const char *format, const char *path,
-                       const struct backmux_html_export_opts *html_opts, int range_args, char **range, FILE *progress) {
+                       const struct backmux_html_export_opts *html_opts, int range_args, char **range, FILE *progress, struct chapter_arg *list) {
     struct stat existing;
     if (lstat(path, &existing) == 0) { errno = EEXIST; return -1; }
     if (errno != ENOENT) return -1;
@@ -246,7 +280,8 @@ static int export_file(const struct backmux_store *store, const char *id, const 
     if (!out) { close(fd); unlink(temporary); return -1; }
 
     int rc = -1;
-    if (!strcmp(format, "log")) {
+    if (html_opts->chapter_count) rc = export_chapters(store, html_opts, list, out, progress);
+    else if (!strcmp(format, "log")) {
         rc = copy_log(store, id, out);
     } else {
         struct backmux_recording recording;
@@ -292,11 +327,30 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             .initial_font = 14, /* CLI default matches web player default (Save Export dialog defaults to 32) */
             .controls = BACKMUX_HTML_CTRL_ALL,
         };
+        struct chapter_arg list[32] = {0};
+        uint32_t modules = 0;
         char *pos[8];
         char *pres_buf = NULL;
         int pos_argc = 0;
         for (int i = 2; i < argc; i++) {
             if (!strcmp(argv[i], "--progress")) report = true;
+            else if (!strcmp(argv[i], "--clip") || !strcmp(argv[i], "--screen")) {
+                bool screen = !strcmp(argv[i], "--screen");
+                if (i + (screen ? 2 : 5) >= argc || html_opts.chapter_count == 32) {
+                    free(pres_buf);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                struct chapter_arg *ch = &list[html_opts.chapter_count++];
+                if (screen) ch->screen = argv[++i];
+                else {
+                    ch->id = argv[++i];
+                    for (int j = 0; j < 3; j++) ch->range[j] = argv[++i];
+                }
+                ch->name = argv[++i];
+                saw_html_opt = true;
+            }
+            else if (!strcmp(argv[i], "--no-pointer")) { modules |= TH_HTML_NO_POINTER; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--stream")) { modules |= TH_HTML_STREAM; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--crt")) saw_crt = true;
             else if (!strcmp(argv[i], "--no-crt")) saw_no_crt = true;
             else if (!strcmp(argv[i], "--autoplay")) { html_opts.autoplay = true; saw_html_opt = true; }
@@ -361,7 +415,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             } else if (!strcmp(argv[i], "--views")) {
                 if (i + 1 >= argc || !(html_opts.views = th_html_views(argv[++i]))) {
                     free(pres_buf);
-                    fputs("backmux: error: --views requires all or a list of terminal,classic,studio,wide\n", stderr);
+                    fputs("backmux: error: --views requires all or a list of terminal,classic,studio,wide,lcd\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 saw_html_opt = true;
@@ -431,6 +485,11 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             } else if (pos_argc < (int)(sizeof(pos) / sizeof(pos[0]))) pos[pos_argc++] = argv[i];
             else return BACKMUX_EXIT_USAGE;
         }
+        html_opts.controls |= modules;
+        if (html_opts.chapter_count && (pos_argc != 2 || strcmp(pos[0], "html"))) {
+            free(pres_buf);
+            return BACKMUX_EXIT_USAGE;
+        }
         if (saw_crt && saw_no_crt) {
             free(pres_buf);
             fputs("backmux: error: --crt and --no-crt cannot be used together\n", stderr);
@@ -472,7 +531,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         }
         if (home && home[0]) backmux_agents_set_home(home);
         if (report) { puts("000"); fflush(stdout); }
-        if (export_file(store, item->id, format, path, &html_opts, pos_argc - 2, pos + 2, report ? stdout : NULL) == 0) {
+        if (export_file(store, item->id, format, path, &html_opts, pos_argc - 2, pos + 2, report ? stdout : NULL, list) == 0) {
             free(pres_buf);
             if (report) puts("100");
             return 0;

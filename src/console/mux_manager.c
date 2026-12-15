@@ -504,6 +504,7 @@ void mux_manager_export_result(struct mux *m, bool ok, const char *error) {
     struct mux_manager *manager = m->manager;
     if (m->fl == FL_MANAGER && manager) {
         snprintf(manager->status, sizeof(manager->status), "%s", message);
+        if (ok && manager->export_step == EXPORT_SAVING && manager->use_chapters) manager->chapter_count = manager->chapter = 0;
         if (manager->export_step == EXPORT_SAVING) manager->export_step = ok ? EXPORT_DONE : EXPORT_FILENAME;
     } else mux_notice(m, "%s", message);
     m->dirty = true;

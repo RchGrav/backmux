@@ -310,6 +310,26 @@ static void draw_export(struct mux *m, struct comp_want *want) {
     if (w < 22 || m->arows < 8) return;
     int y = (m->arows - 8) / 2, x = (m->tcols - w) / 2, width = w - 4;
     enum export_kind kind = manager->export_kind;
+    if (manager->export_step == EXPORT_CHAPTERS) {
+        int h = m->arows > 18 ? 18 : m->arows;
+        y = (m->arows - h) / 2;
+        mux_draw_frame(m, y, x, h, w, "HTML Chapters", manager->editing_title ? "Enter Apply   Esc Cancel" : "Enter Save   Esc Back");
+        int start = manager->chapter >= h - 5 ? manager->chapter - (h - 6) : 0;
+        for (int i = start; i < manager->chapter_count && i < start + h - 5; i++) {
+            struct export_chapter *c = &manager->chapters[i];
+            char row[240];
+            snprintf(row, sizeof(row), "%2d  %-24s  %.16s  %.12s", i+1, c->name[0]?c->name:"(numbered)",
+                     c->path[0]?"Full mux":c->id, c->from);
+            mux_put(m, y+1+i-start, x+2, width, row, i==manager->chapter ? &ST_SEL : &ST_BOX);
+        }
+        mux_put(m, y+h-4, x+2, width, "a Add another clip   c Add latest mux   r Rename", &ST_HEAD);
+        mux_put(m, y+h-3, x+2, width, "Up/Down Select   +/- Move   Delete Remove", &ST_BOX);
+        mux_put(m, y+h-2, x+2, width, manager->editing_title ? manager->input : manager->status, &ST_SEL);
+        if (manager->editing_title) {
+            mux_field_draw(m, want, y+h-2, x+2, width, manager->input, manager->cursor, &ST_NB_EDIT);
+        }
+        return;
+    }
     if (manager->export_step == EXPORT_FORMAT) {
         char run[96], from[16], to[16];
         backmux_timecode(manager->export_from / 1000, from);
@@ -371,6 +391,7 @@ static void draw_clip_help(struct mux *m) {
         "  \u2191 / \u2193    Block Adjustment",
         "  Space    Toggle Start / End",
         "  Enter    Confirm Selection",
+        "  a Add chapter    l Chapter list    c Latest mux",
     };
     enum { LINES = sizeof(lines) / sizeof(lines[0]) };
     int h = LINES + 4, w = m->tcols > 61 ? 59 : m->tcols - 2;

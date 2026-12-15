@@ -66,6 +66,11 @@ def exercise():
         assert [r for r in rows if r.startswith("marker")] == [r for r in data if "marker" in r], rows
         send("player", "-k", "Escape")
         wait("player", "PAUSED")
+    send("player", "f", "-k", "C-r", "--text", "CHECKSUM, mismatch")
+    wait("player", "CHECKSUM, mismatch  Ready")
+    wait("player", "ledger-07")
+    send("player", "-k", "C-c")
+    wait("player", "PAUSED")
     send("player", "f", "-k", "C-r")
     for ch in "errors":
         send("player", ch)
@@ -82,7 +87,7 @@ def exercise():
     capture("player", "native-results")
     send("player", "--mouse", "click,6,0,1")
     wait("player", "Exclusions 1")
-    send("player", "-k", "Space")
+    send("player", "-k", "Insert")
     wait("player", "Exclusions 2")
     wait("player", "checksum mismatch")
     capture("player", "native-filter")
