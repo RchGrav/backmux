@@ -123,6 +123,13 @@ They exclude authentication, remote hosts and inference.
 | 23:27–23:33 | Reused the compositor request handler directly. Cancelling a pending move withdrew its request before the paused terminal resumed. Both terminals kept their zones. |
 | 23:33–23:37 | The faster path exposed an early reply after layout changes. Waited for confirmed ownership and applied queued bus messages before reading the map. |
 | 23:37 | Verified 100 rapid swaps and three runs of the layout sequence. All 25 related shell tests passed. The workspace trace used zero internal commands, down from seven. |
+| 23:38–23:44 | Compared terminal, pipe, job and service launches. A service with exit tracking supplied a fifth case. All five required a second lookup for the execution ID. |
+| 23:44–23:50 | Returned the execution reference at publication. The Codex ACP interface ran all five cases with a Unicode argument, a working directory containing spaces and a literal environment override. |
+| 23:50–23:55 | A system job returned 83 by ID and `store_changed` by reference. Verified restored waits in both stores after the fix. All 23 selected container checks passed. |
+| 23:56 | Traced three jobs per build. The new path used three isolated workers and zero internal launch commands. The worker arguments omitted the environment override. |
+| 23:56 | Median launch time for 25 jobs per build was 7.67 ms before and 7.43 ms after. The sample does not establish a speed improvement. |
+| 23:57–23:59 | Cancelled after launch admission. The receipt still identified exit 27. Failed record and public index writes returned no receipt. Both container regressions passed. |
+| 23:59 | All 46 focused Rust tests passed. Nine MCP and help checks passed locally. The root-only check ran in the container. Inspected updated help at 48×16 and 80×24. |
 
 ## Build profile selection
 

@@ -24,6 +24,7 @@ their exact spelling. Source references identify where to verify each concept.
 | **working directory** | Current directory of the named process. Distinguish the launch directory, the hosting shell's directory, and the workload's directory. | `src/runtime/settings.c`, `src/runtime/call.c` |
 | **environment override** | Assignment supplied through `-e KEY=VALUE` or `--env-file` and stored for subsequent launches. `info` reports override names; `inspect` includes stored values. | `src/cli/main.c`, `src/runtime/settings.c`, `src/runtime/observe.c` |
 | **execution** | One run of a managed process. Its start and end times describe that run. | `src/runtime/start.c`, `src/store/lifecycle.c` |
+| **launch receipt** | Identifies the published execution and its process record. Reports the launch mode, console broker and exit tracking. | `LaunchReceipt` in `crates/backmux-core/src/api/launch.rs` |
 | **execution reference** | Identifies one execution by its store ID, process ID and execution ID. A client can save the reference and resume an exit wait. | `crates/backmux-core/src/api/execution.rs`, `crates/backmux-core/src/api/process/wait.rs` |
 | **managed root process** | Program directly tracked by Backmux, such as a hosting shell or a direct application. | `include/backmux/types.h` |
 | **execution type** | I/O and execution arrangement. Tables display **Terminal**, **Pipe**, or **Service**. | `src/store/record.c` |

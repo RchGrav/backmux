@@ -54,6 +54,13 @@ Cancelling a pending read leaves the operation running. Use
 operation.cancel to request cancellation of the operation. Check the
 process record before repeating a launch.
 
+Resume an exit wait
+
+Save data.execution from process.launch or process.observe. Pass it as
+the target of wait after reconnecting. Check data.records_exit before
+expecting an exit code. Set track_exit to true for a service that needs
+one. A background launch returns its receipt in data.result.
+
 Coordinate agents
 
 Launch arguments can expose custom instructions. Omit secrets.

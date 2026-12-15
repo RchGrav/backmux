@@ -18,11 +18,11 @@ A method count alone cannot measure process launches.
 
 | Roadmap stage | Implemented and exercised | Work still open |
 | --- | --- | --- |
-| 0. Adapter contracts | Shell tests cover native and Docker syntax. MCP tests compare process details, acceptance, cancellation and restored waits across direct and broker connections. | Compare all four launch modes across adapters. Record stdout, stderr, tool errors and stored effects separately. |
-| 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Compare supervised retries, remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
+| 0. Adapter contracts | Shell tests cover native and Docker syntax. MCP tests compare process details, acceptance, cancellation and restored waits across direct and broker connections. | Compare foreground and remote launches, including tool errors, stdout, stderr and stored effects. |
+| 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Check remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
 | 2. Discovery | The action catalog supplies schemas, examples and descriptions. The host exposes a method catalog. Local help reads the compiled pages. | Share result variants, operation lifetimes, permissions and links to related calls. Repeat the discovery measurements. |
 | 3. Console transaction | Local step, input, screen waits, capture and resize use the broker directly. The CLI and the service share saved screen matching and rendering. | Move the remaining CLI request encoding into the same service. Check older brokers, public records and reconnects. |
-| 4. Launch and wait | Local exit waits use record and process events. Native foreground and attachment paths check execution identity. | Move launch planning and the publication receipt below the command adapter. Keep child setup isolated where it changes process-wide state. |
+| 4. Launch and wait | A detached launch returns an execution reference at publication. Exit waits use record and process events. | Extend publication receipts to recall, creation and agent launches where applicable. Verify remote recovery separately. |
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
 | 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
 
@@ -33,6 +33,18 @@ A method count alone cannot measure process launches.
 - The [process service](../crates/backmux-core/src/api/process.rs) copies the observation before the [native adapter](../crates/backmux-app/src/process.rs) releases its handle.
 - The [application header](../include/backmux/app.h) specifies borrowing and destruction for the C interfaces.
 - The [MCP guide](mcp.md) describes the wire format, access modes and connection limits.
+
+The [launch service](../crates/backmux-core/src/api/launch.rs) accepts an owned plan through `Host::launch`.
+The process actions `process.launch` and `sandbox.launch` with `kind=process` share that service.
+A [worker](../crates/backmux-app/src/launch.rs) receives the plan on a pipe.
+It isolates descriptor setup, signal handling, privilege changes and native launch failures from the host.
+The [adapter](../src/cli/launch_adapter.c) borrows the options and calls the same native start function as both CLI grammars.
+The [launcher](../src/runtime/start.c) supplies the receipt after publication and before it releases the exit writer.
+The host never looks up a name or decodes a printed ID to construct the receipt.
+The worker exits after launch. A broker, waiter or restart supervisor can continue running.
+A service without exit tracking can have no resident helper.
+The direct MCP server can also resolve the root-managed store when running as root.
+Embedded hosts default to their selected personal store.
 
 The [terminal service](../crates/backmux-core/src/api/terminal.rs) accepts typed input, conditions and capture options.
 `Host::step` returns delivery evidence independently of the wait and capture results.

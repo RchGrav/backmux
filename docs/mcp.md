@@ -168,10 +168,21 @@ Save an execution reference to wait for the same launch after reconnecting.
 An operation ID expires with the MCP connection.
 A process name can change, and `recall` can reuse the process ID.
 
-1. Call `process.observe` with a target such as `{"target":"build"}`.
-2. Save the entire `data.execution` object when present.
+1. Start a program with `process.launch`. For an existing process, call `process.observe` with a target such as `{"target":"build"}`.
+2. Save the entire `data.execution` object when present. A background launch returns it in the operation's final result.
 3. On the same machine, pass the object as the `target` of `wait`.
 4. Check `status` before reading `data.exit_code`.
+
+The launch receipt identifies the execution at publication.
+Use `data.execution` for a later exit wait, even when `data.process` and `data.run_id` match.
+Check `data.records_exit` before expecting an exit status.
+Set `track_exit` to `true` for a service that needs one.
+A plain service can return `exit_unavailable` after it ends.
+Check `data.console` and `data.broker_pid` to see whether Backmux allocated a console broker.
+
+Once the operation reports `phase` as `launching`, the launcher completes publication or rolls back.
+Check the final result after a cancellation request.
+If the result reports `launch_unknown`, inspect `process.list` before repeating the launch.
 
 The following example shows the arguments to `backmux_call`.
 Replace the example reference with the saved object.
