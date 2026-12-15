@@ -26,14 +26,18 @@ int backmux_start_resolved(const struct backmux_invocation *inv, const struct ba
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
                         const struct backmux_run_record *r, bool attached, int signal, int timeout_ms,
                         const struct backmux_publication *publication);
+int backmux_manager_launch(const struct backmux_invocation *inv, const struct backmux_store *store,
+                           const char *id, const char *source, bool launch, const struct backmux_publication *publication);
 /* A new process from record's launch recipe (multi=on): new ID, generated
  * name, unsaved, in the caller's folder unless the record pins one. */
 int backmux_launch_copy(const struct backmux_invocation *inv, const struct backmux_store *store,
-                        const struct backmux_run_record *record, const char *home);
+                        const struct backmux_run_record *record, const char *home,
+                        const struct backmux_publication *publication);
 /* The retained process again, under its Backmux ID. here: start in the
  * caller's folder unless the record pins one; otherwise in its own. */
 int backmux_start_retained_home(const struct backmux_invocation *inv, const struct backmux_store *store,
-                             const struct backmux_run_record *r, const char *home, bool here);
+                             const struct backmux_run_record *r, const char *home, bool here,
+                             const struct backmux_publication *publication);
 /* Compare the selected execution with the record used for delivery. */
 enum { BACKMUX_SIGNAL_CHANGED = 12 };
 int backmux_signal_through_broker(const struct backmux_store *store, const struct backmux_run_record *record, int sig);

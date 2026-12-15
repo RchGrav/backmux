@@ -56,16 +56,20 @@ int bm_terminate(const char *store, const char *process, const char *execution, 
     return backmux_terminate_resolved(&inv, &target, execution, verb, inactive);
 }
 
-int bm_launch_retained(const char *store, const char *process, bool system, int action, void *context) {
+int bm_launch_retained(const char *store, const char *process, bool system, int action,
+                       const char *source, void *context) {
     backmux_capture_self_exe_fd();
     bm_history_register_spawner(backmux_acp_sandbox_spawn);
     struct backmux_invocation inv;
     struct backmux_resolved_target target = {0};
     if (!selected_target(&inv, store, process, system, &target)) return 1;
-    inv.quiet = action != BM_RECALL;
+    inv.quiet = action == BM_START || action == BM_RESTART;
     struct publication result = {.context = context, .system = system};
     memcpy(result.store, store, sizeof(result.store));
     const struct backmux_publication publication = {.context = &result, .publish = published};
+    if (action == BM_RECORD_LAUNCH || action == BM_RECORD_RELAUNCH)
+        return backmux_manager_launch(&inv, &target.store, process, source ? source : getenv("BACKMUX_ID"),
+                                      action == BM_RECORD_LAUNCH, &publication);
     if (action == BM_RECALL) return backmux_recall_resolved(&inv, &target, &publication);
     if (action != BM_START && action != BM_RESTART) return 1;
     return backmux_start_resolved(&inv, &target, action == BM_RESTART, &publication, &result.already_running);

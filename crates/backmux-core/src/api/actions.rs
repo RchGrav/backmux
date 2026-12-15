@@ -134,6 +134,21 @@ impl Runner<'_> {
                 })));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
+            "record.launch" | "record.relaunch"
+                if self.local_processes(&field("target")).is_some() =>
+            {
+                use super::launch::RecordAction;
+                let action = if name == "record.launch" {
+                    RecordAction::Launch
+                } else {
+                    RecordAction::Relaunch
+                };
+                let receipt =
+                    self.launch_record(action, &field("target"), x["source"].as_str(), None)?;
+                let mut data = json!(receipt);
+                data["target"] = json!(receipt.start.process);
+                return Ok(Reply::ok(data));
+            }
             "record.list" | "record.show" | "record.unsave" | "record.protect"
             | "record.unprotect"
                 if self.local_processes(&field("target")).is_some() =>
@@ -341,6 +356,14 @@ impl Runner<'_> {
                 }
             }
             _ => return Err(Reply::fail("unsupported", name, "dispatch")),
+        }
+        if matches!(name, "record.launch" | "record.relaunch") {
+            if let Some(source) = x["source"].as_str() {
+                if source.starts_with('-') {
+                    return Err(Reply::fail("invalid_operand", "source", "validate"));
+                }
+                args.push(source.to_owned());
+            }
         }
         if name == "message.received" {
             args.push("--received".into());

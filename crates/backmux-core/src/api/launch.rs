@@ -17,6 +17,8 @@ use std::{
 mod broker;
 pub(crate) use broker::operator_broker;
 pub use broker::{BrokerLaunch, BrokerPlan, BrokerReceipt};
+mod record;
+pub use record::{RecordAction, RecordLaunchReceipt, RecordSelection};
 mod retained;
 pub use retained::{RecallResult, RetainedAction, StartReceipt};
 mod termination;
@@ -203,6 +205,11 @@ pub struct CreateReceipt {
 pub enum Plan {
     Terminate(TerminationRequest),
     Broker(Box<BrokerLaunch>),
+    Record {
+        selection: RecordSelection,
+        action: RecordAction,
+        cwd: Option<String>,
+    },
     Retained {
         process: ProcessRef,
         store: StoreRef,
@@ -233,6 +240,10 @@ impl Request {
                 system_store: system,
                 ..
             })
+            | Plan::Record {
+                selection: RecordSelection { store, system, .. },
+                ..
+            }
             | Plan::Retained { store, system, .. } => {
                 let allowed = if *system {
                     self.allow_system

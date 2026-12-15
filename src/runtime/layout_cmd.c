@@ -151,7 +151,7 @@ static int start_again(const struct backmux_invocation *inv, const struct backmu
     }
     int rc = r.recipe.mode_tty && backmux_argv_is_hosting_shell(r.recipe.argc, r.recipe.argv)
                  ? backmux_start_retained_shell(inv, store, &r)
-                 : backmux_start_retained_home(inv, store, &r, home, false);
+                 : backmux_start_retained_home(inv, store, &r, home, false, NULL);
     if (rc != 0 && restored) (void)unlink(path); /* as it was: no record */
     backmux_free_run_record(&r);
     return rc;

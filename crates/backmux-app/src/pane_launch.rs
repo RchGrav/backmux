@@ -183,3 +183,65 @@ pub(crate) unsafe extern "C" fn bm_pane_edit(
         }
     }
 }
+
+#[no_mangle]
+unsafe extern "C" fn bm_pane_launch_record(
+    directory: *const c_char,
+    target: *const c_char,
+    source: *const c_char,
+    cwd: *const c_char,
+    launch: bool,
+    started: *mut c_char,
+    error: *mut c_char,
+    size: usize,
+) -> c_int {
+    use backmux_core::api::launch::RecordAction;
+    diagnostic(error, size, "");
+    if directory.is_null() || target.is_null() || started.is_null() {
+        return -1;
+    }
+    let (Ok(target), Ok(source), Ok(dir)) = (
+        CStr::from_ptr(target).to_str(),
+        optional(source),
+        optional(cwd),
+    ) else {
+        return libc::EILSEQ;
+    };
+    let config = Config {
+        store_dir: std::ffi::OsStr::from_bytes(CStr::from_ptr(directory).to_bytes()).into(),
+        control: true,
+        verbs: vec!["manager".into()],
+        ..Config::default()
+    };
+    let mut host = match Host::open(config) {
+        Ok(host) => host,
+        Err(e) => {
+            diagnostic(error, size, &e.to_string());
+            return -1;
+        }
+    };
+    let action = if launch {
+        RecordAction::Launch
+    } else {
+        RecordAction::Relaunch
+    };
+    match host.launch_record(action, target, source.as_deref(), dir.as_deref()) {
+        Ok(receipt) => {
+            diagnostic(started, 13, receipt.start.process.id());
+            0
+        }
+        Err(reply) => {
+            diagnostic(
+                error,
+                size,
+                reply.body["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Cannot launch the process."),
+            );
+            -reply.body["error"]["cli_status"]
+                .as_i64()
+                .filter(|status| (1..=255).contains(status))
+                .unwrap_or(1) as c_int
+        }
+    }
+}

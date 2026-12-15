@@ -105,8 +105,7 @@ static int match_copy(const char *id, const char *path, struct backmux_run_recor
 static struct pane *new_copy(struct mux *m, const struct backmux_run_record *r, const char *cwd, const char **why) {
     static char said[200];
     char id[ID_STR_LEN + 8];
-    char *args[] = {"manager", "launch", (char *)r->id, (char *)mux_links_local_id(m->active), NULL};
-    if (mux_run_self_in(cwd && cwd[0] ? cwd : NULL, args, said, sizeof(said), id, sizeof(id)) != 0 || !backmux_valid_id(id)) {
+    if (!mux_launch_record(m, r->id, cwd && cwd[0] ? cwd : NULL, true, id, said, sizeof(said))) {
         *why = said[0] ? said : "a new process from its launch recipe did not start";
         return NULL;
     }
@@ -188,7 +187,7 @@ struct pane *mux_layout_member(struct mux *m, const char *machine, const char *l
         p = mux_open_id(m, r.id, r.name);
     } else if (r.saved) {
         *how = LAY_STARTED;
-        if (mux_start_again(m, r.id, r.name, true, false)) p = mux_open_id(m, r.id, r.name);
+        if (mux_start_again(m, r.id, r.name)) p = mux_open_id(m, r.id, r.name);
     } else {
         *how = LAY_STARTED;
         p = start_unsaved(m, layout, r.id, r.name, why);

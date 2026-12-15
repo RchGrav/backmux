@@ -90,6 +90,13 @@ pub struct RetentionReceipt {
 }
 
 pub trait RecordSource {
+    fn select_recipe(
+        &self,
+        dir: &Path,
+        system: bool,
+        target: &str,
+        source: Option<&str>,
+    ) -> Result<super::launch::RecordSelection, RecordFailure>;
     fn inventory(
         &self,
         dir: &Path,
@@ -131,7 +138,7 @@ impl Host {
 }
 
 impl Runner<'_> {
-    fn manager_source(
+    pub(super) fn manager_source(
         &self,
         phase: &str,
         verb: &str,

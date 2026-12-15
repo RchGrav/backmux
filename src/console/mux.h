@@ -486,7 +486,9 @@ void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */
 void mux_new_interface(struct mux *m, int at); /* backmux interface, placed as mux_new_terminal */
 struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name);
-bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe);
+bool mux_launch_record(struct mux *m, const char *id, const char *cwd, bool launch,
+                       char started[ID_STR_LEN], char *error, size_t size);
+bool mux_start_again(struct mux *m, const char *id, const char *name);
 /* mux_layout_member.c: one pane of a layout - its process by its saved
  * ID, else by its name; on machine (NULL: here) its running terminal. */
 struct mux_lay_pane {

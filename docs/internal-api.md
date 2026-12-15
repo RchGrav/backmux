@@ -169,6 +169,20 @@ array for one synchronous call. The [native handler](../src/runtime/settings.c) 
 the locked record update with the CLI. Setting `name` uses the rename service. The local adapter admits
 the operation after target selection. A later cancellation request leaves the final receipt available.
 
+### Launch from the Record Manager
+
+[`Host::launch_record`](../crates/backmux-core/src/api/launch/record.rs) takes a `RecordAction`, target,
+optional source for home directory inheritance and optional caller directory for `Launch`.
+The [selector](../src/runtime/manager.c) resolves the recipe and source in the same store before admission.
+The worker verifies the store and calls the native Record Manager handler. Both the retained and copy paths
+publish through the same callback as ordinary launches. The host checks the execution against the published
+store and process. For `Relaunch`, the process must also match the recipe ID.
+
+The receipt separates `recipe` from `process`. A copy starts unsaved with a new ID and keeps the configured
+shell and remote machine. The original process keeps its own execution history. The grid, layout copies
+and retained pane relaunches use the published process ID for local panes. The command adapter remains
+available before submission for executable replacement, byte paths and system stores.
+
 ### Record Manager inventory and retention
 
 [`Host::list_records` and `Host::show_record`](../crates/backmux-core/src/api/retention.rs) use the Record Manager inventory.
@@ -266,7 +280,9 @@ The placement identifies the requested process and the process displayed in the 
 A broker and its interface have separate process IDs.
 
 The host returns `unsupported` for plans that require the command adapter.
-MCP retains that adapter for older terminals, linked targets, system records and launches through the Record Manager.
+MCP retains that adapter for older terminals, linked targets, system records and sessions without direct manager access.
+When an existing terminal needs a launch, the host passes the published execution to the compositor.
+A running terminal with multi enabled opens a copy. A running agent broker opens its interface.
 The [native pane adapter](../crates/backmux-app/src/pane_launch.rs) uses `Host::launch` to start shells, interfaces and disposable viewers.
 The compositor receives the published process ID. The linked console uses the same adapter for broker views.
 A disposable viewer can request a generated name after a name conflict.

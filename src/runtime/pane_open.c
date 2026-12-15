@@ -9,6 +9,7 @@
  *   every pane (e.g. from an ACP operator agent or external shell), targeting
  *   the current terminal, the only terminal, or the primary terminal. */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -208,10 +209,23 @@ static int pane_open_common(const struct backmux_invocation *inv, const struct b
             return BACKMUX_EXIT_USAGE;
         }
         if (!running || (multi && !acp)) {
-            char *words[] = {"backmux", "manager", "launch", id, (char *)req->here, NULL};
-            int rc = run_self_in_dir(req->cwd, words, line, sizeof(line));
-            if (rc != 0) return rc;
-            if (backmux_valid_id(line)) snprintf(id, sizeof(id), "%s", line);
+            int rc = EILSEQ;
+            char error[240] = "";
+            if (!inv->euid_root && backmux_self_exe_unchanged())
+                rc = bm_pane_launch_record(user_store->base, id, req->here, req->cwd, true, line, error, sizeof(error));
+            if (rc == EILSEQ) {
+                char *words[] = {"backmux", "manager", "launch", id, (char *)req->here, NULL};
+                rc = run_self_in_dir(req->cwd, words, line, sizeof(line));
+                if (rc) return rc;
+            } else if (rc) {
+                fprintf(stderr, "backmux: %s\n", *error ? error : "Cannot launch the process.");
+                return -rc;
+            }
+            if (!backmux_valid_id(line)) {
+                fputs("backmux: check the process list before opening another pane.\n", stderr);
+                return 1;
+            }
+            memcpy(id, line, ID_STR_LEN);
             launched_new = true;
         }
     } else if (linked > 1) {

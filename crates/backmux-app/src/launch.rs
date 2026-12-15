@@ -107,6 +107,7 @@ extern "C" {
         process: *const c_char,
         system: bool,
         action: c_int,
+        source: *const c_char,
         context: *mut c_void,
     ) -> c_int;
     fn bm_launch_start(request: *const NativeLaunch, context: *mut c_void) -> c_int;
@@ -208,6 +209,21 @@ fn invoke(request: Request) -> Option<c_int> {
             }
             return Some(status);
         }
+        Plan::Record {
+            selection, action, ..
+        } => {
+            let mut kind = ReceiptKind::Retained;
+            return Some(unsafe {
+                bm_launch_retained(
+                    b.string(Some(selection.store.id()))?,
+                    b.string(Some(selection.recipe.id()))?,
+                    selection.system,
+                    action as c_int,
+                    b.string(selection.source.as_ref().map(|p| p.id()))?,
+                    ptr::addr_of_mut!(kind).cast(),
+                )
+            });
+        }
         Plan::Retained {
             store,
             process,
@@ -221,6 +237,7 @@ fn invoke(request: Request) -> Option<c_int> {
                     b.string(Some(process.id()))?,
                     system,
                     action as c_int,
+                    ptr::null(),
                     ptr::addr_of_mut!(kind).cast(),
                 )
             });

@@ -15,6 +15,7 @@ impl Runner<'_> {
                 let (name, verb) = request.action.route();
                 (name, verb, false)
             }
+            Plan::Record { action, .. } => (action.route().0, "manager", false),
             Plan::Retained { action, .. } => {
                 let (name, verb) = action.route();
                 (name, verb, false)
@@ -45,6 +46,9 @@ impl Runner<'_> {
             }
             Plan::Broker(_) => cfg
                 .check(&["acp".into(), "--serve".into()])
+                .map_err(|_| denied())?,
+            Plan::Record { action, .. } => cfg
+                .check(&[verb.into(), action.route().1.into()])
                 .map_err(|_| denied())?,
             _ => cfg.check(&[verb.into()]).map_err(|_| denied())?,
         }
@@ -95,6 +99,7 @@ impl Runner<'_> {
         let cwd = match &request.plan {
             // Creation shares the CLI workdir check inside the worker.
             Plan::Terminate(_) | Plan::Broker(_) | Plan::Create(_) | Plan::Retained { .. } => None,
+            Plan::Record { cwd, .. } => cwd.as_deref(),
             Plan::Launch { plan, .. } => plan.cwd.as_deref(),
         };
         if let Some(dir) = cwd.map(Path::new).or(cfg.caller_sandbox.cwd.as_deref()) {
@@ -137,7 +142,12 @@ impl Runner<'_> {
             if !verify(&receipt, &request) {
                 return;
             }
-            if let Some(op) = operation.filter(|_| action == "process.recall") {
+            if let Some(op) = operation.filter(|_| {
+                matches!(
+                    action,
+                    "process.recall" | "record.launch" | "record.relaunch"
+                )
+            }) {
                 let data = json!(receipt);
                 op.update(json!({"phase":"published","execution":data["execution"],"foreground":data["foreground"]}));
                 // Foreground publication follows release of the exit writer.

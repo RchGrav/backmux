@@ -86,14 +86,29 @@ int bm_terminal_start(const struct bm_terminal *request, char *id, size_t capaci
  * including a warning about secondary writes. EILSEQ precedes any change. */
 int bm_pane_edit(const char *directory, const char *id, const char *name, char *message, size_t size);
 
+/* Borrow strings until return. The caller owns the 13-byte started ID
+ * and error buffer. EILSEQ permits CLI fallback before submission.
+ * Other failures return the negative CLI status. */
+int bm_pane_launch_record(const char *directory, const char *target, const char *source, const char *cwd,
+                          bool launch, char started[13], char *error, size_t size);
+
 /* Consume the handle. With end set, request shutdown of this execution. */
 void bm_view_release(struct bm_view_cleanup *cleanup, bool end);
 
 int bm_launch_start(const struct bm_launch_request *request, void *context);
-/* Both IDs are borrowed until return. A running start reports the current
+/* Resolve both selectors in one store. The caller owns out. A null source
+ * inherits the worker's BACKMUX_ID. Strings are borrowed until return. */
+struct bm_record_selection {
+    char store[17], recipe[13], source[13];
+    bool system;
+};
+int bm_select_recipe(const char *directory, bool system_allowed, const char *target, const char *source,
+                     struct bm_record_selection *out);
+/* All IDs are borrowed until return. A running start reports the current
  * record through the same callback without publishing another execution. */
-enum bm_retained_action { BM_START, BM_RESTART, BM_RECALL };
-int bm_launch_retained(const char *store, const char *process, bool system, int action, void *context);
+enum bm_retained_action { BM_START, BM_RESTART, BM_RECALL, BM_RECORD_LAUNCH, BM_RECORD_RELAUNCH };
+int bm_launch_retained(const char *store, const char *process, bool system, int action,
+                       const char *source, void *context);
 /* Borrow the store, process and execution IDs through the call. The caller
  * owns inactive, which reports that the target was already inactive. */
 enum bm_termination { BM_END, BM_STOP, BM_KILL };

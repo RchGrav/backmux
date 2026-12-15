@@ -11,7 +11,8 @@
 #include "backmux/store.h"
 
 int backmux_launch_copy(const struct backmux_invocation *inv, const struct backmux_store *store,
-                        const struct backmux_run_record *record, const char *home) {
+                        const struct backmux_run_record *record, const char *home,
+                        const struct backmux_publication *publication) {
     const struct backmux_recipe *r = &record->recipe;
     if (r->argc <= 0 || !r->argv || !r->argv[0]) {
         fprintf(stderr, "backmux: error: %s has no program to launch\n", record->has_name ? record->name : record->id);
@@ -28,15 +29,24 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
         snprintf(name, sizeof(name), "%.*s%s", ALIAS_MAX_LEN - len, record->name, number);
         if (backmux_run_name_exists(store, name, NULL)) name[0] = '\0';
     }
+    /* Use an explicit hosting shell without replaying observed workloads. */
+    struct backmux_restore plan = {0};
+    if (r->has_shell && backmux_restore_plan(record, false, &plan)) return 1;
+    if (plan.note[0]) backmux_sig_note(inv, "backmux: %s: %s\n", record->id, plan.note);
     struct backmux_start_options opts = {
+        .copy_recipe = r,
+        .initial_input = plan.input,
+        .publication = publication,
+        .suppress_launch_id = publication != NULL,
+        .host = r->has_host ? r->host : NULL,
         .run_name = name[0] ? name : NULL,
         .console_mode = r->mode_tty,
         .wait = r->mode_wait,
         .interactive_stdin = r->mode_interactive,
         .split_output = r->split_output,
-        .argc = r->argc,
-        .argv = r->argv,
-        .exec_path = r->has_executable ? r->executable : r->argv[0],
+        .argc = plan.argc ? plan.argc : r->argc,
+        .argv = plan.argv ? plan.argv : r->argv,
+        .exec_path = plan.exec_path ? plan.exec_path : r->has_executable ? r->executable : r->argv[0],
         .envc = r->envc,
         .env = r->env,
         .secretc = r->secretc,
@@ -61,5 +71,7 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
         .sandbox_ports = r->sandbox_ports,
         .policy = r->has_policy ? r->policy : NULL,
     };
-    return backmux_perform_start_options(inv, store, &opts) ? 1 : 0;
+    int rc = backmux_perform_start_options(inv, store, &opts);
+    backmux_restore_free(&plan);
+    return rc ? 1 : 0;
 }

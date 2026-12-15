@@ -413,14 +413,17 @@ static bool open_running(struct mux *m, const char *id, int kind) {
 
 /* Launches the record `id`: in the active pane's folder, as a new pane
  * is. With multi=on the launch is a new process, so the pane opens the ID
- * the launch prints. A terminal it started becomes a pane (*paned). */
+ * the launch publishes. A terminal it started becomes a pane (*paned). */
 static bool launch_one(struct mux *m, const char *id, bool *paned, bool *copy) {
     char cwd[BACKMUX_PATH_MAX], started[ID_STR_LEN + 8];
     *paned = *copy = false;
     mux_active_cwd(m, cwd, sizeof(cwd));
-    char *args[] = {"manager", "launch", (char *)id, (char *)mux_links_local_id(m->active), NULL};
-    if (!mux_manager_run(m, cwd[0] ? cwd : NULL, args, started, sizeof(started))) return false;
-    const char *now = backmux_valid_id(started) ? started : id;
+    char error[160];
+    if (!mux_launch_record(m, id, cwd[0] ? cwd : NULL, true, started, error, sizeof(error))) {
+        snprintf(m->manager->status, sizeof(m->manager->status), "%s", *error ? error : "Cannot launch the process.");
+        return false;
+    }
+    const char *now = started;
     *copy = strcmp(now, id) != 0;
     struct pick pick;
     *paned = !m->panel && mux_record_pick(m, now, &pick) == PK_TTY && mux_launch_pick(m, &pick, PK_TTY);

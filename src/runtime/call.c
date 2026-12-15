@@ -271,10 +271,11 @@ int backmux_start_retained(const struct backmux_invocation *inv, const struct ba
 }
 
 int backmux_start_retained_home(const struct backmux_invocation *inv, const struct backmux_store *store,
-                             const struct backmux_run_record *r, const char *home, bool here) {
+                             const struct backmux_run_record *r, const char *home, bool here,
+                             const struct backmux_publication *publication) {
     return restart_existing_run(inv, store, false, r->recipe.mode_tty, r->auto_remove,
                                 r->recipe.mode_wait, r->recipe.mode_interactive, true, NULL,
-                                BACKMUX_RESTART_BACKOFF, 0, 0, r->id, false, 0, 0, home, here, true, NULL);
+                                BACKMUX_RESTART_BACKOFF, 0, 0, r->id, publication != NULL, 0, 0, home, here, true, publication);
 }
 
 int backmux_start_retained_shell(const struct backmux_invocation *inv, const struct backmux_store *store,

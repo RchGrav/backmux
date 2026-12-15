@@ -35,6 +35,15 @@ impl Config {
                     json!({"target":"data.broker"}),
                 );
             }
+            "record.launch" | "record.relaunch" => {
+                link("record.show", "record", json!({"target":"data.recipe"}));
+                link(
+                    "process.observe",
+                    "process",
+                    json!({"target":"data.process"}),
+                );
+                link("wait", "execution", json!({"target":"data.execution"}));
+            }
             "record.list" => link(
                 "record.show",
                 "record",

@@ -4,6 +4,7 @@
  * Record Manager (mux_manager.c) lists the records and calls these. */
 #include "mux.h"
 #include "backmux/app.h"
+#include "backmux/platform.h"
 #include "mux_links.h"
 
 #define MUX_RECORDING_SIZE_MS 5000
@@ -239,19 +240,39 @@ struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_nam
     return np;
 }
 
-/* Start the retained process before attaching its pane. */
-bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe) {
-    char err[200], out[ID_STR_LEN + 8];
-    char *args[] = {tty ? "-dt" : pipe ? "-di" : "-d", (char *)id, NULL};
-    char *from_pane[] = {"manager", "relaunch", (char *)id, (char *)mux_links_local_id(m->active), NULL};
-    struct backmux_run_record record;
-    char path[BACKMUX_PATH_MAX];
-    bool dynamic = false;
-    if (backmux_load_record_by_id(m->store->record_dir, id, &record, path, sizeof(path)) == 0) {
-        dynamic = record.dynamic_home;
-        backmux_free_run_record(&record);
+/* Only use the compatibility command before handing work to the host.
+ * A missing receipt after submission is not permission to launch again. */
+bool mux_launch_record(struct mux *m, const char *id, const char *cwd, bool launch,
+                       char started[ID_STR_LEN], char *error, size_t size) {
+    const char *source = mux_links_local_id(m->active);
+    bool system = m->store->kind == STORE_SYSTEM_MANAGED;
+    if (!system && backmux_self_exe_unchanged()) {
+        /* A pane's observed directory may have disappeared. */
+        if (cwd && access(cwd, X_OK)) cwd = NULL;
+        int rc = bm_pane_launch_record(m->store->base, id, source, cwd, launch, started, error, size);
+        if (rc != EILSEQ) return rc == 0;
     }
-    if (mux_run_self(dynamic ? from_pane : args, err, sizeof(err), out, sizeof(out)) != 0) {
+    char *args[6] = {"manager"};
+    int n = 1;
+    if (system) args[n++] = "--system";
+    args[n++] = launch ? "launch" : "relaunch";
+    args[n++] = (char *)id;
+    args[n++] = (char *)source;
+    args[n] = NULL;
+    char out[ID_STR_LEN + 8];
+    if (mux_run_self_in(cwd, args, error, size, out, sizeof(out)) != 0) return false;
+    if (!backmux_valid_id(out)) {
+        snprintf(error, size, "Check the process list before launching again.");
+        return false;
+    }
+    memcpy(started, out, ID_STR_LEN);
+    return true;
+}
+
+/* Start the retained process before attaching its pane. */
+bool mux_start_again(struct mux *m, const char *id, const char *name) {
+    char err[200], started[ID_STR_LEN];
+    if (!mux_launch_record(m, id, NULL, false, started, err, sizeof(err))) {
         mux_notice(m, "cannot start %s: %s", name, err[0] ? err : "backmux failed");
         return false;
     }
@@ -350,7 +371,7 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
         backmux_release_view(&view, !opened);
         return opened;
     }
-    if (!mux_start_again(m, p->id, p->name, p->tty, p->pipe)) return false;
+    if (!mux_start_again(m, p->id, p->name)) return false;
     if (p->tty) return take_id(m, p->id, p->name);
     mux_notice(m, "started %s", p->name);
     return true;

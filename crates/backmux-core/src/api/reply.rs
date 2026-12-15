@@ -40,6 +40,7 @@ impl Output {
         }
         let code = match self.code {
             5 => "not_found",
+            6 if matches!(phase, "record.launch" | "record.relaunch") => "running",
             6 if phase != "remote.check" => "ambiguous",
             7 => "timeout",
             8 => "ended",

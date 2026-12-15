@@ -309,6 +309,19 @@ After the `removing` event, read the final result even if you request cancellati
 Check `layout_count` for successful layout updates. If `layout_write_failures` is positive,
 the record is already gone. Check the affected layouts before restoring them.
 
+## Launch from a process record
+
+Use `record.launch` with a `target` to start in the caller's directory unless the recipe pins a working
+directory. With `multi=on`, this starts an unsaved copy even when the original is running.
+Use `record.relaunch` to start an ended process under its own ID in the directory used by recall.
+Both actions accept an optional `source` pane or process for recipes that inherit a home directory.
+
+For local launches, `data.recipe` identifies the selected record and `data.copied` indicates whether
+Backmux started a new process. Use `data.process` for observation and `data.execution` for a wait.
+Check `records_exit` before relying on an exit code. Background operations report `launching`
+at admission and `published` with the execution reference. After a cancellation request, read the
+final result before starting another copy.
+
 ## Recall a saved command
 
 Use `process.recall` with a stopped process to restore its saved launch mode.

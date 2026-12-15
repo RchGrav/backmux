@@ -103,6 +103,34 @@ int bm_record_inventory(const char *directory, bool system_allowed, const char *
     return rc;
 }
 
+int bm_select_recipe(const char *directory, bool system_allowed, const char *target, const char *source,
+                     struct bm_record_selection *out) {
+    struct backmux_invocation inv;
+    struct backmux_store store;
+    if (!out || !target || manager_store(directory, system_allowed, &inv, &store)) return 3;
+    *out = (struct bm_record_selection){.system = store.kind == STORE_SYSTEM_MANAGED};
+    if (bm_process_store_id(store.base, out->store, sizeof(out->store))) return 4;
+    /* Native pane callers already selected full IDs. The worker loads the
+     * current recipe. Avoid a media scan on each pane of a layout. */
+    if (backmux_valid_id(target) && !backmux_resolve_record_id(store.record_dir, target, out->recipe, sizeof(out->recipe)) &&
+        (!source || (backmux_valid_id(source) && !backmux_resolve_record_id(store.record_dir, source, out->source, sizeof(out->source))))) {
+        return 0;
+    }
+    struct backmux_session_item *items, row;
+    size_t count;
+    if (backmux_session_list(&store, &items, &count)) return 4;
+    int rc = find_session(&store, items, count, target, &row, false);
+    if (!rc && !row.has_record) rc = 7;
+    if (!rc) memcpy(out->recipe, row.id, sizeof(out->recipe));
+    if (!rc && source) {
+        rc = find_session(&store, items, count, source, &row, false);
+        if (!rc && !row.has_record) rc = 7;
+        if (!rc) memcpy(out->source, row.id, sizeof(out->source));
+    }
+    free(items);
+    return rc;
+}
+
 static int update_history(const struct backmux_store *store, const char *id, int item, bool keep,
                           struct bm_retention *out) {
     bool recording = item == BM_RECORDING;
@@ -256,12 +284,12 @@ static int change_home(const struct backmux_store *store, const char *id, const 
 /* relaunch: the process again under its ID, in its own folder (layout
  * restore). launch (the Record Manager): in the caller's folder unless the
  * record pins one, and with multi=on a new process from the launch recipe. */
-static int relaunch(const struct backmux_invocation *inv, const struct backmux_store *store, const char *id, const char *source,
-                    bool launch) {
+int backmux_manager_launch(const struct backmux_invocation *inv, const struct backmux_store *store,
+                           const char *id, const char *source, bool launch, const struct backmux_publication *publication) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX], home[BACKMUX_PATH_MAX] = "";
     if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return backmux_report_not_found(id);
-    if (backmux_valid_id(source)) {
+    if (r.dynamic_home && backmux_valid_id(source)) {
         struct backmux_run_record origin;
         if (backmux_load_record_by_id(store->record_dir, source, &origin, path, sizeof(path)) == 0) {
             snprintf(home, sizeof(home), "%s", origin.effective_home);
@@ -275,8 +303,8 @@ static int relaunch(const struct backmux_invocation *inv, const struct backmux_s
     }
     char home_buf[BACKMUX_PATH_MAX];
     const char *use = home[0] ? home : backmux_home_dir(home_buf, sizeof(home_buf));
-    int rc = launch && r.recipe.allow_multi ? backmux_launch_copy(inv, store, &r, use)
-                                            : backmux_start_retained_home(inv, store, &r, use, launch);
+    int rc = launch && r.recipe.allow_multi ? backmux_launch_copy(inv, store, &r, use, publication)
+                                            : backmux_start_retained_home(inv, store, &r, use, launch, publication);
     backmux_free_run_record(&r);
     return rc;
 }
@@ -333,7 +361,8 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
         return change_protection(inv, store, selection.id, BM_RECIPE, false, "session");
     if (argc == 2 && !strcmp(verb, "save")) return backmux_cmd_save_action(inv, user_store, system, scoped_id);
     if ((argc == 2 || argc == 3) && (!strcmp(verb, "relaunch") || !strcmp(verb, "launch")))
-        return relaunch(inv, store, selection.id, argc == 3 ? source.id : getenv("BACKMUX_ID"), !strcmp(verb, "launch"));
+        return backmux_manager_launch(inv, store, selection.id, argc == 3 ? source.id : getenv("BACKMUX_ID"),
+                                      !strcmp(verb, "launch"), NULL);
     if (argc == 3 && !strcmp(verb, "unset") && !strcmp(argv[2], "home"))
         return change_home(store, selection.id, NULL);
     if (argc == 3 && !strcmp(verb, "set") && !strncmp(argv[2], "home=", 5))

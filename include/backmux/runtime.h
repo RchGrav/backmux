@@ -53,6 +53,9 @@ struct backmux_start_options {
      * ends unobserved) */
     const char *initial_input;
     const struct backmux_run_record *existing_record;
+    /* A copy can execute a shell while retaining the original command.
+     * Borrow only the recipe. Identity and observed state belong to the new process. */
+    const struct backmux_recipe *copy_recipe;
     const char *inherited_home;
     const char *env_source; /* the environment source setting, carried over a relaunch */
     const char *host;       /* --host: run on this configured remote machine (runtime/start_remote.c) */

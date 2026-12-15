@@ -1,7 +1,7 @@
 //! Select the terminal before launch. Once a process exists, a failed
 //! placement must return its identity and must never repeat the launch.
 use super::{
-    launch::{BrokerReceipt, LaunchMode, LaunchPlan},
+    launch::{BrokerReceipt, LaunchMode, LaunchPlan, RecordAction},
     native::Runner,
     ExecutionId, ExecutionRef, Host, ProcessRef, ProcessState, Reply,
 };
@@ -199,22 +199,38 @@ impl Runner<'_> {
                 if !record.acp && observed.kind != "Terminal" {
                     return Err(fail("no_console", "This process has no terminal to show."));
                 }
-                if system
-                    || observed.state != ProcessState::Running
-                    || (record.multi && !record.acp)
-                {
+                if system {
                     return Ok(None);
                 }
-                let Some(execution) = observed.execution else {
-                    return Ok(None);
-                };
-                if selected.origin.as_ref() == Some(&execution.process) {
+                if selected.origin.as_ref() == Some(&observed.id) {
                     return Err(fail(
                         "same_process",
                         "This pane already runs the selected process.",
                     ));
                 }
-                (execution, false)
+                if observed.state != ProcessState::Running || (record.multi && !record.acp) {
+                    if !self.config.allows("manager") {
+                        return Ok(None);
+                    }
+                    let receipt = self.launch_record(
+                        RecordAction::Launch,
+                        observed.id.id(),
+                        selected.origin.as_ref().map(ProcessRef::id),
+                        None,
+                    )?;
+                    let execution = receipt.start.execution.ok_or_else(|| {
+                        fail(
+                            "launch_unknown",
+                            "Check the process list before opening another pane.",
+                        )
+                    })?;
+                    (execution, true)
+                } else {
+                    let Some(execution) = observed.execution else {
+                        return Ok(None);
+                    };
+                    (execution, false)
+                }
             }
         };
         self.attach_pane(selected, execution, launched).map(Some)

@@ -730,14 +730,17 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     r.recipe.compressed_output = brokered;
     r.recipe.explicit_working = opts->working != NULL;
     const struct backmux_run_record *previous = opts->existing_record;
-    const struct backmux_recipe *prior = previous ? &previous->recipe : NULL;
+    const struct backmux_recipe *prior = previous ? &previous->recipe : opts->copy_recipe;
     r.recipe.explicit_command = prior && prior->explicit_command;
     /* A process on a remote machine has no executable here. */
     const char *launch_executable = opts->exec_argv ? NULL : !prior ? resolved_exec_path : prior->has_executable ?
                                     prior->executable : prior->argv[0][0] == '/' ? prior->argv[0] : NULL;
     r.recipe.has_executable = launch_executable != NULL;
     if (launch_executable) snprintf(r.recipe.executable, sizeof(r.recipe.executable), "%s", launch_executable);
-    r.recipe.allow_multi = false;
+    if (prior && prior->has_shell) {
+        r.recipe.has_shell = true;
+        snprintf(r.recipe.shell, sizeof(r.recipe.shell), "%s", prior->shell);
+    }
     memcpy(r.execution_id, execution, sizeof(execution));
     r.log_start = run_log_start;
     r.recipe.mode_chat = opts->chat || opts->user_mode;
@@ -746,7 +749,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         r.recipe.has_env_source = true;
     /* Record the launch working directory for recall, unless the profile's
      * working setting was explicitly unset. */
-    const char *recipe_dir = prior ? prior->working : observed_cwd;
+    const char *recipe_dir = previous ? previous->recipe.working : observed_cwd;
     if (!opts->no_working && recipe_dir[0] &&
         backmux_checked_snprintf(r.recipe.working, sizeof(r.recipe.working), "%s", recipe_dir) == 0)
         r.recipe.has_working = true;
@@ -810,11 +813,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
 #endif
     int record_lock = -1;
     if (restarting_existing) {
-        /* A redial replaces the record, but what the person set on the process
-         * (backmux save, rename) is the process's, not the run's: carried over
-         * from the record as it is now, under the lock save and rename
-         * write under, so one made during this launch is kept too. Keep
-         * Running belongs to the run, so a relaunch starts with its default. */
+        /* Carry concurrent saves and renames forward under the store lock.
+         * Keep Running belongs to one execution. */
         record_lock = backmux_store_lock(store->record_dir);
         struct backmux_run_record cur;
         char cur_path[BACKMUX_PATH_MAX];

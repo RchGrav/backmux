@@ -44,7 +44,22 @@ enum Item {
     Recording,
 }
 
+#[repr(C)]
+struct Selection {
+    store: [c_char; 17],
+    recipe: [c_char; 13],
+    source: [c_char; 13],
+    system: bool,
+}
+
 unsafe extern "C" {
+    fn bm_select_recipe(
+        directory: *const c_char,
+        system: bool,
+        target: *const c_char,
+        source: *const c_char,
+        out: *mut Selection,
+    ) -> c_int;
     fn bm_record_inventory(
         directory: *const c_char,
         system: bool,
@@ -98,6 +113,54 @@ unsafe extern "C" fn copy_row(context: *mut c_void, row: *const Row) {
 }
 
 impl RecordSource for Processes {
+    fn select_recipe(
+        &self,
+        dir: &Path,
+        system: bool,
+        target: &str,
+        source: Option<&str>,
+    ) -> Result<backmux_core::api::launch::RecordSelection, RecordFailure> {
+        use backmux_core::api::launch::RecordSelection;
+        let dir =
+            CString::new(dir.as_os_str().as_bytes()).map_err(|_| RecordFailure::AccessDenied)?;
+        let target = CString::new(target).map_err(|_| RecordFailure::InvalidTarget)?;
+        let source = source
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| RecordFailure::InvalidTarget)?;
+        let mut out = MaybeUninit::uninit();
+        let rc = unsafe {
+            bm_select_recipe(
+                dir.as_ptr(),
+                system,
+                target.as_ptr(),
+                source.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
+                out.as_mut_ptr(),
+            )
+        };
+        if rc != 0 {
+            return Err(if rc == 7 {
+                RecordFailure::MissingItem
+            } else {
+                record_failure(rc)
+            });
+        }
+        let ids = unsafe { out.assume_init() };
+        let text = |s: &[c_char]| {
+            unsafe { CStr::from_ptr(s.as_ptr()) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let process =
+            |s: &[c_char]| ProcessRef::try_from(text(s)).map_err(|_| RecordFailure::Store);
+        Ok(RecordSelection {
+            store: StoreRef::try_from(text(&ids.store)).map_err(|_| RecordFailure::Store)?,
+            recipe: process(&ids.recipe)?,
+            source: source.map(|_| process(&ids.source)).transpose()?,
+            system: ids.system,
+        })
+    }
+
     fn inventory(&self, dir: &Path, system: bool, target: Option<&str>) -> Inventory {
         let dir =
             CString::new(dir.as_os_str().as_bytes()).map_err(|_| RecordFailure::AccessDenied)?;
