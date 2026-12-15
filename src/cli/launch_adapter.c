@@ -6,6 +6,8 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/runtime.h"
+#include "backmux/runtime_internal.h"
+#include "backmux/store.h"
 #include "backmux_core.h"
 #include "launch_dispatch.h"
 #include "launch_values.h"
@@ -13,7 +15,7 @@
 struct publication {
     void *context;
     char store[17];
-    bool system;
+    bool system, already_running;
 };
 
 static void published(void *context, const struct backmux_run_record *r, bool records_exit) {
@@ -23,8 +25,30 @@ static void published(void *context, const struct backmux_run_record *r, bool re
         .start_ns = r->start_unix_ns, .pid = r->pid, .broker_pid = r->has_broker ? r->broker_pid : 0,
         .records_exit = records_exit, .auto_remove = r->auto_remove, .console = r->has_console,
         .split_output = r->recipe.split_output, .system_store = p->system,
+        .already_running = p->already_running,
     };
     bm_launch_published(p->context, &result);
+}
+
+int bm_launch_retained(const char *store, const char *process, bool system, bool restart, void *context) {
+    backmux_capture_self_exe_fd();
+    bm_history_register_spawner(backmux_acp_sandbox_spawn);
+    struct backmux_invocation inv;
+    if (backmux_detect_invocation(&inv, false) || !backmux_valid_id(process)) return 1;
+    inv.quiet = true;
+    struct backmux_resolved_target target = {0};
+    struct publication result = {.context = context, .system = system};
+    if ((system ? (!inv.euid_root || backmux_init_system_store(&target.store)) :
+                  (inv.euid_root ? backmux_init_personal_store(&inv, &target.store) :
+                                   backmux_ensure_user_store_for_current_user(&target.store))) ||
+        bm_process_store_id(target.store.base, result.store, sizeof(result.store)) ||
+        strcmp(store, result.store)) {
+        fprintf(stderr, "backmux: the selected process store changed before start\n");
+        return 1;
+    }
+    memcpy(target.id, process, sizeof(target.id));
+    const struct backmux_publication publication = {.context = &result, .publish = published};
+    return backmux_start_resolved(&inv, &target, restart, &publication, &result.already_running);
 }
 
 static int count(char *const *items) {

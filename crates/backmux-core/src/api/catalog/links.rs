@@ -17,7 +17,8 @@ impl Config {
                     link(action, "process", json!({"target":"data.process"}));
                 }
             }
-            "process.launch" | "process.observe" | "process.stats" | "wait" => {
+            "process.start" | "process.restart" | "process.launch" | "process.observe"
+            | "process.stats" | "wait" => {
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
             "layout.list" => link(

@@ -52,9 +52,12 @@ struct bm_launch_publication {
     const char *store, *process, *execution, *run_id;
     int64_t start_ns;
     int pid, broker_pid;
-    bool records_exit, auto_remove, console, split_output, system_store;
+    bool records_exit, auto_remove, console, split_output, system_store, already_running;
 };
 int bm_launch_start(const struct bm_launch_request *request, void *context);
+/* Both IDs are borrowed until return. A running start reports the current
+ * record through the same callback without publishing another execution. */
+int bm_launch_retained(const char *store, const char *process, bool system, bool restart, void *context);
 void bm_launch_published(void *context, const struct bm_launch_publication *publication);
 
 /* Borrow the null-terminated page and optional reader variables for this call. */

@@ -35,7 +35,13 @@ For each converted path, compare the native and Model Context Protocol (MCP) res
 
 The Linux run passed 48 Rust API tests and four local shell suites. The offline container passed four suites, including root and personal store selection. These runs overlap. Cases included terminal and nonterminal records, name conflicts, a missing directory, exact arguments, cancellation during creation and starting a retained command. The Rust test compiler needed a retry with `RUST_MIN_STACK=33554432`. `make lint` passed. Strict Clippy reported 11 diagnostics outside the changed paths.
 
-Next, align `process.start` and `process.restart` with native publication. Preserve the existing successful no-op when starting a running process. Keep the earlier inventory as the baseline.
+## Retained process checkpoint
+
+`Host::start` and `Host::restart` share the local MCP path and the native lifecycle handler. The host resolves the process ID and store together. The worker verifies the store before applying the request. A running start returns the original execution with `already_running=true`. A new execution returns its reference at publication. The catalog links both results to `wait`. Targets containing `@` retain command dispatch.
+
+All 48 Rust API tests, six local Linux suites and four offline container suites passed. The shell suites overlap. Checks covered personal and system records, names, ID prefixes, missing records, attached Docker starts, concurrent redials and console retention. A restart held at the claim lock completed after a cancellation request. A fresh host recovered the earlier exit codes 19 and 42 after another recall. `make lint` passed. Remote lifecycle behavior and older running records without execution IDs remain unverified.
+
+Next, check `process.recall` against the native foreground and detached behavior. Keep the original inventory as a baseline. Broker launch, messaging, other mutations and shared error contracts remain open.
 
 ## Deferred agent interface and sandbox work
 

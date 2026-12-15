@@ -32,6 +32,8 @@ static int signal_number(const char *value) {
 struct lifecycle_opts {
     int signal, timeout;
     bool attaching, input;
+    const struct backmux_publication *publication;
+    bool *already_running;
 };
 
 static int parse(const char *verb, int argc, char **argv, struct lifecycle_opts *opts) {
@@ -79,23 +81,23 @@ invalid:
 
 static int act(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                const struct backmux_store *system_store, const char *verb, const char *token,
-               const struct lifecycle_opts *opts, bool print_cmd) {
+               const struct lifecycle_opts *opts, bool print_cmd, const struct backmux_resolved_target *target) {
     bool start = !strcmp(verb, "start"), restart = !strcmp(verb, "restart"), kill = !strcmp(verb, "kill");
-    struct backmux_resolved_target target;
-    bool found = false, loaded = false;
-    int rc = backmux_resolve_single(inv, user_store, system_store, "inspect", verb, token, &target, &found);
-    if (!found) return rc;
-    if (restart && !target.requires_root && backmux_refresh_terminal(target.store.record_dir, target.id) != 0) {
+    bool loaded = false;
+    if (restart && !target->requires_root && backmux_refresh_terminal(target->store.record_dir, target->id) != 0) {
         fprintf(stderr, "backmux restart: %s: could not retain the terminal configuration\n", token);
         return 1;
     }
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX], boot[128];
-    rc = backmux_load_target_record(&target, false, &r, path, sizeof(path), &loaded);
+    int rc = backmux_load_target_record(target, false, &r, path, sizeof(path), &loaded);
     if (!loaded) return rc;
     enum run_state state = backmux_eval_state(&r, backmux_boot_id_or_null(boot));
     if (start && state == STATE_RUNNING) {
-        if (opts->attaching || opts->input)
+        if (opts->publication) {
+            *opts->already_running = true;
+            opts->publication->publish(opts->publication->context, &r, backmux_call_records_exit(&r));
+        } else if (opts->attaching || opts->input)
             rc = r.has_console ? backmux_cmd_console_action(inv, user_store, system_store, token) :
                                  backmux_cmd_tail_action(inv, user_store, system_store, token);
     } else {
@@ -105,7 +107,7 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
             rc = 1;
         } else if (!start && !restart && (print_cmd || !ended)) {
             bool done = false;
-            rc = backmux_signal_one_timeout(&target.store, target.id, opts->signal,
+            rc = backmux_signal_one_timeout(&target->store, target->id, opts->signal,
                                          kill ? BACKMUX_SIGNAL_NOW : BACKMUX_SIGNAL_GRACE, print_cmd, opts->timeout, &done);
             if (kill && (done || ended) && rc == 0) {
                 fprintf(stderr, "backmux kill: %s: process is not running\n", token);
@@ -113,22 +115,35 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
             }
         }
         if (!rc && (start || restart))
-            rc = backmux_start_retained(inv, &target.store, &r, opts->attaching || opts->input,
-                                     restart ? opts->signal : 0, opts->timeout);
+            rc = backmux_start_retained(inv, &target->store, &r, opts->attaching || opts->input,
+                                     restart ? opts->signal : 0, opts->timeout, opts->publication);
         else if (!rc && !print_cmd)
-            backmux_auto_remove_settle(&target.store, target.id, r.execution_id, 3000);
+            backmux_auto_remove_settle(&target->store, target->id, r.execution_id, 3000);
     }
-    if (rc && restart && r.auto_remove) backmux_auto_remove_settle(&target.store, target.id, r.execution_id, 2000);
+    if (rc && restart && r.auto_remove) backmux_auto_remove_settle(&target->store, target->id, r.execution_id, 2000);
     backmux_free_run_record(&r);
-    if (!rc && !print_cmd && !opts->attaching && !opts->input) puts(token);
+    if (!rc && !print_cmd && !opts->attaching && !opts->input && !opts->publication) puts(token);
     if (rc && !start && !restart) fprintf(stderr, "backmux %s: %s: operation failed\n", verb, token);
     return rc;
+}
+
+static struct lifecycle_opts defaults(const char *verb) {
+    return (struct lifecycle_opts){.signal = !strcmp(verb, "kill") ? SIGKILL : SIGTERM, .timeout = 10000};
+}
+
+int backmux_start_resolved(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,
+                           bool restart, const struct backmux_publication *publication, bool *already_running) {
+    const char *verb = restart ? "restart" : "start";
+    struct lifecycle_opts opts = defaults(verb);
+    opts.publication = publication;
+    opts.already_running = already_running;
+    return act(inv, NULL, NULL, verb, target->id, &opts, false, target);
 }
 
 int backmux_cmd_docker_lifecycle(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                               const struct backmux_store *system_store, const char *verb,
                               int argc, char **argv, bool print_cmd) {
-    struct lifecycle_opts opts = {.signal = !strcmp(verb, "kill") ? SIGKILL : SIGTERM, .timeout = 10000};
+    struct lifecycle_opts opts = defaults(verb);
     int n = parse(verb, argc, argv, &opts);
     if (n < 0) return -n;
     struct backmux_invocation quiet = *inv;
@@ -136,7 +151,10 @@ int backmux_cmd_docker_lifecycle(const struct backmux_invocation *inv, const str
     backmux_console_set_no_stdin(opts.attaching && !opts.input);
     int result = 0;
     for (int i = 0; i < n; i++) {
-        int rc = act(&quiet, user_store, system_store, verb, argv[i], &opts, print_cmd);
+        struct backmux_resolved_target target;
+        bool found = false;
+        int rc = backmux_resolve_single(&quiet, user_store, system_store, "inspect", verb, argv[i], &target, &found);
+        if (found) rc = act(&quiet, user_store, system_store, verb, argv[i], &opts, print_cmd, &target);
         if (rc && !result) result = rc;
     }
     return result;

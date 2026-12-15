@@ -34,6 +34,12 @@ try:
         assert created["system_store"] == reference["system_store"], created
         observed = owner.action("process.observe", target=created["process"])["data"]
         assert observed["store"] == created["store"] and observed["execution"] is None, observed
+        scope = "system:" if created["system_store"] else "user:"
+        started = owner.action("process.start", target=scope + created["process"])["data"]
+        assert started["execution"]["store"] == created["store"], started
+        assert started["system_store"] == created["system_store"], started
+        done = owner.action("wait", target=started["execution"], when={"timeout_ms": 5000})["data"]
+        assert done["exit_code"] == (0 if created["system_store"] else 22), done
     for receipt in (personal, system):
         obs = owner.action("process.observe", target=receipt["target"])["data"]
         assert obs["execution"] == receipt["execution"], obs

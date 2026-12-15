@@ -191,7 +191,11 @@ Operations belong to one connection. The broker keeps up to 64 operations, inclu
 
 `process.create` saves a command and returns `data.store` and `data.process` after publication.
 `data.target` contains the same process ID. The initial state is `created` and `data.execution` is null.
-Use `process.start` with that ID to start the program. Use `process.observe` to read its current execution.
+Use `process.start` with that ID to start the program. Use `process.restart` to replace a running execution.
+Both local actions return `data.execution`. Pass this reference to `wait` when `data.records_exit` is true.
+If the process is running, `process.start` returns `data.already_running=true` and leaves the execution unchanged.
+An older running record can lack an execution reference. Check for a null value before waiting.
+For background starts and restarts, cancellation after the `launching` event leaves the worker responsible for completing the request.
 For a background creation, the `creating` event means the worker can finish even after cancellation.
 Read the final operation result before deciding whether to repeat the request.
 

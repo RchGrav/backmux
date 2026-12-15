@@ -37,9 +37,50 @@ def creation(host):
         assert not (cwd / "invoked").exists()
         conflict = host.action("process.create", name=name, command=["true"], expect="error")
         assert "target" not in conflict["data"] and "process" not in conflict["data"], conflict
-    host.linked_action("process.create", reply, "process.start", "process")
+    started = host.linked_action("process.create", reply, "process.start", "process")
+    result = started["data"]
+    assert result["store"] == data["store"] and result["process"] == data["process"], result
+    assert not result["already_running"] and result["records_exit"], result
+    assert result["stdout"] == data["process"] + "\n" and result["cli_status"] == 0, result
+    assert host.linked_action("process.start", started, "wait", "execution",
+                              when={"timeout_ms": 5000})["data"]["exit_code"] == 24
     assert cli("wait", data["process"], "--timeout", "5s") == "24"
     assert (cwd / "invoked").read_text() == "Δ"
+
+
+def retained(host):
+    missing = host.action("process.start", target="missing-process", expect="error")
+    assert missing["error"]["code"] == "not_found", missing
+    gate = Path.home() / "gate"
+    os.mkfifo(gate)
+    with gate.open("r+b", buffering=0) as writer:
+        initial = host.action("process.launch", name="held", mode="job",
+                              argv=["sh", "-c", 'read x < "$HOME/gate"; exit 34'])["data"]
+        try:
+            current = host.action("process.start", target="held")["data"]
+            assert current["execution"] == initial["execution"] and current["already_running"], current
+            assert current["stdout"] == "held\n" and current["stderr"] == "", current
+            # Hold the native restart claim until the cancellation request arrives.
+            claim = Path.home() / ".local/state/backmux" / f".{initial['process']}.reserve"
+            with claim.open("xb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                op = host.action("process.restart", target=initial["process"][:10],
+                                 background=True, expect="accepted")
+                job = op["data"]["id"]
+                event = host.action("operation.read", id=job, cursor="1", wait_ms=5000)
+                assert event["data"]["events"] == [{"phase": "launching"}], event
+                requested = host.action("operation.cancel", id=job)["data"]
+                assert requested["cancel_requested"] and requested["state"] == "running", requested
+            restarted = host.follow(job)
+            assert restarted["status"] == "ok", restarted
+            result = restarted["data"]
+            assert result["process"] == initial["process"] and not result["already_running"], result
+            assert result["execution"] != current["execution"], result
+            assert host.action("process.observe", target="held")["data"]["execution"] == result["execution"]
+        finally:
+            writer.write(b"release\n")
+        assert host.linked_action("process.restart", restarted, "wait", "execution",
+                                  when={"timeout_ms": 5000})["data"]["exit_code"] == 34
 
 
 def modes(host):
@@ -122,20 +163,23 @@ def detached(host):
     ]), "job")
     target = first["process"]
     assert cli("wait", target, "--timeout", "5s") == "19"
+    restarted = host.action("process.restart", target=target)["data"]
+    assert restarted["execution"] != first["execution"] and restarted["process"] == target, restarted
+    assert cli("wait", target, "--timeout", "5s") == "42"
     cli("recall", target)
     assert cli("wait", target, "--timeout", "5s") == "42"
-    return json.dumps([short["execution"], first["execution"]])
+    return json.dumps([short["execution"], first["execution"], restarted["execution"]])
 
 
 def verify_saved(saved):
     reader = Client("--broker")
     try:
-        short, first = json.loads(saved)
-        for target, code in ((short, 41), (first, 19)):
+        short, first, restarted = json.loads(saved)
+        for target, code in ((short, 41), (first, 19), (restarted, 42)):
             result = reader.action("wait", target=target, when=dict(timeout_ms=5000))["data"]
             assert result["exit_code"] == code and result["execution"] == target, result
         now = reader.action("wait", target=first["process"])["data"]
-        assert now["exit_code"] == 42 and now["execution"] != first
+        assert now["exit_code"] == 42 and now["execution"] not in (first, restarted)
     finally:
         reader.close()
 
@@ -164,6 +208,7 @@ client = Client("--control")
 try:
     rejected(client)
     creation(client)
+    retained(client)
     modes(client)
     cancel_after_admission(client, create=True)
     cancel_after_admission(client)

@@ -209,17 +209,27 @@ impl Runner<'_> {
         target: &str,
         read: impl Fn(&Path) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.lookup_scoped(source, target, read)
+            .map(|(value, _)| value)
+    }
+
+    fn lookup_scoped<T>(
+        &self,
+        source: &dyn ProcessSource,
+        target: &str,
+        read: impl Fn(&Path) -> io::Result<T>,
+    ) -> io::Result<(T, bool)> {
         if self.system_allowed() && !target.starts_with("user:") {
             if let Some(system) = source.system_directory() {
                 match read(&system) {
                     Err(e)
                         if e.kind() == io::ErrorKind::NotFound
                             && !target.starts_with("system:") => {}
-                    other => return other,
+                    other => return other.map(|value| (value, true)),
                 }
             }
         }
-        read(&self.config.store_dir)
+        read(&self.config.store_dir).map(|value| (value, false))
     }
 
     // A reference selects only among stores the host already has permission
@@ -253,10 +263,20 @@ impl Runner<'_> {
     }
 
     pub(super) fn process(&self, target: &str, verb: &str) -> Result<ProcessRecord, Reply> {
+        self.scoped_process(target, verb).map(|(record, _)| record)
+    }
+
+    /// Return the selected store scope with the record so a worker never
+    /// needs to resolve the caller's name or prefix a second time.
+    pub(super) fn scoped_process(
+        &self,
+        target: &str,
+        verb: &str,
+    ) -> Result<(ProcessRecord, bool), Reply> {
         let source = self.local_processes(target).ok_or_else(unavailable)?;
         self.authorize_process(verb, target)?;
-        let mut record = self
-            .lookup(source, target, |dir| source.read(dir, target))
+        let (mut record, system) = self
+            .lookup_scoped(source, target, |dir| source.read(dir, target))
             .map_err(error)?;
         if self.config.caller_sandbox.sandboxed && target != record.observed.id.id() {
             self.authorize_process(verb, record.observed.id.id())?;
@@ -264,7 +284,7 @@ impl Runner<'_> {
         if let (Some(masker), Some(name)) = (self.masker, &mut record.observed.name) {
             *name = masker.mask_str(name);
         }
-        Ok(record)
+        Ok((record, system))
     }
 
     pub(super) fn process_ports(&self, target: &str) -> Result<Option<Reply>, Reply> {

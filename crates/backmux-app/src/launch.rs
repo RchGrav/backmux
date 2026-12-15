@@ -2,7 +2,8 @@
 //! descriptors are present when the launcher changes process-wide state.
 use backmux_core::api::{
     launch::{
-        CreateReceipt, LaunchMode, LaunchPlan, LaunchReceipt, Plan, Request, MAX_REQUEST, WORKER,
+        CreateReceipt, LaunchMode, LaunchPlan, LaunchReceipt, Plan, Request, StartReceipt,
+        MAX_REQUEST, WORKER,
     },
     ExecutionRef,
 };
@@ -66,9 +67,17 @@ struct Publication {
     console: bool,
     split_output: bool,
     system_store: bool,
+    already_running: bool,
 }
 
 extern "C" {
+    fn bm_launch_retained(
+        store: *const c_char,
+        process: *const c_char,
+        system: bool,
+        restart: bool,
+        context: *mut c_void,
+    ) -> c_int;
     fn bm_launch_start(request: *const NativeLaunch, context: *mut c_void) -> c_int;
     fn backmux_channel_write(fd: c_int, bytes: *const c_void, len: usize) -> isize;
 }
@@ -104,10 +113,34 @@ impl Buffers {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ReceiptKind {
+    Create,
+    Retained,
+    Launch(LaunchMode),
+}
+
 fn invoke(request: Request) -> Option<c_int> {
     request.validate().ok()?;
     let mut b = Buffers::default();
     let (p, isolation, create) = match request.plan {
+        Plan::Retained {
+            store,
+            process,
+            system,
+            restart,
+        } => {
+            let mut kind = ReceiptKind::Retained;
+            return Some(unsafe {
+                bm_launch_retained(
+                    b.string(Some(store.id()))?,
+                    b.string(Some(process.id()))?,
+                    system,
+                    restart,
+                    ptr::addr_of_mut!(kind).cast(),
+                )
+            });
+        }
         Plan::Create(plan) => {
             let mode = if plan.tty {
                 LaunchMode::Pty
@@ -122,7 +155,11 @@ fn invoke(request: Request) -> Option<c_int> {
         Plan::Launch { plan, isolation } => (*plan, isolation, false),
     };
     let mode = p.mode;
-    let mut execution = (!create).then_some(mode);
+    let mut execution = if create {
+        ReceiptKind::Create
+    } else {
+        ReceiptKind::Launch(mode)
+    };
     let sandbox = isolation.as_ref().is_some_and(|i| i.enabled());
     let isolation = isolation.unwrap_or_default();
     let assignment = |(k, v): (String, String)| format!("{k}={v}");
@@ -177,23 +214,42 @@ pub fn worker() -> c_int {
     1
 }
 
-unsafe fn receipt(mode: Option<LaunchMode>, p: &Publication) -> Option<Vec<u8>> {
+unsafe fn receipt(kind: ReceiptKind, p: &Publication) -> Option<Vec<u8>> {
     let id = |s| CStr::from_ptr(s).to_str().ok().map(String::from);
-    let Some(mode) = mode else {
+    let store = id(p.store)?.try_into().ok()?;
+    let process = id(p.process)?.try_into().ok()?;
+    if matches!(kind, ReceiptKind::Create) {
         return serde_json::to_vec(&CreateReceipt {
-            store: id(p.store)?.try_into().ok()?,
-            process: id(p.process)?.try_into().ok()?,
+            store,
+            process,
             system_store: p.system_store,
+        })
+        .ok();
+    };
+    let raw = id(p.execution)?;
+    let execution = if raw.is_empty() && p.already_running {
+        None
+    } else {
+        Some(ExecutionRef {
+            store: store.clone(),
+            process: process.clone(),
+            id: raw.try_into().ok()?,
+        })
+    };
+    let ReceiptKind::Launch(mode) = kind else {
+        return serde_json::to_vec(&StartReceipt {
+            store,
+            process,
+            execution,
+            system_store: p.system_store,
+            already_running: p.already_running,
+            records_exit: p.records_exit,
         })
         .ok();
     };
     serde_json::to_vec(&LaunchReceipt {
         mode,
-        execution: ExecutionRef {
-            store: id(p.store)?.try_into().ok()?,
-            process: id(p.process)?.try_into().ok()?,
-            id: id(p.execution)?.try_into().ok()?,
-        },
+        execution: execution?,
         run_id: id(p.run_id)?.try_into().ok()?,
         start_ns: p.start_ns.to_string(),
         pid: p.pid,
@@ -211,7 +267,7 @@ unsafe fn receipt(mode: Option<LaunchMode>, p: &Publication) -> Option<Vec<u8>> 
 // SIGPIPE on this write so the launcher can release its exit writer.
 #[no_mangle]
 unsafe extern "C" fn bm_launch_published(context: *mut c_void, publication: *const Publication) {
-    let Some(bytes) = receipt(*context.cast::<Option<LaunchMode>>(), &*publication) else {
+    let Some(bytes) = receipt(*context.cast::<ReceiptKind>(), &*publication) else {
         return;
     };
     backmux_channel_write(libc::STDOUT_FILENO, bytes.as_ptr().cast(), bytes.len());

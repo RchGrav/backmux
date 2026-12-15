@@ -1,4 +1,4 @@
-//! Launch a program as a new process. Native setup changes signal state,
+//! Create, launch or restart a process. Native setup changes signal state,
 //! descriptor ownership and credentials. Only the one-shot worker performs it.
 use super::{
     native::{ChildIo, Output, Runner},
@@ -13,6 +13,9 @@ use std::{
     process::{Command, Stdio},
     sync::{Arc, Mutex, OnceLock},
 };
+
+mod retained;
+pub use retained::StartReceipt;
 
 const CREATE: &str = "process.create";
 const ACTION: &str = "process.launch";
@@ -190,6 +193,12 @@ pub struct CreateReceipt {
 
 #[derive(Serialize, Deserialize)]
 pub enum Plan {
+    Retained {
+        process: ProcessRef,
+        store: StoreRef,
+        system: bool,
+        restart: bool,
+    },
     Create(CreatePlan),
     Launch {
         plan: Box<LaunchPlan>,
@@ -208,6 +217,16 @@ pub struct Request {
 impl Request {
     pub fn validate(&self) -> Result<(), Reply> {
         match &self.plan {
+            Plan::Retained { store, system, .. } => {
+                let allowed = if *system {
+                    self.allow_system
+                } else {
+                    *store == self.store
+                };
+                if !allowed {
+                    return Err(invalid("The process belongs to an unavailable store."));
+                }
+            }
             Plan::Create(p) => {
                 if p.command.first().is_none_or(String::is_empty)
                     || p.name
@@ -303,6 +322,7 @@ impl Runner<'_> {
                 req.store == r.store
             }
         })
+        .map(|(receipt, _)| receipt)
     }
 
     pub(super) fn launch_action(
@@ -339,15 +359,18 @@ impl Runner<'_> {
                     }
             },
         )
+        .map(|(receipt, _)| receipt)
     }
 
     fn publish<R: serde::de::DeserializeOwned>(
         &self,
         plan: Plan,
         verify: impl FnOnce(&R, &Request) -> bool,
-    ) -> Result<R, Reply> {
+    ) -> Result<(R, String), Reply> {
         let cfg = self.config;
         let (action, verb, admin) = match &plan {
+            Plan::Retained { restart: true, .. } => ("process.restart", "restart", false),
+            Plan::Retained { restart: false, .. } => ("process.start", "start", false),
             Plan::Create(_) => (CREATE, "create", false),
             Plan::Launch { plan, isolation } => {
                 let verb = match plan.mode {
@@ -399,7 +422,7 @@ impl Runner<'_> {
             .stderr(Stdio::piped());
         let cwd = match &request.plan {
             // Creation shares the CLI workdir check inside the worker.
-            Plan::Create(_) => None,
+            Plan::Create(_) | Plan::Retained { .. } => None,
             Plan::Launch { plan, .. } => plan.cwd.as_deref(),
         };
         if let Some(dir) = cwd.map(Path::new).or(cfg.caller_sandbox.cwd.as_deref()) {
@@ -432,15 +455,15 @@ impl Runner<'_> {
         let (code, out, err) = worker
             .communicate(Arc::new(Mutex::new(child)), Some(bytes), ChildIo::Capture)
             .map_err(|_| unknown())?;
+        let message = String::from_utf8_lossy(&err);
+        let stderr = self
+            .masker
+            .map_or_else(|| message.to_string(), |m| m.mask_str(&message));
         if out.is_empty() && code > 0 {
-            let message = String::from_utf8_lossy(&err);
-            let stderr = self
-                .masker
-                .map_or_else(|| message.to_string(), |m| m.mask_str(&message));
             Output {
                 code,
                 stdout: String::new(),
-                stderr,
+                stderr: stderr.clone(),
                 truncated: err.len() > MAX_REQUEST,
                 image: None,
                 metadata: None,
@@ -451,6 +474,6 @@ impl Runner<'_> {
         if !verify(&receipt, &request) {
             return Err(unknown());
         }
-        Ok(receipt)
+        Ok((receipt, stderr))
     }
 }
