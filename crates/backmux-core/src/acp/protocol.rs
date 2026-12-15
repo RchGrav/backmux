@@ -181,7 +181,9 @@ impl InitializeParams {
         if self.protocol_version == 2 {
             json!({"protocolVersion": 2, "info": self.client_info, "capabilities": {}})
         } else {
-            json!(self)
+            let mut params = json!(self);
+            params["clientCapabilities"]["session"]["configOptions"]["boolean"] = json!({});
+            params
         }
     }
 }

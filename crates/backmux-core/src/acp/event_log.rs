@@ -270,6 +270,9 @@ impl EventLog {
     /// Masks `msg`, appends a new JSONL record to disk, flushes, and returns
     /// the masked `EventRecord`.
     pub fn append(&mut self, dir: EventDir, mut msg: Value) -> Result<EventRecord, AcpError> {
+        if dir == EventDir::A2c {
+            super::auth::redact_identity(&mut msg);
+        }
         mask_json_value(&mut msg, &self.masker);
         let seq = self.last_seq.saturating_add(1);
         let record = EventRecord {
@@ -401,6 +404,25 @@ mod tests {
             assert_eq!(EventLog::latest_time(&path), Some(20));
         }
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn account_notifications_omit_personal_fields_from_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let masker = Arc::new(SecretMasker::from_pairs([("token", "private-credential")]).unwrap());
+        let mut log = EventLog::open(&path, masker).unwrap();
+        let identity = json!({"email":"private-address","organization":"private-org","name":"private-name"});
+        for (method, params) in [
+            ("auth/status_update", json!({"state":"authenticated","accounts":[
+                {"label":"Plan","active":true,"email":"private-address","name":"private-name",
+                "organization":"private-org","_meta":identity,"description":"private-credential"}]})),
+            ("_auth/status_update", json!({"authStatus":{"kind":"account","label":"Plan","account":identity}})),
+        ] {
+            let event = log.append(EventDir::A2c,json!({"method":method,"params":params})).unwrap();
+            assert!(event.msg.to_string().contains("Plan"));
+        }
+        assert!(!fs::read_to_string(path).unwrap().contains("private-"));
     }
 
     #[test]

@@ -50,7 +50,7 @@ pub struct PendingReprobe {
     pub handle: Option<JoinHandle<()>>,
 }
 
-fn build_probe_sandbox(home: &Path, spawner: Option<SandboxSpawnFn>) -> ProbeSandbox {
+pub(super) fn build_probe_sandbox(home: &Path, spawner: Option<SandboxSpawnFn>) -> ProbeSandbox {
     let (policy_name, sandbox_mode) = resolve_launch_policy_and_sandbox(None, false);
     ProbeSandbox {
         home: home.to_path_buf(),

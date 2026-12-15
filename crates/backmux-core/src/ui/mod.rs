@@ -267,7 +267,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let resuming = cfg.continue_recent || cfg.resume_target.is_some() || cfg.resume_picker;
     let mut setup = SetupState::new(
         &settings, &cwd_path, cfg.store_dir.as_deref(), cfg.prefix_label,
-        cfg.sandbox_spawn, Some(wakeup.sender()), resuming,
+        cfg.sandbox_spawn.clone(), Some(wakeup.sender()), resuming,
     );
     if !settings.agents_off && !resuming && !setup.is_first_run_active() {
         if let Ok(home) = resolve_home_dir() {
@@ -290,6 +290,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
         AgentPane::new(cfg.store_dir.clone(), &cwd_path, cfg.skip_permissions)
             .with_wake(wakeup.sender()),
     );
+    agent.account_spawner = cfg.sandbox_spawn;
     agent.configure_launch(cfg.session_name, cfg.model, cfg.permission_mode, cfg.add_dirs, cfg.initial_query, resuming);
     if settings.default_policy.is_some() { agent.set_launch_policy(settings.default_policy.clone()); }
     let welcome = WelcomeInfo { version: cfg.version, cwd: cfg.cwd };

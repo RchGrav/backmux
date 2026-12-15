@@ -61,7 +61,7 @@ impl fmt::Debug for DiscoveredHarness {
     }
 }
 
-fn is_package_runner_argv(argv: &[String]) -> bool {
+pub(super) fn is_package_runner_argv(argv: &[String]) -> bool {
     argv.first()
         .and_then(|p| Path::new(p).file_name())
         .and_then(|n| n.to_str())
@@ -85,7 +85,7 @@ struct ProbeCandidate {
     probe: Option<ProbeLaunch>,
 }
 
-fn open_store_vault(store_dir: Option<&Path>) -> Option<Vault> {
+pub(super) fn open_store_vault(store_dir: Option<&Path>) -> Option<Vault> {
     let vp = store_dir?.join("vault");
     if !vp.is_file() {
         return None;

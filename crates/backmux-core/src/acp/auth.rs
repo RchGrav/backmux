@@ -114,3 +114,39 @@ pub(crate) fn parse_auth_status_result(
     }
     None
 }
+
+pub(crate) fn logout_method(init: &Value, version: u32) -> Option<&'static str> {
+    if version == 2 {
+        return init["authMethods"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty())
+            .then_some("auth/logout");
+    }
+    let logout = &init["agentCapabilities"]["auth"]["logout"];
+    (logout.is_object() || logout == true).then_some("logout")
+}
+
+/// Account identity belongs to the connection, not the replayable transcript.
+pub(super) fn redact_identity(msg: &mut Value) {
+    match msg["method"].as_str() {
+        Some("auth/status_update") => {
+            if let Some(accounts) = msg
+                .pointer_mut("/params/accounts")
+                .and_then(Value::as_array_mut)
+            {
+                for a in accounts.iter_mut().filter_map(Value::as_object_mut) {
+                    a.retain(|key, _| matches!(key.as_str(), "label" | "description" | "active"));
+                }
+            }
+        }
+        Some("_auth/status_update") => {
+            if let Some(status) = msg
+                .pointer_mut("/params/authStatus")
+                .and_then(Value::as_object_mut)
+            {
+                status.retain(|key, _| matches!(key.as_str(), "kind" | "label" | "detail"));
+            }
+        }
+        _ => {}
+    }
+}

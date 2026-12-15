@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+mod accounts;
+pub use accounts::{agent_accounts, Account, AccountReport, AccountState};
 use super::auth::{parse_auth_methods, parse_auth_status_result, supports_auth_status};
 use crate::acp::policy::load_policy;
 use crate::acp::probe_io::{
@@ -236,6 +238,14 @@ pub fn probe_acp_command_with_sandbox(
     cancel: &CancelPipe,
     sandbox: Option<&ProbeSandbox>,
 ) -> SignInState {
+    run_probe(argv, env, cwd, timeout, cancel, sandbox, None)
+}
+
+/// Status-only probes stop before session/new, including when status is unknown.
+fn run_probe(
+    argv: &[String], env: &[(String, String)], cwd: &Path, timeout: Duration,
+    cancel: &CancelPipe, sandbox: Option<&ProbeSandbox>, mut report: Option<&mut AccountReport>,
+) -> SignInState {
     let deadline = Instant::now() + timeout;
     if cancel.is_cancelled() {
         return SignInState::Unknown("cancelled".into());
@@ -309,6 +319,11 @@ pub fn probe_acp_command_with_sandbox(
     };
     let auth_methods = parse_auth_methods(init_res);
 
+    if let Some(r) = report.as_deref_mut() {
+        r.supported = Some(supports_auth_status(init_res));
+        r.logout = super::auth::logout_method(init_res, support.version);
+        r.methods = auth_methods.iter().map(|m| m.name.clone()).collect();
+    }
     if supports_auth_status(init_res) {
         let id = next_id;
         next_id += 1;
@@ -317,7 +332,20 @@ pub fn probe_acp_command_with_sandbox(
             return SignInState::Unknown(e);
         }
         match read_response_for_id(stdout_fd, &mut buf, id, deadline, cancel) {
-            Ok(resp) => {
+            Ok(mut resp) => {
+                if let Some(r) = report.as_deref_mut() {
+                    // A slow adapter can finish its check with a connection-wide snapshot.
+                    while resp["result"]["state"] == "unknown" {
+                        match super::probe_io::read_message(stdout_fd, &mut buf, deadline, cancel, None) {
+                            Ok(Some(msg)) if msg["method"] == "auth/status_update" && msg.get("id").is_none() => {
+                                resp["result"] = msg["params"].clone();
+                            }
+                            Ok(_) => continue,
+                            Err(_) => break,
+                        }
+                    }
+                    r.read_accounts(&resp["result"]);
+                }
                 if let Some(err) = resp.get("error") {
                     let code = err.get("code").and_then(Value::as_i64).unwrap_or(0);
                     if is_auth_required_error(err) {
@@ -342,6 +370,11 @@ pub fn probe_acp_command_with_sandbox(
         }
     }
 
+    if report.is_some() {
+        drop(stdin);
+        wait_stdout_eof(stdout_fd, Instant::now() + CLEAN_EXIT_WAIT, cancel);
+        return SignInState::NotChecked;
+    }
     let id = next_id;
     let req = json!({
         "jsonrpc": "2.0",

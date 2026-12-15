@@ -274,7 +274,7 @@ impl PendingTask {
 /// Resolution of a completed `/agent` registry background load.
 pub enum RegistryResolution {
     Entries(Vec<TranscriptEntry>),
-    OpenPicker(AgentPicker),
+    OpenPicker(Box<AgentPicker>),
     PickerAction(PickerAction),
     Launch {
         harness: String,
@@ -298,11 +298,11 @@ pub fn resolve_registry_command(
         Ok(AgentPlan::Default { value }) => {
             RegistryResolution::Entries(handle_default_cmd(value.as_deref(), &UiSettings::load(home)))
         }
-        Ok(AgentPlan::Picker) => RegistryResolution::OpenPicker(AgentPicker::new(
+        Ok(AgentPlan::Picker) => RegistryResolution::OpenPicker(Box::new(AgentPicker::new(
             loaded.entries,
             loaded.default_agent,
             loaded.allow_local_archive,
-        )),
+        ))),
         Ok(AgentPlan::Start {
             harness,
             command,

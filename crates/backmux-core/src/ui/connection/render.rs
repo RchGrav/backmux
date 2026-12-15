@@ -135,9 +135,9 @@ impl Browser {
                 return vec![];
             };
             if target <= self.providers.len() {
-                return vec![Char('p'), Home]
+                return vec![Char('P'), Home]
                     .into_iter()
-                    .chain(std::iter::repeat_n(Down, target - 1))
+                    .chain(std::iter::repeat_n(Down, target))
                     .chain([Enter])
                     .collect();
             }
@@ -252,12 +252,30 @@ impl Browser {
             }
             Page::Review => return self.review_lines(entry.copied(), width.into(), height),
             Page::Providers => {
-                head.push(title("Inference providers"));
+                head.push(title(&format!("Providers · {}", clean(id))));
+                body.push(mark_row(format!("Native · {}", self.account_text()), self.index == 0));
                 index = self.index;
                 for (i, p) in self.providers.iter().enumerate() {
-                    body.push(mark_row(format!("{:<16} {}", p.name, p.base), index == i))
+                    body.push(mark_row(format!("{:<16} {}", clean(&p.name), clean(&p.base)), index == i + 1))
                 }
-                foot.push(hint("Enter Models   a Add endpoint   Esc Agents"))
+                if index == 0 {
+                    for account in self.account_lines().into_iter().take(height.saturating_sub(6)) {
+                        foot.push(Line::styled(account, Color::Gray));
+                    }
+                }
+                if self.pending.is_none() {
+                    foot.push(hint(if index == 0 {
+                        match entry.map(|e| &e.availability) {
+                            Some(crate::acp::registry::AgentAvailability::Installed { .. }) => "Enter Native start   r Check account",
+                            Some(crate::acp::registry::AgentAvailability::InstalledNeedsAdapter { .. }) => "Enter Get adapter",
+                            Some(crate::acp::registry::AgentAvailability::Available(_)) => "Enter Install",
+                            _ => "Enter Show reason",
+                        }
+                    } else {
+                        "Enter Show provider models"
+                    }));
+                }
+                foot.push(hint("a Add endpoint   Esc Agents"))
             }
             Page::Setup => {
                 head.push(title("OpenAI-compatible provider"));
@@ -338,9 +356,9 @@ impl Browser {
                 for (page, keys) in [
                     (
                         "Agents",
-                        "/ Search   Enter Start with agent settings or install",
+                        "Enter Native start or install   p Providers",
                     ),
-                    ("", "c Review connection   h Resume session"),
+                    ("", "c Review route   h Resume session"),
                     ("Models", "Tab Next tab   p Providers   / Search"),
                     ("", "t Filter tools   s Sort by price   r Refresh"),
                     ("", "Enter Select model and review connection"),

@@ -139,3 +139,26 @@ fn review_clicks_follow_the_rendered_controls_through_resize_and_confirmation() 
         assert_eq!(b.review_key_at(1, 4), None);
     }
 }
+
+#[test]
+fn native_provider_uses_the_agent_launch_even_with_a_saved_route() {
+    use crate::acp::probe::{Account, AccountReport, AccountState};
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = browser(dir.path());
+    let e = agent();
+    b.key(Char('P'), Some(&e), None);
+    assert_eq!(b.index, 0);
+    b.account = Some(AccountReport {
+        state: AccountState::Authenticated,
+        accounts: vec![Account {label: "Team plan".into(), active: Some(true), description: Some("OAuth token".into()), kind: None, plan: None}],
+        ..Default::default()
+    });
+    let rows = b.lines(&[&e], 0, 80, 8);
+    assert!(rows[1].to_string().contains("Native · Signed in"));
+    assert!(rows.iter().any(|r|r.to_string().contains("Active · Team plan · OAuth token")));
+    assert!(rows[2].to_string().contains(&b.providers[0].name));
+    assert!(rows[3].to_string().contains(&b.providers[1].name));
+    assert!(b.key(Enter, Some(&e), None).is_none());
+    assert!(b.agents());
+    assert_eq!(b.route.as_ref().unwrap().provider, "team");
+}

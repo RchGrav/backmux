@@ -194,9 +194,9 @@ impl Browser {
             let enter = match entry.map(|a| &a.availability) {
                 None => "",
                 Some(AgentAvailability::Installed { .. }) if w >= 66 => {
-                    "Enter Start with agent settings   "
+                    "Enter Start native   "
                 }
-                Some(AgentAvailability::Installed { .. }) => "Enter Start   ",
+                Some(AgentAvailability::Installed { .. }) => "Enter Native   ",
                 Some(AgentAvailability::InstalledNeedsAdapter { .. }) => "Enter Get adapter   ",
                 Some(AgentAvailability::Available(_)) => "Enter Install   ",
                 Some(AgentAvailability::Unsupported(_)) => "Enter Show reason   ",
@@ -206,7 +206,7 @@ impl Browser {
             } else if self.route.is_some() {
                 "c Review connection"
             } else {
-                "c Choose model"
+                "c Routed model"
             };
             if h >= 7 {
                 let more = if w >= 99 {
@@ -224,11 +224,11 @@ impl Browser {
                 }
             }
             foot.push(hint(if w >= 74 {
-                "↑↓ Select   Tab Provider models   / Search   ? Help   Esc Close"
-            } else if w >= 43 {
-                "Tab Models   / Search   ? Help   Esc Close"
+                "↑↓ Select   p Providers   Tab Models   / Search   ? Help   Esc Close"
+            } else if w >= 44 {
+                "p Providers   / Search   ? Help   Esc Close"
             } else {
-                "/ Search   ? Help   Esc Close"
+                "p Providers   ? Help   Esc Close"
             }));
         }
         let top = head.len();

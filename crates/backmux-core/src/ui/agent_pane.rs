@@ -44,6 +44,7 @@ pub(super) fn client_name(chat_name: Option<&str>) -> String {
 pub struct AgentPane {
     pub(super) local: super::local_actions::Client,
     pub(super) changes: super::changes::Changes,
+    pub(super) account_spawner: Option<crate::acp::server_sandbox::SandboxSpawnFn>,
     pub(crate) store: Option<PathBuf>,
     pub(crate) cwd: PathBuf,
     pub(crate) attached: Option<(Session, Connection)>,
@@ -112,6 +113,7 @@ impl AgentPane {
             pending_policy_restart: None,
             last_command: Vec::new(),
             explicit_no_sandbox: false,
+            account_spawner: None,
             wake: None,
         }
     }

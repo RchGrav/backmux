@@ -8,6 +8,21 @@ Enter to apply the filter. Esc clears the filter or closes the list.
 On Linux, an open interface keeps using its running build after an update.
 Open another interface with Ctrl-Space / to use the installed build.
 
+## Check the native account
+
+Select an agent and press **p** to open Providers. Backmux asks the installed adapter for its sign-in state if it advertises ACP `auth/status`.
+The check uses the configured discovery sandbox. It does not install packages, start a session or submit a prompt.
+An adapter can contact its service during the check. Press **r** to check again or **Esc** to return to Agents.
+
+Select **Native** and press **Enter** to start with the harness configuration. A saved provider route stays saved for later use.
+If the adapter is missing, Enter starts the installation flow.
+The harness can use a subscription, an API key or another credential. The adapter supplies the account labels and marks active accounts.
+A signed-in state means the adapter reports configured credentials. The provider can still reject a request.
+If the adapter omits account details, Backmux cannot identify which credential it uses.
+
+After startup, use `/options` to inspect the settings the harness exposes.
+For routed sessions, `/model` shows the Backmux provider and model.
+
 ## Select a provider
 
 1. Store a credential with `backmux secret set venice` or `backmux secret set openrouter`.

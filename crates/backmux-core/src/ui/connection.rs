@@ -1,4 +1,5 @@
 //! Selection and event handling for the agent connection screen.
+mod accounts;
 mod usage;
 mod launch;
 mod review;
@@ -39,12 +40,15 @@ enum Page {
     Help,
 }
 enum Reply {
+    Account(crate::acp::probe::AccountReport),
     Catalog(Result<(Vec<Model>, Option<String>), String>),
     Test(Value),
     Prepared(Result<(), String>),
 }
 #[derive(Default)]
 pub struct Browser {
+    pub(super) spawner: Option<crate::acp::server_sandbox::SandboxSpawnFn>,
+    account: Option<crate::acp::probe::AccountReport>,
     page: Page,
     store: PathBuf,
     cwd: PathBuf,
@@ -115,7 +119,7 @@ impl Browser {
             Page::Budget => 4,
             Page::Setup => 7,
             Page::Help => 12,
-            Page::Providers => (self.providers.len() + 3).min(23) as u16,
+            Page::Providers => (self.providers.len() + 6).min(23) as u16,
             _ => 23,
         }
     }
@@ -129,7 +133,7 @@ impl Browser {
         &self.search[usize::from(self.page == Page::Models)]
     }
     pub fn captures(&self, c: char) -> bool {
-        self.editing || !self.agents() || "/cvuh?pm".contains(c)
+        self.editing || !self.agents() || "/cvuh?pPm".contains(c)
     }
     fn rows(&self) -> Vec<&Model> {
         Model::matching(&self.models, &self.search[1], self.tools, self.cheap)
@@ -166,6 +170,10 @@ impl Browser {
         match rx.try_recv() {
             Err(TryRecvError::Empty) => return false,
             Err(_) => self.note = "Request interrupted.".into(),
+            Ok(Reply::Account(report)) => {
+                self.account = Some(report);
+                self.note.clear();
+            }
             Ok(Reply::Catalog(Ok((models, note)))) => {
                 self.models = models;
                 self.index = 0;
@@ -198,6 +206,16 @@ impl Browser {
     ) -> Option<PickerAction> {
         use KeyCode::*;
 
+        if self.page != Page::Providers && self.page != Page::Setup {
+            self.account = None;
+        }
+        if self.page == Page::Providers && self.pending.is_some() {
+            if let Some(cancel) = self.cancel.take() {
+                cancel.cancel();
+            }
+            self.pending = None;
+            self.note.clear();
+        }
         if self.pending.is_some() {
             if k == Esc {
                 if let Some(cancel) = &self.cancel {
@@ -278,9 +296,15 @@ impl Browser {
         }
         match (self.page, k) {
             (_, Char('?')) => self.page = Page::Help,
-            (_, Char('p')) => {
+            (_, Char('p' | 'P')) => {
                 self.page = Page::Providers;
-                self.index = self.provider
+                self.index = 0;
+                self.account = None;
+                if k == Char('p') {
+                    if let Some(e) = entry {
+                        self.check_account(e, wake);
+                    }
+                }
             }
             (Page::Matrix, Char('t')) => self.offline_matrix = !self.offline_matrix,
             (_, Char('v')) => {
@@ -302,7 +326,7 @@ impl Browser {
                 let last = if self.page == Page::Models {
                     self.rows().len()
                 } else {
-                    self.providers.len()
+                    self.providers.len() + 1
                 }
                 .saturating_sub(1);
                 self.index = match k {
@@ -319,8 +343,13 @@ impl Browser {
                 self.fields = Default::default();
                 self.field = 0
             }
+            (Page::Providers, Char('r')) => self.check_account(entry?, wake),
+            (Page::Providers, Enter) if self.index == 0 => {
+                self.page = Page::Agents;
+                return None;
+            }
             (Page::Providers, Enter) => {
-                self.provider = self.index;
+                self.provider = self.index - 1;
                 self.catalog(false, wake)
             }
             (Page::Models, Char('t')) => {
@@ -423,6 +452,7 @@ impl Browser {
                             .position(|p| p.id == ep.id)
                             .unwrap_or(0);
                         self.provider = self.index;
+                        self.index += 1;
                         self.page = Page::Providers;
                         self.note.clear()
                     }

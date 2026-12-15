@@ -238,7 +238,7 @@ fn agent_list_scrolls_to_the_last_row_and_clicks_ignore_the_detail_column() {
         modifiers: KeyModifiers::NONE,
     };
     let text = render(&picker, 140, 39);
-    assert!(text.contains("1/47") && text.contains("Enter Start with agent settings"));
+    assert!(text.contains("1/47") && text.contains("Enter Start native"));
     assert!(picker.mouse(click(79, 5)).is_empty());
     assert!(picker.mouse(click(0, 5)).is_empty());
     assert_eq!(picker.mouse(click(7, 5)), vec![KeyCode::Down]);

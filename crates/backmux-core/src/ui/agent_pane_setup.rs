@@ -166,7 +166,9 @@ impl AgentPane {
                 loaded.default_agent,
                 loaded.allow_local_archive,
             ));
-            self.picker.as_mut().unwrap().browser.init(self.store.as_deref(), &self.cwd);
+            let browser = &mut self.picker.as_mut().unwrap().browser;
+            browser.init(self.store.as_deref(), &self.cwd);
+            browser.spawner = self.account_spawner.clone();
             return Vec::new();
         }
         match resolve_registry_command(args, loaded, &home) {
@@ -176,8 +178,9 @@ impl AgentPane {
             }
             RegistryResolution::OpenPicker(mut picker) => {
                 picker.browser.init(self.store.as_deref(), &self.cwd);
+                picker.browser.spawner = self.account_spawner.clone();
                 self.pending_first_run_save = None;
-                self.picker = Some(picker);
+                self.picker = Some(*picker);
                 Vec::new()
             }
             RegistryResolution::PickerAction(act) => self.finish_picker_action(act),
