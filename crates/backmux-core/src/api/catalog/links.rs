@@ -43,7 +43,7 @@ impl Config {
             "record.unsave" | "record.protect" | "record.unprotect" => {
                 link("record.show", "record", json!({"target":"data.process"}))
             }
-            "process.save" | "process.rename" => link(
+            "process.save" | "process.rename" | "process.set" | "process.unset" => link(
                 "process.observe",
                 "process",
                 json!({"target":"data.process"}),

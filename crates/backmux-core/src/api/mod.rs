@@ -62,7 +62,7 @@ pub use process::{
     ProcessSource, ProcessState, ProcessSummary, ProcessView, ProcessWatch, ResourceSample,
     ResourceSampler,
 };
-pub use record_edit::{EditedRecord, RecordEdit, RecordEditReceipt};
+pub use record_edit::{EditedRecord, LaunchSetting, RecordEdit, RecordEditReceipt};
 pub use record_failure::RecordFailure;
 pub use recording::{
     install_renderer, RecordedRun, RecordedRuns, RecordingView, RenderFormat, Renderer,

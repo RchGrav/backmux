@@ -22,11 +22,49 @@ pub enum RecordFailure {
     Cancelled,
     RunChanged,
     InvalidReceipt,
+    InvalidSetting,
+    InvalidDirectory,
+    InvalidSource,
+    InvalidShell,
+    RemoteShell,
+    ProgramMissing,
+    NotExecutable,
 }
 
 impl RecordFailure {
     pub(super) fn reply(self, phase: &str) -> Reply {
         let (code, message, status) = match self {
+            Self::InvalidSetting => (
+                "invalid_setting",
+                "Use key=value to set or a key to unset. Check backmux help set.",
+                1,
+            ),
+            Self::InvalidDirectory => (
+                "invalid_directory",
+                "Choose an existing working directory.",
+                5,
+            ),
+            Self::InvalidSource => ("invalid_source", "Choose an existing source file.", 5),
+            Self::InvalidShell => (
+                "invalid_shell",
+                "Choose an installed shell or use shell=on.",
+                127,
+            ),
+            Self::RemoteShell => (
+                "remote_shell",
+                "The remote command already runs in the login shell.",
+                1,
+            ),
+            Self::ProgramMissing => (
+                "program_not_found",
+                "Choose an executable path or a program on PATH.",
+                127,
+            ),
+            Self::NotExecutable => (
+                "not_executable",
+                "The selected program is not executable.",
+                126,
+            ),
             Self::Running => ("running", "Stop the process before removing it.", 1),
             Self::Busy => ("busy", "The process is starting or running.", 2),
             Self::AccessDenied => (

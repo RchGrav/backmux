@@ -253,6 +253,24 @@ A successful request does not supply the program’s exit code. Use `wait` if th
 After the background operation reports `terminating`, cancellation can no longer prevent signal delivery.
 Read the final operation result before repeating a request.
 
+## Change a retained launch setting
+
+Use `process.set` with `target` and a `setting` such as `working=/srv/project`, `program=sh` or `multi=on`.
+Use `process.unset` with the key alone to clear `working`, `args`, `multi`, `source` or `shell`.
+Setting `name` renames the process immediately. The other settings leave the running program in place.
+
+The string form `args=one two` splits at spaces and tabs. To preserve individual arguments, pass
+`setting` as `args` and supply an array. For example, the following arguments to `process.set` preserve
+the space in the title and the empty final argument.
+
+```json
+{"target":"editor","setting":"args","args":["--title","Build results",""]}
+```
+
+The local result includes `process`, `store`, `setting`, `changed` and `index_write_failed`.
+Use `data.process` with `process.observe` after a rename. A background operation reports
+`setting` or `unsetting` before the update. Check its final result after requesting cancellation.
+
 ## Save or rename a local process
 
 Use `process.save` with `target` to protect a process record from ordinary purge.

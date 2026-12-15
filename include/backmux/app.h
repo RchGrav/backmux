@@ -216,6 +216,17 @@ struct bm_record_edit {
 bool bm_process_name_reserved(const char *name);
 int bm_process_edit(const char *directory, bool system_allowed, const char *token, const char *name,
                     bm_record_admit admit, void *context, struct bm_record_edit *out);
+/* Borrow the setting, strings and argument array until return. For args,
+ * a null value selects the exact argument list. The caller owns out. */
+struct bm_setting {
+    const char *key, *value;
+    const char *const *args;
+    int count;
+    bool unset;
+};
+int bm_process_setting(const char *directory, bool system_allowed, const char *token,
+                       const struct bm_setting *setting, bm_record_admit admit, void *context,
+                       struct bm_record_edit *out);
 /* The inventory borrows directory, target and context for the call. A null
  * target lists all rows. Copy the row and its strings before emit returns. */
 struct bm_inventory_row {

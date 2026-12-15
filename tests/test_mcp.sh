@@ -220,6 +220,10 @@ test_mcp_launch() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_launch.py"
 }
 
+test_mcp_settings() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_settings.py"
+}
+
 test_mcp_retention() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_retention.py"
 }
@@ -233,6 +237,7 @@ test_mcp_terminal() {
 }
 
 register_mcp_tests() {
+  run_test "MCP launch settings preserve argument boundaries and match CLI validation" test_mcp_settings
   run_test "MCP retention matches the Record Manager across layout changes and purge" test_mcp_retention
   run_test "MCP root launch references retain the selected process store" test_mcp_launch_root
   run_test "MCP launch receipts identify the published execution through removal and recall" test_mcp_launch

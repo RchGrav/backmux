@@ -1,11 +1,32 @@
-//! Save and rename apply to the persistent process, across executions.
+//! Record edits apply to the persistent process, across executions.
 use super::{native::Runner, Host, ProcessRef, Reply, StoreRef};
 use serde::Serialize;
+
+#[derive(Clone, Copy, Debug)]
+pub enum LaunchSetting<'a> {
+    Set {
+        key: &'a str,
+        value: &'a str,
+    },
+    Unset(&'a str),
+    /// Preserve individual arguments, including empty strings.
+    Arguments(&'a [String]),
+}
+
+impl<'a> LaunchSetting<'a> {
+    pub fn key(self) -> &'a str {
+        match self {
+            Self::Set { key, .. } | Self::Unset(key) => key,
+            Self::Arguments(_) => "args",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum RecordEdit<'a> {
     Save,
     Rename(&'a str),
+    Setting(LaunchSetting<'a>),
 }
 
 #[derive(Debug, Serialize)]
@@ -15,7 +36,7 @@ pub struct EditedRecord {
     pub system_store: bool,
     pub name: Option<String>,
     pub saved: bool,
-    /// Only the saved flag or name. A save can also refresh the terminal.
+    /// Includes changes to launch overrides. A save can also refresh the terminal.
     pub changed: bool,
     pub index_write_failed: bool,
     pub layout_write_failures: i32,
@@ -24,6 +45,8 @@ pub struct EditedRecord {
 #[derive(Debug, Serialize)]
 pub struct RecordEditReceipt {
     pub action: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setting: Option<String>,
     #[serde(flatten)]
     pub record: EditedRecord,
     pub stdout: String,
@@ -49,10 +72,20 @@ impl Runner<'_> {
         target: &str,
     ) -> Result<RecordEditReceipt, Reply> {
         let (phase, verb, event) = match edit {
+            RecordEdit::Setting(LaunchSetting::Unset(_)) => ("process.unset", "unset", "unsetting"),
+            RecordEdit::Setting(_) => ("process.set", "set", "setting"),
             RecordEdit::Save => ("process.save", "save", "saving"),
             RecordEdit::Rename(_) => ("process.rename", "rename", "renaming"),
         };
         self.authorize_process(verb, target)?;
+        let setting = if let RecordEdit::Setting(change) = edit {
+            if change.key().starts_with('-') {
+                return Err(Reply::fail("invalid_operand", "setting", "validate"));
+            }
+            Some(change.key().to_owned())
+        } else {
+            None
+        };
         if let RecordEdit::Rename(name) = edit {
             if name.starts_with('-') || name.contains('\0') {
                 return Err(Reply::fail("invalid_operand", "name", "validate"));
@@ -80,6 +113,11 @@ impl Runner<'_> {
             let label = record.name.as_deref().unwrap_or(id);
             stderr = format!("Saved {label} ({id}).\n");
         }
+        if let Some(key) = setting.as_deref().filter(|key| *key != "name") {
+            let label = record.name.as_deref().unwrap_or(record.process.id());
+            stderr =
+                format!("backmux: {label}: {key} {verb}, from the next launch (backmux recall)\n");
+        }
         if record.index_write_failed {
             stderr.push_str("backmux: could not update the public process index.\n");
         }
@@ -92,6 +130,7 @@ impl Runner<'_> {
         }
         Ok(RecordEditReceipt {
             action: verb,
+            setting,
             record,
             stdout: String::new(),
             stderr,

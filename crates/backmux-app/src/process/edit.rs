@@ -1,5 +1,5 @@
 use super::*;
-use backmux_core::api::{EditedRecord, ProcessRef, RecordEdit};
+use backmux_core::api::{EditedRecord, LaunchSetting, ProcessRef, RecordEdit};
 
 #[repr(C)]
 struct Fields {
@@ -13,7 +13,25 @@ struct Fields {
     index_write_failed: bool,
 }
 
+#[repr(C)]
+struct Setting {
+    key: *const c_char,
+    value: *const c_char,
+    args: *const *const c_char,
+    count: c_int,
+    unset: bool,
+}
+
 unsafe extern "C" {
+    fn bm_process_setting(
+        directory: *const c_char,
+        system_allowed: bool,
+        token: *const c_char,
+        setting: *const Setting,
+        admit: unsafe extern "C" fn(*mut c_void) -> bool,
+        context: *mut c_void,
+        result: *mut Fields,
+    ) -> c_int;
     fn bm_process_edit(
         directory: *const c_char,
         system_allowed: bool,
@@ -35,21 +53,60 @@ pub(super) fn edit(
     let directory =
         CString::new(dir.as_os_str().as_bytes()).map_err(|_| RecordFailure::AccessDenied)?;
     let token = CString::new(target).map_err(|_| RecordFailure::InvalidTarget)?;
-    let name = match action {
-        RecordEdit::Save => None,
-        RecordEdit::Rename(s) => Some(CString::new(s).map_err(|_| RecordFailure::InvalidName)?),
-    };
     let mut result = MaybeUninit::uninit();
-    let status = unsafe {
-        bm_process_edit(
-            directory.as_ptr(),
-            system,
-            token.as_ptr(),
-            name.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
-            admission,
-            ptr::from_mut(&mut admit).cast(),
-            result.as_mut_ptr(),
-        )
+    let context = ptr::from_mut(&mut admit).cast();
+    let status = if let RecordEdit::Setting(change) = action {
+        let string = |v: &str| CString::new(v).map_err(|_| RecordFailure::InvalidSetting);
+        let key = string(change.key())?;
+        let (value, words): (_, &[String]) = match change {
+            LaunchSetting::Set { value, .. } => (Some(string(value)?), &[]),
+            LaunchSetting::Unset(_) => (None, &[]),
+            LaunchSetting::Arguments(args) => (None, args),
+        };
+        let words = words
+            .iter()
+            .map(|v| string(v))
+            .collect::<Result<Vec<_>, _>>()?;
+        let args: Vec<_> = words.iter().map(|v| v.as_ptr()).collect();
+        let setting = Setting {
+            key: key.as_ptr(),
+            value: value.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
+            args: args.as_ptr(),
+            count: args
+                .len()
+                .try_into()
+                .map_err(|_| RecordFailure::InvalidSetting)?,
+            unset: matches!(change, LaunchSetting::Unset(_)),
+        };
+        // The native handler borrows all argument strings until it returns.
+        unsafe {
+            bm_process_setting(
+                directory.as_ptr(),
+                system,
+                token.as_ptr(),
+                &setting,
+                admission,
+                context,
+                result.as_mut_ptr(),
+            )
+        }
+    } else {
+        let name = if let RecordEdit::Rename(s) = action {
+            Some(CString::new(s).map_err(|_| RecordFailure::InvalidName)?)
+        } else {
+            None
+        };
+        unsafe {
+            bm_process_edit(
+                directory.as_ptr(),
+                system,
+                token.as_ptr(),
+                name.as_ref().map_or(ptr::null(), |s| s.as_ptr()),
+                admission,
+                context,
+                result.as_mut_ptr(),
+            )
+        }
     };
     if status != 0 {
         return Err(match status {
@@ -58,6 +115,13 @@ pub(super) fn edit(
             8 => RecordFailure::ReservedName,
             9 => RecordFailure::InvalidName,
             11 => RecordFailure::NameTaken,
+            20 => RecordFailure::InvalidSetting,
+            21 => RecordFailure::InvalidSource,
+            22 => RecordFailure::InvalidDirectory,
+            23 => RecordFailure::InvalidShell,
+            24 => RecordFailure::RemoteShell,
+            126 => RecordFailure::NotExecutable,
+            127 => RecordFailure::ProgramMissing,
             other => record_failure(other),
         });
     }

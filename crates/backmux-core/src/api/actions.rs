@@ -140,6 +140,40 @@ impl Runner<'_> {
             {
                 return self.manager_action(name, x);
             }
+            "process.set" | "process.unset" => {
+                use super::{LaunchSetting, RecordEdit, RecordFailure};
+                let target = field("target");
+                let raw = x["setting"].as_str().unwrap_or_default();
+                let invalid = || RecordFailure::InvalidSetting.reply(name);
+                if x.get("args").is_some() && raw != "args" {
+                    return Err(invalid());
+                }
+                let words = x.get("args").map(strings).unwrap_or_default();
+                if self.local_processes(&target).is_some() {
+                    let setting = if name == "process.unset" {
+                        LaunchSetting::Unset(raw)
+                    } else if raw == "args" {
+                        LaunchSetting::Arguments(&words)
+                    } else {
+                        let (key, value) = raw.split_once('=').ok_or_else(invalid)?;
+                        LaunchSetting::Set { key, value }
+                    };
+                    let receipt = self.edit_process(RecordEdit::Setting(setting), &target)?;
+                    return Ok(Reply::ok(json!(receipt)));
+                }
+                if target.starts_with('-') || raw.starts_with('-') {
+                    return Err(Reply::fail(
+                        "invalid_operand",
+                        "target or setting",
+                        "validate",
+                    ));
+                }
+                args = vec![a["verb"].as_str().unwrap().into(), target, raw.into()];
+                if x.get("args").is_some() {
+                    args.push("--".into());
+                    args.extend(words);
+                }
+            }
             "process.save" | "process.rename"
                 if self.local_processes(&field("target")).is_some() =>
             {

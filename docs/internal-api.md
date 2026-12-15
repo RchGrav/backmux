@@ -145,7 +145,7 @@ A view started by the compatibility CLI still uses its process ID for cleanup.
 
 ### Process names and retention
 
-[`Host::edit_process`](../crates/backmux-core/src/api/record_edit.rs) accepts `RecordEdit::Save` or `RecordEdit::Rename(name)` with a local process target.
+[`Host::edit_process`](../crates/backmux-core/src/api/record_edit.rs) accepts `RecordEdit::Save`, `RecordEdit::Rename(name)` or `RecordEdit::Setting(change)` with a local process target.
 These edits follow the persistent process across restarts. The receipt links to `process.observe` by process ID.
 The [native handler](../src/runtime/record_edit.c) reads the record and its arguments under the store lock.
 It returns the saved flag and name from that update. `changed` refers to the requested field.
@@ -156,6 +156,18 @@ Linked panes, system stores, replaced executables and inputs outside UTF-8 retai
 The action dispatcher also retains a command path for linked targets and hosts without a local adapter.
 Record edits and removal share [typed failures](../crates/backmux-core/src/api/record_failure.rs).
 The native adapter translates operation-specific integer statuses before returning to the host.
+
+### Retained launch settings
+
+Use `LaunchSetting::Set { key, value }` for a scalar setting, `LaunchSetting::Unset(key)` to clear it
+or `LaunchSetting::Arguments(words)` to preserve argument boundaries. A setting receipt identifies the key
+and process. It omits the submitted argument values. Changes to explicit command or working directory
+overrides count toward `changed` even if the visible text stays the same.
+
+The [application adapter](../crates/backmux-app/src/process/edit.rs) borrows the key, value and argument
+array for one synchronous call. The [native handler](../src/runtime/settings.c) shares validation and
+the locked record update with the CLI. Setting `name` uses the rename service. The local adapter admits
+the operation after target selection. A later cancellation request leaves the final receipt available.
 
 ### Record Manager inventory and retention
 
