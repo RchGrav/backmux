@@ -105,6 +105,12 @@ none exists, add one.
 - A timeout that limits a wait (`--timeout`, a deadline for a remote host)
   is allowed. It limits the wait; it does not replace the event.
 
+# Resuming the API consolidation
+
+Read the [development handoff](reports/api-alignment-20261214.md) and its linked
+verification log before repeating investigations. Check the current task and
+changes since the recorded checkpoint. Update the handoff when a path changes.
+
 # Terminal verification
 
 Use the coordinate rulers for Backmux screenshots. Keep the default ruler

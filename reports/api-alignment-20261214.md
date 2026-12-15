@@ -1,0 +1,42 @@
+# Backmux development handoff, December 14, 2026
+
+The current priority on `dev` is full alignment of the internal application programming interface (API). Defer broad interface and sandbox testing. Use focused checks for changed paths, unresolved defects and unknown behavior. Keep Monty, web services and remote orchestration as future consumers.
+
+Rich plans to complete the v6 recording format and export tools separately. Leave libth, playback, recording and export adapters to that branch until integration. Earlier playback tests covered particular fixtures. They do not establish v6 format or exporter completeness.
+
+## Resume here
+
+Read the [implementation log](../docs/backmux_implementation_and_verification_20261214.md) and [API consolidation record](../docs/internal-api.md) before selecting work. Check changes since the last recorded checkpoint. Preserve completed observations across sessions.
+
+At `5fa4b5a0`, direct local paths already covered process launch receipts, execution-bound waits, terminal transactions, process queries, saved layout reads and workspace transactions. Recording search already supported incremental refinement, exclusions, regions, bookmarks and reconstruction. Preserve the isolated launch worker and durable broker.
+
+The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
+
+### Command paths at the checkpoint
+
+Paths below are relative to `crates/backmux-core/src/`. This inventory comes from source inspection. It does not measure subprocess counts.
+
+| Operations | Where to investigate |
+| --- | --- |
+| Process creation, start, recall, restart, exec, shutdown, removal, saved settings and names | `api/actions.rs` and `api/actions.json`. Creation parses an ID from command output. |
+| Broker launch, including agent sandbox launches, routed connections and native interface starts | `api/actions.rs`, `api/admin.rs`, `api/application.rs`, `acp/launch.rs`, `ui/agent_tasks.rs` and `ui/agent_pane_setup.rs`. Preserve broker lifetime while sharing launch receipts. |
+| Delegation, delivery, received messages, inbox and monitoring | `api/collaboration.rs` and `api/actions.rs`. Delegation parses broker identity and delivery output. |
+| Record Manager inventory, target resolution, retention, launch and export | `api/actions.rs` and `api/recording/source.rs`. Names can identify retained recordings after process removal. |
+| Pane and client opening, layout rename and removal | `api/workspace.rs` and `api/actions.rs`. Launching the requested application remains necessary. |
+| Machine management, remote checks, agent installation and authentication, configuration, MCP server management and log reads | `api/actions.json` and `api/actions.rs`. Separate local dispatch from remote or interactive work. |
+| Sandbox setup, network management and observed isolation | `api/admin.rs`. The inspection result reports the request. Its `actual` field is null. |
+| Conditional command paths | `api/bridge_guard.rs` resolves names and prefixes. Review fallbacks in `api/native/screen.rs`, `api/logs.rs`, `api/process.rs`, `api/records.rs` and `api/workspace.rs` separately. |
+
+For each converted path, compare the native and Model Context Protocol (MCP) results, add discovery metadata and test failure cases. Include Docker syntax and bmux where applicable. Distinguish a reader cancellation from cancelling the operation itself.
+
+## Deferred agent interface and sandbox work
+
+The [Linux compatibility report](../docs/acp-compatibility.md) covers 47 installed Agent Client Protocol (ACP) adapters that initialized. Live tests created 21 sessions. Sixteen list calls and ten load calls succeeded. Twelve adapters completed text, context, read and edit checks. Nine answered `access.self` through MCP. These were isolated projects with a selected provider. They do not establish native account support.
+
+The December 14 log covers rendered terminal checks, queued input, cancellation, history, diffs, control transfer, model selection and credential masking. Simulated ACP version 2 events established client behavior only. The earlier percentage estimates were judgments, not measured coverage.
+
+The [v0.6.2 workflow](https://github.com/RchGrav/backmux/actions/runs/49446932802) passed all 19 jobs. The public Linux amd64 installer ran in a temporary directory. Backmux screenshots confirmed setup from a disposable home, a simulated reply and replay in a second pane. Dummy files under SSH and Backmux configuration directories stayed hidden during a sandboxed write test.
+
+The built-in system role used the host network namespace and wrote outside the project as the invoking user. Both direct startup and `/permissions system` worked with a simulated agent. The switch restarted the broker and displayed a shutdown warning. Check that warning when aligning broker lifecycle events. Session continuity across the switch remains unverified.
+
+Return to sustained development assignments, concurrent worktrees, package managers, local services, native credential refresh, hardware access and physical remote hosts when requested. Earlier runs do not establish these workflows end to end. Keep secret values out of model context while supporting authenticated work. Treat historical design proposals and regression expectations as evidence to evaluate.
