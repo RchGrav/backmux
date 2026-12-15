@@ -1,16 +1,16 @@
 // Run with playwright-core, CHROMIUM and the paused HTML export from
 // test_primary_scrollback_wheel while the numbered rows are visible.
 const assert = require('node:assert/strict');
-const {pathToFileURL} = require('node:url');
+const fs = require('node:fs');
 const {chromium} = require('playwright-core');
 
 async function check() {
     const browser = await chromium.launch({executablePath: process.env.CHROMIUM});
     try {
-        const page = await browser.newPage();
+        const page = await browser.newPage({offline:true});
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
-        await page.addInitScript(() => {
+        await page.evaluate(() => {
             const original = CanvasRenderingContext2D.prototype.fillText;
             window.painted = [];
             CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...args) {
@@ -18,7 +18,7 @@ async function check() {
                 return original.call(this, text, x, y, ...args);
             };
         });
-        await page.goto(pathToFileURL(process.argv[2]).href);
+        await page.setContent(fs.readFileSync(process.argv[2],'utf8'));
         await page.locator('[data-scrub]').evaluate(input => {
             painted.length = 0;
             input.value = input.max;
@@ -39,7 +39,7 @@ async function check() {
         if (process.argv[3] === '--adjacent') {
             const frame = await page.locator('[data-frame]').boundingBox();
             const wheel = async (column, delta, expected) => {
-                await page.mouse.move(frame.x + frame.width * (column + 0.5) / 60, frame.y + frame.height * 4.5 / 16);
+                await page.mouse.click(frame.x + frame.width * (column + 0.5) / 60, frame.y + frame.height * 4.5 / 16);
                 await page.mouse.wheel(0, delta);
                 await expectText(expected);
             };
@@ -65,7 +65,7 @@ async function check() {
             return;
         }
         await expectText(process.argv[3] || 'ROW059');
-        await page.locator('figure').hover();
+        await page.locator('figure').click();
         await page.mouse.wheel(0, -100);
         await expectText(process.argv[4] || 'ROW043');
         await page.mouse.wheel(0, 100);

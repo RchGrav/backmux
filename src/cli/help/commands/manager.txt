@@ -90,14 +90,23 @@ record's name with the next free number: NAME-2, NAME-3, and so on.
 With multi off, a launch starts the process again under its own Backmux ID.
 A comma on any session opens the latest run paused. In backmux manager,
 Enter always opens the latest run. Use [ or ] to switch runs. Press x to
-export. Choose a file type with Up or Down, then press Enter. On Save
-Export, type a name before the extension or enter a full filename. Set
+export. In Clip Selection, press Space to switch ends and use the arrows
+to trim. Press Enter to choose a file type, then Enter to continue.
+
+For HTML chapters, press a in Clip Selection to add a clip. In HTML
+Chapters, press r to rename it, then Enter to apply. Press a to pick
+another recording, then x and a to add its range. Press c to include
+the latest mux recording. Use + or - to reorder and Delete to remove.
+Press Enter on the list to open Save Export.
+
+Type a name before the extension or enter a full filename. Set
 Destination or open Select Folder with [ Browse… ]. It supports pasted
 paths, Tab completion, hidden folders and New Folder. For HTML, set initial
 playback speed (0 or 0.0001..100), initial font size (Fit or 8..128),
 CRT view, Autoplay, Loop playback, and Visible Player Controls. A save
 remembers these choices and the destination. In the full dialog, choose
-which monitors and whether to include search for this export. HTML
+Classic, Studio, Wide, LCD, Search, Pointer and Live client separately.
+Tab moves between fields and Space toggles a checkbox. HTML
 and MP4 use the selected run in playback or the latest run from the
 session list and show the percentage processed. Esc hides a running
 export.

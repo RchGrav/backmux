@@ -30,7 +30,7 @@ async function check() {
             assert.equal(await page.locator('[data-history-track]').isVisible(), false);
             await call('setScene', { zoom: 1 });
             assert((await frame.boundingBox()).width > box.width);
-            // Side details turn edge-on at asin(500 / 8000). A four-degree
+            // Side details turn edge-on at the tangent. A four-degree
             // turn reveals a sliver. Pitch must not open the housing.
             for (const sign of [-1,1]){
                 const widths=await page.evaluate(sign=>{

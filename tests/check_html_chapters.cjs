@@ -18,7 +18,7 @@ function checkSelection(html) {
             const f = rec.show(i/128,true), layers = f.s[f.active];
             assert.deepEqual(layers[0].slice(from,to),glyphs);
             const beat = Math.floor(i/8)-1;
-            const selected = beat<32 ? 0 : 1+Math.floor((beat-32)*(f.rows-11)/40);
+            const selected = beat<32 ? 0 : 1+Math.floor(Math.min(39,beat-32)*(f.rows-11)/39);
             assert.equal(layers[2].slice(from,to).filter(bg=>bg===0x183f39+257).length, selected*59);
         }
     }
@@ -40,8 +40,47 @@ async function check() {
             {name:'Mouse path', start:0, end:6}, {name:'Portrait', start:6, end:12}
         ]);
         assert.deepEqual(await call('getViews'), ['terminal','lcd']);
+        // Finish the initial reveal before measuring fractions of a pixel.
+        await call('setScene',{view:'lcd',preset:'ark',mode:'transition'});
+        // Beat 16 slows from two samples to one. The left tangent is 24
+        // cells/s and the right one is 16. Linear interpolation would give 38.
         await call('seek', 1.03125);
-        assert.equal((await call('getPointer')).x,22);
+        assert.equal((await call('getPointer')).x,38.0625);
+        // Sample the projected hotspot as well as the decoded curve. The
+        // y tangents at beats 19 and 20 are zero on this one-row turn.
+        const trace=await page.evaluate(async()=>{
+            const p=THPlayer.first(), marker=document.createElement('i');
+            marker.style.cssText='position:absolute;left:12px;top:12px;width:0;height:0';
+            p.element.querySelector('[data-pointer]').append(marker);
+            const sample=()=>{
+                const r=marker.getBoundingClientRect(),m=p.getPointer();
+                return [m.x,m.y,r.x,r.y,m.held];
+            };
+            const at=t=>{p.seek(t);return sample();};
+            const anchors=[31/16,2,71/16,4.5,5.8].map(at);
+            const curve=[0,.25,.5,.75,1,.75,.5,.25,0].map(t=>at((19+t)/16));
+            const sub=[0,1,2,3,4].map(n=>at(n/64));
+            const slow=[];
+            for (const speed of [.0001,-.0001]){
+                const a=at(19.5/16);
+                p.setJog(speed);
+                for(let i=0;i<8;i++)await new Promise(requestAnimationFrame);
+                p.pause();
+                slow.push([speed,a,sample()]);
+            }
+            p.setSpeed(1);
+            marker.remove();
+            return {anchors,curve,sub,slow};
+        });
+        assert.deepEqual(trace.anchors.map(([x,y,,,held])=>[x,y,held]),[
+            [52.5,6.5,0],[52.5,6.5,1],[10.5,13.5,1],[10.5,13.5,0],[10.5,13.5,0]]);
+        assert.deepEqual(trace.curve.map(s=>s[1]),[7.5,7.34375,7,6.65625,6.5,6.65625,7,7.34375,7.5]);
+        assert.deepEqual(trace.curve,trace.curve.slice().reverse());
+        assert.deepEqual(trace.sub.map(s=>s[0]),[5.5,6,6.5,7,7.5]);
+        for(const [speed,a,b] of trace.slow){
+            assert((b[0]-a[0])*speed>0&&(b[1]-a[1])*speed<0,JSON.stringify([a,b]));
+            assert((b[2]-a[2])*speed>0&&(b[3]-a[3])*speed<0,JSON.stringify([a,b]));
+        }
         await call('seek', 2);
         assert.equal((await call('getPointer')).held, 1);
         assert.equal((await call('getPointer')).sinceDiscreteSec,0);
@@ -105,6 +144,28 @@ async function check() {
         const foot=page.locator('[data-stand] svg');
         assert.equal(await screen.locator('svg [data-hw]').count(),2);
         const pose={view:'lcd',mode:'manual',preset:'ark',pivot:0,content:0,angle:0,tilt:0,zoom:0,height:80};
+        // A manual pivot leaves the camera, desk, and post fixed. The rail
+        // must terminate in the socket (y=88..97 of the 130-unit foot).
+        await call('setScene',pose);
+        const dims=()=>page.evaluate(()=>{
+            const body=document.querySelector('[data-lcd]'),foot=document.querySelector('[data-stand] svg');
+            const base=foot.getBoundingClientRect(),rail=foot.previousElementSibling.getBoundingClientRect();
+            return [body.offsetWidth,body.offsetHeight,base.y,base.width,130*(rail.bottom-base.y)/base.height];
+        });
+        const fixed=await dims();
+        for(const pivot of [35,60,90,-90]){
+            await call('setScene',{pivot});
+            assert.deepEqual(await dims(),fixed);
+        }
+        for(const radius of [0,800,1800]){
+            await call('setScene',{radius});
+            assert.deepEqual((await dims()).slice(1),fixed.slice(1));
+        }
+        for(const height of [25,110,400])for(const zoom of [-.5,0,.5]){
+            await call('setScene',{height,zoom});
+            const y=(await dims())[4];
+            assert(y>=88&&y<=97,'rail left its socket at '+y);
+        }
         // Exercise all edges in both orientations with the same visible gestures.
         for (const pivot of [0,-90]) {
             for (const [x,y,dx,dy,key] of [

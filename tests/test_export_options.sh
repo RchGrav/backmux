@@ -216,7 +216,7 @@ fi
 "$BM" send mgr -k Tab -k Tab -k C-u --text '0.0001' -k Tab -k C-u --text '64' -k Tab ' ' -k Tab ' ' || fail "edit HTML playback prefs failed"
 "$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || fail "Autoplay did not tick"
 # Keep the terminal as the initial view. Add wide and omit the search worker.
-"$BM" send mgr -k Tab -k Tab -k Tab -k Tab ' ' -k Tab ' ' || fail "select wide and disable search"
+"$BM" send mgr -k Tab -k Tab -k Tab -k Tab ' ' -k Tab -k Tab ' ' || fail "select wide and disable search"
 "$BM" wait mgr --match '[x] Wide 16:9' --timeout 5000 >/dev/null || fail "wide checkbox"
 "$BM" send mgr -k Enter || fail "save export failed"
 "$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "TUI export did not complete"; }
@@ -240,9 +240,14 @@ grep -q 'export-dest .*out/exports' "$HOME/.config/backmux/config" || fail "expo
 "$BM" send mgr a && "$BM" wait mgr --match 'First frame' --timeout 5000 >/dev/null || fail "retain chapter"
 "$BM" send mgr r --text 'Repeat' -k Enter -k Enter || fail "finish chapters"
 "$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || fail "save chapters"
-"$BM" send mgr --text 'chapters' -k Enter
+# With CRT initially off, add just the LCD and leave the recorded pointer enabled.
+"$BM" send mgr --text 'chapters' -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab ' '
+"$BM" wait mgr --match '[x] LCD' --timeout 5000 >/dev/null || fail "LCD checkbox"
+"$BM" peek mgr | grep -Fq '[x] Pointer' || fail "pointer checkbox"
+"$BM" send mgr -k Enter
 "$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "chapter export"; }
 file="$TEST_ROOT/out/exports/chapters.html"
+grep -q 'data-views="17"' "$file" || fail "TUI did not include terminal and LCD"
 grep -q '"name":"First frame"' "$file" && grep -q '"name":"Repeat"' "$file" || fail "chapter names"
 [ "$(grep -c "const packed=" "$file")" = 1 ] || fail "duplicated player"
 

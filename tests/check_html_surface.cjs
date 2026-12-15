@@ -23,6 +23,7 @@ async function check(){
             });
             assert.deepEqual(pos.hit,pos.expected);
             await page.mouse.move(pos.x,pos.y);
+            return pos;
         };
         await call('takeControl');
         for(const view of ['terminal','classic','studio','wide','lcd']){
@@ -30,7 +31,15 @@ async function check(){
             for(const [t,index] of [[5,0],[9,1]]){
                 await call('seek',t);
                 const before=await rows();
-                await marker();
+                const tip=await marker();
+                // The unfocused wheel zooms, even over available history.
+                await page.mouse.wheel(0,-100);
+                await page.waitForFunction(()=>THPlayer.first().getState().zoom>.1);
+                assert((await call('getRegions')).every(r=>!r.up));
+                const moved=await marker();
+                assert(Math.hypot(moved.x-tip.x,moved.y-tip.y)<.4);
+                await page.mouse.down();
+                await page.mouse.up();
                 await page.mouse.wheel(0,-110);
                 await page.waitForFunction(i=>THPlayer.first().getRegions()[i]?.up===3,index,{timeout:3000});
                 const after=await rows();
@@ -46,6 +55,14 @@ async function check(){
                 await page.mouse.wheel(0,110);
                 await page.waitForFunction(()=>THPlayer.first().getRegions().every(r=>r.up===0));
                 assert.deepEqual(await rows(),before);
+                assert.equal((await call('getState')).zoom,.2);
+                // Release the region on an empty margin. Its wheel goes back to the camera.
+                await page.mouse.click(2,2);
+                await page.mouse.move(tip.x,tip.y);
+                await page.mouse.wheel(0,100);
+                await page.waitForFunction(()=>THPlayer.first().getState().zoom===0);
+                assert((await call('getRegions')).every(r=>!r.up));
+                await call('setScene',{zoom:0});
             }
             console.log(view,'pointer, left and right history, header and footer passed');
         }

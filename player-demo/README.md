@@ -1,20 +1,30 @@
 # Offline player demo
 
-Start with [regions.html](regions.html). Open the file on GitHub, click **Download raw file** and open the saved file in a browser. Each demo works offline, including the recording, controls, player and artwork.
+Start with [record-manager.html](record-manager.html) to watch the export process or [regions.html](regions.html) to try the controls. Open the file on GitHub, click **Download raw file** and open the saved file in a browser. Each demo works offline, including the recording, controls, player and artwork.
 
 | File | What to try | HTML bytes |
 | --- | --- | ---: |
-| [regions.html](regions.html) | Scroll the two panes separately. Right-click the left pane at five seconds, type `0004 capture frame` and press Enter. The second chapter shows terminal history. | 118,035 |
-| [pivot.html](pivot.html) | Watch the recorded pointer press, select rows and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 93,619 |
-| [nyan.html](nyan.html) | Use the display button to switch between Terminal, Classic, Studio, Wide, CRT Auto and LCD. Try the physical controls on each monitor. | 119,519 |
+| [record-manager.html](record-manager.html) | Watch Backmux assemble and export two named chapters. Jump to 13 seconds for Save Export. | 71,911 |
+| [regions.html](regions.html) | Click either pane and scroll it. Click the header to restore zoom. Right-click the left pane at five seconds, type `0004 capture frame` and press Enter. The second chapter shows terminal history. | 120,329 |
+| [pivot.html](pivot.html) | Watch the pointer arc toward the first row, press, drag and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 95,677 |
+| [nyan.html](nyan.html) | Use the display button to switch between Terminal, Classic, Studio, Wide, CRT Auto and LCD. Try the physical controls on each monitor. | 121,549 |
 
-The first two examples use synthetic data written by the libth Format 6 recorder. The third loops a 34-second clip rebuilt from visible terminal cells in the supplied recording at 16 frames per second. The [player specification](https://github.com/RchGrav/libth/blob/898ffce1dcafaaaef54afcbe08b66d545cd41abe/PLAYER.md) covers export, controls, history, input, scripting and limitations.
+The walkthrough records the real Record Manager with two test jobs and scripted keystrokes. Regions and Pivot use synthetic data written by the libth Format 6 recorder. Nyan loops a 34-second clip rebuilt from visible terminal cells in the supplied recording at 16 frames per second. The [player specification](https://github.com/RchGrav/libth/blob/c1615f168fccc75ea0fb00df38dbbd763ee743b8/PLAYER.md) covers export, controls, history, input, scripting and limitations.
 
 ![Two independent panes, with the left pane scrolled back five rows](panes.jpg)
 
+## Export in Backmux
+
+1. Press **Ctrl-Space**, then **r** to open Record Manager. Select a recording and press **x**.
+2. Keep the whole run or use **Space** to switch endpoints and the arrows to trim. For one clip, press **Enter**, choose **HTML**, then press **Enter**.
+3. For multiple clips, press **a** in Clip Selection. In HTML Chapters, use **r** to rename and **Enter** to apply. Press **a** to choose another recording, then **x** and **a** to add its range. Use **c** for the latest mux capture, **+** or **−** to reorder, and **Delete** to remove. Press **Enter** on the list to continue.
+4. In **Save Export**, type the name before `.html`. Use **Tab** to move between fields and **Space** to toggle choices. Press **Enter** to save.
+
+Use at least 54 columns and 20 available rows to see all options. **Include with terminal** selects displays, search, recorded pointer playback and the live client. Leave the live client off for offline playback. **CRT view** sets the starting view.
+
 ## Inspect the displays
 
-The images link to the saved browser captures. The first pair uses the same recording time, −13° swivel and 6° pitch. The case now exposes its side at shallow angles and has continuous surfaces between the front, back and base. The screenshots are separate from the exported HTML.
+The images link to the saved browser captures. The first pair uses the same recording time, −26° swivel and 8° pitch. Classic now tilts on a fixed base. Wide and Studio stay planted while the camera moves. The screenshots are separate from the exported HTML.
 
 | Earlier Classic | Current Classic |
 | --- | --- |
@@ -24,14 +34,14 @@ The images link to the saved browser captures. The first pair uses the same reco
 | **Curved LCD** | **Portrait LCD** |
 | [![Curved LCD](panel.jpg)](panel.jpg) | [![Portrait LCD](portrait.jpg)](portrait.jpg) |
 
-Use the plus magnifier to move to the glass or back out. Open Settings for finer control over the angle, zoom and signal. The wheel scrolls recorded history under the pointer.
+Wheel to zoom around the pointer, from 0.5× to 4×. Click a scrolling pane to give it the wheel. Click outside it to zoom again. The magnifier doubles the default scale or resets the zoom. Manual tilt and rotation keep the same camera distance. Raise the LCD for clearance before a full turn.
 
 In **Settings**, drag **Jog** left to reverse or right to play forward.
 The center pauses. Move just past center for 0.0001×. The wide zones at
 −1× and +1× hold normal speed. Both ends reach 100×. Below 0.01× the
 clock shows elapsed time to six decimal places.
 
-## Choose what to ship
+## Compare file sizes
 
 ```sh
 backmux manager export NAME html small.html --views terminal --no-filter --no-pointer
@@ -43,14 +53,14 @@ settings, the complete files measured as follows.
 
 | Included views | Search | Pointer | HTML bytes |
 | --- | --- | --- | ---: |
-| Terminal | Off | Off | 70,299 |
-| Terminal | Off | On | 74,239 |
-| Terminal | On | On | 85,505 |
-| Terminal and Classic | On | On | 106,981 |
-| All five | On | On | 119,270 |
+| Terminal | Off | Off | 71,509 |
+| Terminal | Off | On | 75,605 |
+| Terminal | On | On | 86,871 |
+| Terminal and Classic | On | On | 108,739 |
+| All five | On | On | 121,300 |
 
 These are whole files, including the recording. The raw source costs for
-the optional pointer, LCD and live client are 9,239, 19,731 and 30,920
+the optional pointer, LCD and live client are 9,402, 20,262 and 30,920
 bytes respectively. The live client requires `--stream` and a host
 transport. The screenshots add zero bytes to the exports.
 
@@ -64,13 +74,9 @@ cargo run --locked --release -p libth --example th -- export player-demo/nyan.th
   -o player-demo/nyan.html
 ```
 
-## Build a chapter list
+## Rebuild the chapter examples
 
-In Record Manager, choose a range with `x` and add it with `a`. In the list,
-press `r` to rename it or leave the name blank for automatic numbering.
-Use `a` to choose another recording, `c` for the latest mux capture, `+`
-and `-` to reorder, Delete to remove and Enter to save. Use `l` from clip
-selection to reopen the list. To reproduce the pivot demo from the root,
+To reproduce the pivot demo from the root,
 run the following with the libth submodule checked out.
 
 ```sh
@@ -146,6 +152,7 @@ With Playwright Core and Chromium installed, run these from the repository root.
 
 ```sh
 export CHROMIUM=/usr/bin/chromium
+node tests/check_crt_ground.cjs
 node tests/check_html_surface.cjs
 node tests/check_html_chapters.cjs
 node tests/check_html_views.cjs player-demo/nyan.html

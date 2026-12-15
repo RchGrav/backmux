@@ -78,8 +78,7 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     struct export_layout box = mux_export_dialog_layout(m);
     int w = box.width, h = box.height;
     int y = (m->arows - h) / 2, x = (m->tcols - w) / 2, inner = w - 4;
-    bool on_box = dlg->focus == EXF_CRT || dlg->focus == EXF_AUTOPLAY || dlg->focus == EXF_LOOP ||
-                  (dlg->focus >= EXF_CTRL_PLAYBACK && dlg->focus <= EXF_CTRL_CRT);
+    bool on_box = dlg->focus >= EXF_CRT && dlg->focus <= EXF_CTRL_CRT;
     const char *hint = !has_crt ? (w >= 46 ? "Up/Down Field  Enter Save/Browse  Esc Back"
                                            : w >= 27 ? "Enter Save  Esc Back" : "Enter  Esc")
                        : w >= 56 ? (on_box ? "Up/Down Field  Space Toggle  Enter Save  Esc Back"
@@ -87,7 +86,7 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
                        : w >= 33 ? "Up/Down  Space  Enter  Esc"
                        : "Space Enter Esc";
     mux_draw_frame(m, y, x, h, w, "Save Export", hint);
-    mux_put(m, y + 1, x + 2, inner, export_choices[kind].label, &ST_HEAD);
+    mux_put(m, y + 1, x + 2, inner, is_html && !box.compact && g->status[0] ? g->status : export_choices[kind].label, &ST_HEAD);
 
     char fname[sizeof(g->input) + 8];
     snprintf(fname, sizeof(fname), "%s%s", g->input, mux_export_suffix(m));
@@ -131,7 +130,7 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     mux_put(m, y + 7, x + 38, 2, "\u00d7", &ST_BOX_DIM);
     mux_put(m, y + 8, x + 2, 24, "Initial font size", &ST_BOX);
     draw_text_field(m, want, dlg, EXF_FONT, y + 8, x + 27, 10, dlg->font_text, dlg->font_cursor);
-    mux_put(m, y + 8, x + 38, inner - 36, "(8-128 or Fit)", &ST_BOX_DIM);
+    mux_put(m, y + 8, x + 38, inner - 36, "8-128 or Fit", &ST_BOX_DIM);
 
     draw_checkbox(m, dlg, EXF_CRT, y + 9, x + 2, inner, "CRT view", dlg->crt);
     draw_checkbox(m, dlg, EXF_AUTOPLAY, y + 9, x + 17, inner - 15, "Autoplay", dlg->autoplay);
@@ -140,25 +139,22 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     draw_checkbox(m, dlg, EXF_CLASSIC, y + 11, x + 2, 16, "Classic 4:3", dlg->classic);
     draw_checkbox(m, dlg, EXF_STUDIO, y + 11, x + 19, 15, "Studio 4:3", dlg->studio);
     draw_checkbox(m, dlg, EXF_WIDE, y + 11, x + 35, inner - 33, "Wide 16:9", dlg->wide);
-    draw_checkbox(m, dlg, EXF_FILTER, y + 16, x + 2 + inner / 2, inner / 2, "Include search", dlg->filter);
+    draw_checkbox(m, dlg, EXF_LCD, y + 12, x + 2, 9, "LCD", dlg->lcd);
+    draw_checkbox(m, dlg, EXF_FILTER, y + 12, x + 11, 11, "Search", dlg->filter);
+    draw_checkbox(m, dlg, EXF_POINTER, y + 12, x + 22, 13, "Pointer", dlg->pointer);
+    draw_checkbox(m, dlg, EXF_STREAM, y + 12, x + 35, inner - 33, "Live client", dlg->stream);
 
-    draw_rule(m, y + 12, x + 2, inner, "Visible Player Controls");
+    draw_rule(m, y + 13, x + 2, inner, "Visible Player Controls");
     int col2 = x + 2 + inner / 2;
     int col_w = inner / 2 - 1;
     uint32_t c = dlg->controls;
-    draw_checkbox(m, dlg, EXF_CTRL_PLAYBACK, y + 13, x + 2, col_w, "Playback controls", (c & BACKMUX_HTML_CTRL_PLAYBACK) != 0);
-    draw_checkbox(m, dlg, EXF_CTRL_SCRUB, y + 13, col2, inner - inner / 2, "Scrubbing bar", (c & BACKMUX_HTML_CTRL_SCRUB) != 0);
-    draw_checkbox(m, dlg, EXF_CTRL_SPEED, y + 14, x + 2, col_w, "Playback speed", (c & BACKMUX_HTML_CTRL_SPEED) != 0);
-    draw_checkbox(m, dlg, EXF_CTRL_JOG, y + 14, col2, inner - inner / 2, "Jog control", (c & BACKMUX_HTML_CTRL_JOG) != 0);
-    draw_checkbox(m, dlg, EXF_CTRL_FONT, y + 15, x + 2, col_w, "Font size", (c & BACKMUX_HTML_CTRL_FONT_SIZE) != 0);
-    draw_checkbox(m, dlg, EXF_CTRL_TIME, y + 15, col2, inner - inner / 2, "Time display", (c & BACKMUX_HTML_CTRL_TIME) != 0);
-    draw_checkbox(m, dlg, EXF_CTRL_CRT, y + 16, x + 2, col_w, "CRT control", (c & BACKMUX_HTML_CTRL_CRT) != 0);
+    draw_checkbox(m, dlg, EXF_CTRL_PLAYBACK, y + 14, x + 2, col_w, "Playback controls", (c & BACKMUX_HTML_CTRL_PLAYBACK) != 0);
+    draw_checkbox(m, dlg, EXF_CTRL_SCRUB, y + 14, col2, inner - inner / 2, "Scrubbing bar", (c & BACKMUX_HTML_CTRL_SCRUB) != 0);
+    draw_checkbox(m, dlg, EXF_CTRL_SPEED, y + 15, x + 2, col_w, "Playback speed", (c & BACKMUX_HTML_CTRL_SPEED) != 0);
+    draw_checkbox(m, dlg, EXF_CTRL_JOG, y + 15, col2, inner - inner / 2, "Jog control", (c & BACKMUX_HTML_CTRL_JOG) != 0);
+    draw_checkbox(m, dlg, EXF_CTRL_FONT, y + 16, x + 2, col_w, "Font size", (c & BACKMUX_HTML_CTRL_FONT_SIZE) != 0);
+    draw_checkbox(m, dlg, EXF_CTRL_TIME, y + 16, col2, inner - inner / 2, "Time display", (c & BACKMUX_HTML_CTRL_TIME) != 0);
+    draw_checkbox(m, dlg, EXF_CTRL_CRT, y + 17, x + 2, col_w, "Display controls", (c & BACKMUX_HTML_CTRL_CRT) != 0);
 
-    if (!g->status[0]) {
-        draw_checkbox(m, dlg, EXF_LCD, y + 17, x + 2, 13, "LCD", dlg->lcd);
-        draw_checkbox(m, dlg, EXF_POINTER, y + 17, x + 15, 17, "Pointer", dlg->pointer);
-        draw_checkbox(m, dlg, EXF_STREAM, y + 17, x + 32, inner - 30, "Live client", dlg->stream);
-    }
-    if (g->status[0]) mux_put(m, y + 17, x + 2, inner, g->status, &ST_HEAD);
     draw_actions(m, dlg, y + 18, x, w);
 }
