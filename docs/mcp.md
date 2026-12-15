@@ -185,9 +185,23 @@ The status is `queued` for pending messages and `sending` during forwarding.
 A `recorded` entry can include an agent refusal or a delivery failure.
 An empty history returns an empty list. A missing delivery ID returns `not_found`.
 Linked targets retain the command output format.
-For senders outside managed processes, the first message creates an inbox.
-Use `message.monitor` for unread and incoming replies.
+
+For a local send from outside a managed process, check `data.delivery.reply_inbox` for the sender’s reply address.
+The CLI and the local API identify the sender by the calling harness.
+Use `message.received` for a managed process.
+
 Use `inbox.read` to list retained messages and mark them read for every reader of that inbox.
+The result includes `inbox`, `count`, `messages` and formatted `stdout`.
+Each message has `from`, `timestamp` in Unix seconds and `text`.
+If Backmux cannot save the read position, `mark_failed` includes the listing in `data`.
+The next monitor may repeat those messages.
+
+Use `message.monitor` to follow unread and incoming replies.
+Read the operation with `operation.read`. The `monitoring` event identifies the inbox.
+Each reply event includes `inbox`, a structured `message`, `stream` and formatted `text`.
+Backmux marks replies read when it accepts them into the operation stream.
+After `operation.cancel`, read the remaining events on the same connection.
+If the operation reaches its output limit, start another monitor to receive the first unaccepted reply.
 
 ## Check the local transport
 

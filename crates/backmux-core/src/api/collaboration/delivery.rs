@@ -35,6 +35,8 @@ pub enum DeliveryStatus {
 pub struct MessageReceipt {
     pub status: DeliveryStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_inbox: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub process: Option<ProcessRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store: Option<StoreRef>,
@@ -114,6 +116,11 @@ impl Runner<'_> {
                 })?;
         let mut receipt = MessageReceipt {
             status: DeliveryStatus::Sent,
+            reply_inbox: route
+                .console_from
+                .as_ref()
+                .filter(|_| route.console_operator)
+                .map(|s| self.masker.map_or_else(|| s.clone(), |m| m.mask_str(s))),
             process: None,
             store: None,
             id: None,

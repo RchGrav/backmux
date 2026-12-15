@@ -339,3 +339,21 @@ fn a_vault_change_hides_retained_output_without_blocking_cancellation() {
     assert!(host.vault.is_none());
     assert_ne!(host.masker.mask_str(token), token);
 }
+
+#[test]
+fn cursor_producers_can_detect_rejected_events() {
+    let op = Operation::default();
+    assert!(op.publish(json!("first")).unwrap());
+    op.cancel();
+    assert!(!op.publish(json!("late")).unwrap());
+    assert_eq!(op.state.lock().unwrap().updates, [json!("first")]);
+
+    let full = Operation::default();
+    full.state.lock().unwrap().update_bytes = 8 * 1024 * 1024;
+    assert!(!full.publish(json!("over limit")).unwrap());
+    assert!(!full.publish(json!("still full")).unwrap());
+    assert_eq!(
+        full.state.lock().unwrap().updates,
+        [json!({"truncated":true})]
+    );
+}

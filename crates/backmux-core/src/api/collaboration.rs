@@ -1,6 +1,7 @@
 //! The host verifies sender identity before delivering to a local recipient.
 //! Linked transports and hosts without native bindings use the command adapter.
 pub mod delivery;
+pub mod inbox;
 pub mod received;
 use super::{
     catalog::invalid,

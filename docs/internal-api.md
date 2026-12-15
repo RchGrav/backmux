@@ -344,6 +344,20 @@ The `delivering` event marks admission. Cancellation before admission prevents s
 An admitted durable write can finish after cancellation. Keep the final receipt even when the caller requested cancellation.
 The queue and inbox writers use blocking file locks. A stalled lock holder can delay completion.
 
+### Outside sender replies
+
+[`Host::read_inbox`](../crates/backmux-core/src/api/collaboration/inbox.rs) lists retained replies for the calling harness.
+A local send receipt identifies the outside sender’s `reply_inbox` when available.
+The CLI and the native host resolve the sender in the calling process.
+Hosts without the native adapter still use the command path.
+
+The CLI and API share the read position. A listing marks all returned messages read.
+`message.monitor` starts at the first unread reply and returns a host operation.
+The native reader borrows the cancellation descriptor and passes each complete message to the host.
+The host masks each message before publishing it. A rejected event leaves that message unread.
+Acceptance into the operation stream advances the read position even if the client disconnects before reading the event.
+A failed position update can cause duplicate delivery. The inbox provides no durable per-client acknowledgement.
+
 ### Received messages
 
 [`Host::received_messages`](../crates/backmux-core/src/api/collaboration/received.rs) accepts a local process target and an optional delivery ID.

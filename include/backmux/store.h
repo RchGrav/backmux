@@ -278,8 +278,9 @@ int backmux_remote_put(const char *home, const char *name, int argc, char **argv
  * BACKMUX_INBOX_TTL_S unused. find: 0 and the name already given to key, 1 none
  * (expired names are removed on the way). claim: give name to key (fails with
  * EEXIST if it is taken). deliver: append one message (ENOENT: no live inbox).
- * read: call fn for each live message past from_off, in order; a nonzero
- * return from fn stops after that message; *end_off is where to read from
+ * read: call fn for each live message past from_off in order. A positive
+ * return stops after that message. A negative return leaves the message
+ * for the next read. *end_off is where to read from
  * next. Returns 1 if fn saw a message, 0 if none, -1 on error. Text handed to
  * fn has had control characters removed. */
 typedef int (*backmux_inbox_fn)(time_t at, const char *from, const char *text, size_t len, void *ctx);

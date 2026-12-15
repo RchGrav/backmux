@@ -20,6 +20,7 @@ use std::{
 
 mod delivery;
 mod edit;
+mod inbox;
 mod list;
 mod messages;
 mod removal;
@@ -280,6 +281,14 @@ impl ProcessSource for Processes {
         target: &str,
     ) -> io::Result<backmux_core::api::MessageRoute> {
         delivery::prepare(dir, session, target)
+    }
+    fn read_inbox(
+        &self,
+        dir: &Path,
+        cancel: Option<BorrowedFd<'_>>,
+        sink: &mut backmux_core::api::InboxSink<'_>,
+    ) -> Result<(), backmux_core::api::InboxFailure> {
+        inbox::read(dir, cancel, sink)
     }
     fn message_inbox(&self, dir: &Path, name: &str, from: &str, text: &str) -> io::Result<()> {
         delivery::inbox(dir, name, from, text)

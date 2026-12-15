@@ -264,3 +264,15 @@ The CLI accepted missing names on either side of a vault binding. It now rejects
 Linux checks passed 67 focused Rust tests, six shell integrations, both builds, lint, strict application Clippy with --no-deps and diff checks. Strict core Clippy with --all-targets still failed at the same 11 source locations as the previous baseline. Static linking retained the glibc warnings. I checked saved JSON and the broker comparison beside a simulated ACP session, plus ruled help excerpts at 48×16 and 80×24. macOS and external upstream services remain unverified.
 
 Eight catalog descriptions mention command output. Next, trace inbox.read and message.monitor through src/runtime/inbox.c and the outside sender identity used by message.send. Verify the effect of removing a child process on parent identity. Check read markers, concurrent arrivals, cancellation and retained message boundaries. message.received already has a direct local path. logs.read still needs comparison with the shared logs.search reader. Leave recording export changes coordinated with the video agent.
+
+## Outside sender replies, December 15
+
+At 2462a555, a managed process replied to a message from the test broker. The CLI displayed the reply. The broker reported that the sender had no inbox. Running the read in a child changed which ancestor identified the sender with the test executable.
+
+The local API now calls the native reader in the host process. The send receipt includes the outside sender's reply address when available. Host::read_inbox and inbox.read return masked rows and formatted output. The CLI and message.monitor share the unread position. The reader scans complete lines and serializes changes to that position. The operation checks cancellation, vault changes and event capacity before accepting a row.
+
+Acceptance into the operation stream can precede client retrieval. A disconnected client can use inbox.read to recover retained messages. Saving the read position can fail after delivery. In that case the API reports mark_failed and the next monitor can repeat messages.
+
+Linux verification passed 68 focused Rust tests, 14 shell integrations, both builds, lint, strict application Clippy and diff checks. Strict core Clippy reported the same 11 diagnostics as the upstream registration checkpoint. A managed responder exercised queued and live replies, cancellation, resumption, masking and a failed marker write. A ruler PNG showed the simulated ACP reviewer, managed reply pane and formatted reply at 122 by 38. The installed Backmux receiver api-alignment also exchanged messages with the video agent. The development binaries ran in separate temporary homes. No macOS run or live inbox expiry test was performed.
+
+Six catalog descriptions still mention command output. Next, compare logs.read with the local log search reader. Check snapshot boundaries, live follow, masking, cancellation and process identity. Keep the recording format and export changes with the video agent.

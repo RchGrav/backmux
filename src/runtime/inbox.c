@@ -6,6 +6,7 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "remote_internal.h"
+#include "backmux/app.h"
 
 /* Senders outside managed processes receive replies through named operator
  * inboxes (store/inbox.c). Recipients reply with the same backmux msg command
@@ -173,7 +174,16 @@ void backmux_operator_first_note(const char *name) {
 
 /* ---- reading -------------------------------------------------------------- */
 
+struct inbox_reader {
+    bm_inbox_emit emit;
+    void *context;
+    int wake_fd;
+    enum bm_inbox_status status;
+};
+
 struct print_ctx {
+    struct inbox_reader *reader;
+    const char *name;
     const struct backmux_store *store;
     struct backmux_secret_masker *masker;
     bool initialized, failed, stop_after_one;
@@ -184,26 +194,34 @@ static int print_one(time_t at, const char *from, const char *text, size_t len, 
     struct tm tmv;
     char when[16] = "";
     if (localtime_r(&at, &tmv)) strftime(when, sizeof(when), "%H:%M", &tmv);
-    if (!p->initialized) {
+    if (!p->reader && !p->initialized) {
         p->masker = backmux_secret_masker_open(p->store, &p->failed);
         p->initialized = true;
-        if (p->failed) return 1;
+        if (p->failed) return -1;
     }
     char *line = NULL;
     int n = asprintf(&line, "[%s from %s] %.*s\n", when, from, (int)len, text);
     if (n < 0) p->failed = true;
-    else {
+    else if (p->reader) {
+        struct inbox_reader *r = p->reader;
+        bool accepted = r->emit(r->context, p->name, (int64_t)at, from, text, line);
+        free(line);
+        if (!accepted) {
+            r->status = BM_INBOX_STOPPED;
+            return -1;
+        }
+    } else {
         p->failed = backmux_secret_mask_write(p->masker, STDOUT_FILENO, line, (size_t)n) != 0;
         free(line);
     }
-    return p->stop_after_one || p->failed;
+    return p->failed ? -1 : p->stop_after_one;
 }
 
 /* A monitor can outlive the vault it started with. Refresh the mask for
  * each batch of unread messages. Leave the read position alone on failure. */
 static int print_messages(const struct backmux_store *store, const char *name, off_t off,
-                          off_t *next, bool stop_after_one) {
-    struct print_ctx p = {.store = store, .stop_after_one = stop_after_one};
+                          off_t *next, bool stop_after_one, struct inbox_reader *reader) {
+    struct print_ctx p = {.store = store, .stop_after_one = stop_after_one, .reader = reader, .name = name};
     int got = backmux_inbox_read(store, name, off, next, print_one, &p);
     backmux_secret_masker_close(p.masker);
     if (p.failed) {
@@ -233,8 +251,8 @@ int backmux_parse_inbox_timeout_ms(const char *text, long *value) {
  * a name removed, and the name's .msgs reports an append (macOS reports
  * appends only on the file itself). Expiry is a time, so each wait is also
  * bounded by when the name would stop being live; every wake reads again. */
-int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_t from_off, bool forever_each,
-                    long timeout_ms) {
+static int wait_messages(const struct backmux_store *store, const char *name, off_t from_off, bool forever_each,
+                         long timeout_ms, struct inbox_reader *reader) {
     int64_t started = mono_ms();
     off_t off = from_off;
     char dir[BACKMUX_PATH_MAX], msgs[BACKMUX_PATH_MAX];
@@ -244,20 +262,33 @@ int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_
     struct backmux_event_watch w;
     backmux_event_watch_init(&w);
     int rc;
+    if (reader && backmux_event_watch_add_fd(&w, reader->wake_fd) < 0) {
+        backmux_event_watch_close(&w);
+        return 1;
+    }
     for (;;) {
         /* Armed before reading, so a message written in between still wakes the wait. */
         if (paths && !dir_armed) dir_armed = backmux_event_watch_add_dir(&w, dir);
         if (paths && !msgs_armed && access(msgs, F_OK) == 0) msgs_armed = backmux_event_watch_add_file(&w, -1, msgs);
         off_t next = off;
-        int got = print_messages(store, name, off, &next, !forever_each);
+        int got = print_messages(store, name, off, &next, !forever_each, reader);
         if (got < 0) {
-            fprintf(stderr, "backmux: cannot read the inbox of %s: %s\n", name, strerror(errno));
+            if (!reader) fprintf(stderr, "backmux: cannot read the inbox of %s: %s\n", name, strerror(errno));
             rc = 1;
             break;
         }
         /* Only new messages move the mark: writing .seen changes the folder,
          * which would wake this wait again. */
-        if (next > off) (void)backmux_inbox_mark_seen(store, name, next);
+        if (next > off && backmux_inbox_mark_seen(store, name, next) != 0) {
+            if (reader) reader->status = BM_INBOX_MARK_FAILED;
+            else fprintf(stderr, "backmux: cannot mark replies read for %s: %s\n", name, strerror(errno));
+            rc = 1;
+            break;
+        }
+        if (reader && reader->status == BM_INBOX_STOPPED) {
+            rc = 0;
+            break;
+        }
         off = next;
         if (got > 0 && !forever_each) {
             rc = 0;
@@ -265,7 +296,7 @@ int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_
         }
         long live_s = backmux_inbox_live_left_s(store, name);
         if (live_s <= 0) {
-            fprintf(stderr, "backmux: the inbox of %s has expired\n", name);
+            if (!reader) fprintf(stderr, "backmux: the inbox of %s has expired\n", name);
             rc = 8;
             break;
         }
@@ -283,11 +314,55 @@ int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_
             if (left < wait_ms) wait_ms = left;
         }
         /* An inbox folder the system cannot watch: look again every 200 ms. */
-        if (!w.watching_path && wait_ms > INBOX_POLL_MS) wait_ms = INBOX_POLL_MS;
-        (void)backmux_event_watch_wait(&w, wait_ms > INT_MAX ? INT_MAX : (int)wait_ms);
+        if ((!dir_armed || (!msgs_armed && access(msgs, F_OK) == 0)) && wait_ms > INBOX_POLL_MS)
+            wait_ms = INBOX_POLL_MS;
+        unsigned events = backmux_event_watch_wait(&w, wait_ms > INT_MAX ? INT_MAX : (int)wait_ms);
+        if (reader && (events & BACKMUX_EVENT_FD)) {
+            reader->status = BM_INBOX_STOPPED;
+            rc = 0;
+            break;
+        }
+        if (events & BACKMUX_EVENT_ERROR) {
+            if (!reader) fputs("backmux: cannot wait for inbox updates\n", stderr);
+            rc = 1;
+            break;
+        }
     }
     backmux_event_watch_close(&w);
     return rc;
+}
+
+int backmux_inbox_wait(const struct backmux_store *store, const char *name, off_t from_off, bool forever_each,
+                       long timeout_ms) {
+    return wait_messages(store, name, from_off, forever_each, timeout_ms, NULL);
+}
+
+static enum bm_inbox_status retained(const struct backmux_store *store, const char *name, struct inbox_reader *reader) {
+    off_t end = 0;
+    if (print_messages(store, name, 0, &end, false, reader) < 0) return BM_INBOX_READ_FAILED;
+    if (reader && reader->status == BM_INBOX_STOPPED) return BM_INBOX_STOPPED;
+    return backmux_inbox_mark_seen(store, name, end) == 0 ? BM_INBOX_OK : BM_INBOX_MARK_FAILED;
+}
+
+static enum bm_inbox_status own_inbox(const struct backmux_store *store, char *name, size_t n) {
+    const char *id = getenv("BACKMUX_ID");
+    if (id && *id) return BM_INBOX_MANAGED;
+    int found = backmux_operator_name(store, false, name, n, NULL);
+    return found < 0 ? BM_INBOX_READ_FAILED : found ? BM_INBOX_MISSING : BM_INBOX_OK;
+}
+
+int bm_inbox_read(const char *directory, int wake_fd, bm_inbox_emit emit, void *context) {
+    struct backmux_store store;
+    char name[ALIAS_MAX_LEN + 1];
+    if (!directory || !emit || backmux_init_user_store_dir(directory, &store)) return BM_INBOX_READ_FAILED;
+    enum bm_inbox_status status = own_inbox(&store, name, sizeof(name));
+    if (status) return status;
+    if (!emit(context, name, 0, NULL, NULL, NULL)) return BM_INBOX_STOPPED;
+    struct inbox_reader reader = {.emit = emit, .context = context, .wake_fd = wake_fd};
+    if (wake_fd < 0) return retained(&store, name, &reader);
+    int rc = wait_messages(&store, name, backmux_inbox_seen(&store, name), true, 0, &reader);
+    if (reader.status) return reader.status;
+    return rc == 8 ? BM_INBOX_EXPIRED : BM_INBOX_READ_FAILED;
 }
 
 /* ---- backmux inbox ---------------------------------------------------------- */
@@ -333,14 +408,17 @@ static int inbox_action_impl(const struct backmux_store *user_store, int argc, c
         }
         snprintf(name, sizeof(name), "%s", name_arg);
     } else {
-        const char *in_call = getenv("BACKMUX_ID");
-        if (in_call && *in_call) {
+        enum bm_inbox_status status = own_inbox(user_store, name, sizeof(name));
+        if (status == BM_INBOX_MANAGED) {
             fprintf(stderr, "backmux: this command runs inside a managed process; use backmux msg --received\n"
                             "to read its received-message history\n");
             return BACKMUX_EXIT_USAGE;
         }
-        int rc = backmux_operator_name(user_store, false, name, sizeof(name), NULL);
-        if (rc != 0) {
+        if (status == BM_INBOX_READ_FAILED) {
+            fprintf(stderr, "backmux: cannot resolve the outside sender's inbox: %s\n", strerror(errno));
+            return 1;
+        }
+        if (status == BM_INBOX_MISSING) {
             fprintf(stderr, "backmux: no operator inbox exists for this sender; send with backmux msg "
                             "from outside a managed process to create one\n");
             return BACKMUX_EXIT_NO_TARGET;
@@ -350,12 +428,12 @@ static int inbox_action_impl(const struct backmux_store *user_store, int argc, c
      * came while nobody was waiting is not missed. A plain listing shows
      * every message still kept, and marks them read. */
     if (wait || monitor) return backmux_inbox_wait(user_store, name, backmux_inbox_seen(user_store, name), monitor, timeout_ms);
-    off_t end = 0;
-    if (print_messages(user_store, name, 0, &end, false) < 0) {
-        fprintf(stderr, "backmux: cannot print the inbox of %s: %s\n", name, strerror(errno));
+    enum bm_inbox_status result = retained(user_store, name, NULL);
+    if (result != BM_INBOX_OK) {
+        fprintf(stderr, "backmux: cannot %s for %s: %s\n",
+                result == BM_INBOX_MARK_FAILED ? "mark replies read" : "print the inbox", name, strerror(errno));
         return 1;
     }
-    (void)backmux_inbox_mark_seen(user_store, name, end);
     return 0;
 }
 

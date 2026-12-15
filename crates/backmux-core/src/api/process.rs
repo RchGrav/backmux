@@ -141,6 +141,12 @@ pub trait ProcessSource: Sync + super::RecordSource {
         session: Option<&str>,
         target: &str,
     ) -> io::Result<super::MessageRoute>;
+    fn read_inbox(
+        &self,
+        dir: &Path,
+        cancel: Option<BorrowedFd<'_>>,
+        sink: &mut super::InboxSink<'_>,
+    ) -> Result<(), super::InboxFailure>;
     fn message_inbox(&self, dir: &Path, name: &str, from: &str, text: &str) -> io::Result<()>;
     fn message_wire(
         &self,

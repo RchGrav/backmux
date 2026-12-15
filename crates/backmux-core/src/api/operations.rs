@@ -90,10 +90,24 @@ impl Operation {
     }
 
     pub fn update(&self, value: Value) {
+        self.record_update(value, false);
+    }
+
+    // A reader may advance a persistent cursor only after accepting the row.
+    pub(super) fn publish(&self, value: Value) -> Result<bool, Reply> {
+        self.output.check()?;
+        Ok(self.record_update(value, true))
+    }
+
+    fn record_update(&self, value: Value, require_delivery: bool) -> bool {
         let mut state = self.state.lock().unwrap();
         const LIMIT: usize = 8 * 1024 * 1024;
-        if state.result.is_some() || state.closing || state.update_bytes > LIMIT {
-            return;
+        if state.result.is_some()
+            || state.closing
+            || state.update_bytes > LIMIT
+            || (require_delivery && state.cancelled)
+        {
+            return false;
         }
         state.update_bytes += value.to_string().len();
         if state.update_bytes > LIMIT {
@@ -103,6 +117,7 @@ impl Operation {
         }
         state.signal();
         self.changed.notify_all();
+        state.update_bytes <= LIMIT
     }
 
     pub fn on_cancel(&self, callback: impl FnOnce() + Send + 'static) {

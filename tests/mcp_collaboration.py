@@ -65,9 +65,9 @@ def messages(client, broker):
     assert row["preview"] == "--as line two 🚀  " and not row["truncated"], row
     assert row["status"] in ("recorded", "queued", "sending") and "text" not in row, row
     inbox = row["from"]
-    assert inbox
+    assert inbox and inbox == sent["reply_inbox"], sent
     accepted = client.action("message.send", target=inbox, text="z" * 65536)
-    assert accepted["data"]["delivery"] == {"status": "inbox"}, accepted
+    assert accepted["data"]["delivery"] == {"status": "inbox", "reply_inbox": inbox}, accepted
     oversized = client.action("message.send", target=inbox, text="z" * 65537, expect="error")
     assert oversized["error"]["code"] == "message_too_large", oversized
     detail = client.linked_action("message.received", listed, "message.received", "process")["data"]

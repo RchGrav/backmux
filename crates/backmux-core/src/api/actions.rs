@@ -93,6 +93,11 @@ impl Runner<'_> {
         if let Some(reply) = self.machine_action(name, x) {
             return reply;
         }
+        if matches!(name, "inbox.read" | "message.monitor") && self.local_processes("").is_some() {
+            return self
+                .inbox(name == "message.monitor")
+                .map(|receipt| Reply::ok(json!(receipt)));
+        }
         if name == "message.received" {
             let target = x["target"].as_str().unwrap();
             if self.local_processes(target).is_some() {

@@ -261,54 +261,54 @@ int backmux_inbox_read(const struct backmux_store *s, const char *name, off_t fr
         close(fd);
         return 0;
     }
-    size_t want = (size_t)(st.st_size - from_off);
-    char *buf = malloc(want + 1);
-    if (!buf) {
+    /* Bound the scan to the observed size. A long-lived inbox may contain
+     * hours of history even when a waiter needs only the first unread row. */
+    FILE *file = fdopen(fd, "r");
+    if (!file) {
         close(fd);
         return -1;
     }
-    ssize_t got = pread(fd, buf, want, from_off);
-    close(fd);
-    if (got < 0) {
-        free(buf);
-        return -1;
-    }
-    /* Only whole lines: a line still being written is read on a later pass. */
-    size_t used = 0, count = 0;
+    off_t pos = from_off;
+    char *line = NULL;
+    size_t cap = 0;
     time_t now = time(NULL);
-    int rc = 0;
-    for (size_t i = 0; i < (size_t)got;) {
-        char *nl = memchr(buf + i, '\n', (size_t)got - i);
-        if (!nl) break;
-        *nl = '\0';
-        char *line = buf + i, *sp1 = strchr(line, ' '), *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
-        size_t next = (size_t)(nl - buf) + 1;
+    int result = 0;
+    if (fseeko(file, pos, SEEK_SET) != 0) result = -1;
+    while (result >= 0 && pos < st.st_size) {
+        ssize_t size = getline(&line, &cap, file);
+        if (size < 0) {
+            if (!feof(file)) result = -1;
+            break;
+        }
+        if (size > st.st_size - pos || line[size - 1] != '\n') break;
+        line[size - 1] = '\0';
+        char *sp1 = strchr(line, ' '), *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
+        int rc = 0;
         if (sp1 && sp2) {
             long long at = strtoll(line, NULL, 10);
             size_t fl = (size_t)(sp2 - sp1 - 1), tl = strlen(sp2 + 1);
-            char *from = malloc(fl / 2 + 1), *text = malloc(tl / 2 + 1);
-            if (from && text && fl % 2 == 0 && tl % 2 == 0 && unhex(sp1 + 1, fl, from) == 0 &&
-                unhex(sp2 + 1, tl, text) == 0 && now - (time_t)at <= BACKMUX_INBOX_TTL_S) {
-                from[fl / 2] = '\0';
-                text[tl / 2] = '\0';
+            /* Hex decoding in place only writes behind the read position. */
+            char *from = sp1 + 1, *text = sp2 + 1;
+            if (fl % 2 == 0 && tl % 2 == 0 && now - (time_t)at <= BACKMUX_INBOX_TTL_S &&
+                unhex(from, fl, from) == 0 && unhex(text, tl, text) == 0) {
                 size_t clean = backmux_strip_controls(text, tl / 2);
                 text[clean] = '\0';
-                size_t fclean = backmux_strip_controls(from, fl / 2);
-                from[fclean] = '\0';
-                count++;
+                from[backmux_strip_controls(from, fl / 2)] = '\0';
+                result = 1;
                 if (fn) rc = fn((time_t)at, from, text, clean, ctx);
             }
-            free(from);
-            free(text);
         }
-        used = next;
-        i = next;
-        if (rc != 0) break; /* the callback has what it wanted: the rest waits */
+        if (rc < 0) break;
+        pos += size;
+        if (rc > 0) break;
     }
-    free(buf);
-    if (end_off) *end_off = from_off + (off_t)used;
-    backmux_inbox_touch(s, name);
-    return count > 0 ? 1 : 0;
+    int saved = errno;
+    free(line);
+    fclose(file);
+    if (end_off) *end_off = pos;
+    if (pos > from_off) backmux_inbox_touch(s, name);
+    if (result < 0) errno = saved;
+    return result;
 }
 
 off_t backmux_inbox_seen(const struct backmux_store *s, const char *name) {
@@ -322,9 +322,9 @@ off_t backmux_inbox_seen(const struct backmux_store *s, const char *name) {
     return v < 0 ? 0 : (off_t)v > size ? size : (off_t)v;
 }
 
-int backmux_inbox_mark_seen(const struct backmux_store *s, const char *name, off_t off) {
-    char path[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX], line[32];
-    if (inbox_path(s, name, ".seen", path, sizeof(path)) != 0 || backmux_inbox_dir(s, dir, sizeof(dir)) != 0) return -1;
+static int mark_seen_locked(const struct backmux_store *s, const char *name, off_t off, const char *dir) {
+    char path[BACKMUX_PATH_MAX], line[32];
+    if (inbox_path(s, name, ".seen", path, sizeof(path)) != 0) return -1;
     if (off <= backmux_inbox_seen(s, name)) return 0; /* never moves back */
     int n = snprintf(line, sizeof(line), "%lld\n", (long long)off);
     /* temp file, then rename: a reader never sees a half-written offset */
@@ -335,5 +335,19 @@ int backmux_inbox_mark_seen(const struct backmux_store *s, const char *name, off
     if (close(fd) != 0) rc = -1;
     if (rc == 0 && rename(tmp, path) != 0) rc = -1;
     if (rc != 0) unlink(tmp);
+    return rc;
+}
+
+int backmux_inbox_mark_seen(const struct backmux_store *s, const char *name, off_t off) {
+    char dir[BACKMUX_PATH_MAX];
+    if (off == 0) return 0;
+    if (backmux_inbox_dir(s, dir, sizeof(dir)) != 0) return -1;
+    /* A slower reader must not replace a newer offset with an older one. */
+    int lock = backmux_store_lock(dir);
+    if (lock < 0) return -1;
+    int rc = mark_seen_locked(s, name, off, dir);
+    int saved = errno;
+    backmux_store_unlock(lock);
+    errno = saved;
     return rc;
 }

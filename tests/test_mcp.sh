@@ -224,6 +224,10 @@ test_mcp_record_launch() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_record_launch.py"
 }
 
+test_mcp_inbox() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_inbox.py"
+}
+
 test_mcp_upstreams() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_upstreams.py"
 }
@@ -265,6 +269,7 @@ test_mcp_terminal() {
 }
 
 register_mcp_tests() {
+  run_test "Outside sender inbox reads and monitors preserve message boundaries and cancellation" test_mcp_inbox
   run_test "Saved upstream registrations and broker discovery report their separate lifetimes" test_mcp_upstreams
   run_test "Machine registry actions share CLI state and separate cached probes from saved links" test_mcp_machines
   run_test "Configuration writes preserve concurrent settings and share MCP results with the CLI" test_mcp_config
