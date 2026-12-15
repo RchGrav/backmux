@@ -157,7 +157,14 @@ A compact delegation that starts a broker puts the pane report first.
 
 Use `message.received` with `target` for a process’s history.
 Add the six-digit hexadecimal delivery `id` to read a single message.
-An ACP broker’s history can include pending messages.
+For local targets, `data.process` and `data.store` identify the process record.
+Each entry in `data.messages` has an `id`, `from`, `timestamp` in Unix seconds, `status`, `preview` and `truncated`.
+The sender can be null. A preview contains up to 60 bytes of masked text on one line.
+Follow the result link to get `data.message.text`, including line breaks.
+The status is `queued` for pending messages and `sending` during forwarding.
+A `recorded` entry can include an agent refusal or a delivery failure.
+An empty history returns an empty list. A missing delivery ID returns `not_found`.
+Linked targets retain the command output format.
 For senders outside managed processes, the first message creates an inbox.
 Use `message.monitor` for unread and incoming replies.
 Use `inbox.read` to list retained messages and mark them read for every reader of that inbox.

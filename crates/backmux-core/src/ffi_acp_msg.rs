@@ -11,7 +11,7 @@ use std::slice;
 use serde_json::Value;
 
 use crate::acp::msg_client::{send_or_queue_msg, MsgSendOutcome, MsgSendRequest};
-use crate::acp::queue::{has_pending_queued_msgs, read_queued_msgs};
+use crate::acp::queue::{has_pending_queued_msgs, published_messages, MsgState};
 use crate::ffi_util::{
     clear_error, cstr_to_str, ffi_catch_status, ffi_catch_val, opt_cstr, status_of, write_error,
     BM_ERR_INVALID_ARG, BM_ERR_IO, BM_OK,
@@ -201,7 +201,7 @@ pub unsafe extern "C" fn bm_acp_msg_send(
 }
 
 /// Iterates over all currently queued messages in `<msg_dir>/<id>.acp.queue`
-/// under a shared `flock`, invoking `cb` for each entry.
+/// from the last published snapshot, invoking `cb` for each entry.
 ///
 /// # Safety
 /// `store_dir`, `id`, and `err` (if non-null) must be valid pointers.
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn bm_acp_queue_for_each(
                 return status_of(&e);
             }
         };
-        let entries = match read_queued_msgs(Path::new(store_str), id_str) {
+        let entries = match published_messages(Path::new(store_str), id_str) {
             Ok(v) => v,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
@@ -244,7 +244,10 @@ pub unsafe extern "C" fn bm_acp_queue_for_each(
             let c_id = CString::new(item.id.replace('\0', "")).unwrap_or_default();
             let c_from = CString::new(item.from.unwrap_or_default().replace('\0', ""))
                 .unwrap_or_default();
-            let c_status = c"queued".as_ptr();
+            let c_status = match item.state {
+                MsgState::Pending => c"queued".as_ptr(),
+                MsgState::Sending => c"sending".as_ptr(),
+            };
             let err_ptr = std::ptr::null();
             let bytes = item.text.as_bytes();
             let text_ptr = if bytes.is_empty() {

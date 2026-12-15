@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-from mcp_collaboration import collaboration, messages
+from mcp_collaboration import collaboration, messages, stopped_history
 from mcp_credentials import attached_session, credentials
 from mcp_driver import Client, PREFERENCE, binary, cli
 from mcp_workspace import cancel_pending_move
@@ -392,6 +392,7 @@ def agents():
     action("agent.release", broker=broker)
     messages(client, broker)
     cli("end", broker)
+    stopped_history(client, broker)
     current = action("agent.history", broker=broker, limit=1)
     assert current["data"]["sessions"][0]["segment"] == 2
     older = action("agent.history", **current["next"]["arguments"])

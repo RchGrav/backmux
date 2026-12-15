@@ -116,6 +116,19 @@ struct bm_process_fields {
 enum bm_process_view { BM_OBSERVE, BM_INFO, BM_INSPECT, BM_INSPECT_MASKED };
 int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields);
+/* All inputs are borrowed until return. Row pointers expire when emit returns.
+ * Text contains a masked preview unless want selects a full message. A null
+ * row checks cancellation during a filtered scan. Return an errno to stop. */
+struct bm_message_row {
+    const char *id, *sender, *status, *text, *rendered;
+    size_t length, rendered_length;
+    int64_t timestamp;
+    bool truncated;
+};
+typedef int (*bm_message_emit)(void *, const struct bm_message_row *);
+int bm_process_messages(const struct bm_process_snapshot *snapshot, const char *user_dir,
+                        const char *want, bm_message_emit emit, void *context);
+
 /* The snapshot owns the array and strings until the next port query or close.
  * A partial result omits some process descriptors or socket tables. */
 int bm_process_ports(struct bm_process_snapshot *snapshot, const char *const **items, size_t *count, bool *partial);

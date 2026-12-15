@@ -12,6 +12,11 @@ impl Config {
             }
         };
         match name {
+            "message.received" => link(
+                "message.received",
+                "process",
+                json!({"target":"data.process","id":"data.messages[].id"}),
+            ),
             "agent.start" => {
                 link("agent.attach", "process", json!({"broker":"data.broker"}));
                 link(

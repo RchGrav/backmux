@@ -1,5 +1,8 @@
 """Check message delivery through both MCP interfaces in an isolated store."""
+import fcntl
 import json
+from pathlib import Path
+import signal
 
 from mcp_driver import Client, cli
 
@@ -44,11 +47,23 @@ def collaboration(client):
 
 
 def messages(client, broker):
+    empty = client.action("message.received", target="reviewer")["data"]
+    assert empty["process"] == broker and empty["messages"] == [] and empty["stdout"] == "", empty
+    missing = client.action("message.received", target=broker, id="000000", expect="error")
+    assert missing["error"]["code"] == "not_found" and missing["error"]["cli_status"] == 1, missing
     text = "--as\nline two 🚀\r\n"
     sent = client.action("message.send", target=broker, text=text)["data"]["delivery"]
     assert sent["status"] in ("sent", "queued"), sent
     assert len(sent["id"]) == 6
-    received = client.action("message.received", target=broker, id=sent["id"])["data"]["stdout"]
+    listed = client.action("message.received", target="reviewer")
+    row = listed["data"]["messages"][0]
+    assert row["id"] == sent["id"] and row["timestamp"] > 0, row
+    assert row["preview"] == "--as line two 🚀  " and not row["truncated"], row
+    assert row["status"] in ("recorded", "queued", "sending") and "text" not in row, row
+    detail = client.linked_action("message.received", listed, "message.received", "process")["data"]
+    assert detail["message"]["text"] == text and "preview" not in detail["message"], detail
+    assert detail["store"] == empty["store"] and "execution" not in detail, detail
+    received = detail["stdout"]
     assert received.split("\n\n", 1)[1] == text + "\n", repr(received)
     handle = client.action("agent.delegate", agent="reviewer", message="second task",
                            expect="accepted", background=True)["data"]["id"]
@@ -61,3 +76,41 @@ def messages(client, broker):
     legacy = json.loads(client.tool("backmux_msg", target=broker, text="third task"))
     assert legacy["status"] in ("sent", "queued") and len(legacy["id"]) == 6
     assert cli("msg", "--received", legacy["id"], broker).endswith("\n\nthird task")
+
+
+def stopped_history(client, broker):
+    store = Path.home() / ".local/state/backmux"
+    queue = store / f"{broker}.acp.queue"
+    lock = store / f"{broker}.acp.queue.lock"
+    assert not queue.exists()
+    queue.mkdir()
+    try:
+        failure = client.action("message.received", target=broker, expect="error")
+        assert failure["error"]["code"] == "history_read" and not failure["data"], failure
+    finally:
+        queue.rmdir()
+    history = client.action("message.received", target=broker)["data"]["messages"]
+    ids = {row["id"] for row in history}
+    unused = next(f"{i:06x}" for i in range(len(ids) + 1) if f"{i:06x}" not in ids)
+    secret = "example-test-token-12345"
+    cli("secret", "set", "history-key", input=secret)
+    text = "z" * 59 + "🚀" + secret
+    with lock.open("a") as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX)
+        entry = dict(id=unused, text=text, state="sending", ts_ms=1234567890000)
+        queue.write_text(json.dumps(entry) + "\n")
+        try:
+            signal.alarm(10)
+            data = client.action("message.received", target=broker)["data"]
+            last = data["messages"][-1]
+            assert last["preview"] == "z" * 59 and last["truncated"], last
+            assert last["status"] == "sending" and last["timestamp"] == 1234567890, last
+            assert data["stdout"].strip() == cli("msg", broker, "--received")
+            detail = client.action("message.received", target=broker, id=entry["id"])["data"]
+            assert secret not in json.dumps(detail) and secret not in json.dumps(data)
+            assert detail["message"]["text"] == text.replace(secret, "[secret:history-key]"), detail
+            assert data["messages"][0]["status"] == "recorded", data
+        finally:
+            signal.alarm(0)
+            queue.unlink()
+            cli("secret", "rm", "history-key")

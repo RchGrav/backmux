@@ -1,5 +1,6 @@
 //! The native command verifies the sender against the running pane and
 //! selects the recipient's broker, console, inbox or machine link.
+pub mod received;
 use super::{
     catalog::invalid,
     launch::{BrokerLaunch, BrokerPlan},

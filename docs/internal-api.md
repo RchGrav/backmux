@@ -146,6 +146,20 @@ Use the same application's operation handle to follow completion.
 The bmux CLI keeps its foreground result format.
 Saved connection reports include `broker` and the legacy `session` alias for the same process ID.
 
+### Received messages
+
+[`Host::received_messages`](../crates/backmux-core/src/api/collaboration/received.rs) accepts a local process target and an optional delivery ID.
+The host resolves the process and checks read access against its canonical ID.
+The native adapter verifies the store and process ID before reading.
+Messages belong to the process record and can span several executions.
+
+The CLI and API share a reader for the message log and the published ACP queue.
+The API copies each masked preview or full message during the native callback.
+MCP also returns the CLI rendering for existing clients.
+The [message fields](mcp.md) distinguish queue state from a history entry.
+The log and queue are separate reads. A message can move between them during a query.
+Linked targets still use the command path.
+
 ### Terminal transactions
 
 The [terminal service](../crates/backmux-core/src/api/terminal.rs) accepts typed input, conditions and capture options.

@@ -294,7 +294,7 @@ typedef void (*bm_acp_queued_cb_t)(void *ctx,
                                    const char *text,
                                    size_t text_len);
 
-/* Iterates over pending queued messages for ACP broker `id` under a shared lock. */
+/* Visits the published queue for ACP broker `id`. Status is queued or sending. */
 int bm_acp_queue_for_each(const char *store_dir,
                           const char *id,
                           bm_acp_queued_cb_t cb,

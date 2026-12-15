@@ -90,6 +90,12 @@ impl Runner<'_> {
                 }
             }
         }
+        if name == "message.received" {
+            let target = x["target"].as_str().unwrap();
+            if self.local_processes(target).is_some() {
+                return self.received(target, x["id"].as_str());
+            }
+        }
         if super::valid_workspace_request(name, x) {
             return self.workspace(name, x);
         }

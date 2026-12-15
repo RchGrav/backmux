@@ -6,6 +6,7 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
+#include "process_adapter.h"
 
 bool backmux_msg_stdin_size(const char *text, size_t *length) {
     const char *expected = getenv("BACKMUX_API_MSG_SIZE");
@@ -140,7 +141,10 @@ int backmux_acp_msg_deliver(const struct backmux_store *target_store,
 struct msg_print_ctx {
     const char *want;
     struct backmux_secret_masker *masker;
-    bool found, failed;
+    bool found;
+    int failed;
+    bm_message_emit emit;
+    void *context;
 };
 
 static void print_entry(void *vctx,
@@ -159,7 +163,7 @@ static void print_entry(void *vctx,
     size_t disp_len = text_len;
     int rc = backmux_secret_mask_buf(c->masker, text, text_len, &masked, &masked_len);
     if (rc < 0 || (rc > 0 && !masked)) {
-        c->failed = true;
+        c->failed = EIO;
         return;
     }
     if (masked) {
@@ -172,16 +176,26 @@ static void print_entry(void *vctx,
     if (localtime_r(&tt, &tmv)) strftime(at, sizeof(at), "%Y-%m-%d %H:%M:%S", &tmv);
     const char *who = (from && *from) ? from : "-";
     const char *st = (status && *status) ? status : "queued";
+    char preview[64], *rendered = NULL;
+    size_t size = 0;
+    struct bm_message_row row = {
+        .id = id, .sender = from, .timestamp = ts_secs, .status = status,
+        .text = disp, .length = disp_len,
+    };
+    FILE *out = c->emit ? open_memstream(&rendered, &size) : stdout;
+    if (!out) {
+        c->failed = ENOMEM;
+        goto done;
+    }
     if (c->want) {
-        printf("id:   %s\nfrom: %s\nat:   %s\n",
+        fprintf(out, "id:   %s\nfrom: %s\nat:   %s\n",
                id, (from && *from) ? from : "(sender not recorded)", at);
-        if (!status) putchar('\n');
-        else if (error_msg && *error_msg) printf("status: %s (%s)\n\n", st, error_msg);
-        else printf("status: %s\n\n", st);
-        if (disp_len > 0) (void)fwrite(disp, 1, disp_len, stdout);
-        putchar('\n');
+        if (!status) fputc('\n', out);
+        else if (error_msg && *error_msg) fprintf(out, "status: %s (%s)\n\n", st, error_msg);
+        else fprintf(out, "status: %s\n\n", st);
+        if (disp_len > 0) (void)fwrite(disp, 1, disp_len, out);
+        fputc('\n', out);
     } else {
-        char preview[64];
         size_t n = disp_len < 60 ? disp_len : 60;
         while (n > 0 && n < disp_len && ((unsigned char)disp[n] & 0xc0) == 0x80) n--;
         for (size_t i = 0; i < n; i++) {
@@ -189,14 +203,28 @@ static void print_entry(void *vctx,
             preview[i] = (ch == '\n' || ch == '\r' || ch == '\t' || ch == '\0') ? ' ' : ch;
         }
         preview[n] = '\0';
+        row.text = preview;
+        row.length = n;
+        row.truncated = n < disp_len;
         if (!status) {
-            printf("%s  %s  %-20s %s%s\n", id, at, who, preview, disp_len > n ? "..." : "");
+            fprintf(out, "%s  %s  %-20s %s%s\n", id, at, who, preview, disp_len > n ? "..." : "");
         } else if (error_msg && *error_msg) {
-            printf("%s  %s  %-20s [%s: %s] %s%s\n", id, at, who, st, error_msg, preview, disp_len > 60 ? "..." : "");
+            fprintf(out, "%s  %s  %-20s [%s: %s] %s%s\n", id, at, who, st, error_msg, preview, disp_len > 60 ? "..." : "");
         } else {
-            printf("%s  %s  %-20s [%s] %s%s\n", id, at, who, st, preview, disp_len > 60 ? "..." : "");
+            fprintf(out, "%s  %s  %-20s [%s] %s%s\n", id, at, who, st, preview, disp_len > 60 ? "..." : "");
         }
     }
+    if (c->emit) {
+        bool failed = ferror(out);
+        if (fclose(out) || failed) c->failed = EIO;
+        else {
+            row.rendered = rendered;
+            row.rendered_length = size;
+            c->failed = c->emit(c->context, &row);
+        }
+        free(rendered);
+    }
+done:
     if (masked) bm_bytes_free(masked, masked_len);
     c->found = true;
 }
@@ -224,7 +252,7 @@ static int delivered_messages(const struct backmux_run_record *r, const char *ta
             errno = saved;
         }
         if (!mf && errno != ENOENT) {
-            fprintf(stderr, "backmux: %s: cannot read its message log %s: %s\n", target_label, path, strerror(errno));
+            if (!ctx->emit) fprintf(stderr, "backmux: %s: cannot read its message log %s: %s\n", target_label, path, strerror(errno));
             return 1;
         }
     }
@@ -233,6 +261,7 @@ static int delivered_messages(const struct backmux_run_record *r, const char *ta
     size_t line_cap = 0;
     ssize_t got;
     while (mf && (got = getline(&line, &line_cap, mf)) >= 0) {
+        if (want && ctx->emit && (ctx->failed = ctx->emit(ctx->context, NULL))) break;
         if (got > 0 && line[got - 1] == '\n') line[got - 1] = '\0';
         char id[8], from[ALIAS_MAX_LEN + ID_STR_LEN + 1];
         long long when;
@@ -257,9 +286,40 @@ static int delivered_messages(const struct backmux_run_record *r, const char *ta
     free(line);
     if (!mf) return 0;
     bool error = ferror(mf);
-    if (error) fprintf(stderr, "backmux: %s: error reading its message log %s\n", target_label, path);
+    if (error && !ctx->emit) fprintf(stderr, "backmux: %s: error reading its message log %s\n", target_label, path);
     fclose(mf);
     return error ? 1 : 0;
+}
+
+static int read_history(const struct backmux_store *target_store,
+                        const struct backmux_store *user_store,
+                        const struct backmux_run_record *r,
+                        const char *target_label,
+                        const char *want, bm_message_emit emit, void *context) {
+    bool mask_err = false;
+    struct backmux_secret_masker *masker = backmux_secret_masker_open(user_store, &mask_err);
+    if (mask_err) return EIO;
+    struct msg_print_ctx ctx = {.want = want, .masker = masker, .emit = emit, .context = context};
+    int rc = delivered_messages(r, target_label, &ctx);
+    if (!rc && !ctx.failed && backmux_record_is_acp_broker(r) && (!want || !ctx.found)) {
+        char err[256] = {0};
+        if (bm_acp_queue_for_each(target_store->base, r->id, print_entry, &ctx, err, sizeof(err)) != BM_OK) {
+            if (!emit) fprintf(stderr, "backmux: %s: cannot read its message queue: %s\n",
+                    target_label, err[0] ? err : "queue read error");
+            rc = 1;
+        }
+    }
+    backmux_secret_masker_close(masker);
+    if (ctx.failed) {
+        if (!emit) fputs("backmux: cannot mask the received messages\n", stderr);
+        return ctx.failed;
+    }
+    if (rc) return EIO;
+    if (!emit && want && !ctx.found) {
+        fprintf(stderr, "backmux: %s: no message %s in its message history\n", target_label, want);
+        return ENOENT;
+    }
+    return 0;
 }
 
 int backmux_msg_history(const struct backmux_store *target_store,
@@ -267,29 +327,15 @@ int backmux_msg_history(const struct backmux_store *target_store,
                         const struct backmux_run_record *r,
                         const char *target_label,
                         const char *want) {
-    bool mask_err = false;
-    struct backmux_secret_masker *masker = backmux_secret_masker_open(user_store, &mask_err);
-    if (mask_err) return 1;
-    struct msg_print_ctx ctx = {.want = want, .masker = masker};
-    int rc = delivered_messages(r, target_label, &ctx);
-    if (!rc && !ctx.failed && backmux_record_is_acp_broker(r) && (!want || !ctx.found)) {
-        char err[256] = {0};
-        if (bm_acp_queue_for_each(target_store->base, r->id, print_entry, &ctx, err, sizeof(err)) != BM_OK) {
-            fprintf(stderr, "backmux: %s: cannot read its message queue: %s\n",
-                    target_label, err[0] ? err : "queue read error");
-            rc = 1;
-        }
-    }
-    backmux_secret_masker_close(masker);
-    if (ctx.failed) {
-        fputs("backmux: cannot mask the received messages\n", stderr);
-        return 1;
-    }
-    if (want && !ctx.found && rc == 0) {
-        fprintf(stderr, "backmux: %s: no message %s in its message history\n", target_label, want);
-        rc = 1;
-    }
-    return rc;
+    return read_history(target_store, user_store, r, target_label, want, NULL, NULL) != 0;
+}
+
+int bm_process_messages(const struct bm_process_snapshot *s, const char *user_dir,
+                        const char *want, bm_message_emit emit, void *context) {
+    struct backmux_store user;
+    if (!s || !user_dir || !emit) return EINVAL;
+    if (backmux_init_user_store_dir(user_dir, &user)) return EIO;
+    return read_history(&s->store, &user, &s->record, s->record.id, want, emit, context);
 }
 
 bool backmux_acp_msg_has_pending(const struct backmux_store *store,

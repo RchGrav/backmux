@@ -72,3 +72,17 @@ The [v0.6.2 workflow](https://github.com/RchGrav/backmux/actions/runs/4944693280
 The built-in system role used the host network namespace and wrote outside the project as the invoking user. Both direct startup and `/permissions system` worked with a simulated agent. The switch restarted the broker and displayed a shutdown warning. Check that warning when aligning broker lifecycle events. Session continuity across the switch remains unverified.
 
 Return to sustained development assignments, concurrent worktrees, package managers, local services, native credential refresh, hardware access and physical remote hosts when requested. Earlier runs do not establish these workflows end to end. Keep secret values out of model context while supporting authenticated work. Treat historical design proposals and regression expectations as evidence to evaluate.
+
+## Message history checkpoint
+
+Local `message.received` and `Host::received_messages` use the same message log and queue reader as the native CLI. The application adapter copies borrowed fields during each callback. The API checks the process ID and store. A result link binds a preview to its full message. The CLI rendering remains available in MCP replies.
+
+The ACP queue stores pending and sending states. The old reader labeled both as queued. History now reads the last queue snapshot published by rename, even while a writer holds the lock. The broker also records refusals and oversized messages in the log. The API labels those log entries `recorded` because the log alone cannot prove successful delivery.
+
+Verification covered 76 focused Rust tests, MCP actions, the sandbox policy bridge and the ACP messaging suite. The tests exercised delegation, denial for an unrelated process, a stopped broker, a held queue lock, UTF-8 previews and exact multiline text. They also distinguished missing IDs, empty results and unreadable queues. A temporary vault entry stayed masked in both structured and compatibility output. Lint and whitespace checks passed.
+
+The log and queue are separate observations. Check concurrent transfers between them for missed or repeated entries. Linked targets retain the command path. Root store selection and macOS still need verification.
+
+Next, consolidate `message.send` and delegation delivery. Check the reported status for operator inboxes, validate sender identity and preserve the broker receipt on later failures. The delegation pane request also still uses a command. Keep the recording branch independent.
+
+One policy suite run passed the bridge assertions and then failed at the sandbox interpreter fixture in `tests/test_policy_bridge.sh`. The error was `/usr/bin/env: ‘mynode’: No such file or directory`. The full suite passed in isolation on the same build. The cause remains unknown.

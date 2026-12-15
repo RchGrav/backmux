@@ -254,10 +254,16 @@ impl QueueLock {
     }
 
     pub fn read_snapshot(&self) -> Result<QueueSnapshot, QueueError> {
-        let raw = match fs::read(&self.path) {
+        Self::read_published(&self.path)
+    }
+
+    // Writers replace the whole file by rename. History readers can inspect
+    // the last published version even while a sender holds the write lock.
+    fn read_published(path: &Path) -> Result<QueueSnapshot, QueueError> {
+        let raw = match fs::read(path) {
             Ok(b) => b,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(QueueSnapshot::default()),
-            Err(e) => return Err(QueueError::Io(format!("read {}: {e}", self.path.display()))),
+            Err(e) => return Err(QueueError::Io(format!("read {}: {e}", path.display()))),
         };
         let mut snap = QueueSnapshot::default();
         for slice in raw.split(|&b| b == b'\n') {
@@ -459,6 +465,11 @@ pub fn set_queued_msg_state(
         return Ok(Some(lock.write_snapshot(&snap)?));
     }
     Ok(None)
+}
+
+pub(crate) fn published_messages(store: &Path, id: &str) -> Result<Vec<QueuedMsg>, QueueError> {
+    let path = queue_path(store, id).map_err(|e| QueueError::Io(e.to_string()))?;
+    Ok(QueueLock::read_published(&path)?.entries)
 }
 
 /// Reads all currently queued entries for `broker_id` under a shared `flock`.

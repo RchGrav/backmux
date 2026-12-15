@@ -19,6 +19,7 @@ use std::{
 };
 
 mod list;
+mod messages;
 mod stats;
 mod terminal;
 
@@ -219,6 +220,17 @@ impl ProcessSource for Processes {
             .into_owned()
             .try_into()
             .map_err(invalid)
+    }
+
+    fn messages(
+        &self,
+        dir: &Path,
+        user_dir: &Path,
+        target: &ProcessObservation,
+        id: Option<&str>,
+        sink: &mut backmux_core::api::MessageSink<'_>,
+    ) -> io::Result<()> {
+        messages::read(dir, user_dir, target, id, sink)
     }
 
     fn terminal(

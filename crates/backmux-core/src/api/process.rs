@@ -110,6 +110,14 @@ pub trait ProcessSource: Sync {
         allowed: Option<&[String]>,
     ) -> io::Result<Vec<ProcessSummary>>;
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
+    fn messages(
+        &self,
+        dir: &Path,
+        user_dir: &Path,
+        target: &ProcessObservation,
+        id: Option<&str>,
+        sink: &mut super::MessageSink<'_>,
+    ) -> io::Result<()>;
     fn terminal(
         &self,
         dir: &Path,

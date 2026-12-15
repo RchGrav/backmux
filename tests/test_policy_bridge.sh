@@ -192,6 +192,8 @@ for line in sys.stdin:
             {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["list", "all", "--json"]}}},
             {"jsonrpc": "2.0", "id": 19, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "action": "process.list", "arguments": {"all": True}}}},
             {"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "action": "process.list", "arguments": {"name": "host-sh"}}}},
+            {"jsonrpc": "2.0", "id": 22, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "action": "message.received", "arguments": {"target": "host-sh"}}}},
+            {"jsonrpc": "2.0", "id": 23, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "action": "message.received", "arguments": {"target": "my-worker"}}}},
         ]
         resps = {}
         for r in reqs:
@@ -231,6 +233,11 @@ for line in sys.stdin:
         assert initial[0]["id"] in {row["id"] for row in rows}, rows
         hidden = json.loads(resps[20]["result"]["content"][0]["text"])["data"]["records"]
         assert hidden == [], hidden
+        denied = json.loads(resps[22]["result"]["content"][0]["text"])
+        assert denied["error"]["code"] == "access_denied" and not denied["data"], denied
+        allowed = json.loads(resps[23]["result"]["content"][0]["text"])["data"]
+        assert allowed["process"] == next(row["id"] for row in rows if row["name"] == "my-worker")
+        assert allowed["messages"][0]["preview"] == "hi", allowed
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 EOF
   chmod +x "$WORK/guard_agent.py"
