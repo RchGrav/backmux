@@ -9,13 +9,7 @@ impl Runner<'_> {
         &self,
         token: &str,
     ) -> Result<(String, Option<i64>), Reply> {
-        let info = self
-            .command(
-                &["info".into(), "--json".into(), token.into()],
-                None,
-                "resolve",
-            )?
-            .json()?;
+        let info = self.external_process_info(token, "resolve")?;
         let mut id = info["id"]
             .as_str()
             .filter(|s| s.len() == 12 && s.bytes().all(|c| c.is_ascii_hexdigit()))

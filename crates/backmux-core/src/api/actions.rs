@@ -172,20 +172,13 @@ impl Runner<'_> {
                 }
                 args.extend(["ports".into(), field("target")]);
             }
-            "process.info" | "process.inspect" => {
-                let verb = if name == "process.inspect" {
-                    "inspect"
-                } else {
-                    "info"
-                };
-                if let Some(result) = self.process_details(&field("target"), verb)? {
-                    return Ok(result);
+            "process.info" => return self.process_info(&field("target"), name).map(Reply::ok),
+            "process.inspect" => {
+                let target = field("target");
+                if let Some(data) = self.process_details(&target, "inspect")? {
+                    return Ok(Reply::ok(data));
                 }
-                args.push(verb.into());
-                if verb == "info" {
-                    args.push("--json".into());
-                }
-                args.push(field("target"));
+                args.extend(["inspect".into(), target]);
             }
             "process.launch" => return self.launch_action(x, None),
             "process.exec" => {
@@ -374,7 +367,7 @@ impl Runner<'_> {
                 })?;
                 json!({"record":record,"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code})
             }
-            "process.info" | "record.show" | "remote.check" => out.json()?,
+            "record.show" | "remote.check" => out.json()?,
             "process.list" | "record.list" => json!({"records":out.json()?}),
             "agent.start" | "process.create" | "pane.open" => {
                 let Some(id) =

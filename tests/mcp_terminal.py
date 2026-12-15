@@ -21,6 +21,7 @@ def program():
             while b"\r" in data:
                 word, data = data.split(b"\r", 1)
                 if word == b"first":
+                    os.chdir(Path(sys.argv[2]).parent)
                     os.write(1, b"first confirmation!\r\n")
                 elif word == b"second":
                     os.write(1, b"next step\r\n")
@@ -45,9 +46,9 @@ def enter(text):
     return [{"text": text}, {"key": "Enter"}]
 
 
-def check_png(host, target):
+def check_png(image, target):
     raw = subprocess.check_output([binary, "peek", target, "--image", "-", "--scale", "1"], timeout=10)
-    assert host.image() == raw, "The native command and application returned different PNGs."
+    assert image == raw, "The native command and application returned different PNGs."
 
 
 def exercise(host):
@@ -66,7 +67,11 @@ def exercise(host):
                         observe={"format": "png", "scale": 1})["data"]
     assert (first["target"], first["delivery"], first["condition"]) == (target, "sent", "match")
     assert (first["before_seq"], first["after_seq"], first["output_seq"]) == (7, 28, 28), first
-    check_png(host, target)
+    png = host.image()
+    record = host.action("process.inspect", target=name)["data"]["record"]
+    native = json.loads(cli("inspect", target))[0]
+    assert record["terminal"]["cwd"] == native["terminal"]["cwd"] == str(received.parent.resolve())
+    check_png(png, target)
     assert first["execution"] == host.action("process.observe", target=target)["data"]["execution"]
     second = host.action("step", target=name, events=enter("second"), expect="timeout",
                          when={"match": "absent", "timeout_ms": 500},
@@ -95,7 +100,7 @@ def exercise(host):
     done = host.action("step", target=name, events=enter("done"), when={"exit": True, "timeout_ms": 5000},
                        observe={"format": "png", "scale": 1})["data"]
     assert done["exit_code"] == 7 and done["condition"] == "exit" and not done["running"], done
-    check_png(host, target)
+    check_png(host.image(), target)
     assert done["execution"] == first["execution"]
     assert received.read_bytes() == b"first\rsecond\rarmed\rswitch\rdone\r"
     final = host.action("wait", target=name, when={"match": "final marker"})["data"]

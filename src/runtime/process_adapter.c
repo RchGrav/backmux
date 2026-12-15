@@ -87,7 +87,7 @@ static int read_process(struct bm_process_snapshot *s, const struct backmux_stor
     char id[ID_STR_LEN], path[BACKMUX_PATH_MAX];
     memcpy(id, matches->id, sizeof(id));
     free(matches);
-    if (view == BM_INFO) (void)backmux_refresh_terminal(store->record_dir, id);
+    if (view != BM_OBSERVE) (void)backmux_refresh_terminal(store->record_dir, id);
     struct backmux_run_record *r = &s->record;
     if (backmux_load_record_by_id(store->record_dir, id, r, path, sizeof(path)) != 0)
         return errno == ENOENT ? ENOENT : EIO;

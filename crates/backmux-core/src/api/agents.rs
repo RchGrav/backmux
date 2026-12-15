@@ -4,8 +4,8 @@ mod client;
 mod router;
 use super::{native::Runner, Host, Reply};
 use crate::{
-    acp::{queue, server_pre_init::steering_advertised_in, sock},
     acp::records::running_brokers,
+    acp::{queue, server_pre_init::steering_advertised_in, sock},
     vault::mask::mask_json_value,
 };
 use client::Session;
@@ -83,13 +83,7 @@ impl Host {
         {
             json!({"id":process,"working":""})
         } else {
-            runner
-                .command(
-                    &["info".into(), "--json".into(), broker.into()],
-                    None,
-                    "resolve",
-                )?
-                .json()?
+            runner.process_info(broker, "resolve")?
         };
         let id = info["id"]
             .as_str()

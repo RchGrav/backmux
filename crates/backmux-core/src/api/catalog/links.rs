@@ -51,7 +51,7 @@ impl Config {
                 "recording",
                 json!({"bookmark":"data.bookmark"}),
             ),
-            "agent.history" | "agent.events" | "agent.changes" => {
+            "agent.status" | "agent.history" | "agent.events" | "agent.changes" => {
                 let reference = if name == "agent.history" {
                     "data.sessions[]"
                 } else {

@@ -284,7 +284,23 @@ impl Runner<'_> {
         )))
     }
 
-    pub(super) fn process_details(&self, target: &str, verb: &str) -> Result<Option<Reply>, Reply> {
+    pub(super) fn process_info(&self, target: &str, phase: &str) -> Result<Value, Reply> {
+        match self.process_details(target, "info")? {
+            Some(data) => Ok(data),
+            None => self.external_process_info(target, phase),
+        }
+    }
+
+    pub(super) fn external_process_info(&self, target: &str, phase: &str) -> Result<Value, Reply> {
+        self.command(
+            &["info".into(), "--json".into(), target.into()],
+            None,
+            phase,
+        )?
+        .json()
+    }
+
+    pub(super) fn process_details(&self, target: &str, verb: &str) -> Result<Option<Value>, Reply> {
         let Some(source) = self.local_processes(target) else {
             return Ok(None);
         };
@@ -310,6 +326,6 @@ impl Runner<'_> {
             let stdout = format!("[\n{data}\n]\n");
             data = serde_json::json!({"record":data,"stdout":stdout,"stderr":"","cli_status":0});
         }
-        Ok(Some(Reply::ok(data)))
+        Ok(Some(data))
     }
 }

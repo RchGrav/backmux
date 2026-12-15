@@ -29,7 +29,8 @@ A method count alone cannot measure process launches.
 ## Process inspection
 
 `process.inspect` returns one process record in `data.record`.
-The local adapter uses the same record renderer and prior-boot reconciliation as `backmux inspect`.
+The local adapter refreshes live terminal state before reading the record and uses the same record renderer and prior-boot reconciliation as `backmux inspect`.
+Agent broker lookup and `sandbox.inspect` share the local `process.info` reader. `sandbox.inspect` reports the launch request. Its `actual` field remains null.
 Sandboxed callers receive masked environment values in both the initial launch and the current configuration.
 The adapter selects masking per call.
 

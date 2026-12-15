@@ -125,9 +125,7 @@ impl Runner<'_> {
             if t.starts_with('-') || t.contains('@') {
                 return Err(error("Select a local process record."));
             }
-            let info = self
-                .command(&["info".into(), "--json".into(), t.into()], None, name)?
-                .json()?;
+            let info = self.process_info(t, name)?;
             return Ok(Reply::ok(
                 json!({"target":info["id"],"cwd":info["working"],"policy":info["policy"],"requested":info["sandbox"],"platform":std::env::consts::OS,"actual":null}),
             ));
