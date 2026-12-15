@@ -274,7 +274,7 @@ impl Config {
         }
         let mut spec = json!({"name":a["name"],"group":a["group"],"description":a["description"],
                "inputSchema":schema,"example":a["example"],"returns":a["returns"]});
-        let links = self.result_links(a["name"].as_str().unwrap());
+        let links = self.result_links(a);
         if !links.is_empty() {
             spec["resultLinks"] = Value::Array(links);
         }

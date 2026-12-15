@@ -79,16 +79,23 @@ A follow that detects replacement returns `run_changed` before emitting the new 
 The operation handle belongs to its host. A new follow reads from the beginning.
 Linked follows and hosts without native bindings retain the command adapter.
 
-## Registered machine reads
+## Registered machine actions
 
-For an unrestricted control caller, `Host::call` routes log snapshots, log searches and received messages to the selected owner.
-The [peer service](../crates/backmux-core/src/api/peer.rs) resolves the saved command before accepting a background read.
+The [peer service](../crates/backmux-core/src/api/peer.rs) and discovery links share the same rule for the `machine` field.
+In the remote group it identifies a registration managed by the local host. Elsewhere it selects the owner that runs the action.
+Remote dispatch requires an unrestricted control caller. The host resolves the saved command before accepting a background operation.
 The owner resolves the process when the request arrives. The caller retains the operation handle and owns the transport process group.
 The application adapter shares the remote startup script with the compatibility command `mcp _peer`.
 The host runs the saved command directly and sends one MCP request on standard input.
 It masks decoded result fields and counts the bytes of the resulting log text.
-An explicit machine selection requires a saved command. A qualified target can use the reverse link when there is no saved command.
+An explicit remote machine selection requires a saved command.
+Qualified log and message reads can use the reverse link when there is no saved command.
 An owner connection closes after the reply. Operation handles on that connection cannot be resumed by a later request.
+
+Persist the machine name alongside the execution reference for a restored remote wait.
+A name can point to a different owner later. The owner checks the store ID before looking up the execution.
+The calling host rejects a successful reply that omits the requested execution or reports a different one.
+An accepted wait echoes the supplied reference. The owner confirms its identity in the final result.
 
 ## Upstream MCP registrations
 

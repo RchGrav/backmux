@@ -221,6 +221,13 @@ impl Host {
             }
             return Ok(self.search_action(name, &args).unwrap_or_else(|r| r));
         }
+        if super::peer::routes_to_owner(action) {
+            if let Some(reply) =
+                self.dispatch_owner(action, name, &args, background == Some(true))?
+            {
+                return Ok(reply);
+            }
+        }
         if (action["group"] == "agents" && name != "agent.start") || name == "policy.apply" {
             return Ok(self
                 .agent_call(name, &args, background.unwrap_or(true))
@@ -238,11 +245,6 @@ impl Host {
                 .map(|(name, value)| (name, value))
                 .collect::<std::collections::BTreeMap<_, _>>();
             return Ok(Reply::ok(json!({"names":names, "masked":masked})));
-        }
-        if matches!(name, "logs.read" | "logs.search" | "message.received") {
-            if let Some(reply) = self.owner_read(name, &args, background == Some(true))? {
-                return Ok(reply);
-            }
         }
         if name == "logs.read" {
             let mut runner = Runner::new(&self.config, Some(&self.masker));
@@ -298,11 +300,7 @@ impl Host {
         }
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         runner.stream_masker = Some(&self.masker);
-        if let Some(ms) = args["when"]["timeout_ms"].as_u64() {
-            runner.timeout = runner
-                .timeout
-                .max(Duration::from_millis(ms.saturating_add(2000)));
-        }
+        runner.allow_condition_time(&args);
         Ok(runner.typed(action, &args).unwrap_or_else(|r| r))
     }
 

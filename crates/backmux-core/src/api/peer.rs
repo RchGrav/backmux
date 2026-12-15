@@ -4,6 +4,7 @@ use super::{
     native::{Output, Runner},
     Reply,
 };
+use serde_json::{json, Value};
 use std::{process::Command, sync::OnceLock};
 
 pub type PeerResolver = fn(&str) -> Result<Command, i32>;
@@ -58,44 +59,65 @@ impl Runner<'_> {
     }
 }
 
+/// Machine administration edits a local registration. Other actions with a
+/// machine selector run on that owner. Discovery uses this same distinction.
+pub(super) fn routes_to_owner(action: &Value) -> bool {
+    action["group"] != "remote" && action["inputSchema"]["properties"].get("machine").is_some()
+}
+
 impl super::Host {
-    /// A one-shot owner connection cannot retain a follow handle. Keep the
-    /// existing live stream and reverse-link paths for qualified targets.
-    pub(super) fn owner_read(
+    pub(super) fn dispatch_owner(
         &mut self,
+        action: &Value,
         name: &str,
-        args: &serde_json::Value,
+        args: &Value,
         background: bool,
     ) -> Result<Option<Reply>, super::Error> {
-        let target = args["target"].as_str().unwrap();
-        let selected = args["machine"].as_str();
-        let (target, machine, explicit) = match (target.split_once('@'), selected) {
-            (Some(_), Some(_)) => {
-                return Err(super::catalog::invalid("Choose one machine for this read."))
+        use super::catalog::invalid;
+        let history = matches!(name, "logs.read" | "logs.search" | "message.received");
+        let qualified = if history
+            || action["group"] == "tui"
+            || matches!(name, "process.info" | "process.observe")
+        {
+            args["target"]
+                .as_str()
+                .and_then(|token| token.split_once('@'))
+        } else {
+            None
+        };
+        let (machine, target) = match (qualified, args["machine"].as_str()) {
+            (Some(_), Some(_)) if action["group"] == "tui" => {
+                return Ok(Some(Reply::fail(
+                    "invalid_target",
+                    "Choose one machine for a screen action.",
+                    "resolve",
+                )))
             }
-            (None, Some(machine)) if machine != "local" => (target, machine, true),
+            (Some(_), Some(_)) => return Err(invalid("Choose one machine for this action.")),
+            (None, Some(machine)) if machine != "local" => (machine, None),
             (Some((target, machine)), None)
-                if self.config.control && !self.config.caller_sandbox.sandboxed =>
+                if self.config.control && (!history || !self.config.caller_sandbox.sandboxed) =>
             {
-                (target, machine, false)
+                (machine, Some(target))
             }
             _ => return Ok(None),
         };
-        if target.is_empty() || target.starts_with('-') || target.contains('@') {
-            return Err(super::catalog::invalid("Select a process on one machine."));
+        if target.is_some_and(|t| t.is_empty() || t.starts_with('-')) || machine.contains('@') {
+            return Err(invalid("Select a process on one machine."));
         }
-        if args["follow"] == true {
-            if explicit {
-                return Err(super::catalog::invalid(
+        // One request cannot retain a remote follow handle after disconnect.
+        if name == "logs.read" && args["follow"] == true {
+            if target.is_none() {
+                return Err(invalid(
                     "Use target@machine without the machine field to follow a remote log.",
                 ));
             }
             return Ok(None);
         }
-        let runner = Runner::new(&self.config, Some(&self.masker));
+        let mut runner = Runner::new(&self.config, Some(&self.masker));
         let command = match runner.peer_command(machine) {
             Ok(Some(command)) => command,
-            Ok(None) if !explicit => return Ok(None),
+            Ok(None) if target.is_some() && (history || name == "process.info") => return Ok(None),
             Ok(None) => {
                 return Ok(Some(Reply::fail(
                     "peer_unavailable",
@@ -106,18 +128,45 @@ impl super::Host {
             Err(r) => return Ok(Some(r)),
         };
         let mut request = args.clone();
-        request["target"] = serde_json::json!(target);
-        if background {
-            let machine = machine.to_owned();
-            let name = name.to_owned();
-            return self
-                .background(move |job| job.owner_action(command, &machine, &name, request))
-                .map(Some);
+        request.as_object_mut().unwrap().remove("machine");
+        if let Some(token) = target {
+            request["target"] = json!(token);
         }
-        Ok(Some(
-            runner
-                .owner_action(command, machine, name, request)
-                .unwrap_or_else(|r| r),
-        ))
+        let execution = if name == "wait" && request["target"].is_object() {
+            match runner.bind_exit(&request) {
+                Ok(wait) => wait.map(|w| w.wanted),
+                Err(r) => return Ok(Some(r)),
+            }
+        } else {
+            None
+        };
+        let owner = machine.to_owned();
+        let operation = name.to_owned();
+        let expected = execution.clone();
+        let run = move |job: &Runner<'_>| {
+            let reply = job.owner_action(command, &owner, &operation, request)?;
+            if let Some(reference) = expected {
+                if reply.body["status"] == "ok"
+                    && reply.body["data"]["execution"] != json!(reference)
+                {
+                    return Err(Reply::fail(
+                        "invalid_output",
+                        "The owner did not confirm the requested execution.",
+                        "wait",
+                    ));
+                }
+            }
+            Ok(reply)
+        };
+        if background && name != "agent.list" {
+            let mut reply = self.background(run)?;
+            reply.body["data"]["machine"] = json!(self.masker.mask_str(machine));
+            if let Some(reference) = execution {
+                reply.body["data"]["execution"] = json!(reference);
+            }
+            return Ok(Some(reply));
+        }
+        runner.allow_condition_time(args);
+        Ok(Some(run(&runner).unwrap_or_else(|r| r)))
     }
 }

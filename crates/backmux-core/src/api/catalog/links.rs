@@ -1,21 +1,39 @@
 //! Each binding names an input argument and its source in a successful
 //! reply. Links describe values, never authority to use a reference.
-use super::Config;
+use super::{super::peer::routes_to_owner, Config};
 use serde_json::{json, Value};
 
 impl Config {
-    pub(super) fn result_links(&self, name: &str) -> Vec<Value> {
+    pub(super) fn result_links(&self, source: &Value) -> Vec<Value> {
+        let name = source["name"].as_str().unwrap();
+        let carries_owner = self.control && routes_to_owner(source);
         let mut links = Vec::new();
         let mut link = |action: &str, lifetime: &str, arguments: Value| {
-            if self.action(action).is_ok() {
-                links.push(json!({"action":action,"lifetime":lifetime,"arguments":arguments}));
+            if let Ok(destination) = self.action(action) {
+                let mut item = json!({"action":action,"lifetime":lifetime,"arguments":arguments});
+                if carries_owner {
+                    if routes_to_owner(destination) {
+                        item["optionalArguments"] = json!({"machine":"data.machine"});
+                    } else {
+                        item["scope"] = json!("local");
+                    }
+                }
+                links.push(item);
             }
         };
         match name {
             "mcp.add" | "mcp.rm" => link("mcp.list", "registry", json!({})),
-            "agent.install" => link("agent.auth","machine",json!({"machine":"data.machine","harness":"data.harness"})),
-            "remote.check" => link("remote.link","machine",json!({"machine":"data.machine"})),
-            "remote.link" => link("remote.unlink","machine",json!({"machine":"data.machine"})),
+            "agent.install" => link(
+                "agent.auth",
+                "machine",
+                json!({"machine":"data.machine","harness":"data.harness"}),
+            ),
+            "remote.check" => link("remote.link", "machine", json!({"machine":"data.machine"})),
+            "remote.link" => link(
+                "remote.unlink",
+                "machine",
+                json!({"machine":"data.machine"}),
+            ),
             "remote.list" => link(
                 "remote.color",
                 "machine",
@@ -65,6 +83,11 @@ impl Config {
                 link(next, "process", json!({"target":"data.process"}));
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
+            "process.list" => link(
+                "process.observe",
+                "process",
+                json!({"target":"data.records[].id"}),
+            ),
             "process.top" => {
                 link(
                     "process.observe",
@@ -172,15 +195,6 @@ impl Config {
         ) {
             for action in ["process.end", "process.stop", "process.kill"] {
                 link(action, "execution", json!({"target":"data.execution"}));
-            }
-        }
-        if self.control && matches!(name, "logs.read" | "logs.search" | "message.received") {
-            for item in &mut links {
-                if item["action"] == "wait" {
-                    item["scope"] = json!("local");
-                } else {
-                    item["optionalArguments"] = json!({"machine":"data.machine"});
-                }
             }
         }
         links

@@ -1,4 +1,5 @@
 """Verify owner selection with identical names in two Backmux stores."""
+import json
 import os
 from pathlib import Path
 import select
@@ -53,6 +54,7 @@ def peer_reads(client, env):
         assert detail["data"]["machine"] == "box", detail
     finally:
         log.unlink()
+    restored_wait(client, env, remote, linked)
     cancel_peer_read(client)
 
 
@@ -80,3 +82,61 @@ def cancel_peer_read(client):
     finally:
         os.close(gate)
         client.action("remote.rm", machine="blocked")
+
+
+def restored_wait(client, env, snapshot, page):
+    from mcp_driver import Client
+
+    selected = client.action("process.observe", machine="box", target="samejob")
+    assert client.action("process.observe", target="samejob@box") == selected
+    rows = client.action("process.list", machine="box", name="samejob")
+    assert client.linked_action("process.list", rows, "process.observe", "process") == selected
+    spec = json.loads(client.tool("backmux_describe", target="backmux", action="process.observe"))
+    for link in spec["resultLinks"]:
+        if link["action"] in ("process.end", "process.stop", "process.kill"):
+            assert link["scope"] == "local", link
+    wanted = selected["data"]["execution"]
+    assert wanted == snapshot["data"]["execution"]
+    cli("set", "samejob", "args", "--", "-c", "exit 23", env=env)
+    owner = Client("--control", env=env)
+    try:
+        recalled = owner.action("process.recall", target="samejob", expect="error")
+        current = recalled["data"]["execution"]
+        assert current["process"] == wanted["process"] and current != wanted
+    finally:
+        owner.close()
+
+    reader = Client("--control")
+    try:
+        done = reader.action("wait", machine="box", target=wanted)
+        assert done["data"]["execution"] == wanted and done["data"]["historical"], done
+        assert done["data"]["exit_code"] == 0 and done["data"]["machine"] == "box", done
+        for source, reply in [("process.observe", selected), ("logs.read", snapshot),
+                              ("logs.search", page), ("wait", done)]:
+            assert reader.linked_action(source, reply, "wait", "execution") == done
+        job = reader.action("wait", machine="box", target=current, background=True, expect="accepted")
+        assert job["data"]["execution"] == current and job["data"]["machine"] == "box", job
+        result = reader.follow(job["data"]["id"])
+        assert result["data"]["execution"] == current and result["data"]["exit_code"] == 23, result
+        other = dict(wanted, store="0123456789abcdef")
+        mismatch = reader.action("wait", machine="box", target=other, expect="error")
+        assert mismatch["error"]["code"] == "store_changed", mismatch
+        assert mismatch["data"]["machine"] == "box" and mismatch["data"]["execution"] == other
+        wrong_completion(reader, wanted, current)
+        wrong = reader.action("wait", target=wanted, expect="error")
+        assert wrong["error"]["code"] == "store_changed", wrong
+    finally:
+        reader.close()
+
+
+def wrong_completion(reader, wanted, current):
+    # Simulate an owner that returns the replacement launch for the old reference.
+    body = dict(status="ok", data=dict(exit_code=23, execution=current))
+    response = json.dumps(dict(jsonrpc="2.0", id=2, result=dict(structuredContent=body)))
+    script = 'read -r init; read -r ready; read -r call; echo "$1"'
+    reader.action("remote.add", machine="stale", command=["sh", "-c", script, "owner", response])
+    try:
+        error = reader.action("wait", machine="stale", target=wanted, expect="error")
+        assert error["error"]["code"] == "invalid_output" and "exit_code" not in error["data"], error
+    finally:
+        reader.action("remote.rm", machine="stale")

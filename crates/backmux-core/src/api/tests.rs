@@ -345,6 +345,12 @@ fn result_links_supply_required_inputs_for_visible_actions() {
                 .unwrap();
             let schema = &target["inputSchema"];
             let inputs = link["arguments"].as_object().unwrap();
+            if let Some(optional) = link["optionalArguments"].as_object() {
+                for key in optional.keys() {
+                    assert!(schema["properties"].get(key).is_some(), "{link}");
+                    assert!(!inputs.contains_key(key), "{link}");
+                }
+            }
             for key in inputs.keys() {
                 assert!(schema["properties"].get(key).is_some(), "{link}");
             }

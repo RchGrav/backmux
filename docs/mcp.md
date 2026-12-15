@@ -89,7 +89,7 @@ Some action descriptions include `resultLinks`. Each link names a related action
 For example, the link from `process.observe` to `wait` maps `target` to `data.execution`.
 Pass the whole execution reference. Skip a link if a source field is missing or null.
 For a path such as `data.layouts[].name`, choose one array entry.
-Copy each `optionalArguments` binding when its source is present. This preserves the owning machine on linked log and message reads.
+Copy each `optionalArguments` binding when its source is present. This preserves the owning machine across related actions.
 Skip links with `scope` set to `local` when the source names a remote machine.
 Use the same machine and store. Check the action's prerequisites before calling it.
 
@@ -472,6 +472,12 @@ Replace the example reference with the saved object.
 ```
 
 A local background exit wait also returns `data.execution` when Backmux can identify the launch before accepting the wait.
+With `--control`, use `process.observe` with `target@machine` or a separate `machine` field.
+Save `data.machine` with `data.execution`. On a new connection pass both to `wait` as `machine` and `target`.
+A background wait echoes the supplied execution and machine at acceptance. Read the final result on the connection that accepted the operation.
+If the selected owner uses another store, the wait returns `store_changed`.
+The calling host returns `invalid_output` if a successful reply fails to identify the requested execution.
+
 The host checks the current caller's access again on a new connection.
 The reference carries no access rights.
 An unstarted or older record can have no execution ID.

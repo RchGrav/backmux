@@ -53,30 +53,6 @@ impl Runner<'_> {
         let field = |k: &str| x[k].as_str().unwrap_or_default().to_owned();
         let mut args = vec![];
         let mut input = None;
-        if matches!(
-            a["group"].as_str(),
-            Some("workspace" | "tui" | "layout" | "records")
-        ) || matches!(name, "process.list" | "process.info" | "process.observe")
-        {
-            if let Some(machine) = x["machine"].as_str().filter(|m| *m != "local") {
-                if a["group"] == "tui" && field("target").contains('@') {
-                    return Err(Reply::fail(
-                        "invalid_target",
-                        "Choose one machine for a screen action.",
-                        "resolve",
-                    ));
-                }
-                return self.peer_action(machine, name, x.clone());
-            }
-            if a["group"] == "tui" && cfg.control {
-                if let Some((target, owner)) = x["target"].as_str().and_then(|t| t.split_once('@'))
-                {
-                    let mut args = x.clone();
-                    args["target"] = json!(target);
-                    return self.peer_action(owner, name, args);
-                }
-            }
-        }
         if a["group"] == "sandbox" {
             return self.administrative(name, x);
         }

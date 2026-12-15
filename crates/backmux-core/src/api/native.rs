@@ -106,6 +106,14 @@ impl<'a> Runner<'a> {
         }
     }
 
+    pub(super) fn allow_condition_time(&mut self, args: &Value) {
+        if let Some(ms) = args["when"]["timeout_ms"].as_u64() {
+            self.timeout = self
+                .timeout
+                .max(Duration::from_millis(ms.saturating_add(2000)));
+        }
+    }
+
     pub fn run(&self, args: &[String], stdin: Option<&str>) -> Result<Output, Error> {
         self.config.check(args)?;
         self.execute(args, stdin)

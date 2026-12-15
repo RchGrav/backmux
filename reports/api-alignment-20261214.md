@@ -386,3 +386,17 @@ Remaining work includes live linked log streams, reverse-only forwarding, compat
 ### Next goal
 
 Preserve the selected store and execution across the remaining linked operations. Check how clients consume discovery links when an action only accepts local references. Exercise cancellation and reconnect with real owner connections. Keep handles bound to the host that owns them. Verify typed results and caller masking before exposing the same operations to scripting.
+
+## Owner selection and restored waits, December 15
+
+At 624cfb42 an explicit remote wait recovered a previous exit after recall and reconnection. The discovery link from process.observe lost the machine and the same wait failed with store_changed. Log links incorrectly limited waits to local targets.
+
+The host now resolves the saved command before accepting a background owner action. Discovery uses the same rule for all machine selectors. The remote group manages registrations locally. Other actions with a machine selector use the owner. Links carry data.machine to compatible actions and flag local-only destinations. The process list links to observation. A background wait echoes a supplied execution at acceptance. A successful reply must confirm that exact execution.
+
+Two stores had jobs with the same name. A new client followed links from observation, log snapshots, search and wait after the owner recalled its job. The original exit was 0 and the replacement exit was 23. A simulated owner returning the replacement for the old reference produced invalid_output. A different store returned store_changed. A 122×38 ruler image captured both waits and their historical flags beside the simulated ACP interface.
+
+Linux verification passed both builds, 77 focused Rust tests, nine MCP regressions, lint, diff checks and strict application Clippy. Strict core Clippy retained the same 10 diagnostics. No physical SSH or macOS run.
+
+### Next goal
+
+Carry live log events from the registered owner through one open connection. Keep operation handles local to each host. Check the execution at the owner, mask output across chunk boundaries, verify cancellation and handle transport loss without switching to a later launch. Test older owners and the reverse-only path separately. Check owner deadlines on long background waits. Keep the recording branch independent.

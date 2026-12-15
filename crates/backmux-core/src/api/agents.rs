@@ -37,13 +37,6 @@ impl Host {
             return Err(failed("No local broker store."));
         }
         if name == "agent.list" {
-            if let Some(machine) = x["machine"].as_str().filter(|m| *m != "local") {
-                return Runner::new(&self.config, Some(&self.masker)).peer_action(
-                    machine,
-                    name,
-                    x.clone(),
-                );
-            }
             return Ok(Reply::ok(json!({"brokers":running_brokers(store)})));
         }
         let broker = x["broker"].as_str().unwrap();

@@ -58,25 +58,13 @@ impl Runner<'_> {
         Ok(reply["result"].clone())
     }
 
-    pub fn peer_action(&self, machine: &str, name: &str, args: Value) -> Result<Reply, Reply> {
-        let command = self.peer_command(machine)?.ok_or_else(|| {
-            Reply::fail(
-                "peer_unavailable",
-                "A registered machine command is required for remote MCP.",
-                "peer",
-            )
-        })?;
-        self.owner_action(command, machine, name, args)
-    }
-
     pub(crate) fn owner_action(
         &self,
         command: std::process::Command,
         machine: &str,
         name: &str,
-        mut args: Value,
+        args: Value,
     ) -> Result<Reply, Reply> {
-        args.as_object_mut().unwrap().remove("machine");
         let result = self.exchange(
             command,
             "backmux_call",
