@@ -72,6 +72,26 @@ For native commands, request `cli.VERB` from `backmux_describe`. Pass each argum
 
 For upstream tools, use `{"target":"server/tool","arguments":{}}`. An upstream tool named `peek` keeps its server prefix.
 
+### Reuse a result
+
+Some action descriptions include `resultLinks`. Each link names a related action and maps its input arguments to fields in a reply.
+For example, the link from `process.observe` to `wait` maps `target` to `data.execution`.
+Pass the whole execution reference. Skip a link if a source field is missing or null.
+For a path such as `data.layouts[].name`, choose one array entry.
+Use the same machine and store. Check the action's prerequisites before calling it.
+
+| Lifetime | When the value is usable |
+| --- | --- |
+| `operation` | On the same host until the host closes or evicts the completed operation. |
+| `search` | On the same host until the search or host closes. Use the latest cursor after an edit. |
+| `execution` | Across connections while the store retains evidence for that execution. |
+| `recording` | Across connections while the referenced recording remains available. |
+| `session` | While the broker's recorded session segment remains available. |
+| `layout` | A name selects the current saved layout. Renaming or replacing the layout can change the result. |
+
+Links describe possible calls. For pagination, prefer the reply's `next` instructions.
+Check `done` and `failed` before saving a search.
+
 ## Choose a task
 
 | Group | Operations and effects |

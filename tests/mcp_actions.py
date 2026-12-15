@@ -56,7 +56,7 @@ def discovery():
     alias = json.loads(cli("bmux", "bmux.help", '{"method":"bmux.sessions.changes"}'))
     assert alias["action"] == "agent.changes"
     shared = json.loads(client.tool("backmux_describe", target="backmux", action=alias["action"]))
-    for field in ("inputSchema", "example", "returns"):
+    for field in ("inputSchema", "example", "returns", "resultLinks"):
         assert alias[field] == shared[field], alias
     client.invalid(action="bmux.help")
 
@@ -219,7 +219,7 @@ def investigations():
     assert row["kind"] == "screen" and row["text"] == "L05"
     excluded = read(command="exclude", occurrence=row["occurrence"])
     assert excluded["matches"] == 0 and excluded["examples"] == [row["occurrence"]]
-    bookmark = action("recording.search.save", id=handle)["data"]["bookmark"]
+    saved_search = action("recording.search.save", id=handle)
     assert read(command="undo")["rows"] == [row]
     assert read(region={"row": 5, "col": 34})["state"] == "no_matches"
     assert read(region={"row": 12, "col": 53})["state"] == "no_region"
@@ -233,14 +233,17 @@ def investigations():
 
     reader = Client("--control")
     try:
-        restored = reader.action("recording.search.restore", bookmark=bookmark)["data"]["id"]
+        restored = reader.linked_action("recording.search.save", saved_search,
+                                        "recording.search.restore", "recording")["data"]["id"]
         assert restored != handle
         reader.action("recording.search.close", id=handle, expect="error")
         saved = reader.action("recording.search.read", id=restored, until="complete", wait_ms=5000)["data"]
         assert saved["examples"] == [row["occurrence"]] and saved["matches"] == 0
         assert saved["bounds"] == page["bounds"]
         reader.action("recording.search.close", id=restored)
-        frame = reader.action("recording.reconstruct", occurrence=row["occurrence"], cols=120, rows=45)["data"]
+        frame = reader.linked_action("recording.search.read", {"data": page},
+                                     "recording.reconstruct", "recording",
+                                     index=page["selected"], cols=120, rows=45)["data"]
         assert frame["cols"] == 60 and frame["rows"] == 16
         assert frame["lines"][1:11] == [f"L{i:02}" for i in range(5, 15)]
     finally:
@@ -302,6 +305,8 @@ def workspace():
     assert listing["cli_status"] == 0 and listing["stderr"] == ""
     rows = {row["name"]: row for row in listing["layouts"]}
     assert set(rows) == {"linked", "old"}, rows
+    assert client.linked_action("layout.list", {"data": listing}, "layout.show", "layout",
+                                index=listing["layouts"].index(rows["linked"]))["data"] == linked
     assert rows["linked"]["panes"] == 1 and rows["linked"]["processes"] == len(linked["panes"])
     assert rows["linked"]["format_supported"] and rows["linked"]["startup_zone"] == 4
     assert rows["linked"]["saved_utc"] and "private-launch-data" not in json.dumps(listing)

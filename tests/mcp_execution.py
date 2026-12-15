@@ -68,7 +68,8 @@ def restored_wait():
     restored = Client("--broker")
     try:
         ref = json.loads(saved)
-        old = restored.action("wait", target=ref)["data"]
+        old = restored.linked_action("process.observe", {"data": {"execution": ref}},
+                                     "wait", "execution")["data"]
         assert old["historical"] and old["exit_code"] == 19 and old["execution"] == ref, old
         current = restored.action("wait", target=target)["data"]
         assert not current["historical"] and current["exit_code"] == 42

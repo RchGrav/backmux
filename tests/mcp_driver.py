@@ -67,6 +67,21 @@ class Client:
         assert png.startswith(b"\x89PNG\r\n\x1a\n") and png.endswith(b"IEND\xaeB`\x82")
         return png
 
+    def linked_action(self, source, reply, destination, lifetime, index=0, **options):
+        spec = json.loads(self.tool("backmux_describe", target="backmux", action=source))
+        link = next(item for item in spec["resultLinks"] if item["action"] == destination)
+        assert link["lifetime"] == lifetime, link
+        for key, path in link["arguments"].items():
+            value = reply
+            for field in path.split("."):
+                if field.endswith("[]"):
+                    value = value[field[:-2]][index]
+                else:
+                    value = value[field]
+            assert value is not None, path
+            options[key] = value
+        return self.action(link["action"], **options)
+
     def follow(self, handle):
         cursor = "1"
         while True:

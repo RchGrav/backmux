@@ -1,0 +1,72 @@
+//! Each binding names an input argument and its source in a successful
+//! reply. Links describe values, never authority to use a reference.
+use super::Config;
+use serde_json::{json, Value};
+
+impl Config {
+    pub(super) fn result_links(&self, name: &str) -> Vec<Value> {
+        let mut links = Vec::new();
+        let mut link = |action: &str, lifetime: &str, arguments: Value| {
+            if self.action(action).is_ok() {
+                links.push(json!({"action":action,"lifetime":lifetime,"arguments":arguments}));
+            }
+        };
+        match name {
+            "process.launch" | "process.observe" | "process.stats" | "wait" => {
+                link("wait", "execution", json!({"target":"data.execution"}));
+            }
+            "layout.list" => link(
+                "layout.show",
+                "layout",
+                json!({"name":"data.layouts[].name"}),
+            ),
+            "operation.read" | "operation.cancel" => {
+                link(
+                    "operation.read",
+                    "operation",
+                    json!({"id":"data.id","cursor":"cursor"}),
+                );
+                if name == "operation.read" {
+                    link("operation.cancel", "operation", json!({"id":"data.id"}));
+                }
+            }
+            "recording.search.open" | "recording.search.restore" | "recording.search.read" => {
+                link(
+                    "recording.search.read",
+                    "search",
+                    json!({"id":"data.id","cursor":"cursor"}),
+                );
+                link("recording.search.close", "search", json!({"id":"data.id"}));
+                if name == "recording.search.read" {
+                    link("recording.search.save", "search", json!({"id":"data.id"}));
+                    link(
+                        "recording.reconstruct",
+                        "recording",
+                        json!({"occurrence":"data.rows[].occurrence"}),
+                    );
+                }
+            }
+            "recording.search.save" => link(
+                "recording.search.restore",
+                "recording",
+                json!({"bookmark":"data.bookmark"}),
+            ),
+            "agent.history" | "agent.events" | "agent.changes" => {
+                let reference = if name == "agent.history" {
+                    "data.sessions[]"
+                } else {
+                    "data.reference"
+                };
+                for action in ["agent.events", "agent.changes"] {
+                    link(
+                        action,
+                        "session",
+                        json!({"broker":"data.broker","reference":reference}),
+                    );
+                }
+            }
+            _ => {}
+        }
+        links
+    }
+}

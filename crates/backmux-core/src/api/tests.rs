@@ -312,8 +312,44 @@ fn local_discovery_describes_the_method_and_rejects_silent_defaults() {
         .unwrap();
     assert_eq!(desc["name"], method);
     assert_eq!(desc["action"], "agent.changes");
-    for key in ["inputSchema", "example", "returns"] {
+    for key in ["inputSchema", "example", "returns", "resultLinks"] {
         assert_eq!(desc[key], action[key]);
+    }
+}
+
+#[test]
+fn result_links_supply_required_inputs_for_visible_actions() {
+    let config = Config {
+        control: true,
+        verbs: vec!["run".into(), "acp".into(), "layout".into()],
+        ..Config::default()
+    };
+    let launch = config.describe_action("process.launch").unwrap();
+    assert_eq!(
+        launch["resultLinks"][0],
+        json!({
+            "action":"wait","lifetime":"execution","arguments":{"target":"data.execution"}
+        })
+    );
+    for spec in config.actions() {
+        let Some(links) = spec["resultLinks"].as_array() else {
+            continue;
+        };
+        for link in links {
+            let target = config
+                .describe_action(link["action"].as_str().unwrap())
+                .unwrap();
+            let schema = &target["inputSchema"];
+            let inputs = link["arguments"].as_object().unwrap();
+            for key in inputs.keys() {
+                assert!(schema["properties"].get(key).is_some(), "{link}");
+            }
+            if let Some(required) = schema["required"].as_array() {
+                for key in required {
+                    assert!(inputs.contains_key(key.as_str().unwrap()), "{link}");
+                }
+            }
+        }
     }
 }
 
