@@ -95,7 +95,7 @@ Read or change user defaults in ~/.config/backmux/config.
     Last export destination folder remembered by Save Export.
 
   export-speed <n>
-    Initial HTML playback speed for Save Export: 0, or 0.001 to 1000
+    Save Export starts HTML playback at 0 or at 0.0001 to 100
     (positive or negative). Default is 1.000.
 
   export-font-size fit|8..128

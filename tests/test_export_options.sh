@@ -106,6 +106,17 @@ grep -q "const packed='" "$TEST_ROOT/jog.html" || fail "missing compressed playe
 grep -q '−100×' "$TEST_ROOT/jog.html" || fail "missing -100x jog bound"
 grep -q '+1.00×' "$TEST_ROOT/jog.html" || fail "missing jog speed readout"
 
+for speed in 0.0001 -0.0001 100 -100; do
+  file="$TEST_ROOT/rate-$speed.html"
+  "$BM" manager export plainrec html "$file" --speed "$speed" || fail "export at $speed"
+  grep -Fq "\"speed\":$speed," "$file" || fail "speed $speed changed"
+done
+"$BM" config set export-speed -0.0001 >/dev/null || fail "config slow speed"
+[ "$("$BM" config get export-speed)" = "-0.0001" ] || fail "rounded slow speed"
+for rate in 0.00009 -100.1; do
+  if "$BM" config set export-speed "$rate" 2>/dev/null; then fail "accepted $rate"; fi
+done
+
 # 7. Terminal behavior metadata: mouse reporting & agent harness.
 "$BM" manager export mouserec html "$TEST_ROOT/mouse.html" || fail "mouse html export"
 grep -q 'data-mouse-reporting="on"' "$TEST_ROOT/mouse.html" || fail "mouserec missing data-mouse-reporting=on"
@@ -120,7 +131,7 @@ for bad in \
   "html $TEST_ROOT/bad1.html --font-size 7" \
   "html $TEST_ROOT/bad2.html --font-size 200" \
   "html $TEST_ROOT/bad3.html --speed 2000" \
-  "html $TEST_ROOT/bad4.html --speed 0.0001" \
+  "html $TEST_ROOT/bad4.html --speed 0.00009" \
   "html $TEST_ROOT/bad5.html --controls 999" \
   "html $TEST_ROOT/bad6.html --controls playback," \
   "html $TEST_ROOT/bad6b.html --controls bogus"; do
@@ -197,8 +208,8 @@ fi
 "$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "did not return to Save Export"; }
 "$BM" peek mgr | grep -q 'out/exports' || { "$BM" peek mgr >&2; fail "Destination did not update to out/exports"; }
 
-# Change Speed (2.5), Font (64), untick CRT, tick Autoplay, then Save.
-"$BM" send mgr -k Tab -k Tab -k C-u --text '2.5' -k Tab -k C-u --text '64' -k Tab ' ' -k Tab ' ' || fail "edit HTML playback prefs failed"
+# Change Speed (0.0001), Font (64), untick CRT, tick Autoplay, then Save.
+"$BM" send mgr -k Tab -k Tab -k C-u --text '0.0001' -k Tab -k C-u --text '64' -k Tab ' ' -k Tab ' ' || fail "edit HTML playback prefs failed"
 "$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || fail "Autoplay did not tick"
 # Keep the terminal as the initial view. Add wide and omit the search worker.
 "$BM" send mgr -k Tab -k Tab -k Tab -k Tab ' ' -k Tab ' ' || fail "select wide and disable search"
@@ -206,20 +217,21 @@ fi
 "$BM" send mgr -k Enter || fail "save export failed"
 "$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "TUI export did not complete"; }
 [ -s "$TEST_ROOT/out/exports/short.html" ] || fail "exported HTML missing in new folder"
+grep -Fq '"speed":0.0001,' "$TEST_ROOT/out/exports/short.html" || fail "rounded TUI speed"
 grep -q 'data-views="11"' "$TEST_ROOT/out/exports/short.html" || fail "TUI did not include classic and wide"
 grep -q '"filter":false' "$TEST_ROOT/out/exports/short.html" || fail "TUI did not omit search"
 grep -q 'export-dest .*out/exports' "$HOME/.config/backmux/config" || fail "export-dest not persisted in config"
 [ "$("$BM" config get export-crt)" = "off" ] || fail "export-crt off was not persisted after successful save"
-[ "$("$BM" config get export-speed)" = "2.500" ] || fail "export-speed 2.500 was not persisted"
+[ "$("$BM" config get export-speed)" = "0.0001" ] || fail "export-speed 0.0001 was not persisted"
 [ "$("$BM" config get export-font-size)" = "64" ] || fail "export-font-size 64 was not persisted"
 [ "$("$BM" config get export-autoplay)" = "on" ] || fail "export-autoplay on was not persisted"
 
-# Reopen Save Export and verify non-CRT settings (2.500, 64, [x] Autoplay) loaded back into dialog.
+# Reopen Save Export and verify non-CRT settings (0.0001, 64, [x] Autoplay) loaded back into dialog.
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "dismiss export complete"
 "$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "reopen clip"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Choose a file type' --timeout 5000 >/dev/null || fail "reopen format"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "saved Autoplay not loaded back"; }
-"$BM" peek mgr | grep -q '2.500' || { "$BM" peek mgr >&2; fail "saved speed 2.500 not loaded back"; }
+"$BM" peek mgr | grep -q '0.0001' || { "$BM" peek mgr >&2; fail "saved speed 0.0001 not loaded back"; }
 "$BM" peek mgr | grep -q '64' || { "$BM" peek mgr >&2; fail "saved font 64 not loaded back"; }
 "$BM" end mgr >/dev/null 2>&1 || true
 

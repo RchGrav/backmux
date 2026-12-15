@@ -166,7 +166,7 @@ or open the reusable Folder Browser (`Select Folder`) with `[ Browse… ]`.
 `Select Folder` supports pasted paths, `Tab` path completion, `Left` or
 `Backspace` for parent folder, `PgUp`/`PgDn` scrolling, hidden folders, and
 `New Folder`. For HTML exports, Save Export configures initial playback
-speed (`0`, or `0.001` to `1000` forward or reverse), initial font size
+speed (`0`, or `0.0001` to `100` forward or reverse), initial font size
 (`Fit` or `8` to `128`), CRT view, Autoplay, and Loop playback. It also
 toggles each of the seven Visible Player Controls (`Playback controls`,
 `Scrubbing bar`, `Playback speed`, `Jog control`, `Font size`, `Time

@@ -12,6 +12,11 @@ a plus to move in to the glass and back out again. The display icon switches
 between Terminal, Classic, Studio and Wide. Open Settings for finer control
 over the angle, zoom and signal. Wheel through recorded history on the image.
 
+In **Settings**, drag **Jog** left to reverse or right to play forward.
+The center pauses. Move just past center for 0.0001×. The wide zones at
+−1× and +1× hold normal speed. Both ends reach 100×. Below 0.01× the
+clock shows elapsed time to six decimal places.
+
 ## Choose what to ship
 
 ```sh
@@ -24,10 +29,10 @@ settings, the complete files measured as follows.
 
 | Included views | Search | Bytes |
 | --- | --- | ---: |
-| Terminal | Off | 69,839 |
-| Terminal | On | 80,649 |
-| Terminal and Classic | On | 99,661 |
-| All four | On | 101,950 |
+| Terminal | Off | 70,543 |
+| Terminal | On | 81,357 |
+| Terminal and Classic | On | 100,365 |
+| All four | On | 102,658 |
 
 The demo also includes a [starting camera position](scene.json), autoplay
 and looping. To rebuild it from the repository root with the libth submodule

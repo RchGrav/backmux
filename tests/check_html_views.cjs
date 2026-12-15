@@ -50,6 +50,41 @@ async function check() {
         await page.locator('[data-view]').selectOption('terminal');
         assert.equal((await call('getState')).crt, false);
         assert(!(await page.locator('[data-case]').isVisible()));
+        // Exercise the real slider on both sides of pause, including its thumb width.
+        await page.locator('[data-settings]').click();
+        const jog = page.locator('[data-jog]');
+        const track = await jog.boundingBox();
+        await call('seek', 4);
+        const x = track.x + track.width / 2, y = track.y + track.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        const dragTo = async (offset, expected) => {
+            await page.mouse.move(x + offset, y);
+            const state = await call('getState');
+            assert.equal(state.speed, expected);
+            assert.equal(state.playing, expected !== 0);
+        };
+        await dragTo(0, 0);
+        for (const sign of [1, -1]) {
+            await dragTo(4 * sign, sign * .0001);
+            const start = (await call('getState')).elapsed;
+            await page.waitForFunction(([at, dir]) =>
+                (THPlayer.first().getState().elapsed - at) * dir > .000001, [start, sign], { timeout: 3000 });
+            assert.match(await page.locator('[data-time]').textContent(), /\.\d{6}$/);
+            assert.equal(await page.locator('[data-jog-speed]').textContent(), (sign > 0 ? '+' : '−') + '0.0001×');
+            await dragTo(0, 0);
+            for (const pos of [.455, .5, .545]) {
+                await dragTo((track.width - 16) / 2 * pos * sign, sign);
+            }
+            await dragTo(0, 0);
+        }
+        await page.mouse.up();
+        await call('setJog', -.0001);
+        assert.equal((await call('getState')).speed, -.0001);
+        await call('setJog', 0);
+        assert.equal((await call('getState')).playing, false);
+        await page.keyboard.press('Escape');
+        await call('setSpeed', 1);
         await page.locator('[data-find]').click();
         await page.keyboard.type('nyan');
         await page.waitForFunction(

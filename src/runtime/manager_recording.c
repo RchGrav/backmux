@@ -308,15 +308,14 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             else if (!strcmp(argv[i], "--speed")) {
                 if (i + 1 >= argc) {
                     free(pres_buf);
-                    fputs("backmux: error: --speed requires a value (0, or 0.01..100 with optional -)\n", stderr);
+                    fputs("backmux: error: --speed requires a value (0, or 0.0001..100 with optional -)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 char *end = NULL;
                 double v = strtod(argv[++i], &end);
-                double mag = fabs(v);
-                if (!end || end == argv[i] || *end || !isfinite(v) || mag > 100.0 || (v != 0.0 && mag < 0.01)) {
+                if (!end || end == argv[i] || *end || !backmux_export_speed_valid(v)) {
                     free(pres_buf);
-                    fputs("backmux: error: --speed must be 0 or between 0.01 and 100 (positive or negative)\n", stderr);
+                    fputs("backmux: error: --speed must be 0 or between 0.0001 and 100 (positive or negative)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 html_opts.initial_speed = v;

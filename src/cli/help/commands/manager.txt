@@ -86,7 +86,7 @@ export. Choose a file type with Up or Down, then press Enter. On Save
 Export, type a name before the extension or enter a full filename. Set
 Destination or open Select Folder with [ Browse… ]. It supports pasted
 paths, Tab completion, hidden folders and New Folder. For HTML, set initial
-playback speed (0 or 0.001..1000), initial font size (Fit or 8..128),
+playback speed (0 or 0.0001..100), initial font size (Fit or 8..128),
 CRT view, Autoplay, Loop playback, and Visible Player Controls. A save
 remembers these choices and the destination. In the full dialog, choose
 which monitors and whether to include search for this export. HTML

@@ -59,8 +59,8 @@ Recorded screens keep their grid and fit inside the glass. Logical lines
 reflow as the window or font size changes. In Settings choose 8 to 128 px
 or Fit, which uses the recorded terminal width or the widest line when no
 width is recorded. The CLI starts at 14 px and the dialog at 32 px.
-The jog slider pauses at center and runs from 0.01× to 100× in either
-direction. HTML exports also support separate control visibility, speed,
+The jog slider pauses at center. Move just off center for 0.0001×.
+Halfway to either end gives 1×. The ends give 100× in reverse or forward. HTML exports also support separate control visibility, speed,
 autoplay, loop and terminal behavior metadata (`data-agent-harness` and
 `data-mouse-reporting`).
 

@@ -184,6 +184,8 @@ struct backmux_export_prefs {
     bool autoplay;
     bool loop;
 };
+bool backmux_export_speed_valid(double speed);
+void backmux_export_speed_format(char *out, size_t size, double speed);
 void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *out);
 void backmux_export_prefs_save(const char *home, const struct backmux_export_prefs *prefs, bool save_html_opts);
 /* True when first-run setup has not been answered yet: home is known, wizard

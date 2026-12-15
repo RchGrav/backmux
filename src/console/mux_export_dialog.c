@@ -69,7 +69,7 @@ void mux_export_dialog_init(struct export_dialog *dlg, const char *home) {
         snprintf(dlg->dest, sizeof(dlg->dest), "%s", home && home[0] ? home : "/");
     }
     dlg->dest_cursor = strlen(dlg->dest);
-    snprintf(dlg->speed_text, sizeof(dlg->speed_text), "%.3f", prefs.speed);
+    backmux_export_speed_format(dlg->speed_text, sizeof(dlg->speed_text), prefs.speed);
     dlg->speed_cursor = strlen(dlg->speed_text);
     if (prefs.font_size == 0) snprintf(dlg->font_text, sizeof(dlg->font_text), "Fit");
     else snprintf(dlg->font_text, sizeof(dlg->font_text), "%u", (unsigned)prefs.font_size);
@@ -104,8 +104,7 @@ static bool parse_speed(const char *text, double *out) {
     if (!text || !*text) return false;
     char *end = NULL;
     double v = strtod(text, &end);
-    double mag = fabs(v);
-    if (!end || end == text || !isfinite(v) || mag > 1000.0 || (v != 0.0 && mag < 0.001)) return false;
+    if (!end || end == text || !backmux_export_speed_valid(v)) return false;
     while (*end == ' ' || *end == 'x' || *end == 'X') end++;
     if (*end && !strcmp(end, "\xc3\x97")) end += 2; /* UTF-8 multiplication sign */
     if (*end) return false;
@@ -149,7 +148,7 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
                 snprintf(g->status, sizeof(g->status), "Resize to 54x20 to edit speed.");
             else {
                 dlg->focus = EXF_SPEED;
-                snprintf(g->status, sizeof(g->status), "Use 0 or a speed from 0.001 to 1000 in either direction.");
+                snprintf(g->status, sizeof(g->status), "Use 0 or a speed from 0.0001 to 100 in either direction.");
             }
             return;
         }
@@ -215,7 +214,7 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     snprintf(id, sizeof(id), "%s", item->id);
     snprintf(run, sizeof(run), "%" PRIu64, g->export_run);
     part_text(g, from, to);
-    snprintf(speed_arg, sizeof(speed_arg), "%.3f", speed);
+    backmux_export_speed_format(speed_arg, sizeof(speed_arg), speed);
     if (font == 0) snprintf(font_arg, sizeof(font_arg), "fit");
     else snprintf(font_arg, sizeof(font_arg), "%u", (unsigned)font);
     snprintf(ctrl_arg, sizeof(ctrl_arg), "%u", (unsigned)(dlg->controls & BACKMUX_HTML_CTRL_ALL));

@@ -159,17 +159,16 @@ static int parse_export_dest_value(int argc, char **argv, char *out, size_t n) {
 
 static int parse_export_speed_value(int argc, char **argv, char *out, size_t n) {
     if (argc != 1) {
-        fprintf(stderr, "backmux: error: export-speed requires a number (0, or 0.001..1000 with optional -)\n");
+        fprintf(stderr, "backmux: error: export-speed requires a number (0, or 0.0001..100 with optional -)\n");
         return -1;
     }
     char *end = NULL;
     double v = strtod(argv[0], &end);
-    double mag = fabs(v);
-    if (!end || end == argv[0] || *end || !isfinite(v) || mag > 1000.0 || (v != 0.0 && mag < 0.001)) {
-        fprintf(stderr, "backmux: error: export-speed must be 0 or between 0.001 and 1000 (positive or negative)\n");
+    if (!end || end == argv[0] || *end || !backmux_export_speed_valid(v)) {
+        fprintf(stderr, "backmux: error: export-speed must be 0 or between 0.0001 and 100 (positive or negative)\n");
         return -1;
     }
-    snprintf(out, n, "%.3f", v);
+    backmux_export_speed_format(out, n, v);
     return 0;
 }
 
