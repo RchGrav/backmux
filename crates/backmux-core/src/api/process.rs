@@ -112,6 +112,14 @@ pub trait ProcessSource: Sync {
         allowed: Option<&[String]>,
     ) -> io::Result<Vec<ProcessSummary>>;
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
+    fn remove(
+        &self,
+        dir: &Path,
+        system: bool,
+        action: super::Removal,
+        target: &str,
+        admit: &dyn Fn() -> bool,
+    ) -> Result<super::RemovedRecord, i32>;
     fn message_route(
         &self,
         dir: &Path,
@@ -222,7 +230,7 @@ impl Runner<'_> {
         SOURCE.get().copied()
     }
 
-    fn system_allowed(&self) -> bool {
+    pub(super) fn system_allowed(&self) -> bool {
         self.config.system_processes && !self.config.caller_sandbox.sandboxed
     }
 

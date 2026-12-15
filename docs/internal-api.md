@@ -143,6 +143,21 @@ Disposable local viewers retain a cleanup handle until placement. Linked viewers
 An unsuccessful placement or a closed link requests termination of the corresponding view execution.
 A view started by the compatibility CLI still uses its process ID for cleanup.
 
+### Named process removal
+
+[`Host::remove_process`](../crates/backmux-core/src/api/removal.rs) takes a `Removal` action and a local name or ID.
+`Delete` uses native resolution. `Remove` uses Docker name and ID matching.
+The host checks the caller's access. The application adapter selects the record and asks the operation to admit removal.
+The [native handler](../src/runtime/remove.c) shares the CLI's store lock and execution check.
+Only the Docker CLI offers forced removal. Local MCP calls use this service directly.
+Linked targets retain the command adapter.
+
+A successful receipt identifies the selected record and its execution, when available.
+Treat these IDs as evidence of what was removed. The record can no longer supply a wait result.
+`saved` describes the record at selection. A successful unlink commits removal.
+Layout updates run afterward. `layout_count` counts successful rewrites and `layout_write_failures` counts failed writes.
+These counts cover readable matching layouts. They do not account for unreadable files.
+
 ### Broker launch and attachment
 
 [`Host::start_broker`](../crates/backmux-core/src/api/launch/broker.rs) accepts a `BrokerPlan` and returns a `BrokerReceipt`.

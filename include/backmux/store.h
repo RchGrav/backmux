@@ -206,8 +206,8 @@ char *backmux_record_json_line(const char *record_dir, const char *id);
 void backmux_layouts_drop_record(const char *home, const char *id);
 void backmux_layouts_put_record(const char *home, const char *record_dir, const char *id);
 /* Takes the process out of every layout, its pane lines and its record
- * line; the layouts changed go into names ("a, b"). Returns how many. */
-int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap);
+ * line. Count and name successful writes. Report failed writes separately. */
+int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap, int *failures);
 #define BACKMUX_FX_MIN_PERCENT 20
 #define BACKMUX_FX_MAX_PERCENT 500
 /* Return 0 for invalid input. Saved settings may use the older speed range. */

@@ -497,7 +497,7 @@ static int prune_record(const struct backmux_store *store, const char *id, const
     if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return 5;
     if (wanted && !backmux_same_execution(wanted, &r)) {
         backmux_free_run_record(&r);
-        return 5;
+        return BACKMUX_SIGNAL_CHANGED;
     }
     /* Diagnostics name the operation that was run (purge, delete, remove):
      * a refusal worded for purge read wrong under delete. op NULL: the
@@ -551,7 +551,7 @@ static int prune_record(const struct backmux_store *store, const char *id, const
         if (op && !(wanted && replaced))
             fprintf(stderr, "backmux: error: cannot %s %s: it is being redialed\n", op, label);
         backmux_free_run_record(&r);
-        return wanted && replaced ? 5 : 2;
+        return wanted && replaced ? BACKMUX_SIGNAL_CHANGED : 2;
     }
     if (purge && (r.saved || backmux_acp_msg_has_pending(store, &r))) {
         backmux_store_unlock(lock_fd);
@@ -582,9 +582,16 @@ static int prune_record(const struct backmux_store *store, const char *id, const
     return 0;
 }
 
+int backmux_prune_named(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                        const char *boot, bool allow_unknown, const char *op, bool *removed) {
+    return prune_record(store, wanted->id, boot, true, allow_unknown, op, removed, wanted);
+}
+
 int backmux_prune_execution(const struct backmux_store *store, const struct backmux_run_record *wanted,
                             const char *boot, bool *removed) {
-    return prune_record(store, wanted->id, boot, true, false, NULL, removed, wanted);
+    int rc = backmux_prune_named(store, wanted, boot, false, NULL, removed);
+    /* Automatic cleanup treats a replaced execution as already gone. */
+    return rc == BACKMUX_SIGNAL_CHANGED ? 5 : rc;
 }
 
 int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale,

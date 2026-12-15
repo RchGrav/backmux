@@ -21,6 +21,7 @@ use std::{
 mod delivery;
 mod list;
 mod messages;
+mod removal;
 mod stats;
 mod terminal;
 
@@ -225,6 +226,16 @@ impl ProcessSource for Processes {
             .map_err(invalid)
     }
 
+    fn remove(
+        &self,
+        dir: &Path,
+        system: bool,
+        action: backmux_core::api::Removal,
+        target: &str,
+        admit: &dyn Fn() -> bool,
+    ) -> Result<backmux_core::api::RemovedRecord, i32> {
+        removal::remove(dir, system, action, target, admit)
+    }
     fn message_route(
         &self,
         dir: &Path,

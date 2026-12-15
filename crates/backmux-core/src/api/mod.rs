@@ -27,6 +27,7 @@ mod process;
 mod recording;
 mod records;
 mod references;
+mod removal;
 mod reply;
 mod screen;
 mod services;
@@ -66,6 +67,7 @@ pub use records::{
     install_layout_list, install_layout_reader, LayoutEntry, LayoutList, LayoutReader,
 };
 pub use references::{OccurrenceRef, ProcessRef, RunRef, SessionRef};
+pub use removal::{Removal, RemovalReceipt, RemovedRecord};
 pub use reply::Reply;
 pub(crate) use services::session_method;
 pub use services::BMUX_CATALOG;

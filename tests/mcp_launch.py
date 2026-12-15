@@ -6,6 +6,7 @@ from pathlib import Path
 
 from mcp_driver import Client, cli
 from mcp_termination import termination
+from mcp_removal import removal
 
 
 def receipt(reply, mode):
@@ -250,6 +251,7 @@ client = Client("--control")
 try:
     rejected(client)
     termination(client)
+    removal(client)
     creation(client)
     recall(client)
     retained(client)

@@ -134,3 +134,15 @@ The Linux integration run passed 35 shell cases and skipped the root fixture wit
 In the live Backmux terminal, ending the interface by execution returned a historical exit code of 129 after automatic removal. Reopening the same broker produced a new interface process. A 122×38 PNG showed the earlier exchange and the simulated agent's new reply together. The old console closure notice briefly covered the new status line. Revisit the notice during interface work.
 
 Next, inspect process.save, process.rename, process.delete and process.remove for identity, command parsing, result and cancellation differences. Keep record removal distinct from ending a running execution. Preserve the separate v6 work. Outstanding checks include loss of the worker acknowledgement, cancellation after compositor claim, legacy records, privileged mixed stores, macOS and physical remote hosts.
+
+## Named process removal
+
+Local process.delete and process.remove now use Host::remove_process and the same native handler as delete and rm. The API returns the selected process, store, execution when present, saved flag and layout write counts. It retains the compatibility output fields. Linked targets still use the command adapter. The catalog contains 32 entries mentioning “command output” after this change. That count measures wording, not subprocess use.
+
+Native delete previously resolved the process again and could end a replacement that started after the first check. The handler now keeps the selected store and compares the execution before and under the store lock. Docker rm keeps its own exact name and ID matching. Only the Docker CLI can request forced removal. A failed layout rewrite used to count as a success. The receipt now separates successful and failed writes after record removal. Unreadable layouts remain outside those counts.
+
+The final Linux integration run passed 12 cases with sudo disabled. Tests substituted a different completed execution under the store lock for each action. Both returned run_changed and preserved the replacement. Late cancellation preserved the committed receipt. An injected unlink failure preserved the record. A read-only layout directory produced one failed layout write and zero successful writes after removal. The focused Rust run passed 56 tests before the layout counter adjustment. Final lint, diff checks and strict application Clippy with --no-deps passed.
+
+In a live 122×38 Backmux terminal with a simulated ACP harness, both actions refused to remove either the running interface or its broker. After those four refusals, send and wait completed another exchange. The ruled peek PNG showed the new reply and the controller prompt.
+
+Next, consolidate process.save and process.rename. Check failed writes, name collisions, saved layouts, native pane callers and cancellation. Keep the v6 recording format, libth and export work on Rich’s branch. Mixed privileged stores, macOS and physical remote hosts remain unverified for removal.

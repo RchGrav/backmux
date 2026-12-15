@@ -9,91 +9,13 @@
 #include "backmux/config.h"
 #include <signal.h>
 #include "backmux/types.h"
+#include "backmux/app.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/core.h"
 #include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
-
-/* A removed process leaves every layout; the layouts it left are noted on
- * stderr, as delete and rm note what they do there. */
-static void leave_layouts(const struct backmux_invocation *inv, const char *id, const char *label) {
-    char home_buf[BACKMUX_PATH_MAX];
-    const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
-    char names[512];
-    int n = backmux_layouts_forget(home, id, names, sizeof(names));
-    if (n) backmux_sig_note(inv, "%s left layout%s %s.\n", label, n > 1 ? "s" : "", names);
-}
-
-/* The name to report a process by: its name, else its short ID. */
-static void label_for(const char *record_dir, const char *id, char *out, size_t n) {
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX];
-    char display[ID_DISPLAY_HEX_LEN + 1];
-    if (backmux_load_record_by_id(record_dir, id, &r, path, sizeof(path)) != 0) {
-        snprintf(out, n, "%s", backmux_run_id_display(id, display));
-        return;
-    }
-    snprintf(out, n, "%s", r.has_name && r.name[0] ? r.name : backmux_run_id_display(r.id, display));
-    backmux_free_run_record(&r);
-}
-
-int backmux_remove_target(const struct backmux_invocation *inv, const struct backmux_store *user_store,
-                       const struct backmux_store *system_store, const char *token) {
-    struct backmux_resolved_target *targets = NULL;
-    int ntargets = 0;
-    int rc = backmux_resolve_action_token(inv, user_store, system_store, "inspect", token, false, &targets, &ntargets);
-    if (rc != 0) {
-        free(targets);
-        return rc;
-    }
-    if (ntargets == 0) {
-        free(targets);
-        return backmux_report_not_found(token);
-    }
-    for (int i = 0; i < ntargets; i++) {
-        if (targets[i].requires_root) {
-            rc = backmux_report_requires_root(targets[i].id);
-            free(targets);
-            return rc;
-        }
-    }
-    char boot[128];
-    const char *boot_id = backmux_boot_id_or_null(boot);
-    int worst = 0;
-    for (int i = 0; i < ntargets; i++) {
-        char label[ALIAS_MAX_LEN + 1];
-        label_for(targets[i].store.record_dir, targets[i].id, label, sizeof(label));
-        struct backmux_run_record r;
-        char rp[BACKMUX_PATH_MAX];
-        bool running = false;
-        if (backmux_load_record_by_id(targets[i].store.record_dir, targets[i].id, &r, rp, sizeof(rp)) == 0) {
-            running = backmux_eval_state(&r, boot_id) == STATE_RUNNING;
-            backmux_free_run_record(&r);
-        }
-        /* delete refuses a process it finds running; one found running on
-         * this second look (relaunched in between) is ended before removal,
-         * never removed while it runs. */
-        if (running) {
-            char *one[1] = {targets[i].id};
-            int stop_rc = backmux_cmd_signal_action(inv, user_store, system_store, "stop", 1, one, BACKMUX_SIG_END, true, false, false);
-            if (stop_rc != 0) {
-                if (stop_rc > worst) worst = stop_rc;
-                continue;
-            }
-        }
-        bool removed = false;
-        rc = backmux_prune_one_run_ex(&targets[i].store, targets[i].id, boot_id, true, true, "delete", &removed);
-        if (removed) {
-            backmux_sig_note(inv, "Removed %s.\n", label);
-            leave_layouts(inv, targets[i].id, label);
-        }
-        if (rc > worst) worst = rc;
-    }
-    free(targets);
-    return worst;
-}
 
 /* Docker's lookup, not the native resolver's: an exact full ID, else an
  * exact name, else an ID prefix that fits one process (moby's GetContainer).
@@ -148,82 +70,164 @@ static enum rm_lookup rm_lookup(const struct backmux_invocation *inv, const stru
     return RM_NONE;
 }
 
-/* One rm operand, in Docker's contract: a running process is refused unless
- * forced; forced, it is killed (SIGKILL, as docker rm -f) and awaited, then
- * removed. A saved process is removed like any other: saving protects a
- * process from purge, and rm names what it removes. Returns 0 removed, 1 a
- * failure (reported on stderr), 2 a forced rm skipping a name that matches
- * nothing. Only "no such process" is skipped under -f, as docker rm -f skips
- * only not-found: an empty or ambiguous operand is an error either way. */
-static int rm_one(const struct backmux_invocation *inv, const struct backmux_store *user_store,
-                  const struct backmux_store *system_store, const char *typed, bool force,
-                  const char *boot_id) {
-    /* docker rm trims the slashes off a name ("/web" is web) */
+static int resolve_rm(const struct backmux_invocation *inv, const struct backmux_store *user,
+                      const struct backmux_store *system, const char *typed, char operand[BACKMUX_PATH_MAX],
+                      struct backmux_resolved_target *target) {
+    while (*typed == '/') typed++;
+    size_t n = strlen(typed);
+    while (n && typed[n - 1] == '/') n--;
+    if (!n || n >= BACKMUX_PATH_MAX) return 1;
+    memcpy(operand, typed, n);
+    operand[n] = 0;
+    switch (rm_lookup(inv, user, system, operand, target)) {
+    case RM_NONE: return 5;
+    case RM_AMBIGUOUS: return 6;
+    case RM_FOUND: return 0;
+    }
+    return 1;
+}
+
+/* Keep the selected store and record through signal delivery and unlink.
+ * Only the Docker CLI can request a forced removal. */
+static int remove_selected(const struct backmux_invocation *inv, const struct backmux_resolved_target *t,
+                           const char *boot, bool docker, bool force, struct bm_removal *out,
+                           bm_removal_admit admit, void *context) {
+    if (t->requires_root || (t->store.kind == STORE_SYSTEM_MANAGED && !inv->euid_root)) return 3;
+    if (!docker) (void)backmux_refresh_terminal(t->store.record_dir, t->id);
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(t->store.record_dir, t->id, &r, path, sizeof(path)))
+        return errno == ENOENT ? 5 : 4;
+    int rc = 0;
+    if (strcmp(t->id, r.id)) {
+        backmux_free_run_record(&r);
+        return 4;
+    }
+    char display[ID_DISPLAY_HEX_LEN + 1];
+    snprintf(out->label, sizeof(out->label), "%s",
+             r.has_name && r.name[0] ? r.name : backmux_run_id_display(r.id, display));
+    memcpy(out->process, r.id, sizeof(out->process));
+    memcpy(out->execution, r.execution_id, sizeof(out->execution));
+    out->saved = r.saved;
+    out->system_store = t->store.kind == STORE_SYSTEM_MANAGED;
+    enum run_state st = backmux_eval_state(&r, boot);
+    if (st == STATE_RUNNING && !force) rc = 1;
+    if (st == STATE_UNKNOWN && docker && !force) rc = 7;
+    if (st == STATE_RUNNING && force) {
+        bool done;
+        rc = backmux_signal_one_timeout(&t->store, t->id, r.execution_id, SIGKILL, BACKMUX_SIGNAL_GRACE,
+                                        false, STOP_TIMEOUT_MS, &done);
+        if (rc && rc != BACKMUX_SIGNAL_CHANGED && rc != 5) rc = 8;
+    }
+    if (!rc && admit && !admit(context)) rc = 10;
+    bool removed = false;
+    if (!rc) rc = backmux_prune_named(&t->store, &r, boot, !docker || force,
+                                       docker || inv->quiet ? NULL : "delete", &removed);
+    int err = errno;
+    backmux_free_run_record(&r);
+    errno = err;
+    if (rc || !removed) return rc ? rc : 5;
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
+    out->layout_count = backmux_layouts_forget(home, t->id, out->layouts, sizeof(out->layouts),
+                                               &out->layout_write_failures);
+    return 0;
+}
+
+int bm_process_remove(const char *directory, bool system_allowed, const char *token, bool docker,
+                      bm_removal_admit admit, void *context, struct bm_removal *out) {
+    struct backmux_invocation inv;
+    struct backmux_store user, system;
+    if (!out || !directory || !token || backmux_detect_invocation(&inv, false) ||
+        backmux_init_personal_store(&inv, &user) || strcmp(directory, user.base)) return 3;
+    inv.quiet = true;
+    struct backmux_invocation scope = inv;
+    scope.euid_root = inv.euid_root && system_allowed;
+    if (scope.euid_root && backmux_init_system_store(&system)) return 3;
+    const struct backmux_store *sys = scope.euid_root ? &system : NULL;
+    struct backmux_resolved_target t;
+    int rc;
+    if (docker) {
+        char operand[BACKMUX_PATH_MAX];
+        rc = resolve_rm(&scope, &user, sys, token, operand, &t);
+        if (rc) return rc == 1 ? 9 : rc;
+    } else {
+        struct backmux_resolved_target *matches = NULL;
+        int count;
+        rc = backmux_resolve_quiet(&scope, &user, sys, "inspect", token, &matches, &count);
+        if (!rc && count != 1) rc = count ? 6 : 5;
+        if (!rc) t = matches[0];
+        free(matches);
+        if (rc) return rc;
+    }
+    if (t.requires_root || (strcmp(t.store.base, user.base) && (!sys || strcmp(t.store.base, sys->base)))) return 3;
+    *out = (struct bm_removal){0};
+    if (bm_process_store_id(t.store.base, out->store, sizeof(out->store))) return 4;
+    char boot[128];
+    return remove_selected(&inv, &t, backmux_boot_id_or_null(boot), docker, false, out, admit, context);
+}
+
+static void report_layouts(const struct backmux_invocation *inv, const char *label, const struct bm_removal *out) {
+    if (out->layout_count)
+        backmux_sig_note(inv, "%s left layout%s %s.\n", label, out->layout_count > 1 ? "s" : "", out->layouts);
+    if (out->layout_write_failures)
+        backmux_sig_note(inv, "backmux: removed %s but could not update every matching layout.\n", label);
+}
+
+int backmux_cmd_delete_action(const struct backmux_invocation *inv, const struct backmux_store *user,
+                              const struct backmux_store *system, const char *token) {
+    struct backmux_resolved_target t;
+    bool hit;
+    int rc = backmux_resolve_single(inv, user, system, "inspect", "delete", token, &t, &hit);
+    if (!hit) return rc;
+    if (t.requires_root) return backmux_report_requires_root(t.id);
+    struct bm_removal out = {0};
+    char boot[128];
+    rc = remove_selected(inv, &t, backmux_boot_id_or_null(boot), false, false, &out, NULL, NULL);
+    if (!rc) {
+        backmux_sig_note(inv, "Removed %s.\n", out.label);
+        report_layouts(inv, out.label, &out);
+    } else if (rc == 1)
+        fprintf(stderr, "backmux: %s is running; run backmux end %s before deleting it\n", out.label, out.label);
+    else if (rc == BACKMUX_SIGNAL_CHANGED)
+        fprintf(stderr, "backmux: %s changed execution before deletion\n", t.id);
+    return rc;
+}
+
+/* Return 2 for a missing operand skipped by rm -f. */
+static int rm_one(const struct backmux_invocation *inv, const struct backmux_store *user,
+                  const struct backmux_store *system, const char *typed, bool force, const char *boot) {
     char operand[BACKMUX_PATH_MAX];
-    const char *s = typed;
-    while (*s == '/') s++;
-    snprintf(operand, sizeof(operand), "%s", s);
-    for (size_t n = strlen(operand); n > 0 && operand[n - 1] == '/'; n--) operand[n - 1] = '\0';
-    if (!operand[0]) {
+    struct backmux_resolved_target t;
+    int rc = resolve_rm(inv, user, system, typed, operand, &t);
+    if (rc == 1) {
         fprintf(stderr, "Error: managed process name cannot be empty\n");
         return 1;
     }
-    struct backmux_resolved_target t;
-    switch (rm_lookup(inv, user_store, system_store, operand, &t)) {
-    case RM_NONE:
-        if (force) return 2;
-        fprintf(stderr, "Error: No such managed process: %s\n", operand);
-        return 1;
-    case RM_AMBIGUOUS:
-        fprintf(stderr, "Error: multiple IDs found with provided prefix: %s\n", operand);
-        return 1;
-    case RM_FOUND:
-        break;
-    }
-    if (t.store.kind == STORE_SYSTEM_MANAGED && !inv->euid_root) {
-        (void)backmux_report_requires_root(operand);
-        return 1;
-    }
-    struct backmux_run_record r;
-    char rp[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(t.store.record_dir, t.id, &r, rp, sizeof(rp)) != 0) {
-        if (force) return 2;
-        fprintf(stderr, "Error: No such managed process: %s\n", operand);
-        return 1;
-    }
-    enum run_state st = backmux_eval_state(&r, boot_id);
-    backmux_free_run_record(&r);
-    if (!force && (st == STATE_RUNNING || st == STATE_UNKNOWN)) {
-        fprintf(stderr,
-                "Error: cannot remove managed process \"%s\": %s: stop the process before removing or force remove\n",
-                operand, st == STATE_RUNNING ? "process is running" : "its state cannot be determined");
-        return 1;
-    }
-    if (st == STATE_RUNNING) {
-        struct backmux_invocation quiet = *inv;
-        quiet.quiet = true;
-        char *one[1] = {t.id};
-        /* graceful=true here only means "wait until the group is gone": the
-         * signal sent is SIGKILL from the start. */
-        if (backmux_cmd_signal_action(&quiet, user_store, system_store, "kill", 1, one, SIGKILL, true, false, false) != 0) {
-            fprintf(stderr, "Error: cannot remove managed process \"%s\": it could not be stopped\n", operand);
-            return 1;
-        }
-    }
-    bool removed = false;
-    int rc = backmux_prune_one_run_ex(&t.store, t.id, boot_id, true, force, NULL, &removed);
-    if (rc == 0 && removed) {
-        leave_layouts(inv, t.id, operand);
+    struct bm_removal out = {0};
+    if (!rc) rc = remove_selected(inv, &t, boot, true, force, &out, NULL, NULL);
+    switch (rc) {
+    case 0:
+        report_layouts(inv, operand, &out);
         return 0;
-    }
-    if (rc == 4)
-        fprintf(stderr, "Error: cannot remove managed process \"%s\": its record could not be removed: %s\n", operand,
-                strerror(errno));
-    else if (rc == 2)
-        fprintf(stderr, "Error: cannot remove managed process \"%s\": process is running: stop the process before "
-                        "removing or force remove\n", operand);
-    else
+    case 3: (void)backmux_report_requires_root(operand); break;
+    case 4:
+        fprintf(stderr, "Error: cannot remove managed process \"%s\": its record could not be removed: %s\n",
+                operand, strerror(errno));
+        break;
+    case 5:
+        if (force) return 2;
         fprintf(stderr, "Error: No such managed process: %s\n", operand);
+        break;
+    case 6: fprintf(stderr, "Error: multiple IDs found with provided prefix: %s\n", operand); break;
+    case 8: fprintf(stderr, "Error: cannot remove managed process \"%s\": it could not be stopped\n", operand); break;
+    case BACKMUX_SIGNAL_CHANGED:
+        fprintf(stderr, "Error: managed process \"%s\" changed execution before removal\n", operand);
+        break;
+    default:
+        fprintf(stderr, "Error: cannot remove managed process \"%s\": %s: stop the process before removing or force remove\n",
+                operand, rc == 7 ? "its state cannot be determined" : "process is running");
+    }
     return 1;
 }
 

@@ -133,6 +133,8 @@ bool backmux_after_signal(const struct backmux_run_record *r, int sig, int grace
  * (wait_record.c). */
 void backmux_wait_program_gone(const struct backmux_run_record *r);
 const char *backmux_state_str(enum run_state s);
+int backmux_prune_named(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                        const char *boot, bool allow_unknown, const char *op, bool *removed);
 int backmux_prune_execution(const struct backmux_store *store, const struct backmux_run_record *wanted,
                             const char *boot, bool *removed);
 /* allow_unknown also removes a process this shell cannot judge (one
@@ -209,10 +211,6 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
 struct backmux_session_item;
 int backmux_manager_recording(const struct backmux_session_item *item, const struct backmux_store *store,
                            const char *home, int argc, char **argv, bool json);
-/* Remove one named process (delete's removal, src/runtime/remove.c): saved
- * or not; one found running is ended first. Reports "Removed NAME." */
-int backmux_remove_target(const struct backmux_invocation *inv, const struct backmux_store *user_store,
-                       const struct backmux_store *system_store, const char *token);
 int backmux_resolve_action_token(const struct backmux_invocation *inv,
                                 const struct backmux_store *current_user_store,
                                 const struct backmux_store *system_store,

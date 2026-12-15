@@ -253,6 +253,19 @@ A successful request does not supply the program’s exit code. Use `wait` if th
 After the background operation reports `terminating`, cancellation can no longer prevent signal delivery.
 Read the final operation result before repeating a request.
 
+## Remove a local process record
+
+Use `process.delete` with a native target or `process.remove` with an exact name, full ID or unique ID prefix.
+Both remove retained data, including saved records. Both refuse a running process.
+If the state is unknown, `process.remove` refuses removal. Use `process.delete` only if you intend to discard that record.
+Neither action accepts a force flag.
+
+The local receipt includes `process`, `store`, `execution`, `saved` and `removed`.
+If the selected execution changes before removal, the operation reports `run_changed`.
+After the `removing` event, read the final result even if you request cancellation.
+Check `layout_count` for successful layout updates. If `layout_write_failures` is positive,
+the record is already gone. Check the affected layouts before restoring them.
+
 ## Recall a saved command
 
 Use `process.recall` with a stopped process to restore its saved launch mode.

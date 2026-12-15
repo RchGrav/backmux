@@ -134,6 +134,18 @@ impl Runner<'_> {
                 })));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
+            "process.delete" | "process.remove"
+                if self.local_processes(&field("target")).is_some() =>
+            {
+                let action = if name == "process.delete" {
+                    super::Removal::Delete
+                } else {
+                    super::Removal::Remove
+                };
+                return Ok(Reply::ok(json!(
+                    self.remove_process(action, &field("target"))?
+                )));
+            }
             "process.end" | "process.stop" | "process.kill"
                 if x["target"].is_object() || self.local_processes(&field("target")).is_some() =>
             {

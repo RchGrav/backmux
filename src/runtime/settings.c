@@ -460,30 +460,3 @@ int backmux_recall_resolved(const struct backmux_invocation *inv, const struct b
     }
     return backmux_recall_retained(inv, target, publication);
 }
-
-int backmux_cmd_delete_action(const struct backmux_invocation *inv,
-                           const struct backmux_store *user_store,
-                           const struct backmux_store *system_store,
-                           const char *token) {
-    struct backmux_resolved_target target;
-    bool hit = false, ok = false;
-    int rc = backmux_resolve_single(inv, user_store, system_store, "inspect", "delete", token, &target, &hit);
-    if (!hit) return rc;
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX];
-    rc = backmux_load_target_record(&target, false, &r, path, sizeof(path), &ok);
-    if (!ok) return rc;
-    char boot[128];
-    bool running = backmux_eval_state(&r, backmux_boot_id_or_null(boot)) == STATE_RUNNING;
-    char display[ID_DISPLAY_HEX_LEN + 1];
-    char label[ALIAS_MAX_LEN + 1];
-    snprintf(label, sizeof(label), "%s", label_of(&r, display, sizeof(display)));
-    backmux_free_run_record(&r);
-    /* delete removes; it never ends a process. A running one is refused, with
-     * the command that ends it. */
-    if (running) {
-        fprintf(stderr, "backmux: %s is running; run backmux end %s before deleting it\n", label, label);
-        return 1;
-    }
-    return backmux_remove_target(inv, user_store, system_store, target.id);
-}

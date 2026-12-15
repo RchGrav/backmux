@@ -187,6 +187,19 @@ void bm_process_watch_close(struct bm_process_watch *watch);
 /* Copy the root-managed store path for a privileged caller. The caller
  * owns the output buffer. An absent store returns ENOENT. */
 int bm_process_system_directory(char *out, size_t cap);
+/* Inputs are borrowed for this call. The caller owns the complete result.
+ * admit runs synchronously after selection and before pruning. A false
+ * return cancels removal. The caller owns context until this call returns.
+ * Zero means removed. Failures use native status codes, including 12 when
+ * another execution replaced the selected one. No force option is exposed. */
+struct bm_removal {
+    char store[17], process[13], execution[33], label[65], layouts[512];
+    int layout_count, layout_write_failures;
+    bool system_store, saved;
+};
+typedef bool (*bm_removal_admit)(void *context);
+int bm_process_remove(const char *directory, bool system_allowed, const char *token, bool docker,
+                      bm_removal_admit admit, void *context, struct bm_removal *result);
 int bm_process_store_id(const char *directory, char *out, size_t cap);
 /* Complete --rm after observing a known exit. Borrow all inputs for
  * this call. Ignore a missing record or a replacement execution. */
