@@ -101,7 +101,8 @@ static int read_process(struct bm_process_snapshot *s, const struct backmux_stor
         if (!mem) return errno;
         rc = backmux_write_process_json(mem, r, state, view != BM_INFO, view == BM_INSPECT_MASKED, store);
         if (fclose(mem) || rc) return EIO;
-    } else if (linked_self_id(store, s->store_id) != 0) {
+    }
+    if (linked_self_id(store, s->store_id) != 0) {
         return EIO;
     }
     *fields = (struct bm_process_fields){

@@ -174,6 +174,15 @@ pub trait ProcessSource: Sync + super::RecordSource {
     ) -> io::Result<(ProcessRecord, Box<dyn ResourceSampler>)>;
     fn ports(&self, dir: &Path, target: &str) -> io::Result<(ProcessRecord, Vec<String>, bool)>;
     fn details(&self, dir: &Path, target: &str, view: ProcessView) -> io::Result<Value>;
+    /// Sources with native snapshots return the identity from the same read as the details.
+    fn details_with_identity(
+        &self,
+        dir: &Path,
+        target: &str,
+        view: ProcessView,
+    ) -> io::Result<(Option<ProcessObservation>, Value)> {
+        self.details(dir, target, view).map(|data| (None, data))
+    }
     /// Release the name of an exited --rm process if it still has this execution.
     fn settle(&self, dir: &Path, execution: &ExecutionRef);
     fn removed(&self, dir: &Path, wanted: &ExecutionRef) -> io::Result<Option<super::Completion>>;
@@ -218,6 +227,17 @@ pub(super) fn error(err: io::Error) -> Reply {
         ),
     };
     Reply::fail(code, msg, "resolve")
+}
+
+fn query_error(err: io::Error) -> Reply {
+    let mut reply = error(err);
+    let status = match reply.body["error"]["code"].as_str() {
+        Some("not_found") => 5,
+        Some("ambiguous") => 6,
+        _ => 3,
+    };
+    reply.body["error"]["cli_status"] = serde_json::json!(status);
+    reply
 }
 
 fn denied(_: Error) -> Reply {
@@ -356,7 +376,6 @@ impl Runner<'_> {
         let (record, mut ports, partial) =
             match self.lookup(source, target, |dir| source.ports(dir, target)) {
                 Ok(result) => result,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
                 Err(e) if e.kind() == io::ErrorKind::Unsupported => {
                     return Err(Reply::fail(
                         "unavailable",
@@ -378,7 +397,7 @@ impl Runner<'_> {
                         "process.ports",
                     ))
                 }
-                Err(e) => return Err(error(e)),
+                Err(e) => return Err(query_error(e)),
             };
         if self.config.caller_sandbox.sandboxed {
             self.authorize_process("ports", record.observed.id.id())?;
@@ -393,7 +412,8 @@ impl Runner<'_> {
             stdout.push('\n');
         }
         Ok(Some(Reply::ok(
-            serde_json::json!({"ports":ports,"partial":partial,"stdout":stdout,"stderr":"","cli_status":0}),
+            serde_json::json!({"process":record.observed.id,"store":record.observed.store,
+                "execution":record.observed.execution,"ports":ports,"partial":partial,"stdout":stdout,"stderr":"","cli_status":0}),
         )))
     }
 
@@ -470,12 +490,11 @@ impl Runner<'_> {
             ("inspect", false) => ProcessView::Inspect,
             _ => ProcessView::Info,
         };
-        let mut data = match self.lookup(source, target, |dir| source.details(dir, target, view)) {
-            Ok(data) => data,
-            // The CLI can also resolve the system store.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(error(e)),
-        };
+        let (observed, mut data) = self
+            .lookup(source, target, |dir| {
+                source.details_with_identity(dir, target, view)
+            })
+            .map_err(query_error)?;
         if self.config.caller_sandbox.sandboxed {
             self.authorize_process(verb, data["id"].as_str().unwrap_or(""))?;
         }
@@ -483,9 +502,31 @@ impl Runner<'_> {
             mask_json_value(&mut data, mask);
         }
         if verb == "inspect" {
-            let stdout = format!("[\n{data}\n]\n");
-            data = serde_json::json!({"record":data,"stdout":stdout,"stderr":"","cli_status":0});
+            data = serde_json::json!({"record":data,"stderr":"","cli_status":0});
+            render_query("process.inspect", &mut data);
+        }
+        if let Some(record) = observed {
+            // The info renderer already uses store for the user/system selection.
+            let store_key = if verb == "inspect" {
+                "store"
+            } else {
+                "store_id"
+            };
+            data[store_key] = serde_json::json!(record.store);
+            data["process"] = serde_json::json!(record.id);
+            data["execution"] = serde_json::json!(record.execution);
         }
         Ok(Some(data))
     }
+}
+
+// Render compatibility JSON only after the last mask. A quoted value can
+// match in the decoded record and disappear from a scan of serialized JSON.
+pub(super) fn render_query(action: &str, data: &mut Value) {
+    let stdout = match action {
+        "process.inspect" => format!("[\n{}\n]\n", data["record"]),
+        "process.stats" => format!("{}\n", data["stats"]),
+        _ => return,
+    };
+    data["stdout"] = Value::String(stdout);
 }

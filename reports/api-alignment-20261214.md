@@ -432,3 +432,17 @@ The ACP v2 session setup and MCP-over-ACP draft use different scopes. The draft 
 ### Next goal
 
 Audit process inspection and lifecycle action results and discovery links on registered owners. Check missing fields and unavailable observations against the local service. Preserve the owner and execution on recovery, and keep work on recording format 6 separate.
+
+## Process queries across registered owners
+
+A 122×38 Backmux ruler capture beside the simulated ACP interface showed four rejected machine arguments. Qualified stats returned not_found for an existing job. The tree query reported command_failed for a stopped job. Inspection and ports lacked execution references.
+
+The shared dispatcher now sends inspection, resource, port and tree requests to registered owners with either selector. Process observation links to the queries. Their links preserve the owner when observing the record or waiting on its execution. The native C adapter now fills the existing store field for every view. Rust copies identity and detail fields before closing the same snapshot. The info result keeps the scope label in store and supplies store_id separately. A missing record in the eligible native stores ends resolution without starting another command.
+
+A regression with a quoted synthetic secret showed a masked record alongside inconsistent compatibility JSON. Inspection and statistics now render that JSON from the final masked fields. The test checks both representations and the replacement label.
+
+Backmux send, wait, MCP step and peek confirmed matching execution references for both machine selectors. The stopped tree returned not_running. Tests also covered a live tree, background sample, missing records, null measurements, empty ports and waits reached through discovery. Both Linux binaries built. The 79 focused Rust tests and nine local integration suites passed. The locally skipped root fixture passed in an offline Podman container for personal and system records before and after launch. Lint, diff checks and strict application Clippy passed. Strict core Clippy retained ten existing diagnostics. Physical SSH, older peers and macOS remain unverified.
+
+### Next goal
+
+Check lifecycle failures against saved execution targets. Preserve the requested reference when a record disappears or the selected store changes. Test owner delivery and late cancellation before advertising remote termination links. Preserve the local-only scope until the remote outcome can be reported reliably.

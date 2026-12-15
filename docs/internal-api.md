@@ -59,7 +59,15 @@ The adapter selects masking per call.
 For existing clients, `data.stdout` contains a JSON array with that record.
 Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
-Targets outside the local adapter and unresolved store lookups still use the command adapter.
+The native resolver checks eligible stores before returning a missing record. A miss ends the lookup.
+Targets outside the native adapter can still use the command adapter.
+
+The registered owner handles `process.info`, `process.inspect`, `process.stats`, `process.ports` and `process.top` for both machine selector forms.
+The adapter copies each process and execution identity from the same snapshot as the query.
+The `store` field in `process.info` retains its scope label. Its `store_id` identifies the store.
+The other native queries use `store` for the ID.
+The caller regenerates inspection and statistics JSON from the masked fields before returning compatibility output.
+Process links can resolve a newer launch. Use the execution link to wait for the original launch.
 
 ## Local process logs
 

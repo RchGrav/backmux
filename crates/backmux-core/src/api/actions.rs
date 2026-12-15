@@ -433,7 +433,7 @@ impl Runner<'_> {
             ));
         }
         let out = out.checked(name)?;
-        let data = match name {
+        let mut data = match name {
             "process.stats" => {
                 json!({"stats":out.json()?,"cpu_percent":null,"rss_bytes":null,"execution":null,"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code})
             }
@@ -463,6 +463,12 @@ impl Runner<'_> {
             }
             _ => json!({"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code}),
         };
+        if matches!(name, "process.inspect" | "process.stats") {
+            if let Some(mask) = self.masker {
+                crate::vault::mask::mask_json_value(&mut data, mask);
+            }
+            super::process::render_query(name, &mut data);
+        }
         Ok(Reply::ok(data))
     }
 }

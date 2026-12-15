@@ -1,10 +1,7 @@
-use super::{error, ProcessState, Reply, Runner};
+use super::{ProcessState, Reply, Runner};
 use crate::{events::Notification, vault::mask::mask_json_value};
 use serde_json::json;
-use std::{
-    io,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 pub struct ResourceSample {
     pub cpu_percent: Option<f64>,
@@ -27,12 +24,9 @@ impl Runner<'_> {
             return Ok(None);
         };
         self.authorize_process("stats", target)?;
-        let (record, mut sampler) =
-            match self.lookup(source, target, |dir| source.sampler(dir, target)) {
-                Ok(pair) => pair,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(error(e)),
-            };
+        let (record, mut sampler) = self
+            .lookup(source, target, |dir| source.sampler(dir, target))
+            .map_err(super::query_error)?;
         let process = record.observed;
         if self.config.caller_sandbox.sandboxed {
             self.authorize_process("stats", process.id.id())?;
@@ -68,11 +62,10 @@ impl Runner<'_> {
         if let Some(mask) = self.masker {
             mask_json_value(&mut row, mask);
         }
-        let stdout = format!("{row}\n");
-        Ok(Some(Reply::ok(
-            json!({"stats":row,"cpu_percent":result.cpu_percent,
-            "rss_bytes":result.rss_bytes,"execution":process.execution,
-            "stdout":stdout,"stderr":"","cli_status":0}),
-        )))
+        let mut data = json!({"process":process.id,"store":process.store,"stats":row,
+            "cpu_percent":result.cpu_percent,"rss_bytes":result.rss_bytes,"execution":process.execution,
+            "stderr":"","cli_status":0});
+        super::render_query("process.stats", &mut data);
+        Ok(Some(Reply::ok(data)))
     }
 }

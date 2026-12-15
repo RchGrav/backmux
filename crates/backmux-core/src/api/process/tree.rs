@@ -1,5 +1,5 @@
 //! Process IDs describe one observation. Use the execution reference for waits.
-use super::{error, ExecutionRef, Host, ProcessRef, Reply, Runner, StoreRef};
+use super::{ExecutionRef, Host, ProcessRef, Reply, Runner, StoreRef};
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -138,16 +138,7 @@ impl Runner<'_> {
             .ok_or_else(|| Reply::fail("unavailable", "Choose a local process.", "process.top"))?;
         let (record, sampler) = self
             .lookup(source, target, |dir| source.sampler(dir, target))
-            .map_err(|e| {
-                let mut reply = error(e);
-                let status = match reply.body["error"]["code"].as_str() {
-                    Some("not_found") => 5,
-                    Some("ambiguous") => 6,
-                    _ => 3,
-                };
-                reply.body["error"]["cli_status"] = json!(status);
-                reply
-            })?;
+            .map_err(super::query_error)?;
         let process = record.observed;
         if self.config.caller_sandbox.sandboxed {
             self.authorize_process("top", process.id.id())?;

@@ -254,9 +254,25 @@ For background starts and restarts, cancellation after the `launching` event lea
 For a background creation, the `creating` event means the worker can finish even after cancellation.
 Read the final operation result before deciding whether to repeat the request.
 
-## Inspect a running process
+## Inspect a process
 
-Call `process.top` with a local name or Backmux ID as `target`.
+Use a name or Backmux ID as `target`.
+With `--control`, select a registered owner with `target@machine` or a separate `machine` argument.
+Use one form per request. Keep the returned machine when following a result link.
+
+| Action | Result |
+| --- | --- |
+| `process.observe` | Current state and links to the other process queries |
+| `process.info` | Record fields, including the store scope in `store` and native store ID in `store_id` |
+| `process.inspect` | Process configuration in `record` |
+| `process.stats` | Resource sample with null values for unavailable measurements |
+| `process.ports` | Listening endpoints and whether the scan was partial |
+| `process.top` | Live process tree, or `not_running` for an inactive process |
+
+Native queries return the execution reference when available. A process link follows the record across restarts.
+An execution link selects the launch observed by that query.
+
+For `process.top`, check the result before using the rows.
 Read `data.rows` for live group members and their visible descendants.
 A row with `in_group: false` identifies a descendant outside the managed group.
 If `data.partial` is true, the scan could not read every process relationship.

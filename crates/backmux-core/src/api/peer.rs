@@ -87,16 +87,18 @@ impl super::Host {
     ) -> Result<Option<Reply>, super::Error> {
         use super::catalog::invalid;
         let history = matches!(name, "logs.read" | "logs.search" | "message.received");
-        let qualified = if history
-            || action["group"] == "tui"
-            || matches!(name, "process.info" | "process.observe")
-        {
-            args["target"]
-                .as_str()
-                .and_then(|token| token.split_once('@'))
-        } else {
-            None
-        };
+        let details = matches!(
+            name,
+            "process.info" | "process.inspect" | "process.top" | "process.stats" | "process.ports"
+        );
+        let qualified =
+            if history || details || action["group"] == "tui" || name == "process.observe" {
+                args["target"]
+                    .as_str()
+                    .and_then(|token| token.split_once('@'))
+            } else {
+                None
+            };
         let (machine, target) = match (qualified, args["machine"].as_str()) {
             (Some(_), Some(_)) if action["group"] == "tui" => {
                 return Ok(Some(Reply::fail(
@@ -121,7 +123,7 @@ impl super::Host {
         runner.stream_masker = Some(&self.masker);
         let command = match runner.peer_command(machine) {
             Ok(Some(command)) => command,
-            Ok(None) if target.is_some() && (history || name == "process.info") => return Ok(None),
+            Ok(None) if target.is_some() && (history || details) => return Ok(None),
             Ok(None) => {
                 return Ok(Some(Reply::fail(
                     "peer_unavailable",
@@ -174,6 +176,9 @@ impl super::Host {
                 if reply.body["status"] != "ok" {
                     reply.body["data"]["execution"] = json!(reference);
                 }
+            }
+            if reply.body["status"] == "ok" {
+                super::process::render_query(&operation, &mut reply.body["data"]);
             }
             job.identify_owner(&mut reply, &owner);
             Ok(reply)

@@ -42,6 +42,9 @@ def peer_reads(client, env):
         masked = action("logs.read", target="samejob@box")["data"]
         assert masked["stderr"] == "[secret:owner-test]\n", masked
         assert masked["stderr_bytes"] == len(masked["stderr"].encode()), masked
+        inspected = action("process.inspect", target="samejob@box")["data"]
+        assert json.loads(inspected["stdout"]) == [inspected["record"]]
+        assert "[secret:owner-test]" in inspected["stdout"]
         page_masked = action("logs.search", target="samejob@box")
         assert page_masked["data"]["lines"][-1]["text"] == masked["stderr"], page_masked
         assert int(page_masked["cursor"]) == data["stdout_bytes"] + data["stderr_bytes"]
@@ -102,6 +105,7 @@ def restored_wait(client, env, snapshot, page):
     for link in spec["resultLinks"]:
         if link["action"] in ("process.end", "process.stop", "process.kill"):
             assert link["scope"] == "local", link
+    process_queries(client, selected)
     wanted = selected["data"]["execution"]
     assert wanted == snapshot["data"]["execution"]
     cli("set", "samejob", "args", "--", "-c", "exit 23", env=env)
@@ -198,3 +202,30 @@ def large_snapshots(client, env):
             del data
     finally:
         owner.close()
+
+
+def process_queries(client, selected):
+    wanted = selected["data"]["execution"]
+    for op in ("info", "inspect", "stats", "ports", "top"):
+        action = "process." + op
+        client.invalid(action=action, arguments=dict(target="samejob@box", machine="local"))
+        missing = client.action(action, target="no-such-job", machine="box", expect="error")
+        assert missing["error"]["code"] == "not_found" and missing["error"]["cli_status"] == 5, missing
+        assert missing["data"]["machine"] == "box", missing
+        if op == "top":
+            stopped = client.linked_action("process.observe", selected, action, "process", expect="error")
+            assert stopped["error"]["code"] == "not_running", stopped
+            continue
+        result = client.linked_action("process.observe", selected, action, "process")
+        assert result == client.action(action, target="samejob@box")
+        data = result["data"]
+        assert data["machine"] == "box" and data["execution"] == wanted, data
+        assert data["process"] == wanted["process"]
+        assert data["store_id" if op == "info" else "store"] == wanted["store"]
+        if op == "stats":
+            assert data["rss_bytes"] is None and data["cpu_percent"] is None
+        if op == "ports":
+            assert data["ports"] == [] and data["partial"] is False
+        assert client.linked_action(action, result, "process.observe", "process") == selected
+        done = client.linked_action(action, result, "wait", "execution")["data"]
+        assert done["execution"] == wanted and done["exit_code"] == 0 and done["machine"] == "box"

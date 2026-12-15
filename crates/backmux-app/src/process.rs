@@ -368,12 +368,25 @@ impl ProcessSource for Processes {
         target: &str,
         view: ProcessView,
     ) -> io::Result<serde_json::Value> {
+        self.details_with_identity(dir, target, view)
+            .map(|(_, data)| data)
+    }
+
+    fn details_with_identity(
+        &self,
+        dir: &Path,
+        target: &str,
+        view: ProcessView,
+    ) -> io::Result<(Option<ProcessObservation>, serde_json::Value)> {
         if matches!(view, ProcessView::Observe) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         open(dir, target, view, |f| {
             let text = unsafe { CStr::from_ptr(f.details) }.to_string_lossy();
-            serde_json::from_str(&text).map_err(invalid)
+            Ok((
+                Some(observation(f)?.observed),
+                serde_json::from_str(&text).map_err(invalid)?,
+            ))
         })
         .map(|(_, value)| value)
     }

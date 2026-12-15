@@ -162,7 +162,7 @@ void bm_log_close(struct bm_log_snapshot *snapshot);
 bool bm_execution_begin(char *out, size_t cap);
 bool bm_execution_remember(const char *id, const char *prior, int code, int signal, char *out, size_t cap);
 bool bm_execution_exit(const char *id, const char *prior, int *code);
-/* Observe a process in the host's local user store. Inputs are borrowed
+/* Every view identifies the selected local store. Inputs are borrowed
  * for one call. On success the caller owns the snapshot and borrows all
  * strings until bm_process_close. The optional details string contains
  * private JSON for info or inspect. An absent exit code is -1.

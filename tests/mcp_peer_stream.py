@@ -51,6 +51,13 @@ def live_reads(client, env):
     try:
         observing = client.action("process.observe", machine="box", target=target)["data"]
         expected = observing["execution"]
+        tree = client.action("process.top", target="runningjob@box")
+        assert tree["data"]["execution"] == expected and tree["data"]["machine"] == "box", tree
+        assert client.linked_action("process.top", tree, "process.observe", "process")["data"] == observing
+        sample = client.action("process.stats", machine="box", target=target,
+                               background=True, expect="accepted")["data"]
+        stats = client.follow(sample["id"])["data"]
+        assert stats["execution"] == expected and stats["machine"] == "box", stats
         job, cursor, identity = follow(client, machine="box", target="runningjob")
         assert identity["execution"] == expected, identity
         client.action("operation.cancel", id=job)

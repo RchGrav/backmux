@@ -35,6 +35,10 @@ try:
         observed = owner.action("process.observe", target=created["process"])["data"]
         assert observed["store"] == created["store"] and observed["execution"] is None, observed
         scope = "system:" if created["system_store"] else "user:"
+        for op in ("info", "inspect", "stats", "ports"):
+            data = owner.action("process." + op, target=scope + created["process"])["data"]
+            assert data["process"] == created["process"] and data["execution"] is None
+            assert data["store_id" if op == "info" else "store"] == created["store"]
         started = owner.action("process.start", target=scope + created["process"])["data"]
         assert started["execution"]["store"] == created["store"], started
         assert started["system_store"] == created["system_store"], started
@@ -48,6 +52,9 @@ try:
     for receipt in (personal, system):
         obs = owner.action("process.observe", target=receipt["target"])["data"]
         assert obs["execution"] == receipt["execution"], obs
+        for op in ("info", "inspect", "stats", "ports"):
+            data = owner.action("process." + op, target=receipt["target"])["data"]
+            assert data["execution"] == receipt["execution"]
     terminal = owner.action("process.launch", mode="pty", argv=["sh", "-c", "read x; exit 49"])["data"]
     try:
         name = "system:" + terminal["target"]

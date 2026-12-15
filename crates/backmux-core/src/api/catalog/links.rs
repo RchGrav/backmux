@@ -88,7 +88,8 @@ impl Config {
                 "process",
                 json!({"target":"data.records[].id"}),
             ),
-            "process.top" => {
+            "process.info" | "process.inspect" | "process.stats" | "process.ports"
+            | "process.top" => {
                 link(
                     "process.observe",
                     "process",
@@ -115,8 +116,7 @@ impl Config {
                 }
             }
             "process.start" | "process.restart" | "process.recall" | "process.launch"
-            | "process.end" | "process.stop" | "process.kill" | "process.observe"
-            | "process.stats" | "wait" => {
+            | "process.end" | "process.stop" | "process.kill" | "process.observe" | "wait" => {
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
             "pane.open" | "shell.open" | "interface.open" | "viewer.open" => {
@@ -183,6 +183,17 @@ impl Config {
                 }
             }
             _ => {}
+        }
+        if name == "process.observe" {
+            for action in [
+                "process.info",
+                "process.inspect",
+                "process.stats",
+                "process.ports",
+                "process.top",
+            ] {
+                link(action, "process", json!({"target":"data.id"}));
+            }
         }
         if matches!(
             name,
