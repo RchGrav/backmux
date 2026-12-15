@@ -362,17 +362,15 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             } else if (!strcmp(argv[i], "--aspect")) {
                 if (i + 1 >= argc) {
                     free(pres_buf);
-                    fputs("backmux: error: --aspect requires fit-video, 4:3, 16:9, or fit-browser\n", stderr);
+                    fputs("backmux: error: --aspect requires 4:3 or fit-browser\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 const char *a = argv[++i];
                 if (!strcmp(a, "4x3") || !strcmp(a, "4:3")) html_opts.aspect_ratio = "4:3";
-                else if (!strcmp(a, "16x9") || !strcmp(a, "16:9")) html_opts.aspect_ratio = "16:9";
                 else if (!strcmp(a, "fit-browser")) html_opts.aspect_ratio = "fit-browser";
-                else if (!strcmp(a, "fit-video")) html_opts.aspect_ratio = "fit-video";
                 else {
                     free(pres_buf);
-                    fputs("backmux: error: --aspect must be fit-video, 4:3, 16:9, or fit-browser\n", stderr);
+                    fputs("backmux: error: --aspect must be 4:3 or fit-browser\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 saw_html_opt = true;

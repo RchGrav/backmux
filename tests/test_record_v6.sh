@@ -245,9 +245,9 @@ test_html_export_crt_eras_aspect_and_optional_filter() {
   grep -q 'function thSearchWorker()' "$TEST_ROOT/era-with-filter.html" || return 1
 
   "$b" manager export v6-html html "$TEST_ROOT/era-no-filter.html" \
-    --crt --crt-profile composite --aspect 16x9 --no-filter || return 1
+    --crt --crt-profile composite --aspect fit-browser --no-filter || return 1
   grep -q '"crtProfile":"composite"' "$TEST_ROOT/era-no-filter.html" || return 1
-  grep -q '"aspect":"16:9"' "$TEST_ROOT/era-no-filter.html" || return 1
+  grep -q '"aspect":"fit-browser"' "$TEST_ROOT/era-no-filter.html" || return 1
   grep -q '"filter":false' "$TEST_ROOT/era-no-filter.html" || return 1
   if grep -q 'function thSearchWorker()' "$TEST_ROOT/era-no-filter.html"; then
     echo "thSearchWorker unexpectedly present with --no-filter" >&2
