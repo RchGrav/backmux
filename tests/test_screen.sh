@@ -213,6 +213,17 @@ test_bar_counters_launch() {
   "$BACKMUX_TEST_BIN" end srv-log >/dev/null 2>&1 || true
   for r in $(seq 1 30); do out_has ' srv-log$' "$BACKMUX_TEST_BIN" list all -a || break; sleep 0.1; done
   if out_has ' srv-log$' "$BACKMUX_TEST_BIN" list all -a; then echo "the viewer left a record" >&2; return 1; fi
+  # A new viewer must leave an unrelated process with its preferred name alone.
+  wait_gone term 'srv-log' || return 1
+  "$BACKMUX_TEST_BIN" detach --name srv-log -- sh -c 'echo HELD-NAME; exec cat' >/dev/null || return 1
+  line=$("$BACKMUX_TEST_BIN" peek term | tail -1)
+  c=$(printf '%s\n' "$line" | python3 -c 'import sys; l=sys.stdin.read(); print(l.index("[", l.index("]")))')
+  "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),29" || return 1
+  "$BACKMUX_TEST_BIN" wait term --match 'Enter Open output' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex 'SRV-[0-9]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has 'HELD-NAME' "$BACKMUX_TEST_BIN" peek srv-log || return 1
+  "$BACKMUX_TEST_BIN" end srv-log >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" end base side srv gone1 term >/dev/null 2>&1 || true
 }
 

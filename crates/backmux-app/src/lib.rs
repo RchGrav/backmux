@@ -13,6 +13,8 @@ mod launch;
 #[cfg(not(test))]
 mod log_reader;
 #[cfg(not(test))]
+mod pane_launch;
+#[cfg(not(test))]
 mod process;
 #[cfg(not(test))]
 mod recordings;

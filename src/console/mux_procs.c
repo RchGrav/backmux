@@ -3,6 +3,7 @@
  * load, and opening a record as a pane: attach, view, or start again. The
  * Record Manager (mux_manager.c) lists the records and calls these. */
 #include "mux.h"
+#include "backmux/app.h"
 #include "mux_links.h"
 
 #define MUX_RECORDING_SIZE_MS 5000
@@ -337,15 +338,15 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
          * the list say so; a name already taken gets a generated one */
         char vname[ALIAS_MAX_LEN + 1];
         snprintf(vname, sizeof(vname), "%.*s-%s", ALIAS_MAX_LEN - 5, p->name, p->pipe ? "view" : "log");
-        char *args[] = {"-dt", "--rm", "--name", vname, "--", self, p->pipe ? "attach" : "logs", (char *)p->id,
-                        p->pipe ? NULL : "--view", "-f", NULL};
-        char *anon[] = {"-dt", "--rm", "--", self, p->pipe ? "attach" : "logs", (char *)p->id, p->pipe ? NULL : "--view", "-f", NULL};
-        if ((mux_run_self(args, err, sizeof(err), id, sizeof(id)) != 0 || !id[0]) &&
-            (mux_run_self(anon, err, sizeof(err), id, sizeof(id)) != 0 || !id[0])) {
+        const char *args[] = {self, p->pipe ? "attach" : "logs", p->id, p->pipe ? NULL : "--view", "-f", NULL};
+        struct bm_terminal request = {.directory = m->store->base, .argv = args, .name = vname, .auto_remove = true};
+        if (!mux_start_terminal(&request, false, id, sizeof(id), err, sizeof(err))) {
             mux_notice(m, "cannot open %s: %s", p->name, err[0] ? err : "the viewer did not start");
             return false;
         }
-        return take_id(m, id, p->name);
+        if (take_id(m, id, p->name)) return true;
+        backmux_close_agent_view(id);
+        return false;
     }
     if (!mux_start_again(m, p->id, p->name, p->tty, p->pipe)) return false;
     if (p->tty) return take_id(m, p->id, p->name);
@@ -379,8 +380,9 @@ void mux_new_terminal(struct mux *m, int at) {
     char cwd[BACKMUX_PATH_MAX];
     mux_active_cwd(m, cwd, sizeof(cwd));
     char err[200], id[ID_STR_LEN + 8];
-    char *args[] = {"-dt", "--", (char *)shell, NULL};
-    if (mux_run_self_in(cwd[0] ? cwd : NULL, args, err, sizeof(err), id, sizeof(id)) != 0 || !id[0]) {
+    const char *args[] = {shell, NULL};
+    struct bm_terminal request = {.directory = m->store->base, .argv = args, .cwd = cwd};
+    if (!mux_start_terminal(&request, false, id, sizeof(id), err, sizeof(err))) {
         mux_notice(m, "cannot start a terminal: %s", err[0] ? err : "backmux failed");
         return;
     }
@@ -402,21 +404,11 @@ void mux_new_interface(struct mux *m, int at) {
     }
     char cwd[BACKMUX_PATH_MAX];
     mux_active_cwd(m, cwd, sizeof(cwd));
-    char key[16], prefix_env[36];
+    char key[16], err[200], id[ID_STR_LEN + 8];
     mux_key_label(m->prefix, key);
-    snprintf(prefix_env, sizeof(prefix_env), "BACKMUX_PREFIX_KEY=%s", key);
-    char err[200], id[ID_STR_LEN + 8];
-    char *args[10];
-    int n = 0;
-    args[n++] = "-dt";
-    if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
-    args[n++] = "-e";
-    args[n++] = prefix_env;
-    args[n++] = "--";
-    args[n++] = self;
-    args[n++] = "interface";
-    args[n] = NULL;
-    if (mux_run_self_in(cwd[0] ? cwd : NULL, args, err, sizeof(err), id, sizeof(id)) != 0 || !id[0]) {
+    const char *args[] = {self, "interface", NULL};
+    struct bm_terminal request = {.directory = m->store->base, .argv = args, .cwd = cwd, .prefix = key};
+    if (!mux_start_terminal(&request, m->store->kind == STORE_SYSTEM_MANAGED, id, sizeof(id), err, sizeof(err))) {
         mux_notice(m, "cannot start backmux interface: %s", err[0] ? err : "backmux failed");
         return;
     }
@@ -432,25 +424,26 @@ int backmux_open_agent_view(const char *broker, char *view, size_t cap, char *er
     }
     char cwd[BACKMUX_PATH_MAX] = "";
     struct backmux_store st;
-    if (backmux_ensure_user_store_for_current_user(&st) == 0) {
-        struct backmux_run_record r;
-        char rpath[BACKMUX_PATH_MAX];
-        if (backmux_load_record_by_id(st.record_dir, broker, &r, rpath, sizeof(rpath)) == 0) {
-            for (int i = 3; i + 1 < r.recipe.argc && r.recipe.argv && r.recipe.argv[i]; i++) {
-                if (!strcmp(r.recipe.argv[i], "--")) break;
-                if (!strcmp(r.recipe.argv[i], "--cwd") && r.recipe.argv[i + 1]) {
-                    snprintf(cwd, sizeof(cwd), "%s", r.recipe.argv[i + 1]);
-                    break;
-                }
-            }
-            if (!cwd[0] && r.recipe.has_working) snprintf(cwd, sizeof(cwd), "%s", r.recipe.working);
-            backmux_free_run_record(&r);
-        }
+    if (backmux_ensure_user_store_for_current_user(&st) != 0) {
+        snprintf(err, en, "Cannot open the process store.");
+        return -1;
     }
-    char *args[] = {"-dt", "--rm", "--", self, "interface", "-r", (char *)broker, NULL};
-    if (mux_run_self_in(cwd[0] ? cwd : NULL, args, err, en, view, cap) == 0 && backmux_valid_id(view)) return 0;
-    if (!*err) snprintf(err, en, "Run backmux interface -r %s.", broker);
-    return -1;
+    struct backmux_run_record r;
+    char rpath[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(st.record_dir, broker, &r, rpath, sizeof(rpath)) == 0) {
+        for (int i = 3; i + 1 < r.recipe.argc && r.recipe.argv && r.recipe.argv[i]; i++) {
+            if (!strcmp(r.recipe.argv[i], "--")) break;
+            if (!strcmp(r.recipe.argv[i], "--cwd") && r.recipe.argv[i + 1]) {
+                snprintf(cwd, sizeof(cwd), "%s", r.recipe.argv[i + 1]);
+                break;
+            }
+        }
+        if (!cwd[0] && r.recipe.has_working) snprintf(cwd, sizeof(cwd), "%s", r.recipe.working);
+        backmux_free_run_record(&r);
+    }
+    const char *args[] = {self, "interface", "-r", broker, NULL};
+    struct bm_terminal request = {.directory = st.base, .argv = args, .cwd = cwd, .auto_remove = true};
+    return mux_start_terminal(&request, false, view, cap, err, en) ? 0 : -1;
 }
 
 void backmux_close_agent_view(char *view) {

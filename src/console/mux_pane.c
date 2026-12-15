@@ -3,6 +3,7 @@
  * verbs the compositor borrows (rename, save, starting a process). */
 #include "mux.h"
 #include "mux_self.h"
+#include "backmux/app.h"
 
 bool mux_pane_locked(const struct pane *p) {
     for (int i = 0; p && p->id[0] && i < MUX_MAX_PANES; i++)
@@ -404,8 +405,7 @@ void mux_read_self_line(FILE *stream, char *line, size_t size) {
     line[strcspn(line, "\n")] = '\0';
 }
 
-/* As mux_run_self, started in cwd (NULL: here). */
-int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on) {
+static int run_self_status(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on) {
     if (err && en) err[0] = '\0';
     if (out && on) out[0] = '\0';
     /* Temporary streams allow the child to write without blocking on a pipe. */
@@ -429,7 +429,58 @@ int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, c
         if (on) mux_read_self_line(fo, out, on);
         fclose(fo);
     }
-    return waited == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0 ? 0 : -1;
+    return waited == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+/* As mux_run_self, started in cwd (NULL: here). */
+int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on) {
+    return run_self_status(cwd, args, err, en, out, on) == 0 ? 0 : -1;
+}
+
+/* Use the installed CLI across upgrades. A different build may not speak
+ * the running compositor's private launch protocol. The CLI also accepts
+ * byte paths and an explicit system store. Choose before publication. */
+static int start_terminal(const struct bm_terminal *q, bool system, char *id, size_t cap, char *err, size_t en) {
+    if (!system && backmux_self_exe_unchanged()) {
+        int rc = bm_terminal_start(q, id, cap, err, en);
+        if (rc != EILSEQ) return rc;
+    }
+    char prefix[36], *args[20];
+    int n = 0;
+    args[n++] = "-dt";
+    if (system) args[n++] = "--system";
+    if (q->auto_remove) args[n++] = "--rm";
+    if (q->name) {
+        args[n++] = "--name";
+        args[n++] = (char *)q->name;
+    }
+    if (q->prefix) {
+        snprintf(prefix, sizeof(prefix), "BACKMUX_PREFIX_KEY=%s", q->prefix);
+        args[n++] = "-e";
+        args[n++] = prefix;
+    }
+    args[n++] = "--";
+    for (int i = 0; q->argv[i]; i++) {
+        if ((size_t)n + 1 >= sizeof(args) / sizeof(*args)) {
+            snprintf(err, en, "Too many terminal arguments.");
+            return -1;
+        }
+        args[n++] = (char *)q->argv[i];
+    }
+    args[n] = NULL;
+    int rc = run_self_status(q->cwd && *q->cwd ? q->cwd : NULL, args, err, en, id, cap);
+    if (rc == BACKMUX_EXIT_NAME_TAKEN) return EEXIST;
+    return rc == 0 && backmux_valid_id(id) ? 0 : -1;
+}
+
+bool mux_start_terminal(const struct bm_terminal *q, bool system, char *id, size_t cap, char *err, size_t en) {
+    int rc = start_terminal(q, system, id, cap, err, en);
+    if (rc == EEXIST && q->auto_remove && q->name) {
+        struct bm_terminal anonymous = *q;
+        anonymous.name = NULL;
+        rc = start_terminal(&anonymous, system, id, cap, err, en);
+    }
+    return rc == 0;
 }
 
 /* Follows the program's synchronized updates (CSI ? 2026 h ... l) in its

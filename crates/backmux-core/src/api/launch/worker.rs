@@ -70,8 +70,11 @@ impl Runner<'_> {
             return Err(invalid("The launch request exceeds 8 MiB."));
         }
         let mut cmd = worker().map_err(|_| unavailable())?;
-        cmd.env("BACKMUX_SESSION_ID", &cfg.session_id)
-            .stdin(Stdio::piped())
+        // A native pane inherits its caller's environment without creating a session.
+        if !cfg.session_id.is_empty() {
+            cmd.env("BACKMUX_SESSION_ID", &cfg.session_id);
+        }
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let cwd = match &request.plan {

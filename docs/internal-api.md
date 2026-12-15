@@ -202,7 +202,11 @@ A broker and its interface have separate process IDs.
 
 The host returns `unsupported` for plans that require the command adapter.
 MCP retains that adapter for older terminals, linked targets, system records and launches through the Record Manager.
-The compositor still uses a command to start a disposable interface for a broker.
+The [native pane adapter](../crates/backmux-app/src/pane_launch.rs) uses `Host::launch` to start shells, interfaces and disposable viewers.
+The compositor receives the published process ID. The linked console uses the same adapter for broker views.
+A disposable viewer can request a generated name after a name conflict.
+The compositor uses the installed CLI after executable replacement, for explicit system selection and for arguments outside UTF-8.
+These decisions precede submission to the worker.
 If placement fails after launch, check the execution in the error reply before retrying.
 A cancelled request can leave a running process.
 

@@ -65,6 +65,19 @@ struct bm_launch_publication {
     int pid, broker_pid;
     bool records_exit, auto_remove, console, split_output, system_store, already_running, foreground;
 };
+/* Native panes borrow the store directory, null-terminated argument vector
+ * and optional strings for this call. The caller supplies space for the
+ * 12-digit process ID and terminator, and a diagnostic buffer on failure. */
+struct bm_terminal {
+    const char *directory;
+    const char *const *argv;
+    const char *cwd, *name, *prefix;
+    bool auto_remove;
+};
+/* Zero means published. EILSEQ rejects non-UTF-8 input before submission.
+ * EEXIST means the name was taken. Never retry a negative result. */
+int bm_terminal_start(const struct bm_terminal *request, char *id, size_t capacity, char *error, size_t size);
+
 int bm_launch_start(const struct bm_launch_request *request, void *context);
 /* Both IDs are borrowed until return. A running start reports the current
  * record through the same callback without publishing another execution. */

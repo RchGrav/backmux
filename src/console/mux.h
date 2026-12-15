@@ -411,6 +411,8 @@ void mux_pane_identify(struct mux *m, struct pane *p);
 struct pane *mux_pane_for_record(const struct mux *m, const char *id);
 void mux_pane_load(struct pane *p, int64_t now);
 int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on);
+struct bm_terminal;
+bool mux_start_terminal(const struct bm_terminal *request, bool system, char *id, size_t cap, char *err, size_t en);
 int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on);
 FILE *mux_tmpfile(void); /* tmpfile(), closed on exec: processes the terminal starts do not inherit it */
 /* mux_layout.c: the screen's decorations (the map functions: mux_map.h) */

@@ -41,10 +41,10 @@ try:
     assert detail["data"]["message"]["text"] == "check launch"
     assert not child["pane"]["opened"] and child["pane"]["error"]["code"] == "terminal_unavailable", child
     cli("detach", "--name", "outer", "--size", "122", "38", "--", binary, "shell",
-        "--name", "side", "--", "sh", "-c", "echo SIDE_READY; exec cat")
+        "--name", "side", "--", "sh", "-c", "echo SIDE_READY; exec cat", cwd=project.parent)
     cli("wait", "outer", "--match", "SIDE_READY", "--timeout", "5000")
     # The serialized session prompt exceeds the broker limit after publication.
-    op = reader.action("agent.delegate", harness="agy", agent="large-task", message="z" * (4 * 1024 * 1024),
+    op = reader.action("agent.delegate", harness="agy", agent="large-task", cwd=str(project), message="z" * (4 * 1024 * 1024),
                        background=True, expect="accepted")
     failed = reader.follow(op["data"]["id"])
     assert failed["status"] == "error" and failed["error"]["phase"] == "message.send", failed
@@ -60,6 +60,16 @@ try:
     assert observed["execution"] == published["execution"], failed
     recovered = reader.action("message.send", target=published["broker"], text="smaller task")
     assert recovered["data"]["delivery"]["process"] == published["broker"], recovered
+    view = pane["pane_process"]
+    cli("wait", view, "--match", "smaller task", "--timeout", "5000")
+    assert reader.action("process.observe", target=view)["data"]["auto_remove"]
+    terminal = reader.action("process.inspect", target=view)["data"]["record"]["terminal"]
+    assert terminal["cwd"] == str(project.resolve()), terminal
+    cli("end", view)
+    missing = reader.action("process.observe", target=view, expect="error")
+    assert missing["error"]["code"] == "not_found", missing
+    surviving = reader.action("process.observe", target=published["broker"])["data"]
+    assert surviving["state"] == "running" and surviving["execution"] == published["execution"], surviving
 finally:
     reader.close()
     wrapper.unlink()

@@ -110,3 +110,13 @@ The 122×38 Backmux capture showed a simulated agent in pane 1D beside the origi
 The release test build, 56 focused Rust tests, six shell cases, policy bridge suite and lint passed on Linux. A stale handle launched nothing. Cancellation while the worker waited for the store lock preserved the published execution without adding a pane. A short program returned 37 through the execution link. That test accepts either order of exit and placement.
 
 Next, replace the command that starts the disposable interface in src/console/mux_procs.c. Preserve the broker working directory and automatic removal. Check the linked caller in src/runtime/linked_held.c. Native open, Record Manager launches, linked targets, system records and older terminals still use command paths. Test cancellation after the compositor claims a request. Keep the separate v6 and export work out of this series.
+
+## Native pane launch checkpoint
+
+The compositor and linked console use the Rust launch service for disposable broker interfaces. Native shells, shell creation during layout loading, new interfaces and output viewers share that adapter. The isolated worker returns a publication receipt. The C adapter passes the resulting process ID to the existing pane operations. A viewer that fails placement now requests cleanup.
+
+The first build passed ten shell cases and failed the reinstall case. The old executable could start its own worker after an invalid replacement. The compatibility adapter now uses the installed command after executable replacement. Explicit system selection and arguments outside UTF-8 also retain the CLI. Only a name conflict allows a disposable viewer to retry with a generated name.
+
+The final Linux build passed 12 shell cases, 56 focused Rust tests, the policy bridge suite, lint and strict Clippy for backmux-app with --no-deps. The cases covered reinstall, a viewer name conflict, layout restoration, inherited descriptors and a simulated linked machine. The policy fixture used different directories for the broker and compositor. Ending the interface removed its record and left the same broker execution running. Two 122×38 PNG captures showed the delegated reply and the new interface after closing the first view.
+
+Unverified cases include explicit system selection, byte paths outside UTF-8, failed placement cleanup, macOS and physical remote machines. Next, align process.end, process.stop and process.kill with the shared execution references. Check native and Docker behavior before replacing the cleanup commands. Also retain the pending check for cancellation after a compositor claims a request.

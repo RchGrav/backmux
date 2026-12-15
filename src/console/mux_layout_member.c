@@ -11,6 +11,7 @@
  * terminals and starts nothing (docs/linked-workspaces.md, section 8,
  * rule 11). */
 #include "mux.h"
+#include "backmux/app.h"
 #include "mux_links.h"
 
 struct by_name {
@@ -47,8 +48,9 @@ static struct pane *new_shell(struct mux *m, const char *name, const char *cwd, 
     const char *shell = getenv("SHELL");
     if (!shell || shell[0] != '/' || access(shell, X_OK) != 0) shell = "/bin/sh";
     char err[200], id[ID_STR_LEN + 8];
-    char *args[] = {"-dt", "--name", (char *)name, "--", (char *)shell, NULL};
-    if (mux_run_self_in(cwd && cwd[0] ? cwd : NULL, args, err, sizeof(err), id, sizeof(id)) != 0 || !backmux_valid_id(id)) {
+    const char *args[] = {shell, NULL};
+    struct bm_terminal request = {.directory = m->store->base, .argv = args, .cwd = cwd, .name = name};
+    if (!mux_start_terminal(&request, false, id, sizeof(id), err, sizeof(err))) {
         *why = "the shell did not start";
         return NULL;
     }
