@@ -69,7 +69,8 @@ int backmux_remote_find(const char *home, const char *name, struct backmux_remot
     return 1;
 }
 
-static int check_capacity(const char *text, const char *key) {
+static int check_capacity(const char *text, const void *ctx) {
+    const char *key = ctx;
     struct backmux_remote list[BACKMUX_REMOTE_MAX];
     struct gather g = {list, BACKMUX_REMOTE_MAX, 0};
     if (backmux_settings_visit(text, REMOTE_PREFIX, gather_one, &g)) return -1;
@@ -97,7 +98,50 @@ int backmux_remote_put(const char *home, const char *name, int argc, char **argv
     for (int i = 0; i < argc; i++)
         if (backmux_has_control_chars(argv[i])) return errno = EILSEQ, -1;
     if (backmux_format_argv_human(value, sizeof(value), argc, argv) != 0) return errno = E2BIG, -1;
-    return backmux_settings_put_checked(home, key, value, check_capacity);
+    const char *keys[] = {key}, *values[] = {value};
+    const struct settings_edit edit = {.check = check_capacity, .context = key};
+    return backmux_settings_edit(home, keys, values, 1, &edit);
+}
+
+struct rename_check {
+    const struct backmux_remote *source;
+    const char *destination;
+};
+
+static int check_rename(const char *text, const void *ctx) {
+    const struct rename_check *check = ctx;
+    const struct backmux_remote *source = check->source, *found = NULL;
+    struct backmux_remote list[BACKMUX_REMOTE_MAX];
+    struct gather g = {list, BACKMUX_REMOTE_MAX, 0};
+    if (backmux_settings_visit(text, REMOTE_PREFIX, gather_one, &g) ||
+        backmux_settings_visit(text, "", gather_details, &g)) return -1;
+    for (int i = 0; i < g.count; i++) {
+        if (!strcmp(list[i].name, check->destination)) return errno = EEXIST, -1;
+        if (!strcmp(list[i].name, source->name)) found = &list[i];
+    }
+    if (!found || strcmp(found->command, source->command) || found->color != source->color ||
+        found->linked != source->linked) return errno = ESTALE, -1;
+    return 0;
+}
+
+/* Keep the command in place. Default colors depend on the order of the
+ * machine entries. Remove stale color and link settings for the new name. */
+int backmux_remote_move(const char *home, const struct backmux_remote *source, const char *name) {
+    if (!backmux_valid_alias(source->name) || !backmux_valid_alias(name) || !strcmp(source->name, name))
+        return errno = EINVAL, -1;
+    char keys[6][sizeof(REMOTE_PREFIX) + ALIAS_MAX_LEN], color[4];
+    const char *prefix[] = {REMOTE_PREFIX, LINK_PREFIX, COLOR_PREFIX};
+    for (int i = 0; i < 3; i++) {
+        snprintf(keys[i], sizeof(keys[i]), "%s%s", prefix[i], source->name);
+        snprintf(keys[i + 3], sizeof(keys[i]), "%s%s", prefix[i], name);
+    }
+    snprintf(color, sizeof(color), "%d", source->color);
+    const char *match[] = {keys[0], keys[1], keys[2], keys[3], keys[4], keys[5]};
+    const char *output[] = {keys[3], keys[4], keys[5], keys[3], keys[4], keys[5]};
+    const char *values[] = {source->command, source->linked ? "on" : NULL, color, NULL, NULL, NULL};
+    struct rename_check check = {.source = source, .destination = name};
+    const struct settings_edit edit = {.check = check_rename, .context = &check, .replacement = output};
+    return backmux_settings_edit(home, match, values, 6, &edit);
 }
 
 int backmux_remote_link_put(const char *home, const char *name, bool on) {

@@ -268,6 +268,8 @@ int backmux_remote_color_parse(const char *word);
 bool backmux_link_renamed(const struct backmux_store *store, const char *name, char *out, size_t n);
 /* Marks the machine linked or not ("link.NAME on" in the settings); 0 or -1. */
 int backmux_remote_link_put(const char *home, const char *name, bool on);
+/* Replace the selected entry under the settings lock. ESTALE rejects a changed source. */
+int backmux_remote_move(const char *home, const struct backmux_remote *source, const char *name);
 /* Save (argc > 0) or remove (argc 0) a machine. Report ENOEXEC for an
  * empty program, EILSEQ for control characters, E2BIG for a command that
  * does not fit and ENOSPC for more than BACKMUX_REMOTE_MAX entries. */

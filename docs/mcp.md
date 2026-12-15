@@ -488,6 +488,14 @@ Use `remote.check` to refresh that probe.
 Pass `machine` to `remote.color` to read its color. Include `color` to save one.
 The color action also accepts an incoming link name without a local command.
 Use `remote.add` with a command array to add or replace a connection command.
+Use `remote.rename` with `machine` and `new_name` to rename a saved machine or an incoming link.
+The result reports the current `machine` and whether the link is `incoming`.
+A committed rename sets `changed` and includes `previous_name`.
+A request for the current name returns `changed` as false.
+Use `records_updated` and `records_failed` to check local process record updates.
+If `incomplete` is true, read `stderr` before taking further action. The new name is already saved.
+An incoming link with `reconnect_pending` takes the new name on its next connection.
+
 Use `remote.unlink` to disable the link and retain the command.
 Use `remote.rm` to remove the entry and discard cached recording copies. Processes on the remote machine continue.
 

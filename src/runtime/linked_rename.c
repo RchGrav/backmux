@@ -5,6 +5,9 @@
 #include "backmux/platform.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
+#include "machine_registry.h"
+#include "backmux/console.h"
+#include "backmux/console_internal.h"
 
 #include <sys/file.h>
 
@@ -95,19 +98,21 @@ static void drop(const struct backmux_store *store, const char *name, const char
 }
 
 /* OLD's file or folder with suffix becomes NEW's, unless NEW has one. */
-static void move(const struct backmux_store *store, const char *old, const char *name, const char *suffix) {
+static bool move(const struct backmux_store *store, const char *old, const char *name, const char *suffix) {
     char from[BACKMUX_PATH_MAX], to[BACKMUX_PATH_MAX];
-    if (linked_path(store, old, suffix, from, sizeof(from)) == 0 && linked_path(store, name, suffix, to, sizeof(to)) == 0 &&
-        backmux_path_exists(from) && !backmux_path_exists(to))
-        (void)rename(from, to);
+    if (linked_path(store, old, suffix, from, sizeof(from)) || linked_path(store, name, suffix, to, sizeof(to)))
+        return false;
+    return !backmux_path_exists(from) || (!backmux_path_exists(to) && !rename(from, to));
 }
 
 /* The link's connection here ends; true once its socket is gone. */
 static bool stop_link(const struct backmux_store *store, const char *old) {
-    char sock[ALIAS_MAX_LEN + 8];
-    snprintf(sock, sizeof(sock), "%s.sock", old);
-    int fd = linked_socket(store, sock, false);
-    if (fd < 0) return true; /* not connected now */
+    /* A shared host must keep its working directory even for a long socket path. */
+    char sock[BACKMUX_PATH_MAX];
+    if (linked_path(store, old, ".sock", sock, sizeof(sock))) return false;
+    struct backmux_control ctl = {.wake = -1, .deadline = backmux_monotonic_ms() + STOP_WAIT_MS};
+    int fd = backmux_control_socket(sock, &ctl);
+    if (fd < 0) return errno == ENOENT || errno == ECONNREFUSED;
     /* The serving side removes the socket once the exchange ends: its removal
      * from the links folder wakes each look (set before asking). Where the
      * folder cannot be watched (out of inotify watches), look every 50 ms. */
@@ -115,9 +120,10 @@ static bool stop_link(const struct backmux_store *store, const char *old) {
     struct backmux_event_watch w;
     backmux_event_watch_init(&w);
     bool watched = backmux_checked_snprintf(links, sizeof(links), "%s/links", store->base) == 0 && backmux_event_watch_add_dir(&w, links);
-    bool asked = backmux_write_all(fd, LINKED_RENAMED, strlen(LINKED_RENAMED)) == 0, gone = false;
+    bool asked = backmux_channel_write(fd, LINKED_RENAMED, strlen(LINKED_RENAMED)) == (ssize_t)strlen(LINKED_RENAMED);
+    bool gone = false;
     close(fd);
-    for (int64_t until = backmux_monotonic_ms() + STOP_WAIT_MS, left; asked && !(gone = !exists(store, old, ".sock"));) {
+    for (int64_t until = ctl.deadline, left; asked && !(gone = !exists(store, old, ".sock"));) {
         if ((left = until - backmux_monotonic_ms()) <= 0) break;
         (void)backmux_event_watch_wait(&w, watched ? (int)left : (int)(left < 50 ? left : 50));
     }
@@ -125,52 +131,64 @@ static bool stop_link(const struct backmux_store *store, const char *old) {
     return gone;
 }
 
-int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name) {
-    struct backmux_remote m;
-    if (!backmux_valid_alias(name)) {
-        fprintf(stderr, "backmux: error: %s is not a valid name: use letters, digits, '-' and '_'\n", name);
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (!backmux_valid_alias(old) || !exists(store, old, ".from")) {
-        fprintf(stderr, "backmux: error: no remote machine is named %s, and no machine of that name links this one\n", old);
-        return 6;
-    }
-    if (!strcmp(old, name)) return 0;
-    if (backmux_remote_find(home, name, &m) == 0 || exists(store, name, ".from") || exists(store, name, ".sock")) {
-        fprintf(stderr, "backmux: error: the name %s is taken by another machine\n", name);
-        return 1;
-    }
+int linked_rename(struct registry_call *c, const struct backmux_store *store, const char *home,
+                  const char *old, const char *name) {
     char path[BACKMUX_PATH_MAX], host[ALIAS_MAX_LEN + 2] = "", key[ALIAS_MAX_LEN + 16];
     int fd = linked_path(store, old, ".from", path, sizeof(path)) == 0 ? open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW) : -1;
     ssize_t k = fd >= 0 ? read(fd, host, sizeof(host) - 1) : -1;
     if (fd >= 0) close(fd);
     host[k > 0 ? k : 0] = '\0';
     host[strcspn(host, "\n")] = '\0';
-    if (!backmux_valid_alias(host)) snprintf(host, sizeof(host), "%s", old);
-    snprintf(key, sizeof(key), LINKED_NAME_KEY "%s", host);
-    if (backmux_settings_put(home, key, strcmp(name, host) ? name : NULL) != 0) {
-        fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
+    if (!backmux_valid_alias(host)) {
+        c->error = "read_failed";
+        fprintf(c->err, "backmux: cannot read the original host name for %s.\n", old);
         return 1;
     }
+    snprintf(key, sizeof(key), LINKED_NAME_KEY "%s", host);
+    int color = backmux_remote_color_get(home, old);
+    char old_color[ALIAS_MAX_LEN + 8], new_color[ALIAS_MAX_LEN + 8], value[4];
+    snprintf(old_color, sizeof(old_color), "color.%s", old);
+    snprintf(new_color, sizeof(new_color), "color.%s", name);
+    snprintf(value, sizeof(value), "%d", color);
+    const char *keys[] = {key, old_color, new_color};
+    const char *values[] = {strcmp(name, host) ? name : NULL, NULL, color >= 0 ? value : NULL};
+    if (backmux_settings_put_many(home, keys, values, 3)) {
+        c->error = "write_failed";
+        fprintf(c->err, "backmux: error: cannot save the settings: %s\n", strerror(errno));
+        return 1;
+    }
+    c->rename.changed = true;
+    c->color = backmux_remote_color_name(color < 0 ? 0 : color);
     bool stopped = stop_link(store, old);
-    /* what is kept under the old name */
-    move(store, old, name, ".queue");
-    move(store, old, name, ".said");
-    move(store, old, name, ".as");
+    c->rename.reconnect_pending = !stopped;
+    if (linked_path(store, name, ".from", path, sizeof(path)) || !remote_write_whole(path, host, strlen(host))) {
+        c->rename.incomplete = true;
+        fprintf(c->err, "backmux: saved the new name but cannot publish the incoming link for %s.\n", name);
+        return 0;
+    }
+    const char *suffixes[] = {".queue", ".said", ".as"};
+    for (size_t i = 0; i < sizeof(suffixes) / sizeof(*suffixes); i++) {
+        if (!move(store, old, name, suffixes[i])) {
+            c->rename.incomplete = true;
+            fprintf(c->err, "backmux: cannot move %s%s to %s%s.\n", old, suffixes[i], name, suffixes[i]);
+        }
+    }
     char from[BACKMUX_PATH_MAX], to[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(from, sizeof(from), "%s/links/cache/%s", store->base, old) == 0 &&
-        backmux_checked_snprintf(to, sizeof(to), "%s/links/cache/%s", store->base, name) == 0 && rename(from, to) != 0)
-        linked_files_forget(store, old);
-    int color = backmux_remote_color_get(home, old);
-    if (color >= 0 && backmux_remote_color_put(home, name, color) == 0) (void)backmux_remote_color_put(home, old, -1);
-    /* messages to the new name are held until the link is back */
-    if (linked_path(store, name, ".from", path, sizeof(path)) == 0) remote_write_whole(path, host, strlen(host));
+        backmux_checked_snprintf(to, sizeof(to), "%s/links/cache/%s", store->base, name) == 0 &&
+        backmux_path_exists(from) && rename(from, to) != 0) {
+        c->rename.incomplete = true;
+        fprintf(c->err, "backmux: cannot move the recording cache from %s to %s.\n", old, name);
+    }
     drop(store, name, ".renamed");
     drop(store, old, ".from");
     drop(store, old, ".list");
     drop(store, old, ".status");
-    if (linked_path(store, old, ".renamed", path, sizeof(path)) == 0) remote_write_whole(path, name, strlen(name));
-    if (stopped) printf("Renamed %s to %s.\n", old, name);
-    else printf("Renamed %s to %s: its link takes the new name when it connects again.\n", old, name);
+    if (linked_path(store, old, ".renamed", path, sizeof(path)) || !remote_write_whole(path, name, strlen(name))) {
+        c->rename.incomplete = true;
+        fprintf(c->err, "backmux: cannot redirect the previous machine name %s.\n", old);
+    }
+    if (stopped) fprintf(c->out, "Renamed %s to %s.\n", old, name);
+    else fprintf(c->out, "Renamed %s to %s. Its link takes the new name when it connects again.\n", old, name);
     return 0;
 }

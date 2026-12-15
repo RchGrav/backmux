@@ -18,7 +18,7 @@ impl Config {
                 "machine",
                 json!({"machine":"data.machines[].machine"}),
             ),
-            "remote.add" | "remote.unlink" => {
+            "remote.add" | "remote.unlink" | "remote.rename" => {
                 link("remote.color", "machine", json!({"machine":"data.machine"}))
             }
             "message.send" | "agent.delegate" => {

@@ -59,11 +59,14 @@ static const char *hint(struct mux *m, int f, char *buf, size_t n) {
                           : "backmux NAME opens its shell, unless a program has that name.";
 }
 
-static void machine_result(void *context, const char *error, const char *color, const char *output, const char *message) {
+static void machine_result(void *context, const char *error, const char *color, const char *output, const char *message,
+                           const struct bm_machine_rename *rename) {
     (void)color;
-    (void)output;
     struct mux_manager *g = context;
-    if (error) snprintf(g->status, sizeof(g->status), "%.*s", (int)strcspn(message, "\n"), message);
+    if (error || (rename && rename->incomplete))
+        snprintf(g->status, sizeof(g->status), "%.*s", (int)strcspn(message, "\n"), message);
+    else if (rename && rename->reconnect_pending)
+        snprintf(g->status, sizeof(g->status), "%.*s", (int)strcspn(output, "\n"), output);
 }
 
 bool mux_machine_edit(struct mux *m, enum bm_machine_action action, const char *name, int argc, char **argv) {
@@ -96,14 +99,15 @@ static bool save(struct mux *m) {
         if (!mux_machine_edit(m, BM_MACHINE_COLOR, old, 1, &color)) return mux_page_failure(m, R_COLOR);
     }
     if (strcmp(name, old)) {
-        char *args[] = {"remote", "rename", old, name, NULL};
-        if (!mux_page_run(m, R_NAME, args)) return false;
+        char *next = name;
+        if (!mux_machine_edit(m, BM_MACHINE_RENAME, old, 1, &next)) return mux_page_failure(m, R_NAME);
     }
+    bool warning = strcmp(name, old) && g->status[0];
     if (added || commanded) {
         char *args[] = {"remote", "check", name, NULL};
         mux_links_run_apart(m, args, name);
-        snprintf(g->status, sizeof(g->status), "%s %s. Checking it...", added ? "Added" : "Saved", name);
-    } else {
+        if (!warning) snprintf(g->status, sizeof(g->status), "%s %s. Checking it...", added ? "Added" : "Saved", name);
+    } else if (!warning) {
         snprintf(g->status, sizeof(g->status), "Saved %s.", name);
     }
     mux_manager_reread(m);

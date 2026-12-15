@@ -9,6 +9,7 @@
 #include "backmux/access.h"
 #include "remote_internal.h"
 #include "shim_relay.h"
+#include "machine_registry.h"
 
 #include <sys/file.h>
 
@@ -178,14 +179,6 @@ static int check_machine(const char *home, const char *name) {
     return 0;
 }
 
-struct registry_call {
-    FILE *out, *err;
-    const char *error, *color;
-    bm_record_admit admit;
-    bm_machine_emit emit;
-    void *context;
-};
-
 static int list(struct registry_call *c, const struct backmux_store *store, const char *home) {
     struct backmux_remote machines[BACKMUX_REMOTE_MAX];
     int n = backmux_remotes_read(home, machines, BACKMUX_REMOTE_MAX);
@@ -240,6 +233,10 @@ static int registry(struct registry_call *c, const struct backmux_store *store, 
         c->error = "read_failed";
         fprintf(c->err, "backmux: error: cannot read the remote machines: %s\n", strerror(errno));
         return 1;
+    }
+    if (action == BM_MACHINE_RENAME) {
+        if (argc != 1 || !argv || !argv[0]) return BACKMUX_EXIT_USAGE;
+        return remote_rename(c, store, home, have ? NULL : &m, name, argv[0]);
     }
     int color = -1;
     if (action == BM_MACHINE_COLOR) {
@@ -344,7 +341,8 @@ int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action a
     if (ready) rc = registry(&c, store, home, action, name, argc, argv);
     if (c.out) fclose(c.out);
     if (c.err) fclose(c.err);
-    if (ready) finish(context, c.error, c.color, out ? out : "", err ? err : "");
+    if (ready) finish(context, c.error, c.color, out ? out : "", err ? err : "",
+                      action == BM_MACHINE_RENAME ? &c.rename : NULL);
     free(out);
     free(err);
     return rc;
@@ -382,11 +380,8 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color"))
         return registry(&call, store, home, BM_MACHINE_COLOR, argv[1], argc - 2, argv + 2);
     if (argc == 2 && !strcmp(argv[0], "unlink")) return registry(&call, store, home, BM_MACHINE_UNLINK, argv[1], 0, NULL);
-    if (argc == 3 && !strcmp(argv[0], "rename")) {
-        struct backmux_remote m;
-        return backmux_remote_find(home, argv[1], &m) == 0 ? remote_rename(store, home, argv[1], argv[2])
-                                                           : linked_rename(store, home, argv[1], argv[2]);
-    }
+    if (argc == 3 && !strcmp(argv[0], "rename"))
+        return registry(&call, store, home, BM_MACHINE_RENAME, argv[1], 1, argv + 2);
     if (argc == 2 && !strcmp(argv[0], "_link")) return linked_run(store, home, argv[1]);
     if (argc == 4 && !strcmp(argv[0], "_console")) return linked_console_exec(store, home, argv[1], argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[0], "_files")) return linked_files_exec(store, home, argv[1], argv[2]);

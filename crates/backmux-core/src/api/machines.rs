@@ -16,6 +16,10 @@ pub enum MachineAction {
     },
     Remove(String),
     Unlink(String),
+    Rename {
+        machine: String,
+        new_name: String,
+    },
 }
 
 impl MachineAction {
@@ -25,6 +29,7 @@ impl MachineAction {
             Self::Color { machine, .. } => ("remote.color", Some(machine)),
             Self::Add { machine, .. } => ("remote.add", Some(machine)),
             Self::Remove(machine) => ("remote.rm", Some(machine)),
+            Self::Rename { machine, .. } => ("remote.rename", Some(machine)),
             Self::Unlink(machine) => ("remote.unlink", Some(machine)),
         }
     }
@@ -49,9 +54,24 @@ pub struct Machine {
 }
 
 #[derive(Default, Debug, Serialize)]
+#[repr(C)]
+pub struct MachineRename {
+    pub records_updated: u32,
+    pub records_failed: u32,
+    pub changed: bool,
+    pub incoming: bool,
+    pub reconnect_pending: bool,
+    pub incomplete: bool,
+}
+
+#[derive(Default, Debug, Serialize)]
 pub struct MachineReceipt {
     pub machines: Vec<Machine>,
     pub machine: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_name: Option<String>,
+    #[serde(flatten)]
+    pub rename: Option<MachineRename>,
     pub color: Option<String>,
     pub stdout: String,
     pub stderr: String,
@@ -68,7 +88,9 @@ pub fn install_machine_service(service: MachineService) -> Result<(), MachineSer
 impl Host {
     pub fn machine_registry(&mut self, action: MachineAction) -> Result<MachineReceipt, Reply> {
         self.refresh_mask()?;
-        Runner::new(&self.config, Some(&self.masker)).machine_registry(action)
+        let receipt = Runner::new(&self.config, Some(&self.masker)).machine_registry(action);
+        self.output_guard().check()?;
+        receipt
     }
 }
 
@@ -87,6 +109,10 @@ impl Runner<'_> {
             "remote.add" => MachineAction::Add {
                 machine: machine(),
                 command: strings(&x["command"]),
+            },
+            "remote.rename" => MachineAction::Rename {
+                machine: machine(),
+                new_name: x["new_name"].as_str().unwrap().to_owned(),
             },
             "remote.rm" => MachineAction::Remove(machine()),
             "remote.unlink" => MachineAction::Unlink(machine()),
@@ -117,6 +143,16 @@ impl Runner<'_> {
             args.push(name.into());
         }
         match &action {
+            MachineAction::Rename { new_name, .. } => {
+                if new_name.is_empty() || new_name.starts_with('-') {
+                    return Err(Reply::fail(
+                        "invalid_operand",
+                        "Provide the new machine name.",
+                        phase,
+                    ));
+                }
+                args.push(new_name.clone());
+            }
             MachineAction::Add { command, .. } => {
                 if command.is_empty() {
                     return Err(Reply::fail(
@@ -146,12 +182,20 @@ impl Runner<'_> {
             self.operation.is_none_or(|op| op.admit_effect(phase))
         });
         receipt.machine = machine.map(str::to_owned);
+        if let MachineAction::Rename { new_name, .. } = &action {
+            if receipt.rename.as_ref().is_some_and(|r| r.changed) {
+                receipt.previous_name = receipt.machine.replace(new_name.clone());
+            }
+        }
         if let Some(masker) = self.masker {
             let mask = |s: &mut String| *s = masker.mask_str(s);
             mask(&mut receipt.stdout);
             mask(&mut receipt.stderr);
             if let Some(name) = &mut receipt.machine {
                 mask(name);
+            }
+            if let Some(old) = &mut receipt.previous_name {
+                mask(old);
             }
             for row in &mut receipt.machines {
                 mask(&mut row.machine);

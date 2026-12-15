@@ -5,6 +5,7 @@
 #include "backmux/platform.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
+#include "machine_registry.h"
 
 /* runtime/remote_rename.c - backmux remote rename OLD NEW for a machine
  * added here (backmux remote add, backmux connect). A machine that links
@@ -20,6 +21,7 @@
 
 struct retarget {
     const char *dir, *old, *name;
+    struct registry_call *call;
 };
 
 /* A record of a process started on OLD names NEW. The caller holds the
@@ -30,11 +32,16 @@ static int retarget(const char *id, const char *path, struct backmux_run_record 
     if (!r || !r->recipe.has_host || strcmp(r->recipe.host, t->old)) return 0;
     char *j = NULL, **argv = NULL, out[BACKMUX_PATH_MAX];
     int argc = 0;
-    if (backmux_read_owned_file_no_symlink(path, &j) == 0 && backmux_json_get_argv_alloc(j, &argv, &argc) == 0) {
+    bool ok = backmux_read_owned_file_no_symlink(path, &j) == 0 && backmux_json_get_argv_alloc(j, &argv, &argc) == 0;
+    if (ok) {
         snprintf(r->recipe.host, sizeof(r->recipe.host), "%s", t->name);
-        if (backmux_write_record_atomic(t->dir, r, argc, argv, out, sizeof(out)) != 0)
-            fprintf(stderr, "backmux: %s still names %s: its record cannot be written: %s\n", r->has_name ? r->name : r->id,
-                    t->old, strerror(errno));
+        ok = backmux_write_record_atomic(t->dir, r, argc, argv, out, sizeof(out)) == 0;
+    }
+    if (ok) t->call->rename.records_updated++;
+    else {
+        t->call->rename.records_failed++;
+        t->call->rename.incomplete = true;
+        fprintf(t->call->err, "backmux: cannot update process record %s. It still names %s.\n", r->id, t->old);
     }
     backmux_free_argv_alloc(argv, argc);
     free(j);
@@ -55,61 +62,71 @@ void remote_claim_name(const struct backmux_store *store, const char *name) {
     if (store) drop(store, name, ".renamed");
 }
 
-int remote_rename(const struct backmux_store *store, const char *home, const char *old, const char *name) {
-    struct backmux_remote m, other;
+int remote_rename(struct registry_call *c, const struct backmux_store *store, const char *home,
+                  const struct backmux_remote *source, const char *old, const char *name) {
+    struct backmux_remote other;
     if (!backmux_valid_alias(name)) {
-        fprintf(stderr, "backmux: error: %s is not a valid name: use letters, digits, '-' and '_'\n", name);
+        c->error = "invalid_name";
+        fprintf(c->err, "backmux: error: %s is not a valid machine name. See backmux help remote.\n", name);
         return BACKMUX_EXIT_USAGE;
     }
-    if (backmux_remote_find(home, old, &m) != 0) {
-        fprintf(stderr, "backmux: error: no remote machine is named %s\n", old);
+    if (!source && (!backmux_valid_alias(old) || !link_file(store, old, ".from"))) {
+        c->error = "not_found";
+        fprintf(c->err, "backmux: error: no remote machine is named %s, and no machine of that name links this one\n", old);
         return 6;
     }
+    c->rename.incoming = !source;
     if (!strcmp(old, name)) return 0;
-    if (backmux_remote_find(home, name, &other) == 0 || link_file(store, name, ".from") || link_file(store, name, ".sock")) {
-        fprintf(stderr, "backmux: error: the name %s is taken by another machine\n", name);
+    int have = backmux_remote_find(home, name, &other);
+    if (have < 0) {
+        c->error = "read_failed";
+        fprintf(c->err, "backmux: cannot check the new machine name: %s\n", strerror(errno));
         return 1;
     }
-    char **words = NULL;
-    int nw = 0;
-    if (backmux_split_words(m.command, &words, &nw) != 0 || !nw) {
-        fprintf(stderr, "backmux: error: the command for %s cannot be read: check it with backmux remote ls\n", old);
+    if (!have || link_file(store, name, ".from") || link_file(store, name, ".sock")) {
+        c->error = "name_taken";
+        fprintf(c->err, "backmux: error: the name %s is taken by another machine\n", name);
         return 1;
     }
-    if (m.linked) remote_link_stop(store, old);
-    /* the old name goes first, so the new one fits in a full list */
-    int saved = backmux_remote_put(home, old, 0, NULL) == 0 ? backmux_remote_put(home, name, nw, words) : -1;
-    if (saved != 0) {
-        int err = errno;
-        (void)backmux_remote_put(home, old, nw, words);
-        backmux_free_argv_alloc(words, nw);
-        if (m.linked) (void)backmux_remote_link_put(home, old, true), remote_link_start(old);
-        fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(err));
+    if (c->admit && !c->admit(c->context)) {
+        c->error = "cancelled";
+        return 10;
+    }
+    if (!source) return linked_rename(c, store, home, old, name);
+    if (backmux_remote_move(home, source, name)) {
+        c->error = errno == EEXIST ? "name_taken" : errno == ESTALE ? "machine_changed" : "write_failed";
+        fprintf(c->err, "backmux: cannot rename %s to %s: %s\n", old, name, strerror(errno));
         return 1;
     }
-    backmux_free_argv_alloc(words, nw);
-    (void)backmux_remote_color_put(home, name, m.color); /* the color it had, set or from its place */
-    if (m.linked) (void)backmux_remote_link_put(home, name, true);
-    remote_forget(home, old), remote_forget(home, name); /* what the machine is, asked again under the new name */
+    c->rename.changed = true;
+    c->color = backmux_remote_color_name(source->color);
+    if (source->linked) remote_link_stop(store, old);
+    remote_forget(home, old);
+    remote_forget(home, name);
 
     char from[BACKMUX_PATH_MAX], to[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(from, sizeof(from), "%s/links/cache/%s", store->base, old) == 0 &&
         backmux_checked_snprintf(to, sizeof(to), "%s/links/cache/%s", store->base, name) == 0 && backmux_path_exists(from) &&
-        rename(from, to) != 0)
-        linked_files_forget(store, old);
+        rename(from, to) != 0) {
+        c->rename.incomplete = true;
+        fprintf(c->err, "backmux: cannot move the recording cache from %s to %s.\n", old, name);
+    }
     drop(store, old, ".list");
     drop(store, old, ".status");
-    remote_claim_name(store, name); /* NEW was a machine's old name */
-    if (backmux_checked_snprintf(path, sizeof(path), "%s/links", store->base) == 0 && backmux_mkdir_p_mode(path, 0700) == 0 &&
-        linked_path(store, old, ".renamed", path, sizeof(path)) == 0)
-        remote_write_whole(path, name, strlen(name));
+    remote_claim_name(store, name);
+    if (linked_path(store, old, ".renamed", path, sizeof(path)) || !remote_write_whole(path, name, strlen(name))) {
+        c->rename.incomplete = true;
+        fprintf(c->err, "backmux: cannot redirect the previous machine name %s.\n", old);
+    }
 
-    struct retarget t = {store->record_dir, old, name};
+    struct retarget t = {store->record_dir, old, name, c};
     int lock = backmux_store_lock(store->record_dir);
-    (void)backmux_for_each_record(store->record_dir, retarget, &t);
+    if (lock < 0 || backmux_walk_records_checked(store->record_dir, retarget, &t)) {
+        c->rename.incomplete = true;
+        fputs("backmux: cannot check all process records for the previous machine name.\n", c->err);
+    }
     backmux_store_unlock(lock);
-
-    if (m.linked) remote_link_start(name);
-    printf("Renamed %s to %s.\n", old, name);
+    if (source->linked) remote_link_start(name);
+    fprintf(c->out, "Renamed %s to %s.\n", old, name);
     return 0;
 }

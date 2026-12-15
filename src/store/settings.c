@@ -86,11 +86,11 @@ int backmux_settings_get(const char *home, const char *name, char *value, size_t
 }
 
 static int write_settings(const char *path, const char *dir, const char *const *names,
-                          const char *const *values, size_t count, bool *changed, settings_check check) {
+                          const char *const *values, size_t count, bool *changed, const struct settings_edit *edit) {
     char *old = NULL;
     int had = read_settings(path, &old);
     if (had < 0) return -1;
-    if (check && check(old ? old : "", names[0])) {
+    if (edit && edit->check(old ? old : "", edit->context)) {
         free(old);
         return -1;
     }
@@ -99,9 +99,10 @@ static int write_settings(const char *path, const char *dir, const char *const *
         if (values[i]) any_val = true;
     if (had == 1 && !any_val) return 0;
 
+    const char *const *output = edit && edit->replacement ? edit->replacement : names;
     size_t cap = (old ? strlen(old) : 0) + 4;
     for (size_t i = 0; i < count; i++)
-        cap += strlen(names[i]) + (values[i] ? strlen(values[i]) : 0) + 4;
+        cap += strlen(output[i]) + (values[i] ? strlen(values[i]) : 0) + 4;
     char *next = malloc(cap);
     bool *placed = calloc(count, sizeof(*placed));
     if (!next || !placed) {
@@ -130,14 +131,14 @@ static int write_settings(const char *path, const char *dir, const char *const *
             len += (size_t)(end - line);
             next[len++] = '\n';
         } else if (values[match] && !placed[match]) {
-            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", names[match], values[match]);
+            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", output[match], values[match]);
             placed[match] = true;
         }
         line = *end ? end + 1 : end;
     }
     for (size_t i = 0; i < count; i++)
         if (values[i] && !placed[i])
-            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", names[i], values[i]);
+            len += (size_t)snprintf(next + len, cap - len, "%s %s\n", output[i], values[i]);
     bool same = old && strlen(old) == len && !memcmp(old, next, len);
     free(old);
     free(placed);
@@ -170,7 +171,7 @@ out:
     return rc;
 }
 
-static int update_settings(const char *home, const char *const *names, const char *const *values, size_t count, bool *changed, settings_check check) {
+static int update_settings(const char *home, const char *const *names, const char *const *values, size_t count, bool *changed, const struct settings_edit *edit) {
     *changed = false;
     if (count == 0) return 0;
     for (size_t i = 0; i < count; i++) {
@@ -199,7 +200,7 @@ static int update_settings(const char *home, const char *const *names, const cha
         lock = backmux_store_lock(dir);
     }
     if (lock < 0) return -1;
-    int rc = write_settings(path, dir, names, values, count, changed, check);
+    int rc = write_settings(path, dir, names, values, count, changed, edit);
     int saved = errno;
     backmux_store_unlock(lock);
     errno = saved;
@@ -219,9 +220,10 @@ int backmux_settings_put(const char *home, const char *name, const char *value) 
     return backmux_settings_put_many(home, &name, &value, 1);
 }
 
-int backmux_settings_put_checked(const char *home, const char *key, const char *value, settings_check check) {
+int backmux_settings_edit(const char *home, const char *const *keys, const char *const *values,
+                          size_t count, const struct settings_edit *edit) {
     bool changed;
-    return update_settings(home, &key, &value, 1, &changed, check);
+    return update_settings(home, keys, values, count, &changed, edit);
 }
 
 int backmux_settings_visit(const char *text, const char *prefix, backmux_setting_fn fn, void *ctx) {

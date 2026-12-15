@@ -1,5 +1,5 @@
 //! Copy registry entries and diagnostics before the native call returns.
-use backmux_core::api::{CachedProbe, Machine, MachineAction, MachineReceipt};
+use backmux_core::api::{CachedProbe, Machine, MachineAction, MachineReceipt, MachineRename};
 use libc::{c_char, c_int, c_uint, c_void};
 use std::ffi::{CStr, CString};
 
@@ -31,6 +31,7 @@ unsafe extern "C" {
             *const c_char,
             *const c_char,
             *const c_char,
+            *const MachineRename,
         ),
         context: *mut c_void,
     ) -> c_int;
@@ -76,8 +77,19 @@ unsafe extern "C" fn finish(
     color: *const c_char,
     output: *const c_char,
     diagnostics: *const c_char,
+    rename: *const MachineRename,
 ) {
     let call = &mut *context.cast::<Call<'_>>();
+    if let Some(r) = rename.as_ref() {
+        call.receipt.rename = Some(MachineRename {
+            records_updated: r.records_updated,
+            records_failed: r.records_failed,
+            changed: r.changed,
+            incoming: r.incoming,
+            reconnect_pending: r.reconnect_pending,
+            incomplete: r.incomplete,
+        });
+    }
     call.error = text(error);
     call.receipt.color = text(color);
     call.receipt.stdout = text(output).unwrap_or_default();
@@ -91,6 +103,7 @@ pub fn apply(action: &MachineAction, admit: &dyn Fn() -> bool) -> (MachineReceip
         MachineAction::Add { machine, command } => (2, machine, command),
         MachineAction::Remove(machine) => (3, machine, &[]),
         MachineAction::Unlink(machine) => (4, machine, &[]),
+        MachineAction::Rename { machine, new_name } => (5, machine, std::slice::from_ref(new_name)),
     };
     let words = std::iter::once(name)
         .chain(args.iter().map(String::as_str))

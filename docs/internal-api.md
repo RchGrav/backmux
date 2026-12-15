@@ -85,9 +85,9 @@ Plain arguments and environment values remain in the saved JSON. Use the CLI to 
 
 ## Machine registry
 
-Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Remove` or `Unlink`.
+Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Rename`, `Remove` or `Unlink`.
 Local catalog actions and the CLI share the registry handlers.
-The Record Manager uses them when saving the command and color or removing a machine.
+The Record Manager uses them to save commands and colors, rename machines and remove entries.
 The manager runs link operations and checks separately so the terminal can process input.
 
 One settings snapshot supplies the command, color and link preference for each configured machine.
@@ -96,6 +96,11 @@ Cached system information and link status come from separate local files and can
 A matching protocol sets `cached_probe.installed`. Use `remote.check` for a fresh probe.
 
 The settings writer checks capacity under its lock, including replacements at the limit.
+A saved machine rename checks the selected command, color, link preference and destination under the same lock.
+It replaces the keys in place so other rows keep their default colors.
+An incoming rename saves the host name mapping and color settings together.
+Process records, cached files and redirects change separately after the settings write.
+The receipt reports `incomplete` when a detected failure leaves part of that work unfinished.
 Removal clears command, color and link settings in one update.
 Link shutdown and cache cleanup follow the write. A successful write does not confirm a remote process exit.
 After admission, cancellation leaves the operation result visible.

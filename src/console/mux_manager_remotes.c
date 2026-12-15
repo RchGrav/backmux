@@ -100,9 +100,9 @@ static void rename_typed(struct mux *m) {
     char old[ALIAS_MAX_LEN + 1], name[ALIAS_MAX_LEN + 1];
     snprintf(old, sizeof(old), "%s", g->rename_from);
     snprintf(name, sizeof(name), "%.*s", ALIAS_MAX_LEN, g->input);
-    char *args[] = {"remote", "rename", old, name, NULL};
-    if (!mux_manager_run(m, NULL, args, NULL, 0)) return;
-    snprintf(g->status, sizeof(g->status), "Renamed %s to %s.", old, name);
+    char *next = name;
+    if (!mux_machine_edit(m, BM_MACHINE_RENAME, old, 1, &next)) return;
+    if (!g->status[0]) snprintf(g->status, sizeof(g->status), "Renamed %s to %s.", old, name);
     mux_manager_reread(m);
     for (size_t i = 0; i < g->count; i++)
         if (g->kinds[i] == MUX_MANAGER_REMOTE && !strcmp(g->items[i].name, name)) g->selected = i;

@@ -262,15 +262,21 @@ typedef bool (*bm_record_admit)(void *context);
 /* A null store selects the personal store. Requests borrow arguments until return. Row and result strings
  * live only for their callback. A null system means no matching cached probe.
  * The link status is the last recorded state, independent of link enablement. */
-enum bm_machine_action { BM_MACHINE_LIST, BM_MACHINE_COLOR, BM_MACHINE_ADD, BM_MACHINE_REMOVE, BM_MACHINE_UNLINK };
+enum bm_machine_action { BM_MACHINE_LIST, BM_MACHINE_COLOR, BM_MACHINE_ADD, BM_MACHINE_REMOVE, BM_MACHINE_UNLINK, BM_MACHINE_RENAME };
 struct bm_machine_row {
     const char *machine, *command, *color, *system, *arch, *link_status;
     unsigned protocol;
     bool installed, link_enabled;
 };
 typedef void (*bm_machine_emit)(void *context, const struct bm_machine_row *row);
+/* Rename details are borrowed during finish. A committed rename can
+ * report incomplete record or link updates. */
+struct bm_machine_rename {
+    unsigned records_updated, records_failed;
+    bool changed, incoming, reconnect_pending, incomplete;
+};
 typedef void (*bm_machine_finish)(void *context, const char *error, const char *color,
-                                  const char *output, const char *diagnostics);
+                                  const char *output, const char *diagnostics, const struct bm_machine_rename *rename);
 int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action action,
                      const char *name, int argc, char **argv,
                      bm_record_admit admit, bm_machine_emit emit, bm_machine_finish finish, void *context);

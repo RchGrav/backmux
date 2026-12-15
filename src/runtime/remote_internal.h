@@ -204,7 +204,6 @@ void linked_files_forget(const struct backmux_store *store, const char *name);
  * are removed. A socket alone cannot reserve a name on hosts without IPC. */
 int linked_reserve_name(const struct backmux_store *store, const char *home, const char *from,
                         char keep[ALIAS_MAX_LEN + 1]);
-int linked_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
 /* backmux NAME typed in a pane a linked machine's terminal holds
  * (linked_open.c). held_by: whether a terminal on another machine holds
  * process id now, and its name for that machine in by. open_there: asks
@@ -218,7 +217,6 @@ int linked_open_pane(const struct backmux_store *store, int argc, char **argv);
  * claim: a machine now has this name, so it no longer names the machine it
  * was renamed from (<store>/links/NAME.renamed goes). */
 void remote_claim_name(const struct backmux_store *store, const char *name);
-int remote_rename(const struct backmux_store *store, const char *home, const char *old, const char *name);
 /* The link to machine name runs in the background as backmux remote _link
  * NAME, in a session of its own: start starts it; stop ends it and waits up
  * to 3 s for it to go (remote_cmd.c). */
