@@ -10,6 +10,10 @@
 struct backmux_store;
 struct backmux_help_view;
 
+/* On success the caller owns *buf and releases it with bm_bytes_free(*buf, *len).
+ * A missing registry returns NULL and zero bytes. The error buffer is borrowed. */
+int bm_mcp_registry_bytes(uint8_t **buf, size_t *len, char *err, size_t err_cap);
+
 /* The caller owns context and the input strings for the call. Each row and
  * its strings are borrowed until emit returns. Redacted rows omit user,
  * argv and saved. Scope uses the backmux_list_scope values. The optional

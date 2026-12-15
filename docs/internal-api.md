@@ -46,6 +46,23 @@ Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
 Targets outside the local adapter and unresolved store lookups still use the command adapter.
 
+## Upstream MCP registrations
+
+Call `Host::upstream_registry` with `UpstreamAction::List`, `Add` or `Remove`.
+The action adapter and native CLI use the registry implementation in `api/upstreams/registry.rs`.
+The existing Rust import path `mcp::registry` reexports that module.
+The CLI can inspect malformed files as raw bytes. Typed operations report `invalid_registry` and leave those files untouched.
+
+A broker passes the registry path and the upstream pool's immutable startup snapshot to the host.
+The host compares the saved entries with that snapshot, including commands, arguments, tags and environment bindings.
+A standalone host without a snapshot uses the default path and returns null for `loaded_names` and `restart_required`.
+The host never starts an upstream to read or edit its registration.
+
+Writers lock the registry directory before loading the file and hold the lock through atomic replacement.
+The application admits each mutation before acquiring the lock. Cancellation after admission preserves the final receipt.
+The writer skips identical entries. Newly written files have owner-only permissions.
+Plain arguments and environment values remain in the saved JSON. Use the CLI to bind vault references.
+
 ## Machine registry
 
 Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Remove` or `Unlink`.

@@ -100,6 +100,7 @@ Use the same machine and store. Check the action's prerequisites before calling 
 | `recording` | Across connections while the referenced recording remains available. |
 | `session` | While the broker's recorded session segment remains available. |
 | `terminal` | Until the selected compositor exits. |
+| `registry` | Read the current saved registrations. A running broker retains its startup snapshot until restart. |
 | `machine` | A local registry name can be renamed, reassigned or removed. Read the current entry before connecting. |
 | `setting` | The name selects the user's current saved default. A later change can replace or clear the value. |
 | `layout` | A name selects the current saved layout. Renaming or replacing the layout can change the result. |
@@ -306,6 +307,27 @@ A `missing_item` error means the selected row lacks the requested component.
 In `pane.list`, a disposable agent interface can display the broker name in `name`.
 In that case, `view_name` names the interface process identified by `target`.
 Use the separate `broker` ID to address the agent broker.
+
+## Manage upstream MCP servers
+
+Call `mcp.list` to compare saved registrations with the current broker.
+The action reads the registry without starting any server.
+
+| Field | Meaning |
+| --- | --- |
+| `data.servers` | Saved names, command arrays, tags, descriptions and environment variable names. |
+| `data.loaded_names` | Names in the broker's startup snapshot. A server can be listed before its first call. |
+| `data.restart_required` | The saved entries differ from the startup snapshot, including replacements under an existing name. |
+| `data.stdout` | The saved JSON for compatibility. It can include plain environment values. |
+
+Use `mcp.add` with `name`, a `command` array and optional `tags` and `description`.
+A replacement clears previous bindings. To include vault references, run `backmux mcp add NAME --secret ENV=SECRET -- COMMAND` instead.
+Use `mcp.rm` with `name` to remove a saved registration.
+Both actions return `changed` and a link to `mcp.list`.
+Restart each affected broker to load changes. Until then, a broker can still start a removed command.
+
+Backmux stores the file at `~/.config/backmux/mcp.json`. An absolute `XDG_CONFIG_HOME` replaces `~/.config`.
+If the file contains invalid JSON, inspect it with `backmux mcp ls` and correct it before editing registrations.
 
 ## Read or change user defaults
 

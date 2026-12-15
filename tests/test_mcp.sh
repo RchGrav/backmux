@@ -224,6 +224,10 @@ test_mcp_record_launch() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_record_launch.py"
 }
 
+test_mcp_upstreams() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_upstreams.py"
+}
+
 test_mcp_machines() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_machines.py"
 }
@@ -261,6 +265,7 @@ test_mcp_terminal() {
 }
 
 register_mcp_tests() {
+  run_test "Saved upstream registrations and broker discovery report their separate lifetimes" test_mcp_upstreams
   run_test "Machine registry actions share CLI state and separate cached probes from saved links" test_mcp_machines
   run_test "Configuration writes preserve concurrent settings and share MCP results with the CLI" test_mcp_config
   run_test "MCP layout changes report startup updates and file changes separately" test_mcp_layout_edit

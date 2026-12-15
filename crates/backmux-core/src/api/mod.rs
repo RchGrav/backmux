@@ -39,6 +39,7 @@ mod screen;
 mod services;
 pub(crate) mod settings;
 pub mod terminal;
+pub mod upstreams;
 mod validation;
 mod workspace;
 
@@ -103,6 +104,7 @@ pub struct Config {
     /// Permit the native root-managed store when the application also has root access.
     pub system_processes: bool,
     pub vault_path: Option<PathBuf>,
+    pub upstream_registry: Option<upstreams::RegistrySnapshot>,
     pub backmux_bin: String,
     pub verbs: Vec<String>,
     pub control: bool,
@@ -117,6 +119,7 @@ impl Default for Config {
             store_dir: Default::default(),
             system_processes: false,
             vault_path: None,
+            upstream_registry: None,
             backmux_bin: "backmux".into(),
             verbs: vec![],
             control: false,

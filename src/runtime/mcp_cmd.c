@@ -5,6 +5,7 @@
 #include "backmux/platform.h"
 #include "backmux/runtime.h"
 #include "backmux_core.h"
+#include "backmux/app.h"
 #include <signal.h>
 
 /* runtime/mcp_cmd.c - backmux mcp add|ls|rm and Rust MCP broker mode
@@ -44,9 +45,19 @@ static int cmd_mcp_add(int argc, char **argv) {
             at + 1 < argc) {
             const char *flag = argv[at++];
             if (!strcmp(flag, "--tag")) {
-                if (append_csv(tags_csv, sizeof(tags_csv), argv[at]) != 0) return 1;
+                if (append_csv(tags_csv, sizeof(tags_csv), argv[at]) != 0) {
+                    fputs("backmux: the tag list exceeds 2047 bytes.\n", stderr);
+                    return 1;
+                }
             } else if (!strcmp(flag, "--secret")) {
-                if (append_csv(secrets_csv, sizeof(secrets_csv), argv[at]) != 0) return 1;
+                if (!strchr(argv[at], '=')) {
+                    fputs("backmux: provide both names in --secret ENV=SECRET.\n", stderr);
+                    return 1;
+                }
+                if (append_csv(secrets_csv, sizeof(secrets_csv), argv[at]) != 0) {
+                    fputs("backmux: the credential list exceeds 4095 bytes.\n", stderr);
+                    return 1;
+                }
             } else {
                 desc = argv[at];
             }
@@ -77,20 +88,16 @@ static int cmd_mcp_ls(int argc) {
         fputs(mcp_usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
-    char path[BACKMUX_PATH_MAX], home_buf[BACKMUX_PATH_MAX];
-    const char *xdg = getenv("XDG_CONFIG_HOME");
-    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
-    int prc = -1;
-    if (xdg && *xdg) prc = backmux_checked_snprintf(path, sizeof(path), "%s/backmux/mcp.json", xdg);
-    else if (home && *home) prc = backmux_checked_snprintf(path, sizeof(path), "%s/.config/backmux/mcp.json", home);
-    if (prc != 0) return 1;
-    FILE *f = fopen(path, "r");
-    if (!f) return errno == ENOENT ? 0 : 1;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) (void)fwrite(buf, 1, n, stdout);
-    fclose(f);
-    return 0;
+    char err[256] = "";
+    uint8_t *data = NULL;
+    size_t len = 0;
+    if (bm_mcp_registry_bytes(&data, &len, err, sizeof(err)) != BM_OK) {
+        fprintf(stderr, "backmux: %s\n", *err ? err : "cannot read the MCP registry");
+        return 1;
+    }
+    bool ok = !len || fwrite(data, 1, len, stdout) == len;
+    if (data) bm_bytes_free(data, len);
+    return ok ? 0 : 1;
 }
 
 static int cmd_mcp_rm(int argc, char **argv) {

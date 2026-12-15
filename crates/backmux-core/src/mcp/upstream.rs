@@ -296,12 +296,16 @@ impl Drop for UpstreamConn {
 
 /// Pool of lazily spawned upstream MCP servers.
 pub struct UpstreamPool {
-    registry: McpRegistry,
+    registry: std::sync::Arc<McpRegistry>,
     conns: HashMap<String, UpstreamConn>,
 }
 
 impl UpstreamPool {
     pub fn new(registry: McpRegistry) -> Self {
+        Self::from_snapshot(std::sync::Arc::new(registry))
+    }
+
+    pub(super) fn from_snapshot(registry: std::sync::Arc<McpRegistry>) -> Self {
         Self {
             registry,
             conns: HashMap::new(),

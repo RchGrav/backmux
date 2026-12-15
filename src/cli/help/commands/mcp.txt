@@ -85,14 +85,27 @@ With --bridge <socket>, backmux mcp relays stdio JSON-RPC over a host-side
 MCP bridge Unix socket (injected automatically inside sandboxed ACP brokers
 so the agent reaches MCP tools while the host store and vault stay hidden).
 
+Manage upstream servers
+
+Backmux saves registrations in
+~/.config/backmux/mcp.json. An absolute
+XDG_CONFIG_HOME replaces ~/.config.
+Restart the broker to load changes.
+Running brokers keep their original commands.
+
   add <name> ... -- <cmd> [<args>...]
-    Register an upstream MCP server in ~/.config/backmux/mcp.json.
-    Use --tag for catalog filtering and --secret ENV=SECRET for vault keys.
+    Register or replace the whole entry.
+    Repeat --tag for catalog filters.
+    Use --desc for the catalog description.
+    Use --secret ENV=SECRET for vault names.
+    Include the bindings again on replacement.
 
   ls
-    Print registered MCP servers from ~/.config/backmux/mcp.json.
+    Print the saved JSON. A missing file
+    produces no output. In a control session,
+    mcp.list also reports restart_required.
 
   rm <name>
-    Remove a registered MCP server.
+    Remove the saved registration.
 
 See backmux help for an agent's tasks.

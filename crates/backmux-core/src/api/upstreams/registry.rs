@@ -1,13 +1,14 @@
 //! MCP server registry backed by `~/.config/backmux/mcp.json`.
 //!
 //! Stores server commands, arguments, tags, plain environment variables, and
-//! secret references (`ENV_VAR -> SECRET_NAME`). Secret values are never
-//! written to `mcp.json`.
+//! secret references (`ENV_VAR -> SECRET_NAME`). Plain arguments and environment
+//! values are stored verbatim. The registry never resolves vault references.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use rand::rngs::OsRng;
@@ -55,10 +56,31 @@ pub struct McpServerEntry {
     pub description: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpRegistry {
     #[serde(default)]
     pub servers: BTreeMap<String, McpServerEntry>,
+}
+
+pub(crate) fn parse_tags(csv: &str) -> Vec<String> {
+    csv.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn registry_dir(path: &Path) -> Result<&Path, McpError> {
+    if path.as_os_str().is_empty() {
+        return Err(McpError::Io("cannot resolve the MCP registry path".into()));
+    }
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)
+        .map_err(|e| McpError::Io(format!("failed to create {}: {e}", parent.display())))?;
+    Ok(parent)
 }
 
 impl McpRegistry {
@@ -79,32 +101,68 @@ impl McpRegistry {
     /// Loads the registry from `path`, returning an empty registry if the file
     /// does not exist.
     pub fn load(path: impl AsRef<Path>) -> Result<Self, McpError> {
-        let path = path.as_ref();
-        match fs::read_to_string(path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+        Self::snapshot(path.as_ref()).map(|(registry, _)| registry)
+    }
+
+    pub(crate) fn raw(path: &Path) -> Result<Option<Vec<u8>>, McpError> {
+        if path.as_os_str().is_empty() {
+            return Err(McpError::Io("cannot resolve the MCP registry path".into()));
+        }
+        match fs::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(McpError::Io(format!(
                 "failed to read {}: {e}",
                 path.display()
             ))),
-            Ok(raw) => serde_json::from_str(&raw)
-                .map_err(|e| McpError::Json(format!("invalid {}: {e}", path.display()))),
+            Ok(bytes) => Ok(Some(bytes)),
         }
+    }
+
+    pub(super) fn snapshot(path: &Path) -> Result<(Self, String), McpError> {
+        let Some(raw) = Self::raw(path)? else {
+            return Ok((Self::default(), String::new()));
+        };
+        let raw = String::from_utf8(raw)
+            .map_err(|e| McpError::Json(format!("invalid {}: {e}", path.display())))?;
+        let registry = serde_json::from_str(&raw)
+            .map_err(|e| McpError::Json(format!("invalid {}: {e}", path.display())))?;
+        Ok((registry, raw))
+    }
+
+    pub fn register(path: &Path, entry: McpServerEntry) -> Result<(Self, bool), McpError> {
+        Self::edit(path, |registry| registry.replace(entry))
+    }
+
+    pub fn unregister(path: &Path, name: &str) -> Result<(Self, bool), McpError> {
+        Self::edit(path, |registry| {
+            registry.remove(name)?;
+            Ok(true)
+        })
+    }
+
+    /// Keep the directory locked across the read and replacement. The registry
+    /// inode changes on each save. The callback must not start another edit.
+    fn edit(
+        path: &Path,
+        change: impl FnOnce(&mut Self) -> Result<bool, McpError>,
+    ) -> Result<(Self, bool), McpError> {
+        let parent = registry_dir(path)?;
+        let lock = fs::File::open(parent)
+            .map_err(|e| McpError::Io(format!("cannot open {}: {e}", parent.display())))?;
+        lock.lock()
+            .map_err(|e| McpError::Io(format!("cannot lock {}: {e}", parent.display())))?;
+        let mut registry = Self::load(path)?;
+        let changed = change(&mut registry)?;
+        if changed {
+            registry.save(path)?;
+        }
+        Ok((registry, changed))
     }
 
     /// Atomically writes the registry to `path`.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<(), McpError> {
         let path = path.as_ref();
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        fs::create_dir_all(parent).map_err(|e| {
-            McpError::Io(format!(
-                "failed to create directory {}: {e}",
-                parent.display()
-            ))
-        })?;
-
+        let parent = registry_dir(path)?;
         let serialized = serde_json::to_string_pretty(self)
             .map_err(|e| McpError::Json(format!("failed to serialize registry: {e}")))?;
 
@@ -116,8 +174,16 @@ impl McpRegistry {
             u64::from_le_bytes(r)
         ));
 
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| McpError::Io(format!("failed to create {}: {e}", tmp.display())))?;
         let res = (|| -> io::Result<()> {
-            fs::write(&tmp, serialized.as_bytes())?;
+            file.write_all(serialized.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
             fs::rename(&tmp, path)?;
             Ok(())
         })();
@@ -132,8 +198,14 @@ impl McpRegistry {
     }
 
     pub fn add(&mut self, entry: McpServerEntry) -> Result<(), McpError> {
+        self.replace(entry).map(|_| ())
+    }
+
+    fn replace(&mut self, entry: McpServerEntry) -> Result<bool, McpError> {
         if entry.name.trim().is_empty() {
-            return Err(McpError::InvalidArg("server name must not be empty".to_string()));
+            return Err(McpError::InvalidArg(
+                "server name must not be empty".to_string(),
+            ));
         }
         if entry.name.contains('/')
             || entry.name.contains("__")
@@ -148,8 +220,20 @@ impl McpRegistry {
                 "server command must not be empty".to_string(),
             ));
         }
+        if entry
+            .secret_refs
+            .iter()
+            .any(|(key, name)| key.trim().is_empty() || name.trim().is_empty())
+        {
+            return Err(McpError::InvalidArg(
+                "provide both names in --secret ENV=SECRET".into(),
+            ));
+        }
+        if self.get(&entry.name) == Some(&entry) {
+            return Ok(false);
+        }
         self.servers.insert(entry.name.clone(), entry);
-        Ok(())
+        Ok(true)
     }
 
     pub fn remove(&mut self, name: &str) -> Result<(), McpError> {
@@ -191,7 +275,10 @@ mod tests {
         reg.add(McpServerEntry {
             name: "github".to_string(),
             command: "npx".to_string(),
-            args: vec!["-y".to_string(), "@modelcontextprotocol/server-github".to_string()],
+            args: vec![
+                "-y".to_string(),
+                "@modelcontextprotocol/server-github".to_string(),
+            ],
             env: BTreeMap::new(),
             secret_refs,
             tags: vec!["vcs".to_string(), "issues".to_string()],
@@ -203,7 +290,10 @@ mod tests {
         let reloaded = McpRegistry::load(&path).unwrap();
         assert_eq!(reloaded.list().len(), 1);
         let gh = reloaded.get("github").unwrap();
-        assert_eq!(gh.secret_refs.get("GITHUB_TOKEN").map(String::as_str), Some("github-pat"));
+        assert_eq!(
+            gh.secret_refs.get("GITHUB_TOKEN").map(String::as_str),
+            Some("github-pat")
+        );
         assert_eq!(gh.tags, vec!["vcs", "issues"]);
 
         let mut reg2 = reloaded;

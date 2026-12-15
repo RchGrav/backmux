@@ -12,7 +12,7 @@ mod local;
 pub mod msg_tool;
 mod peer;
 mod readers;
-pub mod registry;
+pub use crate::api::upstreams::registry;
 pub mod upstream;
 mod view;
 
@@ -88,8 +88,9 @@ impl McpServer {
         config: McpServerConfig,
         system_processes: bool,
     ) -> Result<Self, McpError> {
-        let registry = McpRegistry::load(&config.registry_path)?;
+        let registry = Arc::new(McpRegistry::load(&config.registry_path)?);
         let host = api::Host::open(api::Config {
+            upstream_registry: Some(api::upstreams::RegistrySnapshot::new(config.registry_path, registry.clone())),
             session_id: config.session_id,
             store_dir: config.store_dir,
             system_processes,
@@ -103,7 +104,7 @@ impl McpServer {
         Ok(Self {
             host,
             expose: config.expose,
-            pool: UpstreamPool::new(registry),
+            pool: UpstreamPool::from_snapshot(registry),
             structured: false,
         })
     }

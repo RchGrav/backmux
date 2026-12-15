@@ -146,6 +146,32 @@ pub unsafe extern "C" fn bm_mcp_run_server(
     })
 }
 
+/// Return the saved JSON bytes for the CLI, including an invalid file for inspection.
+///
+/// # Safety
+/// The caller supplies writable output pointers and releases the bytes with bm_bytes_free.
+#[no_mangle]
+pub unsafe extern "C" fn bm_mcp_registry_bytes(
+    buf: *mut *mut u8, len: *mut usize, err: *mut c_char, err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        if buf.is_null() || len.is_null() {
+            return BM_ERR_INVALID_ARG;
+        }
+        match McpRegistry::raw(&McpRegistry::default_path()) {
+            Ok(bytes) => {
+                crate::ffi_util::write_owned_bytes(bytes.unwrap_or_default(), buf, len);
+                BM_OK
+            }
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                mcp_status(&e)
+            }
+        }
+    })
+}
+
 /// Adds or updates an MCP server entry in `registry_path` (or the default
 /// `~/.config/backmux/mcp.json` when `registry_path` is NULL).
 /// `secret_refs_csv` accepts comma-separated `ENV=SECRET_NAME` entries.
@@ -223,12 +249,7 @@ pub unsafe extern "C" fn bm_mcp_registry_add(
             }
         }
         let tags = match opt_cstr(tags_csv, "tags_csv") {
-            Ok(Some(csv)) => csv
-                .split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect(),
+            Ok(Some(csv)) => crate::api::upstreams::registry::parse_tags(&csv),
             Ok(None) => Vec::new(),
             Err((code, msg)) => {
                 write_error(err, err_cap, &msg);
@@ -244,14 +265,7 @@ pub unsafe extern "C" fn bm_mcp_registry_add(
             }
         };
 
-        let mut reg = match McpRegistry::load(&path) {
-            Ok(r) => r,
-            Err(e) => {
-                write_error(err, err_cap, &e.to_string());
-                return mcp_status(&e);
-            }
-        };
-        if let Err(e) = reg.add(McpServerEntry {
+        match McpRegistry::register(&path, McpServerEntry {
             name: name_str,
             command: cmd_str,
             args: arg_vec,
@@ -260,11 +274,7 @@ pub unsafe extern "C" fn bm_mcp_registry_add(
             tags,
             description: desc,
         }) {
-            write_error(err, err_cap, &e.to_string());
-            return mcp_status(&e);
-        }
-        match reg.save(&path) {
-            Ok(()) => BM_OK,
+            Ok(_) => BM_OK,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
                 mcp_status(&e)
@@ -301,19 +311,8 @@ pub unsafe extern "C" fn bm_mcp_registry_remove(
                 return status_of(&e);
             }
         };
-        let mut reg = match McpRegistry::load(&path) {
-            Ok(r) => r,
-            Err(e) => {
-                write_error(err, err_cap, &e.to_string());
-                return mcp_status(&e);
-            }
-        };
-        if let Err(e) = reg.remove(name_str) {
-            write_error(err, err_cap, &e.to_string());
-            return mcp_status(&e);
-        }
-        match reg.save(&path) {
-            Ok(()) => BM_OK,
+        match McpRegistry::unregister(&path, name_str) {
+            Ok(_) => BM_OK,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
                 mcp_status(&e)

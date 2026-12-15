@@ -103,6 +103,7 @@ impl Runner<'_> {
             return self.workspace(name, x);
         }
         match name {
+            "mcp.list" | "mcp.add" | "mcp.rm" => return self.upstream_action(name, x),
             "config.get" | "config.set" | "config.unset" if self.local_settings() => {
                 use super::SettingAction;
                 let action = match name {
