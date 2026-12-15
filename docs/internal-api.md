@@ -46,6 +46,13 @@ The reader excludes embedded process records.
 The API combines a linked pane and its source machine into one entry in `data.panes`.
 If the layout is missing, the action returns `not_found` and suggests `layout.list`.
 
+The local `layout.list` adapter returns `data.layouts` and the CLI table from one directory scan.
+Each row reports the name, occupied pane count, process count, UTC modification time and optional startup zone.
+`format_supported` checks the file header. It does not guarantee that all saved processes can start.
+An absent directory returns an empty list. Other directory errors fail the request.
+The scan skips unreadable files, symbolic links and files above the layout size limit.
+Hosts without the native list adapter still return only the command result.
+
 ## Resource samples
 
 `process.stats` returns the Docker-compatible row in `data.stats`.

@@ -3,6 +3,23 @@ use serde_json::{json, Value};
 
 use std::{io, sync::OnceLock};
 
+#[derive(serde::Serialize)]
+pub struct LayoutEntry {
+    pub name: String,
+    pub saved_utc: Option<String>,
+    pub panes: u32,
+    pub processes: u32,
+    pub startup_zone: Option<u32>,
+    pub format_supported: bool,
+}
+
+pub type LayoutList = fn() -> io::Result<(Vec<LayoutEntry>, String)>;
+static LIST: OnceLock<LayoutList> = OnceLock::new();
+
+pub fn install_layout_list(list: LayoutList) -> Result<(), LayoutList> {
+    LIST.set(list)
+}
+
 pub type LayoutReader = fn(&str) -> io::Result<String>;
 static READER: OnceLock<LayoutReader> = OnceLock::new();
 
@@ -69,6 +86,38 @@ fn summary(name: &str, text: &str) -> Value {
 }
 
 impl Runner<'_> {
+    pub(super) fn list_layouts(&self) -> Result<Option<Reply>, Reply> {
+        let Some(list) = LIST.get().filter(|_| self.config.store_dir.is_absolute()) else {
+            return Ok(None);
+        };
+        self.config
+            .check(&["layout".into(), "list".into()])
+            .map_err(|_| {
+                Reply::fail(
+                    "access_denied",
+                    "This session cannot list saved layouts.",
+                    "layout.list",
+                )
+            })?;
+        let (layouts, stdout) = list().map_err(|e| {
+            let code = if e.kind() == io::ErrorKind::PermissionDenied {
+                "access_denied"
+            } else {
+                "read_failed"
+            };
+            Reply::fail(
+                code,
+                &format!("Cannot list saved layouts. {e}"),
+                "layout.list",
+            )
+        })?;
+        let mut data = json!({"layouts":layouts,"stdout":stdout,"stderr":"","cli_status":0});
+        if let Some(masker) = self.masker {
+            crate::vault::mask::mask_json_value(&mut data, masker);
+        }
+        Ok(Some(Reply::ok(data)))
+    }
+
     pub fn records(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
         if name != "layout.show" {
             return self.search_logs(x);

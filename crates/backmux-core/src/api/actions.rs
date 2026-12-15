@@ -249,6 +249,12 @@ impl Runner<'_> {
             "record.runs" => return self.recorded_runs(x),
             "recording.peek" => return self.recorded_frame(x),
             "logs.search" | "layout.show" => return self.records(name, x),
+            "layout.list" => {
+                if let Some(reply) = self.list_layouts()? {
+                    return Ok(reply);
+                }
+                args.extend(["layout".into(), "list".into()]);
+            }
             _ if name.starts_with("layout.") => {
                 args.extend(["layout".into(), name[7..].into()]);
                 for k in ["name", "new_name"] {

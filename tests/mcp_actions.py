@@ -279,6 +279,7 @@ def workspace():
     action("layout.rm", name="sample")
     missing = action("layout.show", name="sample", expect="error")
     assert missing["error"]["code"] == "not_found" and missing["next"]["action"] == "layout.list", missing
+    assert action(missing["next"]["action"])["data"]["layouts"] == []
     saved = Path.home() / ".config/backmux/layouts"
     (saved / "linked").write_text(
         "# Backmux layout 7\nview 0 0 2 2\npane 1A editor\n"
@@ -295,6 +296,27 @@ def workspace():
     assert action("layout.show", name="old", expect="error")["error"]["code"] == "invalid_layout"
     (saved / "alias").symlink_to("linked")
     assert action("layout.show", name="alias", expect="error")["error"]["code"] == "access_denied"
+    cli("layout", "default", "linked", "4")
+    listing = action("layout.list")["data"]
+    assert listing["stdout"].strip() == cli("layout", "list")
+    assert listing["cli_status"] == 0 and listing["stderr"] == ""
+    rows = {row["name"]: row for row in listing["layouts"]}
+    assert set(rows) == {"linked", "old"}, rows
+    assert rows["linked"]["panes"] == 1 and rows["linked"]["processes"] == len(linked["panes"])
+    assert rows["linked"]["format_supported"] and rows["linked"]["startup_zone"] == 4
+    assert rows["linked"]["saved_utc"] and "private-launch-data" not in json.dumps(listing)
+    assert not rows["old"]["format_supported"] and rows["old"]["startup_zone"] is None
+    cli("layout", "default", "linked", "off")
+    # A file in place of the directory must not look like an empty layout list.
+    backup = saved.with_name("stored-layouts")
+    saved.rename(backup)
+    try:
+        saved.touch(exist_ok=False)
+        error = action("layout.list", expect="error")["error"]
+        assert error["code"] == "read_failed" and error["phase"] == "layout.list", error
+    finally:
+        saved.unlink(missing_ok=True)
+        backup.rename(saved)
     assert action("zone.show", zone=2)["data"]["zone"] == 2
     action("zone.show", zone=1)
     action("pane.detach", target="right", expect="accepted")

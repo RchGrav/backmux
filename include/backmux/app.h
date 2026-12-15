@@ -13,6 +13,16 @@ struct backmux_help_view;
 /* The name is borrowed for this call. On success free *out with free().
  * The returned text excludes embedded records. Failure returns an errno. */
 int bm_layout_read(const char *name, char **out);
+/* All row pointers are borrowed for one callback. A missing time is NULL.
+ * A startup zone of zero means no default was found. The host owns context
+ * throughout the call. On success free *table with free(). */
+struct bm_layout_row {
+    const char *name, *saved_utc;
+    unsigned panes, processes, startup_zone;
+    bool format_supported;
+};
+typedef void (*bm_layout_emit)(void *context, const struct bm_layout_row *row);
+int bm_layout_list(bm_layout_emit emit, void *context, char **table);
 
 /* One isolated launch. The worker owns every string and null-terminated
  * array through bm_launch_start. The callback borrows the publication for

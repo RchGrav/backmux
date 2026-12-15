@@ -1,6 +1,6 @@
 //! A workspace request runs on the compositor thread. The console retains
 //! the pane objects and applies the same operations as keyboard input.
-use backmux_core::api::TerminalSelection;
+use backmux_core::api::{LayoutEntry, TerminalSelection};
 use libc::{c_char, c_void};
 use serde_json::{json, Value};
 use std::ffi::{CStr, CString};
@@ -13,6 +13,51 @@ use std::{
     path::Path,
     time::Duration,
 };
+
+#[repr(C)]
+struct LayoutRow {
+    name: *const c_char,
+    saved_utc: *const c_char,
+    panes: u32,
+    processes: u32,
+    startup_zone: u32,
+    format_supported: bool,
+}
+
+pub fn list_layouts() -> io::Result<(Vec<LayoutEntry>, String)> {
+    extern "C" {
+        fn bm_layout_list(
+            emit: unsafe extern "C" fn(*mut c_void, *const LayoutRow),
+            context: *mut c_void,
+            table: *mut *mut c_char,
+        ) -> libc::c_int;
+    }
+    unsafe extern "C" fn collect(context: *mut c_void, row: *const LayoutRow) {
+        // The scan calls synchronously. Copy both strings before the next directory entry.
+        let rows = &mut *context.cast::<Vec<LayoutEntry>>();
+        let row = &*row;
+        rows.push(LayoutEntry {
+            name: CStr::from_ptr(row.name).to_string_lossy().into_owned(),
+            saved_utc: (!row.saved_utc.is_null())
+                .then(|| CStr::from_ptr(row.saved_utc).to_string_lossy().into_owned()),
+            panes: row.panes,
+            processes: row.processes,
+            startup_zone: (row.startup_zone != 0).then_some(row.startup_zone),
+            format_supported: row.format_supported,
+        });
+    }
+    let mut rows = Vec::<LayoutEntry>::new();
+    let mut raw = std::ptr::null_mut();
+    unsafe {
+        let rc = bm_layout_list(collect, std::ptr::addr_of_mut!(rows).cast(), &mut raw);
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        let table = CStr::from_ptr(raw).to_string_lossy().into_owned();
+        libc::free(raw.cast());
+        Ok((rows, table))
+    }
+}
 
 pub fn read_layout(name: &str) -> io::Result<String> {
     extern "C" {
