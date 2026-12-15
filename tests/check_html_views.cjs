@@ -30,6 +30,23 @@ async function check() {
             assert.equal(await page.locator('[data-history-track]').isVisible(), false);
             await call('setScene', { zoom: 1 });
             assert((await frame.boundingBox()).width > box.width);
+            // Side details turn edge-on at asin(500 / 8000). A four-degree
+            // turn reveals a sliver. Pitch must not open the housing.
+            for (const sign of [-1,1]){
+                const widths=await page.evaluate(sign=>{
+                    const p=THPlayer.first(),shell=p.element.querySelector('[data-case]');
+                    return [4,6,8,10,12,14].map(yaw=>{
+                        p.setScene({angle:sign*yaw,zoom:0,tilt:sign*7});
+                        const edge=shell.querySelector(':scope > svg');
+                        const skin=shell.lastElementChild;
+                        if(getComputedStyle(edge).visibility==='hidden'||!skin.querySelector('path'))return -1;
+                        return edge.getBoundingClientRect().width;
+                    });
+                },sign);
+                assert(widths[0]>0&&widths[0]<12,JSON.stringify(widths));
+                for(let i=1;i<widths.length;i++) assert(widths[i]>widths[i-1]);
+            }
+            await call('setScene',{tilt:0});
             for (const angle of [-38, 38]) {
                 await call('setScene', { angle, zoom: 0 });
                 const side = page.locator('[data-case]>svg').first();

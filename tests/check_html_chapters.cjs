@@ -3,13 +3,36 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 
+// A highlight is a single style change, even when a drag crosses two rows.
+function checkSelection(html) {
+    const {decompress} = require('../crates/libth/web/fzstd.js');
+    const Recording = require('../crates/libth/web/reader.js')(decompress);
+    const chunks = [...html.matchAll(/data-th-chunk="(\d+)">([^<]+)/g)];
+    assert.equal(chunks.length, 2);
+    for (const [,start,data] of chunks) {
+        const rec = new Recording([Number(start)], () => new Uint8Array(Buffer.from(data, 'base64')));
+        const initial = rec.show(1,true);
+        const from = 6 * initial.cols, to = (initial.rows-4) * initial.cols;
+        const glyphs = initial.s[initial.active][0].slice(from,to);
+        for (let i=32*8; i<=73*8; i++) {
+            const f = rec.show(i/128,true), layers = f.s[f.active];
+            assert.deepEqual(layers[0].slice(from,to),glyphs);
+            const beat = Math.floor(i/8)-1;
+            const selected = beat<32 ? 0 : 1+Math.floor((beat-32)*(f.rows-11)/40);
+            assert.equal(layers[2].slice(from,to).filter(bg=>bg===0x183f39+257).length, selected*59);
+        }
+    }
+}
+
 async function check() {
     const browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
     try {
         const page = await browser.newPage({ viewport: { width: 980, height: 710 }, offline: true });
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
-        await page.setContent(fs.readFileSync(process.argv[2] || 'player-demo/pivot.html', 'utf8'));
+        const html = fs.readFileSync(process.argv[2] || 'player-demo/pivot.html', 'utf8');
+        checkSelection(html);
+        await page.setContent(html);
         const call = (m,...args) => page.evaluate(([m,args]) => THPlayer.first()[m](...args), [m,args]);
         await call('takeControl');
         await call('pause');
@@ -29,32 +52,103 @@ async function check() {
         await call('showPointer', true);
         await call('seek', 4.5);
         assert.equal((await call('getPointer')).held, 0);
-        const cue = page.locator('[data-lcd] b');
+        const checkPanel = async () => {
+            assert.doesNotMatch(await page.locator('[data-lcd]').textContent(), /rotate\s*90/i);
+            assert.equal(await page.locator('[aria-label="On-screen display"]').count(), 0);
+        };
         const finish = pivot => page.waitForFunction(p => THPlayer.first().getState().lcd.pivot === p,pivot);
         await page.locator('[data-chapters]').selectOption('1');
         assert.equal((await call('getState')).elapsed,6);
-        assert(await cue.isVisible());
+        await checkPanel();
         await finish(90);
-        assert(!(await cue.isVisible()));
+        await checkPanel();
         assert.equal((await call('getState')).lcd.content,-90);
-        await page.locator('[data-settings]').click();
-        await page.locator('[aria-label="On-screen display"]').uncheck();
-        await page.keyboard.press('Escape');
         await call('seek',6.2);
         await call('setJog',-1);
         await page.waitForFunction(() => THPlayer.first().getState().chapter===0);
         await call('pause');
-        assert(!(await cue.isVisible()));
+        await checkPanel();
         await finish(0);
-        assert.equal((await call('getState')).lcd.osd,false);
+        assert((await call('getState')).lcd.content === 0);
         await call('seek',5.9);
         await call('setJog',1);
         await page.waitForFunction(() => THPlayer.first().getState().chapter===1);
         await call('pause');
-        assert(!(await cue.isVisible()));
-        await call('setScene',{view:'lcd',mode:'manual',preset:'panorama',pivot:90});
+        await checkPanel();
+        // Read the actual projected cursor tip, then hit-test it through the
+        // same path used for regional scroll and live mouse input.
+        const {hits,edges} = await page.evaluate(() => {
+            const player = THPlayer.first(), root = player.element;
+            const tip = document.createElement('i');
+            tip.style.cssText = 'position:absolute;top:12px;left:12px;width:0;height:0';
+            root.querySelector('[data-pointer]').append(tip);
+            const hits = [], edges = [];
+            for (const angle of [-41,41]) {
+                for (const pivot of [0,90,-90]) {
+                    player.setScene({mode:'manual',preset:'ark',angle,tilt:11,pivot,content:-pivot});
+                    // A flat CSS rotation alone would keep this local outline identical.
+                    if (pivot===90) edges.push(root.querySelector('[data-lcd] > svg').children[3].getAttribute('d'));
+                    for (const t of [.25,2.5,4.25]) {
+                        player.seek((pivot ? 6 : 0) + t);
+                        const {x,y} = tip.getBoundingClientRect();
+                        const {col,row} = player.getPointer();
+                        hits.push([root._thCellAt(x,y), {col,row}]);
+                    }
+                }
+            }
+            tip.remove();
+            return {hits,edges};
+        });
+        assert.notEqual(edges[0],edges[1]);
+        for (const [actual,expected] of hits) assert.deepEqual(actual,expected);
+        const screen=page.locator('[data-lcd]');
+        const foot=page.locator('[data-stand] svg');
+        assert.equal(await screen.locator('svg [data-hw]').count(),2);
+        const pose={view:'lcd',mode:'manual',preset:'ark',pivot:0,content:0,angle:0,tilt:0,zoom:0,height:80};
+        // Exercise all edges in both orientations with the same visible gestures.
+        for (const pivot of [0,-90]) {
+            for (const [x,y,dx,dy,key] of [
+                [.5,.06,46,0,'pivot'],[.94,.5,0,46,'pivot'],[.5,.94,-46,0,'pivot'],[.06,.5,0,-46,'pivot'],
+                [.5,.06,0,32,'tilt'],[.94,.5,-32,0,'angle'],[.5,.94,0,-32,'tilt'],[.06,.5,32,0,'angle'],
+                [.5,.5,20,-34,'height']
+            ]) {
+                await call('setScene',{...pose,pivot});
+                const b=await screen.boundingBox(), base=await foot.boundingBox();
+                const u=b.x+x*b.width,v=b.y+y*b.height;
+                await page.mouse.move(u,v);
+                await page.mouse.down();
+                await page.mouse.move(u+dx,v+dy,{steps:4});
+                await page.mouse.up();
+                const state=(await call('getState')).lcd;
+                const start={...pose,pivot};
+                for (const axis of ['height','tilt','angle','pivot'])
+                    assert.equal(Math.abs(state[axis]-start[axis])>1,axis===key,
+                        JSON.stringify({x,y,pivot,axis,key,got:state[axis]}));
+                if(key!=="pivot"){ const now=await foot.boundingBox(); for(const k in base)assert(Math.abs(now[k]-base[k])<.01); }
+                if(key==='height'){
+                    const end=await screen.boundingBox();
+                    assert(Math.abs(end.width-b.width)<.01);
+                    assert(Math.abs(end.height-b.height)<.01);
+                    assert(Math.abs(end.y-b.y-dy)<1);
+                }
+            }
+        }
+        await call('setScene',pose);
+        const touch=await page.context().newCDPSession(page);
+        const box=await screen.boundingBox();
+        const pinch=(type,d)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:d?[-1,1].map((sign,id)=>({
+            x:box.x+box.width/2+sign*d,y:box.y+box.height/2,id
+        })):[]});
+        await pinch('touchStart',45);
+        await pinch('touchMove',80);
+        await pinch('touchEnd');
+        const zoomed=(await call('getState')).lcd;
+        assert(zoomed.zoom>.65&&zoomed.height===80);
+        await call('setScene',{view:'lcd',mode:'manual',preset:'panorama',pivot:90,angle:0,tilt:0,zoom:0});
         assert.equal((await call('getState')).lcd.pivot,0);
-        assert(!(await page.locator('[data-hw=pivot]').isVisible()));
+        await page.locator('[data-hw=pivot]').click();
+        assert.equal((await call('getState')).lcd.content,90);
+        assert.equal((await call('getState')).lcd.pivot,0);
         await page.evaluate(() => {
             const p=THPlayer.first();
             window.unbind=p.bind('power',()=>p.goToChapter(0));
@@ -66,7 +160,7 @@ async function check() {
         await page.locator('[data-hw=power]').click();
         await page.waitForFunction(()=>THPlayer.first().getState().lcd.power===0);
         assert.deepEqual(errors,[]);
-        console.log('Chapters, pointer, reverse, LCD orientation, OSD and programmable power passed');
+        console.log('Chapters, pointer, reverse, unobstructed LCD rotation and programmable power passed');
     } finally { await browser.close(); }
 }
 check().catch(e=>{console.error(e);process.exitCode=1;});
