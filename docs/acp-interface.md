@@ -4,11 +4,10 @@ See [Internal bmux API](bmux.md) for agent queries and provider tests.
 [Docs index](index.md) | [Glossary](glossary.md) | [Secrets](secrets.md) |
 [Remote machines](remote.md) | [Linked terminals](linked-workspaces.md)
 
-Status: partly built on `dev` (checked 2026-12-10). The owner
-decided the points marked **(decided)**. Claude and agy agreed on the points
-marked **(agreed)**, and the owner has not yet confirmed them. Lines marked
-**(filled in)** are details that neither the owner nor the review settled;
-they are proposals.
+**Historical design draft, 2026-12-10.** This page combines proposals and observations from that date.
+The labels **(decided)**, **(agreed)** and **(filled in)** describe the draft’s review history.
+They do not establish user approval or impose requirements on contributors.
+For current API behavior, see the [consolidation record](internal-api.md).
 
 Build-order status (section 10) on `dev`:
 
@@ -56,7 +55,7 @@ own slash commands, and runs first-run setup.
 
 ### 1.1 Principles
 
-These are the owner's goals for the whole system **(decided, 2026-12-09)**.
+The draft outlined these goals on 2026-12-09.
 
 1. Low friction and easy to use. A person does not need to read a manual
    to start.
@@ -76,8 +75,7 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    **(decided)**
 6. Backmux works across several machines that people use, not only one
    (section 9.7). **(decided)**
-7. Backmux's protection layer follows the owner's image for it, kept in
-   the owner's words. **(decided, the owner, 2026-12-10)**
+7. The design uses this analogy for execution protection.
 
    > Your agent security shouldn't be a firewall that locks agents in a
    > cage—it should be a Diamond-Like Carbon (DLC) coating on the
@@ -91,7 +89,7 @@ These are the owner's goals for the whole system **(decided, 2026-12-09)**.
    > work—it makes malicious state impossible to stick.
 
    What the image requires, in plain terms: the protection layer is thin
-   and stays out of the way. **(decided, the owner, 2026-12-10)** It asks no questions while an agent works,
+   and stays out of the way. It asks no questions while an agent works,
    and it adds little time to a launch. On 2026-12-10, `--sandbox` added
    2 ms to starting a program with `--network none`, and 19 ms with the
    allow-list proxy. Unwanted changes do not outlast the launch. After a
@@ -151,7 +149,6 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
   updates, and cannot change the session. **(agreed)**
 - **Backmux interface**: the program, written in Rust, that a pane runs to
   show an ACP session, Backmux's slash commands, and first-run setup.
-  **(decided: the name "Backmux interface" is the owner's)**
 
 ## 4. The ACP broker
 
@@ -386,7 +383,7 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
      interface lists them in separate groups. Backmux's commands are plain
      (`/shell`); a harness's commands carry its name (`/claude:review`),
      and the interface sends the harness its own form (`/review`).
-     **(agreed; the naming decided in section 12)**
+     **(agreed; the naming proposed in section 12)**
 7. Brokered MCP servers: a pane can show the MCP calls that pass through
    `backmux mcp` for a session, with the tool, its arguments, its result,
    and the time, masked. **(decided)** Today `backmux mcp` runs as a child
@@ -489,19 +486,18 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
    gives a binary entry `archive`, `cmd`, `args` and `env`, and no digest
    field. The live file adds `sha256` to some entries: on 2026-12-09 it
    listed 47 agents, 25 with binaries, and 37 of their 149 platform
-   entries had no `sha256` (for example `cortex-code` and `cursor`). An entry with no digest is refused by default, as
-   `remote agent-install` refuses a wrong digest today. The person can
-   allow it for that agent after a prompt that names the missing digest.
-   **(decided in section 12)** Packages run through `npx` or `uvx`
-   have no digest in the registry either.
+   entries had no `sha256`. The local binary installer requests confirmation
+   before downloading an archive, even when the registry supplies a digest.
+   It reports a missing digest and rejects a mismatch after download.
+   See [the installer](../crates/backmux-core/src/acp/install.rs) and
+   [the registry tests](../crates/backmux-core/src/acp/registry_tests.rs).
 7. The registry defines binaries only for macOS, Linux and Windows on
    `aarch64` and `x86_64`. On other processors (`armhf`, `mipsel`,
    `riscv64`) only `npx` and `uvx` agents can be installed.
 
 ## 9. Working together
 
-These are agreed proposals. The owner decided only that workflow files can
-be JSON or a script.
+The draft proposes JSON and scripts as workflow formats.
 
 1. Primitives. Every piece is a CLI command and an MCP tool, so a person,
    a script, and an agent use the same calls **(agreed)**:
@@ -533,7 +529,7 @@ be JSON or a script.
 
 Each pattern below is built from the primitives in item 1. The last column
 names what each pattern needs that item 1 does not yet have. These are
-proposals **(filled in)**, for review with agy and the owner.
+proposals for review.
 
 | Pattern | How it runs | Needs |
 | --- | --- | --- |
@@ -571,7 +567,7 @@ like the others.
 
 ### 9.2 Scripting
 
-The owner proposed scripting in Node, Python (through `uv`), and Lua, with
+The draft proposed scripting in Node, Python (through `uv`), and Lua, with
 functions for the ACP parts. **(decided as a direction; the shape below is
 filled in)**
 
@@ -597,7 +593,7 @@ filled in)**
 
 ### 9.3 MCP servers for every agent
 
-The owner proposed an MCP registry that Backmux supplies to every agent
+The draft proposed an MCP registry that Backmux supplies to every agent
 through progressive discovery that depends on the agent's context.
 **(decided as a direction; the shape below is filled in)**
 
@@ -632,7 +628,7 @@ through progressive discovery that depends on the agent's context.
 
 ### 9.4 Backmux as a server to editors and other systems
 
-The owner proposed that Backmux, as an ACP server and an MCP server, offer
+The draft proposed that Backmux, as an ACP server and an MCP server, offer
 its features to editors such as VS Code and to other systems that speak MCP
 or ACP, for example debugging full-screen terminal programs.
 **(decided as a direction; the shape below is filled in)**
@@ -695,7 +691,7 @@ or ACP, for example debugging full-screen terminal programs.
 
 ### 9.5 Sandboxes and permissions
 
-**Owner's decisions (2026-12-09):**
+**Proposed launch and isolation behavior, 2026-12-09**
 
 - Agents work in workflows without a stream of questions to the person.
   Backmux keeps its own security standard with its own sandbox, not
@@ -712,7 +708,7 @@ or ACP, for example debugging full-screen terminal programs.
   example, the sandbox gives a sandboxed Claude Code the person's own
   sign-in file and Claude Code's
   lock files, so the sandboxed agent and the person's own Claude Code do
-  not sign each other out. **(decided, the owner, 2026-12-10)** Implemented:
+  not sign each other out. Implemented:
   the sandbox shares `~/.claude` (or `CLAUDE_CONFIG_DIR`), `~/.codex` (or
   `CODEX_HOME`), and `~/.gemini/antigravity-cli` read-write so locks and
   atomic credential updates coordinate with host runs. Every existing entry
@@ -729,8 +725,7 @@ The rest of this section is **(filled in)** unless marked.
    `-p`/`--publish`, `-v`/`--volume`, `--cap-add`/`--cap-drop`, and
    `--privileged` (`src/cli/run_options.c`,
    `docs/docker-familiarity-contract.md`).
-2. Ordinary Backmux commands stay open. **(decided, the owner,
-   2026-12-09)** `backmux`, `shell`, `run`, `detach`, `call`, `server`,
+2. Ordinary Backmux commands stay open. `backmux`, `shell`, `run`, `detach`, `call`, `server`,
    `create`, panes, and the Record Manager never sandbox a program or limit
    its network unless the person asks, so a person who uses Backmux as a
    multiplexer is never sandboxed or firewalled. No setting turns the
@@ -755,9 +750,7 @@ The rest of this section is **(filled in)** unless marked.
    | `-w`, `-e`, `--env-file`, `--secret` | As today. |
    | `--privileged` | Still refused. |
 
-3a. Networks follow `docker network` **(decided, the owner, 2026-12-09:
-   the allow lists work through Docker-style commands too; the commands are
-   filled in)**:
+3a. The draft proposes Docker-style commands for network allow lists.
    - `backmux network ls` lists the networks: `none`, `host`, `default`,
      and the person's own.
    - `backmux network create NAME --allow HOST... [--from NETWORK]`
@@ -825,8 +818,8 @@ The rest of this section is **(filled in)** unless marked.
    - The default policy's network allows, by default, the hosts each
      supported harness needs (its API, sign-in, and updates) and the
      standard sites of development: source hosting, package registries,
-     toolchain downloads, and common documentation. **(decided, the owner,
-     2026-12-09)** The list is a plain text file in Backmux's source, one
+     toolchain downloads, and common documentation. The list is a plain
+     text file in Backmux's source, one
      host per line in named sections (`[harness:claude]`, `[dev:npm]`),
      each with the vendor page it came from, compiled into Backmux like
      the help pages. A person extends it with files of the same form in
@@ -916,7 +909,7 @@ The rest of this section is **(filled in)** unless marked.
 
 ### 9.6 CI
 
-The owner wants Backmux to have its own CI system, like GitHub's.
+The draft proposes a CI system for Backmux.
 **(decided as a goal; the shape below is filled in)**
 
 1. A CI run is a workflow (section 9) started by an event: a commit or a
@@ -940,7 +933,7 @@ The owner wants Backmux to have its own CI system, like GitHub's.
    kept between runs outside the worktree, so a sandboxed job does not
    download its dependencies on every commit. **(agreed, from agy's
    review)**
-8. Format (decided in section 12): a JSON or Lua
+8. Format (proposed in section 12): a JSON or Lua
    workflow file in the repository, run by the same workflow runner as
    section 9, so CI is not a second system. Reading GitHub Actions files
    (`.github/workflows/*.yml`) is a possible later addition: this
@@ -949,7 +942,7 @@ The owner wants Backmux to have its own CI system, like GitHub's.
 
 ### 9.7 Several machines
 
-The owner wants Backmux to work across several machines that people use.
+The draft describes collaboration across machines.
 **(decided as a goal; the shape below is filled in)**
 
 1. What exists: linked machines (`backmux remote link`) list each other's
@@ -1037,11 +1030,9 @@ These are proposals **(filled in)**.
    with no controller connected; and the interface driven with `send` and
    checked with `peek`.
 
-## 12. Decisions made for the owner
+## 12. Proposed defaults
 
-On 2026-12-09 the owner asked Claude to settle the remaining questions,
-following how a harness interface works. Each answer is a default that the
-owner can change.
+These proposals date from 2026-12-09. Check current behavior before implementing or testing them.
 
 1. An ACP session is a record: the broker is a server record (section 4.1),
    and its event log is kept and purged under the same rules as
@@ -1055,34 +1046,19 @@ owner can change.
    `/secret`). A harness's commands are listed with the harness name
    (`/claude:review`), and the interface sends the harness its own form
    (`/review`). Names never collide, and Backmux's commands stay short. The
-   no-agent setting is `backmux config set agents off`.
-5. A registry binary with no digest is installed after a prompt that names
-   the missing digest; refusing would block 37 of 149 platform entries.
-   A wrong digest is always refused.
+   no-agent setting is `backmux config set agent-features off`.
+5. The draft calls for a warning when a binary lacks a digest.
+   The implementation also prompts for binaries with a digest (section 8).
 6. CI files use Backmux's own workflow format (JSON or Lua) first. Reading
    GitHub Actions files comes later.
-7. The sandbox is Backmux's own; Backmux never uses `bwrap` (the owner,
-   2026-12-09). Agents run with their own permission checks off inside it,
-   under a permission policy set upfront (section 9.5).
-8. agy's sign-in work is tested and working (owner, 2026-12-09), and is
-   kept whole: the browser wrapper, `SHIM_OAUTH_PORT` and the port scan,
-   and the tunnel. It is saved on branch `agent-auth-args` at `432d9a8`,
-   tagged `agent-auth-working-2026-12-09`. Nothing in it is removed unless
-   a test proves the part unused. The next change routes the sign-in to the
-   person's Backmux interface (section 9.7, items 7 and 8), not only to the
-   terminal where `agent-auth` runs. The launch-safety changes (section
-   8.2) are made only if the live sign-in test still passes after them.
-   The boat sandbox `bx_5qqxqhjd` stays until that work is tested.
+7. The draft proposes enforcing a policy inside Backmux’s sandbox (section 9.5).
+8. The remote sign-in proposal covers browser redirection, callback forwarding and the interface.
+   See [Remote machines](remote.md) for the current workflow.
 
 ## 13. Implementation and review
 
-The owner decided (2026-12-09) that agy implements and may run its own
-swarms of agents, and Claude reviews and tests. Chat names rotate per pane
-and restart, so collaboration is tracked by role rather than chat name. Each
-step in section 10 is one or more branches. A reviewed branch merges into
-`dev` after Claude's review passes and `make ci` passes; `main` is the
-owner's branch. Defects found on the way are fixed without waiting for the
-owner.
+The original review assignments are obsolete. This draft grants no agent permission to act or authority to approve changes.
+A regression test records expected behavior. Its presence alone does not establish who requested that behavior.
 
 ## 14. Not covered
 

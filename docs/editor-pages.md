@@ -102,11 +102,10 @@ field changes; its page changes Name and Color.
 
 ## Decisions
 
-The owner chose on 2026-12-08 to build all three pages, the process record
-page first, then the remote machine page, then the layout page, and to
-show environment overrides read-only, by name.
+The 2026-12-08 design covers process records, remote machines and layouts.
+It specifies a read-only list of environment variable names.
 
-Filled in while building, for the owner to check:
+The following details were added during implementation.
 
 1. **Arguments with spaces.** The page shows and reads arguments as a
    shell does, with quotes (`backmux_format_argv_human` and

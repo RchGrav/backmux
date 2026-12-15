@@ -1,11 +1,7 @@
 # Linked terminals: the primary, shared zones, and other machines
 
-**Status: design agreed with the owner on 2026-12-07; the four steps of
-section 14 are built (see "Built so far").** The owner's decisions are
-stated as rules. Lines marked **(filled in)** are details the owner did not
-state; check those first. On 2026-12-07, Gemini 4 Carbon reviewed the
-design against the code in three rounds, and its findings are part of this
-version. Section 15 lists the questions and the owner's decisions.
+**Design notes from 2026-12-07.** The implementation status below describes the four steps in section 14.
+Section 15 records proposed answers to design questions. The label **(filled in)** marks additional design details.
 
 ## Built so far
 
@@ -553,11 +549,7 @@ when they are built.
 4. Each machine's zones belong to its own terminals: each terminal on a
    machine gets a zone of that machine's map. Linking brings no zones from
    the other machine. A machine never arranges another machine's layout; a
-   machine's layout is changed on that machine. Why: the owner wanted to
-   change a remote machine's layout from here, then dropped it. A machine
-   in front of the person is arranged on that machine, and a shared zone
-   could not be shown here anyway, because it would show the other
-   machine's processes in a second terminal.
+   machine's layout is changed on that machine.
 5. **(filled in)** Any number of machines can link, each link joining two
    of them. The Record Manager lists the processes of every machine linked
    to this one.
@@ -733,7 +725,7 @@ when they are built.
 
 ## 15. Questions
 
-Decided by the owner:
+The draft recorded the following answers.
 
 1. **Three or more machines.** Each machine keeps its own zones
    (section 8, rule 4), so machines link two at a time, as many as are

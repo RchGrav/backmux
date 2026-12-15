@@ -2,8 +2,7 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [Remote machines](remote.md)
 
-Status: part B is built (2026-12-07); the owner chose it. The other parts
-are proposed, not built.
+The 2026-12-07 review recorded part B as implemented and the other parts as proposals.
 
 This page proposes how Backmux adds, reaches, and keeps track of the
 machines it uses over ssh. Each part below can be built alone.

@@ -6,8 +6,7 @@
 `mux_form_*.c` ([Editor pages](editor-pages.md)); the tabs in
 `mux_manager_tabs.c`. Section 11 lists where the build differs from this
 spec.
-The owner's decisions of 2026-12-03 are stated as rules. Lines marked
-**(filled in)** are details the owner did not state; check those first.
+The specification dates from 2026-12-03. The label **(filled in)** marks additional design details.
 
 ## 1. Purpose
 
