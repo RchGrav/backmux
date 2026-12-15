@@ -76,10 +76,16 @@ int remote_remembered(const char *home, const struct backmux_remote *m, struct r
     return 0;
 }
 
-static int64_t mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+static int probe_timeout_ms(void) {
+#ifdef BACKMUX_TESTING
+    const char *value = getenv("BACKMUX_TEST_PROBE_MS");
+    if (value && *value) {
+        char *end;
+        long ms = strtol(value, &end, 10);
+        if (!*end && ms > 0 && ms < PROBE_MS) return (int)ms;
+    }
+#endif
+    return PROBE_MS;
 }
 
 /* Writes path whole or not at all: a temporary file, then a rename. */
@@ -107,6 +113,41 @@ static void remember(const char *home, const struct backmux_remote *m, const str
     if (n > 0 && (size_t)n < sizeof(text)) remote_write_whole(path, text, (size_t)n);
 }
 
+/* Closing both pipes does not mean the transport exited. Keep the original
+ * deadline across the pipe drain and the exit notification. */
+static int probe_exit(struct transport *t, int64_t until, int *status) {
+    struct backmux_event_watch watch;
+    backmux_event_watch_init(&watch);
+    bool armed = backmux_event_watch_add_pid(&watch, t->pid);
+    int error = 0;
+    for (;;) {
+        pid_t result = waitpid(t->pid, status, WNOHANG);
+        if (result > 0) {
+            t->pid = -1;
+            break;
+        }
+        if (result < 0 && errno != EINTR) {
+            error = errno;
+            if (error == ECHILD) t->pid = -1;
+            break;
+        }
+        int64_t left = until - backmux_monotonic_ms();
+        if (left <= 0) {
+            error = ETIMEDOUT;
+            break;
+        }
+        if (result < 0) continue;
+        /* Older kernels without a process exit event require a status check. */
+        if (!armed && left > 100) left = 100;
+        if (backmux_event_watch_wait(&watch, (int)left) & BACKMUX_EVENT_ERROR) {
+            error = EIO;
+            break;
+        }
+    }
+    backmux_event_watch_close(&watch);
+    return error;
+}
+
 /* Runs the probe: what it printed on each stream, and how it ended. */
 static int ask(char **transport, bool batch, char *out, size_t on, char *err, size_t en, int *status) {
     struct transport t;
@@ -115,11 +156,17 @@ static int ask(char **transport, bool batch, char *out, size_t on, char *err, si
     t.in = -1;
     size_t ol = 0, el = 0;
     out[0] = err[0] = '\0';
-    int64_t until = mono_ms() + PROBE_MS;
+    int64_t until = backmux_monotonic_ms() + probe_timeout_ms();
+    int error = 0;
     while (t.out >= 0 || t.err >= 0) {
-        int64_t left = until - mono_ms();
+        int64_t left = until - backmux_monotonic_ms();
         struct pollfd p[2] = {{.fd = t.out, .events = POLLIN}, {.fd = t.err, .events = POLLIN}};
-        if (left <= 0 || poll(p, 2, (int)left) <= 0) break;
+        int ready = left > 0 ? poll(p, 2, (int)left) : 0;
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) {
+            error = ready < 0 ? errno : ETIMEDOUT;
+            break;
+        }
         for (int k = 0; k < 2; k++) {
             if (p[k].fd < 0 || !(p[k].revents & (POLLIN | POLLHUP | POLLERR))) continue;
             char *dst = k ? err : out;
@@ -137,11 +184,12 @@ static int ask(char **transport, bool batch, char *out, size_t on, char *err, si
         }
     }
     *status = -1;
-    if (t.out < 0 && t.err < 0) {
-        while (waitpid(t.pid, status, 0) < 0 && errno == EINTR) continue;
-        t.pid = -1;
-    }
+    if (!error) error = probe_exit(&t, until, status);
+    /* The probe owns this unreaped child. A transport that ignores SIGTERM
+     * must not hold the host beyond its deadline. */
+    if (error && t.pid > 0) (void)kill(t.pid, SIGKILL);
     transport_stop(&t);
+    if (error) return errno = error, -1;
     return 0;
 }
 
@@ -151,13 +199,15 @@ int remote_identify(const char *home, const struct backmux_remote *m, char **tra
     char text[2048], err[1024];
     int status;
     if (ask(transport, batch, text, sizeof(text), err, sizeof(err), &status) != 0) {
-        snprintf(why, wn, "cannot run %s: %s", transport[0], strerror(errno));
+        if (errno == ETIMEDOUT) snprintf(why, wn, "the connection check for %s timed out", m->name);
+        else snprintf(why, wn, "cannot run %s: %s", transport[0], strerror(errno));
         return -1;
     }
     memset(out, 0, sizeof(*out));
     unsigned protocol = 0;
     bool system = false, ran = false; /* ran: the script's last line came back */
-    for (char *line = strtok(text, "\r\n"); line; line = strtok(NULL, "\r\n")) {
+    char *next = NULL;
+    for (char *line = strtok_r(text, "\r\n", &next); line; line = strtok_r(NULL, "\r\n", &next)) {
         if (sscanf(line, "BACKMUX-INSTALLED %u", &protocol) == 1) out->protocol = protocol;
         if (!strncmp(line, "BACKMUX-SYSTEM", 14)) ran = true, system = sscanf(line + 14, "%15s %15s", out->os, out->arch) == 2;
     }

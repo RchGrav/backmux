@@ -384,7 +384,28 @@ test_remote_plain_ssh() {
   "$BACKMUX_TEST_BIN" end plain >/dev/null 2>&1 || true
 }
 
+test_remote_probe_deadline() {
+  python3 - "$BACKMUX_TEST_BIN" <<'CHECK'
+import os
+import subprocess
+import sys
+
+bm = sys.argv[1]
+env = dict(os.environ, BACKMUX_TEST_PROBE_MS="500")
+for case, stream in [("closed", "exec 1>&- 2>&-"), ("open", "echo BACKMUX-SYSTEM Linux x86_64")]:
+    # The transport stays alive past the deadline, even after SIGTERM.
+    command = "trap '' TERM; " + stream + "; exec sleep 5"
+    subprocess.run([bm, "remote", "add", case, "--", "sh", "-c", command], check=True)
+    result = subprocess.run([bm, "remote", "check", case], capture_output=True, text=True,
+                            env=env, timeout=3)
+    assert result.returncode == 1 and "timed out" in result.stderr, result
+listing = subprocess.check_output([bm, "remote", "ls"], text=True)
+assert listing.count("not checked") == 2, listing
+CHECK
+}
+
 register_remote_tests() {
+  run_test "A remote probe deadline covers the streams and transport exit" test_remote_probe_deadline
   run_test "backmux remote add, ls and rm keep the remote machines; --host refuses a name not among them" test_remote_machines
   run_test "a terminal on a remote machine runs under the shim: its screen and input pass through a lost connection, and ending it removes its folder there" test_remote_terminal
   run_test "a remote process's exit status comes back to its record, with HOME reached through a symlink" test_remote_exit_status
