@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.6.3
+
+### Recording, streaming and playback
+
+- Record multi-region terminal motion in Format 6 (`THK6`), inferring sub-pane scrolls and regional wheel scrollback across fixed headers, footers and split panes.
+- Capture and stream the full compositor over `THSTRM06` with keyboard, mouse and resize backchannel control, either as clean GUI output without ANSI shader overlays (`record-compositor on`) or as a session-only full-effects capture (`--record-compositor-fx`).
+- Add the compact Format 6 mouse layer (`OP_MOUSE`, 2 bytes per local step, zero idle or unused checkpoint cost), live per-source `MouseBatch` transport and monotone cubic Hermite spline trajectory playback from `-100x` to `100x` (down to `0.0001x`).
+- Pack selectable 3D CRT monitor housings (`terminal`, `classic`, `studio`, `wide`), era display presets, camera tilt/zoom controls, logarithmic hold-zone jog controls and optional embedded log filtering into standalone HTML and binary exports.
+
+### Agents, staging and shared API
+
+- Stage local ACP project edits with OverlayFS on Linux and APFS clones on macOS for isolated review before applying workspace changes.
+- Consolidate local and remote process lifecycle, retention, execution receipts, message delivery, log streaming, layout edits, user settings and machine registry operations behind one shared application API across the CLI, Record Manager, native interface and MCP.
+- Negotiate ACP v2 first with v1 terminal sign-in recovery, read-only provider account discovery and direct remote deployment over saved peer transports.
+
+### Installation
+
+On Linux, macOS or inside WSL, run the following command.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.3/install.sh | sh
+```
+
 ## 0.6.2
 
 This release includes the changes prepared for 0.6.0 and 0.6.1. Both builds stopped before publication.
