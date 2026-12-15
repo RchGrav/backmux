@@ -7,6 +7,8 @@
  * process has ended. Keep Running: purge all leaves the running process
  * running (a running row only). */
 #include "mux_manager.h"
+#include "backmux/app.h"
+#include "backmux/platform.h"
 
 static bool running(int kind) {
     return kind == PK_TTY || kind == PK_SCROLL;
@@ -76,6 +78,14 @@ static void tag_range(struct mux_manager *g, size_t from) {
 }
 
 static bool set_cell(struct mux *m, const char *id, int column, bool on) {
+    if (m->store->kind == STORE_USER_LOCAL && backmux_self_exe_unchanged()) {
+        int item = column == COL_RECIPE ? BM_RECIPE : column == COL_LOGS ? BM_LOG :
+                   column == COL_RECORDINGS ? BM_RECORDING : BM_KEEP_RUNNING;
+        char message[160] = "";
+        int rc = bm_grid_change(m->store->base, id, item, on, message, sizeof(message));
+        if (message[0]) snprintf(m->manager->status, sizeof(m->manager->status), "%s", message);
+        return rc == 0;
+    }
     char *args[] = {"manager", NULL, (char *)id, NULL, NULL};
     if (column == COL_RECIPE) args[1] = on ? "save" : "unsave";
     else {
@@ -104,6 +114,7 @@ void mux_manager_toggle(struct mux *m) {
     char keep[ID_STR_LEN];
     snprintf(keep, sizeof(keep), "%s", g->items[g->selected].id);
     size_t changed = 0, failed = 0;
+    g->status[0] = 0;
     for (size_t i = 0; i < g->count; i++) {
         bool now;
         if (i != g->selected && !(all && mux_manager_tagged(g, g->items[i].id))) continue;
@@ -111,10 +122,10 @@ void mux_manager_toggle(struct mux *m) {
         if (set_cell(m, g->items[i].id, column, to)) changed++;
         else failed++;
     }
-    if (!failed) {
-        if (changed > 1) snprintf(g->status, sizeof(g->status), "Changed %zu rows.", changed);
-        else g->status[0] = '\0';
-    }
+    if (failed && changed)
+        snprintf(g->status, sizeof(g->status), "Changed %zu rows. Failed to update %zu.", changed, failed);
+    else if (!failed && changed > 1 && !g->status[0])
+        snprintf(g->status, sizeof(g->status), "Changed %zu rows.", changed);
     mux_manager_refresh(m, keep);
 }
 

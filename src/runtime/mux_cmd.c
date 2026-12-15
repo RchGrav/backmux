@@ -183,7 +183,8 @@ int backmux_place_to_id(const struct backmux_store *user_store, const char *word
     const char *view = strstr(list, "viewport ");
     if (view && sscanf(view, "viewport %d %d", &vx, &vy) == 2 && vx >= 0 && vy >= 0) zone = (vy / 6) * 3 + vx / 6 + 1;
     if (given) zone = given;
-    for (char *line = zone >= 1 && zone <= 9 ? strtok(list, "\n") : NULL; line; line = strtok(NULL, "\n")) {
+    char *save = NULL;
+    for (char *line = zone >= 1 && zone <= 9 ? strtok_r(list, "\n", &save) : NULL; line; line = strtok_r(NULL, "\n", &save)) {
         char place[8], pid[ID_STR_LEN + 2], pname[ALIAS_MAX_LEN + 2];
         if (sscanf(line, "%7s " ID_SCAN " %64s", place, pid, pname) != 3 || strlen(place) != 3) continue;
         if (place[0] != '0' + zone || place[1] != win || (let && place[2] != let)) continue;

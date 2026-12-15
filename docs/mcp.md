@@ -265,6 +265,15 @@ If `index_write_failed` is true or `layout_write_failures` is positive, the reco
 and a secondary write failed. After a background operation reports `saving` or `renaming`,
 read its final result even if you request cancellation.
 
+Use `record.list` to find process records and retained history. Pass a row's `id` to `record.show`
+as `target`. When `has_record` is false, the remaining log or recording can still have its own retention setting.
+
+Use `record.protect` or `record.unprotect` with `target` and `item`. Choose `session` for Keep Running
+during `purge all`, `log` for the log or `recording` for the recording. Use `record.unsave` to clear
+Launch Recipe. The local receipt includes `process`, `previous`, `keep` and `changed`.
+If `layout_write_failures` is positive or null, retry unsave before purge to refresh layout copies.
+A `missing_item` error means the selected row lacks the requested component.
+
 In `pane.list`, a disposable agent interface can display the broker name in `name`.
 In that case, `view_name` names the interface process identified by `target`.
 Use the separate `broker` ID to address the agent broker.

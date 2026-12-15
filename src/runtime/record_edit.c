@@ -80,12 +80,13 @@ static int edit_selected(const struct backmux_invocation *inv, const struct back
     if (fd < 0) return 4;
     int rc = edit_locked(t, name, out);
     int err = errno;
-    backmux_store_unlock(fd);
-    errno = err;
+    /* Serialize layout copies with unsave and purge. */
     if (!rc && !name) {
         char buf[BACKMUX_PATH_MAX];
         out->layout_write_failures = backmux_layouts_drop_record(backmux_inv_home(inv, buf, sizeof(buf)), t->id);
     }
+    backmux_store_unlock(fd);
+    errno = err;
     return rc;
 }
 

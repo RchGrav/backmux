@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
 #include "backmux/access.h"
@@ -12,8 +13,10 @@ static int usage(void) {
     return BACKMUX_EXIT_USAGE;
 }
 
-static int find_session(const struct backmux_session_item *items, size_t count, const char *name,
-                        struct backmux_session_item *out) {
+static int find_session(const struct backmux_store *store, const struct backmux_session_item *items,
+                        size_t count, const char *token, struct backmux_session_item *out, bool report) {
+    char id[ID_STR_LEN], label[ALIAS_MAX_LEN + 1];
+    const char *name = backmux_place_to_id(store, token, id, sizeof(id), label, sizeof(label)) == 0 ? id : token;
     size_t matches = 0;
     bool prefix = backmux_valid_id_prefix(name);
     for (size_t i = 0; i < count; i++) {
@@ -25,6 +28,7 @@ static int find_session(const struct backmux_session_item *items, size_t count, 
         }
     }
     if (matches == 1) return 0;
+    if (!report) return matches ? 6 : 5;
     if (!matches) return backmux_report_not_found(name);
     fprintf(stderr, "backmux: more than one session matches %s. Use a full ID.\n", name);
     return 6;
@@ -56,41 +60,157 @@ static void show_session(const struct backmux_session_item *item, bool json) {
     backmux_coverage_print(stdout, &item->coverage);
 }
 
-static int update_history(const struct backmux_store *store, const char *id, bool recording, bool protect) {
+/* Manager lookup includes standalone logs and recordings. A host can
+ * narrow the native store scope but a token cannot expand it. */
+static int manager_store(const char *directory, bool system_allowed, struct backmux_invocation *inv,
+                         struct backmux_store *store) {
+    if (!directory || backmux_detect_invocation(inv, false) ||
+        backmux_init_personal_store(inv, store) || strcmp(directory, store->base)) return 3;
+    if (system_allowed && inv->euid_root && !inv->have_sudo_user && backmux_init_system_store(store)) return 3;
+    return 0;
+}
+
+static void emit_row(const struct backmux_session_item *s, bm_inventory_emit emit, void *context) {
+    const struct bm_inventory_row row = {
+        .id = s->id, .name = s->name, .created_ns = s->created_ns,
+        .log_bytes = s->log_bytes, .recording_bytes = s->recording_bytes,
+        .log_good_bytes = s->coverage.log_end, .lines_good_ns = s->coverage.line_ns,
+        .screens_good_ns = s->coverage.screen_ns, .has_record = s->has_record,
+        .saved = s->saved, .keep_running = s->protected, .log = s->log, .log_protected = s->log_protected,
+        .recording = s->recording, .recording_protected = s->recording_protected,
+        .log_incomplete = s->coverage.log_gap, .lines_incomplete = s->coverage.line_gap,
+        .screens_incomplete = s->coverage.screen_gap,
+    };
+    emit(context, &row);
+}
+
+int bm_record_inventory(const char *directory, bool system_allowed, const char *target,
+                        bm_inventory_emit emit, void *context) {
+    struct backmux_invocation inv;
+    struct backmux_store store;
+    int rc = manager_store(directory, system_allowed, &inv, &store);
+    if (rc || !emit) return 3;
+    struct backmux_session_item *items, selected;
+    size_t count;
+    if (backmux_session_list(&store, &items, &count)) return 4;
+    if (target) {
+        rc = find_session(&store, items, count, target, &selected, false);
+        if (!rc) emit_row(&selected, emit, context);
+    } else {
+        for (size_t i = 0; i < count; i++) emit_row(&items[i], emit, context);
+    }
+    free(items);
+    return rc;
+}
+
+static int update_history(const struct backmux_store *store, const char *id, int item, bool keep,
+                          struct bm_retention *out) {
+    bool recording = item == BM_RECORDING;
     if (recording ? !backmux_recording_exists(store, id) :
         !backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output")) {
         errno = ENOENT;
-        return -1;
+        return 7;
     }
     struct backmux_history h;
-    if (backmux_history_read(store, id, &h) != 0) return -1;
-    if (recording) h.recording_protected = protect;
-    else h.log_protected = protect;
-    return backmux_history_write(store, id, &h);
+    if (backmux_history_read(store, id, &h)) return 4;
+    bool *flag = recording ? &h.recording_protected : &h.log_protected;
+    out->previous = *flag;
+    *flag = keep;
+    return backmux_history_write(store, id, &h) ? 1 : 0;
 }
 
-static int update_record(const struct backmux_store *store, const char *id, bool unsave, bool protect) {
+static int update_record(const struct backmux_invocation *inv, const struct backmux_store *store,
+                         const char *id, int item, bool keep, struct bm_retention *out) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
-    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return -1;
-    if (unsave) r.saved = false;
-    else { r.has_protected = true; r.protected = protect; }
-    int rc = backmux_write_record_atomic(store->record_dir, &r, r.recipe.argc, r.recipe.argv, path, sizeof(path));
-    if (rc == 0 && store->kind == STORE_SYSTEM_MANAGED) (void)backmux_write_public_index_atomic(store, &r, NULL);
+    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path))) return errno == ENOENT ? 7 : 4;
+    if (item == BM_RECIPE) {
+        out->previous = r.saved;
+        r.saved = false;
+    } else {
+        out->previous = backmux_process_keep_running(&r);
+        r.has_protected = true;
+        r.protected = keep;
+    }
+    int rc = 0;
+    if (!r.recipe.argv || !r.recipe.argc) {
+        errno = EINVAL;
+        rc = 4;
+    } else if (backmux_write_record_atomic(store->record_dir, &r, r.recipe.argc, r.recipe.argv, NULL, 0)) {
+        rc = 1;
+    } else {
+        if (out->system_store) out->index_write_failed = backmux_write_public_index_atomic(store, &r, NULL) != 0;
+        if (item == BM_RECIPE) {
+            char buf[BACKMUX_PATH_MAX];
+            const char *home = backmux_inv_home(inv, buf, sizeof(buf));
+            out->layout_write_failures = backmux_layouts_put_record(home, store->record_dir, id);
+        }
+    }
     backmux_free_run_record(&r);
     return rc;
 }
 
-static int change_protection(const struct backmux_store *store, const char *id, const char *part, bool unsave, bool protect) {
-    bool recording = part && !strcmp(part, "recording"), log = part && !strcmp(part, "log");
-    if (!unsave && !recording && !log && (!part || strcmp(part, "session"))) return usage();
+static int retain(const struct backmux_invocation *inv, const struct backmux_store *store, const char *id,
+                  int item, bool keep, struct bm_retention *out) {
     int lock = backmux_store_lock(store->record_dir);
-    if (lock < 0) return 1;
-    int rc = recording || log ? update_history(store, id, recording, protect) : update_record(store, id, unsave, protect);
+    if (lock < 0) return 4;
+    out->system_store = store->kind == STORE_SYSTEM_MANAGED;
+    int rc = item == BM_RECORDING || item == BM_LOG ? update_history(store, id, item, keep, out)
+                                                    : update_record(inv, store, id, item, keep, out);
     int error = errno;
     backmux_store_unlock(lock);
-    if (rc != 0) fprintf(stderr, "backmux: could not update %s protection: %s\n", part ? part : "session", strerror(error));
-    return rc == 0 ? 0 : 1;
+    errno = error;
+    return rc;
+}
+
+static int change_protection(const struct backmux_invocation *inv, const struct backmux_store *store,
+                             const char *id, int item, bool keep, const char *part) {
+    struct bm_retention result = {0};
+    if (retain(inv, store, id, item, keep, &result)) {
+        fprintf(stderr, "backmux: could not update %s protection: %s\n", part, strerror(errno));
+        return 1;
+    }
+    if (result.index_write_failed) backmux_sig_note(inv, "backmux: could not update the public process index.\n");
+    if (result.layout_write_failures)
+        backmux_sig_note(inv, "backmux: record unsaved. Retry unsave before purge to update the layouts.\n");
+    return 0;
+}
+
+int bm_record_retention(const char *directory, bool system_allowed, const char *target, int item, bool keep,
+                        bm_record_admit admit, void *context, struct bm_retention *out) {
+    if (!out || !target || item < BM_RECIPE || item > BM_RECORDING || (item == BM_RECIPE && keep)) return 9;
+    struct backmux_invocation inv;
+    struct backmux_store store;
+    int rc = manager_store(directory, system_allowed, &inv, &store);
+    if (rc) return rc;
+    *out = (struct bm_retention){0};
+    /* The grid already holds full IDs. Avoid a complete media inventory
+     * for every tagged row. The locked update checks the item itself. */
+    if (backmux_valid_id(target)) {
+        memcpy(out->process, target, sizeof(out->process));
+    } else {
+        struct backmux_session_item *items, selected;
+        size_t count;
+        if (backmux_session_list(&store, &items, &count)) return 4;
+        rc = find_session(&store, items, count, target, &selected, false);
+        free(items);
+        if (rc) return rc;
+        memcpy(out->process, selected.id, sizeof(out->process));
+    }
+    if (bm_process_store_id(store.base, out->store, sizeof(out->store))) return 4;
+    if (admit && !admit(context)) return 10;
+    rc = retain(&inv, &store, out->process, item, keep, out);
+    if (rc == 7 && backmux_valid_id(target)) {
+        /* A missing component and an absent inventory row have distinct
+         * recovery paths. Only the failed fast path needs this scan. */
+        struct backmux_session_item *items, selected;
+        size_t count;
+        if (backmux_session_list(&store, &items, &count)) return 4;
+        int found = find_session(&store, items, count, target, &selected, false);
+        free(items);
+        if (found) return found;
+    }
+    return rc;
 }
 
 static int change_home(const struct backmux_store *store, const char *id, const char *value) {
@@ -183,16 +303,10 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
         free(items);
         return ferror(stdout) ? 1 : 0;
     }
-    char target_id[ID_STR_LEN], source_id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1];
-    const char *target = argc > 1 && backmux_place_to_id(store, argv[1], target_id, sizeof(target_id), name, sizeof(name)) == 0
-                         ? target_id : argc > 1 ? argv[1] : NULL;
-    int rc = target ? find_session(items, count, target, &selection) : usage();
+    int rc = argc > 1 ? find_session(store, items, count, argv[1], &selection, true) : usage();
     struct backmux_session_item source;
-    if (!rc && argc == 3 && (!strcmp(argv[0], "relaunch") || !strcmp(argv[0], "launch"))) {
-        const char *origin = backmux_place_to_id(store, argv[2], source_id, sizeof(source_id), name, sizeof(name)) == 0
-                             ? source_id : argv[2];
-        rc = find_session(items, count, origin, &source);
-    }
+    if (!rc && argc == 3 && (!strcmp(argv[0], "relaunch") || !strcmp(argv[0], "launch")))
+        rc = find_session(store, items, count, argv[2], &source, true);
     free(items);
     if (rc) return rc;
     char scoped_id[ID_STR_LEN + sizeof("system:")];
@@ -209,16 +323,14 @@ int backmux_cmd_manager_action(const struct backmux_invocation *inv, const struc
         if (!json && selection.has_record) return backmux_cmd_info_action(inv, user_store, system, scoped_id, false);
         return ferror(stdout) ? 1 : 0;
     }
-    if (argc == 3 && (!strcmp(verb, "protect") || !strcmp(verb, "unprotect")))
-        return change_protection(store, selection.id, argv[2], false, !strcmp(verb, "protect"));
-    if (argc == 2 && !strcmp(verb, "unsave")) {
-        /* the layouts that show it keep a copy of its record again (store/layout_records.c) */
-        int rc = change_protection(store, selection.id, NULL, true, false);
-        char home_buf[BACKMUX_PATH_MAX];
-        const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
-        if (rc == 0) backmux_layouts_put_record(home, store->record_dir, selection.id);
-        return rc;
+    if (argc == 3 && (!strcmp(verb, "protect") || !strcmp(verb, "unprotect"))) {
+        int item = !strcmp(argv[2], "session") ? BM_KEEP_RUNNING : !strcmp(argv[2], "log") ? BM_LOG :
+                   !strcmp(argv[2], "recording") ? BM_RECORDING : -1;
+        if (item < 0) return usage();
+        return change_protection(inv, store, selection.id, item, !strcmp(verb, "protect"), argv[2]);
     }
+    if (argc == 2 && !strcmp(verb, "unsave"))
+        return change_protection(inv, store, selection.id, BM_RECIPE, false, "session");
     if (argc == 2 && !strcmp(verb, "save")) return backmux_cmd_save_action(inv, user_store, system, scoped_id);
     if ((argc == 2 || argc == 3) && (!strcmp(verb, "relaunch") || !strcmp(verb, "launch")))
         return relaunch(inv, store, selection.id, argc == 3 ? source.id : getenv("BACKMUX_ID"), !strcmp(verb, "launch"));

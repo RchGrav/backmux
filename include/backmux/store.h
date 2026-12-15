@@ -205,7 +205,8 @@ int backmux_layouts_dir(const char *home, char *out, size_t n);
 char *backmux_record_json_line(const char *record_dir, const char *id);
 /* Return the number of matching layouts that failed to write. */
 int backmux_layouts_drop_record(const char *home, const char *id);
-void backmux_layouts_put_record(const char *home, const char *record_dir, const char *id);
+/* Return failed layout updates, or -1 if the source record could not be read. */
+int backmux_layouts_put_record(const char *home, const char *record_dir, const char *id);
 /* Takes the process out of every layout, its pane lines and its record
  * line. Count and name successful writes. Report failed writes separately. */
 int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap, int *failures);

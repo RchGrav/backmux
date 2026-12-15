@@ -23,6 +23,7 @@ mod edit;
 mod list;
 mod messages;
 mod removal;
+mod retention;
 mod stats;
 mod terminal;
 
@@ -159,7 +160,7 @@ fn record_failure(status: c_int) -> RecordFailure {
 }
 
 unsafe extern "C" fn admission(context: *mut c_void) -> bool {
-    // The adapter borrows the callback synchronously until removal returns.
+    // The adapter borrows the callback synchronously until the native operation returns.
     let admit = unsafe { *context.cast::<&dyn Fn() -> bool>() };
     admit()
 }

@@ -35,6 +35,14 @@ impl Config {
                     json!({"target":"data.broker"}),
                 );
             }
+            "record.list" => link(
+                "record.show",
+                "record",
+                json!({"target":"data.records[].id"}),
+            ),
+            "record.unsave" | "record.protect" | "record.unprotect" => {
+                link("record.show", "record", json!({"target":"data.process"}))
+            }
             "process.save" | "process.rename" => link(
                 "process.observe",
                 "process",

@@ -13,6 +13,7 @@ pub enum RecordFailure {
     Ambiguous,
     UnknownState,
     InvalidTarget,
+    MissingItem,
     Write,
     TerminalWrite,
     ReservedName,
@@ -45,6 +46,11 @@ impl RecordFailure {
                 "The process state cannot be determined.",
                 1,
             ),
+            Self::MissingItem => (
+                "missing_item",
+                "This record has no matching item. Check record.show.",
+                1,
+            ),
             Self::InvalidTarget => ("invalid_target", "Provide a process name or ID.", 1),
             Self::Write => ("write_failed", "Could not write the process record.", 1),
             Self::TerminalWrite => (
@@ -74,8 +80,13 @@ impl RecordFailure {
             }
         };
         let mut reply = Reply::fail(code, message, phase);
-        reply.body["error"]["cli_status"] =
-            json!(if phase == "process.remove" { 1 } else { status });
+        reply.body["error"]["cli_status"] = json!(if phase == "process.remove"
+            || (phase.starts_with("record.") && status == 4)
+        {
+            1
+        } else {
+            status
+        });
         reply
     }
 }

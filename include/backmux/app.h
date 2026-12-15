@@ -216,6 +216,32 @@ struct bm_record_edit {
 bool bm_process_name_reserved(const char *name);
 int bm_process_edit(const char *directory, bool system_allowed, const char *token, const char *name,
                     bm_record_admit admit, void *context, struct bm_record_edit *out);
+/* The inventory borrows directory, target and context for the call. A null
+ * target lists all rows. Copy the row and its strings before emit returns. */
+struct bm_inventory_row {
+    const char *id, *name;
+    int64_t created_ns;
+    uint64_t log_bytes, recording_bytes, log_good_bytes, lines_good_ns, screens_good_ns;
+    bool has_record, saved, keep_running, log, log_protected, recording, recording_protected;
+    bool log_incomplete, lines_incomplete, screens_incomplete;
+};
+typedef void (*bm_inventory_emit)(void *context, const struct bm_inventory_row *row);
+int bm_record_inventory(const char *directory, bool system_allowed, const char *target,
+                        bm_inventory_emit emit, void *context);
+
+/* The caller owns out and borrows all inputs through return. A false
+ * admission cancels the operation before taking the store lock. */
+enum bm_retention_item { BM_RECIPE, BM_KEEP_RUNNING, BM_LOG, BM_RECORDING };
+/* Local grid changes borrow directory and process through return. The caller
+ * owns the diagnostic buffer. A committed change may report a warning. */
+int bm_grid_change(const char *directory, const char *process, int item, bool keep, char *message, size_t size);
+struct bm_retention {
+    char store[17], process[13];
+    int layout_write_failures;
+    bool system_store, previous, index_write_failed;
+};
+int bm_record_retention(const char *directory, bool system_allowed, const char *target, int item, bool keep,
+                        bm_record_admit admit, void *context, struct bm_retention *out);
 int bm_process_store_id(const char *directory, char *out, size_t cap);
 /* Complete --rm after observing a known exit. Borrow all inputs for
  * this call. Ignore a missing record or a replacement execution. */

@@ -31,6 +31,7 @@ mod records;
 mod references;
 mod removal;
 mod reply;
+mod retention;
 mod screen;
 mod services;
 pub mod terminal;
@@ -73,6 +74,9 @@ pub use records::{
 pub use references::{OccurrenceRef, ProcessRef, RunRef, SessionRef};
 pub use removal::{Removal, RemovalReceipt, RemovedRecord};
 pub use reply::Reply;
+pub use retention::{
+    RecordSource, RecordSummary, RetentionChange, RetentionItem, RetentionReceipt, RetentionUpdate,
+};
 pub(crate) use services::session_method;
 pub use services::BMUX_CATALOG;
 pub use workspace::{install_workspace_exchange, TerminalSelection, WorkspaceExchange};

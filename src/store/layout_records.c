@@ -71,16 +71,6 @@ static int each_layout(const char *home, bool (*change)(char **text, const char 
     return failures;
 }
 
-/* The lines of text, each without its newline, to fn; stops when fn says. */
-static void each_line(const char *text, bool (*fn)(const char *line, size_t n, void *ctx), void *ctx) {
-    for (const char *line = text; *line;) {
-        const char *nl = strchr(line, '\n');
-        size_t n = nl ? (size_t)(nl - line) : strlen(line);
-        if (!fn(line, n, ctx)) return;
-        line += nl ? n + 1 : n;
-    }
-}
-
 static bool is_record_of(const char *line, size_t n, const char *id) {
     size_t idn = strlen(id);
     return n > 8 + idn && !strncmp(line, "record ", 7) && !strncmp(line + 7, id, idn) && line[7 + idn] == ' ';
@@ -151,36 +141,39 @@ int backmux_layouts_forget(const char *home, const char *id, char *names, size_t
 
 struct put {
     const char *id, *json;
-    bool pane, record;
+    int failures;
 };
-
-static bool look(const char *line, size_t n, void *ctx) {
-    struct put *p = ctx;
-    char copy[160], place[4], name[ALIAS_MAX_LEN + 2], id[ID_STR_LEN + 2];
-    if (is_record_of(line, n, p->id)) p->record = true;
-    if (n < sizeof(copy) && !strncmp(line, "pane ", 5)) {
-        memcpy(copy, line, n), copy[n] = '\0';
-        if (sscanf(copy, "pane %3s %65s %13s", place, name, id) == 3 && !strcmp(id, p->id)) p->pane = true;
-    }
-    return !p->record;
-}
 
 static bool put(char **text, const char *name, void *ctx) {
     (void)name;
     struct put *p = ctx;
-    p->pane = p->record = false;
-    each_line(*text, look, p);
-    if (!p->pane || p->record) return false;
-    size_t len = strlen(*text), more = strlen(p->id) + strlen(p->json) + 16;
-    char *grown = realloc(*text, len + more);
-    if (!grown) return false;
-    snprintf(grown + len, more, "%srecord %s %s\n", len && grown[len - 1] != '\n' ? "\n" : "", p->id, p->json);
-    *text = grown;
-    return true;
+    for (char *line = *text; *line;) {
+        char *nl = strchr(line, '\n');
+        size_t n = nl ? (size_t)(nl - line) : strlen(line);
+        if (is_pane_of(line, n, p->id)) {
+            /* An earlier save may have failed to remove its old copy. */
+            take_out(text, p->id, false);
+            size_t len = strlen(*text);
+            const char *sep = len && (*text)[len - 1] != '\n' ? "\n" : "";
+            size_t more = strlen(sep) + strlen("record  \n") + strlen(p->id) + strlen(p->json);
+            char *grown = len + more <= MAX_LAYOUT_BYTES ? realloc(*text, len + more + 1) : NULL;
+            if (!grown) {
+                p->failures++;
+                return false;
+            }
+            snprintf(grown + len, more + 1, "%srecord %s %s\n", sep, p->id, p->json);
+            *text = grown;
+            return true;
+        }
+        line += n + (nl != NULL);
+    }
+    return false;
 }
 
-void backmux_layouts_put_record(const char *home, const char *record_dir, const char *id) {
-    struct put p = {id, backmux_record_json_line(record_dir, id), false, false};
-    if (p.json) each_layout(home, put, &p, NULL);
+int backmux_layouts_put_record(const char *home, const char *record_dir, const char *id) {
+    struct put p = {id, backmux_record_json_line(record_dir, id), 0};
+    if (!p.json) return -1;
+    int failures = each_layout(home, put, &p, NULL);
     free((char *)p.json);
+    return failures + p.failures;
 }

@@ -37,12 +37,17 @@ reports inventory and flags.
                                [<run> [<from-seconds> <to-seconds>]]
                                         Export MP4 video
 
-protect and unprotect set what purge keeps. For log and recording, Keep
-means purge keeps the item; a new process's log and recordings start not
-kept. For session, the setting is Keep Running: whether purge all leaves
-the running process running. It starts on for a process without a
-console and off for any other, and a relaunch starts with that default.
-Saving does not change it. Change them with p, l, and t in the manager.
+Use Left and Right to select a cell.
+Press Space to toggle its setting.
+
+Launch Recipe keeps the record through purge.
+Logs and Recordings keep those files separately.
+Keep Running lets the process continue during
+purge all. Use session for this setting.
+Saving leaves Keep Running unchanged.
+
+If unsave reports a layout warning, repeat
+unsave before purge to refresh layout copies.
 
 During local playback, press f to search the recording. Right-click a
 scrolling region to filter its history. Press Enter to seek to a match.

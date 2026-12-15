@@ -134,6 +134,12 @@ impl Runner<'_> {
                 })));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
+            "record.list" | "record.show" | "record.unsave" | "record.protect"
+            | "record.unprotect"
+                if self.local_processes(&field("target")).is_some() =>
+            {
+                return self.manager_action(name, x);
+            }
             "process.save" | "process.rename"
                 if self.local_processes(&field("target")).is_some() =>
             {

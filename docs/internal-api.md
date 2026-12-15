@@ -157,6 +157,15 @@ The action dispatcher also retains a command path for linked targets and hosts w
 Record edits and removal share [typed failures](../crates/backmux-core/src/api/record_failure.rs).
 The native adapter translates operation-specific integer statuses before returning to the host.
 
+### Record Manager inventory and retention
+
+[`Host::list_records` and `Host::show_record`](../crates/backmux-core/src/api/retention.rs) use the Record Manager inventory.
+A row with `has_record=false` can still identify a log or recording. Use its ID with `record.show`.
+`Host::change_retention` takes a `RetentionChange` and target. The local grid supplies full IDs
+so tagged changes can skip repeated inventory scans. The CLI and application adapter share the
+[locked update](../src/runtime/manager.c). Saving and unsaving update layout copies under the store lock.
+The receipt reports the previous setting and any secondary write failures.
+
 ### Named process removal
 
 [`Host::remove_process`](../crates/backmux-core/src/api/removal.rs) takes a `Removal` action and a local name or ID.

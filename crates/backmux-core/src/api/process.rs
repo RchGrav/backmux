@@ -97,7 +97,7 @@ pub struct ProcessSummary {
 
 /// Native bindings for a host-selected store. A watch listens for record
 /// changes, process exit and the caller's cancellation descriptor.
-pub trait ProcessSource: Sync {
+pub trait ProcessSource: Sync + super::RecordSource {
     /// Only the privileged application adapter can select the system store.
     fn system_directory(&self) -> Option<PathBuf> {
         None

@@ -125,7 +125,7 @@ unsafe extern "C" fn bm_terminal_start(
     }
 }
 
-unsafe fn diagnostic(output: *mut c_char, size: usize, text: &str) {
+pub(crate) unsafe fn diagnostic(output: *mut c_char, size: usize, text: &str) {
     if output.is_null() || size == 0 {
         return;
     }
@@ -139,7 +139,7 @@ unsafe fn diagnostic(output: *mut c_char, size: usize, text: &str) {
 }
 
 #[no_mangle]
-unsafe extern "C" fn bm_pane_edit(
+pub(crate) unsafe extern "C" fn bm_pane_edit(
     directory: *const c_char,
     id: *const c_char,
     name: *const c_char,
