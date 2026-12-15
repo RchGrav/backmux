@@ -240,6 +240,16 @@ impl<'a> Runner<'a> {
         stdin: Option<Vec<u8>>,
         mode: ChildIo,
     ) -> Result<(i32, Vec<u8>, Vec<u8>), Error> {
+        self.communicate_framed(child, stdin, mode, None)
+    }
+
+    pub(super) fn communicate_framed(
+        &self,
+        child: Arc<Mutex<std::process::Child>>,
+        stdin: Option<Vec<u8>>,
+        mode: ChildIo,
+        header: Option<Box<dyn FnOnce(Vec<u8>) + Send>>,
+    ) -> Result<(i32, Vec<u8>, Vec<u8>), Error> {
         let (id, out, err, input) = {
             let mut c = child.lock().unwrap();
             (
@@ -264,7 +274,22 @@ impl<'a> Runner<'a> {
         let (err_tx, err_rx) = std::sync::mpsc::channel();
         let login = self.operation.cloned().filter(|_| mode == ChildIo::Login);
         thread::spawn(move || {
-            let result = if let Some(op) = login {
+            let result = if let Some(header) = header {
+                use std::io::{BufRead, BufReader};
+                let mut reader = BufReader::new(out);
+                let mut frame = Vec::new();
+                // The worker sends one bounded JSON line before any program output.
+                reader
+                    .by_ref()
+                    .take(4096)
+                    .read_until(b'\n', &mut frame)
+                    .and_then(|_| {
+                        if frame.last() == Some(&b'\n') {
+                            header(frame);
+                        }
+                        drain(reader, None, "stdout")
+                    })
+            } else if let Some(op) = login {
                 use std::io::{BufRead, BufReader};
                 BufReader::new(out)
                     .lines()

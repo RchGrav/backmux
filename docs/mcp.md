@@ -199,6 +199,19 @@ For background starts and restarts, cancellation after the `launching` event lea
 For a background creation, the `creating` event means the worker can finish even after cancellation.
 Read the final operation result before deciding whether to repeat the request.
 
+## Recall a saved command
+
+Use `process.recall` with a stopped process to restore its saved launch mode.
+Backmux refuses recall while the process is running.
+A detached recall returns the process ID in `data.stdout`.
+A foreground recall captures output and reports the command status in `data.cli_status`.
+A nonzero foreground exit returns `execution_failed` with the execution reference and captured output.
+
+For a long foreground command, use `background=true` and read the operation events.
+The local `published` event includes `execution` and `foreground`.
+Cancelling the foreground reader after publication leaves the managed program running.
+Use the execution reference with `wait` to recover its exit status when exit tracking is available.
+
 ## Resume an exit wait
 
 Save an execution reference to wait for the same launch after reconnecting.

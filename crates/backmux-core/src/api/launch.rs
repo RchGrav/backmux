@@ -15,7 +15,8 @@ use std::{
 };
 
 mod retained;
-pub use retained::StartReceipt;
+pub use retained::{RecallResult, RetainedAction, StartReceipt};
+mod worker;
 
 const CREATE: &str = "process.create";
 const ACTION: &str = "process.launch";
@@ -197,7 +198,7 @@ pub enum Plan {
         process: ProcessRef,
         store: StoreRef,
         system: bool,
-        restart: bool,
+        action: RetainedAction,
     },
     Create(CreatePlan),
     Launch {
@@ -350,7 +351,7 @@ impl Runner<'_> {
                 plan: Box::new(plan),
                 isolation,
             },
-            |r: &LaunchReceipt, req| {
+            move |r: &LaunchReceipt, req| {
                 r.mode == mode
                     && if r.system_store {
                         req.allow_system
@@ -360,120 +361,5 @@ impl Runner<'_> {
             },
         )
         .map(|(receipt, _)| receipt)
-    }
-
-    fn publish<R: serde::de::DeserializeOwned>(
-        &self,
-        plan: Plan,
-        verify: impl FnOnce(&R, &Request) -> bool,
-    ) -> Result<(R, String), Reply> {
-        let cfg = self.config;
-        let (action, verb, admin) = match &plan {
-            Plan::Retained { restart: true, .. } => ("process.restart", "restart", false),
-            Plan::Retained { restart: false, .. } => ("process.start", "start", false),
-            Plan::Create(_) => (CREATE, "create", false),
-            Plan::Launch { plan, isolation } => {
-                let verb = match plan.mode {
-                    LaunchMode::Pty => "detach",
-                    LaunchMode::Pipe | LaunchMode::Job => "run",
-                    LaunchMode::Service => "server",
-                };
-                (ACTION, verb, isolation.is_some())
-            }
-        };
-        let denied = || {
-            Reply::fail(
-                "access_denied",
-                "This session cannot perform that process operation.",
-                action,
-            )
-        };
-        cfg.action(action).map_err(|_| denied())?;
-        cfg.check(&[verb.into()]).map_err(|_| denied())?;
-        if admin && !cfg.admin() {
-            return Err(denied());
-        }
-        let unknown = || unknown(action);
-        let unavailable = || {
-            Reply::fail(
-                "unavailable",
-                "The local launch service is unavailable.",
-                action,
-            )
-        };
-        let worker = START.get().ok_or_else(unavailable)?;
-        let source = self.local_processes("").ok_or_else(unavailable)?;
-        let store = source.store_id(&cfg.store_dir).map_err(|_| unavailable())?;
-        let request = Request {
-            store,
-            allow_system: cfg.system_processes && !cfg.caller_sandbox.sandboxed,
-            plan,
-        };
-        request.validate()?;
-        let bytes =
-            serde_json::to_vec(&request).map_err(|_| invalid("Check the launch arguments."))?;
-        if bytes.len() > MAX_REQUEST {
-            return Err(invalid("The launch request exceeds 8 MiB."));
-        }
-        let mut cmd = worker().map_err(|_| unavailable())?;
-        cmd.env("BACKMUX_SESSION_ID", &cfg.session_id)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let cwd = match &request.plan {
-            // Creation shares the CLI workdir check inside the worker.
-            Plan::Create(_) | Plan::Retained { .. } => None,
-            Plan::Launch { plan, .. } => plan.cwd.as_deref(),
-        };
-        if let Some(dir) = cwd.map(Path::new).or(cfg.caller_sandbox.cwd.as_deref()) {
-            cmd.current_dir(dir);
-        }
-        if self.operation.is_some_and(|op| {
-            !op.admit_launch(if action == CREATE {
-                "creating"
-            } else {
-                "launching"
-            })
-        }) {
-            return Err(Reply::fail("cancelled", "Cancelled before launch.", action));
-        }
-        // Once admitted, allow the worker to commit or roll back. Killing it
-        // between fork and publication could strand an unrecorded process.
-        let child = cmd.spawn().map_err(|error| {
-            let mut reply = Reply::fail(
-                "command_error",
-                "Cannot start the launch worker. Check the working directory and its permissions.",
-                "prepare",
-            );
-            reply.body["error"]["errno"] = json!(error.raw_os_error());
-            reply
-        })?;
-        let worker = Runner {
-            operation: None,
-            ..*self
-        };
-        let (code, out, err) = worker
-            .communicate(Arc::new(Mutex::new(child)), Some(bytes), ChildIo::Capture)
-            .map_err(|_| unknown())?;
-        let message = String::from_utf8_lossy(&err);
-        let stderr = self
-            .masker
-            .map_or_else(|| message.to_string(), |m| m.mask_str(&message));
-        if out.is_empty() && code > 0 {
-            Output {
-                code,
-                stdout: String::new(),
-                stderr: stderr.clone(),
-                truncated: err.len() > MAX_REQUEST,
-                image: None,
-                metadata: None,
-            }
-            .checked(action)?;
-        }
-        let receipt = serde_json::from_slice(&out).map_err(|_| unknown())?;
-        if !verify(&receipt, &request) {
-            return Err(unknown());
-        }
-        Ok((receipt, stderr))
     }
 }

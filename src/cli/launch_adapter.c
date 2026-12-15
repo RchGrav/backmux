@@ -1,4 +1,4 @@
-/* The worker passes detached launches to the same native runtime as the two
+/* The worker passes launches to the same native runtime as the two
  * CLI grammars. Its arrays are borrowed. Only the CLI frees parsed options. */
 #include "backmux/config.h"
 #include "backmux/app.h"
@@ -25,17 +25,17 @@ static void published(void *context, const struct backmux_run_record *r, bool re
         .start_ns = r->start_unix_ns, .pid = r->pid, .broker_pid = r->has_broker ? r->broker_pid : 0,
         .records_exit = records_exit, .auto_remove = r->auto_remove, .console = r->has_console,
         .split_output = r->recipe.split_output, .system_store = p->system,
-        .already_running = p->already_running,
+        .already_running = p->already_running, .foreground = !r->recipe.mode_detach,
     };
     bm_launch_published(p->context, &result);
 }
 
-int bm_launch_retained(const char *store, const char *process, bool system, bool restart, void *context) {
+int bm_launch_retained(const char *store, const char *process, bool system, int action, void *context) {
     backmux_capture_self_exe_fd();
     bm_history_register_spawner(backmux_acp_sandbox_spawn);
     struct backmux_invocation inv;
     if (backmux_detect_invocation(&inv, false) || !backmux_valid_id(process)) return 1;
-    inv.quiet = true;
+    inv.quiet = action != BM_RECALL;
     struct backmux_resolved_target target = {0};
     struct publication result = {.context = context, .system = system};
     if ((system ? (!inv.euid_root || backmux_init_system_store(&target.store)) :
@@ -48,7 +48,9 @@ int bm_launch_retained(const char *store, const char *process, bool system, bool
     }
     memcpy(target.id, process, sizeof(target.id));
     const struct backmux_publication publication = {.context = &result, .publish = published};
-    return backmux_start_resolved(&inv, &target, restart, &publication, &result.already_running);
+    if (action == BM_RECALL) return backmux_recall_resolved(&inv, &target, &publication);
+    if (action != BM_START && action != BM_RESTART) return 1;
+    return backmux_start_resolved(&inv, &target, action == BM_RESTART, &publication, &result.already_running);
 }
 
 static int count(char *const *items) {

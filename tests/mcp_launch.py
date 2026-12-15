@@ -48,6 +48,47 @@ def creation(host):
     assert (cwd / "invoked").read_text() == "Δ"
 
 
+def recall(host):
+    created = host.action("process.create", command=["sh", "-c", "exit 29"])["data"]
+    detached = host.action("process.recall", target=created["process"])
+    data = detached["data"]
+    assert not data["foreground"] and data["stdout"] == created["process"] + "\n", data
+    assert host.linked_action("process.recall", detached, "wait", "execution",
+                              when={"timeout_ms": 5000})["data"]["exit_code"] == 29
+
+    cli("run", "--name", "foreground", "--", "sh", "-c", "echo first")
+    cli("set", "foreground", "args", "--", "-c", 'echo second; echo warning >&2; exit 5')
+    failed = host.action("process.recall", target="foreground", expect="error")
+    assert failed["error"]["code"] == "execution_failed", failed
+    data = failed["data"]
+    assert data["foreground"] and data["cli_status"] == 5 and data["stdout"] == "second\n", failed
+    assert "warning" in data["stderr"], failed
+    assert host.action("wait", target=data["execution"])["data"]["exit_code"] == 5
+
+    gate = Path.home() / "recall-gate"
+    os.mkfifo(gate)
+    cli("set", "foreground", "args", "--", "-c", 'read x < "$HOME/recall-gate"; exit 31')
+    with gate.open("r+b", buffering=0) as writer:
+        try:
+            job = host.action("process.recall", target="foreground",
+                              background=True, expect="accepted")["data"]["id"]
+            admitted = host.action("operation.read", id=job, cursor="1", limit=1, wait_ms=5000)
+            assert admitted["data"]["events"] == [{"phase": "launching"}], admitted
+            event = host.action("operation.read", id=job, cursor=admitted["cursor"], wait_ms=5000)
+            published = event["data"]["events"][0]
+            assert published["phase"] == "published" and published["foreground"], event
+            live = host.action("process.recall", target="foreground", expect="error")
+            assert live["error"]["cli_status"] == 1 and "is running" in live["error"]["message"], live
+            host.action("operation.cancel", id=job)
+            final = host.follow(job)
+            assert final["status"] == "cancelled", final
+            assert final["data"]["execution"] == published["execution"], final
+        finally:
+            writer.write(b"done\n")
+        result = host.action("wait", target=published["execution"], when={"timeout_ms": 5000})
+        assert result["data"]["exit_code"] == 31, result
+
+
 def retained(host):
     missing = host.action("process.start", target="missing-process", expect="error")
     assert missing["error"]["code"] == "not_found", missing
@@ -208,6 +249,7 @@ client = Client("--control")
 try:
     rejected(client)
     creation(client)
+    recall(client)
     retained(client)
     modes(client)
     cancel_after_admission(client, create=True)

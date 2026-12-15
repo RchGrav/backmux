@@ -41,7 +41,15 @@ The Linux run passed 48 Rust API tests and four local shell suites. The offline 
 
 All 48 Rust API tests, six local Linux suites and four offline container suites passed. The shell suites overlap. Checks covered personal and system records, names, ID prefixes, missing records, attached Docker starts, concurrent redials and console retention. A restart held at the claim lock completed after a cancellation request. A fresh host recovered the earlier exit codes 19 and 42 after another recall. `make lint` passed. Remote lifecycle behavior and older running records without execution IDs remain unverified.
 
-Next, check `process.recall` against the native foreground and detached behavior. Keep the original inventory as a baseline. Broker launch, messaging, other mutations and shared error contracts remain open.
+## Recall checkpoint
+
+`Host::recall` and local `process.recall` restore the saved foreground or detached mode. Native recall now passes its selected store and process ID directly to the retained launcher. The earlier redial path searched again across stores. No misdirected recall was reproduced.
+
+The worker writes a bounded receipt before foreground output. Background recall publishes the verified execution reference. Cancelling the foreground reader preserved that reference and a subsequent wait returned 31. A foreground program that exited 5 returned `execution_failed` with separate stdout and stderr. Detached recall of a newly created record returned the process ID and waiting returned 29. A running record refused recall.
+
+All 48 Rust API tests, ten local Linux suites, four overlapping offline container suites and `make lint` passed. Container cases included both system and personal recall. Strict Clippy still reported 11 diagnostics outside the changed files. Cancellation with an interactive terminal, remote recall and macOS behavior remain unverified.
+
+Next, align broker launch across native, MCP and bmux paths. Review the alias fallback in `acp/launch.rs`, which currently checks for an existing name after any launch failure. Preserve the broker's independent lifetime and separate process and session identities. Messaging, other mutations and shared error contracts remain open.
 
 ## Deferred agent interface and sandbox work
 

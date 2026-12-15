@@ -41,7 +41,7 @@ int bm_layout_list(bm_layout_emit emit, void *context, char **table);
 
 /* One isolated launch. The worker owns every string and null-terminated
  * array through bm_launch_start. The callback borrows the publication for
- * one call, after record and index publication and before exit processing. */
+ * one call after publication or when reporting an existing execution. */
 struct bm_launch_request {
     const char *store, *name, *host, *restart, *policy, *network, *working;
     char **argv, **env, **secrets, **mounts, **tmpfs, **ports;
@@ -52,12 +52,13 @@ struct bm_launch_publication {
     const char *store, *process, *execution, *run_id;
     int64_t start_ns;
     int pid, broker_pid;
-    bool records_exit, auto_remove, console, split_output, system_store, already_running;
+    bool records_exit, auto_remove, console, split_output, system_store, already_running, foreground;
 };
 int bm_launch_start(const struct bm_launch_request *request, void *context);
 /* Both IDs are borrowed until return. A running start reports the current
  * record through the same callback without publishing another execution. */
-int bm_launch_retained(const char *store, const char *process, bool system, bool restart, void *context);
+enum bm_retained_action { BM_START, BM_RESTART, BM_RECALL };
+int bm_launch_retained(const char *store, const char *process, bool system, int action, void *context);
 void bm_launch_published(void *context, const struct bm_launch_publication *publication);
 
 /* Borrow the null-terminated page and optional reader variables for this call. */

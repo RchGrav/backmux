@@ -252,6 +252,12 @@ int backmux_cmd_redial(const struct backmux_invocation *inv,
                                 restart_delay_seconds, size_cols, size_rows, restart_id, false, 0, 0, NULL, false, true, NULL);
 }
 
+int backmux_recall_retained(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,
+                            const struct backmux_publication *publication) {
+    return restart_existing_run(inv, &target->store, true, false, false, false, false, false, NULL,
+                                BACKMUX_RESTART_BACKOFF, 0, 0, target->id, false, 0, 0, NULL, false, true, publication);
+}
+
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
                         const struct backmux_run_record *r, bool attached, int signal, int timeout_ms,
                         const struct backmux_publication *publication) {

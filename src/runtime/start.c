@@ -890,7 +890,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         }
     }
 
-    if (opts->publication)
+    if (opts->publication && !tail)
         opts->publication->publish(opts->publication->context, &r, backmux_call_records_exit(&r));
     if (io[RR_W] >= 0) {
         backmux_signal_pipe_send(io[RR_W], 'R');
@@ -914,6 +914,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     fflush(stdout);
 
     if (tail) {
+        if (opts->publication) opts->publication->publish(opts->publication->context, &r, backmux_call_records_exit(&r));
         free_launch_and_observed_argv(launch_argv, observed_argv, argc);
         int tail_rc = 0;
         if (brokered) {

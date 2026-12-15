@@ -68,6 +68,7 @@ struct Publication {
     split_output: bool,
     system_store: bool,
     already_running: bool,
+    foreground: bool,
 }
 
 extern "C" {
@@ -75,7 +76,7 @@ extern "C" {
         store: *const c_char,
         process: *const c_char,
         system: bool,
-        restart: bool,
+        action: c_int,
         context: *mut c_void,
     ) -> c_int;
     fn bm_launch_start(request: *const NativeLaunch, context: *mut c_void) -> c_int;
@@ -128,7 +129,7 @@ fn invoke(request: Request) -> Option<c_int> {
             store,
             process,
             system,
-            restart,
+            action,
         } => {
             let mut kind = ReceiptKind::Retained;
             return Some(unsafe {
@@ -136,7 +137,7 @@ fn invoke(request: Request) -> Option<c_int> {
                     b.string(Some(store.id()))?,
                     b.string(Some(process.id()))?,
                     system,
-                    restart,
+                    action as c_int,
                     ptr::addr_of_mut!(kind).cast(),
                 )
             });
@@ -243,6 +244,7 @@ unsafe fn receipt(kind: ReceiptKind, p: &Publication) -> Option<Vec<u8>> {
             execution,
             system_store: p.system_store,
             already_running: p.already_running,
+            foreground: p.foreground,
             records_exit: p.records_exit,
         })
         .ok();
@@ -267,8 +269,9 @@ unsafe fn receipt(kind: ReceiptKind, p: &Publication) -> Option<Vec<u8>> {
 // SIGPIPE on this write so the launcher can release its exit writer.
 #[no_mangle]
 unsafe extern "C" fn bm_launch_published(context: *mut c_void, publication: *const Publication) {
-    let Some(bytes) = receipt(*context.cast::<ReceiptKind>(), &*publication) else {
+    let Some(mut bytes) = receipt(*context.cast::<ReceiptKind>(), &*publication) else {
         return;
     };
+    bytes.push(b'\n');
     backmux_channel_write(libc::STDOUT_FILENO, bytes.as_ptr().cast(), bytes.len());
 }

@@ -40,6 +40,11 @@ try:
         assert started["system_store"] == created["system_store"], started
         done = owner.action("wait", target=started["execution"], when={"timeout_ms": 5000})["data"]
         assert done["exit_code"] == (0 if created["system_store"] else 22), done
+        recalled = owner.action("process.recall", target=scope + created["process"])["data"]
+        assert recalled["execution"]["store"] == created["store"] and recalled["execution"] != started["execution"]
+        assert recalled["stdout"] == created["process"] + "\n" and not recalled["foreground"], recalled
+        result = owner.action("wait", target=recalled["execution"], when={"timeout_ms": 5000})["data"]
+        assert result["exit_code"] == done["exit_code"], result
     for receipt in (personal, system):
         obs = owner.action("process.observe", target=receipt["target"])["data"]
         assert obs["execution"] == receipt["execution"], obs

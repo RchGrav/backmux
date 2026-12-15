@@ -128,8 +128,16 @@ impl Runner<'_> {
                 })));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
-            "process.start" | "process.restart" if !field("target").contains('@') => {
-                return self.retained_action(&field("target"), name == "process.restart");
+            "process.start" | "process.restart" | "process.recall"
+                if !field("target").contains('@') =>
+            {
+                use super::launch::RetainedAction;
+                let action = match name {
+                    "process.start" => RetainedAction::Start,
+                    "process.restart" => RetainedAction::Restart,
+                    _ => RetainedAction::Recall,
+                };
+                return self.retained_action(&field("target"), action);
             }
             "process.create" => return self.create_action(x),
             "process.list" => {

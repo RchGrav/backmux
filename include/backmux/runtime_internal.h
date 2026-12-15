@@ -17,6 +17,10 @@ bool backmux_render_json_format(FILE *f, const char *format, const char *doc);
 enum run_state backmux_info_state(const struct backmux_store *store, struct backmux_run_record *r);
 int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker, bool mask_env,
                                const struct backmux_store *store);
+int backmux_recall_resolved(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,
+                            const struct backmux_publication *publication);
+int backmux_recall_retained(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,
+                            const struct backmux_publication *publication);
 int backmux_start_resolved(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,
                            bool restart, const struct backmux_publication *publication, bool *already_running);
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
