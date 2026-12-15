@@ -111,6 +111,8 @@ fn reports_a_missing_socket_after_the_wait() {
 fn cancellation_between_connect_and_socket_publication_does_not_strand_the_reader() {
     let mut slot = Socket::default();
     let (a, mut b) = UnixStream::pair().unwrap();
+    // The reader and writer already have their own descriptors at publication.
+    let _reader = a.try_clone().unwrap();
     slot.close();
     assert!(!slot.install(a));
     b.set_nonblocking(true).unwrap();

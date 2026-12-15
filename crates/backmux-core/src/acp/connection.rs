@@ -51,6 +51,7 @@ struct Socket {
 impl Socket {
     fn install(&mut self, stream: UnixStream) -> bool {
         if self.closed {
+            let _ = stream.shutdown(Shutdown::Both);
             return false;
         }
         self.stream = Some(stream);

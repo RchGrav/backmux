@@ -27,7 +27,7 @@ jobs:
 
   test:
     name: Test (ubuntu amd64)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -36,6 +36,8 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+      - name: Check user namespaces for sandbox tests
+        run: bash .github/scripts/test_namespaces.sh
       - name: Build static and dynamic
         run: |
           make clean
@@ -49,7 +51,7 @@ jobs:
 
   privilege-delegation-test:
     name: Test privilege delegation (non-root, sudo per-test)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -58,6 +60,8 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
+      - name: Check user namespaces for sandbox tests
+        run: bash .github/scripts/test_namespaces.sh
       - name: Run root-sensitive suite from a non-root sudoer
         run: bash scripts/test_root.sh
 

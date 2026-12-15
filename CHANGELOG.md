@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.6.1
+## 0.6.2
 
-This release includes the changes prepared for 0.6.0 and restores support for the MIPS Linux release toolchain.
-The 0.6.0 build failed before publication.
+This release includes the changes prepared for 0.6.0 and 0.6.1. Both builds stopped before publication.
 
 ### Agents and collaboration
 
+- Canceling an ACP connection during startup now shuts down the socket even when another descriptor remains open.
 - Use the native agent interface to choose a harness, provider and model.
 - Review session history, inspect file changes and follow delegated work through the agent broker.
 - Sandboxed agents can list their own process and delegated processes through MCP.
@@ -28,7 +28,7 @@ The 0.6.0 build failed before publication.
 On Linux, macOS or inside WSL, run the following command.
 
 ```sh
-curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.1/install.sh | sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.2/install.sh | sh
 ```
 
 ## 0.5.0
