@@ -6,6 +6,8 @@ pub(crate) use portable_atomic::AtomicU64;
 #[cfg(target_has_atomic = "64")]
 pub(crate) use std::sync::atomic::AtomicU64;
 
+pub use th;
+
 pub mod acp;
 mod agent_text;
 mod executable;

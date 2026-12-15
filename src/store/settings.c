@@ -310,6 +310,17 @@ bool backmux_export_crt_default(const char *home) {
     return !(backmux_settings_get(home, "export-crt", value, sizeof(value)) == 0 && !strcmp(value, "off"));
 }
 
+bool backmux_export_speed_valid(double speed) {
+    double mag = speed < 0 ? -speed : speed;
+    return mag == 0 || (mag >= 0.0001 && mag <= 100);
+}
+
+void backmux_export_speed_format(char *out, size_t size, double speed) {
+    /* Keep the usual three places for presets, with more precision at low speeds. */
+    double mag = speed < 0 ? -speed : speed;
+    snprintf(out, size, mag > 0 && mag < 0.1 ? "%.7g" : "%.3f", speed);
+}
+
 void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *out) {
     memset(out, 0, sizeof(*out));
     out->speed = 1.0;
@@ -324,7 +335,11 @@ void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *ou
         char *end = NULL;
         double s = strtod(val, &end);
         double mag = s < 0 ? -s : s;
-        if (end && end != val && !*end && mag <= 1000.0 && (s == 0.0 || mag >= 0.001)) out->speed = s;
+        /* Older dialogs allowed magnitudes up to 1000. */
+        if (end && end != val && !*end && mag <= 1000.0) {
+            if (mag > 100) out->speed = s < 0 ? -100 : 100;
+            else if (backmux_export_speed_valid(s)) out->speed = s;
+        }
     }
     if (backmux_settings_get(home, "export-font-size", val, sizeof(val)) == 0) {
         if (!strcmp(val, "fit") || !strcmp(val, "Fit")) {
@@ -358,7 +373,7 @@ void backmux_export_prefs_save(const char *home, const struct backmux_export_pre
     names[n] = "export-crt";
     values[n++] = prefs->crt ? "on" : "off";
     if (save_html_opts) {
-        snprintf(speed_buf, sizeof(speed_buf), "%.3f", prefs->speed);
+        backmux_export_speed_format(speed_buf, sizeof(speed_buf), prefs->speed);
         names[n] = "export-speed";
         values[n++] = speed_buf;
         if (prefs->font_size == 0) snprintf(font_buf, sizeof(font_buf), "fit");

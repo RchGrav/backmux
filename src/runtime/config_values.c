@@ -4,6 +4,7 @@
 #include "backmux/store.h"
 #include "backmux/runtime.h"
 #include "backmux/console.h"
+#include "backmux/recording.h"
 #include "config_values.h"
 #include <math.h>
 
@@ -22,7 +23,8 @@ const char backmux_config_usage[] =
     "          export-autoplay on|off, export-loop on|off,\n"
     "          export-controls 0..127, fx on|off, fx-speed 20..500,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
-    "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB\n";
+    "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB,\n"
+    "          record-compositor on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 
@@ -165,17 +167,16 @@ static int parse_export_dest_value(int argc, char **argv, char *out, size_t n, F
 
 static int parse_export_speed_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     if (argc != 1) {
-        fprintf(diagnostics, "backmux: error: export-speed requires a number (0, or 0.001..1000 with optional -)\n");
+        fprintf(diagnostics, "backmux: error: export-speed requires a number (0, or 0.0001..100 with optional -)\n");
         return -1;
     }
     char *end = NULL;
     double v = strtod(argv[0], &end);
-    double mag = fabs(v);
-    if (!end || end == argv[0] || *end || !isfinite(v) || mag > 1000.0 || (v != 0.0 && mag < 0.001)) {
-        fprintf(diagnostics, "backmux: error: export-speed must be 0 or between 0.001 and 1000 (positive or negative)\n");
+    if (!end || end == argv[0] || *end || !backmux_export_speed_valid(v)) {
+        fprintf(diagnostics, "backmux: error: export-speed must be 0 or between 0.0001 and 100 (positive or negative)\n");
         return -1;
     }
-    snprintf(out, n, "%.3f", v);
+    backmux_export_speed_format(out, n, v);
     return 0;
 }
 
@@ -347,6 +348,16 @@ static int parse_editor_value(int argc, char **argv, char *out, size_t n, FILE *
     return 0;
 }
 
+static int parse_record_compositor_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc == 1 && (!strcmp(argv[0], "fx") || !strcmp(argv[0], "with-fx") || !strcmp(argv[0], "overlay"))) {
+        fprintf(diagnostics,
+                "backmux: error: whole-compositor capture with ANSI effects overlays is session-only and never saved\n"
+                "  (use 'backmux shell --record-compositor-fx' or Ctrl-Space R inside a session)\n");
+        return -1;
+    }
+    return parse_one_of("record-compositor", "on", "off", argc, argv, out, n, diagnostics);
+}
+
 static const struct config_setting settings[] = {
     {"detach-size", parse_size_value,
      "detach-size is unset: detached terminal processes use the invoking terminal's size, or 80 columns by 24 rows without one"},
@@ -375,6 +386,7 @@ static const struct config_setting settings[] = {
     {"fx-tui", parse_fx_tui_value, "fx-tui is unset: burn and melt on full-screen program start/end run when fx is on"},
     {"fx-weather", parse_fx_weather_value, "fx-weather is unset: load-driven storm and post-storm ripple run when fx is on"},
     {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
+    {"record-compositor", parse_record_compositor_value, "record-compositor is unset: full-GUI compositor capture (without effects overlay) is off"},
 };
 
 const struct config_setting *backmux_config_setting(const char *name) {

@@ -135,6 +135,7 @@ static void record_free(struct backmux_recorder *r) {
     text_free(&r->stderr_text);
     if (r->w) (void)th_writer_close(r->w);
     record_moves_close(r, 0, false);
+    free(r->moves_read_written);
     th_state_destroy(r->state);
     if (r->fd >= 0) close(r->fd);
     free(r);
@@ -324,6 +325,7 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
         return 0;
     }
     if (r->pty) {
+        record_moves_end_read(r);
         backmux_screen_set_hooks(r->screen, NULL, NULL);
         /* An update still held ends with the span. The screen has left it
          * already, so there is no screen of the span to record. */
@@ -368,6 +370,11 @@ void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const
     uint64_t now = record_now(r);
     if (len) r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
     if (text_feed(r, channel, now, buf, len) != 0) record_stop(rp);
+}
+
+void backmux_recorder_input(struct backmux_recorder **rp, const struct backmux_screen *screen,
+                            const void *buf, size_t len) {
+    if (rp && *rp) record_moves_input(*rp, screen, buf, len);
 }
 
 /* After a run of the program's output, or a resize. The cells are recorded

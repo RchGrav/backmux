@@ -31,7 +31,8 @@ static bool boundary(struct backmux_recorder *r, unsigned char c) {
         bool found = false;
         if (r->wire.state == CSI) {
             if (c == 'h' || c == 'l') found = private_mode(r->wire.args, r->wire.len);
-            else if (strchr("HfJABdr", c) && (!r->wire.len || r->wire.args[0] != '?'))
+            else if ((c == 'J' || (r->text.active && strchr("HfABdr", c))) &&
+                     (!r->wire.len || r->wire.args[0] != '?'))
                 found = true;
         }
         r->wire.state = PLAIN;

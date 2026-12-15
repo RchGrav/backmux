@@ -216,6 +216,8 @@ void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen
                           void (*feed)(void *, const char *, size_t), void *context,
                           unsigned channel, const char *buf, size_t len);
 void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_screen *screen);
+void backmux_recorder_input(struct backmux_recorder **rp, const struct backmux_screen *screen,
+                            const void *buf, size_t len);
 int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux_screen *screen, int64_t timeout_ms);
 /* Ends the recording; gives the latest time it recorded (0 when there was
  * no recorder). Its times are the wall clock at its start plus the time

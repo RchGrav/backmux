@@ -1,7 +1,7 @@
 # tests/test_export.sh - exporting from the Record Manager: x opens clip
 # selection on the player's bar (the Clip Selection window shows its keys; a
 # press drags the nearer end), then the file type, then the filename, which
-# starts as the suggestion and is a text field. Sourced by test_backmux.sh, which registers these with run_test;
+# shows the extension until the user enters a name. Sourced by test_backmux.sh, which registers these with run_test;
 # its helpers (start_term, wait_ms, wait_gone, out_has) are used here. Why a
 # file of its own: the 500-line rule (AGENTS.md).
 
@@ -43,10 +43,12 @@ test_export_part_of_a_run() {
   ! out_has 'use run 1, 00:00:00:00 to' "$BACKMUX_TEST_BIN" peek expterm || { echo "the drag near the start did not move the start" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k Escape && wait_gone expterm 'Choose a file type' || { echo "Esc did not go back to the clip" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k Enter -k Enter || return 1
-  # the filename starts as the suggestion, and is edited in place
-  "$BACKMUX_TEST_BIN" wait expterm --match 'recording.html' --timeout 5000 >/dev/null || { echo "the filename did not start as the suggestion" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send expterm -k Home --text part- -k End -k BSpace --text l || return 1
-  "$BACKMUX_TEST_BIN" wait expterm --match 'part-recording.html ' --timeout 5000 >/dev/null || { echo "the filename was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  # The suffix follows the name. Reject a missing basename.
+  "$BACKMUX_TEST_BIN" wait expterm --match '.html' --timeout 5000 >/dev/null || { echo "the filename did not show the extension" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expterm -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait expterm --match 'Enter a filename.' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send expterm --text part || return 1
+  "$BACKMUX_TEST_BIN" wait expterm --match 'part.html ' --timeout 5000 >/dev/null || { echo "the filename was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k C-u --text "$outdir/part.html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait expterm --match 'Export complete' --timeout 10000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
   # opened from the list: Enter goes back to it

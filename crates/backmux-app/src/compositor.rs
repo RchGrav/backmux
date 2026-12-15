@@ -91,6 +91,8 @@ extern "C" {
         probe: bool,
     ) -> c_int;
     fn bm_console_close(console: *mut c_void, result: c_int);
+    #[cfg(not(test))]
+    fn bm_console_capture(console: *mut c_void) -> *mut c_void;
 }
 
 struct Session {
@@ -172,9 +174,26 @@ impl Session {
             let panes = &mut self.panes[..self.wait.pane_count];
             let base = self.wait.fd_count;
             let count = base + register(&mut self.fds[base..], panes);
+            #[cfg(not(test))]
+            let (cap_ptr, extra) = {
+                let ptr = bm_console_capture(self.console.as_ptr())
+                    .cast::<crate::comp_capture::CompositorCapture>();
+                if ptr.is_null() {
+                    (ptr, 0)
+                } else {
+                    let need = count + (*ptr).poll_fd_limit();
+                    if self.fds.len() < need {
+                        self.fds.resize(need, pollfd { fd: -1, events: 0, revents: 0 });
+                    }
+                    let n = (*ptr).register_poll(&mut self.fds[count..]);
+                    (ptr, n)
+                }
+            };
+            #[cfg(test)]
+            let extra = 0usize;
             let ready = libc::poll(
                 self.fds.as_mut_ptr(),
-                count as libc::nfds_t,
+                (count + extra) as libc::nfds_t,
                 self.wait.timeout(),
             );
             if ready < 0
@@ -202,6 +221,12 @@ impl Session {
                 now,
                 probe,
             );
+            #[cfg(not(test))]
+            if self.result == WAIT && ready > 0 && extra > 0 && !cap_ptr.is_null() {
+                if (*cap_ptr).dispatch_poll(&self.fds[count..count + extra], self.console.as_ptr()) == 1 {
+                    self.result = DETACH;
+                }
+            }
         }
         match self.result {
             DETACH | HANDBACK => 0,

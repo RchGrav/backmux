@@ -383,6 +383,12 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'r': /* the Record Manager: every process record, to attach, start, play, or export */
         mux_open_floater(m, FL_MANAGER);
         return 0;
+    case 'R': { /* cycle full-compositor capture: GUI (no effects) -> Full + effects (session) -> Off */
+        char msg[160] = "";
+        (void)bm_comp_capture_cycle(m->comp_cap, m->trows, m->tcols, msg, sizeof(msg));
+        if (msg[0]) mux_notice(m, "%s", msg);
+        return 0;
+    }
     case '[': /* attach a pane, as ] detaches one: the Record Manager at the running terminals */
         mux_open_floater(m, FL_MANAGER);
         mux_manager_select_kind(m, PK_TTY);

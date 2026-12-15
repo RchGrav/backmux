@@ -221,6 +221,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     *fd_cap = 11 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
+    m->comp_cap = bm_comp_capture_open(store->base, backmux_console_home(), m->trows, m->tcols);
     (void)mux_add_pane(m, first);
     mux_pane_identify(m, first);
     mux_refresh_stats(m);
@@ -285,7 +286,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     /* One pane left and nothing floating: back to plain attach, the
      * screen exactly as it is without panes - unless the compositor is
      * here for good (backmux shell). */
-    if (!m->resident && !m->export_job && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
+    if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll && !mux_panels_shown(m) &&
         !mux_changes_open(m) && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
@@ -490,6 +491,10 @@ void bm_console_close(struct bm_console *console, int result) {
         bm_changes_close(m->changes);
         m->changes = NULL;
     }
+    if (m->comp_cap) {
+        bm_comp_capture_close(m->comp_cap);
+        m->comp_cap = NULL;
+    }
     mux_export_forget(m);
     mux_slide_stop(m);
     mux_scroll_leave(m);
@@ -515,4 +520,34 @@ void bm_console_close(struct bm_console *console, int result) {
         backmux_console_term_release();
         backmux_term_reraise_stop();
     }
+}
+
+struct bm_comp_capture *bm_console_capture(struct bm_console *console) {
+    return console ? console->mux.comp_cap : NULL;
+}
+
+int bm_console_inject_input(struct bm_console *console, const unsigned char *bytes, size_t len) {
+    if (!console || !bytes || !len) return 0;
+    struct mux *m = &console->mux;
+    mux_motion_cancel(m);
+    if (m->pointer_on) m->pointer_on = false, m->dirty = true;
+    int rc = mux_handle_input(m, bytes, len);
+    m->dirty = true;
+    return rc;
+}
+
+void bm_console_inject_resize(struct bm_console *console, int rows, int cols) {
+    if (!console || rows <= 0 || cols <= 0) return;
+    struct mux *m = &console->mux;
+    if (rows > BACKMUX_TERM_MAX_DIM) rows = BACKMUX_TERM_MAX_DIM;
+    if (cols > BACKMUX_TERM_MAX_DIM) cols = BACKMUX_TERM_MAX_DIM;
+    mux_motion_cancel(m);
+    mux_slide_stop(m);
+    m->trows = rows;
+    m->tcols = cols;
+    comp_set_size(m->comp, m->trows, m->tcols);
+    mux_fit_zoom_on_resize(m);
+    mux_relayout(m);
+    mux_fx_on_resize(m);
+    m->dirty = true;
 }

@@ -109,6 +109,10 @@ int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out) {
     return 0;
 }
 
+const struct backmux_cell *comp_frame_cells(const struct compositor *c) {
+    return c ? c->frame : NULL;
+}
+
 static void indexed_rgb(uint8_t idx, uint8_t out[3]) {
     static const uint8_t ansi[16][3] = {
         {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},

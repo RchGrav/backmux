@@ -1,6 +1,7 @@
 /* console/mux_draw.c - drawing a frame: panes, split lines, name bars,
  * framed floating windows, then chat, help and the bar over them. */
 #include "mux.h"
+#include "backmux/app.h"
 #include "mux_fx.h"
 #include "mux_agent_color.h"
 #include "mux_links.h"
@@ -376,19 +377,7 @@ static void draw_bar_line(struct mux *m, struct comp_want *want) {
         mux_put(m, m->trows - 1, 0, m->tcols, m->notice, &ST_BAD); /* no pane to say it in */
 }
 
-/* Over the panes: chat and the map panels, the one pressed last on top;
- * the pane list or the Record Manager, which are up alone; the keys, the
- * bar; then the frame goes out. The attach effect is the terminal coming
- * on: it plays over the panes and the bar, under what floats over them.
- * Why: chat and the panels float over the terminal, not in it. */
-void mux_finish_frame(struct mux *m, struct comp_want *want) {
-    mux_fx_apply_pane(m, want);
-    if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
-    bool coming_on = mux_fx_attaching(m);
-    if (coming_on) {
-        draw_bar_line(m, want);
-        mux_fx_apply_screen(m, want);
-    }
+static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     if (m->active && m->active->visible && m->now < m->notice_until && m->fl == FL_NONE && !m->help && m->prompt == PROMPT_NONE) {
         struct pane *p = m->active;
         int width = mux_text_cols(m->notice);
@@ -415,15 +404,52 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         want->cursor_visible = false;
     }
     mux_approval_draw(m);
+}
+
+/* Over the panes: chat and the map panels, the one pressed last on top;
+ * the pane list or the Record Manager, which are up alone; the keys, the
+ * bar; then the frame goes out. The attach effect is the terminal coming
+ * on: it plays over the panes and the bar, under what floats over them.
+ * Why: chat and the panels float over the terminal, not in it. */
+void mux_finish_frame(struct mux *m, struct comp_want *want) {
+    int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
+    bool fx_active = mux_fx_due_in(m) >= 0 || mux_fx_attaching(m);
+    if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
+    if (cap_mode == 1 && fx_active) {
+        struct backmux_snapshot panes_snap = {0};
+        if (comp_take_frame(m->comp, &panes_snap) == 0) {
+            struct comp_want clean = *want;
+            draw_gui_chrome(m, &clean);
+            draw_bar_line(m, &clean);
+            if (m->prompt == PROMPT_END) mux_end_draw(m, &clean);
+            bm_comp_capture_frame(m->comp_cap, false, m->trows, m->tcols, comp_frame_cells(m->comp),
+                                  clean.cursor_row, clean.cursor_col, clean.cursor_visible, clean.cursor_style, clean.title);
+            comp_begin(m->comp, &panes_snap);
+            backmux_snapshot_free(&panes_snap);
+        }
+    }
+    mux_fx_apply_pane(m, want);
+    bool coming_on = mux_fx_attaching(m);
+    if (coming_on) {
+        draw_bar_line(m, want);
+        mux_fx_apply_screen(m, want);
+    }
+    draw_gui_chrome(m, want);
     if (!coming_on) {
         draw_bar_line(m, want);
         mux_fx_apply_screen(m, want);
     }
     if (m->prompt == PROMPT_END) mux_end_draw(m, want);
+    if (cap_mode == 1 && !fx_active)
+        bm_comp_capture_frame(m->comp_cap, false, m->trows, m->tcols, comp_frame_cells(m->comp),
+                              want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
     char *buf = NULL;
     size_t len = 0, cap = 0;
     if (m->pointer_on)
         comp_pointer(m->comp, m->pointer_x, m->pointer_y, m->fx ? m->fx->term_bg : NULL, m->motion.pressed);
+    if (cap_mode == 2)
+        bm_comp_capture_frame(m->comp_cap, true, m->trows, m->tcols, comp_frame_cells(m->comp),
+                              want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
     if (comp_flush(m->comp, want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);
     free(buf);
 }

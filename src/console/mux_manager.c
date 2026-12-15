@@ -13,10 +13,10 @@
 #define MANAGER_LINKING_MS 20000 /* the machine's command connects first */
 
 const struct export_choice export_choices[] = {
-    [EXPORT_HTML] = {"html", "HTML page", "recording.html"},
-    [EXPORT_VIDEO] = {"video", "MP4 video", "recording.mp4"},
-    [EXPORT_ARCHIVE] = {"archive", "Archive (all runs)", "recording.thst"},
-    [EXPORT_LOG] = {"log", "Output log", "output.log"},
+    [EXPORT_HTML] = {"html", "HTML page", ".html"},
+    [EXPORT_VIDEO] = {"video", "MP4 video", ".mp4"},
+    [EXPORT_ARCHIVE] = {"archive", "Archive (all runs)", ".thst"},
+    [EXPORT_LOG] = {"log", "Output log", ".log"},
 };
 
 static bool recording_path(const struct mux *m, const struct backmux_session_item *item, char *path, size_t size) {

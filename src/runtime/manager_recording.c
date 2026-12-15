@@ -286,6 +286,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         errno = error;
     } else if (argc >= 4 && !strcmp(argv[0], "export")) {
         bool report = false, saw_crt = false, saw_no_crt = false, saw_html_opt = false;
+        bool saw_filter = false, saw_no_filter = false;
         struct backmux_html_export_opts html_opts = {
             .initial_speed = 1.0,
             .initial_font = 14, /* CLI default matches web player default (Save Export dialog defaults to 32) */
@@ -302,18 +303,19 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             else if (!strcmp(argv[i], "--no-autoplay")) { html_opts.autoplay = false; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--loop")) { html_opts.loop = true; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--no-loop")) { html_opts.loop = false; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--filter")) { saw_filter = true; html_opts.no_filter = false; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--no-filter")) { saw_no_filter = true; html_opts.no_filter = true; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--speed")) {
                 if (i + 1 >= argc) {
                     free(pres_buf);
-                    fputs("backmux: error: --speed requires a value (0, or 0.01..100 with optional -)\n", stderr);
+                    fputs("backmux: error: --speed requires a value (0, or 0.0001..100 with optional -)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 char *end = NULL;
                 double v = strtod(argv[++i], &end);
-                double mag = fabs(v);
-                if (!end || end == argv[i] || *end || !isfinite(v) || mag > 100.0 || (v != 0.0 && mag < 0.01)) {
+                if (!end || end == argv[i] || *end || !backmux_export_speed_valid(v)) {
                     free(pres_buf);
-                    fputs("backmux: error: --speed must be 0 or between 0.01 and 100 (positive or negative)\n", stderr);
+                    fputs("backmux: error: --speed must be 0 or between 0.0001 and 100 (positive or negative)\n", stderr);
                     return BACKMUX_EXIT_USAGE;
                 }
                 html_opts.initial_speed = v;
@@ -355,6 +357,29 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
                     return BACKMUX_EXIT_USAGE;
                 }
                 html_opts.crt_profile = argv[++i];
+                saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--views")) {
+                if (i + 1 >= argc || !(html_opts.views = th_html_views(argv[++i]))) {
+                    free(pres_buf);
+                    fputs("backmux: error: --views requires all or a list of terminal,classic,studio,wide\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--aspect")) {
+                if (i + 1 >= argc) {
+                    free(pres_buf);
+                    fputs("backmux: error: --aspect requires 4:3, 16:9 or fit-browser\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                const char *a = argv[++i];
+                if (!strcmp(a, "4x3") || !strcmp(a, "4:3")) html_opts.aspect_ratio = "4:3";
+                else if (!strcmp(a, "16x9") || !strcmp(a, "16:9")) html_opts.aspect_ratio = "16:9";
+                else if (!strcmp(a, "fit-browser")) html_opts.aspect_ratio = "fit-browser";
+                else {
+                    free(pres_buf);
+                    fputs("backmux: error: --aspect must be 4:3, 16:9 or fit-browser\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
                 saw_html_opt = true;
             } else if (!strcmp(argv[i], "--controls-mode")) {
                 if (i + 1 >= argc) {
@@ -407,7 +432,13 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             else return BACKMUX_EXIT_USAGE;
         }
         if (saw_crt && saw_no_crt) {
+            free(pres_buf);
             fputs("backmux: error: --crt and --no-crt cannot be used together\n", stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (saw_filter && saw_no_filter) {
+            free(pres_buf);
+            fputs("backmux: error: --filter and --no-filter cannot be used together\n", stderr);
             return BACKMUX_EXIT_USAGE;
         }
         int crt_flag = saw_crt ? 1 : saw_no_crt ? 0 : -1;
@@ -425,6 +456,15 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         }
         if ((native && pos_argc != 2) || (!native && !rendered) || pos_argc == 4 || pos_argc > 5) return BACKMUX_EXIT_USAGE;
         html_opts.crt = crt_flag >= 0 ? crt_flag != 0 : backmux_export_crt_default(home);
+        if (html_opts.views && html_opts.aspect_ratio) {
+            uint32_t need = !strcmp(html_opts.aspect_ratio, "16:9") ? TH_VIEW_WIDE :
+                            !strcmp(html_opts.aspect_ratio, "4:3") ? TH_VIEW_CLASSIC | TH_VIEW_STUDIO : TH_VIEWS_ALL;
+            if (!(html_opts.views & need)) {
+                free(pres_buf);
+                fputs("backmux: error: --views does not include the requested --aspect\n", stderr);
+                return BACKMUX_EXIT_USAGE;
+            }
+        }
         char ffmpeg[BACKMUX_PATH_MAX];
         if (!strcmp(format, "video") && backmux_find_binary_path("ffmpeg", ffmpeg, sizeof(ffmpeg)) != 0) {
             fputs("Install FFmpeg with libx264 to export MP4.\n", stderr);
@@ -458,6 +498,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
                         "       backmux manager play <target> [<run>]\n"
                         "       backmux manager export <target> archive|log <path>\n"
                         "       backmux manager export <target> html <path> [--crt|--no-crt] [--speed N]\n"
+                        "              [--views all|LIST] [--aspect 4:3|16:9|fit-browser] [--filter|--no-filter]\n"
                         "              [--font-size fit|8..128] [--autoplay|--no-autoplay] [--loop|--no-loop]\n"
                         "              [--controls all|none|0..127|LIST] [<run> [<from-seconds> <to-seconds>]]\n"
                         "       backmux manager export <target> video <path> [--crt|--no-crt] [<run> [<from-seconds> <to-seconds>]]\n");
