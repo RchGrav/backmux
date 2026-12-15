@@ -1,5 +1,5 @@
-//! One request per registered machine command. The owner resolves the target,
-//! captures the screen and applies its own vault masker before rendering.
+//! MCP encoding for owner actions. The connection keeps remote operation
+//! handles on the same server for the lifetime of a stream.
 use crate::api::{native::Runner, Reply};
 use crate::vault::mask::mask_json_value;
 use base64::prelude::*;
@@ -61,7 +61,6 @@ impl Runner<'_> {
     pub(crate) fn owner_action(
         &self,
         command: std::process::Command,
-        machine: &str,
         name: &str,
         args: Value,
     ) -> Result<Reply, Reply> {
@@ -71,30 +70,10 @@ impl Runner<'_> {
             json!({"target":"backmux","action":name,"arguments":args}),
         )?;
         let blocks = &result["content"];
-        let mut body: Value = result
-            .get("structuredContent")
-            .cloned()
-            .or_else(|| {
-                blocks[0]["text"]
-                    .as_str()
-                    .and_then(|s| serde_json::from_str(s).ok())
-            })
-            .filter(|v: &Value| v["data"].is_object() && v["status"].is_string())
-            .ok_or_else(|| {
-                Reply::fail(
-                    "invalid_output",
-                    "Invalid action response from the owner.",
-                    "peer",
-                )
-            })?;
-        body["data"]["machine"] = json!(machine);
-        if let Some(target) = body["data"]["target"].as_str() {
-            body["data"]["target"] = json!(format!("{target}@{machine}"))
-        }
-        // Decode both structuredContent and the older nested text format
-        // before matching values that contain JSON escape sequences.
-        if let Some(masker) = self.masker {
-            mask_json_value(&mut body, masker);
+        let mut body = action_body(&result)?;
+        // Match decoded values so escaping cannot hide a secret from the caller's mask.
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut body, mask);
         }
         if name == "logs.read" && body["status"] == "ok" {
             for channel in ["stdout", "stderr"] {
@@ -120,5 +99,53 @@ impl Runner<'_> {
             })
             .transpose()?;
         Ok(Reply { body, image })
+    }
+}
+
+fn action_body(result: &Value) -> Result<Value, Reply> {
+    let blocks = &result["content"];
+    result
+        .get("structuredContent")
+        .cloned()
+        .or_else(|| {
+            blocks[0]["text"]
+                .as_str()
+                .and_then(|s| serde_json::from_str(s).ok())
+        })
+        .filter(|v: &Value| v["data"].is_object() && v["status"].is_string())
+        .ok_or_else(|| {
+            Reply::fail(
+                "invalid_output",
+                "Invalid action response from the owner.",
+                "peer",
+            )
+        })
+}
+
+pub(crate) struct Connection(super::stdio::StdioClient);
+
+impl Connection {
+    pub(crate) fn open(
+        child: &mut std::process::Child,
+        wake: crate::events::Notification,
+    ) -> Result<Self, super::McpError> {
+        super::stdio::StdioClient::open(child, Some(wake)).map(Self)
+    }
+
+    pub(crate) fn initialize(&mut self) -> Result<(), super::McpError> {
+        self.0.initialize()
+    }
+
+    pub(crate) fn call(
+        &mut self,
+        runner: &Runner<'_>,
+        action: &str,
+        args: Value,
+        background: bool,
+        timeout: std::time::Duration,
+    ) -> Result<Value, Reply> {
+        let result=self.0.call_tool("backmux_call",json!({"target":"backmux","action":action,"arguments":args,"background":background}),timeout)
+            .map_err(|e|runner.connection_error(e))?;
+        action_body(&result)
     }
 }

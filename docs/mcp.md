@@ -271,7 +271,7 @@ The fields `stdout_bytes` and `stderr_bytes` count UTF-8 bytes after masking.
 A process log can include earlier executions. Use `wait` with `data.execution` for the observed launch’s exit status.
 
 Set `follow` to `true` for retained and incoming output.
-The accepted operation identifies the selected process and execution.
+For local logs, the accepted operation identifies the selected process and execution.
 Read `stream` and `text` events with `operation.read`.
 The final counts cover published text. The final result omits repeated output by leaving `stdout` and `stderr` empty.
 Use `operation.cancel` to stop following. The process continues running.
@@ -283,8 +283,12 @@ For larger logs, use `logs.search` with the same target, query and exclusions on
 Pass the returned `cursor` to continue. Each page reads the log as it exists when the request starts.
 With `--control`, use `target@machine` or pass a separate `machine` to read or search a registered owner’s log.
 The reply includes `machine`. Use the same owner for the next page. An execution from another store cannot be waited on locally.
-The complete encoded owner response must fit in 8 MiB. Use smaller search pages for large results.
-For a live remote log, use `target@machine` with `follow` and omit `machine`. This uses the command stream.
+For a snapshot or search, the complete encoded owner response must fit in 8 MiB. Use smaller search pages for large results.
+For a live remote log, set `follow` to `true` with either form of machine selection.
+Acceptance identifies the local operation and the machine. The `following` event identifies the process, store and execution when available.
+Read the stream on the same connection. Counters include only the text published after masking on both hosts.
+If the transport closes early, check the final error. Starting another follow reads the retained log from the beginning.
+If the owner accepts a follow without identifying the log, the calling host reports `unsupported`.
 Reverse links without a saved command also retain the command path.
 
 ## Stop a specific execution
@@ -474,7 +478,7 @@ Replace the example reference with the saved object.
 A local background exit wait also returns `data.execution` when Backmux can identify the launch before accepting the wait.
 With `--control`, use `process.observe` with `target@machine` or a separate `machine` field.
 Save `data.machine` with `data.execution`. On a new connection pass both to `wait` as `machine` and `target`.
-A background wait echoes the supplied execution and machine at acceptance. Read the final result on the connection that accepted the operation.
+A background wait echoes the supplied execution and machine at acceptance. A `waiting` event reports the execution selected by the owner when available. Read the final result on the connection that accepted the operation.
 If the selected owner uses another store, the wait returns `store_changed`.
 The calling host returns `invalid_output` if a successful reply fails to identify the requested execution.
 

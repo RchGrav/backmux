@@ -145,6 +145,27 @@ impl BoundLog {
         runner: &Runner<'_>,
         follow: bool,
     ) -> Result<LogReceipt, Reply> {
+        self.receipt.capture(runner, follow, |sink| {
+            if follow {
+                let wake = Notification::new().map_err(|e| failure(e, ACTION))?;
+                let signal = wake.sender();
+                runner.operation.unwrap().on_cancel(move || signal.wake());
+                self.snapshot.follow(wake.as_fd(), sink)
+            } else {
+                self.snapshot.visit(sink)
+            }
+            .map_err(|e| failure(e, ACTION))
+        })
+    }
+}
+
+impl LogReceipt {
+    pub(super) fn capture(
+        mut self,
+        runner: &Runner<'_>,
+        follow: bool,
+        visit: impl FnOnce(&mut super::LogSink<'_>) -> Result<(), Reply>,
+    ) -> Result<Self, Reply> {
         let mask = runner
             .stream_masker
             .ok_or_else(|| Reply::fail("mask_unavailable", "Cannot mask the log.", ACTION))?;
@@ -157,14 +178,11 @@ impl BoundLog {
                     ACTION,
                 )
             })?;
-            let wake = Notification::new().map_err(|e| failure(e, ACTION))?;
-            let signal = wake.sender();
-            op.on_cancel(move || signal.wake());
-            Some((op, wake))
+            Some(op)
         } else {
             None
         };
-        let receipt = &mut self.receipt;
+        let receipt = &mut self;
         let mut push = |err: bool, bytes: Option<&[u8]>| -> Result<(), Reply> {
             if runner.operation.is_some_and(|op| op.cancelled()) {
                 return Err(Reply::new("cancelled", json!({})));
@@ -179,7 +197,7 @@ impl BoundLog {
                 ("stdout", &mut receipt.stdout, &mut receipt.stdout_bytes)
             };
             let length = text.len();
-            if let Some((op, _)) = &stream {
+            if let Some(op) = stream {
                 if !op.publish(json!({"stream":channel,"text":text}))? {
                     return Err(Reply::fail(
                         "output_limit",
@@ -205,13 +223,9 @@ impl BoundLog {
             status = push(err, Some(bytes));
             status.is_ok()
         };
-        let result = if let Some((_, wake)) = &stream {
-            self.snapshot.follow(wake.as_fd(), &mut sink)
-        } else {
-            self.snapshot.visit(&mut sink)
-        };
+        let result = visit(&mut sink);
         let result = status
-            .and_then(|_| result.map_err(|e| failure(e, ACTION)))
+            .and(result)
             .and_then(|_| push(false, None))
             .and_then(|_| push(true, None));
         if let Err(mut error) = result {
@@ -223,6 +237,6 @@ impl BoundLog {
             error.body["data"]["stderr_bytes"] = json!(receipt.stderr_bytes);
             return Err(error);
         }
-        Ok(self.receipt)
+        Ok(self)
     }
 }

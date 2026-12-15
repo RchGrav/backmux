@@ -77,7 +77,7 @@ An execution reference identifies the launch observed when the log opened.
 The process record can retain output from earlier launches.
 A follow that detects replacement returns `run_changed` before emitting the new batch.
 The operation handle belongs to its host. A new follow reads from the beginning.
-Linked follows and hosts without native bindings retain the command adapter.
+Reverse links without a saved command and hosts without native bindings retain the command adapter.
 
 ## Registered machine actions
 
@@ -86,11 +86,22 @@ In the remote group it identifies a registration managed by the local host. Else
 Remote dispatch requires an unrestricted control caller. The host resolves the saved command before accepting a background operation.
 The owner resolves the process when the request arrives. The caller retains the operation handle and owns the transport process group.
 The application adapter shares the remote startup script with the compatibility command `mcp _peer`.
-The host runs the saved command directly and sends one MCP request on standard input.
+The host runs the saved command directly and sends MCP requests on standard input.
 It masks decoded result fields and counts the bytes of the resulting log text.
 An explicit remote machine selection requires a saved command.
 Qualified log and message reads can use the reverse link when there is no saved command.
-An owner connection closes after the reply. Operation handles on that connection cannot be resumed by a later request.
+The host closes a single-request connection after the reply.
+
+A background wait or log follow keeps one [owner connection](../crates/backmux-core/src/api/peer/stream.rs) until completion, cancellation or transport loss.
+The local host returns its own operation ID. Only the connection to the owner uses the owner's ID and cursor.
+Each event read blocks for up to 570 seconds. The transport allows 600 seconds for the reply.
+The [stdio client](../crates/backmux-core/src/mcp/stdio.rs) checks the cancellation descriptor while reading or writing.
+The host stops its transport process group when the operation ends. The managed job runs independently.
+
+The owner opens the log and reports its identity before the calling host publishes log text.
+Both hosts mask stdout and stderr separately. Each decoder retains partial secret matches between events.
+The calling host verifies the owner's final identity and byte counts against the received stream.
+It reports the byte counts it published after local masking. A broken connection ends the operation without an automatic retry.
 
 Persist the machine name alongside the execution reference for a restored remote wait.
 A name can point to a different owner later. The owner checks the store ID before looking up the execution.

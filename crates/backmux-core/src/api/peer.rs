@@ -1,5 +1,6 @@
 //! The native registry supplies a command for the owning machine. Keep
 //! request data on stdin and retain ownership of the transport process group.
+pub(super) mod stream;
 use super::{
     native::{Output, Runner},
     Reply,
@@ -15,6 +16,17 @@ pub fn install_peer_resolver(resolver: PeerResolver) -> Result<(), PeerResolver>
 }
 
 impl Runner<'_> {
+    fn identify_owner(&self, reply: &mut Reply, machine: &str) {
+        let owner = self
+            .masker
+            .map_or_else(|| machine.to_owned(), |m| m.mask_str(machine));
+        let data = &mut reply.body["data"];
+        if let Some(target) = data["target"].as_str() {
+            data["target"] = json!(format!("{target}@{owner}"));
+        }
+        data["machine"] = json!(owner);
+    }
+
     pub(crate) fn peer_command(&self, machine: &str) -> Result<Option<Command>, Reply> {
         let failed = || {
             Reply::fail(
@@ -105,15 +117,6 @@ impl super::Host {
         if target.is_some_and(|t| t.is_empty() || t.starts_with('-')) || machine.contains('@') {
             return Err(invalid("Select a process on one machine."));
         }
-        // One request cannot retain a remote follow handle after disconnect.
-        if name == "logs.read" && args["follow"] == true {
-            if target.is_none() {
-                return Err(invalid(
-                    "Use target@machine without the machine field to follow a remote log.",
-                ));
-            }
-            return Ok(None);
-        }
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         let command = match runner.peer_command(machine) {
             Ok(Some(command)) => command,
@@ -140,25 +143,37 @@ impl super::Host {
         } else {
             None
         };
+        let follow = name == "logs.read" && request["follow"] == true;
         let owner = machine.to_owned();
         let operation = name.to_owned();
         let expected = execution.clone();
         let run = move |job: &Runner<'_>| {
-            let reply = job.owner_action(command, &owner, &operation, request)?;
+            let result = if follow {
+                job.follow_owner(command, &owner, request)
+            } else if background && operation == "wait" {
+                job.wait_owner(command, &owner, request)
+            } else {
+                job.owner_action(command, &operation, request)
+            };
+            let mut reply = result.unwrap_or_else(|error| error);
             if let Some(reference) = expected {
                 if reply.body["status"] == "ok"
                     && reply.body["data"]["execution"] != json!(reference)
                 {
-                    return Err(Reply::fail(
+                    reply = Reply::fail(
                         "invalid_output",
                         "The owner did not confirm the requested execution.",
                         "wait",
-                    ));
+                    );
+                }
+                if reply.body["status"] != "ok" {
+                    reply.body["data"]["execution"] = json!(reference);
                 }
             }
+            job.identify_owner(&mut reply, &owner);
             Ok(reply)
         };
-        if background && name != "agent.list" {
+        if follow || (background && name != "agent.list") {
             let mut reply = self.background(run)?;
             reply.body["data"]["machine"] = json!(self.masker.mask_str(machine));
             if let Some(reference) = execution {

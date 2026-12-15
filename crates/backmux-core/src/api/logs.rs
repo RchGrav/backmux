@@ -12,6 +12,7 @@ use std::{
 use th::search::{excluded, profile};
 
 mod read;
+mod remote;
 #[cfg(test)]
 mod tests;
 pub use read::LogReceipt;

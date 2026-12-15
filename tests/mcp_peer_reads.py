@@ -5,6 +5,7 @@ from pathlib import Path
 import select
 
 from mcp_driver import cli
+from mcp_peer_stream import live_reads
 
 
 def peer_reads(client, env):
@@ -33,7 +34,6 @@ def peer_reads(client, env):
     missing = action("message.received", machine="box", target="samejob", id="000000", expect="error")
     assert missing["error"]["code"] == "not_found" and missing["data"]["machine"] == "box", missing
     client.invalid(action="logs.read", arguments=dict(target="samejob@box", machine="local"))
-    client.invalid(action="logs.read", arguments=dict(target="samejob", machine="box", follow=True))
     absent = action("logs.read", target="samejob", machine="absent", expect="error")
     assert absent["error"]["code"] == "peer_unavailable", absent
 
@@ -56,6 +56,7 @@ def peer_reads(client, env):
         log.unlink()
     restored_wait(client, env, remote, linked)
     cancel_peer_read(client)
+    live_reads(client, env)
 
 
 def cancel_peer_read(client):

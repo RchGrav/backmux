@@ -166,6 +166,7 @@ link_both_ways_steps() {
   [ -n "$list" ] || { echo "the other machine keeps no list of this one" >&2; return 1; }
   link_wait_file "$list" "p $nid tty 0 nearsh " || return 1
   host=$(basename "$list" .list)
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_reverse_logs.py" "$host" || return 1
   # a terminal there attaches a terminal process of this machine: the stream comes back over the link
   link_there detach --size 120 30 --name tws -- "$BACKMUX_TEST_REAL_BIN" shell --name tsh /bin/sh >/dev/null || return 1
   link_there wait tws --match 'Records' --timeout 5000 >/dev/null || return 1

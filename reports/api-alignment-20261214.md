@@ -400,3 +400,19 @@ Linux verification passed both builds, 77 focused Rust tests, nine MCP regressio
 ### Next goal
 
 Carry live log events from the registered owner through one open connection. Keep operation handles local to each host. Check the execution at the owner, mask output across chunk boundaries, verify cancellation and handle transport loss without switching to a later launch. Test older owners and the reverse-only path separately. Check owner deadlines on long background waits. Keep the recording branch independent.
+
+## Live owner logs and waits, December 15
+
+At f6ff1080 the host rejected an explicit machine on a follow and used the command stream for a qualified target. A background wait sent a foreground request to its owner. The shared dispatcher now keeps one owner connection for either operation. Each host owns its own handle. The caller receives the machine at acceptance. The following or waiting event reports the identity selected by the owner when available.
+
+The MCP adapter shares the upstream stdio client. Pipe reads and writes observe deadlines. Cancellation wakes the client and stops the transport group. The owner and caller share the log decoder and publication checks. The caller verifies the owner's final identity and byte counts. A timeout initially returned a bare target. All owner replies now use the same target formatting.
+
+With two local Backmux stores, cancelling a follow and terminating a second transport left the job running. A third reader followed the same execution through rename and exit. The indexed job kept stderr separate. A service used in the first experiment combined the streams. A synthetic secret split across events stayed masked. A simulated older owner without a log identity returned unsupported. A real reverse link without a saved command retained snapshot and follow output through the command adapter.
+
+A 122×38 ruler capture beside the simulated ACP interface showed the live output and pending wait. After 35.45 seconds the wait returned exit 19. The final capture showed the masked value and separate stderr. Used send, wait, MCP step and peek. The installed coordination receiver stayed active. Its previous log reader exited with status 143 and monitoring resumed.
+
+Linux verification passed both builds, 79 focused Rust tests, seven integration suites, lint, diff checks and strict application Clippy. Strict core Clippy retained the same 10 diagnostics. No physical SSH, macOS, idle interval over 570 seconds or installed older release was tested.
+
+### Next goal
+
+Check the remaining owner boundaries. Compare the encoded response limit for snapshots with the local stream limit. Check what a saved execution can recover when its machine registration changes between calls. Audit structured failures and owner result links for process inspection and lifecycle actions. Keep the recording branch independent.
