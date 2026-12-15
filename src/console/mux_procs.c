@@ -297,7 +297,8 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
         mux_notice(m, MUX_PANES_FULL);
         return false;
     }
-    char err[200], id[ID_STR_LEN + 8];
+    char err[200];
+    struct backmux_view view = {0};
     if (cat == PK_TTY) {
         char machine[ALIAS_MAX_LEN + 1], addr[64];
         bool pull = mux_links_held(m, p->id, machine, sizeof(machine), addr, sizeof(addr), NULL);
@@ -319,13 +320,13 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
     if (cat == PK_SCROLL && p->acp) {
         struct pane *ep = mux_pane_for_record(m, p->id);
         if (ep) return mux_take_place(m, NULL, ep) == 0;
-        if (backmux_open_agent_view(p->id, id, sizeof(id), err, sizeof(err)) != 0) {
+        if (backmux_open_agent_view(p->id, &view, err, sizeof(err)) != 0) {
             mux_notice(m, "Cannot open %s. %s", p->name, err);
             return false;
         }
-        bool opened = take_id(m, id, p->name);
+        bool opened = take_id(m, view.id, p->name);
         if (opened) mux_chat_avoid(m, m->active, false);
-        else backmux_close_agent_view(id);
+        backmux_release_view(&view, !opened);
         return opened;
     }
     if (cat == PK_SCROLL) {
@@ -339,14 +340,15 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat) {
         char vname[ALIAS_MAX_LEN + 1];
         snprintf(vname, sizeof(vname), "%.*s-%s", ALIAS_MAX_LEN - 5, p->name, p->pipe ? "view" : "log");
         const char *args[] = {self, p->pipe ? "attach" : "logs", p->id, p->pipe ? NULL : "--view", "-f", NULL};
-        struct bm_terminal request = {.directory = m->store->base, .argv = args, .name = vname, .auto_remove = true};
-        if (!mux_start_terminal(&request, false, id, sizeof(id), err, sizeof(err))) {
+        struct bm_terminal request = {.directory = m->store->base, .argv = args, .name = vname,
+                                      .auto_remove = true, .cleanup = &view.cleanup};
+        if (!mux_start_terminal(&request, false, view.id, sizeof(view.id), err, sizeof(err))) {
             mux_notice(m, "cannot open %s: %s", p->name, err[0] ? err : "the viewer did not start");
             return false;
         }
-        if (take_id(m, id, p->name)) return true;
-        backmux_close_agent_view(id);
-        return false;
+        bool opened = take_id(m, view.id, p->name);
+        backmux_release_view(&view, !opened);
+        return opened;
     }
     if (!mux_start_again(m, p->id, p->name, p->tty, p->pipe)) return false;
     if (p->tty) return take_id(m, p->id, p->name);
@@ -416,7 +418,7 @@ void mux_new_interface(struct mux *m, int at) {
 }
 
 /* Each view is a disposable terminal client. The broker owns the session. */
-int backmux_open_agent_view(const char *broker, char *view, size_t cap, char *err, size_t en) {
+int backmux_open_agent_view(const char *broker, struct backmux_view *view, char *err, size_t en) {
     char self[BACKMUX_PATH_MAX];
     if (backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
         snprintf(err, en, "Cannot locate the Backmux executable.");
@@ -442,12 +444,20 @@ int backmux_open_agent_view(const char *broker, char *view, size_t cap, char *er
         backmux_free_run_record(&r);
     }
     const char *args[] = {self, "interface", "-r", broker, NULL};
-    struct bm_terminal request = {.directory = st.base, .argv = args, .cwd = cwd, .auto_remove = true};
-    return mux_start_terminal(&request, false, view, cap, err, en) ? 0 : -1;
+    struct bm_terminal request = {.directory = st.base, .argv = args, .cwd = cwd,
+                                  .auto_remove = true, .cleanup = &view->cleanup};
+    return mux_start_terminal(&request, false, view->id, sizeof(view->id), err, en) ? 0 : -1;
 }
 
-void backmux_close_agent_view(char *view) {
-    if (!backmux_valid_id(view)) return;
-    char *args[] = {"end", view, NULL};
+void backmux_release_view(struct backmux_view *view, bool end) {
+    if (view->cleanup) {
+        bm_view_release(view->cleanup, end);
+        view->cleanup = NULL;
+        view->id[0] = '\0';
+        return;
+    }
+    /* The compatibility CLI returns only a process ID. */
+    if (!end || !backmux_valid_id(view->id)) return;
+    char *args[] = {"end", view->id, NULL};
     (void)mux_run_self(args, NULL, 0, NULL, 0);
 }

@@ -99,6 +99,7 @@ Use the same machine and store. Check the action's prerequisites before calling 
 | `process` | While the process record exists in the same store. A later start can replace its execution. |
 | `recording` | Across connections while the referenced recording remains available. |
 | `session` | While the broker's recorded session segment remains available. |
+| `terminal` | Until the selected compositor exits. |
 | `layout` | A name selects the current saved layout. Renaming or replacing the layout can change the result. |
 
 Links describe possible calls. For pagination, prefer the reply's `next` instructions.
@@ -232,6 +233,25 @@ An older running record can lack an execution reference. Check for a null value 
 For background starts and restarts, cancellation after the `launching` event leaves the worker responsible for completing the request.
 For a background creation, the `creating` event means the worker can finish even after cancellation.
 Read the final operation result before deciding whether to repeat the request.
+
+## Stop a specific execution
+
+With `--control`, pass the complete `data.execution` object as `target` to `process.end`, `process.stop` or `process.kill`.
+A name or ID selects the current process. A saved execution reference selects one launch.
+If Backmux reports `run_changed`, the request cannot stop the replacement execution.
+Use `wait` with the saved reference to retrieve the earlier exit status when available.
+
+| Action | Default local behavior |
+| --- | --- |
+| `process.end` | Send SIGHUP to a terminal or SIGTERM to another process. Allow five seconds before escalating. |
+| `process.stop` | Send SIGTERM and allow ten seconds before escalating. |
+| `process.kill` | Send SIGKILL. If the process has already ended, report `not_running`. |
+
+The local reply includes `data.process`, `data.store`, `data.execution` and `data.already_inactive`.
+The execution can be null for an older record or a process that has never started.
+A successful request does not supply the program’s exit code. Use `wait` if the process records exits.
+After the background operation reports `terminating`, cancellation can no longer prevent signal delivery.
+Read the final operation result before repeating a request.
 
 ## Recall a saved command
 

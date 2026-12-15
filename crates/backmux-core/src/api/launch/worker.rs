@@ -11,6 +11,10 @@ impl Runner<'_> {
         let (action, verb, admin) = match &plan {
             Plan::Broker(b) if b.delegated => ("agent.delegate", "msg", false),
             Plan::Broker(b) => ("agent.start", "acp", b.administrative),
+            Plan::Terminate(request) => {
+                let (name, verb) = request.action.route();
+                (name, verb, false)
+            }
             Plan::Retained { action, .. } => {
                 let (name, verb) = action.route();
                 (name, verb, false)
@@ -47,11 +51,22 @@ impl Runner<'_> {
         if admin && !cfg.admin() {
             return Err(denied());
         }
-        let unknown = || unknown(action);
+        let terminating = matches!(plan, Plan::Terminate(_));
+        let unknown = || {
+            if terminating {
+                Reply::fail(
+                    "termination_unknown",
+                    "Check the process before repeating the request.",
+                    action,
+                )
+            } else {
+                unknown(action)
+            }
+        };
         let unavailable = || {
             Reply::fail(
                 "unavailable",
-                "The local launch service is unavailable.",
+                "The local process service is unavailable.",
                 action,
             )
         };
@@ -79,27 +94,33 @@ impl Runner<'_> {
             .stderr(Stdio::piped());
         let cwd = match &request.plan {
             // Creation shares the CLI workdir check inside the worker.
-            Plan::Broker(_) | Plan::Create(_) | Plan::Retained { .. } => None,
+            Plan::Terminate(_) | Plan::Broker(_) | Plan::Create(_) | Plan::Retained { .. } => None,
             Plan::Launch { plan, .. } => plan.cwd.as_deref(),
         };
         if let Some(dir) = cwd.map(Path::new).or(cfg.caller_sandbox.cwd.as_deref()) {
             cmd.current_dir(dir);
         }
         if self.operation.is_some_and(|op| {
-            !op.admit_effect(if action == CREATE {
+            !op.admit_effect(if terminating {
+                "terminating"
+            } else if action == CREATE {
                 "creating"
             } else {
                 "launching"
             })
         }) {
-            return Err(Reply::fail("cancelled", "Cancelled before launch.", action));
+            return Err(Reply::fail(
+                "cancelled",
+                "Cancelled before submission.",
+                action,
+            ));
         }
-        // Once admitted, allow the worker to commit or roll back. Killing it
-        // between fork and publication could strand an unrecorded process.
+        // After admission the worker owns the effect. Interrupting it could
+        // strand a launch before publication or lose a shutdown result.
         let child = cmd.spawn().map_err(|error| {
             let mut reply = Reply::fail(
                 "command_error",
-                "Cannot start the launch worker. Check the working directory and its permissions.",
+                "Cannot start the process worker. Check the working directory and its permissions.",
                 "prepare",
             );
             reply.body["error"]["errno"] = json!(error.raw_os_error());
@@ -159,7 +180,7 @@ impl Runner<'_> {
         if let Some(receipt) = receipt {
             return Ok((receipt, output));
         }
-        if code > 0 {
+        if !terminating && code > 0 {
             output.checked(action)?;
         }
         Err(unknown())

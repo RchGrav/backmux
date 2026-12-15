@@ -128,6 +128,21 @@ A service without exit tracking can have no resident helper.
 The direct MCP server can also resolve the root-managed store when running as root.
 Embedded hosts default to their selected personal store.
 
+### Execution-specific termination
+
+[`Host::terminate`](../crates/backmux-core/src/api/launch/termination.rs) accepts a `Termination` action and a `TerminationTarget`.
+A process name or ID selects the current execution. An `ExecutionRef` requires the same store, process and launch.
+The host checks access and resolves the record. The isolated worker verifies the store and calls the native lifecycle handler directly.
+The worker captures native diagnostics separately from its structured result. A missing acknowledgement returns `termination_unknown`.
+MCP keeps `stdout`, `stderr` and `cli_status` for compatibility.
+
+The signal helper compares the execution ID with the record used for delivery.
+The native batch operation keeps that ID through escalation. Broker requests confirm the console after connecting.
+Records without execution IDs cannot supply a durable reference.
+Disposable local viewers retain a cleanup handle until placement. Linked viewers retain it until the connection closes.
+An unsuccessful placement or a closed link requests termination of the corresponding view execution.
+A view started by the compatibility CLI still uses its process ID for cleanup.
+
 ### Broker launch and attachment
 
 [`Host::start_broker`](../crates/backmux-core/src/api/launch/broker.rs) accepts a `BrokerPlan` and returns a `BrokerReceipt`.

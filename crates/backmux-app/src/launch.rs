@@ -94,6 +94,14 @@ struct Publication {
 
 extern "C" {
     fn bm_launch_broker(request: *const NativeBroker, context: *mut c_void) -> c_int;
+    fn bm_terminate(
+        store: *const c_char,
+        process: *const c_char,
+        execution: *const c_char,
+        system: bool,
+        action: c_int,
+        inactive: *mut bool,
+    ) -> c_int;
     fn bm_launch_retained(
         store: *const c_char,
         process: *const c_char,
@@ -175,6 +183,30 @@ fn invoke(request: Request) -> Option<c_int> {
             };
             let mut kind = ReceiptKind::Launch(LaunchMode::Service);
             return Some(unsafe { bm_launch_broker(&q, ptr::addr_of_mut!(kind).cast()) });
+        }
+        Plan::Terminate(request) => {
+            let mut inactive = false;
+            let status = unsafe {
+                bm_terminate(
+                    b.string(Some(request.store.id()))?,
+                    b.string(Some(request.process.id()))?,
+                    b.string(Some(request.execution_id.as_ref().map_or("", |id| id.id())))?,
+                    request.system_store,
+                    request.action as c_int,
+                    &mut inactive,
+                )
+            };
+            let result = backmux_core::api::launch::TerminationResult {
+                request,
+                inactive,
+                status,
+            };
+            let mut bytes = serde_json::to_vec(&result).ok()?;
+            bytes.push(b'\n');
+            unsafe {
+                backmux_channel_write(libc::STDOUT_FILENO, bytes.as_ptr().cast(), bytes.len());
+            }
+            return Some(status);
         }
         Plan::Retained {
             store,

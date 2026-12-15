@@ -25,18 +25,49 @@ int bm_terminal_keys(const char *const *keys, size_t count) {
 
 /* Recall can replace the listener at the same path. Check after connecting
  * and before writing. A later replacement cannot receive this connection. */
-static int confirm(void *context) {
-    struct bm_process_snapshot *target = context;
-    const struct backmux_run_record *wanted = &target->record;
+static int confirm_record(const struct backmux_store *store, const struct backmux_run_record *wanted) {
     struct backmux_run_record current;
-    char path[BACKMUX_PATH_MAX], store[LINKED_TOKEN_LEN + 1];
-    if (linked_self_id(&target->store, store) || strcmp(store, target->store_id)) return ESTALE;
-    if (backmux_load_record_by_id(target->store.record_dir, wanted->id, &current, path, sizeof(path)))
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_load_record_by_id(store->record_dir, wanted->id, &current, path, sizeof(path)))
         return ENOENT;
     bool same = backmux_same_execution(&current, wanted) && current.broker_pid == wanted->broker_pid &&
                 current.has_console && !strcmp(current.console_sock, wanted->console_sock);
     backmux_free_run_record(&current);
     return same ? 0 : ESTALE;
+}
+
+struct signal_target {
+    const struct backmux_store *store;
+    const struct backmux_run_record *record;
+};
+
+static int confirm_signal(void *context) {
+    struct signal_target *target = context;
+    return confirm_record(target->store, target->record);
+}
+
+/* A console process running where this shell cannot see its pid (another PID
+ * namespace): follow the chain of command and ask its broker - which can see
+ * its program - to signal it. 0 when asked, -1 when no broker answers. */
+int backmux_signal_through_broker(const struct backmux_store *store, const struct backmux_run_record *r, int sig) {
+    char req[32];
+    snprintf(req, sizeof(req), "signal sig=%d", sig);
+    unsigned char *reply = NULL;
+    size_t len = 0;
+    struct signal_target target = {store, r};
+    struct backmux_control ctl = {.wake = -1, .confirm = confirm_signal, .context = &target};
+    bool ok = backmux_console_exchange(r->console_sock, req, strlen(req), &reply, &len, &ctl) == 0 && reply &&
+              strncmp((const char *)reply, "ok", 2) == 0;
+    free(reply);
+    return ok ? 0 : -1;
+}
+
+static int confirm(void *context) {
+    struct bm_process_snapshot *target = context;
+    const struct backmux_run_record *wanted = &target->record;
+    char store[LINKED_TOKEN_LEN + 1];
+    if (linked_self_id(&target->store, store) || strcmp(store, target->store_id)) return ESTALE;
+    return confirm_record(&target->store, wanted);
 }
 
 int bm_terminal_exchange(struct bm_process_snapshot *target, const unsigned char *request, size_t len,

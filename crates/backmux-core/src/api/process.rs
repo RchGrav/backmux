@@ -172,7 +172,7 @@ fn unavailable() -> Reply {
     )
 }
 
-fn error(err: io::Error) -> Reply {
+pub(super) fn error(err: io::Error) -> Reply {
     let (code, msg) = match err.kind() {
         io::ErrorKind::NotFound => (
             "not_found",
@@ -257,19 +257,28 @@ impl Runner<'_> {
 
     // A reference selects only among stores the host already has permission
     // to inspect. Never use a path supplied by a client.
+    pub(super) fn process_scope(
+        &self,
+        source: &dyn ProcessSource,
+        store: &StoreRef,
+    ) -> Result<(Cow<'_, Path>, bool), Reply> {
+        if self.system_allowed() {
+            if let Some(system) = source.system_directory() {
+                if &source.store_id(&system).map_err(error)? == store {
+                    return Ok((Cow::Owned(system), true));
+                }
+            }
+        }
+        Ok((Cow::Borrowed(&self.config.store_dir), false))
+    }
+
     pub(super) fn process_directory(
         &self,
         source: &dyn ProcessSource,
         store: &StoreRef,
     ) -> Result<Cow<'_, Path>, Reply> {
-        if self.system_allowed() {
-            if let Some(system) = source.system_directory() {
-                if &source.store_id(&system).map_err(error)? == store {
-                    return Ok(Cow::Owned(system));
-                }
-            }
-        }
-        Ok(Cow::Borrowed(&self.config.store_dir))
+        self.process_scope(source, store)
+            .map(|(directory, _)| directory)
     }
 
     pub(super) fn authorize_process(&self, verb: &str, token: &str) -> Result<(), Reply> {

@@ -404,28 +404,27 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             launch_die(&u, "backmux: failed to set user-local ownership");
         }
         struct backmux_run_record cur;
-        char cur_path[BACKMUX_PATH_MAX];
+        char cur_path[BACKMUX_PATH_MAX], display[ID_DISPLAY_HEX_LEN + 1];
         if (backmux_load_record_by_id(store->record_dir, id, &cur, cur_path, sizeof(cur_path)) != 0) {
-            char display[ID_DISPLAY_HEX_LEN + 1];
             backmux_run_id_display(id, display);
             fprintf(stderr, "backmux: error: process %s is gone (purged while redialing)\n", display);
             launch_undo(&u);
             return BACKMUX_EXIT_NO_TARGET;
         }
-        char boot_now[128];
+        char boot_now[128], execution[sizeof(cur.execution_id)];
+        memcpy(execution, cur.execution_id, sizeof(execution));
         enum run_state state = backmux_eval_state(&cur, backmux_boot_id_or_null(boot_now));
         if (cur.recipe.compressed_output) previous_compressed_start = cur.log_start;
         backmux_free_run_record(&cur);
         if (opts->restart_signal && (state == STATE_RUNNING || state == STATE_UNKNOWN)) {
             bool ended;
-            int rc = backmux_signal_one_timeout(store, id, opts->restart_signal, BACKMUX_SIGNAL_GRACE,
-                                             false, opts->restart_timeout_ms, &ended);
+            int rc = backmux_signal_one_timeout(store, id, execution, opts->restart_signal, BACKMUX_SIGNAL_GRACE,
+                                                false, opts->restart_timeout_ms, &ended);
             if (rc) {
                 launch_undo(&u);
                 return rc;
             }
         } else if (state == STATE_RUNNING) {
-            char display[ID_DISPLAY_HEX_LEN + 1];
             backmux_run_id_display(id, display);
             fprintf(stderr, "backmux: error: process %s is already running\n", display);
             launch_undo(&u);

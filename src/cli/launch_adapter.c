@@ -31,23 +31,40 @@ static void published(void *context, const struct backmux_run_record *r, bool re
     bm_launch_published(p->context, &result);
 }
 
+static bool selected_target(struct backmux_invocation *inv, const char *store, const char *process, bool system,
+                            struct backmux_resolved_target *target) {
+    if (backmux_detect_invocation(inv, false) || !backmux_valid_id(process)) return false;
+    char actual[17];
+    if ((system ? (!inv->euid_root || backmux_init_system_store(&target->store)) :
+                  (inv->euid_root ? backmux_init_personal_store(inv, &target->store) :
+                                    backmux_ensure_user_store_for_current_user(&target->store))) ||
+        bm_process_store_id(target->store.base, actual, sizeof(actual)) || strcmp(store, actual)) {
+        fprintf(stderr, "backmux: the selected process store changed\n");
+        return false;
+    }
+    memcpy(target->id, process, sizeof(target->id));
+    return true;
+}
+
+int bm_terminate(const char *store, const char *process, const char *execution, bool system, int action, bool *inactive) {
+    struct backmux_invocation inv;
+    struct backmux_resolved_target target = {0};
+    if (!selected_target(&inv, store, process, system, &target)) return 3;
+    if (!execution || !inactive || action < BM_END || action > BM_KILL) return 1;
+    inv.quiet = true;
+    const char *verb = action == BM_END ? "end" : action == BM_STOP ? "stop" : "kill";
+    return backmux_terminate_resolved(&inv, &target, execution, verb, inactive);
+}
+
 int bm_launch_retained(const char *store, const char *process, bool system, int action, void *context) {
     backmux_capture_self_exe_fd();
     bm_history_register_spawner(backmux_acp_sandbox_spawn);
     struct backmux_invocation inv;
-    if (backmux_detect_invocation(&inv, false) || !backmux_valid_id(process)) return 1;
-    inv.quiet = action != BM_RECALL;
     struct backmux_resolved_target target = {0};
+    if (!selected_target(&inv, store, process, system, &target)) return 1;
+    inv.quiet = action != BM_RECALL;
     struct publication result = {.context = context, .system = system};
-    if ((system ? (!inv.euid_root || backmux_init_system_store(&target.store)) :
-                  (inv.euid_root ? backmux_init_personal_store(&inv, &target.store) :
-                                   backmux_ensure_user_store_for_current_user(&target.store))) ||
-        bm_process_store_id(target.store.base, result.store, sizeof(result.store)) ||
-        strcmp(store, result.store)) {
-        fprintf(stderr, "backmux: the selected process store changed before start\n");
-        return 1;
-    }
-    memcpy(target.id, process, sizeof(target.id));
+    memcpy(result.store, store, sizeof(result.store));
     const struct backmux_publication publication = {.context = &result, .publish = published};
     if (action == BM_RECALL) return backmux_recall_resolved(&inv, &target, &publication);
     if (action != BM_START && action != BM_RESTART) return 1;

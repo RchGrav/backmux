@@ -1,7 +1,7 @@
-//! Native pane launchers need only the process ID from the publication.
+//! Keep the launch identity until a disposable view attaches or its link closes.
 use backmux_core::api::{
-    launch::{LaunchMode, LaunchPlan},
-    Config, Host, ProcessRef,
+    launch::{LaunchMode, LaunchPlan, Termination, TerminationTarget},
+    Config, ExecutionRef, Host,
 };
 use libc::{c_char, c_int};
 use std::{ffi::CStr, os::unix::ffi::OsStrExt, path::Path};
@@ -14,6 +14,23 @@ struct Terminal {
     name: *const c_char,
     prefix: *const c_char,
     auto_remove: bool,
+    cleanup: *mut *mut ViewCleanup,
+}
+
+struct ViewCleanup {
+    host: Host,
+    execution: ExecutionRef,
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_view_release(cleanup: *mut ViewCleanup, end: bool) {
+    let mut view = Box::from_raw(cleanup);
+    if end {
+        let _ = view.host.terminate(
+            Termination::End,
+            TerminationTarget::Execution(view.execution),
+        );
+    }
 }
 
 unsafe fn optional(s: *const c_char) -> Result<Option<String>, std::str::Utf8Error> {
@@ -43,19 +60,22 @@ unsafe fn prepare(req: &Terminal) -> Result<LaunchPlan, std::str::Utf8Error> {
     Ok(plan)
 }
 
-unsafe fn launch(req: &Terminal, plan: LaunchPlan) -> Result<ProcessRef, (c_int, String)> {
+unsafe fn launch(req: &Terminal, plan: LaunchPlan) -> Result<ViewCleanup, (c_int, String)> {
     let dir = std::ffi::OsStr::from_bytes(CStr::from_ptr(req.directory).to_bytes());
     let config = Config {
         store_dir: dir.into(),
         system_processes: libc::geteuid() == 0,
         control: true,
-        verbs: vec!["run".into(), "detach".into()],
+        verbs: vec!["run".into(), "detach".into(), "end".into()],
         session_id: String::new(),
         ..Config::default()
     };
     let mut host = Host::open(config).map_err(|e| (-1, e.to_string()))?;
     host.launch(plan)
-        .map(|receipt| receipt.execution.process)
+        .map(|receipt| ViewCleanup {
+            host,
+            execution: receipt.execution,
+        })
         .map_err(|reply| {
             let error = &reply.body["error"];
             let code = if error["code"] == "name_taken" {
@@ -89,9 +109,13 @@ unsafe extern "C" fn bm_terminal_start(
         return libc::EILSEQ;
     };
     match launch(&*request, plan) {
-        Ok(process) => {
+        Ok(view) => {
+            let process = &view.execution.process;
             std::ptr::copy_nonoverlapping(process.id().as_ptr(), id.cast(), process.id().len());
             *id.add(process.id().len()) = 0;
+            if !(*request).cleanup.is_null() {
+                *(*request).cleanup = Box::into_raw(Box::new(view));
+            }
             0
         }
         Err((code, message)) => {

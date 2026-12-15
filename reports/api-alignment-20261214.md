@@ -120,3 +120,17 @@ The first build passed ten shell cases and failed the reinstall case. The old ex
 The final Linux build passed 12 shell cases, 56 focused Rust tests, the policy bridge suite, lint and strict Clippy for backmux-app with --no-deps. The cases covered reinstall, a viewer name conflict, layout restoration, inherited descriptors and a simulated linked machine. The policy fixture used different directories for the broker and compositor. Ending the interface removed its record and left the same broker execution running. Two 122×38 PNG captures showed the delegated reply and the new interface after closing the first view.
 
 Unverified cases include explicit system selection, byte paths outside UTF-8, failed placement cleanup, macOS and physical remote machines. Next, align process.end, process.stop and process.kill with the shared execution references. Check native and Docker behavior before replacing the cleanup commands. Also retain the pending check for cancellation after a compositor claims a request.
+
+## Execution-specific termination checkpoint
+
+The shared host and MCP now accept execution references for process.end, process.stop and process.kill. Local requests use a structured worker message and result. The isolated worker captures native diagnostics and calls the lifecycle handler without parsing a Backmux command. Existing clients keep the CLI output fields. Discovery links connect process observations and launch results to termination, then to exit waits.
+
+The native signal helper checks the selected execution before delivery. The Docker-compatible path, native batch escalation and the signal during restart use this check. Console requests verify the execution, broker PID and endpoint after connecting. A disposable interface now retains its launch reference through placement or linked console release. The compatibility CLI still supplies only a process ID.
+
+A second host rejected all three termination actions for a previous execution. Replaying an old request directly to the worker also failed and left the replacement running. A terminal held its TERM handler until cancellation. The operation kept its receipt and the final wait returned 23. A mismatched store initially produced a different error from wait. Both now return store_changed.
+
+The Linux integration run passed 35 shell cases and skipped the root fixture with sudo disabled. Coverage included Docker commands, simulated remote processes, linked ACP, automatic removal and concurrent batch shutdown. Five cases passed again after the final diagnostic changes and added removal test. The final Rust run passed 56 focused tests. Lint and strict application Clippy with --no-deps passed. Strict core Clippy still reported the same 11 existing diagnostics.
+
+In the live Backmux terminal, ending the interface by execution returned a historical exit code of 129 after automatic removal. Reopening the same broker produced a new interface process. A 122×38 PNG showed the earlier exchange and the simulated agent's new reply together. The old console closure notice briefly covered the new status line. Revisit the notice during interface work.
+
+Next, inspect process.save, process.rename, process.delete and process.remove for identity, command parsing, result and cancellation differences. Keep record removal distinct from ending a running execution. Preserve the separate v6 work. Outstanding checks include loss of the worker acknowledgement, cancellation after compositor claim, legacy records, privileged mixed stores, macOS and physical remote hosts.

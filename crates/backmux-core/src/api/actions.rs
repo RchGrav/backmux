@@ -134,6 +134,17 @@ impl Runner<'_> {
                 })));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
+            "process.end" | "process.stop" | "process.kill"
+                if x["target"].is_object() || self.local_processes(&field("target")).is_some() =>
+            {
+                use super::launch::Termination;
+                let action = match name {
+                    "process.end" => Termination::End,
+                    "process.stop" => Termination::Stop,
+                    _ => Termination::Kill,
+                };
+                return self.termination_action(action, &x["target"]);
+            }
             "process.start" | "process.restart" | "process.recall"
                 if !field("target").contains('@') =>
             {

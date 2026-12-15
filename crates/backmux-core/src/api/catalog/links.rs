@@ -41,7 +41,8 @@ impl Config {
                 }
             }
             "process.start" | "process.restart" | "process.recall" | "process.launch"
-            | "process.observe" | "process.stats" | "wait" => {
+            | "process.end" | "process.stop" | "process.kill" | "process.observe"
+            | "process.stats" | "wait" => {
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
             "pane.open" | "shell.open" | "interface.open" | "viewer.open" => {
@@ -104,6 +105,19 @@ impl Config {
                 }
             }
             _ => {}
+        }
+        if matches!(
+            name,
+            "process.launch"
+                | "process.start"
+                | "process.restart"
+                | "process.observe"
+                | "agent.start"
+                | "pane.open"
+        ) {
+            for action in ["process.end", "process.stop", "process.kill"] {
+                link(action, "execution", json!({"target":"data.execution"}));
+            }
         }
         links
     }

@@ -68,21 +68,32 @@ struct bm_launch_publication {
 /* Native panes borrow the store directory, null-terminated argument vector
  * and optional strings for this call. The caller supplies space for the
  * 12-digit process ID and terminator, and a diagnostic buffer on failure. */
+struct bm_view_cleanup;
 struct bm_terminal {
     const char *directory;
     const char *const *argv;
     const char *cwd, *name, *prefix;
     bool auto_remove;
+    /* Optional caller-owned slot, initially NULL. On success release the
+     * returned handle exactly once, even if the pane cannot be placed. */
+    struct bm_view_cleanup **cleanup;
 };
 /* Zero means published. EILSEQ rejects non-UTF-8 input before submission.
  * EEXIST means the name was taken. Never retry a negative result. */
 int bm_terminal_start(const struct bm_terminal *request, char *id, size_t capacity, char *error, size_t size);
+
+/* Consume the handle. With end set, request shutdown of this execution. */
+void bm_view_release(struct bm_view_cleanup *cleanup, bool end);
 
 int bm_launch_start(const struct bm_launch_request *request, void *context);
 /* Both IDs are borrowed until return. A running start reports the current
  * record through the same callback without publishing another execution. */
 enum bm_retained_action { BM_START, BM_RESTART, BM_RECALL };
 int bm_launch_retained(const char *store, const char *process, bool system, int action, void *context);
+/* Borrow the store, process and execution IDs through the call. The caller
+ * owns inactive, which reports that the target was already inactive. */
+enum bm_termination { BM_END, BM_STOP, BM_KILL };
+int bm_terminate(const char *store, const char *process, const char *execution, bool system, int action, bool *inactive);
 void bm_launch_published(void *context, const struct bm_launch_publication *publication);
 
 /* Borrow the null-terminated page and optional reader variables for this call. */

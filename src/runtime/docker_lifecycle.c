@@ -34,6 +34,8 @@ struct lifecycle_opts {
     bool attaching, input;
     const struct backmux_publication *publication;
     bool *already_running;
+    const char *execution;
+    bool *inactive;
 };
 
 static int parse(const char *verb, int argc, char **argv, struct lifecycle_opts *opts) {
@@ -92,6 +94,11 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
     char path[BACKMUX_PATH_MAX], boot[128];
     int rc = backmux_load_target_record(target, false, &r, path, sizeof(path), &loaded);
     if (!loaded) return rc;
+    if (opts->execution && (strcmp(r.id, target->id) || strcmp(r.execution_id, opts->execution))) {
+        backmux_free_run_record(&r);
+        fprintf(stderr, "backmux: %s changed execution before signal delivery\n", target->id);
+        return BACKMUX_SIGNAL_CHANGED;
+    }
     enum run_state state = backmux_eval_state(&r, backmux_boot_id_or_null(boot));
     if (start && state == STATE_RUNNING) {
         if (opts->publication) {
@@ -102,13 +109,16 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
                                  backmux_cmd_tail_action(inv, user_store, system_store, token);
     } else {
         bool ended = state == STATE_EXITED || state == STATE_FAILED || state == STATE_CREATED;
+        if (!strcmp(verb, "end") && state == STATE_STALE) ended = true;
+        if (opts->inactive) *opts->inactive = ended;
         if (kill && ended) {
             fprintf(stderr, "backmux kill: %s: process is not running\n", token);
             rc = 1;
         } else if (!start && !restart && (print_cmd || !ended)) {
             bool done = false;
-            rc = backmux_signal_one_timeout(&target->store, target->id, opts->signal,
+            rc = backmux_signal_one_timeout(&target->store, target->id, r.execution_id, opts->signal,
                                          kill ? BACKMUX_SIGNAL_NOW : BACKMUX_SIGNAL_GRACE, print_cmd, opts->timeout, &done);
+            if (opts->inactive && done) *opts->inactive = true;
             if (kill && (done || ended) && rc == 0) {
                 fprintf(stderr, "backmux kill: %s: process is not running\n", token);
                 rc = 1;
@@ -122,13 +132,25 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
     }
     if (rc && restart && r.auto_remove) backmux_auto_remove_settle(&target->store, target->id, r.execution_id, 2000);
     backmux_free_run_record(&r);
-    if (!rc && !print_cmd && !opts->attaching && !opts->input && !opts->publication) puts(token);
+    if (!rc && !print_cmd && !opts->attaching && !opts->input && !opts->publication && !opts->execution) puts(token);
     if (rc && !start && !restart) fprintf(stderr, "backmux %s: %s: operation failed\n", verb, token);
     return rc;
 }
 
 static struct lifecycle_opts defaults(const char *verb) {
     return (struct lifecycle_opts){.signal = !strcmp(verb, "kill") ? SIGKILL : SIGTERM, .timeout = 10000};
+}
+
+int backmux_terminate_resolved(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,
+                               const char *execution, const char *verb, bool *inactive) {
+    struct lifecycle_opts opts = defaults(verb);
+    if (!strcmp(verb, "end")) {
+        opts.signal = BACKMUX_SIG_END;
+        opts.timeout = STOP_TIMEOUT_MS;
+    }
+    opts.execution = execution;
+    opts.inactive = inactive;
+    return act(inv, NULL, NULL, verb, target->id, &opts, false, target);
 }
 
 int backmux_start_resolved(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,

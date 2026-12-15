@@ -92,20 +92,6 @@ static int validate_signal_target(const char *id,
 
 /* ---- end/stop/kill ---------------------------------------------------- */
 
-/* A console process running where this shell cannot see its pid (another PID
- * namespace): follow the chain of command and ask its broker - which can see
- * its program - to signal it. 0 when asked, -1 when no broker answers. */
-static int signal_through_broker(const struct backmux_run_record *r, int sig) {
-    char req[32];
-    snprintf(req, sizeof(req), "signal sig=%d", sig);
-    unsigned char *reply = NULL;
-    size_t len = 0;
-    bool ok = backmux_console_request(r->console_sock, req, strlen(req), &reply, &len) == 0 && reply &&
-              strncmp((const char *)reply, "ok", 2) == 0;
-    free(reply);
-    return ok ? 0 : -1;
-}
-
 /* Why this shell cannot end a process it can see in the store but not as a
  * process: it runs (or ran) in another PID namespace. */
 static void not_running_here(const struct backmux_run_record *r, bool can_tell) {
@@ -124,15 +110,16 @@ static void not_running_here(const struct backmux_run_record *r, bool can_tell) 
 
 /* Whether the process has stopped running, as this shell can tell, now. *pid is
  * the program's pid when it runs in this PID namespace, else 0. */
-static bool call_ended_now(const struct backmux_store *store, const char *id, pid_t *pid) {
+static bool call_ended_now(const struct backmux_store *store, const struct backmux_run_record *wanted, pid_t *pid) {
     struct backmux_run_record cur;
     char path[BACKMUX_PATH_MAX], boot[128];
     *pid = 0;
-    if (backmux_load_record_by_id(store->record_dir, id, &cur, path, sizeof(path)) != 0) {
+    if (backmux_load_record_by_id(store->record_dir, wanted->id, &cur, path, sizeof(path)) != 0) {
         int code;
-        return backmux_auto_removed_exit(store, id, &code);
+        return backmux_auto_removed_exit(store, wanted->id, &code);
     }
-    enum run_state st = backmux_eval_state(&cur, backmux_boot_id_or_null(boot));
+    enum run_state st = backmux_same_execution(&cur, wanted)
+                            ? backmux_eval_state(&cur, backmux_boot_id_or_null(boot)) : STATE_EXITED;
     *pid = backmux_record_watch_pid(&cur);
     backmux_free_run_record(&cur);
     return st == STATE_EXITED || st == STATE_FAILED || st == STATE_STALE;
@@ -141,14 +128,14 @@ static bool call_ended_now(const struct backmux_store *store, const char *id, pi
 /* Whether the process has stopped running, as this shell can tell, within ms.
  * The record is read again when the record folder changes (the exit stamp) or
  * the program's pid exits. */
-static bool call_ended_within(const struct backmux_store *store, const char *id, int ms) {
+static bool call_ended_within(const struct backmux_store *store, const struct backmux_run_record *wanted, int ms) {
     int64_t until = backmux_monotonic_ms() + (ms > 0 ? ms : 0);
     struct backmux_record_watch rw;
     backmux_record_watch_init(&rw, store->record_dir);
     bool ended = false;
     for (;;) {
         pid_t pid;
-        if ((ended = call_ended_now(store, id, &pid))) break;
+        if ((ended = call_ended_now(store, wanted, &pid))) break;
         int64_t left = until - backmux_monotonic_ms();
         if (left <= 0) break;
         if (backmux_record_watch_arm(&rw, pid)) continue; /* read again with the watch set */
@@ -161,12 +148,18 @@ static bool call_ended_within(const struct backmux_store *store, const char *id,
 /* One target: load, validate, then either print the equivalent kill command
  * (--print revalidates with require_live) or deliver sig with the graceful
  * TERM -> revalidate -> KILL escalation. */
-int backmux_signal_one_timeout(const struct backmux_store *store, const char *id, int sig, int graceful, bool print_cmd,
+int backmux_signal_one_timeout(const struct backmux_store *store, const char *id, const char *execution,
+                            int sig, int graceful, bool print_cmd,
                             int timeout, bool *already_done) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
     *already_done = false;
     if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path)) != 0) return 5;
+    if (strcmp(r.id, id) || strcmp(r.execution_id, execution)) {
+        backmux_free_run_record(&r);
+        fprintf(stderr, "backmux: %s changed execution before signal delivery\n", id);
+        return BACKMUX_SIGNAL_CHANGED;
+    }
     if (sig == BACKMUX_SIG_END) sig = r.recipe.mode_tty ? SIGHUP : SIGTERM; /* runtime.h says why */
     char boot[128];
     int rc = 0;
@@ -197,8 +190,8 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
             rc = 3;
             goto out;
         }
-        if (signal_through_broker(&r, sig) != 0) {
-            if (call_ended_within(store, id, 0)) *already_done = true;
+        if (backmux_signal_through_broker(store, &r, sig) != 0) {
+            if (call_ended_within(store, &r, 0)) *already_done = true;
             else {
                 fprintf(stderr, "backmux: cannot reach %s's console to signal it; its exit is not confirmed\n",
                         r.has_name ? r.name : r.id);
@@ -207,20 +200,20 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
             goto out;
         }
         if (graceful != BACKMUX_SIGNAL_GRACE) {
-            if (remote && sig == SIGKILL && !call_ended_within(store, id, BACKMUX_REMOTE_CONFIRM_MS))
+            if (remote && sig == SIGKILL && !call_ended_within(store, &r, BACKMUX_REMOTE_CONFIRM_MS))
                 backmux_remote_unconfirmed(&r), rc = 4;
             goto out;
         }
-        if (call_ended_within(store, id, timeout)) goto out;
-        if (signal_through_broker(&r, SIGKILL) != 0) {
-            if (!call_ended_within(store, id, 0)) {
+        if (call_ended_within(store, &r, timeout)) goto out;
+        if (backmux_signal_through_broker(store, &r, SIGKILL) != 0) {
+            if (!call_ended_within(store, &r, 0)) {
                 fprintf(stderr, "backmux: cannot reach %s's console to finish stopping it; its exit is not confirmed\n",
                         r.has_name ? r.name : r.id);
                 rc = 3;
             }
             goto out;
         }
-        if (call_ended_within(store, id, remote ? BACKMUX_REMOTE_CONFIRM_MS : 1000)) goto out;
+        if (call_ended_within(store, &r, remote ? BACKMUX_REMOTE_CONFIRM_MS : 1000)) goto out;
         if (remote) backmux_remote_unconfirmed(&r);
         rc = 4;
         goto out;
@@ -250,11 +243,6 @@ int backmux_signal_one_timeout(const struct backmux_store *store, const char *id
 out:
     backmux_free_run_record(&r);
     return rc;
-}
-
-int backmux_signal_one(const struct backmux_store *store, const char *id, int sig, int graceful, bool print_cmd,
-                    bool *already_done) {
-    return backmux_signal_one_timeout(store, id, sig, graceful, print_cmd, STOP_TIMEOUT_MS, already_done);
 }
 
 int backmux_cmd_signal_action(const struct backmux_invocation *inv,

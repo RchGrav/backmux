@@ -19,6 +19,10 @@ pub(crate) use broker::operator_broker;
 pub use broker::{BrokerLaunch, BrokerPlan, BrokerReceipt};
 mod retained;
 pub use retained::{RecallResult, RetainedAction, StartReceipt};
+mod termination;
+pub use termination::{
+    Termination, TerminationReceipt, TerminationRequest, TerminationResult, TerminationTarget,
+};
 mod worker;
 
 const CREATE: &str = "process.create";
@@ -197,6 +201,7 @@ pub struct CreateReceipt {
 
 #[derive(Serialize, Deserialize)]
 pub enum Plan {
+    Terminate(TerminationRequest),
     Broker(Box<BrokerLaunch>),
     Retained {
         process: ProcessRef,
@@ -223,7 +228,12 @@ impl Request {
     pub fn validate(&self) -> Result<(), Reply> {
         match &self.plan {
             Plan::Broker(launch) => launch.validate()?,
-            Plan::Retained { store, system, .. } => {
+            Plan::Terminate(TerminationRequest {
+                store,
+                system_store: system,
+                ..
+            })
+            | Plan::Retained { store, system, .. } => {
                 let allowed = if *system {
                     self.allow_system
                 } else {

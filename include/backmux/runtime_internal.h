@@ -34,10 +34,13 @@ int backmux_launch_copy(const struct backmux_invocation *inv, const struct backm
  * caller's folder unless the record pins one; otherwise in its own. */
 int backmux_start_retained_home(const struct backmux_invocation *inv, const struct backmux_store *store,
                              const struct backmux_run_record *r, const char *home, bool here);
-int backmux_signal_one_timeout(const struct backmux_store *store, const char *id, int sig, int wait, bool print_cmd,
-                            int timeout_ms, bool *already_done);
-int backmux_signal_one(const struct backmux_store *store, const char *id, int sig, int wait, bool print_cmd,
-                    bool *already_done);
+/* Compare the selected execution with the record used for delivery. */
+enum { BACKMUX_SIGNAL_CHANGED = 12 };
+int backmux_signal_through_broker(const struct backmux_store *store, const struct backmux_run_record *record, int sig);
+int backmux_signal_one_timeout(const struct backmux_store *store, const char *id, const char *execution,
+                            int sig, int wait, bool print_cmd, int timeout_ms, bool *already_done);
+int backmux_terminate_resolved(const struct backmux_invocation *inv, const struct backmux_resolved_target *target,
+                               const char *execution, const char *verb, bool *inactive);
 int backmux_signal_targets(const struct backmux_invocation *inv, struct backmux_resolved_target *targets, int ntargets,
                         const char *command, int sig, bool graceful, bool print_cmd);
 /* Parse a nonnegative, representable millisecond count: 0 succeeds, -1 is
