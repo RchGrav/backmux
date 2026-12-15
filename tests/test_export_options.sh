@@ -66,6 +66,20 @@ grep -q '"font":14' "$TEST_ROOT/cli-default.html" || fail "CLI default font size
 grep -q 'data-agent-harness="no"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-agent-harness=no"
 grep -q 'data-mouse-reporting="off"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-mouse-reporting=off"
 
+# Each extra monitor adds one compressed drawing. Terminal-only excludes the CRT renderer.
+for views in terminal terminal,classic terminal,classic,studio all; do
+  "$BM" manager export plainrec html "$TEST_ROOT/$views.html" --views "$views" || fail "export $views"
+  bytes=$(wc -c < "$TEST_ROOT/$views.html")
+  [ "$bytes" -gt "${previous:-0}" ] || fail "size did not increase for $views"
+  previous=$bytes
+done
+"$BM" manager export plainrec html "$TEST_ROOT/wide.html" --aspect 16:9 || fail "wide export"
+grep -q 'data-views="9"' "$TEST_ROOT/wide.html" || fail "automatic wide selection"
+for args in '--views invalid' '--views terminal,' '--views classic --aspect 16:9'; do
+  if "$BM" manager export plainrec html "$TEST_ROOT/bad-view.html" $args; then fail "accepted $args"; fi
+  [ ! -e "$TEST_ROOT/bad-view.html" ] || fail "invalid selection created output"
+done
+
 # 5. Export with autoplay at 10x, font size 128, CRT on, loop on, zero controls.
 "$BM" manager export plainrec html "$TEST_ROOT/embed.html" \
   --crt --speed 10 --font-size 128 --autoplay --loop --controls none || fail "embed html export"
@@ -88,7 +102,7 @@ grep -q '<label data-size hidden>' "$TEST_ROOT/jog.html" || fail "font size shou
 grep -q '<input type="range" data-scrub hidden ' "$TEST_ROOT/jog.html" || fail "scrub should be hidden"
 grep -q '<output data-time hidden>' "$TEST_ROOT/jog.html" || fail "time should be hidden"
 grep -q '<label data-crt hidden ' "$TEST_ROOT/jog.html" || fail "crt should be hidden"
-grep -q 'function thJog(' "$TEST_ROOT/jog.html" || fail "missing thJog implementation"
+grep -q "const packed='" "$TEST_ROOT/jog.html" || fail "missing compressed player"
 grep -q '−100×' "$TEST_ROOT/jog.html" || fail "missing -100x jog bound"
 grep -q '+1.00×' "$TEST_ROOT/jog.html" || fail "missing jog speed readout"
 
@@ -167,7 +181,7 @@ fi
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Choose a file type' --timeout 5000 >/dev/null || fail "format did not open"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Visible Player Controls' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "HTML Save Export did not show Visible Player Controls"; }
 
-"$BM" send mgr -k Down -k C-u --text "$TEST_ROOT/out" -k Down -k Enter || fail "open Browse failed"
+"$BM" send mgr --text short -k Down -k C-u --text "$TEST_ROOT/out" -k Down -k Enter || fail "open Browse failed"
 "$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "Select Folder did not open"; }
 # Cancel via Esc keeps Destination unchanged ($TEST_ROOT/out).
 "$BM" send mgr -k Escape && "$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || fail "Cancel Select Folder failed"
@@ -186,9 +200,14 @@ fi
 # Change Speed (2.5), Font (64), untick CRT, tick Autoplay, then Save.
 "$BM" send mgr -k Tab -k Tab -k C-u --text '2.5' -k Tab -k C-u --text '64' -k Tab ' ' -k Tab ' ' || fail "edit HTML playback prefs failed"
 "$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || fail "Autoplay did not tick"
+# Keep the terminal as the initial view. Add wide and omit the search worker.
+"$BM" send mgr -k Tab -k Tab -k Tab -k Tab ' ' -k Tab ' ' || fail "select wide and disable search"
+"$BM" wait mgr --match '[x] Wide 16:9' --timeout 5000 >/dev/null || fail "wide checkbox"
 "$BM" send mgr -k Enter || fail "save export failed"
 "$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "TUI export did not complete"; }
-[ -s "$TEST_ROOT/out/exports/recording.html" ] || fail "exported HTML missing in new folder"
+[ -s "$TEST_ROOT/out/exports/short.html" ] || fail "exported HTML missing in new folder"
+grep -q 'data-views="11"' "$TEST_ROOT/out/exports/short.html" || fail "TUI did not include classic and wide"
+grep -q '"filter":false' "$TEST_ROOT/out/exports/short.html" || fail "TUI did not omit search"
 grep -q 'export-dest .*out/exports' "$HOME/.config/backmux/config" || fail "export-dest not persisted in config"
 [ "$("$BM" config get export-crt)" = "off" ] || fail "export-crt off was not persisted after successful save"
 [ "$("$BM" config get export-speed)" = "2.500" ] || fail "export-speed 2.500 was not persisted"

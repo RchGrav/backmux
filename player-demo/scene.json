@@ -1,0 +1,7 @@
+{
+  "autoplay": true,
+  "actions": [
+    {"at": 0, "action": "scene", "view": "wide", "angle": -29},
+    {"at": 0, "action": "handoff"}
+  ]
+}

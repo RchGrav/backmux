@@ -89,7 +89,8 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     mux_draw_frame(m, y, x, h, w, "Save Export", hint);
     mux_put(m, y + 1, x + 2, inner, export_choices[kind].label, &ST_HEAD);
 
-    const char *fname = g->input[0] ? g->input : export_choices[kind].filename;
+    char fname[sizeof(g->input) + 8];
+    snprintf(fname, sizeof(fname), "%s%s", g->input, mux_export_suffix(m));
     mux_put(m, y + 2, x + 2, inner, "Filename", &ST_BOX);
     draw_text_field(m, want, dlg, EXF_FILENAME, y + 3, x + 2, inner, fname, g->input[0] ? g->cursor : 0);
 
@@ -133,8 +134,13 @@ void mux_export_dialog_draw(struct mux *m, struct comp_want *want) {
     mux_put(m, y + 8, x + 38, inner - 36, "(8-128 or Fit)", &ST_BOX_DIM);
 
     draw_checkbox(m, dlg, EXF_CRT, y + 9, x + 2, inner, "CRT view", dlg->crt);
-    draw_checkbox(m, dlg, EXF_AUTOPLAY, y + 10, x + 2, inner, "Autoplay", dlg->autoplay);
-    draw_checkbox(m, dlg, EXF_LOOP, y + 11, x + 2, inner, "Loop playback", dlg->loop);
+    draw_checkbox(m, dlg, EXF_AUTOPLAY, y + 9, x + 17, inner - 15, "Autoplay", dlg->autoplay);
+    draw_checkbox(m, dlg, EXF_LOOP, y + 9, x + 32, inner - 30, "Loop playback", dlg->loop);
+    draw_rule(m, y + 10, x + 2, inner, "Include with terminal");
+    draw_checkbox(m, dlg, EXF_CLASSIC, y + 11, x + 2, 16, "Classic 4:3", dlg->classic);
+    draw_checkbox(m, dlg, EXF_STUDIO, y + 11, x + 19, 15, "Studio 4:3", dlg->studio);
+    draw_checkbox(m, dlg, EXF_WIDE, y + 11, x + 35, inner - 33, "Wide 16:9", dlg->wide);
+    draw_checkbox(m, dlg, EXF_FILTER, y + 16, x + 2 + inner / 2, inner / 2, "Include search", dlg->filter);
 
     draw_rule(m, y + 12, x + 2, inner, "Visible Player Controls");
     int col2 = x + 2 + inner / 2;

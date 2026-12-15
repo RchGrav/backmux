@@ -26,6 +26,8 @@ reports inventory and flags.
   play <target> [<run>]                  Open recording playback
   export <target> archive|log <path>      Copy a recording or raw log
   export <target> html <path> [--crt|--no-crt] [--speed <n>]
+                              [--views all|<list>] [--filter|--no-filter]
+                              [--aspect 4:3|16:9|fit-browser]
                               [--presentation <file>]
                               [--font-size fit|8..128]
                               [--autoplay|--no-autoplay]
@@ -81,12 +83,13 @@ With multi off, a launch starts the process again under its own Backmux ID.
 A comma on any session opens the latest run paused. In backmux manager,
 Enter always opens the latest run. Use [ or ] to switch runs. Press x to
 export. Choose a file type with Up or Down, then press Enter. On Save
-Export, edit Filename and Destination (or open Select Folder with
-[ Browse… ]). Select Folder supports pasted paths, Tab path completion,
-hidden folder toggling, and New Folder creation. For HTML, set initial
+Export, type a name before the extension or enter a full filename. Set
+Destination or open Select Folder with [ Browse… ]. It supports pasted
+paths, Tab completion, hidden folders and New Folder. For HTML, set initial
 playback speed (0 or 0.001..1000), initial font size (Fit or 8..128),
-CRT view, Autoplay, Loop playback, and Visible Player Controls. A
-successful save remembers the destination and export preferences. HTML
+CRT view, Autoplay, Loop playback, and Visible Player Controls. A save
+remembers these choices and the destination. In the full dialog, choose
+which monitors and whether to include search for this export. HTML
 and MP4 use the selected run in playback or the latest run from the
 session list and show the percentage processed. Esc hides a running
 export.
@@ -98,8 +101,14 @@ source pane or process. Without a source pane, they use the caller's home
 directory. launch starts in the caller's current directory. relaunch starts
 in the directory that recall uses and ignores multi.
 
-HTML includes the compressed recording and a standalone player. On the CLI,
-HTML defaults to font size 14, speed 1, autoplay off, loop off, all controls
+HTML includes the compressed recording and a standalone player.
+--views takes all or a comma-separated list of terminal,classic,studio,wide.
+The default includes terminal and classic. --aspect 16:9 selects wide
+instead of classic. Classic and studio have 4:3 screens. With fit-browser
+the image fills the stage. --no-filter omits search. For the smallest
+page, use --views terminal --no-filter.
+
+On the CLI, HTML defaults to font size 14, speed 1, autoplay off, loop off, all controls
 visible, and CRT from export-crt (default on). Pass --speed, --font-size,
 --autoplay/--no-autoplay, --loop/--no-loop, or --controls to override. Valid
 --controls names and bit values are playback (1), scrub (2), speed (4),

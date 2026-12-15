@@ -71,6 +71,7 @@ struct backmux_html_export_opts {
     double initial_speed;           /* default 1.0, range [-100, 100] */
     uint16_t initial_font;          /* 0 = Fit, else 8..128 */
     uint16_t cols;                  /* fallback terminal width in columns, or 0 */
+    uint32_t views;                 /* TH_VIEW_* from libth, or zero for defaults */
     uint32_t controls;              /* bitmask of BACKMUX_HTML_CTRL_* */
     bool crt;                       /* open with CRT view enabled */
     bool autoplay;                  /* start playback automatically */
@@ -81,7 +82,7 @@ struct backmux_html_export_opts {
     const char *crt_params_json;    /* optional JSON overrides, or NULL */
     const char *control_visibility; /* optional: always|button|on-complete|hidden */
     const char *presentation_json;  /* optional JSON presentation timeline */
-    const char *aspect_ratio;       /* optional: fit-video|4:3|16:9|fit-browser */
+    const char *aspect_ratio;       /* optional: 4:3|16:9|fit-browser */
     bool no_filter;                 /* true to omit the embedded log filter */
 };
 

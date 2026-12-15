@@ -22,6 +22,10 @@ enum export_field {
     EXF_CRT,
     EXF_AUTOPLAY,
     EXF_LOOP,
+    EXF_CLASSIC,
+    EXF_STUDIO,
+    EXF_WIDE,
+    EXF_FILTER,
     EXF_CTRL_PLAYBACK,
     EXF_CTRL_SCRUB,
     EXF_CTRL_SPEED,
@@ -46,6 +50,7 @@ struct export_dialog {
     bool crt;
     bool autoplay;
     bool loop;
+    bool classic, studio, wide, filter;
     uint32_t controls;
     struct folder_browser browser;
     struct folder_rect rects[EXF_COUNT];
@@ -67,6 +72,9 @@ void mux_export_dialog_mouse(struct mux *m, int b, int col, int row, bool releas
 /* Drawing and navigation use the same visible fields after a resize. */
 struct export_layout { int width, height; bool compact; };
 struct export_layout mux_export_dialog_layout(struct mux *m);
+
+/* Show the default extension while editing a name without one. */
+const char *mux_export_suffix(const struct mux *m);
 
 /* Draws the Save Export dialog (or the Folder Browser overlay when open). */
 void mux_export_dialog_draw(struct mux *m, struct comp_want *want);

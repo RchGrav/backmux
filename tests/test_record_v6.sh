@@ -242,15 +242,15 @@ test_html_export_crt_eras_aspect_and_optional_filter() {
     --crt --crt-profile ibm-3278 --aspect 4x3 --filter || return 1
   grep -q '"crtProfile":"ibm-3278"' "$TEST_ROOT/era-with-filter.html" || return 1
   grep -q '"aspect":"4:3"' "$TEST_ROOT/era-with-filter.html" || return 1
-  grep -q 'function thSearchWorker()' "$TEST_ROOT/era-with-filter.html" || return 1
+  grep -q 'data-find title=' "$TEST_ROOT/era-with-filter.html" || return 1
 
   "$b" manager export v6-html html "$TEST_ROOT/era-no-filter.html" \
     --crt --crt-profile composite --aspect fit-browser --no-filter || return 1
   grep -q '"crtProfile":"composite"' "$TEST_ROOT/era-no-filter.html" || return 1
   grep -q '"aspect":"fit-browser"' "$TEST_ROOT/era-no-filter.html" || return 1
   grep -q '"filter":false' "$TEST_ROOT/era-no-filter.html" || return 1
-  if grep -q 'function thSearchWorker()' "$TEST_ROOT/era-no-filter.html"; then
-    echo "thSearchWorker unexpectedly present with --no-filter" >&2
+  if ! grep -q 'data-find hidden title=' "$TEST_ROOT/era-no-filter.html"; then
+    echo "Search button was not hidden with --no-filter" >&2
     return 1
   fi
   if "$b" manager export v6-html html "$TEST_ROOT/conflict.html" --filter --no-filter >/dev/null 2>&1; then

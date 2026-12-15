@@ -78,13 +78,15 @@ void mux_export_dialog_init(struct export_dialog *dlg, const char *home) {
     dlg->autoplay = prefs.autoplay;
     dlg->loop = prefs.loop;
     dlg->controls = prefs.controls;
+    dlg->classic = prefs.crt;
+    dlg->filter = true;
     dlg->focus = EXF_FILENAME;
 }
 
 void mux_export_dialog_enter_save(struct mux *m) {
     struct mux_manager *g = m->manager;
-    snprintf(g->input, sizeof(g->input), "%s", export_choices[g->export_kind].filename);
-    g->cursor = strlen(g->input);
+    g->input[0] = '\0';
+    g->cursor = 0;
     g->export_dlg.focus = EXF_FILENAME;
     g->status[0] = '\0';
     g->export_step = EXPORT_FILENAME;
@@ -124,6 +126,17 @@ static bool parse_font(const char *text, uint16_t *out) {
     return true;
 }
 
+static const char *file_part(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+const char *mux_export_suffix(const struct mux *m) {
+    const struct mux_manager *g = m->manager;
+    const char *base = file_part(g->input);
+    return strchr(base, '.') ? "" : export_choices[g->export_kind].filename;
+}
+
 static void trigger_save(struct mux *m, const struct backmux_session_item *item) {
     struct mux_manager *g = m->manager;
     struct export_dialog *dlg = &g->export_dlg;
@@ -154,12 +167,21 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
         snprintf(g->status, sizeof(g->status), "Filename and destination cannot contain control characters.");
         return;
     }
-    if (!g->input[0]) snprintf(g->input, sizeof(g->input), "%s", export_choices[kind].filename);
-    g->cursor = strlen(g->input);
+    const char *base = file_part(g->input);
+    if (!*base || !strcmp(base, export_choices[kind].filename) || !strcmp(base, ".") || !strcmp(base, "..")) {
+        dlg->focus = EXF_FILENAME;
+        snprintf(g->status, sizeof(g->status), "Enter a filename.");
+        return;
+    }
+    char name[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(name, sizeof(name), "%s%s", g->input, mux_export_suffix(m)) != 0) {
+        snprintf(g->status, sizeof(g->status), "Filename is too long.");
+        return;
+    }
     char resolved_dest[BACKMUX_PATH_MAX] = "";
     char full_path[BACKMUX_PATH_MAX];
     if (g->input[0] == '/') {
-        snprintf(full_path, sizeof(full_path), "%s", g->input);
+        snprintf(full_path, sizeof(full_path), "%s", name);
     } else {
         if (!resolve_dest(dlg->dest, resolved_dest, sizeof(resolved_dest))) {
             snprintf(g->status, sizeof(g->status), "Invalid destination folder.");
@@ -168,8 +190,8 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
         size_t dl = strlen(resolved_dest);
         while (dl > 1 && resolved_dest[dl - 1] == '/') dl--;
         int rc = (dl == 1 && resolved_dest[0] == '/')
-                     ? backmux_checked_snprintf(full_path, sizeof(full_path), "/%s", g->input)
-                     : backmux_checked_snprintf(full_path, sizeof(full_path), "%.*s/%s", (int)dl, resolved_dest, g->input);
+                     ? backmux_checked_snprintf(full_path, sizeof(full_path), "/%s", name)
+                     : backmux_checked_snprintf(full_path, sizeof(full_path), "%.*s/%s", (int)dl, resolved_dest, name);
         if (rc != 0) {
             snprintf(g->status, sizeof(g->status), "Output path is too long.");
             return;
@@ -198,6 +220,7 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     else snprintf(font_arg, sizeof(font_arg), "%u", (unsigned)font);
     snprintf(ctrl_arg, sizeof(ctrl_arg), "%u", (unsigned)(dlg->controls & BACKMUX_HTML_CTRL_ALL));
 
+    char views[48];
     char *args[28] = {"manager"};
     size_t n = 1;
     if (m->store->kind == STORE_SYSTEM_MANAGED) args[n++] = "--system";
@@ -207,6 +230,11 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     args[n++] = full_path;
     if (kind <= EXPORT_VIDEO) args[n++] = dlg->crt ? "--crt" : "--no-crt";
     if (kind == EXPORT_HTML) {
+        snprintf(views, sizeof(views), "terminal%s%s%s", dlg->classic ? ",classic" : "",
+                 dlg->studio ? ",studio" : "", dlg->wide ? ",wide" : "");
+        args[n++] = "--views";
+        args[n++] = views;
+        if (!dlg->filter) args[n++] = "--no-filter";
         args[n++] = "--speed";
         args[n++] = speed_arg;
         args[n++] = "--font-size";
@@ -234,8 +262,15 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
 }
 
 static void toggle_field(struct export_dialog *dlg, enum export_field f) {
-    if (f == EXF_CRT) dlg->crt = !dlg->crt;
-    else if (f == EXF_AUTOPLAY) dlg->autoplay = !dlg->autoplay;
+    if (f == EXF_CRT) {
+        dlg->crt = !dlg->crt;
+        if (dlg->crt && !dlg->classic && !dlg->studio && !dlg->wide) dlg->classic = true;
+    } else if (f == EXF_FILTER) dlg->filter = !dlg->filter;
+    else if (f == EXF_CLASSIC || f == EXF_STUDIO || f == EXF_WIDE) {
+        bool *view = f == EXF_CLASSIC ? &dlg->classic : f == EXF_STUDIO ? &dlg->studio : &dlg->wide;
+        *view = !*view;
+        if (!dlg->classic && !dlg->studio && !dlg->wide) dlg->crt = false;
+    } else if (f == EXF_AUTOPLAY) dlg->autoplay = !dlg->autoplay;
     else if (f == EXF_LOOP) dlg->loop = !dlg->loop;
     else {
         uint32_t bit = ctrl_bit(f);

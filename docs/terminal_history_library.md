@@ -41,36 +41,33 @@ that output is available again.
 | HTML | `backmux manager export NAME html recording.html RUN` | A standalone page with a player for one run. |
 | MP4 | `backmux manager export NAME video recording.mp4 RUN` | A video of one run. Requires FFmpeg with the `libx264` encoder. |
 
-The HTML export embeds the selected range: the screens as recorded, and the
-lines of text a program wrote outside a screen. The browser applies recorded
-changes as you play or seek. Lines of text fill the player edge to edge at
-the font size chosen beside Speed, starting at `14` on the CLI (and `32` in
-the Record Manager Save Export dialog) with fixed choices from `8` to `128`
-plus `Fit`. `Fit` scales the terminal width in effect at the current playback
-time, including terminal resizes, to the player's width between 8 px and
-128 px. When no terminal width is stored, `Fit` uses the
-widest line in the recording. Lines reflow when the window, playback width,
-or font size changes. A screen keeps its recorded terminal size and scales
-to fit, so the font size is greyed out while the player shows one.
+The [offline demo](../player-demo/) shows all four displays and a scripted
+opening. In Record Manager, type the filename before the extension. In the
+full Save Export dialog, select the monitors to include and choose whether
+to include search. The dialog always includes Terminal.
 
-HTML exports also include a bidirectional exponential jog control (`-1000×`
-to `-0.001×` reverse, `0` pause at center, `+0.001×` to `+1000×` forward),
-independently hideable player controls (omitted controls take zero layout
-space), configurable initial speed, autoplay, loop, and neutral terminal
-behavior metadata (`data-agent-harness` and `data-mouse-reporting`).
+On the CLI, `--views` selects exactly what ships. Use `--views terminal
+--no-filter` for a small page without search. Use `--views all` for every
+display, or pass a list such as `--views terminal,wide --aspect 16:9`.
+The default includes Terminal and Classic. Classic and Studio have 4:3
+tubes. Wide has a 16:9 tube. Drag the monitor to turn it. The zoom button
+switches between the whole monitor and a close-up of the glass. Settings
+offers finer adjustments. With WebGL disabled, the monitor keeps its
+shape and uses simpler screen effects.
 
-Both HTML and MP4 exports enable the CRT (cathode-ray tube) view by default,
-controlled by `backmux config set export-crt on|off`. HTML exports open with
-the CRT checkbox checked so browsers with WebGL turn the curved tube on at
-load; browsers without WebGL keep the plain view. MP4 exports render the
-same curved tube, scanlines, phosphor glow, RGB color fringes, vignette, and
-rounded dark bezel in C before encoding. Pass `--crt` or `--no-crt` to
-`backmux manager export` to override the setting for one export; `--crt`
-with `--no-crt` is refused with a usage error.
+Recorded screens keep their grid and fit inside the glass. Logical lines
+reflow as the window or font size changes. In Settings choose 8 to 128 px
+or Fit, which uses the recorded terminal width or the widest line when no
+width is recorded. The CLI starts at 14 px and the dialog at 32 px.
+The jog slider pauses at center and runs from 0.01× to 100× in either
+direction. HTML exports also support separate control visibility, speed,
+autoplay, loop and terminal behavior metadata (`data-agent-harness` and
+`data-mouse-reporting`).
 
-A standalone HTML player fills the browser window and keeps the seek slider
-at the bottom. The screen scales to fit when the recording changes terminal
-size. HTML and MP4 render indexed colors with Backmux's terminal palette.
+`backmux config set export-crt on|off` sets the initial CRT preference.
+Use `--crt` or `--no-crt` for a single export. HTML can start in Terminal
+when that view is included. MP4 renders the curved tube, scanlines,
+phosphor glow and bezel before encoding. Both use the Backmux palette.
 
 The HTML player embeds no font. It draws text with fonts installed on the
 viewing system, monospaced text fonts first, then symbol fonts, then the
