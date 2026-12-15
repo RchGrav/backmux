@@ -61,6 +61,20 @@ An absent directory returns an empty list. Other directory errors fail the reque
 The scan skips unreadable files, symbolic links and files above the layout size limit.
 Hosts without the native list adapter still return only the command result.
 
+## Saved layout changes
+
+[`Host::edit_layout`](../crates/backmux-core/src/api/layout.rs) accepts a name and a `LayoutEdit`.
+The [application editor](../crates/backmux-app/src/layout.rs) also handles native CLI and Record Manager changes.
+`Rename` refuses an existing destination. `Remove` deletes the saved file and leaves running panes in place.
+`Default(Some(zone))` assigns a startup zone from 1 to 9. `Default(None)` clears the assignment even after file removal.
+The operation announces its action name before applying the edit. Read the final result after requesting cancellation.
+
+The receipt includes `previous_name`, `name`, `removed`, `changed`, `previous_startup_zone` and `startup_zone`.
+Removal retains the deleted name in the receipt. An unchanged name or zone returns `changed=false`.
+The file and configuration have separate commit points. If the file changed and the setting failed, `startup_update_failed` is true.
+In that case, `startup_zone` is null and the CLI status remains zero. Retry only the setting.
+A standalone default write failure returns `write_failed`. Linked requests run on the selected machine.
+
 ## Resource samples
 
 `process.stats` returns the Docker-compatible row in `data.stats`.

@@ -11,6 +11,8 @@ mod help;
 #[cfg(not(test))]
 mod launch;
 #[cfg(not(test))]
+mod layout;
+#[cfg(not(test))]
 mod log_reader;
 #[cfg(not(test))]
 mod pane_launch;
@@ -92,6 +94,7 @@ mod entry {
         let _ = backmux_core::api::launch::install_worker(super::launch::start);
         let _ = backmux_core::api::install_command_help(super::help::command);
         let _ = backmux_core::api::install_process_source(&super::process::Processes);
+        let _ = backmux_core::api::install_layout_editor(super::layout::edit);
         let _ = backmux_core::api::install_layout_list(super::workspace::list_layouts);
         let _ = backmux_core::api::install_layout_reader(super::workspace::read_layout);
         let _ = backmux_core::api::install_linked_holder(super::workspace::linked_holder);

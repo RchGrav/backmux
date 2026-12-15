@@ -39,6 +39,16 @@ struct bm_layout_row {
 typedef void (*bm_layout_emit)(void *context, const struct bm_layout_row *row);
 int bm_layout_list(bm_layout_emit emit, void *context, char **table);
 
+/* Strings and buffers are borrowed for the call. Both path outputs hold
+ * BACKMUX_PATH_MAX bytes. A null home selects the invoking user's home.
+ * The caller supplies a replacement name for rename, otherwise zone -1
+ * removes a layout and 0..9 clears or sets the default. The message buffer
+ * holds cap bytes. Status 2 means the file changed but the setting failed. */
+int bm_layout_paths(const char *home, char *resolved, char *dir);
+bool bm_layout_file(const char *path, bool require_readable);
+int bm_layout_edit(const char *home, const char *name, const char *replacement,
+                   int zone, char *message, size_t cap);
+
 struct bm_broker_request {
     const char *store, *name, *host, *cwd, *agent, *policy, *role, *system_prompt;
     const char *const *refs, *const *dirs;

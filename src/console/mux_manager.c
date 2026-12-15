@@ -70,7 +70,11 @@ static bool shown(const struct mux_manager *manager, const struct backmux_sessio
     char display[ID_DISPLAY_HEX_LEN + 1], whole[2 * ALIAS_MAX_LEN + 2];
     const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
     mux_links_label(name, item->machine, whole, sizeof(whole)); /* "@pi" shows the Pi's (section 11, rule 4) */
-    name = whole;
+    return mux_manager_matches_filter(manager, whole);
+}
+
+bool mux_manager_matches_filter(const struct mux_manager *manager, const char *name) {
+    if (!manager->filter[0]) return true;
     size_t n = strlen(manager->filter);
     for (const char *at = name; *at; at++) {
         size_t i = 0;

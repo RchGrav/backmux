@@ -116,6 +116,9 @@ void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len) {
     } else if (arrow == 'B' || (len == 1 && key[0] == '\t')) {
         go_to(g, step_field(g, g->form_field, 1));
     } else if (len == 1 && (key[0] == '\r' || key[0] == '\n')) {
+        /* A layout write can fail after the rename commits. Revalidate
+         * the current fields on Enter so the remaining change can retry. */
+        if (g->page == PAGE_LAYOUT) memset(g->form_why, 0, sizeof(g->form_why));
         for (int f = 0; f < g->form_count; f++)
             if (failing(m, f, why, sizeof(why))) {
                 go_to(g, f);

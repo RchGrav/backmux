@@ -104,6 +104,7 @@ struct mux_manager {
 /* The list (mux_manager.c). refresh reads it again and keeps `selected` (an
  * ID) selected, or else the row selected now. */
 void mux_manager_refresh(struct mux *m, const char *selected);
+bool mux_manager_matches_filter(const struct mux_manager *manager, const char *name);
 void mux_manager_reread(struct mux *m);
 void mux_manager_selected(struct mux *m); /* the selection moved: read its details */
 /* Runs backmux with args in cwd (NULL: the terminal's own). The first line

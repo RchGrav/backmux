@@ -3,6 +3,7 @@
  * are read-only. */
 #include "mux_page.h"
 #include "link_lists.h"
+#include "backmux/app.h"
 
 enum { L_NAME, L_ZONE, L_PANES, L_FIELDS };
 static const char *const labels[L_FIELDS] = {"Name", "Startup default", "Panes"};
@@ -69,16 +70,32 @@ static bool save(struct mux *m) {
     char name[ALIAS_MAX_LEN + 1], old[ALIAS_MAX_LEN + 1];
     snprintf(name, sizeof(name), "%.*s", ALIAS_MAX_LEN, g->form_value[L_NAME]);
     snprintf(old, sizeof(old), "%.*s", ALIAS_MAX_LEN, g->page_of);
+    const char *home = backmux_console_home();
+    int field = L_NAME;
     if (!g->page_fixed && strcmp(name, old)) {
-        char *args[] = {"layout", "rename", old, name, NULL};
-        if (!mux_page_run(m, L_NAME, args)) return false;
+        int rc = bm_layout_edit(home, old, name, -1, g->form_why[L_NAME], sizeof(g->form_why[L_NAME]));
+        if (rc == 1) goto refused;
+        g->form_why[L_NAME][0] = 0;
         snprintf(g->page_of, sizeof(g->page_of), "%s", name);
-        mux_layouts_read(m); /* its zone moved with it */
+        if (!mux_manager_matches_filter(g, name)) {
+            snprintf(g->filter, sizeof(g->filter), "%s", name);
+            g->filter_cursor = strlen(g->filter);
+        }
+        mux_layouts_read(m);
+        if (rc == 2) {
+            field = L_ZONE;
+            g->form_before[field][0] = 0;
+            snprintf(g->form_why[field], sizeof(g->form_why[field]),
+                     "Renamed. Startup update failed. Press Enter to retry.");
+            goto refused;
+        }
     }
     char *zone = g->form_value[L_ZONE];
     if (!g->page_fixed && strcmp(zone, g->form_before[L_ZONE])) {
-        char *args[] = {"layout", "default", name, zone_of(zone) ? zone + 5 : "off", NULL};
-        if (!mux_page_run(m, L_ZONE, args)) return false;
+        field = L_ZONE;
+        if (bm_layout_edit(home, name, NULL, zone_of(zone), g->form_why[field], sizeof(g->form_why[field])))
+            goto refused;
+        g->form_why[field][0] = 0;
     }
     snprintf(g->status, sizeof(g->status), g->page_fixed ? "A layout of another machine: nothing here changes it." : "Saved layout %s.",
              name);
@@ -86,6 +103,11 @@ static bool save(struct mux *m) {
     for (size_t i = 0; i < g->count; i++)
         if (g->kinds[i] == MUX_MANAGER_LAYOUT && !g->items[i].machine[0] && !strcmp(g->items[i].name, name)) g->selected = i;
     return true;
+
+refused:
+    g->form_field = field;
+    g->form_cursor = strlen(g->form_value[field]);
+    return false;
 }
 
 const struct page_def mux_page_layout = {"layout", count, label, kind, empty, next, check, hint, save};

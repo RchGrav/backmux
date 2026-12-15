@@ -44,9 +44,10 @@ One page for every record type, in place of the grid (not a box over it):
    Ctrl-O or clicking `[ Browse… ]` opens the Folder Browser (`Select Folder`).
 4. Enter on a page with a failing field does not save: the cursor goes to
    the first failing field.
-5. A save runs the commands the command line runs (`manager set`,
-   `layout`, `remote`), so the page and the command line accept the same
-   values. A refusal at save shows under the field it is for.
+5. The layout page calls the same editor as the CLI. Errors appear under the affected field.
+   If a rename succeeds and the startup update fails, press Enter to retry the startup change.
+   The new name remains in effect even if you close the page.
+   If the new name no longer matches the active filter, the filter follows the new name.
 6. Checks while typing read only this machine: names in use, files,
    folders, and programs on `PATH`. Nothing reaches another machine while
    typing.

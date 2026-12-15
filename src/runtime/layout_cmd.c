@@ -16,15 +16,6 @@ static const char usage[] =
     "usage: backmux layout list | save <name> | load <name>[@<machine>]\n"
     "       backmux layout default <name> <1-9|off> | rm <name> | rename <name> <new-name>\n";
 
-/* The zone (1-9) that loads NAME at start, 0 for none. */
-static int autoload_zone(const char *home, const char *name) {
-    for (int z = 1; z <= 9; z++) {
-        char was[ALIAS_MAX_LEN + 1];
-        if (backmux_autoload_get(home, z, was, sizeof(was)) == 0 && !strcmp(was, name)) return z;
-    }
-    return 0;
-}
-
 static int list_layouts(const char *dir, const char *home, FILE *table, bm_layout_emit emit, void *context) {
     DIR *d = opendir(dir);
     if (!d && errno != ENOENT) return errno;
@@ -157,67 +148,30 @@ static int start_again(const struct backmux_invocation *inv, const struct backmu
     return rc;
 }
 
-/* backmux layout rename OLD NEW: the file and the zone that loads it move to
- * the new name. A terminal that shows the layout keeps showing its panes. */
-static int rename_layout(const struct backmux_invocation *inv, const char *home, const char *dir, const char *old,
-                         const char *name) {
-    char from[BACKMUX_PATH_MAX], to[BACKMUX_PATH_MAX];
-    if (!backmux_valid_alias(old) || !backmux_valid_alias(name)) {
-        fprintf(stderr, "backmux: error: %s is not a valid name: use letters, digits, '-' and '_'\n",
-                backmux_valid_alias(old) ? name : old);
-        return BACKMUX_EXIT_USAGE;
+bool bm_layout_file(const char *path, bool require_readable) {
+    struct stat st;
+    if (!require_readable) {
+        if (lstat(path, &st)) return false;
+        if (!S_ISDIR(st.st_mode)) return true;
+        errno = EISDIR;
+        return false;
     }
-    if (backmux_checked_snprintf(from, sizeof(from), "%s/%s", dir, old) != 0 ||
-        backmux_checked_snprintf(to, sizeof(to), "%s/%s", dir, name) != 0)
-        return 1;
-    if (!backmux_path_exists(from)) {
-        fprintf(stderr, "backmux: error: no layout %s\n", old);
-        return 1;
-    }
-    if (strcmp(old, name) && backmux_path_exists(to)) {
-        fprintf(stderr, "backmux: error: another layout is named %s\n", name);
-        return 1;
-    }
-    int zone = autoload_zone(home, old);
-    /* link, then unlink: a layout saved under the new name since the check
-     * above is refused, not replaced, as rename would replace it */
-    if (strcmp(old, name) && (link(from, to) != 0 || unlink(from) != 0)) {
-        fprintf(stderr, "backmux: error: cannot rename layout %s: %s\n", old,
-                errno == EEXIST ? "another layout has the new name" : strerror(errno));
-        return 1;
-    }
-    if (zone && strcmp(old, name) && backmux_autoload_set(home, name, zone) != 0)
-        fprintf(stderr, "backmux: layout %s was renamed, but its zone could not be moved: %s\n", name, strerror(errno));
-    backmux_sig_note(inv, "Renamed layout %s to %s.\n", old, name);
-    return 0;
+    int fd = backmux_open_owned_file_no_symlink(path, &st);
+    if (fd < 0) return false;
+    close(fd);
+    if (st.st_size <= MAX_LAYOUT_BYTES) return true;
+    errno = EFBIG;
+    return false;
 }
 
-static int layout_default(const struct backmux_invocation *inv, const char *home, const char *dir,
-                          const char *name, const char *value) {
-    int zone = !strcmp(value, "off") ? 0 : -1;
-    if (value[0] >= '1' && value[0] <= '9' && !value[1]) zone = value[0] - '0';
-    if (zone < 0 || !backmux_valid_alias(name)) {
-        fputs(usage, stderr);
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (zone) {
-        char path[BACKMUX_PATH_MAX];
-        struct stat st;
-        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0) return 1;
-        int fd = backmux_open_owned_file_no_symlink(path, &st);
-        if (fd >= 0) close(fd);
-        if (fd < 0 || st.st_size > MAX_LAYOUT_BYTES) {
-            fprintf(stderr, "backmux: error: cannot read layout %s\n", name);
-            return 1;
-        }
-    }
-    if (backmux_autoload_set(home, name, zone) != 0) {
-        fprintf(stderr, "backmux: error: cannot update the default layout: %s\n", strerror(errno));
-        return 1;
-    }
-    if (zone) backmux_sig_note(inv, "%s is the default layout for zone %d.\n", name, zone);
-    else backmux_sig_note(inv, "%s is not a default layout.\n", name);
-    return 0;
+static int edit_layout(const struct backmux_invocation *inv, const char *home, const char *name,
+                       const char *replacement, int zone) {
+    char message[512];
+    int rc = bm_layout_edit(home, name, replacement, zone, message, sizeof(message));
+    if (rc == 1) fprintf(stderr, "backmux: error: %s\n", message);
+    else if (rc == 2) fprintf(stderr, "%s\n", message);
+    else backmux_sig_note(inv, "%s\n", message);
+    return rc == 1 ? 1 : 0;
 }
 
 static int layout_summary(const char *dir, const char *name, char **out) {
@@ -246,7 +200,8 @@ static int layout_summary(const char *dir, const char *name, char **out) {
     return 0;
 }
 
-static int layout_paths(char *home, char *dir) {
+int bm_layout_paths(const char *explicit_home, char *home, char *dir) {
+    if (explicit_home) return backmux_layouts_dir(explicit_home, dir, BACKMUX_PATH_MAX);
     struct backmux_invocation inv;
     return backmux_detect_invocation(&inv, false) || backmux_resolve_home(&inv, home, BACKMUX_PATH_MAX) ||
            backmux_layouts_dir(home, dir, BACKMUX_PATH_MAX) ? EIO : 0;
@@ -254,13 +209,13 @@ static int layout_paths(char *home, char *dir) {
 
 int bm_layout_read(const char *name, char **out) {
     char home[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
-    if (!out || layout_paths(home, dir)) return EIO;
+    if (!out || bm_layout_paths(NULL, home, dir)) return EIO;
     return layout_summary(dir, name, out);
 }
 
 int bm_layout_list(bm_layout_emit emit, void *context, char **table) {
     char home[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
-    if (!table || !emit || layout_paths(home, dir)) return EIO;
+    if (!table || !emit || bm_layout_paths(NULL, home, dir)) return EIO;
     size_t length = 0;
     FILE *mem = open_memstream(table, &length);
     if (!mem) return errno;
@@ -295,8 +250,15 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
     }
     if ((argc == 2 || argc == 3) && !strcmp(verb, "_start"))
         return start_again(inv, user_store, home, dir, name, argc == 3 ? argv[2] : NULL);
-    if (argc == 3 && !strcmp(verb, "rename")) return rename_layout(inv, home, dir, argv[1], argv[2]);
-    if (argc == 3 && !strcmp(verb, "default")) return layout_default(inv, home, dir, name, argv[2]);
+    if (argc == 3 && !strcmp(verb, "rename")) return edit_layout(inv, home, name, argv[2], -1);
+    if (argc == 3 && !strcmp(verb, "default")) {
+        const char *value = argv[2];
+        if (!strcmp(value, "off")) return edit_layout(inv, home, name, NULL, 0);
+        if (value[0] >= '1' && value[0] <= '9' && !value[1])
+            return edit_layout(inv, home, name, NULL, value[0] - '0');
+        fputs(usage, stderr);
+        return BACKMUX_EXIT_USAGE;
+    }
     if (!strcmp(verb, "list") && !name) {
         int rc = list_layouts(dir, home, stdout, NULL, NULL);
         if (rc) fprintf(stderr, "backmux: cannot list saved layouts: %s\n", strerror(rc));
@@ -308,17 +270,7 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
-    char path[BACKMUX_PATH_MAX];
-    if (!linked && backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0) return 1;
-    if (!strcmp(verb, "rm")) {
-        if (unlink(path) != 0) {
-            fprintf(stderr, "backmux: no layout %s\n", name);
-            return 1;
-        }
-        (void)backmux_autoload_set(home, name, 0);
-        backmux_sig_note(inv, "Removed layout %s.\n", name);
-        return 0;
-    }
+    if (!strcmp(verb, "rm")) return edit_layout(inv, home, name, NULL, -1);
     if (strcmp(verb, "save") && strcmp(verb, "load")) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;

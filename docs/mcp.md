@@ -305,6 +305,16 @@ In `pane.list`, a disposable agent interface can display the broker name in `nam
 In that case, `view_name` names the interface process identified by `target`.
 Use the separate `broker` ID to address the agent broker.
 
+## Change a saved layout
+
+Call `layout.rename` with `name` and `new_name`. Pass the returned `data.name` to `layout.show` to inspect the renamed layout.
+Call `layout.rm` with `name` to delete the saved file. Both operations leave running panes in place.
+Use `layout.default` with `name` and a numeric `zone` from 1 to 9 to choose a startup layout.
+Assigning a zone replaces its previous default. Use `"off"` as the zone to clear a layout's assignment.
+
+If `data.startup_update_failed` is true, the file change succeeded. Retry with `layout.default` and `data.name`.
+After a rename, use `data.previous_startup_zone` as the zone. After removal, use `"off"`.
+
 ## Purge the personal store
 
 Call `process.purge` without arguments to remove eligible ended records and unprotected output.

@@ -76,12 +76,25 @@ test_layout_page() {
   wait_screen pgws 'Zone 1' || return 1
   "$BACKMUX_TEST_BIN" send pgws -k C-u --text lr2 || return 1
   wait_screen pgws '! another layout has this name' || return 1
-  "$BACKMUX_TEST_BIN" send pgws -k C-u --text lrn -k Enter || return 1
+  # The layout directory stays writable while the settings directory refuses updates.
+  if [ "$TEST_UID" != 0 ]; then
+    chmod u-w "$HOME/.config/backmux" || return 1
+    local failed=0
+    "$BACKMUX_TEST_BIN" send pgws -k C-u --text lrn -k Enter &&
+      wait_screen pgws 'Startup update failed. Press Enter to retry.' || failed=1
+    chmod u+w "$HOME/.config/backmux" || return 1
+    [ "$failed" = 0 ] && [ -e "$d/lrn" ] && [ ! -e "$d/lr3" ] || return 1
+    "$BACKMUX_TEST_BIN" send pgws -k Enter || return 1
+  else
+    "$BACKMUX_TEST_BIN" send pgws -k C-u --text lrn -k Enter || return 1
+  fi
   wait_screen pgws 'Saved layout lrn.' || return 1
+  wait_screen pgws 'filter lrn' || return 1
+  wait_screen pgws 'Clear default' || return 1
   [ -e "$d/lrn" ] && [ ! -e "$d/lr3" ] || { echo "the page did not rename the layout" >&2; ls "$d" >&2; return 1; }
   out_has 'zone 1 *lrn$' "$BACKMUX_TEST_BIN" layout list || { echo "the zone did not move with the page's rename" >&2; "$BACKMUX_TEST_BIN" layout list >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pgws -k Escape || return 1
-  wait_gone pgws 'filter lr3' || return 1
+  wait_gone pgws 'filter lrn' || return 1
   "$BACKMUX_TEST_BIN" send pgws / lrn -k Enter || return 1
   wait_screen pgws 'Clear default' || return 1
   "$BACKMUX_TEST_BIN" send pgws a || return 1

@@ -2,9 +2,8 @@
  * one page edits one record - a process record, a remote machine, or a
  * layout - in place of the grid. Each field is checked as it is typed,
  * reading only this machine, and a page with a field that fails its check
- * is not saved. A save runs the commands the command line runs, so the page
- * and the command line take the same values; a refusal shows under its
- * field.
+ * is not saved. The layout editor shares the CLI handler. A refusal
+ * appears under the affected field.
  *
  * mux_manager_form.c draws a page and takes its keys; each kind of record
  * gives its fields, checks and save (mux_form_process.c, mux_form_remote.c,
@@ -32,7 +31,7 @@ struct page_def {
     bool (*check)(struct mux *m, int field, char *why, size_t n);
     /* a line about the field, or NULL */
     const char *(*hint)(struct mux *m, int field, char *buf, size_t n);
-    /* runs the commands for the changed fields; false with form_why set on
+    /* applies the changed fields; false with form_why set on
      * the field refused, or status */
     bool (*save)(struct mux *m);
 };

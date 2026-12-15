@@ -5,6 +5,7 @@
  * (docs/linked-workspaces.md, section 8, rule 11). */
 #include "mux_page.h"
 #include "link_lists.h"
+#include "backmux/app.h"
 
 #define LINKED_LAYOUT_ROWS 64
 
@@ -122,8 +123,9 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         manager->removing = true;
         snprintf(manager->status, sizeof(manager->status), "Press d or Delete again to delete layout %s; no process is touched.", name);
     } else if (key[0] == 'd') {
-        char *args[] = {"layout", "rm", name, NULL};
-        if (mux_manager_run(m, NULL, args, NULL, 0)) snprintf(manager->status, sizeof(manager->status), "Deleted layout %s.", name);
+        int rc = bm_layout_edit(home_dir(), name, NULL, -1, manager->status, sizeof(manager->status));
+        if (!rc) snprintf(manager->status, sizeof(manager->status), "Deleted layout %s.", name);
+        if (rc == 2) snprintf(manager->status, sizeof(manager->status), "Layout deleted. Retry backmux layout default %s off.", name);
         mux_manager_reread(m);
     } else if (key[0] == '\r' || key[0] == '\n') {
         const char *why = NULL;

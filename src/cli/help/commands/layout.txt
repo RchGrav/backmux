@@ -19,11 +19,23 @@ in ~/.config/backmux/layouts/.
   load <name>@<machine>
                    load a linked machine's layout: its running terminals
                    are attached here, and nothing starts
-  rm <name>        remove the layout; its zone no longer loads it at start;
-                   no process is touched
+  rm <name>        Delete the saved layout
+                   and its startup default.
+                   Live panes stay open.
   rename <name> <new-name>
-                   give the layout another name; the zone that loads it
-                   at start keeps it
+                   Rename the layout and
+                   move its startup default.
+
+Use 1 to 64 letters, digits, underscores or
+hyphens. A name cannot start with a hyphen
+or match a full Backmux ID.
+
+If the startup update fails, the file change
+stands. Retry the setting with the new name
+and zone after a rename, or the old name and
+off after removal.
+
+  backmux layout default <name> <1-9|off>
 
 save and load act on one terminal: from inside a pane, the terminal that
 pane is in; otherwise the only terminal or, with several, the primary (the

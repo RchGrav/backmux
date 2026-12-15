@@ -337,6 +337,7 @@ impl Runner<'_> {
             "record.runs" => return self.recorded_runs(x),
             "recording.peek" => return self.recorded_frame(x),
             "logs.search" | "layout.show" => return self.records(name, x),
+            "layout.rename" | "layout.rm" | "layout.default" => return self.layout_change(name, x),
             "layout.list" => {
                 if let Some(reply) = self.list_layouts()? {
                     return Ok(reply);
