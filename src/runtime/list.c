@@ -13,7 +13,7 @@
 
 #include "list_rows.h"
 
-static void free_list_rows(struct list_rows *rows) {
+void backmux_free_list_rows(struct list_rows *rows) {
     for (size_t i = 0; i < rows->count; i++) backmux_free_argv_alloc(rows->items[i].argv, rows->items[i].argc);
     free(rows->items);
     rows->items = NULL;
@@ -190,7 +190,8 @@ static int collect_private_cb(const char *id, const char *path, struct backmux_r
         size_t used = strlen(row.status);
         snprintf(row.status + used, sizeof(row.status) - used, " (saved)");
     }
-    if (st == STATE_RUNNING) backmux_observe_run_ports_column(r, row.ports, sizeof(row.ports));
+    /* Native JSON has no ports column. Docker can request both argv and ports. */
+    if (st == STATE_RUNNING && !(w->native && w->json)) backmux_observe_run_ports_column(r, row.ports, sizeof(row.ports));
     if (st == STATE_RUNNING && r->recipe.mode_tty) note_live_tty(w, r);
     if (w->native) observe_native_row(r, &row);
     if (w->json && backmux_copy_argv(&row.argv, r->recipe.argc, r->recipe.argv) != 0) return -1;
@@ -394,27 +395,22 @@ static int collect_system_view(const struct backmux_invocation *inv, const struc
  * one. SYSTEM shows the global store (real for root, redacted for a normal
  * user); USER shows personal processes only, even under sudo; BOTH (-a) unions
  * the two. Every list view carries the USER column. */
-int backmux_cmd_list(const struct backmux_invocation *inv, const struct backmux_store *user_store,
-                  const struct backmux_store *system_store, const char *name_filter,
-                  enum backmux_list_scope scope, bool live_only, bool json) {
+int backmux_collect_list(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                         const struct backmux_store *system_store, const char *name_filter,
+                         enum backmux_list_scope scope, bool live_only, bool json, struct list_rows *rows) {
     if (scope == BACKMUX_LIST_SCOPE_DEFAULT)
         scope = inv->euid_root ? BACKMUX_LIST_SCOPE_SYSTEM : BACKMUX_LIST_SCOPE_USER;
-    struct list_rows rows = {0};
     int rc = 0;
     if (scope != BACKMUX_LIST_SCOPE_USER && /* the system side of SYSTEM and BOTH */
-        collect_system_view(inv, system_store, name_filter, live_only, true, json, &rows) != 0)
+        collect_system_view(inv, system_store, name_filter, live_only, true, json, rows) != 0)
         rc = 3;
     if (rc == 0 && scope != BACKMUX_LIST_SCOPE_SYSTEM) { /* the user side of USER and BOTH */
         int crc = (scope == BACKMUX_LIST_SCOPE_BOTH && inv->euid_root)
-                      ? collect_all_user_stores(name_filter, live_only, json, &rows)
-                      : collect_list_private(user_store, name_filter, live_only, false, true, json, &rows);
+                      ? collect_all_user_stores(name_filter, live_only, json, rows)
+                      : collect_list_private(user_store, name_filter, live_only, false, true, json, rows);
         if (crc != 0) rc = 3;
     }
-    if (rc == 0) {
-        if (rows.count > 1) qsort(rows.items, rows.count, sizeof(rows.items[0]), compare_list_rows);
-        rc = backmux_list_output(&rows, json);
-    }
-    free_list_rows(&rows);
+    if (!rc && rows->count > 1) qsort(rows->items, rows->count, sizeof(rows->items[0]), compare_list_rows);
     return rc;
 }
 
@@ -438,7 +434,7 @@ int backmux_cmd_ps(const struct backmux_invocation *inv, const struct backmux_st
         if (rows.count > 1) qsort(rows.items, rows.count, sizeof(rows.items[0]), compare_list_rows);
         rc = backmux_ps_output(&rows, &opts);
     }
-    free_list_rows(&rows);
+    backmux_free_list_rows(&rows);
     free(filters);
     return rc;
 }

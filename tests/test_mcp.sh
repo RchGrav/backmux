@@ -205,6 +205,7 @@ run_mcp_script() {
 }
 
 test_mcp_actions() {
+  write_public_index_fixture abc12345cafe exited || return 1
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py"
 }
 

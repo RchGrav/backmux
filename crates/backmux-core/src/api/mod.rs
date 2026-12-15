@@ -48,8 +48,9 @@ pub use execution::{Completion, ExecutionId, ExecutionRef, StoreRef};
 pub use logs::{install_log_reader, LogReader, LogSink, LogSnapshot};
 pub use operations::OperationHandle;
 pub use process::{
-    install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessSource,
-    ProcessState, ProcessView, ProcessWatch, ResourceSample, ResourceSampler,
+    install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessScope,
+    ProcessSource, ProcessState, ProcessSummary, ProcessView, ProcessWatch, ResourceSample,
+    ResourceSampler,
 };
 pub use recording::{
     install_renderer, RecordedRun, RecordedRuns, RecordingView, RenderFormat, Renderer,

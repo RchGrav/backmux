@@ -167,7 +167,20 @@ def screens():
     action("process.end", target=target)
     job = action("process.launch", mode="job", argv=["sh", "-c", "exit 17"])["data"]["target"]
     assert action("wait", target=job)["data"]["exit_code"] == 17
-    assert any(t["id"] == target for t in action("process.list", all=True)["data"]["records"])
+    for store, flag in [(None, []), ("user", ["-u"]), ("system", ["-s"]), ("both", ["-a"])]:
+        options = {"store": store} if store else {}
+        listed = action("process.list", all=True, **options)["data"]["records"]
+        assert listed == json.loads(cli("list", "--json", "all", *flag)), store
+        if not store:
+            assert any(t["id"] == target for t in listed)
+        if store in ("both", "system"):
+            public = next(t for t in listed if t["id"] == "abc12345cafe")
+            assert all(public[key] is None for key in ("user", "argv", "command", "shell", "saved", "pid"))
+    named = action("process.list", name="editor")["data"]["records"]
+    assert named == json.loads(cli("list", "--json", "editor"))
+    assert [row["id"] for row in named] == [target]
+    assert action("process.list", name="all")["data"]["records"] == []
+    assert not any(row["id"] == target for row in action("process.list")["data"]["records"])
     assert action("record.show", target=target)["data"]["id"] == target
     runs = action("record.runs", target=target)["data"]["runs"]
     assert runs[0]["recording"] == dict(run=1, process=target, start_ns=str(runs[0]["start_ns"]))

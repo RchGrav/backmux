@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+mod list;
 mod stats;
 mod terminal;
 
@@ -141,6 +142,16 @@ impl ProcessWatch for Watch<'_> {
 }
 
 impl ProcessSource for Processes {
+    fn list(
+        &self,
+        dir: &Path,
+        scope: backmux_core::api::ProcessScope,
+        all: bool,
+        name: Option<&str>,
+    ) -> io::Result<Vec<backmux_core::api::ProcessSummary>> {
+        list::read(dir, scope, all, name)
+    }
+
     fn system_directory(&self) -> Option<std::path::PathBuf> {
         let mut path = [0; 4096];
         unsafe {

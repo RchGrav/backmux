@@ -1,6 +1,8 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
+#include "backmux/app.h"
+#include "backmux/store.h"
 #include "list_rows.h"
 
 enum { ID, USER, TYPE, SHELL, COMMAND, PID, PORTS, SAVED, STATE, NAME, COLS };
@@ -46,22 +48,35 @@ static void string_or_null(const char *p) {
     } else fputs("null", stdout);
 }
 
-static void json_row(const struct list_row *r) {
+static struct bm_process_row project(const struct list_row *row) {
+    return (struct bm_process_row){
+        .id = row->full_id, .name = row->name, .type = row->type,
+        .user = row->redacted ? NULL : row->owner,
+        .shell = row->shell, .command = row->current, .state = row->state,
+        .argv = row->redacted ? NULL : (const char *const *)row->argv,
+        .argc = row->redacted ? 0 : row->argc, .pid = row->pid,
+        .saved = !row->redacted && row->saved, .redacted = row->redacted,
+    };
+}
+
+static void json_row(const struct list_row *row) {
+    struct bm_process_row fields = project(row);
+    const struct bm_process_row *r = &fields;
     fputs("{\"id\":", stdout);
-    string_or_null(r->full_id);
+    string_or_null(r->id);
     fputs(",\"name\":", stdout);
     string_or_null(r->name);
     fputs(",\"type\":", stdout);
     string_or_null(r->type);
     fputs(",\"user\":", stdout);
-    string_or_null(r->redacted ? NULL : r->owner);
+    string_or_null(r->user);
     fputs(",\"shell\":", stdout);
     string_or_null(r->shell);
     fputs(",\"command\":", stdout);
-    string_or_null(r->current);
+    string_or_null(r->command);
     fputs(",\"argv\":", stdout);
     if (r->redacted) fputs("null", stdout);
-    else backmux_write_json_argv(stdout, r->argc, r->argv);
+    else backmux_write_json_argv(stdout, r->argc, row->argv);
     fputs(",\"pid\":", stdout);
     if (r->pid > 1) printf("%ld", (long)r->pid);
     else fputs("null", stdout);
@@ -75,7 +90,7 @@ static void print_cells(const char *const row[COLS], const size_t widths[COLS]) 
     puts(row[NAME]);
 }
 
-int backmux_list_output(const struct list_rows *rows, bool json) {
+static int backmux_list_output(const struct list_rows *rows, bool json) {
     if (json) {
         fputs("[", stdout);
         for (size_t i = 0; i < rows->count; i++) {
@@ -101,4 +116,33 @@ int backmux_list_output(const struct list_rows *rows, bool json) {
         print_cells(d.cells, widths);
     }
     return ferror(stdout) ? 3 : 0;
+}
+
+int backmux_cmd_list(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                     const struct backmux_store *system_store, const char *name_filter,
+                     enum backmux_list_scope scope, bool live_only, bool json) {
+    struct list_rows rows = {0};
+    int rc = backmux_collect_list(inv, user_store, system_store, name_filter, scope, live_only, json, &rows);
+    if (!rc) rc = backmux_list_output(&rows, json);
+    backmux_free_list_rows(&rows);
+    return rc;
+}
+
+int bm_process_list(const char *directory, int scope, bool all, const char *name,
+                    bm_process_emit emit, void *context) {
+    if (!emit || scope < BACKMUX_LIST_SCOPE_DEFAULT || scope > BACKMUX_LIST_SCOPE_BOTH ||
+        (name && !backmux_valid_alias(name))) return EINVAL;
+    struct backmux_store user, system_store;
+    if (backmux_init_user_store_dir(directory, &user) || backmux_init_system_store(&system_store)) return EIO;
+    struct backmux_invocation inv = {.euid_root = geteuid() == 0};
+    struct list_rows rows = {0};
+    int rc = backmux_collect_list(&inv, &user, &system_store, name, scope, !all && !name, true, &rows);
+    if (!rc) {
+        for (size_t i = 0; i < rows.count; i++) {
+            struct bm_process_row fields = project(&rows.items[i]);
+            emit(context, &fields);
+        }
+    }
+    backmux_free_list_rows(&rows);
+    return rc ? EIO : 0;
 }

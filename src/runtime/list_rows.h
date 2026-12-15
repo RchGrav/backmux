@@ -1,5 +1,6 @@
 #ifndef BACKMUX_LIST_ROWS_H
 #define BACKMUX_LIST_ROWS_H
+#include "backmux/runtime.h"
 
 struct list_row {
     char id[ID_STR_LEN];
@@ -32,7 +33,10 @@ struct backmux_ps_options {
     size_t filter_count;
 };
 
-int backmux_list_output(const struct list_rows *rows, bool json);
+int backmux_collect_list(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+                         const struct backmux_store *system_store, const char *name_filter,
+                         enum backmux_list_scope scope, bool live_only, bool json, struct list_rows *rows);
+void backmux_free_list_rows(struct list_rows *rows);
 int backmux_ps_parse(int argc, char **argv, struct backmux_ps_options *opts);
 int backmux_ps_output(const struct list_rows *rows, const struct backmux_ps_options *opts);
 #endif

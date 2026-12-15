@@ -70,6 +70,29 @@ pub enum ProcessView {
     InspectMasked = 3,
 }
 
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum ProcessScope {
+    Default = 0,
+    User,
+    System,
+    Both,
+}
+
+#[derive(Serialize)]
+pub struct ProcessSummary {
+    pub id: String,
+    pub name: Option<String>,
+    pub r#type: Option<String>,
+    pub user: Option<String>,
+    pub shell: Option<String>,
+    pub command: Option<String>,
+    pub argv: Option<Vec<String>>,
+    pub pid: Option<i32>,
+    pub state: String,
+    pub saved: Option<bool>,
+}
+
 /// Native bindings for a host-selected store. A watch listens for record
 /// changes, process exit and the caller's cancellation descriptor.
 pub trait ProcessSource: Sync {
@@ -77,6 +100,13 @@ pub trait ProcessSource: Sync {
     fn system_directory(&self) -> Option<PathBuf> {
         None
     }
+    fn list(
+        &self,
+        dir: &Path,
+        scope: ProcessScope,
+        all: bool,
+        name: Option<&str>,
+    ) -> io::Result<Vec<ProcessSummary>>;
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
     fn terminal(
         &self,
@@ -282,6 +312,45 @@ impl Runner<'_> {
         Ok(Some(Reply::ok(
             serde_json::json!({"ports":ports,"partial":partial,"stdout":stdout,"stderr":"","cli_status":0}),
         )))
+    }
+
+    pub(super) fn process_list(&self, x: &Value) -> Result<Option<Reply>, Reply> {
+        // The sandbox bridge applies a caller-specific ID filter in its child.
+        if self.config.caller_sandbox.sandboxed {
+            return Ok(None);
+        }
+        let Some(source) = self.local_processes("") else {
+            return Ok(None);
+        };
+        self.config.check(&["list".into()]).map_err(denied)?;
+        let user_only = !self.system_allowed() && unsafe { libc::geteuid() } == 0;
+        let scope = match x["store"].as_str() {
+            Some("system" | "both") if user_only => {
+                return Err(Reply::fail(
+                    "access_denied",
+                    "This host only lists the user store.",
+                    "resolve",
+                ))
+            }
+            _ if user_only => ProcessScope::User,
+            Some("user") => ProcessScope::User,
+            Some("system") => ProcessScope::System,
+            Some("both") => ProcessScope::Both,
+            _ => ProcessScope::Default,
+        };
+        let records = source
+            .list(
+                &self.config.store_dir,
+                scope,
+                x["all"] == true,
+                x["name"].as_str(),
+            )
+            .map_err(error)?;
+        let mut data = serde_json::json!({"records":records});
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut data, mask);
+        }
+        Ok(Some(Reply::ok(data)))
     }
 
     pub(super) fn process_info(&self, target: &str, phase: &str) -> Result<Value, Reply> {

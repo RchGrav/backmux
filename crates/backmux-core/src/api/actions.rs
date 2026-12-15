@@ -136,8 +136,11 @@ impl Runner<'_> {
                 options(&mut args, x, &[("name", "--name"), ("cwd", "-w")]);
             }
             "process.list" => {
+                if let Some(result) = self.process_list(x)? {
+                    return Ok(result);
+                }
                 args.extend(["list".into(), "--json".into()]);
-                if x["all"] == true {
+                if x["all"] == true || x["name"] == "all" {
                     args.push("all".into())
                 }
                 if let Some(store) = x["store"].as_str() {

@@ -10,6 +10,19 @@
 struct backmux_store;
 struct backmux_help_view;
 
+/* The caller owns context and the input strings for the call. Each row and
+ * its strings are borrowed until emit returns. Redacted rows omit user,
+ * argv and saved. Scope uses the backmux_list_scope values. */
+struct bm_process_row {
+    const char *id, *name, *type, *user, *shell, *command, *state;
+    const char *const *argv;
+    int argc, pid;
+    bool saved, redacted;
+};
+typedef void (*bm_process_emit)(void *context, const struct bm_process_row *row);
+int bm_process_list(const char *directory, int scope, bool all, const char *name,
+                    bm_process_emit emit, void *context);
+
 /* The name is borrowed for this call. On success free *out with free().
  * The returned text excludes embedded records. Failure returns an errno. */
 int bm_layout_read(const char *name, char **out);
