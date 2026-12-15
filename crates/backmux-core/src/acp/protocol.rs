@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub const JSONRPC_VERSION: &str = "2.0";
-pub const ACP_PROTOCOL_VERSION: u32 = 1;
+pub const ACP_PROTOCOL_VERSION: u32 = ACP_MAX_PROTOCOL_VERSION;
+pub const ACP_LEGACY_VERSION: u32 = 1;
 pub const ACP_MAX_PROTOCOL_VERSION: u32 = 2;
 
 /// Backmux ACP broker error codes.
@@ -15,12 +16,12 @@ pub const ERR_MSG_RATE_LIMIT: i64 = -32003;
 pub const ERR_UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 
 /// Older Backmux brokers reported one number instead of a list.
-pub(crate) fn retry_v2(error: &Value) -> bool {
+pub(crate) fn retry_v1(error: &Value) -> bool {
     let supported = &error["data"]["supported"];
     error["code"] == ERR_UNSUPPORTED_PROTOCOL_VERSION
         && (supported.is_null()
-            || supported == 2
-            || supported.as_array().is_some_and(|versions| versions.iter().any(|v| v == 2)))
+            || supported == 1
+            || supported.as_array().is_some_and(|versions| versions.iter().any(|v| v == 1)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -475,9 +476,10 @@ mod tests {
 
     #[test]
     fn initialize_params_use_v1_schema_fields() {
-        let params = InitializeParams::new(ACP_PROTOCOL_VERSION, "backmux-broker", "0.1.0");
-        let val = serde_json::to_value(&params).unwrap();
-        assert_eq!(val["protocolVersion"], ACP_PROTOCOL_VERSION);
+        let params = InitializeParams::new(ACP_LEGACY_VERSION, "backmux-broker", "0.1.0");
+        let val = params.wire();
+        assert_eq!(val["protocolVersion"], ACP_LEGACY_VERSION);
+        assert_eq!(val["clientCapabilities"]["session"]["configOptions"]["boolean"], json!({}));
         assert!(val.get("info").is_none());
         assert!(val.get("capabilities").is_none());
         assert_eq!(val["clientInfo"]["name"], "backmux-broker");

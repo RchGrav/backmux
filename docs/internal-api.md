@@ -5,6 +5,19 @@ Keep command syntax, MCP framing and interactive drawing in their adapters.
 A call through the shared interface can still start a command.
 The sections below identify those cases and the evidence needed to replace them.
 
+## Agent and conversation identity
+
+Use the broker process record to identify the managed agent. Use a `RunRef` when the caller needs a specific execution.
+Use the `SessionRef` returned by `agent.status` to select historical events or changes.
+It includes the broker record, log segment and harness session ID.
+A harness can reuse its session ID after a clear.
+A controller ID identifies one attached client. Control can move to another client.
+
+The [ACP v2 session protocol](https://agentclientprotocol.com/protocol/v2/session-setup) still identifies a conversation with `sessionId`.
+The [account status response](https://agentclientprotocol.com/protocol/v1/authentication) supplies display information.
+Do not use account labels, email addresses or plan names to authorize operations.
+An operation handle currently belongs to its host. Reconnecting through a different host requires a durable reference where the action supports one.
+
 ## Consolidation record
 
 The [API design](architecture/D-API-design.md),

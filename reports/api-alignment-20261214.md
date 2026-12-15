@@ -314,3 +314,15 @@ The ACP migration guide distinguishes the v2 baseline from experimental operatio
 Follow up on v2-first negotiation, attached-session account updates, login and explicit logout controls. Verify each against the negotiated protocol and advertised methods. Check real package execution under the sandbox separately from the direct status probe. Keep the remote.check and remote.link work queued.
 
 Linux verification passed 46 focused Rust tests, both builds, lint, diff checks and application Clippy. The simulated wrapper showed an active plan with OAuth detail and an inactive API key in ruler PNGs at 80×24 and 48×16. These are fixture labels. The real adapter reported a plan without an explicit OAuth detail. Core Clippy had 11 diagnostics, including the size of RegistryResolution. The picker variant was boxed afterward and cargo check passed.
+
+## ACP version negotiation and identity, December 15
+
+The broker, ACP client, interface, print mode, discovery, evaluation and history now request v2 first. A peer can select v1 directly. Backmux also handles a legacy version rejection with one v1 request when the error permits it. The internal API now sends a versioned greeting to the broker and omits replayFrom for a live v2 join. A signed-out probe that negotiated down without terminal methods reconnects with v1 to discover login methods within its original deadline. The second connection sends no session request.
+
+The installed 0.115.1 adapter selected v2 and advertised two terminal authentication methods and stdio, HTTP and ACP transports for MCP. A read-only v2 query reported the same active plan as v1. These checks involved no login, logout, paid request or session creation. The probe ran directly outside the project directory. We have not tested an actual subscription session under execution protection.
+
+The [migration guide](https://agentclientprotocol.com/protocol/v2/migration) separates the baseline from draft features. [ACP session setup](https://agentclientprotocol.com/protocol/v2/session-setup) requires a conversation ID. [MCP over ACP](https://agentclientprotocol.com/rfds/mcp-over-acp) makes attribution optional for individual tool requests. The shared API keeps broker identity, log segment, execution and controller separate. The draft transport has not been implemented.
+
+Linux verification passed 248 focused Rust tests. The interface session, tool display, first-run, agent registry and MCP action suites passed. First-run passed again after the v1 login reconnect change. A simulated v2 wrapper resolved unknown status with an event. The 48×16 ruler PNG showed active OAuth and inactive key details. Both builds, lint, diff checks and strict application Clippy passed. Strict core Clippy now reports 10 diagnostics. Boxing the picker removed the large enum diagnostic.
+
+Remaining work includes attached-session status updates, account actions, checking v1 agents that need explicit boolean-setting advertisement on downgrade, and additional harness compatibility tests. Keep draft feature negotiation separate from baseline version selection. Continue API consolidation for remote.check and remote.link.

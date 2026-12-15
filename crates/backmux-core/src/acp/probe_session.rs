@@ -5,7 +5,7 @@ use super::{
     lifecycle::{PromptProgress, Support},
     probe::is_auth_required_error,
     probe_io::{read_message, set_nonblock, write_rpc, CancelPipe, ReadErr},
-    protocol::{retry_v2, InitializeParams},
+    protocol::{retry_v1, InitializeParams},
 };
 use serde_json::{json, Value};
 use std::{
@@ -52,12 +52,12 @@ impl Session {
             Scope::IsolatedTest => "backmux-evaluation",
         };
         let deadline = Instant::now() + Duration::from_secs(timeout);
-        let mut version = 1;
+        let mut version = super::protocol::ACP_PROTOCOL_VERSION;
         loop {
             let params = InitializeParams::new(version, name, env!("CARGO_PKG_VERSION")).wire();
             let reply = self.exchange("initialize", params, deadline, None, |_| {})?;
-            if version == 1 && retry_v2(&reply["error"]) {
-                version = 2;
+            if version == 2 && retry_v1(&reply["error"]) {
+                version = 1;
                 continue;
             }
             let result = decode("initialize", reply)?;

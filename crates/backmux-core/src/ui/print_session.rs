@@ -5,7 +5,7 @@ use super::session_config::ConfigOptions;
 use super::{InterfaceConfig, UiError};
 use crate::acp::lifecycle::{PromptProgress, Support};
 use crate::acp::messages::Answer;
-use crate::acp::protocol::{retry_v2, InitializeParams};
+use crate::acp::protocol::{retry_v1, InitializeParams};
 use serde_json::{json, Value};
 
 pub(super) struct PrintOutcome {
@@ -93,10 +93,10 @@ impl Client<'_> {
                     continue;
                 }
                 if let Some(err) = msg.get("error") {
-                    if method == "initialize" && self.protocol == 1 && retry_v2(err) {
-                        self.protocol = 2;
+                    if method == "initialize" && self.protocol == 2 && retry_v1(err) {
+                        self.protocol = 1;
                         let meta = params["_meta"].take();
-                        params = init_params(2, meta);
+                        params = init_params(1, meta);
                         break;
                     }
                     return Err(request_error(err));
@@ -135,7 +135,7 @@ pub(super) fn drive_print_session(
     let mut client = Client {
         conn,
         id: 0,
-        protocol: 1,
+        protocol: crate::acp::protocol::ACP_PROTOCOL_VERSION,
         session_id: String::new(),
         answer: Answer::default(),
         permission_refused: false,
@@ -144,7 +144,7 @@ pub(super) fn drive_print_session(
         return Err(UiError::Message("Unexpected broker handshake.".into()));
     }
     let meta = json!({"backmux":{"role":"controller","owner":true,"client":{"name":cname}}});
-    let init = client.call("initialize", init_params(1, meta.clone()))?;
+    let init = client.call("initialize", init_params(client.protocol, meta.clone()))?;
     client.protocol = Support::from_init(&init).map_err(UiError::Message)?.version;
     client.session_id = init["_meta"]["backmux"]["sessionId"]
         .as_str()

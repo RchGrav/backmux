@@ -20,7 +20,7 @@ use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
     backmux_mcp_bridge_config, backmux_mcp_server_config_with_role, InitializeParams, JsonRpcId,
     JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams,
-    ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION, ERR_UNSUPPORTED_PROTOCOL_VERSION,
+    ACP_LEGACY_VERSION, ACP_PROTOCOL_VERSION, ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
 use crate::acp::transport::resolve_backmux_bin;
 use crate::vault::mask::SecretMasker;
@@ -114,7 +114,7 @@ fn wait_for_agent_response<R: BufRead, W: Write>(
         if let Some(err) = msg.get("error") {
             let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32603);
             let message = super::error::rpc_message(err);
-            if code == ERR_UNSUPPORTED_PROTOCOL_VERSION && !super::protocol::retry_v2(err) {
+            if code == ERR_UNSUPPORTED_PROTOCOL_VERSION && !super::protocol::retry_v1(err) {
                 return Err(AcpError::Protocol(message));
             }
             return Err(AcpError::Rpc { code, message });
@@ -227,7 +227,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         Ok(res) => res,
         Err(AcpError::Rpc { code, .. }) if code == ERR_UNSUPPORTED_PROTOCOL_VERSION => {
             let retry_params = InitializeParams::new(
-                ACP_MAX_PROTOCOL_VERSION,
+                ACP_LEGACY_VERSION,
                 "backmux-broker",
                 env!("CARGO_PKG_VERSION"),
             );

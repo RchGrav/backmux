@@ -13,7 +13,7 @@ use crate::acp::protocol::{
     JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpServerConfig,
     RequestPermissionParams, SessionCancelParams, SessionCloseParams, SessionNewParams,
     SessionNewResult, SessionPromptParams, SessionPromptResult, SessionResumeParams,
-    SessionSteeringParams, SessionUpdateParams, ACP_MAX_PROTOCOL_VERSION, ACP_PROTOCOL_VERSION,
+    SessionSteeringParams, SessionUpdateParams, ACP_LEGACY_VERSION, ACP_PROTOCOL_VERSION,
     ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
 pub use crate::acp::error::AcpError;
@@ -272,6 +272,10 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
                 continue;
             }
             if let Some(err) = resp.error {
+                if method == "initialize" && err.code == ERR_UNSUPPORTED_PROTOCOL_VERSION
+                    && !super::protocol::retry_v1(&json!({"code":err.code,"data":err.data})) {
+                    return Err(AcpError::Protocol(err.message));
+                }
                 return Err(AcpError::Rpc {
                     code: err.code,
                     message: super::error::diagnostic(Some(&err.message), err.data.as_ref()),
@@ -331,7 +335,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             Ok(res) => res,
             Err(AcpError::Rpc { code, .. }) if code == ERR_UNSUPPORTED_PROTOCOL_VERSION => {
                 let retry =
-                    InitializeParams::new(ACP_MAX_PROTOCOL_VERSION, client_name, client_version);
+                    InitializeParams::new(ACP_LEGACY_VERSION, client_name, client_version);
                 self.call_with_handlers(
                     "initialize",
                     Some(retry.wire()),

@@ -20,10 +20,14 @@ Build-order status (section 10) on `dev`:
 | 5 | `msg` to ACP brokers, board, orchestration MCP tools, workflows, watchdog | partly built | Built: `backmux msg` to ACP brokers with durable queue, steering, and `backmux_msg` MCP tool. Missing: board, orchestration tools, JSON/script workflow runner, CI runner, and watchdog. |
 | 6 | Sandbox and permission policies (section 9.5) | partly built | Built: `backmux network ls\|create\|inspect\|rm\|connect\|disconnect`, compiled default allow list and `allow.d` with `exclude_section` filtering, native C Linux (`pivot_root`, namespaces, private `HOME`, harness state & lock-file projection, Landlock, seccomp) and macOS (`sandbox-exec`) sandbox, host-side Rust HTTP/HTTPS/SNI allow-list proxy, live network switching, `-p` port forwarding, named permission policies (`--policy`), sandboxed ACP broker launches (default for `/agent` and `default-agent`) with host-side MCP Unix socket bridge (`backmux mcp --bridge`) and safe fallback to `ask` on kernel sandbox refusal, broker automatic permission answering (`allow_once` only; named-policy `allow` downgrades to `ask` outside a sandbox the policy did not turn off; no-controller `ask` denies immediately), live `_backmux/set_policy` switching with `allow_all` revert on controller detach and event logging, `backmux interface --dangerously-skip-permissions` and `/permissions`, sandboxed terminal harness skip-permission flag injection (exact CLI basenames, conflict-aware, original `argv` preserved for relaunch), and wizard default policy creation. Missing: sandbox options in MCP launch tools and `--sandbox` with `--host` in the shim. |
 
-Every ACP claim on this page was checked on agentclientprotocol.com on
-2026-12-09: the v1 protocol pages, the v2 migration guide, the RFD pages,
-and the RFD updates page. Where a claim depends on an RFD, the RFD's stage
-is named: Draft, Preview, or Completed. ACP v2 as a whole is in Preview.
+## Protocol negotiation
+
+Backmux requests ACP v2 first. An adapter can select v1 in its first reply.
+Older peers that reject v2 with `-32022` can receive one v1 request if their error allows v1.
+A successful connection uses the selected version for subsequent requests.
+The [migration guide](https://agentclientprotocol.com/protocol/v2/migration) distinguishes the v2 baseline from experimental features.
+The broker checks for `capabilities.session.mcp.stdio` before attaching a stdio MCP server to a v2 adapter.
+The [MCP-over-ACP proposal](https://agentclientprotocol.com/rfds/mcp-over-acp) remains a draft.
 
 This page describes two connected parts. The first is a durable process
 that runs an agent over the Agent Client Protocol (ACP). The second is the
@@ -446,16 +450,14 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 
 ## 8. Sign-in and agent install
 
-1. The broker follows the `authMethods` that the agent lists in its
-   `initialize` response: `agent` (the client calls `authenticate`, in v2
-   `auth/login`, and the agent drives the sign-in) and `terminal` (the
-   client runs the agent's own program again with the method's `args` and
-   `env` in a terminal; exit status 0 means success; then the client
-   reconnects). **(decided, 2026-12-08)** Checked on the Authentication
-   page, 2026-12-09: these are the only two types in v1 and v2; custom
-   types start with `_`. To be listed in the ACP registry, an agent must
-   offer at least one of the two, so one implementation serves every
-   registry agent.
+1. Open Providers with **p** in `/agent` to check the selected adapter.
+   The check uses [ACP account status](https://agentclientprotocol.com/rfds/get-auth-state) when advertised.
+   It creates no session. The wizard can try a session when status is inconclusive.
+   A v1 adapter can accept a v2 greeting without seeing the terminal sign-in capability.
+   If sign-in is required and no terminal method was returned, Backmux reconnects with a v1 greeting to discover login methods.
+   The second connection does not create a session.
+   The Rust ACP client supports `authenticate` for v1 and `auth/login` for v2.
+   The picker does not currently invoke these methods or log out an account.
 2. Terminal sign-in rules from the ACP Authentication page that Backmux
    follows:
    - The client builds the command from its own agent configuration; the

@@ -180,6 +180,10 @@ for line in sys.stdin:
     with open('calls', 'a') as f:
         print(req['method'], file=f)
     if req['method'] == 'initialize':
+        if req['params']['protocolVersion'] == 2:
+            assert req['params']['capabilities']['auth']['terminal'] == {}
+            print(json.dumps({'jsonrpc':'2.0','id':req['id'],'error':{'code':-32022,'data':{'supported':[1]}}}),flush=True)
+            continue
         assert req['params']['clientCapabilities']['session']['configOptions']['boolean'] == {}
         caps = {'auth': {'status': {}}} if sys.argv[1] != 'unsupported' else {}
         result = {'protocolVersion': 1, 'agentCapabilities': caps, 'authMethods':[{'id':'login','name':'Browser','args':['private-argument']}]}
@@ -218,9 +222,9 @@ for line in sys.stdin:
             assert!(!json!(r).to_string().contains("private-"));
             let calls = std::fs::read_to_string(cwd.join("calls")).unwrap();
             if mode == "unsupported" {
-                assert_eq!(calls, "initialize\n");
+                assert_eq!(calls, "initialize\ninitialize\n");
             } else {
-                assert_eq!(calls, "initialize\nauth/status\n");
+                assert_eq!(calls, "initialize\ninitialize\nauth/status\n");
                 assert_eq!(r.accounts.len(), 2);
                 assert_eq!(r.accounts[0].label, "Team plan");
                 assert_eq!(r.accounts[0].active, Some(true));

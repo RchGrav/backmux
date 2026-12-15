@@ -20,7 +20,7 @@ use crate::acp::probe_io::{
     read_response_for_id, set_nonblock, wait_stdout_eof, write_rpc, ReadErr, SpawnGate,
 };
 use crate::acp::probe_proc::{spawn_isolated_probe, ProbeGuard};
-use crate::acp::protocol::{retry_v2, InitializeParams};
+use crate::acp::protocol::{retry_v1, InitializeParams};
 use crate::acp::server_sandbox::{SandboxSpawnError, SandboxSpawnFn};
 
 pub use crate::acp::discover::{discover_and_probe_sandboxed, DiscoveredHarness, DiscoveryReport};
@@ -244,9 +244,39 @@ pub fn probe_acp_command_with_sandbox(
 /// Status-only probes stop before session/new, including when status is unknown.
 fn run_probe(
     argv: &[String], env: &[(String, String)], cwd: &Path, timeout: Duration,
-    cancel: &CancelPipe, sandbox: Option<&ProbeSandbox>, mut report: Option<&mut AccountReport>,
+    cancel: &CancelPipe, sandbox: Option<&ProbeSandbox>, report: Option<&mut AccountReport>,
 ) -> SignInState {
     let deadline = Instant::now() + timeout;
+    let mut probe = Probe { argv, env, cwd, deadline, cancel, sandbox, report, downgraded: false };
+    let state = inspect(&mut probe, false);
+    // A v1 agent may accept a v2 greeting while ignoring capabilities.auth.terminal.
+    // Reconnect only when login is needed. Never repeat session/new.
+    if probe.downgraded && !cancel.is_cancelled() && Instant::now() < deadline
+        && matches!(&state, SignInState::SignedOut { auth_methods } if !auth_methods.iter().any(|m| m.kind == "terminal"))
+    {
+        if let SignInState::SignedOut { auth_methods } = inspect(&mut probe, true) {
+            if !auth_methods.is_empty() {
+                return SignInState::SignedOut { auth_methods };
+            }
+        }
+    }
+    state
+}
+
+struct Probe<'a> {
+    argv: &'a [String],
+    env: &'a [(String, String)],
+    cwd: &'a Path,
+    deadline: Instant,
+    cancel: &'a CancelPipe,
+    sandbox: Option<&'a ProbeSandbox>,
+    report: Option<&'a mut AccountReport>,
+    downgraded: bool,
+}
+
+fn inspect(probe: &mut Probe<'_>, login_only: bool) -> SignInState {
+    let Probe { argv, env, cwd, deadline, cancel, sandbox, .. } = *probe;
+    let report = &mut probe.report;
     if cancel.is_cancelled() {
         return SignInState::Unknown("cancelled".into());
     }
@@ -270,8 +300,8 @@ fn run_probe(
     let mut buf = Vec::new();
     let mut next_id = 1u64;
 
+    let mut proto = if login_only { 1 } else { super::protocol::ACP_PROTOCOL_VERSION };
     let init_resp = {
-        let mut proto = 1u32;
         loop {
             let id = next_id;
             next_id += 1;
@@ -298,8 +328,8 @@ fn run_probe(
                 Err(ReadErr::Io(e)) => return SignInState::Unknown(e),
             };
             if let Some(err) = resp.get("error") {
-                if proto == 1 && retry_v2(err) {
-                    proto = 2;
+                if proto == 2 && retry_v1(err) {
+                    proto = 1;
                     continue;
                 }
                 if is_auth_required_error(err) {
@@ -317,12 +347,21 @@ fn run_probe(
         Ok(support) => support,
         Err(message) => return SignInState::Unknown(message),
     };
+    if support.version > proto {
+        return SignInState::Unknown("The adapter selected a higher protocol version than requested.".into());
+    }
+    probe.downgraded = proto == 2 && support.version == 1;
     let auth_methods = parse_auth_methods(init_res);
 
     if let Some(r) = report.as_deref_mut() {
         r.supported = Some(supports_auth_status(init_res));
         r.logout = super::auth::logout_method(init_res, support.version);
         r.methods = auth_methods.iter().map(|m| m.name.clone()).collect();
+    }
+    if login_only {
+        drop(stdin);
+        wait_stdout_eof(stdout_fd, (Instant::now() + CLEAN_EXIT_WAIT).min(deadline), cancel);
+        return SignInState::SignedOut { auth_methods };
     }
     if supports_auth_status(init_res) {
         let id = next_id;

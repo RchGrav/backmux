@@ -153,7 +153,10 @@ impl Session {
         if observe {
             meta["role"] = json!("observer");
         }
-        client.init = client.call("initialize", json!({"_meta":{"backmux":meta}}))?;
+        use crate::acp::protocol::{InitializeParams, ACP_PROTOCOL_VERSION};
+        let mut init = InitializeParams::new(ACP_PROTOCOL_VERSION, "backmux-api", env!("CARGO_PKG_VERSION")).wire();
+        init["_meta"] = json!({"backmux":meta});
+        client.init = client.call("initialize", init)?;
         client.support = Support::from_init(&client.init).map_err(failed)?;
         Ok(client)
     }
@@ -221,10 +224,11 @@ impl Session {
         let session = requested
             .map(|s| json!(s))
             .unwrap_or_else(|| self.session());
-        self.joined = self.call(
-            method,
-            json!({"sessionId":session,"cwd":cwd,"mcpServers":[],"replayFrom":u64::MAX}),
-        )?;
+        let mut params = json!({"sessionId":session,"cwd":cwd,"mcpServers":[]});
+        if self.support.version == 1 {
+            params["replayFrom"] = json!(u64::MAX);
+        }
+        self.joined = self.call(method, params)?;
         Ok(())
     }
     pub fn cancel_activity(&mut self, target: &Value) -> Result<()> {

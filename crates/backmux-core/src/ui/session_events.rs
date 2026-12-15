@@ -7,7 +7,7 @@ use super::session::{blank, notice, Effect, Pending, Session};
 use super::session_errors::format_agent_error_entries;
 use super::session_stream::msg_queued_notice;
 use crate::acp::error::rpc_message;
-use crate::acp::protocol::{retry_v2, ERR_READ_ONLY_OBSERVER};
+use crate::acp::protocol::{retry_v1, ERR_READ_ONLY_OBSERVER};
 
 impl Session {
     pub(super) fn on_update(&mut self, params: &Value) -> Vec<Effect> {
@@ -413,8 +413,8 @@ impl Session {
     pub(super) fn on_error(&mut self, kind: Pending, err: &Value) -> Vec<Effect> {
         let code = err.get("code").and_then(Value::as_i64);
         let message = rpc_message(err);
-        if kind == Pending::Initialize && self.protocol == 1 && retry_v2(err) {
-            self.protocol = 2;
+        if kind == Pending::Initialize && self.protocol == 2 && retry_v1(err) {
+            self.protocol = 1;
             return self.start();
         }
         let mut out = Vec::new();

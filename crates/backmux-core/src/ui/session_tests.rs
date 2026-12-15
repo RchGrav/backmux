@@ -67,7 +67,7 @@ fn joined_v1() -> Session {
     let mut s = Session::new(target(true));
     let init = sends(&s.start());
     assert_eq!(init[0]["method"], "initialize");
-    assert_eq!(init[0]["params"]["protocolVersion"], 1);
+    assert_eq!(init[0]["params"]["protocolVersion"], 2);
     assert_eq!(init[0]["params"]["_meta"]["backmux"]["role"], "controller");
     let init_done = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1,
         "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 3}}}}));

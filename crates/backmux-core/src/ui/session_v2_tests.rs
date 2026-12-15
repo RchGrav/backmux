@@ -12,17 +12,15 @@ fn state(name: &str) -> Value {
 
 fn joined_v2() -> Session {
     let mut s = Session::new(target(true));
-    s.start();
-    let error = json!({"id":1,"error":{"code":-32022,"data":{"supported":[2]}}});
-    let retry = sends(&feed(&mut s, error));
-    let init = &retry[0]["params"];
+    let first = sends(&s.start());
+    let init = &first[0]["params"];
     assert_eq!(init["protocolVersion"], 2);
     assert!(init["info"].is_object() && init["capabilities"].is_object());
     assert!(init.get("clientInfo").is_none());
     let meta = json!({"backmux":{"role":"controller","sessionId":"s1","clientId":3}});
     let join = feed(
         &mut s,
-        json!({"id":2,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"2"},
+        json!({"id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"2"},
             "capabilities":{"session":{}},"_meta":meta}}),
     );
     assert_eq!(sends(&join)[0]["params"]["replayFrom"]["type"], "start");
@@ -30,7 +28,7 @@ fn joined_v2() -> Session {
     feed(&mut s, state("idle"));
     feed(
         &mut s,
-        json!({"id":3,"result":{"sessionId":"s1","_meta":meta}}),
+        json!({"id":2,"result":{"sessionId":"s1","_meta":meta}}),
     );
     s
 }
@@ -62,7 +60,7 @@ fn cancel_an_accepted_prompt_and_keep_background_work_visible() {
     let mut s = joined_v2();
     s.prompt("start");
     feed(&mut s, event(json!({"type":"turn_started"})));
-    feed(&mut s, json!({"id":4,"result":{"messageId":"m"}}));
+    feed(&mut s, json!({"id":3,"result":{"messageId":"m"}}));
     assert!(s.is_turn_running());
     feed(&mut s, state("requires_action"));
     assert_eq!(
@@ -107,7 +105,7 @@ fn idle_before_insertion_reply_reports_error_once() {
     assert!(format!("{out:?}").contains("Test error"));
     let err = event(json!({"type":"turn_ended","stopReason":"error","error":"Test error"}));
     assert!(feed(&mut s, err).is_empty());
-    assert!(feed(&mut s, json!({"id":4,"result":{"messageId":"m"}})).is_empty());
+    assert!(feed(&mut s, json!({"id":3,"result":{"messageId":"m"}})).is_empty());
     assert!(!s.is_turn_running());
 }
 
@@ -135,15 +133,16 @@ fn transferred_v1_control_can_cancel_and_queue_for_another_clients_turn() {
 
 #[test]
 fn never_switch_to_an_unknown_version_or_loop_on_a_mismatch() {
-    for supported in [json!(2), json!([1, 2]), json!([3])] {
+    for supported in [json!(1), json!([1]), json!([2]), json!([3]), json!([])] {
         let mut s = Session::new(target(true));
         s.start();
         let error = |id| json!({"id":id,"error":{"code":-32022,"data":{"supported":supported}}});
         let retry = sends(&feed(&mut s, error(1)));
-        if supported == json!([3]) {
+        if supported != json!(1) && supported != json!([1]) {
             assert!(retry.is_empty());
         } else {
-            assert_eq!(retry[0]["params"]["protocolVersion"], 2);
+            assert_eq!(retry[0]["params"]["protocolVersion"], 1);
+            assert!(retry[0]["params"]["clientCapabilities"].is_object());
             assert!(sends(&feed(&mut s, error(2))).is_empty());
         }
         assert!(s.startup_error_shown());
@@ -161,7 +160,7 @@ fn reconcile_prompt_by_id_even_if_an_identical_peer_message_arrives_first() {
     for early in [true, false] {
         let mut s = joined_v2();
         let mut out = printed(&s.prompt("check"));
-        let response = json!({"id":4,"result":{"messageId":"local"}});
+        let response = json!({"id":3,"result":{"messageId":"local"}});
         let peer = message("user_message", "peer", json!([{"text":"check"}]));
         let local = message("user_message", "local", json!([{"text":"check"}]));
         if early {

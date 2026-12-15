@@ -105,7 +105,7 @@ impl Session {
             legacy_route: None,
             gateway: None,
             target,
-            protocol: 1,
+            protocol: crate::acp::protocol::ACP_PROTOCOL_VERSION.into(),
             standard_v2: false,
             session_id: String::new(),
             client_id: None,

@@ -454,3 +454,37 @@ fn timeout_kills_setsid_detached_grandchild_via_subreaper() {
     );
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn downgraded_sign_in_discovers_terminal_methods_on_a_new_v1_connection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let script = tmp.path().join("legacy.py");
+    make_script(&script, r#"#!/usr/bin/env python3
+import json,sys
+initialized=False
+for line in sys.stdin:
+    msg=json.loads(line)
+    if msg['method']=='initialize':
+        assert not initialized
+        initialized=True
+        params=msg['params']
+        version=params['protocolVersion']
+        methods=[]
+        if version==1:
+            assert params['clientCapabilities']['auth']['terminal']
+            methods=[{'type':'terminal','id':'login','name':'Login','args':['signin']}]
+        result={'result':{'protocolVersion':1,'agentCapabilities':{},'authMethods':methods}}
+        event=str(version)
+    else:
+        assert msg['method']=='session/new'
+        event='session'
+        result={'error':{'code':-32000,'message':'Authentication required'}}
+    with open('trace','a') as f:
+        print(event,file=f)
+    print(json.dumps(dict(jsonrpc='2.0',id=msg['id'],**result)),flush=True)
+"#);
+    let state = probe_acp_command(&[script.display().to_string()], &[], tmp.path(),
+        Duration::from_secs(3), &CancelPipe::new().unwrap());
+    assert!(matches!(state, SignInState::SignedOut { auth_methods } if auth_methods[0].args == ["signin"]));
+    assert_eq!(fs::read_to_string(tmp.path().join("trace")).unwrap(), "2\nsession\n1\n");
+}
