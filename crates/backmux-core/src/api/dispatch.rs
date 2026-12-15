@@ -278,7 +278,7 @@ impl Host {
         Ok(runner.typed(action, &args).unwrap_or_else(|r| r))
     }
 
-    fn background(
+    pub(super) fn background(
         &mut self,
         run: impl FnOnce(&Runner<'_>) -> Result<Reply, Reply> + Send + 'static,
     ) -> Result<Reply, Error> {

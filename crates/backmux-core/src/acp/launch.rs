@@ -1,68 +1,102 @@
 //! A durable broker outlives the client that asks Backmux to start it.
 use super::records::is_valid_record_alias;
-use crate::executable::backmux_output;
+use crate::api::launch::{operator_broker, BrokerLaunch, BrokerPlan, BrokerReceipt};
 use std::path::Path;
 
-/// Starts a broker with `backmux acp --serve --role operator` and returns its
-/// record ID plus an optional notice when an in-use alias fell back to session
-/// display name only.
+pub struct OperatorBroker<'a> {
+    pub store: &'a Path,
+    pub cwd: &'a Path,
+    pub harness: &'a str,
+    pub command: &'a [String],
+    pub policy: Option<&'a str>,
+    pub sandbox: Option<bool>,
+    pub session_name: Option<&'a str>,
+    pub add_dirs: &'a [String],
+}
+
+/// An occupied process alias can still serve as the session display name.
+/// Retry only when the native reservation rejected that alias.
 pub fn start_broker(
-    harness: &str,
-    command: &[String],
-    cwd: &Path,
-    policy: Option<&str>,
-    sandbox_mode: Option<bool>,
-    session_name: Option<&str>,
-    add_dirs: &[String],
-) -> Result<(String, Option<String>), String> {
-    let valid_alias = session_name.filter(|s| is_valid_record_alias(s));
-    let build_args = |use_alias: bool| {
-        let mut args = vec!["acp", "--serve", "--role", "operator", "--agent", harness];
-        if use_alias {
-            if let Some(name) = valid_alias {
-                args.push("--name");
-                args.push(name);
-            }
-        }
-        if let Some(pol) = policy.filter(|s| !s.is_empty()) {
-            args.push("--policy");
-            args.push(pol);
-        }
-        match sandbox_mode {
-            Some(true) => args.push("--sandbox"),
-            Some(false) => args.push("--no-sandbox"),
-            None => {}
-        }
-        for dir in add_dirs {
-            if !dir.is_empty() {
-                args.push("--add-dir");
-                args.push(dir.as_str());
-            }
-        }
-        if !command.is_empty() {
-            args.push("--");
-            args.extend(command.iter().map(String::as_str));
-        }
-        args
+    request: OperatorBroker<'_>,
+) -> Result<(BrokerReceipt, Option<String>), String> {
+    let alias = request.session_name.filter(|s| is_valid_record_alias(s));
+    let launch = |name: Option<&str>| {
+        operator_broker(
+            request.store,
+            request.cwd,
+            BrokerLaunch {
+                operator: true,
+                plan: BrokerPlan {
+                    harness: Some(request.harness.to_owned()),
+                    command: request.command.to_owned(),
+                    name: name.map(str::to_owned),
+                    ..Default::default()
+                },
+                policy: request.policy.filter(|s| !s.is_empty()).map(str::to_owned),
+                sandbox: request.sandbox,
+                dirs: request
+                    .add_dirs
+                    .iter()
+                    .filter(|dir| !dir.is_empty())
+                    .cloned()
+                    .collect(),
+                ..Default::default()
+            },
+        )
     };
-    let mut alias_note = None;
-    let out = match backmux_output(&build_args(true), cwd) {
-        Ok(o) => o,
-        Err(_) if valid_alias.is_some_and(|a| backmux_output(&["inspect", a], cwd).is_ok()) => {
-            if let Some(a) = valid_alias {
-                alias_note = Some(format!(
-                    "Record alias '{a}' is already in use; kept '{a}' as the session name only."
-                ));
-            }
-            backmux_output(&build_args(false), cwd)?
-        }
-        Err(e) => return Err(e),
+    with_alias(alias, launch)
+}
+
+fn with_alias<T>(
+    alias: Option<&str>,
+    mut launch: impl FnMut(Option<&str>) -> Result<T, crate::api::Reply>,
+) -> Result<(T, Option<String>), String> {
+    let message = |reply: crate::api::Reply| {
+        let text = reply.body["error"]["message"]
+            .as_str()
+            .unwrap_or("Could not start the broker.")
+            .trim();
+        text.strip_prefix("backmux: error: ")
+            .unwrap_or(text)
+            .to_owned()
     };
-    let id = out
-        .lines()
-        .next()
-        .map(|l| l.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| "backmux acp --serve printed no ID".to_string())?;
-    Ok((id, alias_note))
+    match (alias, launch(alias)) {
+        (_, Ok(receipt)) => Ok((receipt, None)),
+        (Some(name), Err(reply)) if reply.body["error"]["code"] == "name_taken" => {
+            let note = format!(
+                "Record alias '{name}' is already in use. Kept '{name}' as the session name only."
+            );
+            launch(None)
+                .map(|receipt| (receipt, Some(note)))
+                .map_err(message)
+        }
+        (_, Err(reply)) => Err(message(reply)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_alias;
+    use crate::api::Reply;
+
+    #[test]
+    fn retry_only_a_rejected_alias() {
+        for code in [
+            "command_failed",
+            "access_denied",
+            "launch_unknown",
+            "name_taken",
+        ] {
+            let mut attempts = Vec::new();
+            let result = with_alias(Some("review"), |alias| {
+                attempts.push(alias.map(str::to_owned));
+                if alias.is_none() {
+                    return Ok(());
+                }
+                Err(Reply::fail(code, "launch failed", "agent.start"))
+            });
+            assert_eq!(result.is_ok(), code == "name_taken");
+            assert_eq!(attempts.len(), if code == "name_taken" { 2 } else { 1 });
+        }
+    }
 }

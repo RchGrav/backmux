@@ -285,9 +285,3 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
                           const char *agent, const char *session_id, const char *role, bool use_vault, int argc, char **argv);
 #define ACP_MAX_SECRET_REFS 64
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv);
-int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host,
-                               const char *cwd, const char *agent, const char *policy, const char *role,
-                               const char *system_prompt,
-                               int sandbox_mode, bool use_vault, const char *const *refs, int ref_count,
-                               const char *const *add_dirs, int add_dir_count,
-                               int argc, char **argv);

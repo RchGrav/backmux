@@ -423,3 +423,21 @@ fn saved_provider_and_route_fields_allow_absent_values_and_fractional_budgets() 
         json!([])
     );
 }
+
+#[test]
+fn routed_launch_describes_continuations_and_checks_consent_before_acceptance() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Application::new(dir.path().into());
+    let method = "bmux.connections.create";
+    let spec = app.describe(method).unwrap();
+    assert_eq!(spec["background"], true);
+    for (index, next) in ["bmux.sessions.attach", "bmux.connections.inspect"].iter().enumerate() {
+        let link = &spec["resultLinks"][index];
+        assert_eq!(link["action"], *next);
+        assert_eq!(link["arguments"]["broker"], "data.broker");
+        assert_eq!(link["lifetime"], "process");
+        assert_eq!(app.describe(next).unwrap()["inputSchema"]["required"], json!(["broker"]));
+    }
+    let live = json!({"id":"codex-acp","route":{"provider":"p","model":"m"}});
+    assert!(app.dispatch(method, live, Some(true)).unwrap_err().contains("confirmed"));
+}

@@ -49,7 +49,17 @@ The worker writes a bounded receipt before foreground output. Background recall 
 
 All 48 Rust API tests, ten local Linux suites, four overlapping offline container suites and `make lint` passed. Container cases included both system and personal recall. Strict Clippy still reported 11 diagnostics outside the changed files. Cancellation with an interactive terminal, remote recall and macOS behavior remain unverified.
 
-Next, align broker launch across native, MCP and bmux paths. Review the alias fallback in `acp/launch.rs`, which currently checks for an existing name after any launch failure. Preserve the broker's independent lifetime and separate process and session identities. Messaging, other mutations and shared error contracts remain open.
+## Broker publication checkpoint
+
+The native interface, MCP, delegation and routed bmux connections use the shared broker service. The worker sends a typed request to the existing native launcher. The CLI uses the same broker preparation function. Both paths retain the separate durable `acp _serve` process. The intermediate `server` command and broker ID parsing are gone from these paths.
+
+Only `name_taken` triggers an alias retry. A test counted attempts for name conflicts, policy denial, command failure and uncertain publication. The native interface at 100×28 showed the alias notice, controller state, sandbox status and reply in a ruler PNG. The first manual run placed the simulated harness outside the visible project. Moving the fixture into the project allowed the agent to start.
+
+An offline routed connection exposed the broker ID under `session` on inspection. List and inspection replies now include `broker`. The legacy field and stored format remain unchanged. A fresh client attached after the launcher closed. The returned harness session ID differed from the broker ID.
+
+Verification passed 54 focused Rust tests, four final shell cases, the policy bridge suite and the native interface session suite. Earlier checks in this pass also covered 80×24 and 120×40 sessions, message delivery and control transfer. Tests used simulated adapters, a local linked transport and offline routing. Strict Clippy reported the same 11 diagnostics as before. Live provider calls, physical remote hosts, macOS, successful background routed creation and root broker selection need further verification.
+
+Next, consolidate message delivery, received messages and the remaining pane request in delegation. Preserve the published broker reference when later work fails or the client cancels. Review native interface cancellation cleanup and the other process mutations in the baseline inventory.
 
 ## Deferred agent interface and sandbox work
 

@@ -200,7 +200,7 @@ fn service(name: &str) -> Result<&'static Value, Error> {
                         json!({
                             "name":name,"group":group,"description":description,
                             "inputSchema":input,"example":example,"returns":returns,
-                            "background":name == "bmux.compatibility.test"
+                            "background":matches!(name, "bmux.compatibility.test" | "bmux.connections.create")
                         }),
                     )
                 })
@@ -224,7 +224,14 @@ pub(super) fn describe(config: &Config, name: &str) -> Result<Value, Error> {
         description["group"] = json!("sessions");
         return Ok(description);
     }
-    Ok(service(name)?.clone())
+    let mut spec = service(name)?.clone();
+    if name == "bmux.connections.create" {
+        spec["resultLinks"] = json!([
+            {"action":"bmux.sessions.attach","lifetime":"process","arguments":{"broker":"data.broker"}},
+            {"action":"bmux.connections.inspect","lifetime":"process","arguments":{"broker":"data.broker"}}
+        ]);
+    }
+    Ok(spec)
 }
 
 fn object(required: &[&str], properties: Value) -> Value {
@@ -342,7 +349,7 @@ fn definition(method: &str) -> (Value, Value, &'static str) {
             let mut props = json!({"id":text,"route":route,"confirmed":confirmed});
             let returns = if method.ends_with(".create") {
                 props["directory"] = text;
-                "broker ID"
+                "Broker process ID, execution reference, pid, system_store and records_exit. Attach to obtain the ACP session ID."
             } else {
                 "compatibility report"
             };

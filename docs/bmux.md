@@ -97,7 +97,7 @@ The typed `Snapshot::query` supports agent and model searches without network ac
 | `providers.test` | Send a billable direct check to a built-in `provider` and `model` with `confirmed`. Uses the default vault name. |
 | `models.list`, `models.refresh`, `models.inspect` | Supply `provider`. Filter with `search`, `tools` and `sort` set to `price`. Inspect requires `model`. |
 | `credentials.list` | List vault names and masked previews. |
-| `connections.list`, `connections.inspect` | Read saved route records, newest first. Inspect requires the exact `broker` ID. The saved session must match the file name. |
+| `connections.list`, `connections.inspect` | Read saved route records, newest first. Inspect requires the exact `broker` ID. The saved broker ID must match the file name. |
 | `connections.create`, `compatibility.test` | Supply agent `id` and `route`. Live requests require `confirmed`. Create accepts `directory`. Live tests require `route.budget`. |
 | `compatibility.list`, `usage.list`, `usage.summary` | Read results, usage records or live token totals and known USD estimates. The lists accept `offset` and `limit`. |
 | `sessions.list`, `sessions.inspect`, `sessions.attach`, `sessions.load` | List live brokers or supply `broker`. Load also requires `session`. |
@@ -121,7 +121,10 @@ backmux bmux bmux.sessions.close '{"broker":"BROKER"}'
 backmux end BROKER
 ```
 
-Creation returns an object such as `{"broker":"c558d768d5a7"}`.
+Creation returns `broker`, `execution`, `pid`, `system_store` and `records_exit`.
+Use `broker` to identify the process. Use `sessions.attach` to take control and obtain the harness session ID.
+Saved connections expose the broker ID as `broker` and retain `session` as a compatibility alias.
+Use the session ID from attachment for session operations.
 A completed prompt returns `status` equal to `ok` and a stop reason in `data.result.stopReason`.
 An event page includes `cursor` and `data.events`. Each event carries a direction and an ACP message.
 Use `session/update` events for text and tool activity. A prompt call waits for completion.

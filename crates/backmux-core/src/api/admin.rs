@@ -83,8 +83,7 @@ impl Runner<'_> {
         let mut args = vec![];
         if name == "sandbox.launch" {
             let agent = x["kind"] == "agent";
-            let nested = self
-                .config
+            self.config
                 .action(if agent {
                     "agent.start"
                 } else {
@@ -106,19 +105,7 @@ impl Runner<'_> {
                     "Use a named policy for ACP network and filesystem settings.",
                 ));
             }
-            if let Some(p) = &isolation.policy {
-                args.extend(["--policy".into(), p.clone()])
-            }
-            if isolation.enabled() {
-                args.push("--sandbox".into())
-            } else if isolation.sandbox == Some(false) {
-                args.push("--no-sandbox".into())
-            }
-            let launch = Runner {
-                isolation: Some(&args),
-                ..*self
-            };
-            return launch.typed(nested, &x["launch"]);
+            return self.broker_action(&x["launch"], Some(isolation));
         }
         if name == "sandbox.inspect" {
             let t = x["target"].as_str().unwrap();

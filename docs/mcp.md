@@ -37,6 +37,17 @@ If Backmux supplies its MCP server, the preference comes first, followed by a bl
 The broker sends these instructions when it creates, loads, resumes or clears a session.
 If the harness lacks support, the broker warns on standard error and omits custom instructions. User messages stay unchanged.
 
+## Start and attach to a broker
+
+`agent.start` returns `data.broker`, `data.execution`, `data.pid`, `data.system_store` and `data.records_exit`.
+The receipt confirms publication of the broker process. Harness initialization can still fail.
+Pass `data.broker` to `process.observe` as `target` to check the process.
+Pass it to `agent.attach` as `broker` to take control and obtain the harness session ID.
+Attaching can transfer control from another client.
+
+`sandbox.launch` with `kind=agent` returns the same receipt.
+When `agent.delegate` starts a broker, check the broker and pane results even if message delivery fails.
+
 ## Discover and call actions
 
 Send one JSON-RPC message per line over standard input. Start with `initialize`, then send `notifications/initialized`. Use `tools/list` for the tool definitions.

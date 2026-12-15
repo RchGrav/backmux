@@ -22,7 +22,7 @@ A method count alone cannot measure process launches.
 | 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Check remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
 | 2. Discovery | The action catalog supplies schemas, examples and descriptions. Selected actions describe result lifetimes and [related calls](mcp.md#reuse-a-result). Session aliases inherit those links. Accepted operations include the next read request. | Describe additional result variants and permissions. Repeat the discovery measurements. |
 | 3. Console transaction | Local step, input, screen waits, capture and resize use the broker directly. The CLI and the service share saved screen matching and rendering. | Move the remaining CLI request encoding into the same service. Check older brokers, public records and reconnects. |
-| 4. Launch and wait | Creation returns a record identity. Local launch, start, restart and recall return execution references. Exit waits use record and process events. | Extend publication receipts to agent launches. Verify remote recovery separately. |
+| 4. Launch and wait | Creation returns a record identity. Local launch, start, restart, recall and broker creation return execution references. Exit waits use record and process events. | Verify remote recovery and mixed store selection for brokers. |
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
 | 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
 
@@ -127,6 +127,26 @@ After the worker exits, a broker, waiter or restart supervisor can continue runn
 A service without exit tracking can have no resident helper.
 The direct MCP server can also resolve the root-managed store when running as root.
 Embedded hosts default to their selected personal store.
+
+### Broker launch and attachment
+
+[`Host::start_broker`](../crates/backmux-core/src/api/launch/broker.rs) accepts a `BrokerPlan` and returns a `BrokerReceipt`.
+The receipt identifies the broker process and its execution. Attach separately to obtain the harness session ID.
+The native interface, routed connections, MCP and delegation share the isolated worker.
+The host supplies the operator role, administrative settings or inherited delegation policy independently of public launch arguments.
+Only a rejected process alias triggers an interface retry without that alias.
+
+The [native adapter](../src/cli/launch_adapter.c) and `backmux acp --serve` share policy checks and launch the server record directly.
+The saved command runs `acp _serve` so the broker can outlive the caller.
+The interface still uses commands for cleanup after a cancelled startup.
+Delegation still uses commands to request a pane and deliver the message.
+
+`Application::dispatch` accepts a background request for `bmux.connections.create`.
+Use the same application's operation handle to follow completion.
+The bmux CLI keeps its foreground result format.
+Saved connection reports include `broker` and the legacy `session` alias for the same process ID.
+
+### Terminal transactions
 
 The [terminal service](../crates/backmux-core/src/api/terminal.rs) accepts typed input, conditions and capture options.
 `Host::step` returns delivery evidence independently of the wait and capture results.

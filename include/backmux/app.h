@@ -39,6 +39,17 @@ struct bm_layout_row {
 typedef void (*bm_layout_emit)(void *context, const struct bm_layout_row *row);
 int bm_layout_list(bm_layout_emit emit, void *context, char **table);
 
+struct bm_broker_request {
+    const char *store, *name, *host, *cwd, *agent, *policy, *role, *system_prompt;
+    const char *const *refs, *const *dirs;
+    char **argv;
+    int ref_count, dir_count, argc, sandbox_mode;
+    bool vault, allow_system;
+};
+/* The worker owns the request, arrays and strings until return. The
+ * publication callback borrows the broker's process record for one call. */
+int bm_launch_broker(const struct bm_broker_request *request, void *context);
+
 /* One isolated launch. The worker owns every string and null-terminated
  * array through bm_launch_start. The callback borrows the publication for
  * one call after publication or when reporting an existing execution. */

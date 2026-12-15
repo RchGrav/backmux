@@ -47,6 +47,13 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
 int backmux_cmd_connect_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv);
 /* backmux acp --host NAME [--cwd DIR] [--] COMMAND...: an editor's ACP
  * session with the agent harness COMMAND on machine NAME (remote_acp.c). */
-int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv);
+struct bm_broker_request;
+typedef int (*backmux_broker_start)(const struct backmux_invocation *, const struct bm_broker_request *,
+                                    int, char **, void *);
+/* The callback borrows the validated broker arguments until it returns. */
+int backmux_prepare_broker(const struct backmux_invocation *inv, const struct backmux_store *store,
+                           const struct bm_broker_request *request, backmux_broker_start start, void *context);
+int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc,
+                           char **argv, backmux_broker_start start);
 
 #endif

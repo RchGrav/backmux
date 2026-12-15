@@ -14,6 +14,9 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+mod broker;
+pub(crate) use broker::operator_broker;
+pub use broker::{BrokerLaunch, BrokerPlan, BrokerReceipt};
 mod retained;
 pub use retained::{RecallResult, RetainedAction, StartReceipt};
 mod worker;
@@ -194,6 +197,7 @@ pub struct CreateReceipt {
 
 #[derive(Serialize, Deserialize)]
 pub enum Plan {
+    Broker(Box<BrokerLaunch>),
     Retained {
         process: ProcessRef,
         store: StoreRef,
@@ -218,6 +222,7 @@ pub struct Request {
 impl Request {
     pub fn validate(&self) -> Result<(), Reply> {
         match &self.plan {
+            Plan::Broker(launch) => launch.validate()?,
             Plan::Retained { store, system, .. } => {
                 let allowed = if *system {
                     self.allow_system

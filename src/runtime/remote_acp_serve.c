@@ -1,6 +1,7 @@
 /* runtime/remote_acp_serve.c - durable headless ACP broker server (`acp _serve`,
  * `acp --serve` server record launch, and stdio broker fallback). */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/console.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
@@ -374,39 +375,34 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     return exit_code;
 }
 
-/* backmux acp --serve: starts the broker as a server record, `backmux server
- * [--name NAME] -- backmux acp _serve ...`, so list, logs and end treat it as
- * any server. backmux server prints the record's ID. */
-int remote_acp_serve_as_record(const struct backmux_store *store, const char *name, const char *host,
-                               const char *cwd, const char *agent, const char *policy, const char *role,
-                               const char *system_prompt,
-                               int sandbox_mode, bool use_vault, const char *const *refs, int ref_count,
-                               const char *const *add_dirs, int add_dir_count,
-                               int argc, char **argv) {
+/* Only the durable broker needs an executable command. The CLI and worker
+ * pass its saved recipe to the native server launcher directly. */
+int backmux_prepare_broker(const struct backmux_invocation *inv, const struct backmux_store *store,
+                           const struct bm_broker_request *q, backmux_broker_start start, void *context) {
+    const char *host = q->host, *cwd = q->cwd, *policy = q->policy;
+    int sandbox_mode = q->sandbox_mode, add_dir_count = q->dir_count;
+    if (add_dir_count > BACKMUX_SANDBOX_MAX_MOUNTS || q->ref_count > ACP_MAX_SECRET_REFS ||
+        (!q->agent && !q->argc)) return BACKMUX_EXIT_USAGE;
+    if (host && sandbox_mode == 1) {
+        fprintf(stderr, "backmux: error: --sandbox cannot be combined with --host yet\n");
+        return BACKMUX_EXIT_USAGE;
+    }
+    if (!host && !policy && sandbox_mode != 0) policy = "default";
+    if (host && cwd && cwd[0] != '/') {
+        fprintf(stderr, "backmux: error: --cwd needs an absolute path, as ACP does\n");
+        return BACKMUX_EXIT_USAGE;
+    }
     if (backmux_console_fallback_selected()) {
         fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
         return 1;
     }
     char resolved_dirs[BACKMUX_SANDBOX_MAX_MOUNTS][PATH_MAX];
-    char *mount_specs[BACKMUX_SANDBOX_MAX_MOUNTS];
-    int mount_spec_count = 0;
     for (int i = 0; i < add_dir_count; i++) {
         char derr[256] = {0};
-        if (backmux_validate_add_dir(store, add_dirs[i], resolved_dirs[i], sizeof(resolved_dirs[i]), derr, sizeof(derr)) != 0) {
+        if (backmux_validate_add_dir(store, q->dirs[i], resolved_dirs[i], sizeof(resolved_dirs[i]), derr, sizeof(derr)) != 0) {
             fprintf(stderr, "backmux: error: %s\n", derr[0] ? derr : "invalid --add-dir path");
-            for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
             return BACKMUX_EXIT_USAGE;
         }
-#ifndef __APPLE__
-        size_t len = strlen(resolved_dirs[i]);
-        char *spec = malloc(len * 2 + 2);
-        if (!spec) {
-            for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
-            return 1;
-        }
-        snprintf(spec, len * 2 + 2, "%s:%s", resolved_dirs[i], resolved_dirs[i]);
-        mount_specs[mount_spec_count++] = spec;
-#endif
     }
     bool want_sandbox = false;
     char home_buf[BACKMUX_PATH_MAX] = "";
@@ -441,19 +437,34 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
             fprintf(stderr, "backmux: error: running as root; sandboxing refuses root\n");
             return 1;
         }
+        char *mount_specs[BACKMUX_SANDBOX_MAX_MOUNTS];
+        int mount_spec_count = 0;
+#ifndef __APPLE__
+        for (int i = 0; i < add_dir_count; i++) {
+            size_t len = strlen(resolved_dirs[i]);
+            char *spec = malloc(len * 2 + 2);
+            if (!spec) {
+                for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
+                return 1;
+            }
+            snprintf(spec, len * 2 + 2, "%s:%s", resolved_dirs[i], resolved_dirs[i]);
+            mount_specs[mount_spec_count++] = spec;
+        }
+#endif
         struct backmux_start_options vopts;
         memset(&vopts, 0, sizeof(vopts));
         vopts.sandbox = true;
         vopts.policy = policy;
         vopts.sandbox_mounts = mount_spec_count > 0 ? mount_specs : NULL;
         vopts.sandbox_mountc = mount_spec_count;
-        vopts.argc = argc;
-        vopts.argv = argv;
+        vopts.argc = q->argc;
+        vopts.argv = q->argv;
         char cwd_buf[BACKMUX_PATH_MAX] = "";
         const char *eff_cwd = cwd;
         if (!eff_cwd || !eff_cwd[0]) eff_cwd = getcwd(cwd_buf, sizeof(cwd_buf));
         struct backmux_sandbox_cfg *sb = NULL;
         int vrc = backmux_policy_prepare_sandbox(NULL, store, &vopts, eff_cwd, NULL, &sb, NULL, 0);
+        for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
         if (vrc != 0 || !sb) {
             free(sb);
             return vrc ? vrc : 1;
@@ -482,40 +493,29 @@ int remote_acp_serve_as_record(const struct backmux_store *store, const char *na
     }
 #endif
     char self[BACKMUX_PATH_MAX];
-    const char **args = calloc((size_t)argc + (size_t)(add_dir_count + ref_count) * 2 + 30, sizeof(*args));
+    const char **args = calloc((size_t)q->argc + (size_t)(add_dir_count + q->ref_count) * 2 + 30, sizeof(*args));
     if (!args || backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
         fputs("backmux: error: cannot find the backmux executable\n", stderr);
-        for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
         free(args);
         return 1;
     }
     int n = 0;
-    args[n++] = self, args[n++] = "server";
-    if (name) args[n++] = "--name", args[n++] = name;
-    args[n++] = "--", args[n++] = self, args[n++] = "acp", args[n++] = "_serve";
-    if (agent) args[n++] = "--agent", args[n++] = agent;
+    args[n++] = self, args[n++] = "acp", args[n++] = "_serve";
+    if (q->agent) args[n++] = "--agent", args[n++] = q->agent;
     if (host) args[n++] = "--host", args[n++] = host;
     if (cwd) args[n++] = "--cwd", args[n++] = cwd;
     if (policy) args[n++] = "--policy", args[n++] = policy;
-    if (system_prompt) args[n++] = "--system-prompt", args[n++] = system_prompt;
-    if (role) args[n++] = "--role", args[n++] = role;
+    if (q->system_prompt) args[n++] = "--system-prompt", args[n++] = q->system_prompt;
+    if (q->role) args[n++] = "--role", args[n++] = q->role;
     if (sandbox_mode == 1) args[n++] = "--sandbox";
     else if (sandbox_mode == 0) args[n++] = "--no-sandbox";
-    if (use_vault) args[n++] = "--vault";
-    for (int i = 0; i < ref_count; i++) args[n++] = "--secret", args[n++] = refs[i];
+    if (q->vault) args[n++] = "--vault";
+    for (int i = 0; i < q->ref_count; i++) args[n++] = "--secret", args[n++] = q->refs[i];
     for (int i = 0; i < add_dir_count; i++) args[n++] = "--add-dir", args[n++] = resolved_dirs[i];
-    if (argc > 0) args[n++] = "--";
-    for (int i = 0; i < argc; i++) args[n++] = argv[i];
+    if (q->argc > 0) args[n++] = "--";
+    for (int i = 0; i < q->argc; i++) args[n++] = q->argv[i];
     args[n] = NULL;
-#ifdef __linux__
-    /* Both execs use the running image. Keep the installed name in argv
-     * so the saved launch can still be used after this process exits. */
-    execv("/proc/self/exe", (char *const *)args);
-#else
-    execv(self, (char *const *)args);
-#endif
-    fprintf(stderr, "backmux: error: cannot run %s: %s\n", self, strerror(errno));
-    for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
+    int rc = start(inv, q, n, (char **)args, context);
     free(args);
-    return 1;
+    return rc;
 }

@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/console.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
@@ -201,8 +202,8 @@ static int run_rust_acp_connect(const struct backmux_store *store, const char *t
     return 0;
 }
 
-int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv) {
-    (void)inv;
+int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc, char **argv,
+                           backmux_broker_start start) {
     if (argc >= 1 && !strcmp(argv[0], "_serve")) {
         return remote_acp_serve(store, argc - 1, argv + 1);
     }
@@ -316,20 +317,13 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             fputs(usage, stderr);
             return BACKMUX_EXIT_USAGE;
         }
-        if (host && sandbox_mode == 1) {
-            fprintf(stderr, "backmux: error: --sandbox cannot be combined with --host yet\n");
-            return BACKMUX_EXIT_USAGE;
-        }
-        /* Local ACP brokers default to the `default` sandbox & permission policy
-         * unless --no-sandbox or an explicit --policy was given. */
-        if (!host && !policy && sandbox_mode != 0) {
-            policy = "default";
-        }
-        if (host && cwd && cwd[0] != '/') {
-            fprintf(stderr, "backmux: error: --cwd needs an absolute path, as ACP does\n");
-            return BACKMUX_EXIT_USAGE;
-        }
-        return remote_acp_serve_as_record(store, name, host, cwd, agent, policy, role, system_prompt, sandbox_mode, use_vault, refs, ref_count, add_dirs, add_dir_count, argc - at, argv + at);
+        const struct bm_broker_request request = {
+            .name = name, .host = host, .cwd = cwd, .agent = agent, .policy = policy, .role = role,
+            .system_prompt = system_prompt, .sandbox_mode = sandbox_mode, .vault = use_vault,
+            .refs = refs, .ref_count = ref_count, .dirs = add_dirs, .dir_count = add_dir_count,
+            .argc = argc - at, .argv = argv + at,
+        };
+        return backmux_prepare_broker(inv, store, &request, start, NULL);
     }
     if (system_prompt || ref_count || name || policy || sandbox_mode != -1 || add_dir_count > 0) {
         fputs(usage, stderr);

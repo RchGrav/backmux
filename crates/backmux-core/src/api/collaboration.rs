@@ -1,10 +1,10 @@
 //! The native command verifies the sender against the running pane and
 //! selects the recipient's broker, console, inbox or machine link.
 use super::{
-    bridge_guard::parse_started_id,
     catalog::invalid,
+    launch::{BrokerLaunch, BrokerPlan},
     native::{Output, Runner},
-    CallerSandboxPolicy, Config, Error, Reply,
+    Config, Error, Reply,
 };
 use crate::acp::harnesses::find_harness;
 use serde_json::{json, Value};
@@ -68,29 +68,6 @@ impl Config {
     }
 }
 
-fn build_delegate_launch_args(
-    agent: &str,
-    harness_name: &str,
-    caller_sandbox: &CallerSandboxPolicy,
-) -> Vec<String> {
-    let mut launch_args = vec![
-        "acp".into(),
-        "--serve".into(),
-        "--name".into(),
-        agent.into(),
-    ];
-    if caller_sandbox.sandboxed {
-        launch_args.push("--sandbox".to_string());
-        if let Some(pol) = caller_sandbox.delegate_policy_name() {
-            launch_args.push("--policy".to_string());
-            launch_args.push(pol);
-        }
-    }
-    launch_args.push("--agent".to_string());
-    launch_args.push(harness_name.to_string());
-    launch_args
-}
-
 impl Runner<'_> {
     pub(crate) fn delivery(&self, name: &str, args: &Value) -> Result<Reply, Error> {
         self.config.validate(name, args)?;
@@ -129,23 +106,18 @@ impl Runner<'_> {
         };
 
         let caller = &self.config.caller_sandbox;
-        let mut launch = build_delegate_launch_args(target, spec.name, caller);
-        for key in ["host", "cwd"] {
-            if let Some(value) = x[key].as_str() {
-                launch.extend([format!("--{key}"), value.to_string()]);
-            }
-        }
-        let started = self.delivery_command(&launch, None, "agent.start")?;
-        let id = parse_started_id(&started.stdout).ok_or_else(|| {
-            Reply::fail(
-                "missing_id",
-                "Missing broker ID. Use /resume to check running sessions before launching again.",
-                "agent.start",
-            )
-        })?;
+        let plan = BrokerPlan {
+            name: Some(target.to_owned()),
+            harness: Some(spec.name.to_string()),
+            host: x["host"].as_str().map(str::to_owned),
+            cwd: x["cwd"].as_str().map(str::to_owned),
+            ..Default::default()
+        };
+        let receipt = self.broker(BrokerLaunch::delegate(plan, caller))?;
+        let id = receipt.broker.id().to_owned();
         caller.record_delegated_id(&id);
         if let Some(op) = self.operation {
-            op.update(json!({"phase":"started","broker":id}));
+            op.update(json!({"phase":"started","broker":id,"execution":receipt.execution}));
         }
 
         // A failed pane request leaves the broker available for delivery.
@@ -156,7 +128,8 @@ impl Runner<'_> {
         if let Some(op) = self.operation {
             op.update(json!({"phase":"pane","broker":id,"pane":pane}));
         }
-        let mut data = json!({"broker":id,"pane":pane});
+        let mut data = json!(receipt);
+        data["pane"] = pane;
         match self.send_message(&id, message) {
             Ok(delivery) => {
                 data["delivery"] = delivery;
@@ -237,7 +210,7 @@ mod tests {
 
     #[test]
     fn delegation_preserves_the_sandbox_and_inherited_policy() {
-        let sb = CallerSandboxPolicy {
+        let sb = crate::api::CallerSandboxPolicy {
             sandboxed: true,
             operator: false,
             launch_policy_name: Some("default".into()),
@@ -245,19 +218,9 @@ mod tests {
             cwd: None,
             delegated_ids: Default::default(),
         };
-        assert_eq!(
-            build_delegate_launch_args("w1", "claude", &sb),
-            vec![
-                "acp",
-                "--serve",
-                "--name",
-                "w1",
-                "--sandbox",
-                "--policy",
-                "default",
-                "--agent",
-                "claude"
-            ]
-        );
+        let launch = BrokerLaunch::delegate(BrokerPlan::default(), &sb);
+        assert_eq!(launch.policy.as_deref(), Some("default"));
+        assert_eq!(launch.sandbox, Some(true));
+        assert!(launch.delegated && !launch.operator && !launch.administrative);
     }
 }

@@ -8,6 +8,7 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "backmux/store.h"
+#include "backmux/remote.h"
 #include "backmux_core.h"
 #include "launch_dispatch.h"
 #include "launch_values.h"
@@ -59,6 +60,49 @@ static int count(char *const *items) {
     return n;
 }
 
+static bool select_store(const struct backmux_store *store, const char *expected, bool allow_system,
+                         struct publication *result) {
+    result->system = store->kind == STORE_SYSTEM_MANAGED;
+    if ((result->system && !allow_system) ||
+        bm_process_store_id(store->base, result->store, sizeof(result->store)) ||
+        (!result->system && strcmp(expected, result->store))) {
+        fprintf(stderr, "backmux: the selected process store changed before launch\n");
+        return false;
+    }
+    return true;
+}
+
+int cli_start_broker(const struct backmux_invocation *inv, const struct bm_broker_request *q,
+                     int argc, char **argv, void *context) {
+    if (cli_refuse_verb_name(q->name)) return BACKMUX_EXIT_USAGE;
+    struct backmux_store store;
+    cli_launch_store(inv, false, argc, argv, &store);
+    const struct cli_run_options run = {.name = q->name, .detach = true};
+    struct backmux_start_options opts = cli_start_options_from_run(&run, false, false, false, argc, argv);
+    struct publication result = {.context = context};
+    const struct backmux_publication publication = {.context = &result, .publish = published};
+    if (context) {
+        if (!select_store(&store, q->store, q->allow_system, &result)) return 1;
+        opts.publication = &publication;
+        opts.suppress_launch_id = true;
+    }
+    return cli_start_program(inv, &store, opts, false);
+}
+
+int bm_launch_broker(const struct bm_broker_request *q, void *context) {
+    backmux_capture_self_exe_fd();
+    bm_history_register_spawner(backmux_acp_sandbox_spawn);
+    struct backmux_invocation inv;
+    if (backmux_detect_invocation(&inv, false)) return 1;
+    inv.quiet = true;
+    struct backmux_store store;
+    if (inv.euid_root && !inv.have_sudo_user) {
+        if (!q->allow_system || backmux_init_system_store(&store)) return 1;
+    } else if (inv.euid_root ? backmux_init_personal_store(&inv, &store) :
+                               backmux_ensure_user_store_for_current_user(&store)) return 1;
+    return backmux_prepare_broker(&inv, &store, q, cli_start_broker, context);
+}
+
 int bm_launch_start(const struct bm_launch_request *q, void *context) {
     backmux_capture_self_exe_fd();
     bm_history_register_spawner(backmux_acp_sandbox_spawn);
@@ -85,13 +129,8 @@ int bm_launch_start(const struct bm_launch_request *q, void *context) {
     struct backmux_store store;
     int argc = count(q->argv);
     cli_launch_store(&inv, false, argc, q->argv, &store);
-    struct publication result = {.context = context, .system = store.kind == STORE_SYSTEM_MANAGED};
-    if ((result.system && !q->allow_system) ||
-        bm_process_store_id(store.base, result.store, sizeof(result.store)) ||
-        (!result.system && strcmp(q->store, result.store))) {
-        fprintf(stderr, "backmux: the selected process store changed before launch\n");
-        return 1;
-    }
+    struct publication result = {.context = context};
+    if (!select_store(&store, q->store, q->allow_system, &result)) return 1;
     const struct backmux_publication publication = {.context = &result, .publish = published};
     struct backmux_start_options opts =
         cli_start_options_from_run(&run, false, q->tty, q->interactive, argc, q->argv);

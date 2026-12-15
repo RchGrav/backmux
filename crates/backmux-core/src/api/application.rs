@@ -8,13 +8,17 @@ use crate::bmux::{
     saved::Connection,
 };
 use crate::{
-    acp::launch,
     acp::{
         install::{install_agent, InstallOutcome},
         probe_io::CancelPipe,
         registry::*,
     },
-    api::{self, Reply},
+    api::{
+        self,
+        launch::{BrokerLaunch, BrokerPlan},
+        native::Runner,
+        Reply,
+    },
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -115,6 +119,34 @@ impl Application {
                 .map_err(|e| e.to_string());
         }
         services::verify(method, &args).map_err(|e| e.to_string())?;
+        if method == "bmux.connections.create" {
+            let (entry, route) = route_input(&args)?;
+            let dir = PathBuf::from(args["directory"].as_str().unwrap_or("."))
+                .canonicalize()
+                .map_err(|e| e.to_string())?;
+            let launch = BrokerLaunch {
+                plan: BrokerPlan {
+                    harness: Some(entry.agent.id.clone()),
+                    command: route.command(),
+                    ..Default::default()
+                },
+                policy: Some("default".into()),
+                sandbox: Some(true),
+                operator: true,
+                ..Default::default()
+            };
+            let run = move |runner: &Runner<'_>| {
+                runner
+                    .operator_broker(&dir, launch)
+                    .map(|r| Reply::ok(json!(r)))
+            };
+            let host = self.actions()?;
+            host.refresh_output().map_err(|e| e.to_string())?;
+            if background == Some(true) {
+                return host.background(run).map_err(|e| e.to_string());
+            }
+            return Ok(run(&Runner::new(&host.config, Some(&host.masker))).unwrap_or_else(|r| r));
+        }
         if method == "bmux.compatibility.test" {
             let (entry, route) = route_input(&args)?;
             let cancel = CancelPipe::new().map_err(|e| e.to_string())?;
@@ -158,6 +190,11 @@ impl Application {
         let mut reply = self.dispatch(method, args, Some(false))?;
         if method.starts_with("bmux.sessions.") {
             Ok(reply.body)
+        } else if reply.body["status"] == "error" {
+            Err(reply.body["error"]["message"]
+                .as_str()
+                .unwrap_or("The operation failed.")
+                .to_owned())
         } else {
             Ok(reply.body["data"].take())
         }
@@ -258,24 +295,13 @@ impl Application {
             }
             "bmux.credentials.list" => json!(providers::credentials(store)?),
             "bmux.compatibility.list" => journal::list(store, journal::COMPATIBILITY, &args)?,
-            "bmux.connections.list" => json!(Connection::list(store)?),
-            "bmux.connections.inspect" => json!(Connection::get(store, field("broker")?)?),
-            "bmux.connections.create" => {
-                let (e, route) = route_input(&args)?;
-                let dir = PathBuf::from(args["directory"].as_str().unwrap_or("."))
-                    .canonicalize()
-                    .map_err(|e| e.to_string())?;
-                let (broker, _) = launch::start_broker(
-                    &e.agent.id,
-                    &route.command(),
-                    &dir,
-                    Some("default"),
-                    Some(true),
-                    None,
-                    &[],
-                )?;
-                json!({"broker":broker})
-            }
+            "bmux.connections.list" => Value::Array(
+                Connection::list(store)?
+                    .iter()
+                    .map(Connection::report)
+                    .collect(),
+            ),
+            "bmux.connections.inspect" => Connection::get(store, field("broker")?)?.report(),
             "bmux.usage.list" => journal::list(store, journal::USAGE, &args)?,
             "bmux.usage.summary" => journal::summary(store)?,
             _ => return Err("Unknown operation. Run backmux bmux for the catalog.".into()),

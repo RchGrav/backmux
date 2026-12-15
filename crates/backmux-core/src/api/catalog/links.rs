@@ -12,6 +12,14 @@ impl Config {
             }
         };
         match name {
+            "agent.start" => {
+                link("agent.attach", "process", json!({"broker":"data.broker"}));
+                link(
+                    "process.observe",
+                    "process",
+                    json!({"target":"data.broker"}),
+                );
+            }
             "process.create" => {
                 for action in ["process.observe", "process.start"] {
                     link(action, "process", json!({"target":"data.process"}));

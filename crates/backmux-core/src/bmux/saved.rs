@@ -39,7 +39,9 @@ pub(super) fn ids(dir: &Path) -> io::Result<impl Iterator<Item = String>> {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Connection {
-    session: String,
+    // Existing route files use "session" for the broker process ID.
+    #[serde(rename = "session")]
+    broker: String,
     agent: String,
     pub(crate) route: Route,
     time: u64,
@@ -48,12 +50,18 @@ pub(crate) struct Connection {
 const CONNECTIONS: &str = "inference/connections";
 
 impl Connection {
+    pub(crate) fn report(&self) -> serde_json::Value {
+        let mut value = serde_json::json!(self);
+        value["broker"] = serde_json::json!(self.broker);
+        value
+    }
+
     pub(crate) fn save(store: &Path, broker: &str, agent: &str, route: Route) -> Result<()> {
         validate_broker_id(broker).map_err(|_| "Invalid broker ID.")?;
         providers::write(
             &store.join(CONNECTIONS).join(format!("{broker}.json")),
             &Self {
-                session: broker.into(),
+                broker: broker.into(),
                 agent: agent.into(),
                 route,
                 time: providers::now(),
@@ -68,7 +76,7 @@ impl Connection {
             io::ErrorKind::NotFound => "Unknown connection.",
             _ => "Cannot read this saved connection.",
         })?;
-        if c.session != broker {
+        if c.broker != broker {
             return Err("The saved connection belongs to a different broker.".into());
         }
         c.route.validate()?;
@@ -80,7 +88,7 @@ impl Connection {
             .map_err(|e| format!("Cannot list saved connections. {e}"))?
             .filter_map(|broker| Self::get(store, &broker).ok())
             .collect();
-        rows.sort_unstable_by(|a, b| b.time.cmp(&a.time).then_with(|| a.session.cmp(&b.session)));
+        rows.sort_unstable_by(|a, b| b.time.cmp(&a.time).then_with(|| a.broker.cmp(&b.broker)));
         Ok(rows)
     }
 }
@@ -119,8 +127,11 @@ mod tests {
         }
         let valid = Connection::list(root).unwrap();
         assert_eq!(valid.len(), 2);
-        assert_eq!(valid[0].session, "alpha");
-        assert_eq!(valid[1].session, "beta");
+        assert_eq!(valid[0].broker, "alpha");
+        assert_eq!(valid[1].broker, "beta");
+        let old = valid[1].report();
+        assert_eq!(old["broker"], "beta");
+        assert_eq!(old["session"], old["broker"]);
         assert!(json!(valid).get(1).unwrap().get("private_field").is_none());
     }
 

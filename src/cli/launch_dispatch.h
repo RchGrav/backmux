@@ -11,6 +11,9 @@
 void cli_launch_store(const struct backmux_invocation *inv, bool requested_system, int argc, char **argv,
                       struct backmux_store *store);
 
+struct bm_broker_request;
+int cli_start_broker(const struct backmux_invocation *inv, const struct bm_broker_request *request,
+                     int argc, char **argv, void *context);
 int cli_start_program(const struct backmux_invocation *inv, const struct backmux_store *store,
                       struct backmux_start_options opts, bool create);
 

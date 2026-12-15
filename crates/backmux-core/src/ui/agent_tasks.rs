@@ -423,15 +423,11 @@ pub(super) fn resolve_default_start(
         return Err("Agent startup cancelled.".to_string());
     }
     let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(launch_policy, false);
-    let (started, alias_note) = start_broker(
-        agent_id,
-        &[],
-        cwd,
-        launch_pol.as_deref(),
-        sb_mode,
-        session_name,
-        add_dirs,
-    )?;
+    let (receipt, alias_note) = start_broker(crate::acp::launch::OperatorBroker {
+        store, cwd, harness: agent_id, command: &[], policy: launch_pol.as_deref(),
+        sandbox: sb_mode, session_name, add_dirs,
+    })?;
+    let started = receipt.broker.id().to_owned();
     if cancel.load(Ordering::Relaxed) {
         let _ = backmux_output(&["end", &started], cwd);
         let _ = backmux_output(&["wait", &started, "--exit", "--timeout", "5000"], cwd);

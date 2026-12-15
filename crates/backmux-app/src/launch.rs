@@ -26,6 +26,27 @@ pub fn start() -> io::Result<Command> {
 }
 
 #[repr(C)]
+struct NativeBroker {
+    store: *const c_char,
+    name: *const c_char,
+    host: *const c_char,
+    cwd: *const c_char,
+    agent: *const c_char,
+    policy: *const c_char,
+    role: *const c_char,
+    system_prompt: *const c_char,
+    refs: *mut *mut c_char,
+    dirs: *mut *mut c_char,
+    argv: *mut *mut c_char,
+    ref_count: c_int,
+    dir_count: c_int,
+    argc: c_int,
+    sandbox_mode: c_int,
+    vault: bool,
+    allow_system: bool,
+}
+
+#[repr(C)]
 struct NativeLaunch {
     store: *const c_char,
     name: *const c_char,
@@ -72,6 +93,7 @@ struct Publication {
 }
 
 extern "C" {
+    fn bm_launch_broker(request: *const NativeBroker, context: *mut c_void) -> c_int;
     fn bm_launch_retained(
         store: *const c_char,
         process: *const c_char,
@@ -125,6 +147,35 @@ fn invoke(request: Request) -> Option<c_int> {
     request.validate().ok()?;
     let mut b = Buffers::default();
     let (p, isolation, create) = match request.plan {
+        Plan::Broker(launch) => {
+            let p = launch.plan;
+            let q = NativeBroker {
+                store: b.string(Some(request.store.id()))?,
+                name: b.string(p.name.as_deref())?,
+                host: b.string(p.host.as_deref())?,
+                cwd: b.string(p.cwd.as_deref())?,
+                agent: b.string(p.harness.as_deref())?,
+                policy: b.string(launch.policy.as_deref())?,
+                role: b.string(launch.operator.then_some("operator"))?,
+                system_prompt: b.string(p.system_prompt.as_deref())?,
+                ref_count: p.credentials.len().try_into().ok()?,
+                dir_count: launch.dirs.len().try_into().ok()?,
+                argc: p.command.len().try_into().ok()?,
+                refs: b.array(
+                    p.credentials
+                        .into_iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect(),
+                )?,
+                dirs: b.array(launch.dirs)?,
+                argv: b.array(p.command)?,
+                sandbox_mode: launch.sandbox.map_or(-1, c_int::from),
+                vault: p.vault,
+                allow_system: request.allow_system,
+            };
+            let mut kind = ReceiptKind::Launch(LaunchMode::Service);
+            return Some(unsafe { bm_launch_broker(&q, ptr::addr_of_mut!(kind).cast()) });
+        }
         Plan::Retained {
             store,
             process,

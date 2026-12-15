@@ -9,6 +9,8 @@ impl Runner<'_> {
     ) -> Result<(R, Output), Reply> {
         let cfg = self.config;
         let (action, verb, admin) = match &plan {
+            Plan::Broker(b) if b.delegated => ("agent.delegate", "msg", false),
+            Plan::Broker(b) => ("agent.start", "acp", b.administrative),
             Plan::Retained { action, .. } => {
                 let (name, verb) = action.route();
                 (name, verb, false)
@@ -31,7 +33,17 @@ impl Runner<'_> {
             )
         };
         cfg.action(action).map_err(|_| denied())?;
-        cfg.check(&[verb.into()]).map_err(|_| denied())?;
+        match &plan {
+            Plan::Broker(b) if b.delegated => {
+                if cfg.caller_sandbox.delegate_denied() {
+                    return Err(denied());
+                }
+            }
+            Plan::Broker(_) => cfg
+                .check(&["acp".into(), "--serve".into()])
+                .map_err(|_| denied())?,
+            _ => cfg.check(&[verb.into()]).map_err(|_| denied())?,
+        }
         if admin && !cfg.admin() {
             return Err(denied());
         }
@@ -64,7 +76,7 @@ impl Runner<'_> {
             .stderr(Stdio::piped());
         let cwd = match &request.plan {
             // Creation shares the CLI workdir check inside the worker.
-            Plan::Create(_) | Plan::Retained { .. } => None,
+            Plan::Broker(_) | Plan::Create(_) | Plan::Retained { .. } => None,
             Plan::Launch { plan, .. } => plan.cwd.as_deref(),
         };
         if let Some(dir) = cwd.map(Path::new).or(cfg.caller_sandbox.cwd.as_deref()) {

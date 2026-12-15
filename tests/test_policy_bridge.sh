@@ -108,6 +108,10 @@ echo "  PASS: interface surfaces startup failure reason and 'not sandboxed' stat
 # 3. Sandbox-dependent tests: bare `acp --serve` defaults, status line
 #    `sandboxed`, MCP bridge msg->inbox & peek/logs scope, fnm interpreter RO.
 if [ "$CAN_SANDBOX" -eq 1 ]; then
+  (cd "$WORK" && TEST_ROOT="$TEST_ROOT" BACKMUX_ACTOR_HOME="$HOME" \
+    python3 -B "$ROOT/tests/mcp_broker_launch.py" "$BM")
+  end_all
+
   # 3a. Bare `acp --serve` and `acp --serve --sandbox` default to sandboxed + default policy;
   #     `--no-sandbox` runs unsandboxed + ask.
   BARE_BID=$(cd "$WORK" && "$BM" acp --serve --cwd "$WORK" -- python3 "$FAKE")

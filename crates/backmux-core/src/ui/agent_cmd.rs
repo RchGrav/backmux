@@ -1,6 +1,5 @@
 //! `/agent [<harness> [-- <command> [<args>...]] | <id>]`: what to start or
-//! attach, starting a broker (`backmux acp --serve`), and finding the
-//! brokers that run.
+//! attach, launching a durable broker and finding running brokers.
 
 use std::path::Path;
 

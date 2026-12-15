@@ -248,16 +248,11 @@ impl AgentPane {
         self.explicit_no_sandbox = no_sandbox;
         let chosen = explicit_policy.map(str::to_string).or_else(|| self.launch_policy.clone());
         let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(chosen.as_deref(), no_sandbox);
-        let (id, alias_note) = match start_broker(
-            harness,
-            command,
-            &self.cwd,
-            launch_pol.as_deref(),
-            sb_mode,
-            self.session_name.as_deref(),
-            &self.add_dirs,
-        ) {
-            Ok(pair) => pair,
+        let (id, alias_note) = match start_broker(crate::acp::launch::OperatorBroker {
+            store: &store, cwd: &self.cwd, harness, command, policy: launch_pol.as_deref(),
+            sandbox: sb_mode, session_name: self.session_name.as_deref(), add_dirs: &self.add_dirs,
+        }) {
+            Ok((receipt, note)) => (receipt.broker.id().to_owned(), note),
             Err(msg) => {
                 self.pending_first_run_save = None;
                 out.push(TranscriptEntry::Notice(msg));

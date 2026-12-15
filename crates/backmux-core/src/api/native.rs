@@ -23,7 +23,6 @@ pub(crate) struct Runner<'a> {
     pub wait_result: bool,
     pub frame: bool,
     pub terminal_pid: Option<u32>,
-    pub isolation: Option<&'a [String]>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -99,7 +98,6 @@ impl<'a> Runner<'a> {
             wait_result: false,
             frame: false,
             terminal_pid: None,
-            isolation: None,
         }
     }
 

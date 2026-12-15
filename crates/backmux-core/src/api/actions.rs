@@ -202,23 +202,7 @@ impl Runner<'_> {
                 args.push(field("target"));
                 args.extend(strings(&x["argv"]));
             }
-            "agent.start" => {
-                args.extend(["acp".into(), "--serve".into()]);
-                options(
-                    &mut args,
-                    x,
-                    &[
-                        ("name", "--name"),
-                        ("host", "--host"),
-                        ("cwd", "--cwd"),
-                        ("harness", "--agent"),
-                        ("system_prompt", "--system-prompt"),
-                    ],
-                );
-                if x["vault"] == true {
-                    args.push("--vault".into())
-                }
-            }
+            "agent.start" => return self.broker_action(x, None),
             "agent.install" | "agent.auth" | "remote.check" => {
                 let op = match name {
                     "agent.install" => "agent-install",
@@ -305,29 +289,8 @@ impl Runner<'_> {
             probe: name == "remote.check",
             ..*self
         };
-        if let Some(extra) = self.isolation {
-            if !cfg.admin() {
-                return Err(Reply::fail(
-                    "access_denied",
-                    "The system policy is no longer active.",
-                    name,
-                ));
-            }
-            args.splice(2..2, extra.iter().cloned());
-        }
         cfg.check(&args)
             .map_err(|e| Reply::fail("command_error", &e.to_string(), name))?;
-        if name == "agent.start" {
-            if let Some(refs) = x["credentials"].as_object() {
-                let mut options = vec![];
-                for (key, value) in refs {
-                    let secret = value.as_str().unwrap();
-                    super::launch::credential(key, secret, x["env"].get(key).is_some())?;
-                    options.extend(["--secret".to_string(), format!("{key}={secret}")]);
-                }
-                args.splice(2..2, options);
-            }
-        }
         let out = runner
             .execute(&args, input)
             .map_err(|e| Reply::fail("command_error", &e.to_string(), name))?;
@@ -377,7 +340,7 @@ impl Runner<'_> {
             }
             "record.show" | "remote.check" => out.json()?,
             "process.list" | "record.list" => json!({"records":out.json()?}),
-            "agent.start" | "pane.open" => {
+            "pane.open" => {
                 let Some(id) =
                     parse_started_id(&out.stdout).or_else(|| parse_started_id(&out.stderr))
                 else {
@@ -387,11 +350,7 @@ impl Runner<'_> {
                         name,
                     ));
                 };
-                if name == "agent.start" {
-                    json!({"broker":id})
-                } else {
-                    json!({"target":id,"process":id,"mode":x["mode"]})
-                }
+                json!({"target":id,"process":id,"mode":x["mode"]})
             }
             _ => json!({"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code}),
         };
