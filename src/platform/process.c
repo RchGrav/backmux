@@ -139,8 +139,11 @@ int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long, void *),
     snprintf(fd_dir, sizeof(fd_dir), "/proc/%ld/fd", (long)pid);
     DIR *d = opendir(fd_dir);
     if (!d) {
-        if (errno == EACCES && denied) *denied = true;
-        return 0;
+        if (errno == EACCES || errno == EPERM) {
+            if (denied) *denied = true;
+            return 0;
+        }
+        return errno == ENOENT ? 0 : -1;
     }
     const struct dirent *e;
     while ((e = readdir(d))) {
@@ -149,7 +152,15 @@ int backmux_proc_socket_inodes(pid_t pid, int (*cb)(unsigned long long, void *),
         if (!isdigit((unsigned char)e->d_name[0]) ||
             backmux_checked_snprintf(fd_path, sizeof(fd_path), "%s/%s", fd_dir, e->d_name) != 0) continue;
         ssize_t nr = readlink(fd_path, target, sizeof(target) - 1);
-        if (nr <= 0) continue;
+        if (nr < 0) {
+            if (errno == ENOENT) continue;
+            if (errno == EACCES || errno == EPERM) {
+                if (denied) *denied = true;
+                continue;
+            }
+            closedir(d);
+            return -1;
+        }
         target[nr] = '\0';
         if (sscanf(target, "socket:[%llu]", &inode) == 1 && cb(inode, ctx) != 0) { closedir(d); return -1; }
     }
@@ -192,8 +203,8 @@ static int scan_proc_net_file(const char *path, const char *proto, bool is_tcp, 
                               int (*cb)(const char *, void *), void *ctx) {
     FILE *f = fopen(path, "r");
     char line[1024];
-    if (!f) return 0;
-    if (!fgets(line, sizeof(line), f)) { fclose(f); return 0; } /* header line */
+    if (!f) return is_v6 && errno == ENOENT ? 0 : -1;
+    if (!fgets(line, sizeof(line), f)) { fclose(f); return -1; } /* header line */
     while (fgets(line, sizeof(line), f)) {
         char *fields[16] = {0}, *save = NULL;
         int nf = 0;
@@ -217,8 +228,9 @@ static int scan_proc_net_file(const char *path, const char *proto, bool is_tcp, 
         snprintf(entry, sizeof(entry), "%s:%lu/%s", host, port, proto);
         if (cb(entry, ctx) != 0) { fclose(f); return 1; }
     }
+    int rc = ferror(f) ? -1 : 0;
     fclose(f);
-    return 0;
+    return rc;
 }
 
 int backmux_scan_listening_sockets(const unsigned long long *inodes, size_t count,
@@ -227,10 +239,14 @@ int backmux_scan_listening_sockets(const unsigned long long *inodes, size_t coun
         {"/proc/net/tcp", "tcp", true, false},   {"/proc/net/tcp6", "tcp", true, true},
         {"/proc/net/udp", "udp", false, false},  {"/proc/net/udp6", "udp", false, true},
     };
-    for (size_t i = 0; i < 4; i++)
-        if (scan_proc_net_file(tables[i].path, tables[i].proto, tables[i].tcp, tables[i].v6,
-                               inodes, count, cb, ctx) != 0) break;
-    return 0;
+    int result = 0;
+    for (size_t i = 0; i < 4; i++) {
+        int rc = scan_proc_net_file(tables[i].path, tables[i].proto, tables[i].tcp, tables[i].v6,
+                                    inodes, count, cb, ctx);
+        if (rc > 0) return rc;
+        if (rc < 0) result = -1;
+    }
+    return result;
 }
 
 #endif
@@ -397,7 +413,7 @@ static int group_walk_cb(pid_t pid, pid_t pgid, pid_t sid, bool zombie, void *ct
 
 int backmux_for_each_group_process(pid_t pgid, pid_t sid, int (*cb)(pid_t, void *), void *ctx, bool *denied) {
     struct group_walk g = {pgid, sid, cb, ctx};
-    return for_each_process(group_walk_cb, &g, denied) > 0 ? -1 : 0;
+    return for_each_process(group_walk_cb, &g, denied) != 0 ? -1 : 0;
 }
 
 static int session_walk_cb(pid_t pid, pid_t pgid, pid_t sid, bool zombie, void *ctx) {

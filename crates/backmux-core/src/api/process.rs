@@ -81,6 +81,7 @@ pub trait ProcessSource: Sync {
         dir: &Path,
         target: &ProcessObservation,
     ) -> io::Result<Box<dyn super::terminal::Endpoint>>;
+    fn ports(&self, dir: &Path, target: &str) -> io::Result<(ProcessRecord, Vec<String>, bool)>;
     fn details(&self, dir: &Path, target: &str, view: ProcessView) -> io::Result<Value>;
     /// Release the name of an exited --rm process if it still has this execution.
     fn settle(&self, dir: &Path, execution: &ExecutionRef);
@@ -225,6 +226,55 @@ impl Runner<'_> {
             *name = masker.mask_str(name);
         }
         Ok(record)
+    }
+
+    pub(super) fn process_ports(&self, target: &str) -> Result<Option<Reply>, Reply> {
+        let Some(source) = self.local_processes(target) else {
+            return Ok(None);
+        };
+        self.authorize_process("ports", target)?;
+        let (record, mut ports, partial) =
+            match self.lookup(source, target, |dir| source.ports(dir, target)) {
+                Ok(result) => result,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                    return Err(Reply::fail(
+                        "unavailable",
+                        "This host cannot list ports for this process.",
+                        "process.ports",
+                    ))
+                }
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                    return Err(Reply::fail(
+                        "access_denied",
+                        "Cannot read the process socket descriptors.",
+                        "process.ports",
+                    ))
+                }
+                Err(e) if e.raw_os_error() == Some(libc::EIO) => {
+                    return Err(Reply::fail(
+                        "observation_failed",
+                        "Cannot determine the listening ports for this process.",
+                        "process.ports",
+                    ))
+                }
+                Err(e) => return Err(error(e)),
+            };
+        if self.config.caller_sandbox.sandboxed {
+            self.authorize_process("ports", record.observed.id.id())?;
+        }
+        if let Some(mask) = self.masker {
+            for port in &mut ports {
+                *port = mask.mask_str(port);
+            }
+        }
+        let mut stdout = ports.join("\n");
+        if !ports.is_empty() {
+            stdout.push('\n');
+        }
+        Ok(Some(Reply::ok(
+            serde_json::json!({"ports":ports,"partial":partial,"stdout":stdout,"stderr":"","cli_status":0}),
+        )))
     }
 
     pub(super) fn process_details(&self, target: &str, verb: &str) -> Result<Option<Reply>, Reply> {

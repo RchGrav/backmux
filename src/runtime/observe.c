@@ -12,6 +12,7 @@ void backmux_port_list_free(struct backmux_port_list *list) {
         free(list->items[i]);
     }
     free(list->items);
+    list->incomplete_tables = false;
     list->items = NULL;
     list->count = 0;
 }
@@ -118,6 +119,7 @@ static int emit_port_cb(const char *entry, void *ctx) {
 int backmux_observe_run_ports(const struct backmux_run_record *r,
                            struct backmux_port_list *out,
                            bool *denied) {
+    out->incomplete_tables = false;
     out->items = NULL;
     out->count = 0;
     if (denied) *denied = false;
@@ -131,7 +133,14 @@ int backmux_observe_run_ports(const struct backmux_run_record *r,
         return -1;
     }
     if (set.count > 0) {
-        (void)backmux_scan_listening_sockets(set.items, set.count, emit_port_cb, out);
+        int rc = backmux_scan_listening_sockets(set.items, set.count, emit_port_cb, out);
+        out->incomplete_tables = rc < 0;
+        if (rc > 0) {
+            free(set.items);
+            backmux_port_list_free(out);
+            errno = ENOMEM;
+            return -1;
+        }
     }
     free(set.items);
     return 0;
@@ -141,6 +150,7 @@ int backmux_observe_run_ports(const struct backmux_run_record *r,
 
 int backmux_observe_run_ports(const struct backmux_run_record *r, struct backmux_port_list *out, bool *denied) {
     (void)r;
+    out->incomplete_tables = false;
     out->items = NULL;
     out->count = 0;
     if (denied) *denied = false;

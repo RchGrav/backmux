@@ -159,6 +159,12 @@ impl Runner<'_> {
                     self.process(&field("target"), "info")?.observed
                 )))
             }
+            "process.ports" => {
+                if let Some(result) = self.process_ports(&field("target"))? {
+                    return Ok(result);
+                }
+                args.extend(["ports".into(), field("target")]);
+            }
             "process.info" | "process.inspect" => {
                 let verb = if name == "process.inspect" {
                     "inspect"
@@ -342,6 +348,9 @@ impl Runner<'_> {
         }
         let out = out.checked(name)?;
         let data = match name {
+            "process.ports" => {
+                json!({"ports":out.stdout.lines().collect::<Vec<_>>(),"partial":null,"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code})
+            }
             "process.inspect" => {
                 let records = out.json()?;
                 let record = records[0].as_object().ok_or_else(|| {

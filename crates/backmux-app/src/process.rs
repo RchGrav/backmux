@@ -42,6 +42,12 @@ struct Fields {
 }
 
 extern "C" {
+    fn bm_process_ports(
+        snapshot: *mut c_void,
+        items: *mut *const *const c_char,
+        count: *mut usize,
+        partial: *mut bool,
+    ) -> c_int;
     fn bm_process_open(
         dir: *const c_char,
         token: *const c_char,
@@ -220,6 +226,26 @@ impl ProcessSource for Processes {
             return Err(io::Error::from_raw_os_error(libc::ESTALE));
         }
         Ok(Box::new(snapshot))
+    }
+
+    fn ports(&self, dir: &Path, target: &str) -> io::Result<(ProcessRecord, Vec<String>, bool)> {
+        let (snapshot, record) = open(dir, target, ProcessView::Observe, observation)?;
+        let mut items = ptr::null();
+        let mut count = 0;
+        let mut partial = false;
+        // Copy before dropping the snapshot. An empty array can have a null address.
+        unsafe {
+            ok(bm_process_ports(
+                snapshot.0,
+                &mut items,
+                &mut count,
+                &mut partial,
+            ))?;
+            let endpoints = (0..count)
+                .map(|i| CStr::from_ptr(*items.add(i)).to_string_lossy().into_owned())
+                .collect();
+            Ok((record, endpoints, partial))
+        }
     }
 
     fn details(

@@ -38,6 +38,19 @@ Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
 Targets outside the local adapter and unresolved store lookups still use the command adapter.
 
+## Process ports
+
+`process.ports` returns `data.ports` as an array of listening endpoints.
+Each entry uses the CLI format, such as `127.0.0.1:8080/tcp`.
+An ended process returns an empty array.
+The direct adapter reports `unavailable` for a running process on a host without Linux socket reporting.
+It also rejects remote processes and known PID namespace mismatches because local process groups can identify unrelated programs.
+
+If the Linux collector reports missing access or unreadable socket tables, the adapter marks surviving results with `partial: true`.
+If the collector found no endpoints under those conditions, the action returns an error.
+The command fallback reports `partial: null` because the CLI does not report coverage.
+Both paths retain `stdout`, `stderr` and `cli_status` on success.
+
 ## Call and ownership boundaries
 
 - [Application](../crates/backmux-core/src/api/application.rs) exposes the bmux methods and access to a host.

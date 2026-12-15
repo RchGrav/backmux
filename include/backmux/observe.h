@@ -10,6 +10,7 @@
 
 /* A growable list of formatted listening endpoints, e.g. "127.0.0.1:8080/tcp". */
 struct backmux_port_list {
+    bool incomplete_tables;
     char **items;
     size_t count;
 };

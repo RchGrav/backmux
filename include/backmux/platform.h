@@ -56,7 +56,7 @@ int backmux_system_cpu_times(uint64_t *busy, uint64_t *total);
 int backmux_system_memory(uint64_t *total, uint64_t *available);
 
 /* cb(pid, ctx) for every live (non-zombie) process in group (pgid, sid).
- * Nonzero cb aborts with rc -1; an unreadable table reads as empty (rc 0).
+ * A nonzero callback or an unreadable process table returns -1.
  * *denied is set when a candidate's ids were unreadable. */
 int backmux_for_each_group_process(pid_t pgid, pid_t sid, int (*cb)(pid_t pid, void *ctx), void *ctx,
                                 bool *denied);
@@ -101,7 +101,7 @@ int backmux_for_each_pid(int (*cb)(pid_t pid, void *ctx), void *ctx);
 
 /* Scan the kernel's socket tables (tcp/tcp6 LISTEN, bound unconnected
  * udp/udp6) for inodes listed in inodes[], reporting each match to cb as
- * "host:port/proto"; nonzero cb stops the scan. */
+ * "host:port/proto"; return 1 if cb stops the scan, -1 for an unreadable table, or 0. */
 int backmux_scan_listening_sockets(const unsigned long long *inodes, size_t count,
                                 int (*cb)(const char *entry, void *ctx), void *ctx);
 

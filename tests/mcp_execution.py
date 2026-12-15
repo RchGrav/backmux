@@ -1,6 +1,7 @@
 """Exercise saved execution references across independent MCP hosts."""
 import json
 import os
+import sys
 from pathlib import Path
 
 from mcp_driver import Client, cli
@@ -124,5 +125,33 @@ def removed_wait():
         host.close()
 
 
+def observed_ports():
+    if not sys.platform.startswith("linux"):
+        return
+    listener = """import socket
+s = socket.socket()
+s.bind(("127.0.0.1", 0))
+s.listen()
+print("listening", flush=True)
+input()
+"""
+    target = cli("detach", "--name", "listener", "--", "python3", "-c", listener)
+    host = Client("--control")
+    try:
+        cli("wait", target, "--match", "listening", "--timeout", "5s")
+        endpoint = cli("ports", target)
+        assert endpoint.startswith("127.0.0.1:") and endpoint.endswith("/tcp")
+        result = host.action("process.ports", target="listener")["data"]
+        assert result["ports"] == [endpoint] and result["partial"] is False, result
+        assert result["stdout"] == endpoint + "\n" and result["cli_status"] == 0
+        cli("send", target, "-k", "Enter")
+        assert cli("wait", target, "--timeout", "5s") == "0"
+        ended = host.action("process.ports", target=target)["data"]
+        assert ended["ports"] == [] and ended["partial"] is False and ended["stdout"] == ""
+    finally:
+        host.close()
+
+
+observed_ports()
 restored_wait()
 removed_wait()

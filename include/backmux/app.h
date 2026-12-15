@@ -72,6 +72,9 @@ struct bm_process_fields {
 enum bm_process_view { BM_OBSERVE, BM_INFO, BM_INSPECT, BM_INSPECT_MASKED };
 int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields);
+/* The snapshot owns the array and strings until the next port query or close.
+ * A partial result omits some process descriptors or socket tables. */
+int bm_process_ports(struct bm_process_snapshot *snapshot, const char *const **items, size_t *count, bool *partial);
 void bm_process_close(struct bm_process_snapshot *snapshot);
 int bm_process_watch_open(const char *directory, int pid, int wake, struct bm_process_watch **out);
 int bm_process_watch_wait(struct bm_process_watch *watch, int timeout_ms);

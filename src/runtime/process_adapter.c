@@ -11,8 +11,34 @@
 void bm_process_close(struct bm_process_snapshot *s) {
     if (!s) return;
     backmux_free_run_record(&s->record);
+    backmux_port_list_free(&s->ports);
     free(s->details);
     free(s);
+}
+
+int bm_process_ports(struct bm_process_snapshot *s, const char *const **items, size_t *count, bool *partial) {
+    if (!s || !items || !count || !partial) return EINVAL;
+    backmux_port_list_free(&s->ports);
+    *partial = false;
+    char boot[128];
+    enum run_state state = backmux_eval_state(&s->record, backmux_boot_id_or_null(boot));
+    if (state == STATE_UNKNOWN) return EIO;
+    if (state == STATE_RUNNING) {
+#ifndef __linux__
+        return ENOTSUP;
+#else
+        uint64_t here = backmux_current_pid_ns();
+        if (s->record.recipe.has_host || (s->record.pid_ns && here && s->record.pid_ns != here)) return ENOTSUP;
+        if (s->record.pgid <= 1 || s->record.sid <= 0) return ENOTSUP;
+        if (backmux_observe_run_ports(&s->record, &s->ports, partial)) return EIO;
+        if (*partial && !s->ports.count) return EACCES;
+        if (s->ports.incomplete_tables && !s->ports.count) return EIO;
+        *partial |= s->ports.incomplete_tables;
+#endif
+    }
+    *items = (const char *const *)s->ports.items;
+    *count = s->ports.count;
+    return 0;
 }
 
 int bm_process_system_directory(char *out, size_t cap) {
