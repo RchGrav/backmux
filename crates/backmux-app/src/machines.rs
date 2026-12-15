@@ -21,6 +21,7 @@ struct Row {
 }
 
 unsafe extern "C" {
+    fn bm_machine_peer_script(name: *const c_char) -> *const c_char;
     fn bm_machine_transport(
         name: *const c_char,
         emit: unsafe extern "C" fn(*mut c_void, c_int, *const *const c_char),
@@ -184,6 +185,20 @@ pub fn apply(
         )
     };
     (call.receipt, call.error)
+}
+
+pub fn peer(name: &str) -> Result<std::process::Command, i32> {
+    let alias = CString::new(name).map_err(|_| 1)?;
+    let script = unsafe { bm_machine_peer_script(alias.as_ptr()) };
+    if script.is_null() {
+        return Err(1);
+    }
+    let words = transport(name)?;
+    let (program, args) = words.split_first().ok_or(1)?;
+    let mut command = std::process::Command::new(program);
+    let script = unsafe { CStr::from_ptr(script) }.to_str().map_err(|_| 1)?;
+    command.args(args).arg(script);
+    Ok(command)
 }
 
 pub fn transport(name: &str) -> Result<Vec<String>, i32> {

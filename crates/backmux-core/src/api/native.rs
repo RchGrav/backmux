@@ -192,13 +192,17 @@ impl<'a> Runner<'a> {
         self.execute_prepared(cmd, ChildIo::Capture, None, &[])
     }
 
-    pub(super) fn transport(&self, mut cmd: Command) -> Result<Output, Error> {
+    pub(super) fn transport(&self, mut cmd: Command, input: Option<&str>) -> Result<Output, Error> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0)
-            .stdin(Stdio::null())
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        self.execute_prepared(cmd, ChildIo::Transport, None, &[])
+        self.execute_prepared(cmd, ChildIo::Transport, input, &[])
     }
 
     fn execute_prepared(

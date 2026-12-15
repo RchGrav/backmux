@@ -110,7 +110,7 @@ impl Runner<'_> {
                 masker: None,
                 ..*self
             };
-            let output = runner.transport(command).map_err(|e| {
+            let output = runner.transport(command, None).map_err(|e| {
                 if self.operation.is_some_and(|op| op.cancelled()) {
                     code = "cancelled";
                 } else if Instant::now() >= deadline {

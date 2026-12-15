@@ -291,6 +291,10 @@ int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action a
 typedef void (*bm_transport_emit)(void *context, int argc, const char *const *argv);
 int bm_machine_transport(const char *name, bm_transport_emit emit, void *context);
 
+/* Borrow name through return. The returned shell script has static lifetime.
+ * Returns NULL for an invalid alias. */
+const char *bm_machine_peer_script(const char *name);
+
 /* Borrow a non-null harness name through return. The caller owns out[cap].
  * True means out contains a NUL-terminated script for the remote shell. */
 bool bm_machine_login_script(const char *harness, char *out, size_t cap);

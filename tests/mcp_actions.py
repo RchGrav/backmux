@@ -7,6 +7,7 @@ import sys
 from mcp_collaboration import collaboration, messages, stopped_history
 from mcp_credentials import attached_session, credentials
 from mcp_driver import Client, PREFERENCE, binary, cli
+from mcp_peer_reads import peer_reads
 from mcp_workspace import cancel_pending_move, open_panes, short_program
 
 
@@ -489,6 +490,7 @@ def peer():
         assert step["data"]["target"] == f"{target}@box"
         client.image()
         assert not action("terminal.list", machine="box")["data"]["terminals"]
+        peer_reads(client, env)
     finally:
         cli("end", "editor", env=env)
 

@@ -239,6 +239,11 @@ impl Host {
                 .collect::<std::collections::BTreeMap<_, _>>();
             return Ok(Reply::ok(json!({"names":names, "masked":masked})));
         }
+        if matches!(name, "logs.read" | "logs.search" | "message.received") {
+            if let Some(reply) = self.owner_read(name, &args, background == Some(true))? {
+                return Ok(reply);
+            }
+        }
         if name == "logs.read" {
             let mut runner = Runner::new(&self.config, Some(&self.masker));
             runner.stream_masker = Some(&self.masker);

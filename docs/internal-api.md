@@ -77,7 +77,18 @@ An execution reference identifies the launch observed when the log opened.
 The process record can retain output from earlier launches.
 A follow that detects replacement returns `run_changed` before emitting the new batch.
 The operation handle belongs to its host. A new follow reads from the beginning.
-Linked targets and hosts without native bindings retain the command adapter.
+Linked follows and hosts without native bindings retain the command adapter.
+
+## Registered machine reads
+
+For an unrestricted control caller, `Host::call` routes log snapshots, log searches and received messages to the selected owner.
+The [peer service](../crates/backmux-core/src/api/peer.rs) resolves the saved command before accepting a background read.
+The owner resolves the process when the request arrives. The caller retains the operation handle and owns the transport process group.
+The application adapter shares the remote startup script with the compatibility command `mcp _peer`.
+The host runs the saved command directly and sends one MCP request on standard input.
+It masks decoded result fields and counts the bytes of the resulting log text.
+An explicit machine selection requires a saved command. A qualified target can use the reverse link when there is no saved command.
+An owner connection closes after the reply. Operation handles on that connection cannot be resumed by a later request.
 
 ## Upstream MCP registrations
 
@@ -427,7 +438,7 @@ The API copies each masked preview or full message during the native callback.
 MCP also returns the CLI rendering for existing clients.
 The [message fields](mcp.md) distinguish queue state from a history entry.
 The log and queue are separate reads. A message can move between them during a query.
-Linked targets still use the command path.
+Registered machine reads use the owner’s message history through `Host::call`. Reverse links retain the command path.
 
 ### Terminal transactions
 

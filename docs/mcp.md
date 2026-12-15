@@ -89,6 +89,8 @@ Some action descriptions include `resultLinks`. Each link names a related action
 For example, the link from `process.observe` to `wait` maps `target` to `data.execution`.
 Pass the whole execution reference. Skip a link if a source field is missing or null.
 For a path such as `data.layouts[].name`, choose one array entry.
+Copy each `optionalArguments` binding when its source is present. This preserves the owning machine on linked log and message reads.
+Skip links with `scope` set to `local` when the source names a remote machine.
 Use the same machine and store. Check the action's prerequisites before calling it.
 
 | Lifetime | When the value is usable |
@@ -184,7 +186,8 @@ Follow the result link to get `data.message.text`, including line breaks.
 The status is `queued` for pending messages and `sending` during forwarding.
 A `recorded` entry can include an agent refusal or a delivery failure.
 An empty history returns an empty list. A missing delivery ID returns `not_found`.
-Linked targets retain the command output format.
+With `--control`, use `target@machine` or pass a separate `machine` to read the registered owner’s history.
+The result includes `machine`. Legacy forwarding retains the command output format.
 
 For a local send from outside a managed process, check `data.delivery.reply_inbox` for the sender’s reply address.
 The CLI and the local API identify the sender by the calling harness.
@@ -278,7 +281,11 @@ A new follow starts at the beginning of the retained log.
 A snapshot allows up to 8 MiB of masked text per stream. Follow events share the operation output limit.
 For larger logs, use `logs.search` with the same target, query and exclusions on each page.
 Pass the returned `cursor` to continue. Each page reads the log as it exists when the request starts.
-Linked targets use the command adapter for `logs.read`.
+With `--control`, use `target@machine` or pass a separate `machine` to read or search a registered owner’s log.
+The reply includes `machine`. Use the same owner for the next page. An execution from another store cannot be waited on locally.
+The complete encoded owner response must fit in 8 MiB. Use smaller search pages for large results.
+For a live remote log, use `target@machine` with `follow` and omit `machine`. This uses the command stream.
+Reverse links without a saved command also retain the command path.
 
 ## Stop a specific execution
 

@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
@@ -88,17 +89,21 @@ static int exec_machine(const struct backmux_remote *m, const char *machine, cha
     return 127;
 }
 
+const char *bm_machine_peer_script(const char *name) {
+    return name && backmux_valid_alias(name) ? REMOTE_FIND_BACKMUX "exec \"$b\" mcp --control" : NULL;
+}
+
 /* Pass the JSON-RPC request on stdin. The shell command contains no request data. */
 int backmux_mcp_peer(const char *machine) {
     struct backmux_remote m;
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
-    if (!home || !backmux_valid_alias(machine) || backmux_remote_find(home, machine, &m) != 0) {
+    const char *script = bm_machine_peer_script(machine);
+    if (!home || !script || backmux_remote_find(home, machine, &m) != 0) {
         fputs("A registered machine command is required for remote MCP.\n", stderr);
         return 1;
     }
-    char script[] = REMOTE_FIND_BACKMUX "exec \"$b\" mcp --control";
-    return exec_machine(&m, machine, script, false);
+    return exec_machine(&m, machine, (char *)script, false);
 }
 
 bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc) {

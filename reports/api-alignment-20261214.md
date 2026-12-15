@@ -372,3 +372,17 @@ Linux verification passed both builds, 76 focused Rust tests, the MCP remote age
 At 44d93160 a matching adapter left in codex.old triggered another npm installation. The shared archive and npm publication script restores a missing directory and checks the version under the lock. It attempts rollback on failure of the last rename. A hard stop can still leave staging files. Legacy directory locks lack a portable shell release event.
 
 Both Linux builds, 77 focused Rust tests, the MCP remote agent regression, lint and strict application Clippy passed. Strict core Clippy retained the same 10 diagnostics. The offline archive check used a real tarball and digest. The npm test executed the restored wrapper after an injected rename failure and then updated successfully. A 122×38 ruler capture showed already_installed with npm disabled beside the simulated ACP interface. No physical disconnect, live registry download or macOS run. Next check the peer transport and linked log and inbox replies.
+
+## Machine reads and transport ownership, December 15
+
+Control calls now run the saved machine command directly. The native adapter shares the remote startup script with the compatibility command mcp _peer. The owner still serves MCP. The host resolves the saved command before accepting a background history read. The owner resolves the target when the request arrives.
+
+Log snapshots, searches and received messages accept machine selection or a qualified target. Discovery links carry the owner to the next read and identify local waits. Identical names in two stores returned distinct process and execution references. The first masking test exposed an escaped quote in a synthetic secret. The API now masks decoded fields before calculating byte counts. The ruler capture at 122×38 showed both stores and the masked values beside a simulated ACP session.
+
+The message test uses a delivered message log. A regular job correctly ignored the first test fixture, which had placed an entry in a broker queue. The cancellation test waited for the complete request, cancelled the operation and verified that the local transport exited. Both Linux builds, 77 focused Rust tests, five MCP regressions, lint, diff checks and strict application Clippy passed. Strict core Clippy retained the same 10 diagnostics.
+
+Remaining work includes live linked log streams, reverse-only forwarding, compatibility with older owners and large encoded responses. The owner response limit includes JSON framing. Physical SSH and macOS remain unverified. The two history descriptions still mention command output for legacy paths. Leave record.export with the recording branch.
+
+### Next goal
+
+Preserve the selected store and execution across the remaining linked operations. Check how clients consume discovery links when an action only accepts local references. Exercise cancellation and reconnect with real owner connections. Keep handles bound to the host that owns them. Verify typed results and caller masking before exposing the same operations to scripting.

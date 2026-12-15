@@ -71,6 +71,16 @@ class Client:
         spec = json.loads(self.tool("backmux_describe", target="backmux", action=source))
         link = next(item for item in spec["resultLinks"] if item["action"] == destination)
         assert link["lifetime"] == lifetime, link
+        if link.get("scope") == "local":
+            assert "machine" not in reply["data"], link
+        for key, path in link.get("optionalArguments", {}).items():
+            value = reply
+            for field in path.split("."):
+                value = value.get(field)
+                if value is None:
+                    break
+            if value is not None:
+                options[key] = value
         for key, path in link["arguments"].items():
             value = reply
             for field in path.split("."):

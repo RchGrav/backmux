@@ -25,6 +25,7 @@ mod masking;
 pub(crate) mod native;
 mod operations;
 mod pane;
+mod peer;
 mod process;
 mod purge;
 mod record_edit;
@@ -69,6 +70,7 @@ pub use machines::{
 };
 pub use operations::OperationHandle;
 pub use pane::{install_linked_holder, LinkedHolder, PaneAttachment, PanePlacement, PanePlan};
+pub use peer::{install_peer_resolver, PeerResolver};
 pub use process::{
     install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessRow,
     ProcessRows, ProcessScope, ProcessSource, ProcessState, ProcessSummary, ProcessTree,

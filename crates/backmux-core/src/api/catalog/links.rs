@@ -174,6 +174,15 @@ impl Config {
                 link(action, "execution", json!({"target":"data.execution"}));
             }
         }
+        if self.control && matches!(name, "logs.read" | "logs.search" | "message.received") {
+            for item in &mut links {
+                if item["action"] == "wait" {
+                    item["scope"] = json!("local");
+                } else {
+                    item["optionalArguments"] = json!({"machine":"data.machine"});
+                }
+            }
+        }
         links
     }
 }
