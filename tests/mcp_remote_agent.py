@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import select
+import subprocess
 
 from mcp_driver import Client, cli
 
@@ -55,7 +56,7 @@ def deployment(client):
 set -eu
 while [ "$1" != "--prefix" ]; do shift; done
 mkdir -p "$2/node_modules/.bin"
-touch "$2/node_modules/.bin/codex-acp"
+echo 'echo adapter-ready' > "$2/node_modules/.bin/codex-acp"
 chmod +x "$2/node_modules/.bin/codex-acp"
 echo "$3" >> "$HOME/installs"
 """)
@@ -71,7 +72,38 @@ echo "$3" >> "$HOME/installs"
     assert again["data"]["state"] == "already_installed", again
     assert again["data"]["stdout"].strip() == cli("remote", "agent-install", "lab", "codex")
     assert (peer / "installs").read_text().splitlines() == ["@agentclientprotocol/codex-acp@" + data["version"]]
+    interrupted_install(client, npm, wrapper, data["version"])
     return again
+
+
+def interrupted_install(client, npm, wrapper, version):
+    adapter = wrapper.parent
+    marker = adapter / ".version"
+    backup = adapter.with_name("codex.old")
+    calls = peer / "installs"
+    before = calls.read_text()
+    # Simulate a lost connection after moving the working directory aside.
+    adapter.rename(backup)
+    restored = client.action("agent.install", **args)
+    assert restored["data"]["state"] == "already_installed", restored
+    assert wrapper.exists() and not backup.exists() and calls.read_text() == before
+
+    # Fail the second rename of an update. The old wrapper must still work.
+    marker.write_text("old\n")
+    move = npm.with_name("mv")
+    move.write_text("""#!/bin/sh
+case "$1" in *.tmp.*) exit 1;; esac
+exec /bin/mv "$@"
+""")
+    move.chmod(0o755)
+    failure = client.action("agent.install", **args, expect="error")
+    assert failure["error"]["code"] == "install_failed", failure
+    assert wrapper.exists() and marker.read_text().strip() == "old"
+    assert subprocess.check_output([wrapper], text=True).strip() == "adapter-ready"
+    assert not backup.exists() and not list(adapter.parent.glob("codex.tmp.*"))
+    move.unlink()
+    retry = client.action("agent.install", **args)
+    assert retry["data"]["state"] == "installed" and marker.read_text().strip() == version
 
 
 def cancel_login(client, ignore=False):

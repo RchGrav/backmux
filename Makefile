@@ -123,7 +123,7 @@ TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
 rust_sources = $(wildcard $(1)/*.rs) $(foreach dir,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(dir))))
 TH_SRCS := $(call rust_sources,crates/libth/src) $(wildcard crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
 CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux_core.a
-CORE_SRCS := crates/backmux-core/src/api/actions.json $(call rust_sources,crates/backmux-core/src) crates/backmux-core/Cargo.toml $(TH_SRCS)
+CORE_SRCS := crates/backmux-core/src/api/actions.json crates/backmux-core/src/acp/deploy/install.sh $(call rust_sources,crates/backmux-core/src) crates/backmux-core/Cargo.toml $(TH_SRCS)
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
 APP_SRCS := $(call rust_sources,crates/backmux-app/src) crates/backmux-app/Cargo.toml $(CORE_SRCS)
 # Discard unreferenced sections from the Rust static libraries.

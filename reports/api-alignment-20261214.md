@@ -366,3 +366,9 @@ At de928fe2, installation accepted codex-acp and default sign-in rejected it bef
 A local shim with a stand-in CLI accepted codex-acp and recorded the expected login argument. A Rust test exercised every built-in login with a stand-in executable and compared registry IDs and aliases. The agent interface now renders remote.list from structured machine rows. It offers the remote.add help method when the list is empty. The 122×38 capture showed the deployment receipt beside one concise machine entry. Reviewed the remote help excerpt at 80×24 and 48×16 and shortened it to fit the smaller view.
 
 Linux verification passed both builds, 76 focused Rust tests, the MCP remote agent suite, the interface session suite, lint, diff checks and strict application Clippy. Strict core Clippy retained the same 10 diagnostics. These tests did not authenticate a real account. Continue with interrupted installation recovery and linked log and inbox result alignment.
+
+## Interrupted deployment recovery, December 15
+
+At 44d93160 a matching adapter left in codex.old triggered another npm installation. The shared archive and npm publication script restores a missing directory and checks the version under the lock. It attempts rollback on failure of the last rename. A hard stop can still leave staging files. Legacy directory locks lack a portable shell release event.
+
+Both Linux builds, 77 focused Rust tests, the MCP remote agent regression, lint and strict application Clippy passed. Strict core Clippy retained the same 10 diagnostics. The offline archive check used a real tarball and digest. The npm test executed the restored wrapper after an injected rename failure and then updated successfully. A 122×38 ruler capture showed already_installed with npm disabled beside the simulated ACP interface. No physical disconnect, live registry download or macOS run. Next check the peer transport and linked log and inbox replies.

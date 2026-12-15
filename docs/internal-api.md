@@ -119,6 +119,7 @@ The receipt still reports the saved preference. If the worker cannot start, `wor
 The remote installer uses the registered transport resolver to copy the saved command once.
 The native CLI and `agent.install` share the deployment scripts, version checks and result decoder.
 The host owns the transport child and limits captured output. A partial probe cannot authorize installation.
+Archive and npm installations share the lock, recovery and publication code. A matching adapter found under the lock returns `already_installed`.
 A cancelled deployment can leave the remote state unknown because the transport can exit after the adapter is published.
 
 The sign-in helper remains isolated because it changes signal handlers, manages a terminal and relays OAuth callbacks.

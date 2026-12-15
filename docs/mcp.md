@@ -516,7 +516,7 @@ Backmux runs the saved command to probe the machine and installs the adapter if 
 Both installation and default sign-in accept the registry ID or alias of a built-in harness.
 The adapter can require a separate CLI for sign-in.
 The result includes `machine`, the canonical `harness`, `version`, `system`, `arch` and `acp_path`.
-The `state` is `installed` or `already_installed` on success.
+The `state` is `installed` or `already_installed` on success. The latter includes a matching adapter restored after an interrupted update.
 A failure before the install stage reports `not_started`. An interruption during installation can leave the state `unknown`.
 Check the saved machine before repeating the action. A new call probes the adapter again and may install it.
 Set `background` to true to follow the `probing` and `installing` events.

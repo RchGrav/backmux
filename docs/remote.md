@@ -113,7 +113,8 @@ marker. The probe reuses an executable wrapper with a matching version.
 Backmux verifies binary archives against pinned SHA-256 digests.
 It stages npm packages with `--ignore-scripts` under a per-harness lock.
 npm resolves transitive dependencies from the registry without a bundled lockfile.
-Replacing an existing directory takes two renames. An interruption can leave the previous directory under the `.old` name.
+Replacing an existing directory takes two renames. If the second fails, Backmux attempts to restore the previous directory.
+After an interruption between renames, the next installation restores the missing directory from `.old` and checks its version before downloading anything.
 
 Both installation and default sign-in accept a built-in name, its registry ID or a registered alias.
 For example, `codex-acp` and `codex` select the same adapter and login command.
