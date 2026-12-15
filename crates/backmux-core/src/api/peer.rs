@@ -118,6 +118,7 @@ impl super::Host {
             return Err(invalid("Select a process on one machine."));
         }
         let mut runner = Runner::new(&self.config, Some(&self.masker));
+        runner.stream_masker = Some(&self.masker);
         let command = match runner.peer_command(machine) {
             Ok(Some(command)) => command,
             Ok(None) if target.is_some() && (history || name == "process.info") => return Ok(None),
@@ -150,6 +151,10 @@ impl super::Host {
         let run = move |job: &Runner<'_>| {
             let result = if follow {
                 job.follow_owner(command, &owner, request)
+            } else if operation == "logs.read" {
+                job.snapshot_owner(command, request)
+            } else if operation == "logs.search" {
+                job.search_owner(command, request)
             } else if background && operation == "wait" {
                 job.wait_owner(command, &owner, request)
             } else {

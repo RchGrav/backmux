@@ -19,6 +19,7 @@ pub(crate) struct StdioClient {
     stdout: BufReader<ChildStdout>,
     writer: ChildStdin,
     next_id: i64,
+    line_limit: usize,
     cancel: Option<Notification>,
 }
 
@@ -45,6 +46,7 @@ impl StdioClient {
             stdout: BufReader::new(stdout),
             writer,
             next_id: 1,
+            line_limit: MAX_LINE_BYTES,
             cancel,
         })
     }
@@ -153,9 +155,10 @@ impl StdioClient {
             };
             let newline = buf.iter().position(|&b| b == b'\n');
             let count = newline.map_or(buf.len(), |n| n + 1);
-            if line.len() + count > MAX_LINE_BYTES {
+            let limit = self.line_limit;
+            if line.len() + count > limit {
                 return Err(McpError::Io(format!(
-                    "upstream MCP line exceeds maximum size of {MAX_LINE_BYTES} bytes"
+                    "upstream MCP line exceeds maximum size of {limit} bytes"
                 )));
             }
             line.extend_from_slice(&buf[..count]);
@@ -215,10 +218,22 @@ impl StdioClient {
     }
 
     pub(crate) fn initialize(&mut self) -> Result<(), McpError> {
-        let _ = self.request(
+        self.handshake(MCP_PROTOCOL_VERSION).map(|_| ())
+    }
+
+    pub(super) fn initialize_structured(&mut self, limit: usize) -> Result<(), McpError> {
+        let version = "2025-06-18";
+        if self.handshake(version)?["protocolVersion"] == version {
+            self.line_limit = limit;
+        }
+        Ok(())
+    }
+
+    fn handshake(&mut self, version: &str) -> Result<Value, McpError> {
+        let result = self.request(
             "initialize",
             Some(json!({
-                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "protocolVersion": version,
                 "capabilities": {},
                 "clientInfo": { "name": "backmux", "version": "0.1.0" }
             })),
@@ -226,7 +241,7 @@ impl StdioClient {
         )?;
         let notif = JsonRpcNotification::new("notifications/initialized", None);
         self.send_json(&notif, Instant::now() + DEFAULT_CALL_TIMEOUT)?;
-        Ok(())
+        Ok(result)
     }
 
     pub(crate) fn call_tool(

@@ -472,10 +472,16 @@ impl McpServer {
 }
 
 fn write_response<W: Write>(writer: &mut W, resp: &JsonRpcResponse) -> Result<(), McpError> {
-    let line = serde_json::to_string(resp).map_err(|e| McpError::Json(e.to_string()))?;
+    let mut writer = std::io::BufWriter::new(writer);
+    serde_json::to_writer(&mut writer, resp).map_err(|e| {
+        if e.is_io() {
+            McpError::Io(e.to_string())
+        } else {
+            McpError::Json(e.to_string())
+        }
+    })?;
     writer
-        .write_all(line.as_bytes())
-        .and_then(|_| writer.write_all(b"\n"))
+        .write_all(b"\n")
         .and_then(|_| writer.flush())
         .map_err(|e| McpError::Io(e.to_string()))
 }

@@ -42,6 +42,11 @@ def peer_reads(client, env):
         masked = action("logs.read", target="samejob@box")["data"]
         assert masked["stderr"] == "[secret:owner-test]\n", masked
         assert masked["stderr_bytes"] == len(masked["stderr"].encode()), masked
+        page_masked = action("logs.search", target="samejob@box")
+        assert page_masked["data"]["lines"][-1]["text"] == masked["stderr"], page_masked
+        assert int(page_masked["cursor"]) == data["stdout_bytes"] + data["stderr_bytes"]
+        end = action("logs.search", target="samejob@box", cursor=page_masked["cursor"])
+        assert end["data"]["eof"] and not end["data"]["lines"], end
     finally:
         cli("secret", "rm", "owner-test")
 
@@ -57,13 +62,14 @@ def peer_reads(client, env):
     restored_wait(client, env, remote, linked)
     cancel_peer_read(client)
     live_reads(client, env)
+    large_snapshots(client, env)
 
 
 def cancel_peer_read(client):
     ready = Path.home() / "peer-ready"
     os.mkfifo(ready)
     gate = os.open(ready, os.O_RDWR | os.O_NONBLOCK)
-    script = 'read -r init; read -r ready; read -r call; echo "$$" > "$1"; exec sleep 30'
+    script = 'read -r init; echo "$$" > "$1"; exec sleep 30'
     client.action("remote.add", machine="blocked", command=["sh", "-c", script, "peer", str(ready)])
     try:
         job = client.action("logs.read", machine="blocked", target="samejob",
@@ -123,6 +129,7 @@ def restored_wait(client, env, snapshot, page):
         mismatch = reader.action("wait", machine="box", target=other, expect="error")
         assert mismatch["error"]["code"] == "store_changed", mismatch
         assert mismatch["data"]["machine"] == "box" and mismatch["data"]["execution"] == other
+        reassigned_owner(reader, env, wanted)
         wrong_completion(reader, wanted, current)
         wrong = reader.action("wait", target=wanted, expect="error")
         assert wrong["error"]["code"] == "store_changed", wrong
@@ -141,3 +148,53 @@ def wrong_completion(reader, wanted, current):
         assert error["error"]["code"] == "invalid_output" and "exit_code" not in error["data"], error
     finally:
         reader.action("remote.rm", machine="stale")
+
+
+def reassigned_owner(client, env, wanted):
+    remote = ["env", *(f"{key}={env[key]}" for key in ("PATH", "HOME", "BACKMUX_ACTOR_HOME")), "sh", "-c"]
+    local = ["env", f"PATH={env['PATH']}", "sh", "-c"]
+    client.action("remote.add", machine="moving", command=remote)
+    try:
+        args = dict(machine="moving", target=wanted)
+        original = client.action("wait", **args)
+        client.action("remote.add", machine="moving", command=local)
+        mismatch = client.action("wait", **args, expect="error")
+        job = client.action("wait", **args, background=True, expect="accepted")
+        for reply in (mismatch, client.follow(job["data"]["id"])):
+            assert reply["error"]["code"] == "store_changed", reply
+            assert reply["data"]["execution"] == wanted, reply
+        client.action("remote.add", machine="moving", command=remote)
+        assert client.action("wait", **args) == original
+    finally:
+        client.action("remote.rm", machine="moving")
+
+
+def large_snapshots(client, env):
+    import sys
+    from mcp_driver import Client
+
+    owner = Client("--control", env=env)
+    try:
+        for name, count, err, byte in (("bothfull", 8, 8, 120), ("escaped", 3, 0, 34),
+                                       ("toolarge", 9, 0, 120)):
+            code = (f"import sys; sys.stdout.buffer.write(bytes([{byte}])*({count}<<20));"
+                    f"sys.stderr.buffer.write(b'y'*({err}<<20))")
+            run = owner.action("process.launch", mode="job", name=name, argv=[sys.executable, "-c", code])
+            execution = run["data"]["execution"]
+            owner.action("wait", target=execution)
+            if count > 8:
+                reply = client.action("logs.read", machine="box", target=name, expect="error")
+                assert reply["error"]["code"] == "output_limit", reply
+                continue
+            data = client.action("logs.read", machine="box", target=name)["data"]
+            assert data["execution"] == execution
+            for channel, char, size in (("stdout", chr(byte), count), ("stderr", "y", err)):
+                assert data[channel + "_bytes"] == size << 20
+                assert data[channel] == char * (size << 20)
+            if name == "escaped":
+                page = client.action("logs.search", machine="box", target=name)
+                assert page["data"]["lines"][0]["text"] == data["stdout"]
+                assert int(page["cursor"]) == count << 20
+            del data
+    finally:
+        owner.close()

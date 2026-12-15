@@ -64,23 +64,16 @@ impl Runner<'_> {
         name: &str,
         args: Value,
     ) -> Result<Reply, Reply> {
-        let result = self.exchange(
+        let mut result = self.exchange(
             command,
             "backmux_call",
             json!({"target":"backmux","action":name,"arguments":args}),
         )?;
+        let mut body = action_body(&mut result)?;
         let blocks = &result["content"];
-        let mut body = action_body(&result)?;
         // Match decoded values so escaping cannot hide a secret from the caller's mask.
         if let Some(mask) = self.masker {
             mask_json_value(&mut body, mask);
-        }
-        if name == "logs.read" && body["status"] == "ok" {
-            for channel in ["stdout", "stderr"] {
-                if let Some(text) = body["data"][channel].as_str() {
-                    body["data"][format!("{channel}_bytes")] = json!(text.len());
-                }
-            }
         }
         let image = blocks
             .get(1)
@@ -102,13 +95,12 @@ impl Runner<'_> {
     }
 }
 
-fn action_body(result: &Value) -> Result<Value, Reply> {
-    let blocks = &result["content"];
+fn action_body(result: &mut Value) -> Result<Value, Reply> {
     result
-        .get("structuredContent")
-        .cloned()
+        .get_mut("structuredContent")
+        .map(Value::take)
         .or_else(|| {
-            blocks[0]["text"]
+            result["content"][0]["text"]
                 .as_str()
                 .and_then(|s| serde_json::from_str(s).ok())
         })
@@ -136,6 +128,14 @@ impl Connection {
         self.0.initialize()
     }
 
+    pub(crate) fn initialize_log_reader(
+        &mut self,
+        text_limit: usize,
+    ) -> Result<(), super::McpError> {
+        // Allow six JSON bytes per input byte plus the response envelope.
+        self.0.initialize_structured(6 * text_limit + 65536)
+    }
+
     pub(crate) fn call(
         &mut self,
         runner: &Runner<'_>,
@@ -144,8 +144,13 @@ impl Connection {
         background: bool,
         timeout: std::time::Duration,
     ) -> Result<Value, Reply> {
-        let result=self.0.call_tool("backmux_call",json!({"target":"backmux","action":action,"arguments":args,"background":background}),timeout)
-            .map_err(|e|runner.connection_error(e))?;
-        action_body(&result)
+        let request = json!({
+            "target":"backmux", "action":action, "arguments":args, "background":background
+        });
+        let mut result = self
+            .0
+            .call_tool("backmux_call", request, timeout)
+            .map_err(|e| runner.connection_error(e))?;
+        action_body(&mut result)
     }
 }

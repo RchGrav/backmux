@@ -14,7 +14,7 @@ struct Identity {
 }
 
 fn identity(data: &Value) -> Result<Identity, Reply> {
-    let id: Identity = serde_json::from_value(data.clone()).map_err(|_| invalid())?;
+    let id: Identity = Identity::deserialize(data).map_err(|_| invalid())?;
     if id
         .execution
         .as_ref()
@@ -25,7 +25,71 @@ fn identity(data: &Value) -> Result<Identity, Reply> {
     Ok(id)
 }
 
+impl Identity {
+    fn receipt(&self) -> LogReceipt {
+        LogReceipt {
+            process: self.process.clone(),
+            store: self.store.clone(),
+            execution: self.execution.clone(),
+            stdout: String::new(),
+            stderr: String::new(),
+            stdout_bytes: 0,
+            stderr_bytes: 0,
+            cli_status: 0,
+        }
+    }
+}
+
 impl Runner<'_> {
+    pub(in crate::api) fn snapshot_owner(
+        &self,
+        command: Command,
+        args: Value,
+    ) -> Result<Reply, Reply> {
+        let body = self.owner_log_reply(command, "logs.read", args, 2 * super::LIMIT)?;
+        let data = &body["data"];
+        let receipt = identity(data)?.receipt();
+        let result = receipt.capture(self, false, |sink| {
+            for channel in ["stdout", "stderr"] {
+                let text = data[channel].as_str().ok_or_else(invalid)?;
+                if data[format!("{channel}_bytes")] != text.len() as u64 {
+                    return Err(invalid());
+                }
+                for chunk in text.as_bytes().chunks(16384) {
+                    if !sink(channel == "stderr", chunk) {
+                        return Ok(());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(Reply::ok(json!(result)))
+    }
+
+    pub(in crate::api) fn search_owner(
+        &self,
+        command: Command,
+        args: Value,
+    ) -> Result<Reply, Reply> {
+        let mut body = self.owner_log_reply(command, super::ACTION, args, super::LIMIT)?;
+        // Offsets belong to the owner's text even when a local mask changes its length.
+        if let Some(mask) = self.masker {
+            crate::vault::mask::mask_json_value(&mut body, mask);
+        }
+        let mut remaining = super::LIMIT;
+        for line in body["data"]["lines"].as_array().ok_or_else(invalid)? {
+            let text = line["text"].as_str().ok_or_else(invalid)?;
+            remaining = remaining.checked_sub(text.len()).ok_or_else(|| {
+                Reply::fail(
+                    "output_limit",
+                    "The masked log page exceeds 8 MiB. Request fewer lines.",
+                    super::ACTION,
+                )
+            })?;
+        }
+        Ok(Reply { body, image: None })
+    }
+
     pub(in crate::api) fn follow_owner(
         &self,
         command: Command,
@@ -40,16 +104,7 @@ impl Runner<'_> {
                 "logs.read",
             )
         })?;
-        let receipt = LogReceipt {
-            process: id.process.clone(),
-            store: id.store.clone(),
-            execution: id.execution.clone(),
-            stdout: String::new(),
-            stderr: String::new(),
-            stdout_bytes: 0,
-            stderr_bytes: 0,
-            cli_status: 0,
-        };
+        let receipt = id.receipt();
         let mut event = Reply::ok(json!({"phase":"following","machine":machine}));
         receipt.identify(&mut event);
         if let Some(mask) = self.masker {

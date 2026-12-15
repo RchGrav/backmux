@@ -213,6 +213,20 @@ impl<'a> Runner<'a> {
         self.execute_prepared(cmd, ChildIo::Transport, input, &[])
     }
 
+    pub(super) fn spawn_child(
+        &self,
+        cmd: &mut Command,
+        mode: ChildIo,
+    ) -> Result<Arc<Mutex<std::process::Child>>, Error> {
+        if let Some(op) = self.operation {
+            op.spawn(cmd, mode)
+        } else {
+            cmd.spawn()
+                .map(|child| Arc::new(Mutex::new(child)))
+                .map_err(|e| Error::Io(e.to_string()))
+        }
+    }
+
     fn execute_prepared(
         &self,
         mut cmd: Command,
@@ -220,13 +234,7 @@ impl<'a> Runner<'a> {
         stdin: Option<&str>,
         args: &[String],
     ) -> Result<Output, Error> {
-        let child = if let Some(op) = self.operation {
-            op.spawn(&mut cmd, mode)?
-        } else {
-            Arc::new(Mutex::new(
-                cmd.spawn().map_err(|e| Error::Io(e.to_string()))?,
-            ))
-        };
+        let child = self.spawn_child(&mut cmd, mode)?;
         let (code, out, err) =
             self.communicate(child, stdin.map(|s| s.as_bytes().to_vec()), mode)?;
         let mask = |bytes: &[u8]| {

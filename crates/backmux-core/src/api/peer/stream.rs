@@ -53,27 +53,51 @@ impl Runner<'_> {
         Reply::fail("peer_unavailable", &detail, "peer")
     }
 
-    pub(in crate::api) fn start_owner(
-        &self,
-        mut command: Command,
-        action: &str,
-        args: Value,
-    ) -> Result<(OwnerOperation, Value), Reply> {
-        let op = self.operation.ok_or_else(invalid)?;
+    fn connect_owner(&self, mut command: Command) -> Result<(Connection, Transport), Reply> {
         let wake = Notification::new().map_err(|e| self.connection_error(e))?;
-        let signal = wake.sender();
-        op.on_cancel(move || signal.wake());
+        if let Some(op) = self.operation {
+            let signal = wake.sender();
+            op.on_cancel(move || signal.wake());
+        }
         command
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let transport = Transport(
-            op.spawn(&mut command, ChildIo::Transport)
+            self.spawn_child(&mut command, ChildIo::Transport)
                 .map_err(|e| self.connection_error(e))?,
         );
-        let mut client = Connection::open(&mut transport.0.lock().unwrap(), wake)
+        let client = Connection::open(&mut transport.0.lock().unwrap(), wake)
             .map_err(|e| self.connection_error(e))?;
+        Ok((client, transport))
+    }
+
+    pub(in crate::api) fn owner_log_reply(
+        &self,
+        command: Command,
+        action: &str,
+        args: Value,
+        limit: usize,
+    ) -> Result<Value, Reply> {
+        let (mut client, _transport) = self.connect_owner(command)?;
+        client
+            .initialize_log_reader(limit)
+            .map_err(|e| self.connection_error(e))?;
+        let body = client.call(self, action, args, false, self.timeout)?;
+        if body["status"] != "ok" {
+            return Err(self.owner_failure(body));
+        }
+        Ok(body)
+    }
+
+    pub(in crate::api) fn start_owner(
+        &self,
+        command: Command,
+        action: &str,
+        args: Value,
+    ) -> Result<(OwnerOperation, Value), Reply> {
+        let (mut client, transport) = self.connect_owner(command)?;
         client.initialize().map_err(|e| self.connection_error(e))?;
         let body = client.call(self, action, args, true, DEFAULT_CALL_TIMEOUT)?;
         if body["status"] != "accepted" {

@@ -416,3 +416,19 @@ Linux verification passed both builds, 79 focused Rust tests, seven integration 
 ### Next goal
 
 Check the remaining owner boundaries. Compare the encoded response limit for snapshots with the local stream limit. Check what a saved execution can recover when its machine registration changes between calls. Audit structured failures and owner result links for process inspection and lifecycle actions. Keep the recording branch independent.
+
+## Registered owner log limits and restored waits
+
+The old transport applied one 8 MiB command limit to the encoded MCP conversation. A 5 MiB stdout and 4 MiB stderr pair, a 3 MiB line of quotes and two 8 MiB streams all returned peer_unavailable. Search failed on the quoted line too.
+
+Registered snapshots and searches now share the owner connection and negotiate structured replies. Only these dedicated connections increase the encoded frame limit after negotiation. Snapshot publication uses the local decoder, checks the owner's counts and applies the caller's mask. Search retains the owner's cursor. Responses use buffered JSON writes. The reader still buffers one bounded frame. Older text replies retain the 16 MiB frame limit.
+
+Linux verification used two temporary stores and a local command transport. In a 122×38 Backmux workspace beside the simulated ACP interface, send, wait, MCP step and ruler PNG inspection confirmed all three snapshots, cursor 3145728 for search and output_limit for 9 MiB of stdout. A separate regression resumed after a caller mask changed the displayed line length. Cancellation during initialization reaped the transport. Changing a saved machine to a different store returned store_changed for foreground and background waits. Restoring the registration recovered the original result.
+
+Both binaries built. The 79 focused Rust tests, seven integration suites, lint, diff checks and strict application Clippy passed. Strict core Clippy retained the same ten diagnostics. No physical SSH, macOS or installed older owner was exercised here.
+
+The ACP v2 session setup and MCP-over-ACP draft use different scopes. The draft permits requests without conversation attribution. The internal API guide records the distinction. No draft transport was enabled.
+
+### Next goal
+
+Audit process inspection and lifecycle action results and discovery links on registered owners. Check missing fields and unavailable observations against the local service. Preserve the owner and execution on recovery, and keep work on recording format 6 separate.

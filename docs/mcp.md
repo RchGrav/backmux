@@ -283,7 +283,10 @@ For larger logs, use `logs.search` with the same target, query and exclusions on
 Pass the returned `cursor` to continue. Each page reads the log as it exists when the request starts.
 With `--control`, use `target@machine` or pass a separate `machine` to read or search a registered owner’s log.
 The reply includes `machine`. Use the same owner for the next page. An execution from another store cannot be waited on locally.
-For a snapshot or search, the complete encoded owner response must fit in 8 MiB. Use smaller search pages for large results.
+With structured owner replies, snapshots allow 8 MiB per stream and search pages allow 8 MiB of combined line text after masking.
+The owner and caller each apply these limits. JSON escaping does not count toward the text limits.
+Pass the owner’s cursor unchanged even when masking changes the displayed length.
+Older owners that return text replies have an additional 16 MiB limit on the encoded response.
 For a live remote log, set `follow` to `true` with either form of machine selection.
 Acceptance identifies the local operation and the machine. The `following` event identifies the process, store and execution when available.
 Read the stream on the same connection. Counters include only the text published after masking on both hosts.

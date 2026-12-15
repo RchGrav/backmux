@@ -14,6 +14,8 @@ A harness can reuse its session ID after a clear.
 A controller ID identifies one attached client. Control can move to another client.
 
 The [ACP v2 session protocol](https://agentclientprotocol.com/protocol/v2/session-setup) still identifies a conversation with `sessionId`.
+The [MCP-over-ACP draft](https://agentclientprotocol.com/rfds/mcp-over-acp) allows tool requests before the agent returns that ID.
+A future adapter must resolve the caller independently and check any supplied session against that caller’s scope.
 The [account status response](https://agentclientprotocol.com/protocol/v1/authentication) supplies display information.
 Do not use account labels, email addresses or plan names to authorize operations.
 An operation handle currently belongs to its host. Reconnecting through a different host requires a durable reference where the action supports one.
@@ -88,6 +90,11 @@ The owner resolves the process when the request arrives. The caller retains the 
 The application adapter shares the remote startup script with the compatibility command `mcp _peer`.
 The host runs the saved command directly and sends MCP requests on standard input.
 It masks decoded result fields and counts the bytes of the resulting log text.
+Log snapshots and search pages negotiate structured replies over a dedicated stdio connection.
+The frame limit allows six encoded bytes per text byte and 64 KiB for metadata when both peers select MCP 2025-06-18.
+Older peers retain the standard 16 MiB frame limit.
+The caller checks the snapshot identity and counts, then passes both channels through the local log decoder.
+A search cursor stays in the owner’s byte coordinates after the caller masks the page.
 An explicit remote machine selection requires a saved command.
 Qualified log and message reads can use the reverse link when there is no saved command.
 The host closes a single-request connection after the reply.
