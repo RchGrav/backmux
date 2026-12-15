@@ -279,7 +279,7 @@ impl Runner<'_> {
             .local_processes(id)
             .ok_or_else(|| invalid("A local process store is required."))?;
         let endpoint = source
-            .terminal(&self.config.store_dir, target)
+            .terminal(&self.process_directory(source, &target.store)?, target)
             .map_err(|e| io_failure(e, "resolve"))?;
         let cancel = Notification::new().map_err(|e| io_failure(e, "resolve"))?;
         if let Some(op) = self.operation {

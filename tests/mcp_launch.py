@@ -1,0 +1,137 @@
+"""Check publication evidence before observation and after the launching host closes."""
+import fcntl
+import json
+import os
+from pathlib import Path
+
+from mcp_driver import Client, cli
+
+
+def receipt(reply, mode):
+    assert reply["status"] == "ok", reply
+    data = reply["data"]
+    ref = data["execution"]
+    assert data["target"] == data["process"] == ref["process"], data
+    assert len(ref["store"]) == 16 and len(ref["process"]) == 12 and len(ref["id"]) == 32
+    assert data["mode"] == mode and len(data["run_id"]) == 12 and data["pid"] > 0, data
+    assert not data["system_store"], data
+    return data
+
+
+def modes(host):
+    cwd = Path.home() / "work directory"
+    cwd.mkdir()
+    gate = cwd / "release"
+    os.mkfifo(gate)
+    script = ('test "$WORD" = "a = b" && test "$1" = "--secret" && test "$2" = "" && '
+              'test "$3" = "Δ" && read x < release && exit 39; exit 78')
+    for mode, track in (("job", False), ("pipe", False), ("pty", False),
+                        ("service", True), ("service", False)):
+        with gate.open("r+b", buffering=0) as writer:
+            reply = host.action("process.launch", mode=mode, track_exit=track,
+                                cwd=str(cwd), env={"WORD": "a = b"},
+                                argv=["sh", "-c", script, "sh", "--secret", "", "Δ"])
+            data = receipt(reply, mode)
+            ref = data["execution"]
+            assert data["records_exit"] == (mode != "service" or track)
+            assert data["split_output"] == (mode in ("job", "pipe"))
+            assert data["console"] == (mode in ("pty", "pipe"))
+            assert bool(data["broker_pid"]) == data["console"]
+            try:
+                obs = host.action("process.observe", target=data["target"])["data"]
+                for key in ("execution", "pid", "broker_pid", "start_ns", "records_exit", "auto_remove", "console"):
+                    assert data[key] == obs[key], (key, data, obs)
+            finally:
+                writer.write(b"release\n")
+            params = dict(target=ref, when={"timeout_ms": 5000})
+            if data["records_exit"]:
+                assert host.action("wait", **params)["data"]["exit_code"] == 39
+            else:
+                error = host.action("wait", expect="error", **params)["error"]
+                assert error["code"] == "exit_unavailable", error
+
+
+def cancel_after_admission(host):
+    # Name reservation waits for the directory lock. Cancel after launch
+    # admission and before publication without depending on process speed.
+    directory = os.open(Path.home() / ".local/state/backmux", os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        job = host.action("process.launch", mode="job", background=True, expect="accepted",
+                          argv=["sh", "-c", "exit 27"], name="admitted")["data"]["id"]
+        event = host.action("operation.read", id=job, cursor="1", wait_ms=5000)
+        assert event["data"]["events"] == [{"phase": "launching"}], event
+        requested = host.action("operation.cancel", id=job)["data"]
+        assert requested["cancel_requested"] and requested["state"] == "running", requested
+    finally:
+        os.close(directory)
+    data = receipt(host.follow(job), "job")
+    assert host.action("wait", target=data["execution"])["data"]["exit_code"] == 27
+
+
+def rollback():
+    failing = Client("--control", env=dict(os.environ, BACKMUX_TEST_FAIL_RECORD_WRITE="1"))
+    try:
+        result = failing.action("process.launch", mode="job", expect="error",
+                                name="rolled-back", argv=["true"])
+        assert "execution" not in result["data"] and "target" not in result["data"], result
+        missing = failing.action("process.observe", target="rolled-back", expect="error")
+        assert missing["error"]["code"] == "not_found", missing
+    finally:
+        failing.close()
+
+
+def detached(host):
+    op = host.action("process.launch", mode="job", background=True, expect="accepted",
+                     argv=["sh", "-c", "exit 41"], rm=True)
+    short = receipt(host.follow(op["data"]["id"]), "job")
+    assert short["auto_remove"] and short["records_exit"]
+    first = receipt(host.action("process.launch", mode="job", argv=[
+        "sh", "-c", 'if test -e "$HOME/seen"; then exit 42; fi; : > "$HOME/seen"; exit 19'
+    ]), "job")
+    target = first["process"]
+    assert cli("wait", target, "--timeout", "5s") == "19"
+    cli("recall", target)
+    assert cli("wait", target, "--timeout", "5s") == "42"
+    return json.dumps([short["execution"], first["execution"]])
+
+
+def verify_saved(saved):
+    reader = Client("--broker")
+    try:
+        short, first = json.loads(saved)
+        for target, code in ((short, 41), (first, 19)):
+            result = reader.action("wait", target=target, when=dict(timeout_ms=5000))["data"]
+            assert result["exit_code"] == code and result["execution"] == target, result
+        now = reader.action("wait", target=first["process"])["data"]
+        assert now["exit_code"] == 42 and now["execution"] != first
+    finally:
+        reader.close()
+
+
+def rejected(host):
+    failed = host.action("process.launch", mode="job", argv=["true"], expect="error",
+                         cwd=str(Path.home() / "absent"))
+    assert failed["error"]["code"] == "command_error" and failed["error"]["phase"] == "prepare"
+
+    for args, status in ((dict(argv=["/no/backmux/program"]), 127),
+                         (dict(name="wait", argv=["true"]), 1),
+                         (dict(cols=60, rows=25, argv=["true"]), 125)):
+        reply = host.action("process.launch", mode="job", expect="error", **args)
+        assert reply["error"]["cli_status"] == status and "execution" not in reply["data"], reply
+    for params in [dict(credentials={"X": "key"}, env={"X": "value"}),
+                   dict(credentials={"BACKMUX_ID": "key"})]:
+        reply = host.action("process.launch", mode="job", expect="error", argv=["true"], **params)
+        assert reply["error"]["code"] == "invalid_credential", reply
+
+
+client = Client("--control")
+try:
+    rejected(client)
+    modes(client)
+    cancel_after_admission(client)
+    rollback()
+    saved_refs = detached(client)
+finally:
+    client.close()
+verify_saved(saved_refs)

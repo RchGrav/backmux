@@ -198,6 +198,17 @@ bool cli_parse_shell_verb(int argc, char **argv, int *argi, struct cli_run_optio
     return false;
 }
 
+void cli_launch_store(const struct backmux_invocation *inv, bool requested_system, int argc, char **argv,
+                      struct backmux_store *store) {
+    if (backmux_ensure_start_store_for_command(inv, requested_system, false, NULL, argc, argv, store) != 0) {
+        if ((inv->euid_root || requested_system) &&
+            backmux_start_target_is_within_invoking_home(inv, false, NULL, argc, argv)) {
+            backmux_die_errno("backmux: failed to init invoking-user storage");
+        }
+        backmux_die_errno("backmux: failed to init start storage");
+    }
+}
+
 int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
     struct cli_run_options *run = ctx->run;
     int sb_rc = cli_validate_sandbox_options(run);
@@ -206,14 +217,7 @@ int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
         return ctx->docker ? 125 : sb_rc;
     }
     struct backmux_store start_store;
-    if (backmux_ensure_start_store_for_command(ctx->inv, ctx->oo->requested_system, false, NULL, ctx->cmd_argc,
-                                               ctx->cmd_argv, &start_store) != 0) {
-        if ((ctx->inv->euid_root || ctx->oo->requested_system) &&
-            backmux_start_target_is_within_invoking_home(ctx->inv, false, NULL, ctx->cmd_argc, ctx->cmd_argv)) {
-            backmux_die_errno("backmux: failed to init invoking-user storage");
-        }
-        backmux_die_errno("backmux: failed to init start storage");
-    }
+    cli_launch_store(ctx->inv, ctx->oo->requested_system, ctx->cmd_argc, ctx->cmd_argv, &start_store);
     /* --tail <process>: follow that process's log, as `backmux tail` does - no
      * PTY, no redial (Ctrl-C stops following; the process keeps running).
      * A word that names no process is still a command to launch. */
@@ -265,12 +269,20 @@ int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
     opts.shell = ctx->shell_mode;
     opts.split_output = ctx->docker;
     opts.working = ctx->workdir;
+    if (run->agent) backmux_remember_agent(ctx->inv, ctx->cmd_argc, ctx->cmd_argv);
+    int rc = cli_start_program(ctx->inv, &start_store, opts, ctx->create);
+    cli_free_run_options(run);
+    return rc;
+}
+
+int cli_start_program(const struct backmux_invocation *inv, const struct backmux_store *store,
+                      struct backmux_start_options opts, bool create) {
 #ifdef __linux__
     /* acp --serve records an ordinary executable path for later starts.
      * The current launch must not follow a replacement at that path. */
     char self[BACKMUX_PATH_MAX];
     char *pinned[] = {"/proc/self/exe", NULL};
-    if (!opts.console_mode && !opts.host && !ctx->create &&
+    if (!opts.console_mode && !opts.host && !create &&
         backmux_argv_is_acp_broker(opts.argc, opts.argv) &&
         backmux_resolve_self_executable_path(NULL, self, sizeof(self)) == 0 &&
         !strcmp(opts.argv[0], self) && !backmux_self_exe_unchanged()) {
@@ -278,9 +290,5 @@ int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
         opts.exec_argc = 1;
     }
 #endif
-    if (run->agent) backmux_remember_agent(ctx->inv, ctx->cmd_argc, ctx->cmd_argv);
-    int rc = ctx->create ? backmux_create_process(ctx->inv, &start_store, &opts)
-                         : backmux_perform_start_options(ctx->inv, &start_store, &opts);
-    cli_free_run_options(run);
-    return rc;
+    return create ? backmux_create_process(inv, store, &opts) : backmux_perform_start_options(inv, store, &opts);
 }

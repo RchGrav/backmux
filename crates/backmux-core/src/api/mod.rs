@@ -17,6 +17,7 @@ mod console;
 mod dispatch;
 mod execution;
 mod history;
+pub mod launch;
 mod logs;
 mod masking;
 pub(crate) mod native;
@@ -67,6 +68,8 @@ pub(crate) const MAX_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 pub struct Config {
     pub session_id: String,
     pub store_dir: PathBuf,
+    /// Permit the native root-managed store when the application also has root access.
+    pub system_processes: bool,
     pub vault_path: Option<PathBuf>,
     pub backmux_bin: String,
     pub verbs: Vec<String>,
@@ -80,6 +83,7 @@ impl Default for Config {
         Self {
             session_id: "default".into(),
             store_dir: Default::default(),
+            system_processes: false,
             vault_path: None,
             backmux_bin: "backmux".into(),
             verbs: vec![],

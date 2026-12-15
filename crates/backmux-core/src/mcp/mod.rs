@@ -81,10 +81,18 @@ pub struct McpServer {
 
 impl McpServer {
     pub fn open(config: McpServerConfig) -> Result<Self, McpError> {
+        Self::open_with_stores(config, false)
+    }
+
+    pub(crate) fn open_with_stores(
+        config: McpServerConfig,
+        system_processes: bool,
+    ) -> Result<Self, McpError> {
         let registry = McpRegistry::load(&config.registry_path)?;
         let host = api::Host::open(api::Config {
             session_id: config.session_id,
             store_dir: config.store_dir,
+            system_processes,
             vault_path: config.vault_path,
             backmux_bin: config.backmux_bin,
             verbs: config.verbs,

@@ -129,7 +129,7 @@ pub unsafe extern "C" fn bm_mcp_run_server(
                 ..Default::default()
             },
         };
-        let mut server = match McpServer::open(server_cfg) {
+        let mut server = match McpServer::open_with_stores(server_cfg, libc::geteuid() == 0) {
             Ok(s) => s,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());

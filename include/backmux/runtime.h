@@ -10,7 +10,14 @@ bool backmux_start_target_is_within_invoking_home(const struct backmux_invocatio
                                                  const char *command,
                                                  int argc,
                                                  char **argv);
+/* Borrow the committed record before releasing the exit writer. */
+struct backmux_publication {
+    void *context;
+    void (*publish)(void *context, const struct backmux_run_record *record, bool records_exit);
+};
+
 struct backmux_start_options {
+    const struct backmux_publication *publication;
     bool tail, suppress_launch_id;
     bool console_mode;
     bool auto_remove;

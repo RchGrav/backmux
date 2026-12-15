@@ -91,42 +91,28 @@ impl Runner<'_> {
                     "process.launch"
                 })
                 .map_err(error)?;
-            if let Some(p) = x["policy"].as_str() {
-                args.extend(["--policy".into(), p.into()])
-            }
-            if x["sandbox"] == true || (x["policy"].is_null() && x["sandbox"].is_null()) {
-                args.push("--sandbox".into())
-            } else if x["sandbox"] == false {
-                if !agent {
+            let isolation = super::launch::Isolation::from_action(x)?;
+            if !agent {
+                if isolation.sandbox == Some(false) {
                     return Err(error("Use process.launch to launch without isolation."));
                 }
-                args.push("--no-sandbox".into())
+                return self.launch_action(&x["launch"], Some(isolation));
             }
-            if agent
-                && ["network", "volume", "read_only", "tmpfs", "port"]
-                    .iter()
-                    .any(|k| x.get(k).is_some())
+            if ["network", "volume", "read_only", "tmpfs", "port"]
+                .iter()
+                .any(|k| x.get(k).is_some())
             {
                 return Err(error(
                     "Use a named policy for ACP network and filesystem settings.",
                 ));
             }
-            if let Some(net) = x["network"].as_str() {
-                args.extend(["--network".into(), net.into()])
+            if let Some(p) = &isolation.policy {
+                args.extend(["--policy".into(), p.clone()])
             }
-            if x["read_only"] == true {
-                args.push("--read-only".into())
-            }
-            for (key, flag) in [
-                ("volume", "--volume"),
-                ("tmpfs", "--tmpfs"),
-                ("port", "--publish"),
-            ] {
-                if let Some(items) = x.get(key) {
-                    for v in strings(items) {
-                        args.extend([flag.into(), v])
-                    }
-                }
+            if isolation.enabled() {
+                args.push("--sandbox".into())
+            } else if isolation.sandbox == Some(false) {
+                args.push("--no-sandbox".into())
             }
             let launch = Runner {
                 isolation: Some(&args),

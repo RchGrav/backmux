@@ -9,6 +9,25 @@
 
 struct backmux_store;
 struct backmux_help_view;
+
+/* One isolated launch. The worker owns every string and null-terminated
+ * array through bm_launch_start. The callback borrows the publication for
+ * one call, after record and index publication and before exit processing. */
+struct bm_launch_request {
+    const char *store, *name, *host, *restart, *policy, *network;
+    char **argv, **env, **secrets, **mounts, **tmpfs, **ports;
+    int cols, rows;
+    bool tty, interactive, split_output, wait, auto_remove, sandbox, read_only, allow_system;
+};
+struct bm_launch_publication {
+    const char *store, *process, *execution, *run_id;
+    int64_t start_ns;
+    int pid, broker_pid;
+    bool records_exit, auto_remove, console, split_output, system_store;
+};
+int bm_launch_start(const struct bm_launch_request *request, void *context);
+void bm_launch_published(void *context, const struct bm_launch_publication *publication);
+
 /* Borrow the null-terminated page and optional reader variables for this call. */
 void bm_print_help(const char *const *lines, const struct backmux_help_view *view);
 struct th_state;
@@ -56,6 +75,9 @@ void bm_process_close(struct bm_process_snapshot *snapshot);
 int bm_process_watch_open(const char *directory, int pid, int wake, struct bm_process_watch **out);
 int bm_process_watch_wait(struct bm_process_watch *watch, int timeout_ms);
 void bm_process_watch_close(struct bm_process_watch *watch);
+/* Copy the root-managed store path for a privileged caller. The caller
+ * owns the output buffer. An absent store returns ENOENT. */
+int bm_process_system_directory(char *out, size_t cap);
 int bm_process_store_id(const char *directory, char *out, size_t cap);
 /* Complete --rm after observing a known exit. Borrow all inputs for
  * this call. Ignore a missing record or a replacement execution. */

@@ -9,6 +9,8 @@ mod execution;
 mod fill;
 mod help;
 #[cfg(not(test))]
+mod launch;
+#[cfg(not(test))]
 mod log_reader;
 #[cfg(not(test))]
 mod process;
@@ -80,6 +82,12 @@ mod entry {
                 }
             }
         }
+        if argc == 1
+            && CStr::from_ptr(*argv).to_bytes() == backmux_core::api::launch::WORKER.as_bytes()
+        {
+            return super::launch::worker();
+        }
+        let _ = backmux_core::api::launch::install_worker(super::launch::start);
         let _ = backmux_core::api::install_command_help(super::help::command);
         let _ = backmux_core::api::install_process_source(&super::process::Processes);
         let _ = backmux_core::api::install_workspace_exchange(super::workspace::exchange);

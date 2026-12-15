@@ -66,6 +66,7 @@ extern "C" {
         code: *mut c_int,
         signal: *mut c_int,
     ) -> c_int;
+    fn bm_process_system_directory(out: *mut c_char, cap: usize) -> c_int;
     fn bm_process_store_id(dir: *const c_char, out: *mut c_char, cap: usize) -> c_int;
 }
 
@@ -133,6 +134,14 @@ impl ProcessWatch for Watch<'_> {
 }
 
 impl ProcessSource for Processes {
+    fn system_directory(&self) -> Option<std::path::PathBuf> {
+        let mut path = [0; 4096];
+        unsafe {
+            ok(bm_process_system_directory(path.as_mut_ptr(), path.len())).ok()?;
+            Some(std::ffi::OsStr::from_bytes(CStr::from_ptr(path.as_ptr()).to_bytes()).into())
+        }
+    }
+
     fn watch<'a>(
         &self,
         dir: &Path,

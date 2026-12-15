@@ -23,8 +23,15 @@ pub(crate) struct Runner<'a> {
     pub wait_result: bool,
     pub frame: bool,
     pub terminal_pid: Option<u32>,
-    pub cwd: Option<&'a str>,
     pub isolation: Option<&'a [String]>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ChildIo {
+    Capture,
+    Delivery,
+    Login,
+    Follow,
 }
 
 pub(crate) struct Output {
@@ -92,7 +99,6 @@ impl<'a> Runner<'a> {
             wait_result: false,
             frame: false,
             terminal_pid: None,
-            cwd: None,
             isolation: None,
         }
     }
@@ -153,9 +159,6 @@ impl<'a> Runner<'a> {
         if let Some(dir) = &caller.cwd {
             cmd.current_dir(dir);
         }
-        if let Some(dir) = self.cwd {
-            cmd.current_dir(dir);
-        }
         if caller.sandboxed {
             cmd.env("BACKMUX_MASK_ENV", "1")
                 .env("BACKMUX_BRIDGE_SAFE_MSG", "1");
@@ -165,6 +168,11 @@ impl<'a> Runner<'a> {
                 cmd.env("BACKMUX_BRIDGE_ALLOWED_IDS", ids.join(","));
             }
         }
+        let follow = matches!(args[0].as_str(), "logs" | "tail" | "monitor" | "inbox")
+            && (matches!(args[0].as_str(), "tail" | "monitor")
+                || args
+                    .iter()
+                    .any(|s| matches!(s.as_str(), "--follow" | "-f" | "--monitor")));
         let child = if let Some(op) = self.operation {
             op.spawn(&mut cmd, delivery)?
         } else {
@@ -172,91 +180,17 @@ impl<'a> Runner<'a> {
                 cmd.spawn().map_err(|e| Error::Io(e.to_string()))?,
             ))
         };
-        let (id, out, err, input) = {
-            let mut c = child.lock().unwrap();
-            (
-                c.id(),
-                c.stdout.take().unwrap(),
-                c.stderr.take().unwrap(),
-                c.stdin.take(),
-            )
-        };
-        if let Some(mut pipe) = input {
-            let bytes = stdin.unwrap().as_bytes().to_vec();
-            thread::spawn(move || pipe.write_all(&bytes));
-        }
-        let stream = if matches!(args[0].as_str(), "logs" | "tail" | "monitor" | "inbox")
-            && (matches!(args[0].as_str(), "tail" | "monitor")
-                || args
-                    .iter()
-                    .any(|s| matches!(s.as_str(), "--follow" | "-f" | "--monitor")))
-        {
-            self.operation.cloned().zip(self.stream_masker.cloned())
+        let mode = if delivery {
+            ChildIo::Delivery
+        } else if auth {
+            ChildIo::Login
+        } else if follow {
+            ChildIo::Follow
         } else {
-            None
+            ChildIo::Capture
         };
-        let streaming = stream.is_some();
-        let stderr_stream = stream.clone();
-        let (out_tx, out_rx) = std::sync::mpsc::channel();
-        let (err_tx, err_rx) = std::sync::mpsc::channel();
-        let login = self.operation.cloned().filter(|_| auth);
-        thread::spawn(move || {
-            let result = if let Some(op) = login {
-                use std::io::{BufRead, BufReader};
-                BufReader::new(out)
-                    .lines()
-                    .try_for_each(|line| {
-                        let phase = line?;
-                        op.update(json!({"phase":phase}));
-                        Ok::<_, std::io::Error>(())
-                    })
-                    .map(|_| Vec::new())
-            } else {
-                drain(out, stream, "stdout")
-            };
-            out_tx.send(result)
-        });
-        thread::spawn(move || err_tx.send(drain(err, stderr_stream, "stderr")));
-        let timeout = if self.operation.is_some() {
-            self.timeout
-        } else {
-            self.timeout.min(MAX_CALL_TIMEOUT)
-        };
-        let deadline = std::time::Instant::now() + timeout;
-        let status = crate::acp::pid_wait::wait_for_exit(id, timeout, |block| {
-            let mut c = child.lock().unwrap();
-            if block {
-                c.wait().map(Some)
-            } else {
-                c.try_wait()
-            }
-        });
-        let code = match status {
-            Ok(Some(st)) => st.code().unwrap_or(-1),
-            other => {
-                let mut c = child.lock().unwrap();
-                super::operations::terminate(&mut c, delivery);
-                let _ = c.wait();
-                return Err(Error::Io(match other {
-                    Err(e) => e.to_string(),
-                    _ => format!("Backmux timed out after {} ms.", timeout.as_millis()),
-                }));
-            }
-        };
-        let read = |rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| {
-            rx.recv_timeout(
-                deadline
-                    .saturating_duration_since(std::time::Instant::now())
-                    .min(Duration::from_secs(2)),
-            )
-            .map_err(|_| Error::Io("Output pipe remained open after command exit.".into()))?
-            .map_err(|e| Error::Io(e.to_string()))
-        };
-        let out = read(out_rx)?;
-        let mut err = read(err_rx)?;
-        if code == 0 && streaming {
-            err.clear();
-        }
+        let (code, out, err) =
+            self.communicate(child, stdin.map(|s| s.as_bytes().to_vec()), mode)?;
         let mask = |bytes: &[u8]| {
             let text = String::from_utf8_lossy(bytes);
             self.masker
@@ -296,6 +230,97 @@ impl<'a> Runner<'a> {
             truncated,
             image: (png && !truncated && code == 0).then(|| Arc::from(out)),
         })
+    }
+
+    // Command adapters and isolated workers share descriptor handling, exit
+    // notification and bounds. Each service decodes its own response.
+    pub(super) fn communicate(
+        &self,
+        child: Arc<Mutex<std::process::Child>>,
+        stdin: Option<Vec<u8>>,
+        mode: ChildIo,
+    ) -> Result<(i32, Vec<u8>, Vec<u8>), Error> {
+        let (id, out, err, input) = {
+            let mut c = child.lock().unwrap();
+            (
+                c.id(),
+                c.stdout.take().unwrap(),
+                c.stderr.take().unwrap(),
+                c.stdin.take(),
+            )
+        };
+        if let Some(mut pipe) = input {
+            let bytes = stdin.unwrap();
+            thread::spawn(move || pipe.write_all(&bytes));
+        }
+        let stream = if mode == ChildIo::Follow {
+            self.operation.cloned().zip(self.stream_masker.cloned())
+        } else {
+            None
+        };
+        let streaming = stream.is_some();
+        let stderr_stream = stream.clone();
+        let (out_tx, out_rx) = std::sync::mpsc::channel();
+        let (err_tx, err_rx) = std::sync::mpsc::channel();
+        let login = self.operation.cloned().filter(|_| mode == ChildIo::Login);
+        thread::spawn(move || {
+            let result = if let Some(op) = login {
+                use std::io::{BufRead, BufReader};
+                BufReader::new(out)
+                    .lines()
+                    .try_for_each(|line| {
+                        let phase = line?;
+                        op.update(json!({"phase":phase}));
+                        Ok::<_, std::io::Error>(())
+                    })
+                    .map(|_| Vec::new())
+            } else {
+                drain(out, stream, "stdout")
+            };
+            out_tx.send(result)
+        });
+        thread::spawn(move || err_tx.send(drain(err, stderr_stream, "stderr")));
+        let timeout = if self.operation.is_some() {
+            self.timeout
+        } else {
+            self.timeout.min(MAX_CALL_TIMEOUT)
+        };
+        let deadline = std::time::Instant::now() + timeout;
+        let status = crate::acp::pid_wait::wait_for_exit(id, timeout, |block| {
+            let mut c = child.lock().unwrap();
+            if block {
+                c.wait().map(Some)
+            } else {
+                c.try_wait()
+            }
+        });
+        let code = match status {
+            Ok(Some(st)) => st.code().unwrap_or(-1),
+            other => {
+                let mut c = child.lock().unwrap();
+                super::operations::terminate(&mut c, mode == ChildIo::Delivery);
+                let _ = c.wait();
+                return Err(Error::Io(match other {
+                    Err(e) => e.to_string(),
+                    _ => format!("Backmux timed out after {} ms.", timeout.as_millis()),
+                }));
+            }
+        };
+        let read = |rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>| {
+            rx.recv_timeout(
+                deadline
+                    .saturating_duration_since(std::time::Instant::now())
+                    .min(Duration::from_secs(2)),
+            )
+            .map_err(|_| Error::Io("Output pipe remained open after command exit.".into()))?
+            .map_err(|e| Error::Io(e.to_string()))
+        };
+        let out = read(out_rx)?;
+        let mut err = read(err_rx)?;
+        if code == 0 && streaming {
+            err.clear();
+        }
+        Ok((code, out, err))
     }
 }
 

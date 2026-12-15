@@ -165,54 +165,7 @@ impl Runner<'_> {
                 }
                 args.extend(["info".into(), "--json".into(), field("target")]);
             }
-            "process.launch" => {
-                match field("mode").as_str() {
-                    "pty" => args.push("detach".into()),
-                    "service" => {
-                        args.push("server".into());
-                        if x["track_exit"] == true {
-                            args.push("-w".into())
-                        }
-                    }
-                    "pipe" => args.extend(["run".into(), "-di".into()]),
-                    _ => args.extend(["run".into(), "-d".into()]),
-                }
-                if x["track_exit"] == true && x["mode"] != "service"
-                    || x.get("host").is_some() && x["mode"] != "pty"
-                {
-                    return Err(Reply::fail(
-                        "invalid_mode",
-                        "Use host with pty and track_exit with service.",
-                        "validate",
-                    ));
-                }
-                options(
-                    &mut args,
-                    x,
-                    &[
-                        ("name", "--name"),
-                        ("host", "--host"),
-                        ("restart", "--restart"),
-                    ],
-                );
-                if x.get("cols").is_some() {
-                    args.extend([
-                        "--size".into(),
-                        x["cols"].to_string(),
-                        x["rows"].to_string(),
-                    ])
-                }
-                if x["rm"] == true {
-                    args.push("--rm".into())
-                }
-                if let Some(env) = x["env"].as_object() {
-                    for (k, v) in env {
-                        args.extend(["-e".into(), format!("{k}={}", v.as_str().unwrap())])
-                    }
-                }
-                args.push("--".into());
-                args.extend(strings(&x["argv"]));
-            }
+            "process.launch" => return self.launch_action(x, None),
             "process.exec" => {
                 args.push("exec".into());
                 input = x["stdin"].as_str();
@@ -307,11 +260,6 @@ impl Runner<'_> {
             args.push("--".into());
             args.extend(strings(cmd))
         }
-        let cwd = if name == "process.launch" {
-            x["cwd"].as_str()
-        } else {
-            None
-        };
         let terminal_pid = if name == "pane.open" {
             let mut query = json!({});
             if let Some(t) = x.get("terminal") {
@@ -323,7 +271,6 @@ impl Runner<'_> {
             None
         };
         let runner = Runner {
-            cwd,
             terminal_pid,
             exec_result: name == "process.exec" && !field("target").contains('@'),
             probe: name == "remote.check",
@@ -337,35 +284,19 @@ impl Runner<'_> {
                     name,
                 ));
             }
-            let offset = if name == "agent.start" { 2 } else { 1 };
-            args.splice(offset..offset, extra.iter().cloned());
+            args.splice(2..2, extra.iter().cloned());
         }
         cfg.check(&args)
             .map_err(|e| Reply::fail("command_error", &e.to_string(), name))?;
-        if matches!(name, "process.launch" | "agent.start") {
+        if name == "agent.start" {
             if let Some(refs) = x["credentials"].as_object() {
                 let mut options = vec![];
                 for (key, value) in refs {
                     let secret = value.as_str().unwrap();
-                    if key.is_empty()
-                        || key.starts_with("BACKMUX_")
-                        || !key.bytes().enumerate().all(|(i, b)| {
-                            b == b'_' || b.is_ascii_alphabetic() || i > 0 && b.is_ascii_digit()
-                        })
-                        || secret.is_empty()
-                        || secret.contains('=')
-                        || x["env"].get(key).is_some()
-                    {
-                        return Err(Reply::fail(
-                            "invalid_credential",
-                            "Use a unique environment variable and vault name.",
-                            "validate",
-                        ));
-                    }
+                    super::launch::credential(key, secret, x["env"].get(key).is_some())?;
                     options.extend(["--secret".to_string(), format!("{key}={secret}")]);
                 }
-                let offset = if name == "agent.start" { 2 } else { 1 };
-                args.splice(offset..offset, options);
+                args.splice(2..2, options);
             }
         }
         let out = runner
@@ -404,7 +335,7 @@ impl Runner<'_> {
         let data = match name {
             "process.info" | "record.show" | "remote.check" => out.json()?,
             "process.list" | "record.list" => json!({"records":out.json()?}),
-            "agent.start" | "process.create" | "process.launch" | "pane.open" => {
+            "agent.start" | "process.create" | "pane.open" => {
                 let Some(id) =
                     parse_started_id(&out.stdout).or_else(|| parse_started_id(&out.stderr))
                 else {

@@ -169,7 +169,8 @@ impl Runner<'_> {
         let target = wanted.process.id();
         let source = self.local_processes(target).ok_or_else(unavailable)?;
         self.authorize_process("wait", target)?;
-        let directory = &self.config.store_dir;
+        let selected = self.process_directory(source, &wanted.store)?;
+        let directory = selected.as_ref();
         if first.is_none() && source.store_id(directory).map_err(error)? != wanted.store {
             return Err(wrong_store());
         }
@@ -279,7 +280,7 @@ impl Runner<'_> {
             let reference = serde_json::from_value(x["target"].clone()).map_err(|_| {
                 failure(
                     "invalid_target",
-                    "Use the execution returned by process.observe.",
+                    "Use an execution reference from process.launch or process.observe.",
                     2,
                 )
             })?;

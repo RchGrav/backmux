@@ -1,0 +1,75 @@
+/* The worker passes detached launches to the same native runtime as the two
+ * CLI grammars. Its arrays are borrowed. Only the CLI frees parsed options. */
+#include "backmux/config.h"
+#include "backmux/app.h"
+#include "backmux/access.h"
+#include "backmux/core.h"
+#include "backmux/platform.h"
+#include "backmux/runtime.h"
+#include "backmux_core.h"
+#include "launch_dispatch.h"
+#include "launch_values.h"
+
+struct publication {
+    void *context;
+    char store[17];
+    bool system;
+};
+
+static void published(void *context, const struct backmux_run_record *r, bool records_exit) {
+    struct publication *p = context;
+    const struct bm_launch_publication result = {
+        .store = p->store, .process = r->id, .execution = r->execution_id, .run_id = r->run_id,
+        .start_ns = r->start_unix_ns, .pid = r->pid, .broker_pid = r->has_broker ? r->broker_pid : 0,
+        .records_exit = records_exit, .auto_remove = r->auto_remove, .console = r->has_console,
+        .split_output = r->recipe.split_output, .system_store = p->system,
+    };
+    bm_launch_published(p->context, &result);
+}
+
+static int count(char *const *items) {
+    int n = 0;
+    while (items && items[n]) ++n;
+    return n;
+}
+
+int bm_launch_start(const struct bm_launch_request *q, void *context) {
+    backmux_capture_self_exe_fd();
+    bm_history_register_spawner(backmux_acp_sandbox_spawn);
+    struct cli_run_options run = {
+        .detach = true, .wait = q->wait, .interactive = q->interactive, .tty = q->tty,
+        .auto_remove = q->auto_remove, .name = q->name, .host = q->host,
+        .env = q->env, .envc = count(q->env), .secrets = q->secrets, .secretc = count(q->secrets),
+        .size_cols = q->cols, .size_rows = q->rows, .sandbox = q->sandbox, .policy = q->policy,
+        .sandbox_read_only = q->read_only, .sandbox_network = q->network,
+        .sandbox_mounts = q->mounts, .sandbox_mountc = count(q->mounts),
+        .sandbox_tmpfs = q->tmpfs, .sandbox_tmpfsc = count(q->tmpfs),
+        .sandbox_ports = q->ports, .sandbox_portc = count(q->ports),
+    };
+    if (cli_refuse_verb_name(q->name) ||
+        (q->restart && cli_parse_restart_policy_arg(q->restart, run.restart_policy)))
+        return BACKMUX_EXIT_USAGE;
+    int rc = cli_validate_sandbox_options(&run);
+    if (rc) return q->split_output ? 125 : rc;
+
+    struct backmux_invocation inv;
+    if (backmux_detect_invocation(&inv, false)) backmux_die_errno("backmux: failed to resolve invocation context");
+    inv.quiet = inv.docker_run = true;
+    struct backmux_store store;
+    int argc = count(q->argv);
+    cli_launch_store(&inv, false, argc, q->argv, &store);
+    struct publication result = {.context = context, .system = store.kind == STORE_SYSTEM_MANAGED};
+    if ((result.system && !q->allow_system) ||
+        bm_process_store_id(store.base, result.store, sizeof(result.store)) ||
+        (!result.system && strcmp(q->store, result.store))) {
+        fprintf(stderr, "backmux: the selected process store changed before launch\n");
+        return 1;
+    }
+    const struct backmux_publication publication = {.context = &result, .publish = published};
+    struct backmux_start_options opts =
+        cli_start_options_from_run(&run, false, q->tty, q->interactive, argc, q->argv);
+    opts.publication = &publication;
+    opts.suppress_launch_id = true;
+    opts.split_output = q->split_output;
+    return cli_start_program(&inv, &store, opts, false);
+}

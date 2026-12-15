@@ -4,7 +4,14 @@ use super::{native::Runner, Error, ExecutionRef, Host, ProcessRef, Reply, StoreR
 use crate::vault::mask::mask_json_value;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{io, os::fd::BorrowedFd, path::Path, sync::OnceLock, time::Duration};
+use std::{
+    borrow::Cow,
+    io,
+    os::fd::BorrowedFd,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Duration,
+};
 
 mod wait;
 pub use wait::ExecutionExit;
@@ -51,9 +58,13 @@ pub trait ProcessWatch {
     fn wait(&mut self, timeout: Duration) -> io::Result<()>;
 }
 
-/// Native bindings for the trusted user store. A watch listens for record
+/// Native bindings for a host-selected store. A watch listens for record
 /// changes, process exit and the caller's cancellation descriptor.
 pub trait ProcessSource: Sync {
+    /// Only the privileged application adapter can select the system store.
+    fn system_directory(&self) -> Option<PathBuf> {
+        None
+    }
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
     fn terminal(
         &self,
@@ -131,11 +142,51 @@ impl Runner<'_> {
     pub(super) fn local_processes(&self, target: &str) -> Option<&'static dyn ProcessSource> {
         if !self.config.store_dir.is_absolute()
             || target.contains('@')
-            || target.starts_with("system:")
+            || (target.starts_with("system:") && !self.system_allowed())
         {
             return None;
         }
         SOURCE.get().copied()
+    }
+
+    fn system_allowed(&self) -> bool {
+        self.config.system_processes && !self.config.caller_sandbox.sandboxed
+    }
+
+    fn lookup<T>(
+        &self,
+        source: &dyn ProcessSource,
+        target: &str,
+        read: impl Fn(&Path) -> io::Result<T>,
+    ) -> io::Result<T> {
+        if self.system_allowed() && !target.starts_with("user:") {
+            if let Some(system) = source.system_directory() {
+                match read(&system) {
+                    Err(e)
+                        if e.kind() == io::ErrorKind::NotFound
+                            && !target.starts_with("system:") => {}
+                    other => return other,
+                }
+            }
+        }
+        read(&self.config.store_dir)
+    }
+
+    // A reference selects only among stores the host already has permission
+    // to inspect. Never use a path supplied by a client.
+    pub(super) fn process_directory(
+        &self,
+        source: &dyn ProcessSource,
+        store: &StoreRef,
+    ) -> Result<Cow<'_, Path>, Reply> {
+        if self.system_allowed() {
+            if let Some(system) = source.system_directory() {
+                if &source.store_id(&system).map_err(error)? == store {
+                    return Ok(Cow::Owned(system));
+                }
+            }
+        }
+        Ok(Cow::Borrowed(&self.config.store_dir))
     }
 
     pub(super) fn authorize_process(&self, verb: &str, token: &str) -> Result<(), Reply> {
@@ -154,7 +205,9 @@ impl Runner<'_> {
     pub(super) fn process(&self, target: &str, verb: &str) -> Result<ProcessRecord, Reply> {
         let source = self.local_processes(target).ok_or_else(unavailable)?;
         self.authorize_process(verb, target)?;
-        let mut record = source.read(&self.config.store_dir, target).map_err(error)?;
+        let mut record = self
+            .lookup(source, target, |dir| source.read(dir, target))
+            .map_err(error)?;
         if self.config.caller_sandbox.sandboxed && target != record.observed.id.id() {
             self.authorize_process(verb, record.observed.id.id())?;
         }
@@ -169,7 +222,7 @@ impl Runner<'_> {
             return Ok(None);
         };
         self.authorize_process("info", target)?;
-        let mut data = match source.info(&self.config.store_dir, target) {
+        let mut data = match self.lookup(source, target, |dir| source.info(dir, target)) {
             Ok(data) => data,
             // The CLI can also resolve the system store.
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),

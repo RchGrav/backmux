@@ -208,6 +208,17 @@ test_mcp_actions() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_actions.py"
 }
 
+test_mcp_launch_root() {
+  [ "$ROOT_ACTOR_AVAILABLE" -eq 1 ] || skip "no root actor"
+  as_root env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u XDG_CONFIG_HOME -u XDG_STATE_HOME \
+    TEST_ROOT="$TEST_ROOT" BACKMUX_ACTOR_HOME="$ROOT_HOME" \
+    python3 -B "$(dirname "${BASH_SOURCE[0]}")/mcp_launch_root.py" "$BACKMUX_TEST_REAL_BIN"
+}
+
+test_mcp_launch() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_launch.py"
+}
+
 test_mcp_execution() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_execution.py"
 }
@@ -217,6 +228,8 @@ test_mcp_terminal() {
 }
 
 register_mcp_tests() {
+  run_test "MCP root launch references retain the selected process store" test_mcp_launch_root
+  run_test "MCP launch receipts identify the published execution through removal and recall" test_mcp_launch
   run_test "MCP terminal steps preserve input, screen counters, cancellation and final frames" test_mcp_terminal
   run_test "MCP exit waits keep the selected execution through rename, recall and automatic removal" test_mcp_execution
   run_test "MCP actions enforce session access and operate processes, terminals and ACP brokers" test_mcp_actions 2

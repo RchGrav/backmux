@@ -8,6 +8,12 @@
 #include "backmux/types.h"
 #include "run_options.h"
 
+void cli_launch_store(const struct backmux_invocation *inv, bool requested_system, int argc, char **argv,
+                      struct backmux_store *store);
+
+int cli_start_program(const struct backmux_invocation *inv, const struct backmux_store *store,
+                      struct backmux_start_options opts, bool create);
+
 struct cli_launch_ctx {
     const struct backmux_invocation *inv;
     const struct backmux_store *user_store;

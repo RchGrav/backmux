@@ -15,31 +15,45 @@ void bm_process_close(struct bm_process_snapshot *s) {
     free(s);
 }
 
+int bm_process_system_directory(char *out, size_t cap) {
+    struct backmux_store store;
+    if (geteuid() != 0) return EPERM;
+    if (!out || !cap || backmux_init_system_store(&store)) return EINVAL;
+    if (access(store.record_dir, F_OK)) return errno;
+    return backmux_checked_snprintf(out, cap, "%s", store.base) == 0 ? 0 : ENAMETOOLONG;
+}
+
+static int process_store(const char *directory, struct backmux_store *store) {
+    if (directory && geteuid() == 0 && !backmux_init_system_store(store) && !strcmp(directory, store->base))
+        return 0;
+    return backmux_init_user_store_dir(directory, store);
+}
+
 int bm_process_store_id(const char *directory, char *out, size_t cap) {
     struct backmux_store store;
-    if (!out || cap <= LINKED_TOKEN_LEN || backmux_init_user_store_dir(directory, &store) != 0) return EINVAL;
+    if (!out || cap <= LINKED_TOKEN_LEN || process_store(directory, &store) != 0) return EINVAL;
     return linked_self_id(&store, out) == 0 ? 0 : EIO;
 }
 
 void bm_process_settle(const char *directory, const char *id, const char *execution) {
     struct backmux_store store;
-    if (!id || !backmux_valid_id(id) || !execution || !*execution || backmux_init_user_store_dir(directory, &store)) return;
+    if (!id || !backmux_valid_id(id) || !execution || !*execution || process_store(directory, &store)) return;
     backmux_auto_remove_settle(&store, id, execution, 0);
 }
 
 int bm_process_removed(const char *directory, const char *id, const char *execution, int *code, int *term_signal) {
     struct backmux_store store;
-    if (!execution || !*execution || !code || !term_signal || backmux_init_user_store_dir(directory, &store))
+    if (!execution || !*execution || !code || !term_signal || process_store(directory, &store))
         return EINVAL;
     return backmux_removed_execution(&store, id, execution, code, term_signal) ? 0 : ENOENT;
 }
 
 static int read_process(struct bm_process_snapshot *s, const struct backmux_store *store,
                         const char *token, bool details, struct bm_process_fields *fields) {
-    struct backmux_invocation inv = {0};
+    struct backmux_invocation inv = {.euid_root = store->kind == STORE_SYSTEM_MANAGED};
     struct backmux_resolved_target *matches = NULL;
     int count;
-    int rc = backmux_resolve_quiet(&inv, store, NULL, "inspect", token, &matches, &count);
+    int rc = backmux_resolve_quiet(&inv, store, inv.euid_root ? store : NULL, "inspect", token, &matches, &count);
     if (rc || count != 1) {
         free(matches);
         return rc == 6 ? EEXIST : rc == 3 ? EIO : ENOENT;
@@ -79,7 +93,7 @@ static int read_process(struct bm_process_snapshot *s, const struct backmux_stor
 int bm_process_open(const char *directory, const char *token, bool details, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields) {
     struct backmux_store store;
-    if (!token || !fields || !out || backmux_init_user_store_dir(directory, &store) != 0) return EINVAL;
+    if (!token || !fields || !out || process_store(directory, &store) != 0) return EINVAL;
     *out = NULL;
     struct bm_process_snapshot *s = calloc(1, sizeof(*s));
     if (!s) return ENOMEM;
@@ -102,11 +116,12 @@ void bm_process_watch_close(struct bm_process_watch *w) {
 }
 
 int bm_process_watch_open(const char *directory, int pid, int wake, struct bm_process_watch **out) {
-    if (!out || !directory || !*directory || wake < 0) return EINVAL;
+    struct backmux_store store;
+    if (!out || wake < 0 || process_store(directory, &store)) return EINVAL;
     *out = NULL;
     struct bm_process_watch *w = calloc(1, sizeof(*w));
     if (!w) return ENOMEM;
-    if (backmux_checked_snprintf(w->directory, sizeof(w->directory), "%s", directory) != 0) {
+    if (backmux_checked_snprintf(w->directory, sizeof(w->directory), "%s", store.record_dir) != 0) {
         free(w);
         return ENAMETOOLONG;
     }

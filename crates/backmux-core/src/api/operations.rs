@@ -12,6 +12,7 @@ use std::{
 #[derive(Default)]
 struct State {
     cancelled: bool,
+    launch_admitted: bool,
     child: Option<(Arc<Mutex<Child>>, bool)>,
     result: Option<Reply>,
     updates: Vec<Value>,
@@ -61,6 +62,19 @@ impl Operation {
     pub(super) fn cancelled(&self) -> bool {
         let state = self.state.lock().unwrap();
         state.cancelled || state.closing
+    }
+
+    // An isolated launcher owns rollback through publication. Order its
+    // admission with cancellation, then preserve the final receipt or error.
+    pub(super) fn admit_launch(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.cancelled || state.closing {
+            return false;
+        }
+        state.launch_admitted = true;
+        drop(state);
+        self.update(json!({"phase":"launching"}));
+        true
     }
 
     pub fn spawn(&self, cmd: &mut Command, owns_group: bool) -> Result<Arc<Mutex<Child>>, Error> {
@@ -125,6 +139,7 @@ impl Operation {
         state.child = None;
         state.cancel = None;
         if state.cancelled
+            && !state.launch_admitted
             && !matches!(
                 reply.body["status"].as_str(),
                 Some("ok" | "accepted" | "queued")
