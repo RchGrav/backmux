@@ -12,14 +12,18 @@ struct display {
     char command[46], pid[24], state[96];
 };
 
-static void cells(const struct list_row *r, struct display *d) {
+static void cells(const struct list_row *r, struct display *d, size_t limit) {
     d->cells[ID] = r->id;
     d->cells[USER] = r->owner[0] ? r->owner : "-";
     d->cells[TYPE] = r->type[0] ? r->type : "Unknown";
     d->cells[SHELL] = r->redacted ? "hidden" : r->shell[0] ? r->shell : "-";
     size_t len = strlen(r->current);
-    if (len > 40) snprintf(d->command, sizeof(d->command), "%.40s...", r->current);
-    else memcpy(d->command, r->current, len + 1);
+    if (len > limit) {
+        size_t cut = limit - 3;
+        while (cut && ((unsigned char)r->current[cut] & 0xc0) == 0x80) cut--;
+        memcpy(d->command, r->current, cut);
+        memcpy(d->command + cut, "...", 4);
+    } else memcpy(d->command, r->current, len + 1);
     d->cells[COMMAND] = r->redacted ? "hidden" : d->command[0] ? d->command : "-";
     if (r->pid > 1) snprintf(d->pid, sizeof(d->pid), "%ld", (long)r->pid);
     else strcpy(d->pid, "-");
@@ -85,8 +89,8 @@ static void json_row(const struct list_row *row) {
     printf(",\"saved\":%s}", r->redacted ? "null" : r->saved ? "true" : "false");
 }
 
-static void print_cells(const char *const row[COLS], const size_t widths[COLS]) {
-    for (int i = 0; i < COLS - 1; i++) printf("%-*s  ", (int)widths[i], row[i]);
+static void print_cells(const char *const row[COLS], const size_t widths[COLS], int gap) {
+    for (int i = 0; i < COLS - 1; i++) printf("%-*s", (int)widths[i] + gap, row[i]);
     puts(row[NAME]);
 }
 
@@ -105,15 +109,26 @@ static int backmux_list_output(const struct list_rows *rows, bool json) {
     for (int i = 0; i < COLS; i++) widths[i] = strlen(heading[i]);
     for (size_t i = 0; i < rows->count; i++) {
         struct display d;
-        cells(&rows->items[i], &d);
+        cells(&rows->items[i], &d, 43);
         for (int c = 0; c < COLS; c++)
             if (strlen(d.cells[c]) > widths[c]) widths[c] = strlen(d.cells[c]);
     }
-    print_cells(heading, widths);
+    int gap = 2;
+    struct winsize ws;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col) {
+        size_t fixed = 0;
+        for (int i = 0; i < COLS; i++) if (i != COMMAND) fixed += widths[i];
+        size_t minimum = strlen(heading[COMMAND]);
+        if (fixed + minimum + 2 * (COLS - 1) > ws.ws_col) gap = 1;
+        fixed += gap * (COLS - 1);
+        if (fixed + widths[COMMAND] > ws.ws_col)
+            widths[COMMAND] = fixed + minimum <= ws.ws_col ? ws.ws_col - fixed : minimum;
+    }
+    print_cells(heading, widths, gap);
     for (size_t i = 0; i < rows->count; i++) {
         struct display d;
-        cells(&rows->items[i], &d);
-        print_cells(d.cells, widths);
+        cells(&rows->items[i], &d, widths[COMMAND]);
+        print_cells(d.cells, widths, gap);
     }
     return ferror(stdout) ? 3 : 0;
 }

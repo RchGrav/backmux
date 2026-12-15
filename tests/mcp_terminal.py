@@ -111,6 +111,16 @@ def exercise(host):
     assert latest["lines"] == json.loads(cli("peek", target, "--last-alt", "--json"))["lines"]
 
 
+def list_width(host):
+    target = cli("detach", "--name", "ledger", "--size", "110", "12", "--", "sh", "-c",
+                 '"$1" list sequence; echo list-ready; read -r line', "sh", binary)
+    cli("wait", target, "--match", "list-ready", "--timeout", "5s")
+    lines = host.action("peek", target=target)["data"]["lines"]
+    cli("send", target, "--enter")
+    cli("wait", target, "--exit", "--timeout", "5s")
+    assert lines[0].endswith("NAME") and lines[1].endswith("sequence") and lines[2] == "list-ready", lines
+
+
 def soft_wraps(host):
     target = cli("detach", "--name", "wrapped", "--size", "20", "10", "--", "sh", "-c",
                  r"""printf '0123456789abcdefNEEDLEword\n123456789012345 abc def\n'; read -r line""")
@@ -158,6 +168,7 @@ def concurrent_captures():
 control = Client("--control")
 try:
     exercise(control)
+    list_width(control)
     soft_wraps(control)
 finally:
     control.close()
