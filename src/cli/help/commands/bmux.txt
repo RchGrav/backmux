@@ -20,6 +20,15 @@ The session methods also accept their shared action names. If the result
 includes next, use next.action and next.arguments for the next page.
 In the interface, use /bmux next when the result offers another page.
 
+Check a saved machine
+  backmux bmux remote.list
+  backmux bmux remote.check '{"machine":"lab"}'
+
+The check runs the saved command.
+In the interface, Esc requests cancellation.
+A saved link stays enabled if you cancel
+the wait for a connection.
+
 Inspect saved state
   backmux bmux bmux.providers.list
   backmux bmux bmux.providers.inspect '{"provider":"venice"}'

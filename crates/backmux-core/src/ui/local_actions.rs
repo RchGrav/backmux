@@ -52,7 +52,11 @@ impl Job {
         let params = self.request.params.take();
         if !matches!(
             method,
-            "bmux.compatibility.test" | "bmux.sessions.prompt" | "bmux.sessions.steer"
+            "bmux.compatibility.test"
+                | "bmux.sessions.prompt"
+                | "bmux.sessions.steer"
+                | "remote.check"
+                | "remote.link"
         ) {
             return app.call(method, params);
         }
@@ -157,7 +161,7 @@ impl AgentPane {
             let worker = std::thread::Builder::new()
                 .name("backmux-api".into())
                 .spawn(move || {
-                    let mut app = Application::new(store);
+                    let mut app = Application::local_client(store);
                     while let Ok(job) = rx.recv() {
                         job.run(&mut app);
                     }
@@ -213,6 +217,50 @@ fn type_hint(field: &Value) -> String {
         return format!("object ({keys})");
     }
     field["type"].as_str().unwrap_or("value").to_owned()
+}
+
+fn machine_result(method: &str, value: &Value) -> Vec<Entry> {
+    let data = &value["data"];
+    let mut out = vec![Entry::Heading(format!(
+        "{method} · {}",
+        text(&value["status"])
+    ))];
+    if value["status"] != "ok" {
+        if let Some(message) = value["error"]["message"].as_str() {
+            out.push(Entry::Notice(clean(message)));
+        }
+        if let Some(code) = value["error"]["code"].as_str() {
+            out.push(Entry::Dim(clean(code)));
+        }
+        return out;
+    }
+    out.push(Entry::Plain(format!(
+        "{} · {} {} · {}",
+        text(&data["machine"]),
+        text(&data["system"]),
+        text(&data["arch"]),
+        text(&data["transport"])
+    )));
+    let compatibility = if data["installed"] == true {
+        "compatible"
+    } else {
+        "no compatible installation reported"
+    };
+    out.push(Entry::Plain(format!("Backmux · {compatibility}")));
+    if data["sign_in"] == "passwordless" {
+        out.push(Entry::Plain(
+            "SSH sign-in succeeded without a password.".into(),
+        ));
+    }
+    let state = if data["link_enabled"] != true {
+        "disabled".into()
+    } else if data["link_status"].is_string() {
+        text(&data["link_status"])
+    } else {
+        "enabled · connection status unknown".into()
+    };
+    out.push(Entry::Plain(format!("Link · {state}")));
+    out
 }
 
 fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
@@ -276,6 +324,9 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
             out.push(Entry::Dim(
                 "List models with /models --provider <id>.".into(),
             ));
+        }
+        _ if matches!(method, "remote.check" | "remote.link") => {
+            return machine_result(method, value)
         }
         _ if method == "bmux.sessions.events" && value["status"] == "ok" => {
             sessions::events(&mut out, value);

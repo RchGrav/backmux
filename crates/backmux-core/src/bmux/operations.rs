@@ -66,7 +66,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
         return run_tests(&args[2..], &store);
     }
     let request = parse(args)?;
-    let output = Host::new(store).call(&request.method, request.params)?;
+    let output = Host::local_client(store).call(&request.method, request.params)?;
     println!("{}", serde_json::to_string_pretty(&output).unwrap());
     Ok(0)
 }
@@ -137,10 +137,8 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
                 None => json!({}),
             };
             let method = args.get(1).map(String::as_str).unwrap_or("bmux.help");
-            let method = crate::api::session_method(method).unwrap_or(method);
-            if !method.starts_with("bmux.") {
-                return Err("Unknown operation. Run backmux bmux for the catalog.".into());
-            }
+            let method = crate::api::client_method(method)
+                .ok_or("Unknown operation. Run backmux bmux for the catalog.")?;
             (method, params)
         }
         _ => return Err("Run backmux help all to list commands.".into()),
@@ -226,6 +224,9 @@ mod tests {
             "agent.start",
             "agent.delegate",
             "agent.install",
+            "agent.auth",
+            "cli.remote",
+            "remote.unknown",
             "process.launch",
             "cli.msg",
             "next",

@@ -181,6 +181,24 @@ pub(crate) fn session_method(action: &str) -> Option<&'static str> {
         .copied()
 }
 
+// The remote verb also permits installation and authentication. Expose only
+// the named machine operations to the local command client.
+pub(super) const MACHINE_METHODS: &[&str] = &[
+    "remote.list",
+    "remote.check",
+    "remote.add",
+    "remote.color",
+    "remote.rename",
+    "remote.link",
+    "remote.unlink",
+    "remote.rm",
+];
+
+pub(crate) fn client_method(name: &str) -> Option<&str> {
+    let method = session_method(name).unwrap_or(name);
+    (method.starts_with("bmux.") || MACHINE_METHODS.contains(&method)).then_some(method)
+}
+
 fn unknown() -> Error {
     catalog::invalid("Unknown operation. Run backmux bmux for the catalog.")
 }
@@ -215,6 +233,9 @@ pub(super) fn verify(name: &str, args: &Value) -> Result<(), Error> {
 }
 
 pub(super) fn describe(config: &Config, name: &str) -> Result<Value, Error> {
+    if MACHINE_METHODS.contains(&name) {
+        return config.describe_action(name);
+    }
     let name = session_method(name).unwrap_or(name);
     if name.starts_with("bmux.sessions.") {
         let action = session_action(name)?;

@@ -441,3 +441,24 @@ fn routed_launch_describes_continuations_and_checks_consent_before_acceptance() 
     let live = json!({"id":"codex-acp","route":{"provider":"p","model":"m"}});
     assert!(app.dispatch(method, live, Some(true)).unwrap_err().contains("confirmed"));
 }
+
+#[test]
+fn local_machine_methods_share_descriptions_and_respect_the_embedding_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Application::local_client(dir.path().into());
+    let listing = app.call("bmux.help", json!({})).unwrap();
+    let mut limited = Application::new(dir.path().into());
+    let restricted = limited.call("bmux.help", json!({})).unwrap();
+    for &name in services::MACHINE_METHODS {
+        let spec = app.describe(name).unwrap();
+        assert_eq!(app.call("bmux.help", json!({"method":name})).unwrap(), spec);
+        let row = json!([name, spec["description"]]);
+        assert!(listing.as_array().unwrap().contains(&row));
+        assert!(!restricted.as_array().unwrap().contains(&row));
+        assert!(limited.call("bmux.help", json!({"method":name})).is_err());
+    }
+    for name in ["agent.install", "agent.auth", "cli.remote"] {
+        assert!(app.call(name, json!({})).is_err());
+        assert!(app.call("bmux.help", json!({"method":name})).is_err());
+    }
+}

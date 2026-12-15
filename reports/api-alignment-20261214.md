@@ -336,3 +336,13 @@ A failing command previously produced a successful plain SSH check. Explicit che
 Both Linux builds, 68 focused Rust tests, 12 shell regressions, lint and strict application Clippy passed. Strict core Clippy reported the same 10 diagnostics as the preceding checkpoint. Tests used local peer stores and simulated transports. Real two-machine SSH and macOS remain unverified.
 
 A 122×38 ruler PNG from a workspace with a simulated ACP agent showed the completed error alongside a stale checking message. The second capture showed the request and its result together. The Record Manager still runs these commands separately to stay responsive. The agent interface rejected /bmux remote.check as unknown. Review the trusted method catalog and cancellation path before exposing machine actions there. Keep the command allowlist under the embedding application's control.
+
+## Local machine methods, December 15
+
+The bmux CLI and agent interface now list and accept the eight remote machine actions. Both read schemas, examples and descriptions from the shared catalog. The embedding application still selects its verbs. The command parser rejects raw remote commands and the separate remote agent installation and authentication actions.
+
+The native client uses operation handles for checks and links. The interface test cancelled a slow command with Esc and ran another check. The MCP test compared the successful check data with the bmux CLI. The 61×36 agent capture first showed duplicate error text. The revised display showed the failure once with its code and a successful check with system, transport, compatibility and link state. The CLI retains structured results. The new help section fit at 48×16 and 80×24 after shortening two lines.
+
+Both Linux builds, 71 focused Rust tests, the simulated interface session and three MCP regressions passed. Lint and strict application Clippy passed. The 10 strict core Clippy diagnostics were unchanged. The installed binary was left in place. The native checks used an isolated test build.
+
+Next, trace remote agent installation and authentication, including what a caller can recover after cancellation. Check linked log and inbox results against their local counterparts. Leave recording export to the format 6 branch. Keep broker identity independent of optional attribution on forwarded requests.

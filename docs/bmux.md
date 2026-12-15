@@ -90,6 +90,13 @@ In the native interface, `/bmux` keeps one client until you exit.
 Attaching through that client can transfer control away from the visible agent session.
 Use `/bmux bmux.help '{"method":"bmux.sessions.changes"}'` to see the arguments in the interface.
 
+Use `backmux bmux remote.list` to read saved machines without connecting.
+Run `/bmux remote.check '{"machine":"lab"}'` in the interface to execute the saved command.
+The interface summarizes checks and links. Esc requests cancellation while the operation runs.
+After a link is saved, cancelling the wait leaves the link enabled. Use `remote.unlink` to disable it.
+The CLI returns the complete [machine result](mcp.md#select-a-machine), including the operation status.
+Use `remote.add`, `remote.color`, `remote.rename` and `remote.rm` to edit machine settings.
+
 For session methods, the CLI and interface also accept the `action` name shown by `bmux.help`.
 For example, `agent.events` and `bmux.sessions.events` read the same log.
 The CLI returns complete events as JSON.
@@ -101,7 +108,10 @@ The native client keeps the page arguments until the next local API request.
 In Rust, `api::Application::new(store)` opens a trusted local application.
 The existing `bmux::api::Host` name refers to that same type.
 Use `call` for the CLI result shape or `dispatch` for a structured reply.
-Session operations return the underlying action status and data in both forms.
+Session and machine operations return the underlying action status and data in both forms.
+The command clients enable the remote verb through `Application::with_local_commands`.
+An embedding application must select its own verbs when opening the application.
+The local command parser limits remote operations to the eight machine methods above.
 The typed `Snapshot::query` supports agent and model searches without network access.
 
 | Operations under `bmux.` | Arguments and effect |

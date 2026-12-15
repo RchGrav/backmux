@@ -102,6 +102,9 @@ Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Renam
 Local catalog actions and the CLI share the registry handlers.
 The Record Manager uses them to save commands and colors, rename machines and remove entries.
 The manager runs link operations and checks separately so the terminal can process input.
+The bmux CLI and native interface share the machine method list and read descriptions from the action catalog.
+The interface uses an operation handle for checks and links. Closing the client requests cancellation of an outstanding handle.
+The local parser excludes raw commands, remote agent installation and remote agent authentication.
 
 One settings snapshot supplies the command, color and link preference for each configured machine.
 The first command for a duplicate name remains the launch target.

@@ -34,6 +34,10 @@ impl Application {
         Self::with_local_commands(store, &[])
     }
 
+    pub(crate) fn local_client(store: PathBuf) -> Self {
+        Self::with_local_commands(store, &["remote"])
+    }
+
     /// The embedding application supplies additional local command verbs.
     /// Never derive this trusted set from a request or restored script.
     pub fn with_local_commands(store: PathBuf, commands: &[&str]) -> Self {
@@ -183,12 +187,10 @@ impl Application {
 
     /// Preserve the command output for existing bmux clients.
     pub fn call(&mut self, method: &str, args: Value) -> Result<Value> {
-        let method = services::session_method(method).unwrap_or(method);
-        if !method.starts_with("bmux.") {
-            return Err("Unknown operation. Run backmux bmux for the catalog.".into());
-        }
+        let method = services::client_method(method)
+            .ok_or("Unknown operation. Run backmux bmux for the catalog.")?;
         let mut reply = self.dispatch(method, args, Some(false))?;
-        if method.starts_with("bmux.sessions.") {
+        if method.starts_with("bmux.sessions.") || !method.starts_with("bmux.") {
             Ok(reply.body)
         } else if reply.body["status"] == "error" {
             Err(reply.body["error"]["message"]
@@ -219,7 +221,15 @@ impl Application {
         Ok(match method {
             "bmux.help" => match args["method"].as_str() {
                 Some(name) => services::describe(&self.config, name).map_err(|e| e.to_string())?,
-                None => json!(BMUX_CATALOG),
+                None => {
+                    let mut methods = BMUX_CATALOG.to_vec();
+                    for &name in services::MACHINE_METHODS {
+                        if let Ok(action) = self.config.action(name) {
+                            methods.push((name, action["description"].as_str().unwrap()));
+                        }
+                    }
+                    json!(methods)
+                }
             },
             "bmux.agents.list" => json!(crate::bmux::agents(&evaluation::entries()?, search)),
             "bmux.agents.inspect" => {

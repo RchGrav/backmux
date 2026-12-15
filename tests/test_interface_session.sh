@@ -143,6 +143,15 @@ api_id=$("$BM" acp --serve --no-sandbox --name example -- python3 "$ROOT/tests/f
 expect ui-api 'idle · no agent'
 "$BM" send ui-api '/provider list' --enter
 expect ui-api 'List models with /models --provider'
+"$BM" remote add slow -- sh -c 'exec sleep 60'
+"$BM" send ui-api "/bmux remote.check '{\"machine\":\"slow\"}'" --enter
+expect ui-api 'Running /bmux · Esc Cancel'
+"$BM" send ui-api -k Esc
+expect ui-api 'remote.check · cancelled'
+"$BM" remote add slow -- false
+"$BM" send ui-api "/bmux remote.check '{\"machine\":\"slow\"}'" --enter
+expect ui-api 'probe_failed'
+"$BM" remote rm slow
 "$BM" send ui-api "/bmux bmux.help '{\"method\":\"bmux.sessions.changes\"}'" --enter
 expect ui-api 'Required · broker · string'
 expect ui-api 'Optional · diff · boolean'
