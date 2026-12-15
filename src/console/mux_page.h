@@ -12,6 +12,7 @@
 #define BACKMUX_MUX_PAGE_H
 
 #include "mux_manager.h"
+#include "backmux/app.h"
 
 enum page_field_kind {
     PAGE_TEXT,   /* typed: a text field (mux_field.h) */
@@ -48,6 +49,8 @@ bool mux_page_refuse(char *why, size_t n, const char *fmt, ...) __attribute__((f
 bool mux_page_name_ok(const char *value, char *why, size_t n);
 /* Runs backmux ARGS for field: false, with its refusal under the field. */
 bool mux_page_run(struct mux *m, int field, char *const args[]);
+bool mux_page_failure(struct mux *m, int field);
+bool mux_machine_edit(struct mux *m, enum bm_machine_action action, const char *name, int argc, char **argv);
 /* The remote machine page (Remotes: e on a machine, n for a new one) and
  * the layout page (Layouts: e to edit, a to set or clear the default). */
 void mux_form_remote_open(struct mux *m, bool new_machine);

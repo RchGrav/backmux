@@ -5,6 +5,8 @@
 #include "backmux/platform.h"
 #include "backmux/runtime.h"
 #include "backmux/remote.h"
+#include "backmux/app.h"
+#include "backmux/access.h"
 #include "remote_internal.h"
 #include "shim_relay.h"
 
@@ -31,17 +33,6 @@ static const char usage[] =
     "       backmux remote agent-auth <name> <harness> [-- <command>...]\n";
 
 #define LINK_WAIT_MS 15000
-
-/* The link's own state, as linked_machines.c keeps it: linked, connecting, or
- * unreachable: WHY. */
-static void link_status(const struct backmux_store *store, const char *name, char *out, size_t n) {
-    char path[BACKMUX_PATH_MAX], *text = NULL;
-    out[0] = '\0';
-    if (linked_path(store, name, ".status", path, sizeof(path)) != 0 || backmux_read_owned_file_no_symlink(path, &text) != 0)
-        return;
-    snprintf(out, n, "%.*s", (int)strcspn(text, "\n"), text);
-    free(text);
-}
 
 void remote_link_start(const char *name) {
     char self[BACKMUX_PATH_MAX];
@@ -102,7 +93,7 @@ static int link_machine(const struct backmux_store *store, const char *home, con
                    backmux_checked_snprintf(links, sizeof(links), "%s/links", store->base) == 0 && backmux_event_watch_add_dir(&w, links);
     remote_link_start(name);
     for (int64_t until = backmux_monotonic_ms() + LINK_WAIT_MS, left;;) {
-        link_status(store, name, status, sizeof(status));
+        backmux_link_status(store, name, status, sizeof(status));
         if (!strcmp(status, "linked") || !strncmp(status, "unreachable", 11) || !strncmp(status, "needs sign-in", 13)) break;
         if ((left = until - backmux_monotonic_ms()) <= 0) break;
         (void)backmux_event_watch_wait(&w, watched ? (int)left : (int)(left < 100 ? left : 100));
@@ -138,21 +129,6 @@ void remote_link_stop(const struct backmux_store *store, const char *name) {
     }
     backmux_event_watch_close(&w);
     close(lock);
-}
-
-static int unlink_machine(const struct backmux_store *store, const char *home, const char *name) {
-    struct backmux_remote m;
-    if (backmux_remote_find(home, name, &m) != 0 || !m.linked) {
-        fprintf(stderr, "backmux: error: %s is not linked\n", name);
-        return 1;
-    }
-    if (backmux_remote_link_put(home, name, false) != 0) {
-        fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
-        return 1;
-    }
-    remote_link_stop(store, name);
-    printf("Unlinked %s.\n", name);
-    return 0;
 }
 
 /* What the system was found to be, as ls shows it. */
@@ -202,66 +178,176 @@ static int check_machine(const char *home, const char *name) {
     return 0;
 }
 
-/* backmux remote color NAME [COLOR]: a machine here, or one that links
- * this one (<store>/links/NAME.from). */
-static int color_machine(const struct backmux_store *store, const char *home, const char *name, const char *word) {
-    struct backmux_remote m;
-    char from[BACKMUX_PATH_MAX];
-    bool known = backmux_remote_find(home, name, &m) == 0;
-    if (!known && !(linked_path(store, name, ".from", from, sizeof(from)) == 0 && backmux_path_exists(from))) {
-        fprintf(stderr, "backmux: error: no remote machine is named %s, and no machine of that name links this one\n", name);
-        return 6;
-    }
-    if (!word) {
-        int set = backmux_remote_color_get(home, name);
-        printf("%s\n", backmux_remote_color_name(set >= 0 ? set : known ? m.color : 0));
-        return 0;
-    }
-    int color = backmux_remote_color_parse(word);
-    if (color < 0) {
-        fprintf(stderr, "backmux: error: %s is not a color: use blue, orange, purple, teal, red, green, pink, or brown\n", word);
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (backmux_remote_color_put(home, name, color) != 0) {
-        fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
-        return 1;
-    }
-    return 0;
-}
+struct registry_call {
+    FILE *out, *err;
+    const char *error, *color;
+    bm_record_admit admit;
+    bm_machine_emit emit;
+    void *context;
+};
 
-static int list(const struct backmux_store *store, const char *home) {
+static int list(struct registry_call *c, const struct backmux_store *store, const char *home) {
     struct backmux_remote machines[BACKMUX_REMOTE_MAX];
     int n = backmux_remotes_read(home, machines, BACKMUX_REMOTE_MAX);
     if (n < 0) {
-        fprintf(stderr, "backmux: error: cannot read the remote machines: %s\n", strerror(errno));
+        c->error = "read_failed";
+        fprintf(c->err, "backmux: error: cannot read the remote machines: %s\n", strerror(errno));
         return 1;
     }
     if (n == 0) {
-        printf("No remote machines. Add one with: backmux remote add NAME -- ssh HOST\n");
+        fprintf(c->out, "No remote machines. Add one with: backmux remote add NAME -- ssh HOST\n");
         return 0;
     }
     int width = 4;
     for (int i = 0; i < n; i++)
         if ((int)strlen(machines[i].name) > width) width = (int)strlen(machines[i].name);
     /* SYSTEM is what the machine said at the last launch there; none is asked here. */
-    char systems[BACKMUX_REMOTE_MAX][64];
+    char systems[BACKMUX_REMOTE_MAX][128];
     int sw = 6;
     for (int i = 0; i < n; i++) {
-        struct remote_system sys;
-        if (remote_remembered(home, &machines[i], &sys) != 0) snprintf(systems[i], sizeof(systems[i]), "not checked");
+        struct remote_system sys = {0};
+        char status[400] = "";
+        bool cached = remote_remembered(home, &machines[i], &sys) == 0;
+        if (!cached) snprintf(systems[i], sizeof(systems[i]), "not checked");
         else system_text(&sys, systems[i], sizeof(systems[i]));
         if (machines[i].linked) { /* and how its link stands */
-            char status[400];
-            link_status(store, machines[i].name, status, sizeof(status));
+            backmux_link_status(store, machines[i].name, status, sizeof(status));
+            status[strcspn(status, ":")] = '\0';
             size_t at = strlen(systems[i]);
-            snprintf(systems[i] + at, sizeof(systems[i]) - at, ", %.*s", (int)strcspn(status[0] ? status : "linked", ":"),
-                     status[0] ? status : "linked");
+            snprintf(systems[i] + at, sizeof(systems[i]) - at, ", %.48s", status[0] ? status : "link status unknown");
+        }
+        if (c->emit) {
+            struct bm_machine_row row = {
+                machines[i].name, machines[i].command, backmux_remote_color_name(machines[i].color),
+                cached ? sys.os : NULL, cached ? sys.arch : NULL, status[0] ? status : NULL,
+                sys.protocol, cached && sys.kind == REMOTE_KIND_INSTALLED, machines[i].linked
+            };
+            c->emit(c->context, &row);
         }
         if ((int)strlen(systems[i]) > sw) sw = (int)strlen(systems[i]);
     }
-    printf("%-*s  %-*s  %s\n", width, "NAME", sw, "SYSTEM", "COMMAND");
-    for (int i = 0; i < n; i++) printf("%-*s  %-*s  %s\n", width, machines[i].name, sw, systems[i], machines[i].command);
+    fprintf(c->out, "%-*s  %-*s  %s\n", width, "NAME", sw, "SYSTEM", "COMMAND");
+    for (int i = 0; i < n; i++) fprintf(c->out, "%-*s  %-*s  %s\n", width, machines[i].name, sw, systems[i], machines[i].command);
     return 0;
+}
+
+static int registry(struct registry_call *c, const struct backmux_store *store, const char *home,
+                    enum bm_machine_action action, const char *name, int argc, char **argv) {
+    if (action == BM_MACHINE_LIST) return list(c, store, home);
+    struct backmux_remote m;
+    int have = action == BM_MACHINE_ADD ? 1 : backmux_remote_find(home, name, &m);
+    if (have < 0) {
+        c->error = "read_failed";
+        fprintf(c->err, "backmux: error: cannot read the remote machines: %s\n", strerror(errno));
+        return 1;
+    }
+    int color = -1;
+    if (action == BM_MACHINE_COLOR) {
+        char from[BACKMUX_PATH_MAX];
+        if (have && !(backmux_valid_alias(name) && linked_path(store, name, ".from", from, sizeof(from)) == 0 &&
+                      backmux_path_exists(from))) {
+            c->error = "not_found";
+            fprintf(c->err, "backmux: error: no remote machine is named %s, and no machine of that name links this one\n", name);
+            return 6;
+        }
+        if (!argc) {
+            color = have ? backmux_remote_color_get(home, name) : m.color;
+            c->color = backmux_remote_color_name(color < 0 ? 0 : color);
+            fprintf(c->out, "%s\n", c->color);
+            return 0;
+        }
+        color = backmux_remote_color_parse(argv[0]);
+        if (color < 0) {
+            c->error = "invalid_color";
+            fprintf(c->err, "backmux: error: %s is not a color: use blue, orange, purple, teal, red, green, pink, or brown\n", argv[0]);
+            return BACKMUX_EXIT_USAGE;
+        }
+    } else if (action == BM_MACHINE_UNLINK && (have || !m.linked)) {
+        c->error = "not_linked";
+        fprintf(c->err, "backmux: error: %s is not linked\n", name);
+        return 1;
+    } else if (action == BM_MACHINE_REMOVE && have) {
+        c->error = "not_found";
+        fprintf(c->err, "backmux: error: no remote machine is named %s\n", name);
+        return 6;
+    }
+    if (c->admit && !c->admit(c->context)) {
+        c->error = "cancelled";
+        return 10;
+    }
+    if (action == BM_MACHINE_ADD) {
+        if (backmux_remote_put(home, name, argc, argv) != 0) {
+            int err = errno;
+            c->error = err == EINVAL ? "invalid_name" : err == ENOEXEC || err == EILSEQ || err == E2BIG
+                       ? "invalid_command" : err == ENOSPC ? "capacity" : "write_failed";
+            if (!backmux_valid_alias(name))
+                fprintf(c->err, "backmux: error: use 1 to %d letters, digits, hyphens or underscores for the machine name. "
+                                "Avoid a leading hyphen or a %d-digit lowercase hexadecimal process ID.\n",
+                        ALIAS_MAX_LEN, ID_HEX_LEN);
+            else if (err == ENOEXEC)
+                fputs("backmux: error: specify a program for the remote command.\n", c->err);
+            else if (err == EILSEQ)
+                fputs("backmux: error: remove control characters from the remote command or use a script file.\n", c->err);
+            else if (err == E2BIG)
+                fprintf(c->err, "backmux: error: the quoted remote command exceeds %d bytes. Use a shorter command or a script file.\n",
+                        BACKMUX_PATH_MAX - 1);
+            else if (err == ENOSPC)
+                fprintf(c->err, "backmux: error: %d remote machines are configured, the most there can be\n", BACKMUX_REMOTE_MAX);
+            else fprintf(c->err, "backmux: error: cannot save the settings: %s\n", strerror(err));
+            return err == EINVAL || err == ENOEXEC || err == EILSEQ || err == E2BIG ? BACKMUX_EXIT_USAGE : 1;
+        }
+        remote_forget(home, name);
+        remote_claim_name(store, name);
+        fprintf(c->out, "Saved remote machine %s. Start a terminal there with: backmux -dt --host %s\n", name, name);
+        return 0;
+    }
+    int rc;
+    if (action == BM_MACHINE_COLOR) rc = backmux_remote_color_put(home, name, color);
+    else if (action == BM_MACHINE_UNLINK) rc = backmux_remote_link_put(home, name, false);
+    else if (action == BM_MACHINE_REMOVE) rc = backmux_remote_put(home, name, 0, NULL);
+    else return BACKMUX_EXIT_USAGE;
+    if (rc) {
+        c->error = "write_failed";
+        fprintf(c->err, "backmux: error: cannot save the settings: %s\n", strerror(errno));
+        return 1;
+    }
+    if (action == BM_MACHINE_COLOR) c->color = backmux_remote_color_name(color);
+    else {
+        remote_link_stop(store, name);
+        if (action == BM_MACHINE_REMOVE) {
+            remote_forget(home, name);
+            linked_files_forget(store, name);
+            fprintf(c->out, "Removed remote machine %s.\n", name);
+        } else fprintf(c->out, "Unlinked %s.\n", name);
+    }
+    return 0;
+}
+
+int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action action,
+                     const char *name, int argc, char **argv,
+                     bm_record_admit admit, bm_machine_emit emit, bm_machine_finish finish, void *context) {
+    struct backmux_invocation inv;
+    struct backmux_store personal = {0};
+    char buf[BACKMUX_PATH_MAX], *out = NULL, *err = NULL;
+    size_t no = 0, ne = 0;
+    const char *home = backmux_home_dir(buf, sizeof(buf));
+    if (!home || !*home) return 1;
+    if (!store) {
+        if (backmux_detect_invocation(&inv, false) || backmux_init_personal_store(&inv, &personal)) return 1;
+        store = &personal;
+    }
+    if ((action == BM_MACHINE_ADD && argc <= 0) || (action != BM_MACHINE_LIST && !name)) return BACKMUX_EXIT_USAGE;
+    struct registry_call c = {.out = open_memstream(&out, &no), .err = open_memstream(&err, &ne),
+                              .admit = admit, .emit = emit, .context = context};
+    int rc = 1;
+    bool ready = c.out && c.err;
+    if (ready) rc = registry(&c, store, home, action, name, argc, argv);
+    if (c.out) fclose(c.out);
+    if (c.err) fclose(c.err);
+    if (ready) finish(context, c.error, c.color, out ? out : "", err ? err : "");
+    free(out);
+    free(err);
+    return rc;
 }
 
 int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct backmux_store *store, int argc,
@@ -284,7 +370,8 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
         fprintf(stderr, "backmux: error: HOME is not set\n");
         return 1;
     }
-    if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list"))) return list(store, home);
+    struct registry_call call = {.out = stdout, .err = stderr};
+    if (argc == 1 && (!strcmp(argv[0], "ls") || !strcmp(argv[0], "list"))) return list(&call, store, home);
     if (argc == 2 && !strcmp(argv[0], "link")) return link_machine(store, home, argv[1]);
     if (argc == 2 && !strcmp(argv[0], "check")) return check_machine(home, argv[1]);
     if (argc == 3 && !strcmp(argv[0], "agent-install")) return remote_agent_install(home, argv[1], argv[2]);
@@ -292,8 +379,9 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
         int extra_at = (argc >= 4 && !strcmp(argv[3], "--")) ? 4 : 3;
         return remote_agent_auth(store, home, argv[1], argv[2], argc - extra_at, argv + extra_at);
     }
-    if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color")) return color_machine(store, home, argv[1], argc == 3 ? argv[2] : NULL);
-    if (argc == 2 && !strcmp(argv[0], "unlink")) return unlink_machine(store, home, argv[1]);
+    if ((argc == 2 || argc == 3) && !strcmp(argv[0], "color"))
+        return registry(&call, store, home, BM_MACHINE_COLOR, argv[1], argc - 2, argv + 2);
+    if (argc == 2 && !strcmp(argv[0], "unlink")) return registry(&call, store, home, BM_MACHINE_UNLINK, argv[1], 0, NULL);
     if (argc == 3 && !strcmp(argv[0], "rename")) {
         struct backmux_remote m;
         return backmux_remote_find(home, argv[1], &m) == 0 ? remote_rename(store, home, argv[1], argv[2])
@@ -306,49 +394,10 @@ int backmux_cmd_remote_action(const struct backmux_invocation *inv, const struct
     if (argc == 3 && !strcmp(argv[0], "_run")) return linked_run_back(home, argv[1], argv[2]);
     if (argc == 5 && !strcmp(argv[0], "_open")) return linked_open_pane(store, argc - 1, argv + 1);
     if (argc == 2 && !strcmp(argv[0], "_flush") && backmux_valid_alias(argv[1])) return linked_flush(store, home, argv[1]);
-    if (argc == 2 && !strcmp(argv[0], "rm")) {
-        struct backmux_remote found;
-        int have = backmux_remote_find(home, argv[1], &found);
-        if (have != 0) {
-            fprintf(stderr, have > 0 ? "backmux: error: no remote machine is named %s\n"
-                                     : "backmux: error: cannot read the remote machines (%s)\n",
-                    have > 0 ? argv[1] : strerror(errno));
-            return have > 0 ? 6 : 1;
-        }
-        if (backmux_remote_put(home, argv[1], 0, NULL) != 0) {
-            fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(errno));
-            return 1;
-        }
-        remote_link_stop(store, argv[1]);
-        remote_forget(home, argv[1]);
-        linked_files_forget(store, argv[1]);
-        printf("Removed remote machine %s.\n", argv[1]);
-        return 0;
-    }
-    if (argc >= 3 && !strcmp(argv[0], "add")) {
-        if (backmux_remote_put(home, argv[1], argc - 2, argv + 2) != 0) {
-            int err = errno;
-            if (!backmux_valid_alias(argv[1]))
-                fprintf(stderr, "backmux: error: use 1 to %d letters, digits, hyphens or underscores for the machine name. "
-                                "Avoid a leading hyphen or a %d-digit lowercase hexadecimal process ID.\n",
-                        ALIAS_MAX_LEN, ID_HEX_LEN);
-            else if (err == ENOEXEC)
-                fputs("backmux: error: specify a program for the remote command.\n", stderr);
-            else if (err == EILSEQ)
-                fputs("backmux: error: remove control characters from the remote command or use a script file.\n", stderr);
-            else if (err == E2BIG)
-                fprintf(stderr, "backmux: error: the quoted remote command exceeds %d bytes. Use a shorter command or a script file.\n",
-                        BACKMUX_PATH_MAX - 1);
-            else if (err == ENOSPC)
-                fprintf(stderr, "backmux: error: %d remote machines are configured, the most there can be\n", BACKMUX_REMOTE_MAX);
-            else fprintf(stderr, "backmux: error: cannot save the settings: %s\n", strerror(err));
-            return err == EINVAL || err == ENOEXEC || err == EILSEQ || err == E2BIG ? BACKMUX_EXIT_USAGE : 1;
-        }
-        remote_forget(home, argv[1]);
-        remote_claim_name(store, argv[1]);
-        printf("Saved remote machine %s. Start a terminal there with: backmux -dt --host %s\n", argv[1], argv[1]);
-        return 0;
-    }
+    if (argc == 2 && !strcmp(argv[0], "rm"))
+        return registry(&call, store, home, BM_MACHINE_REMOVE, argv[1], 0, NULL);
+    if (argc >= 3 && !strcmp(argv[0], "add"))
+        return registry(&call, store, home, BM_MACHINE_ADD, argv[1], argc - 2, argv + 2);
     fputs(usage, stderr);
     return BACKMUX_EXIT_USAGE;
 }

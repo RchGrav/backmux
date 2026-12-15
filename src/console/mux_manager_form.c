@@ -39,8 +39,11 @@ void mux_page_opened(struct mux *m, enum manager_page page) {
 }
 
 bool mux_page_run(struct mux *m, int field, char *const args[]) {
+    return mux_manager_run(m, NULL, args, NULL, 0) || mux_page_failure(m, field);
+}
+
+bool mux_page_failure(struct mux *m, int field) {
     struct mux_manager *g = m->manager;
-    if (mux_manager_run(m, NULL, args, NULL, 0)) return true;
     const char *why = g->status;
     if (!strncmp(why, "backmux: error: ", 16)) why += 16;
     snprintf(g->form_why[field], sizeof(g->form_why[field]), "%s", why);

@@ -94,6 +94,7 @@ Linked layouts are read-only. Renaming a local layout preserves its default zone
 | Command | not empty; quotes closed; its first word found on `PATH` | `remote add NAME -- COMMAND...` |
 | Color | a choice of eight | `remote color NAME COLOR` |
 
+The page uses the local registry directly for the command and color.
 Saving a new machine, or a changed command, runs `remote check` apart from
 the terminal after the save. The page closes; the Remotes tab's details
 line shows the check's answer. The machine is saved either way, so a

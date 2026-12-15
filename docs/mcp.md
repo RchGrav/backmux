@@ -100,6 +100,7 @@ Use the same machine and store. Check the action's prerequisites before calling 
 | `recording` | Across connections while the referenced recording remains available. |
 | `session` | While the broker's recorded session segment remains available. |
 | `terminal` | Until the selected compositor exits. |
+| `machine` | A local registry name can be renamed, reassigned or removed. Read the current entry before connecting. |
 | `setting` | The name selects the user's current saved default. A later change can replace or clear the value. |
 | `layout` | A name selects the current saved layout. Renaming or replacing the layout can change the result. |
 
@@ -421,6 +422,19 @@ A missing record, changed store, unavailable status or expired execution returns
 Backmux never substitutes a newer execution's result for the requested one.
 
 ## Select a machine
+
+Call `remote.list` to read `data.machines` without connecting.
+Each local row includes `machine`, the quoted `command`, `color`, `link_enabled`, `link_status` and `cached_probe`.
+The link preference can be enabled while its last recorded status is unknown.
+A missing status or probe is null. A cached probe reports `system`, `arch`, `protocol` and `installed`.
+Use `remote.check` to refresh that probe.
+
+Pass `machine` to `remote.color` to read its color. Include `color` to save one.
+The color action also accepts an incoming link name without a local command.
+Use `remote.add` with a command array to add or replace a connection command.
+Use `remote.unlink` to disable the link and retain the command.
+Use `remote.rm` to remove the entry and discard cached recording copies. Processes on the remote machine continue.
+
 
 A terminal launched here with `host` retains its record here. A screen target such as `editor@pi` names a record on `pi`. With `--control`, typed screen requests run on the owner through the registered command. For a remote display, pass `machine` to `terminal.list` and use the returned handle on that machine. Use `backmux_catalog` with `machine` to check the peer.
 

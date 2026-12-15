@@ -20,6 +20,7 @@ mod history;
 pub mod launch;
 mod layout;
 mod logs;
+mod machines;
 mod masking;
 pub(crate) mod native;
 mod operations;
@@ -59,6 +60,9 @@ pub use dispatch::{EventReader, PendingRead, Subscription};
 pub use execution::{Completion, ExecutionId, ExecutionRef, StoreRef};
 pub use layout::{install_layout_editor, LayoutEdit, LayoutEditor, LayoutFailure, LayoutReceipt};
 pub use logs::{install_log_reader, LogReader, LogSink, LogSnapshot};
+pub use machines::{
+    install_machine_service, CachedProbe, Machine, MachineAction, MachineReceipt, MachineService,
+};
 pub use operations::OperationHandle;
 pub use pane::{install_linked_holder, LinkedHolder, PaneAttachment, PanePlacement, PanePlan};
 pub use process::{

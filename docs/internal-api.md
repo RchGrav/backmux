@@ -46,6 +46,23 @@ Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
 Targets outside the local adapter and unresolved store lookups still use the command adapter.
 
+## Machine registry
+
+Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Remove` or `Unlink`.
+Local catalog actions and the CLI share the registry handlers.
+The Record Manager uses them when saving the command and color or removing a machine.
+The manager runs link operations and checks separately so the terminal can process input.
+
+One settings snapshot supplies the command, color and link preference for each configured machine.
+The first command for a duplicate name remains the launch target.
+Cached system information and link status come from separate local files and can change independently.
+A matching protocol sets `cached_probe.installed`. Use `remote.check` for a fresh probe.
+
+The settings writer checks capacity under its lock, including replacements at the limit.
+Removal clears command, color and link settings in one update.
+Link shutdown and cache cleanup follow the write. A successful write does not confirm a remote process exit.
+After admission, cancellation leaves the operation result visible.
+
 ## User defaults
 
 Call `Host::user_setting(name, action)` with `SettingAction::Get`, `Set(value)` or `Unset`.

@@ -1,6 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
-#include "backmux/store.h"
+#include "settings_internal.h"
 #include "backmux/core.h"
 
 /* store/remotes.c - the remote machines a person has configured: one
@@ -15,7 +15,6 @@
 #define COLOR_PREFIX "color."
 
 struct gather {
-    const char *home;
     struct backmux_remote *list;
     int max, count;
 };
@@ -23,22 +22,38 @@ struct gather {
 static int gather_one(const char *rest, const char *value, void *ctx) {
     struct gather *g = ctx;
     if (g->count >= g->max || !backmux_valid_alias(rest)) return 0;
+    /* Keep the command that backmux_remote_find would launch for duplicate names. */
+    for (int i = 0; i < g->count; i++)
+        if (!strcmp(g->list[i].name, rest)) return 0;
     struct backmux_remote *r = &g->list[g->count];
     if (backmux_checked_snprintf(r->name, sizeof(r->name), "%s", rest) != 0 ||
         backmux_checked_snprintf(r->command, sizeof(r->command), "%s", value) != 0)
         return 0;
-    char key[sizeof(LINK_PREFIX) + ALIAS_MAX_LEN], on[8] = "";
-    r->linked = backmux_checked_snprintf(key, sizeof(key), LINK_PREFIX "%s", rest) == 0 &&
-                backmux_settings_get(g->home, key, on, sizeof(on)) == 0 && !strcmp(on, "on");
-    int set = backmux_remote_color_get(g->home, rest);
-    r->color = set >= 0 ? set : g->count % BACKMUX_REMOTE_COLORS;
+    r->linked = false;
+    r->color = g->count % BACKMUX_REMOTE_COLORS;
     g->count++;
     return 0;
 }
 
+static int gather_details(const char *key, const char *value, void *ctx) {
+    struct gather *g = ctx;
+    bool link = !strncmp(key, LINK_PREFIX, sizeof(LINK_PREFIX) - 1);
+    if (!link && strncmp(key, COLOR_PREFIX, sizeof(COLOR_PREFIX) - 1)) return 0;
+    const char *name = key + (link ? sizeof(LINK_PREFIX) : sizeof(COLOR_PREFIX)) - 1;
+    for (int i = 0; i < g->count; i++) {
+        struct backmux_remote *r = &g->list[i];
+        if (strcmp(r->name, name)) continue;
+        if (link) r->linked = !strcmp(value, "on");
+        else r->color = value[0] >= '0' && value[0] < '0' + BACKMUX_REMOTE_COLORS && !value[1]
+                            ? value[0] - '0' : i % BACKMUX_REMOTE_COLORS;
+        break;
+    }
+    return 0;
+}
+
 int backmux_remotes_read(const char *home, struct backmux_remote *list, int max) {
-    struct gather g = {home, list, max, 0};
-    if (backmux_settings_each(home, REMOTE_PREFIX, gather_one, &g) != 0) return -1;
+    struct gather g = {list, max, 0};
+    if (backmux_settings_scan(home, REMOTE_PREFIX, gather_one, gather_details, &g) != 0) return -1;
     return g.count;
 }
 
@@ -54,29 +69,35 @@ int backmux_remote_find(const char *home, const char *name, struct backmux_remot
     return 1;
 }
 
+static int check_capacity(const char *text, const char *key) {
+    struct backmux_remote list[BACKMUX_REMOTE_MAX];
+    struct gather g = {list, BACKMUX_REMOTE_MAX, 0};
+    if (backmux_settings_visit(text, REMOTE_PREFIX, gather_one, &g)) return -1;
+    if (g.count < BACKMUX_REMOTE_MAX) return 0;
+    for (int i = 0; i < g.count; i++)
+        if (!strcmp(list[i].name, key + sizeof(REMOTE_PREFIX) - 1)) return 0;
+    errno = ENOSPC;
+    return -1;
+}
+
 int backmux_remote_put(const char *home, const char *name, int argc, char **argv) {
     char key[sizeof(REMOTE_PREFIX) + ALIAS_MAX_LEN], value[BACKMUX_PATH_MAX];
     if (!backmux_valid_alias(name) || backmux_checked_snprintf(key, sizeof(key), REMOTE_PREFIX "%s", name) != 0) {
         errno = EINVAL;
         return -1;
     }
-    if (argc == 0)
-        return backmux_remote_link_put(home, name, false) != 0 || backmux_remote_color_put(home, name, -1) != 0
-                   ? -1
-                   : backmux_settings_put(home, key, NULL);
+    if (argc == 0) {
+        char link[sizeof(LINK_PREFIX) + ALIAS_MAX_LEN], color[sizeof(COLOR_PREFIX) + ALIAS_MAX_LEN];
+        snprintf(link, sizeof(link), LINK_PREFIX "%s", name);
+        snprintf(color, sizeof(color), COLOR_PREFIX "%s", name);
+        const char *keys[] = {key, link, color}, *values[] = {NULL, NULL, NULL};
+        return backmux_settings_put_many(home, keys, values, 3);
+    }
     if (!argv[0] || !argv[0][0]) return errno = ENOEXEC, -1;
     for (int i = 0; i < argc; i++)
         if (backmux_has_control_chars(argv[i])) return errno = EILSEQ, -1;
-    struct backmux_remote found;
-    int have = backmux_remote_find(home, name, &found);
-    if (have < 0) return -1;
-    struct backmux_remote list[BACKMUX_REMOTE_MAX];
-    if (have == 1 && backmux_remotes_read(home, list, BACKMUX_REMOTE_MAX) >= BACKMUX_REMOTE_MAX) {
-        errno = ENOSPC;
-        return -1;
-    }
     if (backmux_format_argv_human(value, sizeof(value), argc, argv) != 0) return errno = E2BIG, -1;
-    return backmux_settings_put(home, key, value);
+    return backmux_settings_put_checked(home, key, value, check_capacity);
 }
 
 int backmux_remote_link_put(const char *home, const char *name, bool on) {
@@ -142,4 +163,17 @@ int backmux_remote_color_parse(const char *word) {
     for (int i = 0; i < BACKMUX_REMOTE_COLORS; i++)
         if (!strcmp(word, color_names[i])) return i;
     return -1;
+}
+
+/* The link's own state, as linked_machines.c keeps it: linked, connecting, or
+ * unreachable: WHY. */
+void backmux_link_status(const struct backmux_store *store, const char *name, char *out, size_t n) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    out[0] = '\0';
+    if (!backmux_valid_alias(name) ||
+        backmux_checked_snprintf(path, sizeof(path), "%s/links/%s.status", store->base, name) != 0 ||
+        backmux_read_owned_file_no_symlink(path, &text) != 0)
+        return;
+    snprintf(out, n, "%.*s", (int)strcspn(text, "\n"), text);
+    free(text);
 }

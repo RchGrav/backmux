@@ -1,6 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
-#include "backmux/store.h"
+#include "settings_internal.h"
 #include "backmux/core.h"
 
 /* Per-user settings: "<home>/.config/backmux/config", one "name value" line per
@@ -86,10 +86,14 @@ int backmux_settings_get(const char *home, const char *name, char *value, size_t
 }
 
 static int write_settings(const char *path, const char *dir, const char *const *names,
-                          const char *const *values, size_t count, bool *changed) {
+                          const char *const *values, size_t count, bool *changed, settings_check check) {
     char *old = NULL;
     int had = read_settings(path, &old);
     if (had < 0) return -1;
+    if (check && check(old ? old : "", names[0])) {
+        free(old);
+        return -1;
+    }
     bool any_val = false;
     for (size_t i = 0; i < count; i++)
         if (values[i]) any_val = true;
@@ -166,7 +170,7 @@ out:
     return rc;
 }
 
-static int update_settings(const char *home, const char *const *names, const char *const *values, size_t count, bool *changed) {
+static int update_settings(const char *home, const char *const *names, const char *const *values, size_t count, bool *changed, settings_check check) {
     *changed = false;
     if (count == 0) return 0;
     for (size_t i = 0; i < count; i++) {
@@ -195,7 +199,7 @@ static int update_settings(const char *home, const char *const *names, const cha
         lock = backmux_store_lock(dir);
     }
     if (lock < 0) return -1;
-    int rc = write_settings(path, dir, names, values, count, changed);
+    int rc = write_settings(path, dir, names, values, count, changed, check);
     int saved = errno;
     backmux_store_unlock(lock);
     errno = saved;
@@ -204,24 +208,25 @@ static int update_settings(const char *home, const char *const *names, const cha
 
 int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count) {
     bool changed;
-    return update_settings(home, names, values, count, &changed);
+    return update_settings(home, names, values, count, &changed, NULL);
 }
 
 int backmux_settings_update(const char *home, const char *name, const char *value, bool *changed) {
-    return update_settings(home, &name, &value, 1, changed);
+    return update_settings(home, &name, &value, 1, changed, NULL);
 }
 
 int backmux_settings_put(const char *home, const char *name, const char *value) {
     return backmux_settings_put_many(home, &name, &value, 1);
 }
 
-int backmux_settings_each(const char *home, const char *prefix, backmux_setting_fn fn, void *ctx) {
-    char path[BACKMUX_PATH_MAX], *text = NULL;
-    if (backmux_settings_path(home, path, sizeof(path)) != 0) return -1;
-    int rc = read_settings(path, &text);
-    if (rc != 0) return rc > 0 ? 0 : -1;
+int backmux_settings_put_checked(const char *home, const char *key, const char *value, settings_check check) {
+    bool changed;
+    return update_settings(home, &key, &value, 1, &changed, check);
+}
+
+int backmux_settings_visit(const char *text, const char *prefix, backmux_setting_fn fn, void *ctx) {
     size_t plen = strlen(prefix);
-    rc = 0;
+    int rc = 0;
     for (const char *line = text; *line && rc == 0;) {
         const char *end = strchr(line, '\n');
         if (!end) end = line + strlen(line);
@@ -242,6 +247,21 @@ int backmux_settings_each(const char *home, const char *prefix, backmux_setting_
         }
         line = *end ? end + 1 : end;
     }
+    return rc;
+}
+
+int backmux_settings_each(const char *home, const char *prefix, backmux_setting_fn fn, void *ctx) {
+    return backmux_settings_scan(home, prefix, fn, NULL, ctx);
+}
+
+int backmux_settings_scan(const char *home, const char *prefix, backmux_setting_fn fn,
+                          backmux_setting_fn details, void *ctx) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (backmux_settings_path(home, path, sizeof(path)) != 0) return -1;
+    int rc = read_settings(path, &text);
+    if (rc != 0) return rc > 0 ? 0 : -1;
+    rc = backmux_settings_visit(text, prefix, fn, ctx);
+    if (!rc && details) rc = backmux_settings_visit(text, "", details, ctx);
     free(text);
     return rc;
 }

@@ -23,8 +23,10 @@ new machine with ssh and saves it under its host name.
                  run the shell command supplied as its last argument.
                  Use one line without control characters. For a longer
                  command or several lines, specify a script file.
-  ls             list the machines: the name, the system found at the last
-                 launch or link there, the link's state, and the command
+  ls             List saved commands and cached
+                 results without connecting.
+                 Run remote check NAME to
+                 refresh the system details.
   rm <name>      remove the machine; processes started there are not ended,
                  a link to it ends, and the copies of its recordings here
                  are removed
@@ -57,7 +59,9 @@ new machine with ssh and saves it under its host name.
 The Record Manager's Remotes tab does the same: n adds a machine, e
 changes its command, l links or unlinks it, c checks it, o sets its next
 color, r renames it, d removes it, and Enter lists its processes. Its
-State column shows Remote, Linked, or Sign-in.
+State column shows Remote for an unlinked
+entry. For links, it shows Linked, Connecting,
+Unreachable, Sign-in or Unknown.
 
 SIGNING IN
 A link, a process under the shim, and remote check connect without a
@@ -90,8 +94,8 @@ decides how the process runs:
                  as a plain ssh session: a terminal here runs the command,
                  and this machine records it
 
-ls says installed when backmux is installed on the machine. The process
-still runs under the shim.
+ls shows installed when the last check found
+a matching Backmux protocol version.
 
 THE SHIM
 Backmux copies a small program, the shim, to ~/.cache/backmux/remote/ on
@@ -142,7 +146,9 @@ Rename, save, and end on the pane's name bar act on that machine.
 
 The link runs in the background while the machine is linked, and connects
 again after the connection is lost. A terminal starts it when it is not
-running. ls shows linked, connecting, unreachable, or needs sign-in.
+running. The ls command shows the last
+recorded link status. If no status is
+available, it shows link status unknown.
 
 When the connection of an attached pane drops, the pane stays, its name bar
 shows RECONNECTING, and it connects again for up to 60 seconds. A linked

@@ -61,7 +61,8 @@ int remote_remembered(const char *home, const struct backmux_remote *m, struct r
     unsigned protocol = 0;
     bool system = false;
     memset(out, 0, sizeof(*out));
-    for (char *line = strtok(text, "\n"); line; line = strtok(NULL, "\n")) {
+    char *next = NULL;
+    for (char *line = strtok_r(text, "\n", &next); line; line = strtok_r(NULL, "\n", &next)) {
         if (!strncmp(line, "command ", 8)) snprintf(command, sizeof(command), "%s", line + 8);
         else if (!strncmp(line, "installed ", 10)) (void)sscanf(line + 10, "%u", &protocol);
         else if (!strncmp(line, "system ", 7)) system = sscanf(line + 7, "%15s %15s", out->os, out->arch) == 2;

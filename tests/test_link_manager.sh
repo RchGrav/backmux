@@ -36,9 +36,11 @@ link_remotes_steps() {
   "$BACKMUX_TEST_BIN" send lrws --text box -k Down --text 'nosuch-ssh box.example' -k Enter || return 1
   wait_screen lrws 'not found on PATH: nosuch-ssh' || return 1
   if "$BACKMUX_TEST_BIN" remote ls | grep -q '^box '; then echo "a refused machine was added" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" send lrws -k C-u --text 'false box.example' -k Enter || return 1
+  local command
+  command="false box.example $(printf 'x %.0s' {1..60})last-argument"
+  "$BACKMUX_TEST_BIN" send lrws -k C-u --text "$command" -k Enter || return 1
   wait_screen lrws 'Added box.' || return 1
-  out_has '^box .*false box.example' "$BACKMUX_TEST_BIN" remote ls || return 1
+  out_has '^box .*false box.example .*last-argument$' "$BACKMUX_TEST_BIN" remote ls || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
   # e opens its page: a new command and name are saved together; r renames it
   "$BACKMUX_TEST_BIN" send lrws e || return 1
   wait_screen lrws 'Edit remote machine: box' || return 1

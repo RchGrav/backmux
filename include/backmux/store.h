@@ -255,6 +255,8 @@ int backmux_remote_find(const char *home, const char *name, struct backmux_remot
  * or -1. */
 int backmux_remote_color_put(const char *home, const char *name, int color);
 int backmux_remote_color_get(const char *home, const char *name);
+/* Last recorded status line, or an empty string when no observation is available. */
+void backmux_link_status(const struct backmux_store *store, const char *name, char *out, size_t n);
 /* The colors by name: blue, orange, purple, teal, red, green, pink, brown.
  * name: "" for none; parse: -1 for none. */
 const char *backmux_remote_color_name(int color);

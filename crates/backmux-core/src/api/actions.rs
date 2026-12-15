@@ -90,6 +90,9 @@ impl Runner<'_> {
                 }
             }
         }
+        if let Some(reply) = self.machine_action(name, x) {
+            return reply;
+        }
         if name == "message.received" {
             let target = x["target"].as_str().unwrap();
             if self.local_processes(target).is_some() {
@@ -386,6 +389,9 @@ impl Runner<'_> {
             if x.get("id").is_some() {
                 args.push(field("id"))
             }
+        }
+        if name == "remote.color" && x.get("color").is_some() {
+            args.push(field("color"));
         }
         if name == "logs.read" && x["follow"] == true {
             args.insert(1, "--follow".into());

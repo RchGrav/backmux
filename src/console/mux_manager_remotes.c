@@ -1,10 +1,8 @@
 /* console/mux_manager_remotes.c - the Record Manager's Remotes tab
  * (docs/linked-workspaces.md, section 11, rules 5 and 6): the remote
  * machines kept here (backmux remote add), then the machines that link
- * this one without an entry here (<store>/links/NAME.from). Each action is
- * the backmux remote command for it. Link, unlink, and check reach the
- * machine, so they run apart from the terminal, and the details line
- * shows what they printed (mux_links_said). */
+ * this one without an entry here (<store>/links/NAME.from). Link, unlink and check run
+ * apart from the terminal while the details line shows their result. */
 #include "mux_page.h"
 #include "mux_links.h"
 
@@ -74,7 +72,12 @@ void mux_manager_remote_command(const char *name, char *out, size_t n) {
 const char *mux_manager_remote_state(const struct mux *m, const char *name) {
     struct backmux_remote r;
     if (entry_of(name, &r) && !r.linked) return "Remote";
-    return mux_links_needs_signin(m, name) ? "Sign-in" : "Linked"; /* a machine that links this one is linked too */
+    char status[64];
+    backmux_link_status(m->store, name, status, sizeof(status));
+    if (!strncmp(status, "needs sign-in", 13)) return "Sign-in";
+    if (!strncmp(status, "unreachable", 11)) return "Unreachable";
+    if (!strcmp(status, "connecting")) return "Connecting";
+    return !strcmp(status, "linked") ? "Linked" : "Unknown";
 }
 
 void mux_manager_remote_text(const struct mux *m, char *text, size_t size) {
@@ -165,8 +168,7 @@ bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len)
         g->removing = true;
         snprintf(g->status, sizeof(g->status), "Press d again to remove %s; its processes there keep running.", name);
     } else if (key[0] == 'd') {
-        char *args[] = {"remote", "rm", name, NULL};
-        if (mux_manager_run(m, NULL, args, NULL, 0)) snprintf(g->status, sizeof(g->status), "Removed %s.", name);
+        if (mux_machine_edit(m, BM_MACHINE_REMOVE, name, 0, NULL)) snprintf(g->status, sizeof(g->status), "Removed %s.", name);
         mux_manager_reread(m);
     }
     return true;

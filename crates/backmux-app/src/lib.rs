@@ -21,6 +21,8 @@ mod process;
 #[cfg(not(test))]
 mod recordings;
 #[cfg(not(test))]
+mod machines;
+#[cfg(not(test))]
 mod settings;
 #[cfg(not(test))]
 mod workspace;
@@ -96,6 +98,7 @@ mod entry {
         let _ = backmux_core::api::launch::install_worker(super::launch::start);
         let _ = backmux_core::api::install_command_help(super::help::command);
         let _ = backmux_core::api::install_process_source(&super::process::Processes);
+        let _ = backmux_core::api::install_machine_service(super::machines::apply);
         let _ = backmux_core::api::install_settings_service(super::settings::apply);
         let _ = backmux_core::api::install_layout_editor(super::layout::edit);
         let _ = backmux_core::api::install_layout_list(super::workspace::list_layouts);

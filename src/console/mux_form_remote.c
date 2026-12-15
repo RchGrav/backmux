@@ -1,11 +1,5 @@
-/* console/mux_form_remote.c - the remote machine page (Remotes: e on a
- * machine, n for a new one; mux_page.h): its name, the command that reaches
- * it, and its color. A save runs backmux remote add for a new machine or a
- * changed command, remote color, and remote rename last; then remote check
- * runs apart from the terminal, and the Remotes tab shows its answer. The
- * machine is saved either way, so one that is off can be added. A machine
- * that links this one has no command here: its page changes its name and
- * color. */
+/* The machine page saves command and color through the local registry.
+ * Rename runs last. A separate check reports connectivity after the save. */
 #include "mux_page.h"
 #include "mux_links.h"
 
@@ -65,16 +59,28 @@ static const char *hint(struct mux *m, int f, char *buf, size_t n) {
                           : "backmux NAME opens its shell, unless a program has that name.";
 }
 
-/* backmux remote add NAME -- COMMAND..., the refusal under field. */
+static void machine_result(void *context, const char *error, const char *color, const char *output, const char *message) {
+    (void)color;
+    (void)output;
+    struct mux_manager *g = context;
+    if (error) snprintf(g->status, sizeof(g->status), "%.*s", (int)strcspn(message, "\n"), message);
+}
+
+bool mux_machine_edit(struct mux *m, enum bm_machine_action action, const char *name, int argc, char **argv) {
+    struct mux_manager *g = m->manager;
+    g->status[0] = 0;
+    int rc = bm_machine_apply(m->store, action, name, argc, argv, NULL, NULL, machine_result, g);
+    if (rc && !g->status[0]) snprintf(g->status, sizeof(g->status), "Cannot update the machine registry.");
+    return rc == 0;
+}
+
 static bool save_command(struct mux *m, const char *name, int field) {
-    char **words = NULL, *args[64] = {"remote", "add", (char *)name, "--"};
-    int nw = 0, k = 4;
+    char **words = NULL;
+    int nw = 0;
     if (backmux_split_words(m->manager->form_value[R_COMMAND], &words, &nw) != 0) return false;
-    for (int i = 0; i < nw && k < 63; i++) args[k++] = words[i];
-    args[k] = NULL;
-    bool ok = mux_page_run(m, field, args);
+    bool ok = mux_machine_edit(m, BM_MACHINE_ADD, name, nw, words);
     backmux_free_argv_alloc(words, nw);
-    return ok;
+    return ok || mux_page_failure(m, field);
 }
 
 static bool save(struct mux *m) {
@@ -86,8 +92,8 @@ static bool save(struct mux *m) {
     if ((added || commanded) && !save_command(m, old, added ? R_NAME : R_COMMAND)) return false;
     if (added) snprintf(g->page_of, sizeof(g->page_of), "%s", name); /* added: Esc now leaves it saved */
     if (strcmp(g->form_value[R_COLOR], g->form_before[R_COLOR])) {
-        char *args[] = {"remote", "color", old, g->form_value[R_COLOR], NULL};
-        if (!mux_page_run(m, R_COLOR, args)) return false;
+        char *color = g->form_value[R_COLOR];
+        if (!mux_machine_edit(m, BM_MACHINE_COLOR, old, 1, &color)) return mux_page_failure(m, R_COLOR);
     }
     if (strcmp(name, old)) {
         char *args[] = {"remote", "rename", old, name, NULL};

@@ -236,3 +236,17 @@ The CLI and local MCP now accept a saved terminal size as one argument and suppo
 Linux checks passed 62 focused Rust tests, 14 shell regressions, both offline first-run suites, both builds, lint and application Clippy with --no-deps. The static linker still warned about glibc. This pass did not verify macOS, sudo, physical linked machines or concurrent edits to the same list. The file lock protects individual updates. It does not cover separate reads before an agent append or a layout assignment.
 
 Sixteen action descriptions still mention command output. This count includes partially direct operations. Next, trace remote.list and the machine registry edits. Separate local metadata from connection attempts and preserve remote execution boundaries. Coordinate changes affecting record.export with the video agent.
+
+## Local machine registry, December 15
+
+Host::machine_registry and local MCP share the CLI handlers for remote.list, remote.add, remote.color, remote.rm and remote.unlink. Remote.color now accepts an optional color. Listing returns structured rows and reads the saved commands, link preferences and colors from one configuration snapshot. The probe reader uses a separate tokenizer state for each call. Rust copies and masks the results before returning them.
+
+A registry with duplicate names previously showed two rows. Launches selected the first command. Listing preserves that destination and shows one row. An enabled link without a status file previously appeared linked. The API now reports a null link_status independently of link_enabled. The CLI reports an unknown status. The Record Manager reads the same status file. Status and cached probes can be stale.
+
+The Record Manager dropped arguments after word 59 when saving a connection command. The test reproduced that loss with 63 words. The form now passes all words directly to the registry. It also saves colors and removes machines through that service. Removal clears the command, color and link setting together. An inaccessible settings directory left the original color intact. After admission, cancelling a removal during lock contention preserved the final receipt.
+
+With 15 configured machines, four of eight simultaneous additions succeeded before the fix. The file held 19 commands and the reader could show only 16. The writer now checks capacity inside the lock. Exactly one addition succeeded in the regression. A replacement at capacity also succeeded.
+
+Linux verification passed 14 shell regressions, 62 Rust tests, both builds, lint, application Clippy with --no-deps and diff checks. The static linker retained the glibc warnings. Local peers exercised linked terminals, command replacement, rename, authentication refusal and recording access. The listing test verified that reading the registry did not execute a saved command. Ruled captures beside a simulated ACP session showed the unknown CLI status and a complete Unreachable label in the Record Manager. I inspected help excerpts at 48×16 and 80×24.
+
+Physical SSH peers, macOS, simultaneous edits to the same name and failure during cleanup after a committed removal remain unverified. The local CLI adapter still handles remote.check, remote.link and remote.rename. The manager keeps link control separate from its input loop. Eleven action descriptions still mention command output. Next, trace mcp.list, mcp.add and mcp.rm through upstream registration and broker discovery. Check whether registration changes affect running brokers. Keep record.export coordinated with the video agent.

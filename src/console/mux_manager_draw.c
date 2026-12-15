@@ -63,7 +63,8 @@ static struct grid grid_of(struct mux_manager *g, int x, int width) {
     struct grid out = {0};
     for (size_t f = 0; f < sizeof(forms) / sizeof(*forms); f++) {
         const char *const *heads = forms[f].wide ? wide_heads : narrow_heads;
-        int state = forms[f].letter ? 1 : 9, fixed = 2 + 2 + state;
+        int state = forms[f].letter ? 1 : g->tab == TAB_REMOTES ? 11 : 9;
+        int fixed = 2 + 2 + state;
         int limit = forms[f].keep ? COL_COUNT : COL_RUNNING;
         for (int c = COL_RECIPE; c < limit; c++) fixed += 2 + (int)strlen(heads[c]);
         /* At the narrowest size only offer cells whose boxes fit. */
@@ -113,7 +114,7 @@ static void state_text(const struct mux *m, size_t row, bool letter, char *out, 
                        : kind == MUX_MANAGER_LAYOUT ? "Layout"
                        : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(m, g->items[row].name) : "No record";
     if (place[0]) snprintf(out, size, "%s", letter ? "P" : place);
-    else snprintf(out, size, "%.*s", letter ? 1 : 9, word);
+    else snprintf(out, size, "%.*s", letter ? 1 : kind == MUX_MANAGER_REMOTE ? 11 : 9, word);
 }
 
 static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int width, size_t row) {

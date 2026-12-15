@@ -12,6 +12,14 @@ impl Config {
             }
         };
         match name {
+            "remote.list" => link(
+                "remote.color",
+                "machine",
+                json!({"machine":"data.machines[].machine"}),
+            ),
+            "remote.add" | "remote.unlink" => {
+                link("remote.color", "machine", json!({"machine":"data.machine"}))
+            }
             "message.send" | "agent.delegate" => {
                 link(
                     "message.received",

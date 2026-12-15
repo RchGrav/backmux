@@ -234,6 +234,23 @@ struct bm_removal {
     bool system_store, saved;
 };
 typedef bool (*bm_record_admit)(void *context);
+
+/* A null store selects the personal store. Requests borrow arguments until return. Row and result strings
+ * live only for their callback. A null system means no matching cached probe.
+ * The link status is the last recorded state, independent of link enablement. */
+enum bm_machine_action { BM_MACHINE_LIST, BM_MACHINE_COLOR, BM_MACHINE_ADD, BM_MACHINE_REMOVE, BM_MACHINE_UNLINK };
+struct bm_machine_row {
+    const char *machine, *command, *color, *system, *arch, *link_status;
+    unsigned protocol;
+    bool installed, link_enabled;
+};
+typedef void (*bm_machine_emit)(void *context, const struct bm_machine_row *row);
+typedef void (*bm_machine_finish)(void *context, const char *error, const char *color,
+                                  const char *output, const char *diagnostics);
+int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action action,
+                     const char *name, int argc, char **argv,
+                     bm_record_admit admit, bm_machine_emit emit, bm_machine_finish finish, void *context);
+
 /* All request pointers are borrowed through return. The result strings
  * are borrowed only during emit. A null value means the setting is unset.
  * A non-null renamed_from records a committed inbox rename even on error. */
