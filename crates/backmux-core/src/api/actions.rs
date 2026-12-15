@@ -261,6 +261,9 @@ impl Runner<'_> {
                     self.process(&field("target"), "info")?.observed
                 )))
             }
+            "process.top" if self.local_processes(&field("target")).is_some() => {
+                return self.top_action(&field("target"));
+            }
             "process.stats" => {
                 if let Some(result) = self.process_stats(&field("target"))? {
                     return Ok(result);

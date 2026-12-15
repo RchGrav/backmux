@@ -234,6 +234,15 @@ For background starts and restarts, cancellation after the `launching` event lea
 For a background creation, the `creating` event means the worker can finish even after cancellation.
 Read the final operation result before deciding whether to repeat the request.
 
+## Inspect a running process
+
+Call `process.top` with a local name or Backmux ID as `target`.
+Read `data.rows` for live group members and their visible descendants.
+A row with `in_group: false` identifies a descendant outside the managed group.
+If `data.partial` is true, the scan could not read every process relationship.
+Use `data.process` for `process.observe`. When available, pass `data.execution` to `wait` to follow that launch.
+The operating system can reuse row PIDs after exit.
+
 ## Stop a specific execution
 
 With `--control`, pass the complete `data.execution` object as `target` to `process.end`, `process.stop` or `process.kill`.

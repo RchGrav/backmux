@@ -19,6 +19,12 @@ extern "C" {
 }
 
 impl ResourceSampler for Snapshot {
+    fn tree(
+        self: Box<Self>,
+    ) -> Result<backmux_core::api::ProcessRows, backmux_core::api::TreeFailure> {
+        unsafe { super::tree::tree(self.0) }
+    }
+
     fn begin(&mut self) {
         unsafe { bm_stats_begin(self.0) }
     }

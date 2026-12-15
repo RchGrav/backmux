@@ -44,6 +44,14 @@ impl Config {
                 );
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
+            "process.top" => {
+                link(
+                    "process.observe",
+                    "process",
+                    json!({"target":"data.process"}),
+                );
+                link("wait", "execution", json!({"target":"data.execution"}));
+            }
             "record.list" => link(
                 "record.show",
                 "record",

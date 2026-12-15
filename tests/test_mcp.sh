@@ -224,6 +224,10 @@ test_mcp_record_launch() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_record_launch.py"
 }
 
+test_mcp_top() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_top.py"
+}
+
 test_mcp_settings() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_settings.py"
 }
@@ -241,6 +245,7 @@ test_mcp_terminal() {
 }
 
 register_mcp_tests() {
+  run_test "MCP top finds descendants launched by worker threads across process groups" test_mcp_top
   run_test "MCP Record Manager launches publish copied and retained executions" test_mcp_record_launch
   run_test "MCP launch settings preserve argument boundaries and match CLI validation" test_mcp_settings
   run_test "MCP retention matches the Record Manager across layout changes and purge" test_mcp_retention

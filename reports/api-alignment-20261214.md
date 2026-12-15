@@ -192,3 +192,13 @@ In a 122×38 Backmux terminal with a simulated ACP interface, a ruled PNG showed
 Final Linux verification passed 24 focused integration cases with sudo disabled, including resumed wait from a fresh MCP host, working directory and inherited home, cancellation, terminal placement, layout copies and local remote shims. The focused Rust run passed 56 tests. Both builds, lint, strict application Clippy with --no-deps and diff checks passed. Static linking retained the glibc warnings. Mixed privileged stores, macOS, replacement binaries and physical remote hosts remain unverified.
 
 The catalog has 23 descriptions mentioning “command output”. Next, trace process.top against process.stats and process.inspect. Share process-group observation and distinguish unavailable data from an empty result. Review process.purge separately with retention, saved records and cancellation in mind. Keep v6 and export ownership on the separate video branch.
+
+## Local process tree, December 15
+
+The native top command missed a live child launched by a secondary Python thread into another session on Linux. The original Linux child lookup read only the main thread's child list. The regression failed before the change and passed afterward.
+
+Host::process_tree now selects group members and visible descendants from operating-system parent IDs. The C platform adapter supplies relationships during the process table scan. Rust selects rows and retains the process and execution references. Native top and local process.top use the same selection. Only compatibility display runs /bin/ps. The local action shares output bounds, masking and cancellation with other command adapters. Targets containing @ still use the command path.
+
+Linux verification passed 58 focused Rust tests and 17 shell cases with sudo disabled. Both builds, lint, strict application Clippy with --no-deps and diff checks passed. Static linking retained the glibc warnings. A ruled 122×38 capture showed the same four PIDs, parents and names as the structured broker rows beside a simulated ACP harness. macOS, inaccessible process tables, live PID namespace mismatches and cancellation during ps formatting remain unverified. Other users of backmux_proc_for_each_child still need separate review for multithreaded parents.
+
+The catalog has 22 descriptions mentioning “command output”. Next, trace process.purge through cmd_prune_store_all in src/runtime/list.c. Preserve saved records, queued messages, lost records and protected history. Report partial changes and distinguish cancellation before and after removal. Coordinate shared recording interfaces with defiant_beacon through api-alignment.

@@ -55,6 +55,10 @@ int backmux_proc_for_each_child(pid_t pid, int (*cb)(pid_t child, void *ctx), vo
 int backmux_system_cpu_times(uint64_t *busy, uint64_t *total);
 int backmux_system_memory(uint64_t *total, uint64_t *available);
 
+/* Read visible parent and group relationships in one process table walk.
+ * The process name is borrowed until the callback returns. */
+typedef void (*backmux_relation_fn)(void *ctx, pid_t pid, pid_t parent, pid_t group, pid_t session, const char *name);
+int backmux_process_relations(backmux_relation_fn emit, void *ctx, bool *denied);
 /* cb(pid, ctx) for every live (non-zombie) process in group (pgid, sid).
  * A nonzero callback or an unreadable process table returns -1.
  * *denied is set when a candidate's ids were unreadable. */

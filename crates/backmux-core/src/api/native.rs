@@ -171,13 +171,6 @@ impl<'a> Runner<'a> {
                 || args
                     .iter()
                     .any(|s| matches!(s.as_str(), "--follow" | "-f" | "--monitor")));
-        let child = if let Some(op) = self.operation {
-            op.spawn(&mut cmd, delivery)?
-        } else {
-            Arc::new(Mutex::new(
-                cmd.spawn().map_err(|e| Error::Io(e.to_string()))?,
-            ))
-        };
         let mode = if delivery {
             ChildIo::Delivery
         } else if auth {
@@ -186,6 +179,30 @@ impl<'a> Runner<'a> {
             ChildIo::Follow
         } else {
             ChildIo::Capture
+        };
+        self.execute_prepared(cmd, mode, stdin, args)
+    }
+
+    pub(super) fn display(&self, mut cmd: Command) -> Result<Output, Error> {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        self.execute_prepared(cmd, ChildIo::Capture, None, &[])
+    }
+
+    fn execute_prepared(
+        &self,
+        mut cmd: Command,
+        mode: ChildIo,
+        stdin: Option<&str>,
+        args: &[String],
+    ) -> Result<Output, Error> {
+        let child = if let Some(op) = self.operation {
+            op.spawn(&mut cmd, mode == ChildIo::Delivery)?
+        } else {
+            Arc::new(Mutex::new(
+                cmd.spawn().map_err(|e| Error::Io(e.to_string()))?,
+            ))
         };
         let (code, out, err) =
             self.communicate(child, stdin.map(|s| s.as_bytes().to_vec()), mode)?;
@@ -206,7 +223,8 @@ impl<'a> Runner<'a> {
         } else {
             (None, out.as_slice())
         };
-        let png = (self.frame || args[0] == "peek") && out.starts_with(b"\x89PNG\r\n\x1a\n");
+        let png = (self.frame || args.first().is_some_and(|v| v == "peek"))
+            && out.starts_with(b"\x89PNG\r\n\x1a\n");
         Ok(Output {
             metadata,
             code,

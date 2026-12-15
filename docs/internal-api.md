@@ -75,6 +75,22 @@ Unavailable measurements are null. Zero CPU use is a valid measurement.
 The command fallback returns null for those three fields because the CLI row contains rounded values and no execution reference.
 Both paths retain `stdout`, `stderr` and `cli_status` on success.
 
+## Live process tree
+
+`Host::process_tree` returns the local store, process reference, optional execution reference and a table sorted by PID.
+The host reads operating-system process relationships directly.
+The native CLI and local `process.top` use the same selection and run `/bin/ps` for compatibility output.
+The process table can change between selection and display.
+
+Each row reports `pid`, parent `ppid`, process group `pgid`, session `sid`, short name and `in_group`.
+The session is null when unavailable.
+Group members must match both the recorded group and session.
+The table also includes visible descendants that started another group or session.
+A local relay shows the processes on the relay host.
+The `partial` flag indicates that the scan detected an access or session lookup failure.
+An inactive process returns `not_running`. An uncertain state or missing group during selection returns `table_unavailable`.
+A known PID namespace mismatch returns `foreign_namespace`.
+
 ## Process ports
 
 `process.ports` returns `data.ports` as an array of listening endpoints.

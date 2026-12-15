@@ -16,6 +16,7 @@ pub struct ResourceSample {
 
 /// Both samples refer to one open process snapshot.
 pub trait ResourceSampler {
+    fn tree(self: Box<Self>) -> Result<super::ProcessRows, super::TreeFailure>;
     fn begin(&mut self);
     fn finish(self: Box<Self>) -> ResourceSample;
 }

@@ -197,6 +197,13 @@ struct bm_process_stats {
     size_t pids;
     char cpu[32], memory[32];
 };
+/* Borrow the snapshot and context for the call. The application filters
+ * the visible table to the returned group and descendants before exposure.
+ * Copy each name before returning. The CLI lends its options until return. */
+typedef void (*bm_tree_emit)(void *, int pid, int parent, int group, int session, const char *name);
+int bm_tree_walk(const struct bm_process_snapshot *snapshot, bm_tree_emit emit, void *context,
+                 int *group, int *session, bool *partial);
+int bm_top_cli(const struct bm_process_snapshot *snapshot, int argc, char *const *argv);
 void bm_stats_begin(struct bm_process_snapshot *snapshot);
 void bm_stats_finish(struct bm_process_snapshot *snapshot, struct bm_process_stats *result);
 void bm_process_close(struct bm_process_snapshot *snapshot);

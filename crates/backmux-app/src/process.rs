@@ -26,6 +26,7 @@ mod removal;
 mod retention;
 mod stats;
 mod terminal;
+mod tree;
 
 #[repr(C)]
 struct Fields {

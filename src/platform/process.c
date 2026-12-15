@@ -89,7 +89,8 @@ static const char *nth_field(const char *fields, int idx) {
     return fields && *fields ? fields : NULL;
 }
 
-int backmux_proc_read_ids(pid_t pid, pid_t *pgid_out, pid_t *sid_out, char *state_out) {
+static int read_ids(pid_t pid, pid_t *pgid_out, pid_t *sid_out, char *state_out,
+                    backmux_relation_fn emit, void *ctx) {
     char buf[4096], *f;
     if (proc_stat_fields(pid, buf, sizeof(buf), &f) != 0) return -1;
     const char *pg = nth_field(f, 2), *sd = nth_field(f, 3);
@@ -97,7 +98,17 @@ int backmux_proc_read_ids(pid_t pid, pid_t *pgid_out, pid_t *sid_out, char *stat
     if (pgid_out) *pgid_out = (pid_t)strtol(pg, NULL, 10);
     if (sid_out) *sid_out = (pid_t)strtol(sd, NULL, 10);
     if (state_out) *state_out = f[0];
+    if (emit && f[0] != 'Z') {
+        char *lp = strchr(buf, '(');
+        if (!lp || lp >= f - 2) { errno = EINVAL; return -1; }
+        f[-2] = '\0';
+        emit(ctx, pid, (pid_t)strtol(nth_field(f, 1), NULL, 10), *pgid_out, *sid_out, lp + 1);
+    }
     return 0;
+}
+
+int backmux_proc_read_ids(pid_t pid, pid_t *pgid_out, pid_t *sid_out, char *state_out) {
+    return read_ids(pid, pgid_out, sid_out, state_out, NULL, NULL);
 }
 
 int backmux_proc_read_cpu_rss(pid_t pid, uint64_t *cpu_ticks_out, uint64_t *rss_bytes_out) {
@@ -314,8 +325,8 @@ int backmux_read_proc_exe(pid_t pid, uint64_t *dev, uint64_t *ino) {
 /* THE process-table walk. cb sees every visible process (zombie flagged) and
  * a nonzero return stops the walk (and is returned). rc -1: the table itself
  * was unreadable. *denied is set when a process's ids were unreadable. */
-static int for_each_process(int (*cb)(pid_t pid, pid_t pgid, pid_t sid, bool zombie, void *ctx),
-                            void *ctx, bool *denied) {
+typedef int (*process_fn)(pid_t, pid_t, pid_t, bool, void *);
+static int walk_processes(process_fn cb, backmux_relation_fn emit, void *ctx, bool *denied) {
     int rc = 0;
 #if defined(__APPLE__)
     int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
@@ -329,7 +340,13 @@ static int for_each_process(int (*cb)(pid_t pid, pid_t pgid, pid_t sid, bool zom
     for (size_t i = 0; rc == 0 && i < nprocs; i++) {
         pid_t pid = procs[i].kp_proc.p_pid;
         if (pid <= 0) continue;
-        rc = cb(pid, procs[i].kp_eproc.e_pgid, getsid(pid), procs[i].kp_proc.p_stat == SZOMB, ctx);
+        pid_t sid = getsid(pid);
+        bool zombie = procs[i].kp_proc.p_stat == SZOMB;
+        if (cb) rc = cb(pid, procs[i].kp_eproc.e_pgid, sid, zombie, ctx);
+        else if (!zombie) {
+            if (sid < 0 && denied) *denied = true;
+            emit(ctx, pid, procs[i].kp_eproc.e_ppid, procs[i].kp_eproc.e_pgid, sid, procs[i].kp_proc.p_comm);
+        }
     }
     free(procs);
 #else
@@ -342,15 +359,23 @@ static int for_each_process(int (*cb)(pid_t pid, pid_t pgid, pid_t sid, bool zom
         if (end == e->d_name || *end != '\0' || pid <= 0) continue;
         pid_t pgid = 0, sid = 0;
         char state = 0;
-        if (backmux_proc_read_ids((pid_t)pid, &pgid, &sid, &state) != 0) {
+        if (read_ids((pid_t)pid, &pgid, &sid, &state, emit, ctx) != 0) {
             if (errno == EACCES && denied) *denied = true;
             continue;
         }
-        rc = cb((pid_t)pid, pgid, sid, state == 'Z', ctx);
+        if (cb) rc = cb((pid_t)pid, pgid, sid, state == 'Z', ctx);
     }
     closedir(d);
 #endif
     return rc;
+}
+
+static int for_each_process(process_fn cb, void *ctx, bool *denied) {
+    return walk_processes(cb, NULL, ctx, denied);
+}
+
+int backmux_process_relations(backmux_relation_fn emit, void *ctx, bool *denied) {
+    return walk_processes(NULL, emit, ctx, denied);
 }
 
 struct group_scan { pid_t pgid, sid; bool any, live; int count; };

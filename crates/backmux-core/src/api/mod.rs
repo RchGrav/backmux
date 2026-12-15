@@ -58,9 +58,9 @@ pub use logs::{install_log_reader, LogReader, LogSink, LogSnapshot};
 pub use operations::OperationHandle;
 pub use pane::{install_linked_holder, LinkedHolder, PaneAttachment, PanePlacement, PanePlan};
 pub use process::{
-    install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessScope,
-    ProcessSource, ProcessState, ProcessSummary, ProcessView, ProcessWatch, ResourceSample,
-    ResourceSampler,
+    install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessRow,
+    ProcessRows, ProcessScope, ProcessSource, ProcessState, ProcessSummary, ProcessTree,
+    ProcessView, ProcessWatch, ResourceSample, ResourceSampler, TreeFailure,
 };
 pub use record_edit::{EditedRecord, LaunchSetting, RecordEdit, RecordEditReceipt};
 pub use record_failure::RecordFailure;

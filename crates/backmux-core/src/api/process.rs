@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+mod tree;
+pub use tree::{ProcessRow, ProcessRows, ProcessTree, TreeFailure};
 mod stats;
 pub use stats::{ResourceSample, ResourceSampler};
 mod wait;
