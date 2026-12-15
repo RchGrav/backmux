@@ -46,6 +46,26 @@ Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
 Targets outside the local adapter and unresolved store lookups still use the command adapter.
 
+## User defaults
+
+Call `Host::user_setting(name, action)` with `SettingAction::Get`, `Set(value)` or `Unset`.
+The host checks session permissions and masks credentials in the receipt.
+The local application, setup wizard, chat name editor and CLI share the native validators and settings writer.
+Standalone hosts without the native service retain the command adapter for catalog actions.
+The typed method returns `unavailable` without a local service.
+
+A successful read returns the saved value with the same normalization as `backmux config get`.
+An absent setting returns a receipt with `configured=false` and no value.
+The `when_unset` field describes the default. Runtime flags and the environment can affect the effective value.
+The action adapter preserves the CLI failure status for an unset read.
+Read errors and invalid saved export controls have separate error codes.
+
+The host admits a mutation before changing an active inbox or writing the file.
+After admission, callers receive the outcome even if they request cancellation.
+The settings writer locks the resolved parent directory across the read and replacement.
+The `changed` field describes the file only. A chat rename can succeed before a write fails.
+Check `renamed_from` on failure before retrying.
+
 ## Saved layout inspection
 
 `layout.show` reads the invoking user's saved layout without loading it into a terminal.

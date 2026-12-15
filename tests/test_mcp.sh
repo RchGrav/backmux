@@ -224,6 +224,10 @@ test_mcp_record_launch() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_record_launch.py"
 }
 
+test_mcp_config() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_config.py"
+}
+
 test_mcp_layout_edit() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_layout_edit.py"
 }
@@ -253,6 +257,7 @@ test_mcp_terminal() {
 }
 
 register_mcp_tests() {
+  run_test "Configuration writes preserve concurrent settings and share MCP results with the CLI" test_mcp_config
   run_test "MCP layout changes report startup updates and file changes separately" test_mcp_layout_edit
   run_test "MCP purge reports partial cleanup and preserves receipts after cancellation" test_mcp_purge
   run_test "MCP top finds descendants launched by worker threads across process groups" test_mcp_top

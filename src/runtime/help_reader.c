@@ -80,7 +80,7 @@ static bool reader_is_agent(const char *home) {
     if (as && !strcmp(as, "agent")) return true;
     if (as && !strcmp(as, "person")) return false;
 #endif
-    char list[1024] = "";
+    char list[BACKMUX_PATH_MAX] = "";
     if (home && *home && backmux_settings_get(home, "agents", list, sizeof(list)) == 0) backmux_agents_set_extra(list);
     return agent_ancestor();
 }

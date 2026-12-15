@@ -163,7 +163,7 @@ int backmux_open_unique_temp(const char *dir, const char *prefix, mode_t mode, c
         errno = EINVAL;
         return -1;
     }
-    static unsigned counter;
+    static _Atomic unsigned counter;
     for (int i = 0; i < 64; i++) {
         struct timespec ts;
         if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return -1;

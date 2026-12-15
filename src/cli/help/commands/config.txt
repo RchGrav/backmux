@@ -14,10 +14,16 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
 
 Change your defaults
 
-Read or change user defaults in ~/.config/backmux/config.
+Backmux stores your defaults in
+~/.config/backmux/config.
+If the setting is unset, config get exits
+with status 1 and describes the default.
 
   detach-size <cols> <rows>
-    Default size for new detached terminal processes without --size.
+    Set the default size for new detached
+    terminals. You can also pass the value
+    from config get as one argument, such
+    as "100 30".
     Precedence: --size, detach-size, invoking terminal size, then 80 24.
     Foreground launches ignore this setting. Existing processes retain
     their size; use backmux resize to change it.
@@ -29,6 +35,9 @@ Read or change user defaults in ~/.config/backmux/config.
     terminal ends. A name that a process or another chat name has is
     refused (exit 11). With no chat name yet, this is the name the first
     one gets; if it is unset or taken then, Backmux generates a name.
+    If saving fails after a rename, the
+    active name stays changed. Run config
+    set chat-name again to save it.
     Linked machines share one chat name: backmux remote link takes the
     other machine's, and a rename on one machine is made on the machines
     linked to it.

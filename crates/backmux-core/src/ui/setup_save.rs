@@ -1,6 +1,6 @@
 //! Off-UI-thread config persistence for first-run setup and `/wizard`.
 //!
-//! Runs `backmux config set` / `unset` and default-policy creation on a worker
+//! Runs settings updates and default-policy creation on a worker
 //! thread and wakes the interface via `WakeSender` when finished, keeping key
 //! handling responsive and ensuring writes finish cleanly on exit.
 
@@ -96,7 +96,7 @@ pub(super) fn spawn_wizard_save(answers: Answers, wake: Option<WakeSender>) -> P
     spawn_save(wake, move || SaveOutcome::Wizard(save_wizard_answers(answers)))
 }
 
-/// Saves first-run defaults via `backmux config set`.
+/// Saves first-run defaults through the configuration service.
 ///
 /// `start` stays `shell` unless `agents_on && start_with_interface` was chosen.
 /// A `chat-name` refusal (for example, name already taken) is non-fatal and
@@ -142,7 +142,7 @@ pub(super) fn save_first_run_defaults(
     Ok(chat_warning)
 }
 
-/// Saves `/wizard` answers with `backmux config set`, the chat name first
+/// Saves `/wizard` answers through the configuration service, the chat name first
 /// because it is the one most likely to be refused (a taken name), and
 /// `wizard done` last.
 fn save_wizard_answers(a: Answers) -> Result<Answers, String> {
@@ -210,6 +210,7 @@ pub(super) fn apply_completed_save(
         }
         SaveOutcome::NoAgents(Err(e)) => {
             if let Some(fr) = ctx.setup.first_run.as_mut() {
+                let e = e.trim_start_matches("cannot save settings: ");
                 fr.set_error(format!("Could not save settings: {e}"));
             }
         }

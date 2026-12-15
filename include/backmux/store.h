@@ -171,6 +171,8 @@ int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *
  * home. */
 int backmux_settings_path(const char *home, char *out, size_t n);
 int backmux_settings_get(const char *home, const char *name, char *value, size_t n);
+/* On success, changed reports whether this write replaced or removed the file. */
+int backmux_settings_update(const char *home, const char *name, const char *value, bool *changed);
 int backmux_settings_put(const char *home, const char *name, const char *value);
 /* Writes multiple settings in one atomic temp-file + fsync + rename. */
 int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count);

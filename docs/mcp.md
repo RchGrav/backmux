@@ -100,6 +100,7 @@ Use the same machine and store. Check the action's prerequisites before calling 
 | `recording` | Across connections while the referenced recording remains available. |
 | `session` | While the broker's recorded session segment remains available. |
 | `terminal` | Until the selected compositor exits. |
+| `setting` | The name selects the user's current saved default. A later change can replace or clear the value. |
 | `layout` | A name selects the current saved layout. Renaming or replacing the layout can change the result. |
 
 Links describe possible calls. For pagination, prefer the reply's `next` instructions.
@@ -304,6 +305,19 @@ A `missing_item` error means the selected row lacks the requested component.
 In `pane.list`, a disposable agent interface can display the broker name in `name`.
 In that case, `view_name` names the interface process identified by `target`.
 Use the separate `broker` ID to address the agent broker.
+
+## Read or change user defaults
+
+Call `config.get` with `setting`. To change a default, pass a string to `config.set` as `value`.
+For example, pass `"110 32"` for `detach-size`. Use `config.unset` to remove the saved value.
+Access to `default-policy` requires administrator permissions.
+
+Local replies include `data.setting`, `data.configured`, `data.value`, `data.when_unset` and `data.changed`.
+Follow the setting link from a write to read the current value.
+An unset read returns error code `unset`, CLI status 1 and `configured=false`.
+If Backmux cannot read the file, the code is `read_failed` and `configured` is null.
+If a failed save reports `data.renamed_from`, the active chat name already changed.
+Correct the write failure and repeat the same request to save the new name.
 
 ## Change a saved layout
 

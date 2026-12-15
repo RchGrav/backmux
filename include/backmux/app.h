@@ -234,6 +234,18 @@ struct bm_removal {
     bool system_store, saved;
 };
 typedef bool (*bm_record_admit)(void *context);
+/* All request pointers are borrowed through return. The result strings
+ * are borrowed only during emit. A null value means the setting is unset.
+ * A non-null renamed_from records a committed inbox rename even on error. */
+enum bm_config_action { BM_CONFIG_GET, BM_CONFIG_SET, BM_CONFIG_UNSET };
+struct bm_config_result {
+    const char *error, *value, *when_unset, *renamed_from;
+    bool changed;
+};
+typedef void (*bm_config_emit)(void *context, const struct bm_config_result *result, const char *message);
+int bm_config_apply(enum bm_config_action action, const char *name, const char *value,
+                    bm_record_admit admit, bm_config_emit emit, void *context);
+
 /* The caller lends all pointers until return. After admission, counts include
  * partial work even on status 4. Free the returned diagnostic with free(). */
 struct bm_purge_counts {

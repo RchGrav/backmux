@@ -175,7 +175,7 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
                     "the interface"
                 },
             ));
-            lines.push(note("  Saves with backmux config set to ~/.config/backmux/config."));
+            lines.push(note("  Backmux saves defaults in ~/.config/backmux/config."));
             lines.push(note("  Writes default policy to ~/.config/backmux/policies/default.txt if absent."));
         }
     }

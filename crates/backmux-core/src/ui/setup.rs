@@ -1,10 +1,8 @@
 //! User settings the interface reads and first-run setup writes, and the
 //! check for installed agent harnesses.
 //!
-//! Reads parse `~/.config/backmux/config` directly (one `name value` line per
-//! setting; the last line for a name wins, as `src/store/settings.c` reads
-//! it). Writes run `backmux config set`, so the wizard saves with the same
-//! checks as the command line, including the chat-name rename.
+//! The application uses the same configuration service as the native CLI.
+//! Standalone clients without an installed service use their own executable.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -63,33 +61,23 @@ impl UiSettings {
 
 pub use crate::settings::{setting_in, settings_path};
 
-/// Saves one setting with `backmux config set NAME VALUE`. On failure,
-/// returns the command's error text.
 pub fn save_setting(name: &str, value: &str) -> Result<(), String> {
-    let exe = super::agent_cmd::resolve_unchanged_self_exe()?;
-    let out = Command::new(exe)
-        .args(["config", "set", name, value])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run backmux config: {e}"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let err = String::from_utf8_lossy(&out.stderr);
-    let first = err.lines().next().unwrap_or("").trim();
-    let first = first.strip_prefix("backmux: error: ").unwrap_or(first);
-    Err(if first.is_empty() {
-        format!("backmux config set {name} failed ({})", out.status)
-    } else {
-        first.to_string()
-    })
+    change_setting(name, Some(value))
 }
 
-/// Removes one setting with `backmux config unset NAME`.
 pub fn unset_setting(name: &str) -> Result<(), String> {
-    let exe = super::agent_cmd::resolve_unchanged_self_exe()?;
-    let out = Command::new(exe)
-        .args(["config", "unset", name])
+    change_setting(name, None)
+}
+
+fn change_setting(name: &str, value: Option<&str>) -> Result<(), String> {
+    use crate::api::{settings::native_setting, SettingAction};
+    if let Some(result) = native_setting(name, value.map_or(SettingAction::Unset, SettingAction::Set)) {
+        return result;
+    }
+    let verb = if value.is_some() { "set" } else { "unset" };
+    let out = Command::new(super::agent_cmd::resolve_unchanged_self_exe()?)
+        .args(["config", verb, name])
+        .args(value)
         .stdin(Stdio::null())
         .output()
         .map_err(|e| format!("cannot run backmux config: {e}"))?;
@@ -100,7 +88,7 @@ pub fn unset_setting(name: &str) -> Result<(), String> {
     let first = err.lines().next().unwrap_or("").trim();
     let first = first.strip_prefix("backmux: error: ").unwrap_or(first);
     Err(if first.is_empty() {
-        format!("backmux config unset {name} failed ({})", out.status)
+        format!("backmux config {verb} {name} failed ({})", out.status)
     } else {
         first.to_string()
     })

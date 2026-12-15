@@ -27,19 +27,28 @@ void mux_prompt_open(struct mux *m, enum prompt kind) {
     m->dirty = true;
 }
 
-/* A new chat name: backmux config set chat-name renames it at once, and
- * keeps it for next time. This terminal keeps the old one until it ends
- * (mux_chat.c). */
+struct chat_update {
+    bool renamed;
+    char error[200];
+};
+
+static void chat_result(void *context, const struct bm_config_result *result, const char *message) {
+    struct chat_update *update = context;
+    update->renamed = result->renamed_from != NULL;
+    if (result->error) snprintf(update->error, sizeof(update->error), "%.*s", (int)strcspn(message, "\n"), message);
+}
+
 static void chat_name_done(struct mux *m) {
-    char err[200];
-    char *args[] = {"config", "set", "chat-name", m->in, NULL};
     if (!m->in[0] || !strcmp(m->in, m->me)) return;
-    if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) {
-        mux_notice(m, "not renamed: %s", err[0] ? err : "backmux config failed");
+    struct chat_update update = {0};
+    int rc = bm_config_apply(BM_CONFIG_SET, "chat-name", m->in, NULL, chat_result, &update);
+    if (rc && !update.renamed) {
+        mux_notice(m, "not renamed: %s", update.error[0] ? update.error : "cannot access settings");
         return;
     }
-    m->next_look = 0; /* the rename is followed on the next pass */
-    mux_notice(m, "Your chat name is %s; messages to %s still arrive", m->in, m->me);
+    m->next_look = 0;
+    if (rc) mux_notice(m, "Chat renamed to %s. Retry backmux config set chat-name %s to save it.", m->in, m->in);
+    else mux_notice(m, "Your chat name is %s; messages to %s still arrive", m->in, m->me);
 }
 
 /* The installed command handles linked machines and a compositor that

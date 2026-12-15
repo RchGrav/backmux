@@ -129,13 +129,15 @@ chat_name_on_bar() {
 # message asks the agent to look at the app on screen with backmux peek and
 # to answer with backmux msg.
 test_chat_agents_only_and_assist() {
-  local me
+  local me agents
+  agents=$(printf 'agent%025d ' {1..36})
+  "$BACKMUX_TEST_BIN" config set agents "${agents% }" >/dev/null || return 1
   fake_harness gemini || return 1
   fake_harness mybot || return 1
   "$BACKMUX_TEST_BIN" detach --name g1 -- "$TEST_ROOT/bin/gemini" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" --agent -dt --name b1 -- "$TEST_ROOT/bin/mybot" >"$TEST_ROOT/agent.out" 2>"$TEST_ROOT/agent.err" || return 1
   grep -q 'mybot is an agent from now on' "$TEST_ROOT/agent.err" || { cat "$TEST_ROOT/agent.err" >&2; return 1; }
-  out_has '^mybot$' "$BACKMUX_TEST_BIN" config get agents || { echo "--agent did not remember mybot" >&2; return 1; }
+  out_has "^${agents}mybot$" "$BACKMUX_TEST_BIN" config get agents || { echo "--agent did not remember mybot" >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --name plainapp -- sh -c 'echo PLAIN-UP; exec cat' >/dev/null || return 1
   start_term term plainapp 110 30 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1

@@ -100,6 +100,15 @@ impl Runner<'_> {
             return self.workspace(name, x);
         }
         match name {
+            "config.get" | "config.set" | "config.unset" if self.local_settings() => {
+                use super::SettingAction;
+                let action = match name {
+                    "config.get" => SettingAction::Get,
+                    "config.set" => SettingAction::Set(x["value"].as_str().unwrap()),
+                    _ => SettingAction::Unset,
+                };
+                return self.config_action(&field("setting"), action);
+            }
             "access.self" => {
                 let live = cfg
                     .caller_sandbox

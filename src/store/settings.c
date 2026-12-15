@@ -85,23 +85,8 @@ int backmux_settings_get(const char *home, const char *name, char *value, size_t
     return rc;
 }
 
-int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count) {
-    if (count == 0) return 0;
-    for (size_t i = 0; i < count; i++) {
-        if (!names[i] || !names[i][0] || backmux_has_control_chars(names[i]) ||
-            strchr(names[i], ' ') || strchr(names[i], '\t') ||
-            (values[i] && backmux_has_control_chars(values[i]))) {
-            errno = EINVAL;
-            return -1;
-        }
-    }
-    char path[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX];
-    if (backmux_settings_path(home, path, sizeof(path)) != 0) return -1;
-    char *slash = strrchr(path, '/');
-    if (!slash || slash == path || backmux_checked_snprintf(dir, sizeof(dir), "%.*s", (int)(slash - path), path) != 0) {
-        errno = EINVAL;
-        return -1;
-    }
+static int write_settings(const char *path, const char *dir, const char *const *names,
+                          const char *const *values, size_t count, bool *changed) {
     char *old = NULL;
     int had = read_settings(path, &old);
     if (had < 0) return -1;
@@ -149,15 +134,20 @@ int backmux_settings_put_many(const char *home, const char *const *names, const 
     for (size_t i = 0; i < count; i++)
         if (values[i] && !placed[i])
             len += (size_t)snprintf(next + len, cap - len, "%s %s\n", names[i], values[i]);
+    bool same = old && strlen(old) == len && !memcmp(old, next, len);
     free(old);
     free(placed);
+    if (same) {
+        free(next);
+        return 0;
+    }
 
     int rc = -1;
     if (len == 0) {
         rc = unlink(path) == 0 || errno == ENOENT ? 0 : -1;
         goto out;
     }
-    if (backmux_mkdir_p_mode(dir, 0700) != 0) goto out;
+    char tmp[BACKMUX_PATH_MAX];
     int fd = backmux_open_unique_temp(dir, "config", 0600, tmp, sizeof(tmp));
     if (fd < 0) goto out;
     /* fsync before the rename, as the store's writes do: a crash must leave
@@ -172,7 +162,53 @@ int backmux_settings_put_many(const char *home, const char *const *names, const 
     }
 out:
     free(next);
+    *changed = rc == 0;
     return rc;
+}
+
+static int update_settings(const char *home, const char *const *names, const char *const *values, size_t count, bool *changed) {
+    *changed = false;
+    if (count == 0) return 0;
+    for (size_t i = 0; i < count; i++) {
+        if (!names[i] || !names[i][0] || backmux_has_control_chars(names[i]) ||
+            strchr(names[i], ' ') || strchr(names[i], '\t') ||
+            (values[i] && backmux_has_control_chars(values[i]))) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+    char path[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
+    if (backmux_settings_path(home, path, sizeof(path)) != 0) return -1;
+    char *slash = strrchr(path, '/');
+    if (!slash || slash == path || backmux_checked_snprintf(dir, sizeof(dir), "%.*s", (int)(slash - path), path) != 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    /* The directory survives replacement of the configuration file. Hold
+     * its lock across the read and rename so writers retain unrelated keys. */
+    int lock = backmux_store_lock(dir);
+    if (lock < 0 && errno == ENOENT) {
+        bool creating = false;
+        for (size_t i = 0; i < count; i++) if (values[i]) creating = true;
+        if (!creating) return 0;
+        if (backmux_mkdir_p_mode(dir, 0700)) return -1;
+        lock = backmux_store_lock(dir);
+    }
+    if (lock < 0) return -1;
+    int rc = write_settings(path, dir, names, values, count, changed);
+    int saved = errno;
+    backmux_store_unlock(lock);
+    errno = saved;
+    return rc;
+}
+
+int backmux_settings_put_many(const char *home, const char *const *names, const char *const *values, size_t count) {
+    bool changed;
+    return update_settings(home, names, values, count, &changed);
+}
+
+int backmux_settings_update(const char *home, const char *name, const char *value, bool *changed) {
+    return update_settings(home, &name, &value, 1, changed);
 }
 
 int backmux_settings_put(const char *home, const char *name, const char *value) {

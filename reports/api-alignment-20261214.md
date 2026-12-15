@@ -224,3 +224,15 @@ A ruled 122×38 capture beside a simulated ACP session exposed a second defect. 
 Linux verification passed 16 focused integration tests without sudo and 58 Rust tests. Both builds, lint, strict application Clippy with --no-deps and diff checks passed. Static linking retained the glibc warnings. macOS, filesystems without exclusive rename support, simultaneous configuration writes, cancellation during the edit and physical linked machines remain unverified.
 
 The catalog has 19 descriptions mentioning “command output”. Next, trace config.get, config.set and config.unset in src/runtime/config_cmd.c. Check stored and effective values, supported settings, caller scope, changed defaults and compatibility output. Preserve the video agent's separate ownership of the recording format and export tools.
+
+## User settings, December 15
+
+The local application now shares configuration validation and persistence across the CLI, Host::user_setting, MCP, setup and the chat name editor. Standalone hosts retain the command fallback. The adapter distinguishes an absent value from failed reads and reports whether the file changed. The setting link reads the latest value. The application keeps the existing administrator check for default-policy.
+
+Ten simultaneous CLI writes previously reported success while only two values survived. The writer now locks the configuration directory across each update. All ten values survived the regression. The test also held that lock after admission, requested cancellation and verified the committed value through the setting link. A separate read-only test confirmed that an active chat rename can succeed before the file write fails. The reply names the previous inbox and the retry saves the new name.
+
+The CLI and local MCP now accept a saved terminal size as one argument and support negative playback speeds. Chat and help read the full agent list. A regression saved 36 custom names, added another with --agent and found that agent in chat. Ruled captures showed a repeated error during first-run setup. The corrected screen showed one permission error. Restoring access and pressing Enter saved the defaults. I checked the revised help excerpts at 48×16 and 80×24.
+
+Linux checks passed 62 focused Rust tests, 14 shell regressions, both offline first-run suites, both builds, lint and application Clippy with --no-deps. The static linker still warned about glibc. This pass did not verify macOS, sudo, physical linked machines or concurrent edits to the same list. The file lock protects individual updates. It does not cover separate reads before an agent append or a layout assignment.
+
+Sixteen action descriptions still mention command output. This count includes partially direct operations. Next, trace remote.list and the machine registry edits. Separate local metadata from connection attempts and preserve remote execution boundaries. Coordinate changes affecting record.export with the video agent.

@@ -27,10 +27,9 @@ static const char *const known[] = {
     "claude", "codex", "agy", "antigravity", "pi", "hermes", "crush", "opencode", "gemini", "aider", "goose", "copilot",
 };
 
-#define AGENTS_EXTRA_MAX 32
 #define AGENTS_REREAD_MS 3000
-static char g_extra[AGENTS_EXTRA_MAX][AGENT_NAME_MAX];
-static int g_nextra;
+static char g_extra[BACKMUX_PATH_MAX];
+static size_t g_used;
 static char g_home[BACKMUX_PATH_MAX]; /* whose config to read the list from again */
 static bool g_home_set;
 static int64_t g_read_at;
@@ -38,14 +37,15 @@ static int64_t g_read_at;
 static int64_t now_ms(void);
 
 void backmux_agents_set_extra(const char *list) {
-    g_nextra = 0;
-    for (const char *p = list ? list : ""; *p && g_nextra < AGENTS_EXTRA_MAX;) {
+    g_used = 0;
+    for (const char *p = list ? list : ""; *p;) {
         while (*p == ' ' || *p == ',' || *p == '\t') p++;
         size_t l = strcspn(p, " ,\t");
         if (l > 0 && l < AGENT_NAME_MAX) {
-            memcpy(g_extra[g_nextra], p, l);
-            g_extra[g_nextra][l] = '\0';
-            g_nextra++;
+            if (l + 1 > sizeof(g_extra) - g_used) break;
+            memcpy(g_extra + g_used, p, l);
+            g_used += l;
+            g_extra[g_used++] = '\0';
         }
         p += l;
     }
@@ -98,7 +98,7 @@ static void reread_extra(void) {
     int64_t now = now_ms();
     if (g_read_at && now - g_read_at < AGENTS_REREAD_MS) return;
     g_read_at = now;
-    char list[1024];
+    char list[BACKMUX_PATH_MAX];
     if (backmux_settings_get(g_home, "agents", list, sizeof(list)) != 0) list[0] = '\0';
     backmux_agents_set_extra(list);
 }
@@ -113,9 +113,9 @@ bool backmux_agent_name(const char *word, char *out, size_t n) {
             if (out) snprintf(out, n, "%s", known[i]);
             return true;
         }
-    for (int i = 0; i < g_nextra; i++)
-        if (name_matches(w, g_extra[i])) {
-            if (out) snprintf(out, n, "%s", g_extra[i]);
+    for (const char *p = g_extra; p < g_extra + g_used; p += strlen(p) + 1)
+        if (name_matches(w, p)) {
+            if (out) snprintf(out, n, "%s", p);
             return true;
         }
     return false;

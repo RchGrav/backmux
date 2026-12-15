@@ -84,6 +84,9 @@ impl Config {
                 );
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
+            "config.set" | "config.unset" => {
+                link("config.get", "setting", json!({"setting":"data.setting"}))
+            }
             "layout.rename" => link("layout.show", "layout", json!({"name":"data.name"})),
             "layout.list" => link(
                 "layout.show",

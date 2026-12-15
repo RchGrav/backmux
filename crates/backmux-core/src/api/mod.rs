@@ -36,6 +36,7 @@ mod reply;
 mod retention;
 mod screen;
 mod services;
+pub(crate) mod settings;
 pub mod terminal;
 mod validation;
 mod workspace;
@@ -83,6 +84,9 @@ pub use retention::{
 };
 pub(crate) use services::session_method;
 pub use services::BMUX_CATALOG;
+pub use settings::{
+    install_settings_service, SettingAction, SettingOutcome, SettingReceipt, SettingsService,
+};
 pub use workspace::{install_workspace_exchange, TerminalSelection, WorkspaceExchange};
 pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const MAX_CALL_TIMEOUT: Duration = Duration::from_secs(600);
