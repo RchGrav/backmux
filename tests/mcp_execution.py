@@ -17,6 +17,10 @@ def observe(client, target):
     for key in ("id", "name", "state", "pid", "execution_id"):
         assert details[key] == native[key], (key, details)
     assert native["execution_id"] == ref["id"]
+    inspected = client.action("process.inspect", target=target)["data"]
+    assert inspected["cli_status"] == 0 and inspected["stderr"] == ""
+    assert json.loads(inspected["stdout"]) == [inspected["record"]]
+    assert inspected["record"] == json.loads(cli("inspect", target))[0]
     return ref
 
 
@@ -24,14 +28,22 @@ def restored_wait():
     gate = Path.home() / "pause"
     marker = Path.home() / "second"
     os.mkfifo(gate)
-    target = cli("server", "-w", "--name", "first", "--", "sh", "-c",
+    target = cli("server", "-w", "--name", "first", "-e", "BM_CHECK=visible", "--", "sh", "-c",
                  'if test -f "$1"; then exit 42; fi; read x < "$2"; exit 19',
                  "sh", str(marker), str(gate))
     host = Client("--control")
     try:
         saved = json.dumps(observe(host, "first"))
+        assert "BM_CHECK=visible" in json.loads(cli("inspect", target))[0]["Config"]["Env"]
     finally:
         host.close()
+    masked = Client("--control", env=dict(os.environ, BACKMUX_MASK_ENV="1"))
+    try:
+        result = masked.action("process.inspect", target=target)["data"]
+        assert "BM_CHECK=[masked]" in result["record"]["Config"]["Env"]
+        assert "BM_CHECK=visible" not in json.dumps(result)
+    finally:
+        masked.close()
     host = Client("--control")
     try:
         # Start a wait by name, then reuse the name and the original record.

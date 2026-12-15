@@ -2,7 +2,7 @@
 //! supplied to a watch belongs to the operation that requested it.
 use backmux_core::api::{
     Completion, ExecutionId, ExecutionRef, ProcessObservation, ProcessRecord, ProcessSource,
-    ProcessState, ProcessWatch, StoreRef,
+    ProcessState, ProcessView, ProcessWatch, StoreRef,
 };
 use libc::{c_char, c_int, c_void};
 use std::{
@@ -45,7 +45,7 @@ extern "C" {
     fn bm_process_open(
         dir: *const c_char,
         token: *const c_char,
-        details: bool,
+        view: ProcessView,
         out: *mut *mut c_void,
         fields: *mut Fields,
     ) -> c_int;
@@ -103,7 +103,7 @@ impl Drop for Watch<'_> {
 fn open<T>(
     dir: &Path,
     target: &str,
-    details: bool,
+    view: ProcessView,
     read: impl FnOnce(&Fields) -> io::Result<T>,
 ) -> io::Result<(Snapshot, T)> {
     let dir = CString::new(dir.as_os_str().as_bytes())?;
@@ -114,7 +114,7 @@ fn open<T>(
         ok(bm_process_open(
             dir.as_ptr(),
             name.as_ptr(),
-            details,
+            view,
             &mut snapshot,
             fields.as_mut_ptr(),
         ))?;
@@ -207,7 +207,7 @@ impl ProcessSource for Processes {
         dir: &Path,
         target: &ProcessObservation,
     ) -> io::Result<Box<dyn backmux_core::api::terminal::Endpoint>> {
-        let (snapshot, record) = open(dir, target.id.id(), false, observation)?;
+        let (snapshot, record) = open(dir, target.id.id(), ProcessView::Observe, observation)?;
         let current = record.observed;
         if !current.console
             || current.id != target.id
@@ -222,8 +222,16 @@ impl ProcessSource for Processes {
         Ok(Box::new(snapshot))
     }
 
-    fn info(&self, dir: &Path, target: &str) -> io::Result<serde_json::Value> {
-        open(dir, target, true, |f| {
+    fn details(
+        &self,
+        dir: &Path,
+        target: &str,
+        view: ProcessView,
+    ) -> io::Result<serde_json::Value> {
+        if matches!(view, ProcessView::Observe) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        open(dir, target, view, |f| {
             let text = unsafe { CStr::from_ptr(f.details) }.to_string_lossy();
             serde_json::from_str(&text).map_err(invalid)
         })
@@ -231,7 +239,7 @@ impl ProcessSource for Processes {
     }
 
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord> {
-        open(dir, target, false, observation).map(|(_, record)| record)
+        open(dir, target, ProcessView::Observe, observation).map(|(_, record)| record)
     }
 }
 fn observation(f: &Fields) -> io::Result<ProcessRecord> {

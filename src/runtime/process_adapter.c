@@ -49,7 +49,7 @@ int bm_process_removed(const char *directory, const char *id, const char *execut
 }
 
 static int read_process(struct bm_process_snapshot *s, const struct backmux_store *store,
-                        const char *token, bool details, struct bm_process_fields *fields) {
+                        const char *token, int view, struct bm_process_fields *fields) {
     struct backmux_invocation inv = {.euid_root = store->kind == STORE_SYSTEM_MANAGED};
     struct backmux_resolved_target *matches = NULL;
     int count;
@@ -61,19 +61,19 @@ static int read_process(struct bm_process_snapshot *s, const struct backmux_stor
     char id[ID_STR_LEN], path[BACKMUX_PATH_MAX];
     memcpy(id, matches->id, sizeof(id));
     free(matches);
-    if (details) (void)backmux_refresh_terminal(store->record_dir, id);
+    if (view == BM_INFO) (void)backmux_refresh_terminal(store->record_dir, id);
     struct backmux_run_record *r = &s->record;
     if (backmux_load_record_by_id(store->record_dir, id, r, path, sizeof(path)) != 0)
         return errno == ENOENT ? ENOENT : EIO;
     if (strcmp(r->id, id)) return EINVAL;
     char boot[128];
-    enum run_state state = details ? backmux_info_state(store, r) :
+    enum run_state state = view ? backmux_info_state(store, r) :
                                      backmux_eval_state(r, backmux_boot_id_or_null(boot));
-    if (details) {
+    if (view) {
         size_t n;
         FILE *mem = open_memstream(&s->details, &n);
         if (!mem) return errno;
-        rc = backmux_write_process_json(mem, r, state, false, store);
+        rc = backmux_write_process_json(mem, r, state, view != BM_INFO, view == BM_INSPECT_MASKED, store);
         if (fclose(mem) || rc) return EIO;
     } else if (linked_self_id(store, s->store_id) != 0) {
         return EIO;
@@ -90,15 +90,16 @@ static int read_process(struct bm_process_snapshot *s, const struct backmux_stor
     return 0;
 }
 
-int bm_process_open(const char *directory, const char *token, bool details, struct bm_process_snapshot **out,
+int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields) {
     struct backmux_store store;
+    if (view < BM_OBSERVE || view > BM_INSPECT_MASKED) return EINVAL;
     if (!token || !fields || !out || process_store(directory, &store) != 0) return EINVAL;
     *out = NULL;
     struct bm_process_snapshot *s = calloc(1, sizeof(*s));
     if (!s) return ENOMEM;
     s->store = store;
-    int rc = read_process(s, &s->store, token, details, fields);
+    int rc = read_process(s, &s->store, token, view, fields);
     if (rc) bm_process_close(s);
     else *out = s;
     return rc;

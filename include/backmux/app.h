@@ -58,7 +58,7 @@ bool bm_execution_exit(const char *id, const char *prior, int *code);
 /* Observe a process in the host's local user store. Inputs are borrowed
  * for one call. On success the caller owns the snapshot and borrows all
  * strings until bm_process_close. The optional details string contains
- * the same unmasked private JSON as info. An absent exit code is -1.
+ * private JSON for info or inspect. An absent exit code is -1.
  * The watch borrows the wake descriptor until close. The application
  * reads the record again after arming. Calls return zero or an errno. */
 struct bm_process_snapshot;
@@ -69,7 +69,8 @@ struct bm_process_fields {
     int pid, broker_pid, watch_pid, exit_code, term_signal;
     bool records_exit, auto_remove, console;
 };
-int bm_process_open(const char *directory, const char *token, bool details, struct bm_process_snapshot **out,
+enum bm_process_view { BM_OBSERVE, BM_INFO, BM_INSPECT, BM_INSPECT_MASKED };
+int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields);
 void bm_process_close(struct bm_process_snapshot *snapshot);
 int bm_process_watch_open(const char *directory, int pid, int wake, struct bm_process_watch **out);

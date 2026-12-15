@@ -159,11 +159,20 @@ impl Runner<'_> {
                     self.process(&field("target"), "info")?.observed
                 )))
             }
-            "process.info" => {
-                if let Some(result) = self.process_info(&field("target"))? {
+            "process.info" | "process.inspect" => {
+                let verb = if name == "process.inspect" {
+                    "inspect"
+                } else {
+                    "info"
+                };
+                if let Some(result) = self.process_details(&field("target"), verb)? {
                     return Ok(result);
                 }
-                args.extend(["info".into(), "--json".into(), field("target")]);
+                args.push(verb.into());
+                if verb == "info" {
+                    args.push("--json".into());
+                }
+                args.push(field("target"));
             }
             "process.launch" => return self.launch_action(x, None),
             "process.exec" => {
@@ -333,6 +342,13 @@ impl Runner<'_> {
         }
         let out = out.checked(name)?;
         let data = match name {
+            "process.inspect" => {
+                let records = out.json()?;
+                let record = records[0].as_object().ok_or_else(|| {
+                    Reply::fail("invalid_output", "Expected a process record.", "decode")
+                })?;
+                json!({"record":record,"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code})
+            }
             "process.info" | "record.show" | "remote.check" => out.json()?,
             "process.list" | "record.list" => json!({"records":out.json()?}),
             "agent.start" | "process.create" | "pane.open" => {

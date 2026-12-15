@@ -114,7 +114,7 @@ static void write_stdio(FILE *f, bool *first, pid_t pid) {
     if (!in) fputs("\n  }", f);
 }
 
-static void write_initial_launch(FILE *f, bool *first, const struct backmux_initial_launch *initial, bool docker) {
+static void write_initial_launch(FILE *f, bool *first, const struct backmux_initial_launch *initial, bool docker, bool mask_env) {
     if (!initial->argc) return;
     bool in;
     start_object(f, first, "initial_launch", &in);
@@ -126,7 +126,7 @@ static void write_initial_launch(FILE *f, bool *first, const struct backmux_init
     key_bool(f, &in, "interactive", initial->interactive);
     key_bool(f, &in, "detach", initial->detached);
     key_bool(f, &in, "auto_remove", initial->auto_remove);
-    if (docker && initial->envc) key_env_argv(f, &in, "env", initial->envc, initial->env, should_mask_env_values());
+    if (docker && initial->envc) key_env_argv(f, &in, "env", initial->envc, initial->env, mask_env);
     fputs("\n  }", f);
 }
 
@@ -145,7 +145,7 @@ enum run_state backmux_info_state(const struct backmux_store *store, struct back
     return backmux_eval_state(r, boot_id);
 }
 
-int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker,
+int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker, bool mask_env,
                                const struct backmux_store *store) {
     bool first = true, in;
     const char *status = backmux_state_str(state);
@@ -191,7 +191,7 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
     if (r->has_console) key_string(f, &first, "console_sock", r->console_sock);
     key_argv(f, &first, "argv", recipe->argc, recipe->argv);
     key_string(f, &first, "executable", recipe->has_executable ? recipe->executable : NULL);
-    write_initial_launch(f, &first, &r->initial, docker);
+    write_initial_launch(f, &first, &r->initial, docker, mask_env || should_mask_env_values());
     key_string(f, &first, "working", recipe->has_working ? recipe->working : NULL);
     key_string(f, &first, "restart", recipe->has_restart_policy ? recipe->restart_policy : NULL);
     key_string(f, &first, "env_source", recipe->has_env_source ? recipe->env_source : NULL);
@@ -230,7 +230,7 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
         fputs("\n  }", f);
         start_object(f, &first, "Config", &in);
         key_argv(f, &in, "Cmd", recipe->argc, recipe->argv);
-        key_env_argv(f, &in, "Env", recipe->envc, recipe->env, should_mask_env_values());
+        key_env_argv(f, &in, "Env", recipe->envc, recipe->env, mask_env || should_mask_env_values());
         key_string(f, &in, "WorkingDir", recipe->has_working ? recipe->working : NULL);
         key_bool(f, &in, "Tty", recipe->mode_tty);
         key_bool(f, &in, "OpenStdin", recipe->mode_interactive);
@@ -272,26 +272,17 @@ int backmux_cmd_inspect_action(const struct backmux_invocation *inv, const struc
         int rc = backmux_resolve_single(inv, user_store, system_store, "inspect", "inspect", argv[i], &target, &found);
         if (found) {
             struct backmux_run_record r;
-            char path[BACKMUX_PATH_MAX], boot[128];
+            char path[BACKMUX_PATH_MAX];
             rc = backmux_load_target_record(&target, false, &r, path, sizeof(path), &loaded);
             if (loaded) {
-                const char *boot_id = backmux_boot_id_or_null(boot);
-                if (backmux_record_needs_prior_boot_reconcile(&r, boot_id) &&
-                    backmux_reconcile_prior_boot_record(&target.store, target.id, boot_id) == 1) {
-                    struct backmux_run_record fresh;
-                    if (backmux_load_record_by_id(target.store.record_dir, target.id, &fresh, path, sizeof(path)) == 0) {
-                        backmux_free_run_record(&r);
-                        r = fresh;
-                    }
-                }
-                enum run_state state = backmux_eval_state(&r, boot_id);
+                enum run_state state = backmux_info_state(&target.store, &r);
                 if (format) {
                     char *json = NULL;
                     size_t length = 0;
                     FILE *mem = open_memstream(&json, &length);
                     if (!mem) rc = 3;
                     else {
-                        rc = backmux_write_process_json(mem, &r, state, true, &target.store) == 0 ? 0 : 3;
+                        rc = backmux_write_process_json(mem, &r, state, true, false, &target.store) == 0 ? 0 : 3;
                         if (fclose(mem) != 0) rc = 3;
                         if (!rc && (!backmux_render_json_format(NULL, format, json) || !backmux_render_json_format(stdout, format, json))) {
                             fprintf(stderr, "backmux inspect: %s: format field unavailable\n", argv[i]);
@@ -303,7 +294,7 @@ int backmux_cmd_inspect_action(const struct backmux_invocation *inv, const struc
                 } else {
                     if (!first) fputs(",\n", stdout);
                     first = false;
-                    rc = backmux_write_process_json(stdout, &r, state, true, &target.store) == 0 ? 0 : 3;
+                    rc = backmux_write_process_json(stdout, &r, state, true, false, &target.store) == 0 ? 0 : 3;
                 }
                 backmux_free_run_record(&r);
             }

@@ -26,6 +26,18 @@ A method count alone cannot measure process launches.
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
 | 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
 
+## Process inspection
+
+`process.inspect` returns one process record in `data.record`.
+The local adapter uses the same record renderer and prior-boot reconciliation as `backmux inspect`.
+Sandboxed callers receive masked environment values in both the initial launch and the current configuration.
+The adapter selects masking per call.
+
+For existing clients, `data.stdout` contains a JSON array with that record.
+Whitespace and field order can differ from the CLI.
+The reply also retains `stderr` and `cli_status`.
+Targets outside the local adapter and unresolved store lookups still use the command adapter.
+
 ## Call and ownership boundaries
 
 - [Application](../crates/backmux-core/src/api/application.rs) exposes the bmux methods and access to a host.

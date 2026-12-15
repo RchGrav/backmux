@@ -348,7 +348,7 @@ int backmux_cmd_info_action(const struct backmux_invocation *inv,
     if (!ok) return rc;
     enum run_state st = backmux_info_state(&target.store, &r);
     if (json) {
-        rc = backmux_write_process_json(stdout, &r, st, false, &target.store) == 0 ? 0 : 3;
+        rc = backmux_write_process_json(stdout, &r, st, false, false, &target.store) == 0 ? 0 : 3;
         putchar('\n');
         backmux_free_run_record(&r);
         return rc;

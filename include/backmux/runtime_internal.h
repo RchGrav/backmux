@@ -15,7 +15,7 @@ void backmux_report_session_escapees(const struct backmux_run_record *r);
 enum { BACKMUX_SIGNAL_NOW = 0, BACKMUX_SIGNAL_GRACE = 1, BACKMUX_SIGNAL_ONLY = 2 };
 bool backmux_render_json_format(FILE *f, const char *format, const char *doc);
 enum run_state backmux_info_state(const struct backmux_store *store, struct backmux_run_record *r);
-int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker,
+int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum run_state state, bool docker, bool mask_env,
                                const struct backmux_store *store);
 int backmux_start_retained(const struct backmux_invocation *inv, const struct backmux_store *store,
                         const struct backmux_run_record *r, bool attached, int signal, int timeout_ms);

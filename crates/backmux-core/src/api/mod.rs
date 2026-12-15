@@ -49,7 +49,7 @@ pub use logs::{install_log_reader, LogReader, LogSink, LogSnapshot};
 pub use operations::OperationHandle;
 pub use process::{
     install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessSource,
-    ProcessState, ProcessWatch,
+    ProcessState, ProcessView, ProcessWatch,
 };
 pub use recording::{
     install_renderer, RecordedRun, RecordedRuns, RecordingView, RenderFormat, Renderer,
@@ -57,9 +57,9 @@ pub use recording::{
 };
 pub use references::{OccurrenceRef, ProcessRef, RunRef, SessionRef};
 pub use reply::Reply;
-pub use workspace::{install_workspace_exchange, TerminalSelection, WorkspaceExchange};
 pub(crate) use services::session_method;
 pub use services::BMUX_CATALOG;
+pub use workspace::{install_workspace_exchange, TerminalSelection, WorkspaceExchange};
 pub(crate) const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const MAX_CALL_TIMEOUT: Duration = Duration::from_secs(600);
 

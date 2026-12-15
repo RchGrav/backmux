@@ -58,6 +58,16 @@ pub trait ProcessWatch {
     fn wait(&mut self, timeout: Duration) -> io::Result<()>;
 }
 
+/// Matches bm_process_view in app.h.
+#[repr(i32)]
+#[derive(Clone, Copy)]
+pub enum ProcessView {
+    Observe = 0,
+    Info = 1,
+    Inspect = 2,
+    InspectMasked = 3,
+}
+
 /// Native bindings for a host-selected store. A watch listens for record
 /// changes, process exit and the caller's cancellation descriptor.
 pub trait ProcessSource: Sync {
@@ -71,7 +81,7 @@ pub trait ProcessSource: Sync {
         dir: &Path,
         target: &ProcessObservation,
     ) -> io::Result<Box<dyn super::terminal::Endpoint>>;
-    fn info(&self, dir: &Path, target: &str) -> io::Result<Value>;
+    fn details(&self, dir: &Path, target: &str, view: ProcessView) -> io::Result<Value>;
     /// Release the name of an exited --rm process if it still has this execution.
     fn settle(&self, dir: &Path, execution: &ExecutionRef);
     fn removed(&self, dir: &Path, wanted: &ExecutionRef) -> io::Result<Option<super::Completion>>;
@@ -217,22 +227,31 @@ impl Runner<'_> {
         Ok(record)
     }
 
-    pub(super) fn process_info(&self, target: &str) -> Result<Option<Reply>, Reply> {
+    pub(super) fn process_details(&self, target: &str, verb: &str) -> Result<Option<Reply>, Reply> {
         let Some(source) = self.local_processes(target) else {
             return Ok(None);
         };
-        self.authorize_process("info", target)?;
-        let mut data = match self.lookup(source, target, |dir| source.info(dir, target)) {
+        self.authorize_process(verb, target)?;
+        let view = match (verb, self.config.caller_sandbox.sandboxed) {
+            ("inspect", true) => ProcessView::InspectMasked,
+            ("inspect", false) => ProcessView::Inspect,
+            _ => ProcessView::Info,
+        };
+        let mut data = match self.lookup(source, target, |dir| source.details(dir, target, view)) {
             Ok(data) => data,
             // The CLI can also resolve the system store.
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(error(e)),
         };
         if self.config.caller_sandbox.sandboxed {
-            self.authorize_process("info", data["id"].as_str().unwrap_or(""))?;
+            self.authorize_process(verb, data["id"].as_str().unwrap_or(""))?;
         }
         if let Some(mask) = self.masker {
             mask_json_value(&mut data, mask);
+        }
+        if verb == "inspect" {
+            let stdout = format!("[\n{data}\n]\n");
+            data = serde_json::json!({"record":data,"stdout":stdout,"stderr":"","cli_status":0});
         }
         Ok(Some(Reply::ok(data)))
     }
