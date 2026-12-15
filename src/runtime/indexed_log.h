@@ -5,6 +5,10 @@
 #include "backmux/app.h"
 
 struct backmux_secret_masker;
+struct backmux_store;
+struct backmux_run_record;
+int backmux_log_status(const struct backmux_store *store, const struct backmux_run_record *record,
+                       int64_t *stopped_ms, int *deadline_ms);
 
 struct backmux_indexed_log {
     int index, log;

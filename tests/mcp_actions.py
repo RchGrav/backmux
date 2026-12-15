@@ -198,6 +198,8 @@ def retained_logs():
     cli("server", "-w", "--name", "longlog", "--", sys.executable, "-c", program)
     target = action("process.info", target="longlog")["data"]["id"]
     assert action("wait", target=target)["data"]["exit_code"] == 0
+    large = action("logs.read", target=target, expect="error")
+    assert large["error"]["code"] == "output_limit" and large["data"]["process"] == target
     page = action("logs.search", target=target, query="trace", limit=1)
     start = 8193 * 1024
     assert page["data"]["lines"] == [dict(id=f"line-{start}", text="trace A\n")], page

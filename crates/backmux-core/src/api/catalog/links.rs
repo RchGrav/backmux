@@ -53,6 +53,15 @@ impl Config {
                 );
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
+            "logs.read" | "logs.search" => {
+                let next = if name == "logs.read" {
+                    "logs.search"
+                } else {
+                    "logs.read"
+                };
+                link(next, "process", json!({"target":"data.process"}));
+                link("wait", "execution", json!({"target":"data.execution"}));
+            }
             "process.top" => {
                 link(
                     "process.observe",

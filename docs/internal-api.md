@@ -46,6 +46,26 @@ Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
 Targets outside the local adapter and unresolved store lookups still use the command adapter.
 
+## Local process logs
+
+[`Host::read_logs`](../crates/backmux-core/src/api/logs/read.rs) returns a masked snapshot of retained output.
+`logs.read` and `logs.search` share process resolution and the native decoder.
+The host checks the selected store and execution against the opened log before accepting a background read.
+The snapshot owns the file descriptors and fixes both byte ranges for repeat visits.
+Search cursors refer to masked output within a page request. A new request opens a new snapshot.
+
+For `logs.read` with `follow`, the reader watches the output index, process and record directory.
+A legacy plain log without an index uses a file watch on the log.
+The CLI and host share the index decoder and process exit checks.
+The host borrows a cancellation descriptor and leaves terminal signal handling to the CLI.
+It maintains separate credential masks and UTF-8 decoders for stdout and stderr.
+
+An execution reference identifies the launch observed when the log opened.
+The process record can retain output from earlier launches.
+A follow that detects replacement returns `run_changed` before emitting the new batch.
+The operation handle belongs to its host. A new follow reads from the beginning.
+Linked targets and hosts without native bindings retain the command adapter.
+
 ## Upstream MCP registrations
 
 Call `Host::upstream_registry` with `UpstreamAction::List`, `Add` or `Remove`.

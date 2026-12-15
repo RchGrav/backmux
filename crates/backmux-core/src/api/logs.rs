@@ -11,15 +11,31 @@ use std::{
 };
 use th::search::{excluded, profile};
 
+mod read;
 #[cfg(test)]
 mod tests;
+pub use read::LogReceipt;
 
 pub type LogSink<'a> = dyn FnMut(bool, &[u8]) -> bool + 'a;
 
 /// The trusted decoder supplies raw chunks from the same byte ranges on
 /// each visit. The flag identifies standard error. Stop when the sink
 /// returns false. The decoder cannot keep a reference to the sink.
-pub trait LogSnapshot {
+pub trait LogSnapshot: Send {
+    /// Native snapshots supply the store and execution IDs for validation.
+    /// An empty execution string denotes an older or unstarted process.
+    fn identity(&self) -> Option<(&str, &str)> {
+        None
+    }
+    /// Start at the beginning. Return when the selected execution ends,
+    /// the sink rejects a chunk or the borrowed cancellation fd is readable.
+    fn follow(
+        &mut self,
+        _wake: std::os::fd::BorrowedFd<'_>,
+        _sink: &mut LogSink<'_>,
+    ) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
     fn visit(&mut self, sink: &mut LogSink<'_>) -> io::Result<()>;
 }
 
@@ -52,40 +68,22 @@ impl LogSnapshot for Captured {
 impl Runner<'_> {
     pub(super) fn search_logs(&self, x: &Value) -> Result<Reply, Reply> {
         let token = x["target"].as_str().unwrap();
-        let local = !self.config.store_dir.as_os_str().is_empty() && !token.contains('@');
-        let exact = ProcessRef::try_from(token.to_owned())
-            .ok()
-            .filter(|r| r.id() == token);
-        let id = if exact.is_some() && local && READER.get().is_some() {
-            token.to_string()
-        } else {
-            self.resolve(token)?.0
-        };
-        let args = ["logs".into(), id.clone()];
         let deadline = Instant::now() + self.timeout;
-        let mut reply = if let (true, Some(open), Ok(record), Some(masker)) = (
-            local,
-            READER.get(),
-            ProcessRef::try_from(id.clone()),
-            self.stream_masker,
-        ) {
-            self.config
-                .check(&args)
-                .map_err(|e| Reply::fail("command_error", &e.to_string(), ACTION))?;
-            open(&self.config.store_dir, &record)
-                .map_err(failed)?
-                .map(|mut snapshot| self.log_page(&id, &mut *snapshot, Some(masker), deadline, x))
-                .transpose()?
+        let mut reply = if let (Some(masker), Some(mut bound)) =
+            (self.stream_masker, self.bind_log(token, ACTION)?)
+        {
+            let id = bound.receipt.process.id();
+            let mut result = self.log_page(id, &mut *bound.snapshot, Some(masker), deadline, x)?;
+            bound.receipt.identify(&mut result);
+            result
         } else {
-            None
-        };
-        if reply.is_none() {
+            let id = self.resolve(token)?.0;
+            let args = ["logs".into(), id.clone()];
             let out = self.command(&args, None, ACTION)?;
             let mut text = out.stdout;
             text.push_str(&out.stderr);
-            reply = Some(self.log_page(&id, &mut Captured(text), None, deadline, x)?);
-        }
-        let mut reply = reply.unwrap();
+            self.log_page(&id, &mut Captured(text), None, deadline, x)?
+        };
         if let Some(masker) = self.masker {
             mask_json_value(&mut reply.body["data"]["filter"], masker);
         }

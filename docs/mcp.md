@@ -260,6 +260,26 @@ If `data.partial` is true, the scan could not read every process relationship.
 Use `data.process` for `process.observe`. When available, pass `data.execution` to `wait` to follow that launch.
 The operating system can reuse row PIDs after exit.
 
+## Read or follow process output
+
+Call `logs.read` with a local `target` to read the retained log.
+The result includes `process`, `store`, `execution` when available, `stdout`, `stderr` and `cli_status`.
+The fields `stdout_bytes` and `stderr_bytes` count UTF-8 bytes after masking.
+A process log can include earlier executions. Use `wait` with `data.execution` for the observed launch’s exit status.
+
+Set `follow` to `true` for retained and incoming output.
+The accepted operation identifies the selected process and execution.
+Read `stream` and `text` events with `operation.read`.
+The final counts cover published text. The final result omits repeated output by leaving `stdout` and `stderr` empty.
+Use `operation.cancel` to stop following. The process continues running.
+If the execution changes during a follow, `run_changed` identifies the original execution.
+A new follow starts at the beginning of the retained log.
+
+A snapshot allows up to 8 MiB of masked text per stream. Follow events share the operation output limit.
+For larger logs, use `logs.search` with the same target, query and exclusions on each page.
+Pass the returned `cursor` to continue. Each page reads the log as it exists when the request starts.
+Linked targets use the command adapter for `logs.read`.
+
 ## Stop a specific execution
 
 With `--control`, pass the complete `data.execution` object as `target` to `process.end`, `process.stop` or `process.kill`.

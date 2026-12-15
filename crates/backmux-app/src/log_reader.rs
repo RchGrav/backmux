@@ -3,8 +3,9 @@ use backmux_core::api::{LogSink, LogSnapshot, ProcessRef};
 use libc::{c_char, c_int, c_void};
 use std::{
     any::Any,
-    ffi::CString,
+    ffi::{CStr, CString},
     io,
+    os::fd::{AsRawFd, BorrowedFd},
     os::unix::ffi::OsStrExt,
     panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
     path::Path,
@@ -15,10 +16,21 @@ type Sink = unsafe extern "C" fn(*mut c_void, bool, *const u8, usize) -> bool;
 extern "C" {
     fn bm_log_open(dir: *const c_char, id: *const c_char, out: *mut *mut c_void) -> c_int;
     fn bm_log_visit(snapshot: *const c_void, sink: Sink, ctx: *mut c_void) -> c_int;
+    fn bm_log_identity(snapshot: *const c_void, execution: *mut *const c_char) -> *const c_char;
+    fn bm_log_follow(
+        snapshot: *const c_void,
+        wake_fd: c_int,
+        sink: Sink,
+        ctx: *mut c_void,
+    ) -> c_int;
     fn bm_log_close(snapshot: *mut c_void);
 }
 
 struct Snapshot(NonNull<c_void>);
+
+// The snapshot exclusively owns its descriptors and record. The decoder
+// borrows a callback only during a visit on the thread that owns it.
+unsafe impl Send for Snapshot {}
 
 pub(crate) fn open(dir: &Path, id: &ProcessRef) -> io::Result<Option<Box<dyn LogSnapshot>>> {
     let path = CString::new(dir.as_os_str().as_bytes())?;
@@ -52,9 +64,31 @@ unsafe extern "C" fn accept(ctx: *mut c_void, stderr: bool, bytes: *const u8, n:
 }
 
 impl LogSnapshot for Snapshot {
+    fn identity(&self) -> Option<(&str, &str)> {
+        let mut execution = ptr::null();
+        let store = unsafe { bm_log_identity(self.0.as_ptr(), &mut execution) };
+        Some((
+            unsafe { CStr::from_ptr(store) }.to_str().ok()?,
+            unsafe { CStr::from_ptr(execution) }.to_str().ok()?,
+        ))
+    }
     fn visit(&mut self, sink: &mut LogSink<'_>) -> io::Result<()> {
+        self.decode(None, sink)
+    }
+    fn follow(&mut self, wake: BorrowedFd<'_>, sink: &mut LogSink<'_>) -> io::Result<()> {
+        self.decode(Some(wake), sink)
+    }
+}
+impl Snapshot {
+    fn decode(&mut self, wake: Option<BorrowedFd<'_>>, sink: &mut LogSink<'_>) -> io::Result<()> {
         let mut call = Visit { sink, panic: None };
-        let rc = unsafe { bm_log_visit(self.0.as_ptr(), accept, ptr::addr_of_mut!(call).cast()) };
+        let ctx = ptr::addr_of_mut!(call).cast();
+        let rc = unsafe {
+            match wake {
+                None => bm_log_visit(self.0.as_ptr(), accept, ctx),
+                Some(fd) => bm_log_follow(self.0.as_ptr(), fd.as_raw_fd(), accept, ctx),
+            }
+        };
         if let Some(panic) = call.panic {
             resume_unwind(panic);
         }

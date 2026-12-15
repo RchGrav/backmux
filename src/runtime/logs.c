@@ -81,6 +81,16 @@ static int is_done(void *data, int *deadline_ms) {
     return BACKMUX_FILE_STAMPING;
 }
 
+int backmux_log_status(const struct backmux_store *store, const struct backmux_run_record *record,
+                       int64_t *stopped_ms, int *deadline_ms) {
+    char boot[128];
+    struct indexed_follow log = {.store = store, .record = record, .boot = backmux_boot_id_or_null(boot),
+                                 .stopped_ms = *stopped_ms, .reader.until = UINT64_MAX};
+    int status = is_done(&log, deadline_ms);
+    *stopped_ms = log.stopped_ms;
+    return status;
+}
+
 static int print_indexed(struct indexed_follow *log, bool follow, bool running) {
     char index_path[BACKMUX_PATH_MAX] = {0};
     const char *watch_path = backmux_output_index_path(log->record->log_path, index_path, sizeof(index_path)) == 0

@@ -61,7 +61,7 @@ pub(crate) use dispatch::CommandResult;
 pub use dispatch::{EventReader, PendingRead, Subscription};
 pub use execution::{Completion, ExecutionId, ExecutionRef, StoreRef};
 pub use layout::{install_layout_editor, LayoutEdit, LayoutEditor, LayoutFailure, LayoutReceipt};
-pub use logs::{install_log_reader, LogReader, LogSink, LogSnapshot};
+pub use logs::{install_log_reader, LogReader, LogReceipt, LogSink, LogSnapshot};
 pub use machines::{
     install_machine_service, CachedProbe, Machine, MachineAction, MachineReceipt, MachineService,
 };

@@ -148,6 +148,12 @@ struct bm_log_snapshot;
 typedef bool (*bm_log_sink)(void *ctx, bool stderr_stream, const unsigned char *bytes, size_t len);
 int bm_log_open(const char *directory, const char *id, struct bm_log_snapshot **out);
 int bm_log_visit(const struct bm_log_snapshot *snapshot, bm_log_sink sink, void *ctx);
+/* The snapshot owns both identity strings through close. An empty execution
+ * identifies a record without an execution ID. Follow borrows wake_fd until
+ * return. It starts at byte zero and stops on cancellation, sink rejection,
+ * execution change or exit. It leaves the captured ranges unchanged. */
+const char *bm_log_identity(const struct bm_log_snapshot *snapshot, const char **execution);
+int bm_log_follow(const struct bm_log_snapshot *snapshot, int wake_fd, bm_log_sink sink, void *ctx);
 void bm_log_close(struct bm_log_snapshot *snapshot);
 /* The caller owns all buffers. Input strings are NUL-terminated and
  * borrowed for one call. On success begin and remember write one
