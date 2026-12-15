@@ -73,7 +73,8 @@ def retention(host):
     copies = [json.loads(line.split(" ", 2)[2]) for line in layout.read_text().splitlines() if line.startswith("record ")]
     assert len(copies) == 1 and copies[0]["name"] == "renamed" and not copies[0]["saved"], copies
     assert not host.action("record.unsave", target=target)["data"]["changed"]
-    cli("purge")
+    receipt = host.action("process.purge")["data"]
+    assert receipt["removed"] == 1 and not receipt["history_failed"], receipt
     row = inventory(host, target)
     assert row["log_protected"] and row["recording_protected"] and not row["has_record"], row
     assert host.action("record.show", target="renamed")["data"] == row

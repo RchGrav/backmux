@@ -122,6 +122,11 @@ pub trait ProcessSource: Sync + super::RecordSource {
         target: &str,
         admit: &dyn Fn() -> bool,
     ) -> Result<super::EditedRecord, super::RecordFailure>;
+    fn purge(
+        &self,
+        dir: &Path,
+        admit: &dyn Fn() -> bool,
+    ) -> Result<(super::PurgeCounts, i32, String), super::RecordFailure>;
     fn remove(
         &self,
         dir: &Path,

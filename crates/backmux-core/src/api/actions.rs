@@ -199,6 +199,9 @@ impl Runner<'_> {
                 };
                 return Ok(Reply::ok(json!(self.edit_process(edit, &field("target"))?)));
             }
+            "process.purge" if self.local_processes("").is_some() => {
+                return Ok(Reply::ok(json!(self.purge_processes()?)));
+            }
             "process.delete" | "process.remove"
                 if self.local_processes(&field("target")).is_some() =>
             {

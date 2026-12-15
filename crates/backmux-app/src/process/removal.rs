@@ -90,3 +90,46 @@ pub(super) fn remove(
         layouts: text(&out.layouts),
     })
 }
+
+use backmux_core::api::PurgeCounts;
+
+unsafe extern "C" {
+    fn bm_process_purge(
+        directory: *const c_char,
+        admit: unsafe extern "C" fn(*mut c_void) -> bool,
+        context: *mut c_void,
+        counts: *mut PurgeCounts,
+        message: *mut *mut c_char,
+    ) -> c_int;
+}
+
+pub(super) fn purge(
+    dir: &Path,
+    mut admit: &dyn Fn() -> bool,
+) -> Result<(PurgeCounts, i32, String), RecordFailure> {
+    let directory =
+        CString::new(dir.as_os_str().as_bytes()).map_err(|_| RecordFailure::AccessDenied)?;
+    let mut counts = PurgeCounts::default();
+    let mut message = ptr::null_mut();
+    let status = unsafe {
+        bm_process_purge(
+            directory.as_ptr(),
+            admission,
+            ptr::from_mut(&mut admit).cast(),
+            &mut counts,
+            &mut message,
+        )
+    };
+    let mut diagnostics = String::new();
+    if !message.is_null() {
+        unsafe {
+            diagnostics = CStr::from_ptr(message).to_string_lossy().into_owned();
+            libc::free(message.cast());
+        }
+    }
+    match status {
+        0 | 4 => Ok((counts, status, diagnostics)),
+        2 => Err(RecordFailure::Store),
+        _ => Err(record_failure(status)),
+    }
+}

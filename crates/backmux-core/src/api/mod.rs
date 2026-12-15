@@ -24,6 +24,7 @@ pub(crate) mod native;
 mod operations;
 mod pane;
 mod process;
+mod purge;
 mod record_edit;
 mod record_failure;
 mod recording;
@@ -62,6 +63,7 @@ pub use process::{
     ProcessRows, ProcessScope, ProcessSource, ProcessState, ProcessSummary, ProcessTree,
     ProcessView, ProcessWatch, ResourceSample, ResourceSampler, TreeFailure,
 };
+pub use purge::{PurgeCounts, PurgeReceipt};
 pub use record_edit::{EditedRecord, LaunchSetting, RecordEdit, RecordEditReceipt};
 pub use record_failure::RecordFailure;
 pub use recording::{

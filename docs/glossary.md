@@ -57,8 +57,8 @@ bare-target reconnect-or-restart behavior.
 | **end** | Hang up (SIGHUP) a process that has a terminal, or send SIGTERM to one that has none; wait up to five seconds, then send SIGKILL if the validated process group remains running. `stop` is `docker stop`: SIGTERM for every kind of process. | `src/runtime/signal.c`, `src/cli/specs.c` |
 | **kill** | Send a signal to the target process group. The default signal is SIGKILL. | `src/runtime/signal.c` |
 | **save** | Mark the process record as saved. | `src/runtime/call.c` |
-| **delete** | Remove an ended managed process and its artifacts. A running target is refused at the initial check. | `src/runtime/settings.c`, `src/runtime/list.c` |
-| **purge** | Remove the records of ended processes that are not saved, and logs and recordings that are not kept. `purge all` first ends every running process without Keep Running. | `src/runtime/list.c`, `src/runtime/purge_all.c` |
+| **delete** | Remove an ended managed process and its artifacts. A running target is refused at the initial check. | `src/runtime/remove.c`, `src/runtime/purge.c` |
+| **purge** | Remove the records of ended processes that are not saved, and logs and recordings that are not kept. `purge all` first ends every running process without Keep Running. | `src/runtime/purge.c`, `src/runtime/purge_all.c` |
 | **Keep Running** | Whether `purge all` leaves a running process running. On by default for a process without a console (a service), off for any other. It belongs to the run: a relaunch starts with the default. Saving does not change it. Do not call it purge protection. | `backmux_process_keep_running` in `src/store/history.c` |
 | **created** | Launch settings have been retained. Execution has yet to start. | `src/runtime/create.c` |
 | **running** | Liveness checks find a matching process/group, or the supported cross-namespace supervision evidence. | `src/runtime/state.c` |

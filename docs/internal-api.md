@@ -208,6 +208,24 @@ so tagged changes can skip repeated inventory scans. The CLI and application ada
 [locked update](../src/runtime/manager.c). Saving and unsaving update layout copies under the store lock.
 The receipt reports the previous setting and any secondary write failures.
 
+### Personal store cleanup
+
+[`Host::purge_processes`](../crates/backmux-core/src/api/purge.rs) and local `process.purge` run the [native purge](../src/runtime/purge.c) without starting another Backmux process.
+The host checks access and selects the personal store. The CLI also supports the system store, lost processes and `purge all`.
+The operation admits the sweep before reconciliation. After admission, cancellation leaves the final receipt available.
+The sweep checks the current execution, saved state and pending messages under the store lock before removing an eligible record.
+
+`removed` counts eligible records. `corrupt_removed` counts invalid records removed after a second read.
+`kept_live` includes records claimed for launch. `kept_changed` counts replacements and recovered records.
+`kept_saved`, `kept_stale` and `kept_queued` count saved records, lost processes and brokers with pending messages.
+`kept_other` includes created records and processes with unknown state. Each retained record contributes to one category.
+`orphaned` counts files removed by the orphan sweep. `history_removed` counts unprotected output files collected separately.
+
+A `purge_failed` reply retains the receipt in `data`.
+`failed` counts record failures and `failed_errno` gives the last operating-system error for those failures.
+`artifact_failures` counts orphan cleanup errors. `scan_failed` means the record scan stopped before history collection.
+`history_failed` reports an error from the history collector. Temporary file cleanup remains best effort.
+
 ### Named process removal
 
 [`Host::remove_process`](../crates/backmux-core/src/api/removal.rs) takes a `Removal` action and a local name or ID.

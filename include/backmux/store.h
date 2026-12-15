@@ -159,6 +159,8 @@ int backmux_resolve_record_id(const char *dir, const char *token, char *resolved
  * The record is freed after fn returns; a nonzero return stops the walk and
  * becomes backmux_for_each_record's return value. An unopenable dir walks empty. */
 typedef int (*backmux_record_fn)(const char *id, const char *path, struct backmux_run_record *r, void *ctx);
+/* The checked walk also returns -1 for directory and path errors. */
+int backmux_walk_records_checked(const char *record_dir, backmux_record_fn fn, void *ctx);
 int backmux_for_each_record(const char *record_dir, backmux_record_fn fn, void *ctx);
 
 /* Per-user settings (settings.c): "<home>/.config/backmux/config", one

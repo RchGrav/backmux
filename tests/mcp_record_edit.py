@@ -10,7 +10,9 @@ def cancel_after_selection(host, store, target, action, phase, **args):
     directory = os.open(store, os.O_RDONLY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
-        job = host.action(action, target=target, background=True, expect="accepted", **args)["data"]["id"]
+        if target is not None:
+            args["target"] = target
+        job = host.action(action, background=True, expect="accepted", **args)["data"]["id"]
         event = host.action("operation.read", id=job, cursor="1", wait_ms=5000)
         assert event["data"]["events"] == [{"phase": phase}], event
         cancellation = host.action("operation.cancel", id=job)["data"]

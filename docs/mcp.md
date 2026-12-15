@@ -305,6 +305,16 @@ In `pane.list`, a disposable agent interface can display the broker name in `nam
 In that case, `view_name` names the interface process identified by `target`.
 Use the separate `broker` ID to address the agent broker.
 
+## Purge the personal store
+
+Call `process.purge` without arguments to remove eligible ended records and unprotected output.
+The action keeps running processes, saved records, lost records and brokers with queued messages.
+Protect the log or recording separately if you need it after purge.
+
+Check `data.removed` for process records and `data.history_removed` for output files.
+After the `purging` event, read the final result even if you request cancellation.
+A `purge_failed` error can include successful removals. Inspect `data` before retrying.
+
 ## Remove a local process record
 
 Use `process.delete` with a native target or `process.remove` with an exact name, full ID or unique ID prefix.

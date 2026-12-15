@@ -256,6 +256,13 @@ impl ProcessSource for Processes {
     ) -> Result<backmux_core::api::EditedRecord, RecordFailure> {
         edit::edit(dir, system, action, target, admit)
     }
+    fn purge(
+        &self,
+        dir: &Path,
+        admit: &dyn Fn() -> bool,
+    ) -> Result<(backmux_core::api::PurgeCounts, i32, String), RecordFailure> {
+        removal::purge(dir, admit)
+    }
     fn remove(
         &self,
         dir: &Path,

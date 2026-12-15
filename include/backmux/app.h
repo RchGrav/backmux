@@ -224,6 +224,16 @@ struct bm_removal {
     bool system_store, saved;
 };
 typedef bool (*bm_record_admit)(void *context);
+/* The caller lends all pointers until return. After admission, counts include
+ * partial work even on status 4. Free the returned diagnostic with free(). */
+struct bm_purge_counts {
+    int removed, orphaned, kept_live, kept_stale, kept_saved, kept_queued;
+    int kept_changed, kept_other, corrupt_removed, failed, failed_errno, history_removed;
+    int artifact_failures;
+    bool history_failed, scan_failed;
+};
+int bm_process_purge(const char *directory, bm_record_admit admit, void *context,
+                     struct bm_purge_counts *result, char **message);
 int bm_process_remove(const char *directory, bool system_allowed, const char *token, bool docker,
                       bm_record_admit admit, void *context, struct bm_removal *result);
 /* A null name saves the current process record. A name renames it.

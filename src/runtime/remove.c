@@ -4,7 +4,7 @@
  * Removing a process removes its record, log, saved screens and message
  * history, frees its name, and takes it out of every layout (its panes and
  * the copy of its record a layout holds). purge is a different operation (a
- * sweep of the whole store, list.c); it never takes a name, and layouts
+ * sweep of the whole store, purge.c); it never takes a name, and layouts
  * keep what it removes. */
 #include "backmux/config.h"
 #include <signal.h>
