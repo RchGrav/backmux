@@ -20,7 +20,7 @@ A method count alone cannot measure process launches.
 | --- | --- | --- |
 | 0. Adapter contracts | Shell tests cover native and Docker syntax. MCP tests compare process details, acceptance, cancellation and restored waits across direct and broker connections. | Compare foreground and remote launches, including tool errors, stdout, stderr and stored effects. |
 | 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Check remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
-| 2. Discovery | The action catalog supplies schemas, examples and descriptions. Selected actions describe result lifetimes and [related calls](mcp.md#reuse-a-result). Session aliases inherit those links. | Describe additional result variants, background acceptance and permissions. Repeat the discovery measurements. |
+| 2. Discovery | The action catalog supplies schemas, examples and descriptions. Selected actions describe result lifetimes and [related calls](mcp.md#reuse-a-result). Session aliases inherit those links. Accepted operations include the next read request. | Describe additional result variants and permissions. Repeat the discovery measurements. |
 | 3. Console transaction | Local step, input, screen waits, capture and resize use the broker directly. The CLI and the service share saved screen matching and rendering. | Move the remaining CLI request encoding into the same service. Check older brokers, public records and reconnects. |
 | 4. Launch and wait | A detached launch returns an execution reference at publication. Exit waits use record and process events. | Extend publication receipts to recall, creation and agent launches where applicable. Verify remote recovery separately. |
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
@@ -81,6 +81,10 @@ The command fallback reports `partial: null` because the CLI does not report cov
 Both paths retain `stdout`, `stderr` and `cli_status` on success.
 
 ## Call and ownership boundaries
+
+A pending blocking operation read can outlive its host.
+If the host closes during the read, the final snapshot includes `data.host_closed` and omits `next`.
+The worker may still be finishing. The caller cannot resume that operation ID on a new host.
 
 - [Application](../crates/backmux-core/src/api/application.rs) exposes the bmux methods and access to a host.
 - [Host](../crates/backmux-core/src/api/mod.rs) owns action state. The [dispatcher](../crates/backmux-core/src/api/dispatch.rs) routes requests and subscriptions.

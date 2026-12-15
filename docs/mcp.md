@@ -167,6 +167,10 @@ The result applies to a new local console. Existing endpoints and remote machine
 
 Use `"background":true` beside `action` for a long command. Prompts and remote sign-in run in the background by default. Log following and message monitoring return operations automatically.
 
+When Backmux starts an operation, the reply includes a `next` call with a 30-second read deadline.
+Follow `next` while it is present. It preserves an explicit page limit and read deadline.
+To manage the cursor yourself, use these steps.
+
 1. Save the returned `data.id` and `cursor`.
 2. Call `operation.read` with that ID, cursor and a wait limit such as `"wait_ms":30000`.
 3. Read `data.events` and keep the returned `cursor`. A previous cursor reads from the same position.

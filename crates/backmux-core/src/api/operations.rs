@@ -209,6 +209,22 @@ pub struct PendingRead {
     cancel: bool,
 }
 
+fn continue_read(reply: &mut Reply, previous: &Value) {
+    let data = &reply.body["data"];
+    if data["state"] != "running" && data["has_more"] != true {
+        return;
+    }
+    let mut args = json!({
+        "id": data["id"],
+        "cursor": reply.body["cursor"],
+        "wait_ms": previous["wait_ms"].as_u64().unwrap_or(30_000)
+    });
+    if let Some(limit) = previous.get("limit") {
+        args["limit"] = limit.clone();
+    }
+    reply.body["next"] = json!({"action":"operation.read","arguments":args});
+}
+
 impl Operations {
     pub(super) fn start(
         &mut self,
@@ -252,6 +268,7 @@ impl Operations {
         );
         // The acceptance already reports the initial running state.
         reply.body["cursor"] = json!("1");
+        continue_read(&mut reply, &Value::Null);
         Ok(reply)
     }
 
@@ -386,6 +403,10 @@ impl PendingRead {
             image = reply.image.clone();
         }
         data["has_more"] = json!(end < state.count());
+        let closing = state.closing;
+        if closing {
+            data["host_closed"] = json!(true);
+        }
         drop(state);
         if let Err(mut hidden) = op.output.check() {
             // Account for the request independently of access to past output.
@@ -403,6 +424,9 @@ impl PendingRead {
         data["events"] = Value::Array(events);
         let mut reply = Reply::new("ok", data);
         reply.body["cursor"] = json!(end.to_string());
+        if !closing {
+            continue_read(&mut reply, args);
+        }
         reply.image = image;
         Ok(reply)
     }

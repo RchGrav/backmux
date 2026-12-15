@@ -153,8 +153,10 @@ def screens():
     assert read["data"]["state"] == "cancelled" and read["data"]["cancel_requested"], read
     assert client.follow(op)["status"] == "cancelled"
     assert action("process.info", target=target)["data"]["state"] == "running"
-    stream = action("logs.read", target=target, follow=True, expect="accepted")["data"]["id"]
-    update = action("operation.read", id=stream, cursor="1", wait_ms=3000)
+    accepted = action("logs.read", target=target, follow=True, expect="accepted")
+    stream = accepted["data"]["id"]
+    update = action(accepted["next"]["action"], **accepted["next"]["arguments"])
+    assert update["next"]["arguments"]["cursor"] == update["cursor"]
     assert "A B" in update["data"]["events"][0]["text"], update
     action("operation.cancel", id=stream)
     assert client.follow(stream)["status"] == "cancelled"

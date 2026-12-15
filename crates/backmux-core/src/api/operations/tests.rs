@@ -24,11 +24,19 @@ fn a_terminal_status_preserves_all_unread_events_and_their_order() {
     assert_eq!(first["data"]["result"]["data"]["value"], 42);
     assert_eq!(first["data"]["has_more"], true);
     assert_eq!(first["data"]["events"][0]["text"], "first");
-    let second = read(first["cursor"].as_str().unwrap());
+    assert_eq!(first["next"]["action"], "operation.read");
+    assert_eq!(first["next"]["arguments"]["limit"], 1);
+    let second = ops
+        .prepare(first["next"]["arguments"].clone(), false)
+        .unwrap()
+        .wait()
+        .unwrap()
+        .body;
     assert_eq!(second["data"]["events"][0]["text"], "second");
     let last = read(second["cursor"].as_str().unwrap());
     assert_eq!(last["data"]["events"], json!([{"state":"completed"}]));
     assert_eq!(last["data"]["has_more"], false);
+    assert!(last.get("next").is_none());
     assert_eq!(read("4")["data"]["events"], json!([]));
 }
 
@@ -51,11 +59,13 @@ fn cancellation_can_publish_a_final_event_and_runs_once() {
         })
         .unwrap();
     assert_eq!(launch.body["cursor"], "1");
+    assert_eq!(launch.body["next"]["arguments"]["cursor"], "1");
     let id = &launch.body["data"]["id"];
     registered.recv_timeout(Duration::from_secs(3)).unwrap();
     let pending = ops
         .prepare(
-            json!({"id":id,"cursor":launch.body["cursor"],"wait_ms":3000}),
+            // The worker may publish its final state before this read starts.
+            json!({"id":id,"cursor":launch.body["cursor"],"wait_ms":3000,"limit":1}),
             false,
         )
         .unwrap();
@@ -64,6 +74,7 @@ fn cancellation_can_publish_a_final_event_and_runs_once() {
     }
     let update = pending.wait().unwrap().body;
     assert_eq!(update["data"]["events"][0]["phase"], "stopping");
+    assert_eq!(update["next"]["arguments"]["wait_ms"], 3000);
     let finish = ops
         .prepare(json!({"id":id,"cursor":"2","wait_ms":3000}), false)
         .unwrap()
@@ -71,6 +82,7 @@ fn cancellation_can_publish_a_final_event_and_runs_once() {
         .unwrap()
         .body;
     assert_eq!(finish["data"]["state"], "cancelled");
+    assert!(finish.get("next").is_none());
 }
 
 #[test]
@@ -92,10 +104,10 @@ fn dropping_a_host_wakes_an_independent_reader() {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || tx.send(wait.wait().unwrap().body).unwrap());
     drop(ops);
-    assert_eq!(
-        rx.recv_timeout(Duration::from_secs(2)).unwrap()["cursor"],
-        "1"
-    );
+    let closed = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(closed["cursor"], "1");
+    assert_eq!(closed["data"]["host_closed"], true);
+    assert!(closed.get("next").is_none());
     thread.join().unwrap();
 }
 
