@@ -23,14 +23,14 @@ Arrange
   Alt-1 to 5  Apply tmux layout
 
 View
-  z           Zoom
-  Z           Window size
+  z Z         Zoom, or window size
   V           Stop terminal sharing
   =           Toggle equal or custom splits
   f           Toggle the bar
   i           Toggle name bars
   p           Adjust animation speed
   e           Open Effects menu
+  R           Record compositor
 
 Active process
   ;           Save, or update if saved

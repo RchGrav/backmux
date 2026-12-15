@@ -299,3 +299,19 @@ struct bm_changes_outcome bm_changes_key(struct bm_changes *changes, const unsig
 struct bm_changes_outcome bm_changes_mouse(struct bm_changes *changes, int button, int body_row, int body_col,
                                            bool release, int body_rows, const char *home);
 struct bm_changes_frame bm_changes_render(struct bm_changes *changes, int body_rows, int body_cols);
+
+/* Full-compositor Format 6 recording, live streaming, and input backchannel.
+ * Mode 0 = Off, 1 = GUI without effects overlay, 2 = Whole compositor with
+ * effects overlay (session-only; never saved across relaunches). */
+struct bm_comp_capture;
+void bm_comp_capture_set_session_override(int mode);
+void bm_comp_capture_set_stream_path(const char *path);
+struct bm_comp_capture *bm_comp_capture_open(const char *store_base, const char *home, int rows, int cols);
+void bm_comp_capture_close(struct bm_comp_capture *cap);
+int bm_comp_capture_mode(const struct bm_comp_capture *cap);
+int bm_comp_capture_cycle(struct bm_comp_capture *cap, int rows, int cols, char *notice, size_t notice_cap);
+void bm_comp_capture_frame(struct bm_comp_capture *cap, bool with_fx, int rows, int cols, const void *cells,
+                           int cursor_row, int cursor_col, bool cursor_visible, int cursor_style, const char *title);
+struct bm_comp_capture *bm_console_capture(struct bm_console *console);
+int bm_console_inject_input(struct bm_console *console, const unsigned char *bytes, size_t len);
+void bm_console_inject_resize(struct bm_console *console, int rows, int cols);

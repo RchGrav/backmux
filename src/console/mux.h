@@ -278,6 +278,7 @@ struct mux {
     struct mux_share *share; /* the machine's one map, kept over the bus (mux_share.c) */
     struct mux_approvals *approvals; /* bar-anchored sign-in approval popups (mux_approval.c) */
     struct mux_fx *fx;               /* console visual effects and prefix + e menu (mux_fx.c) */
+    struct bm_comp_capture *comp_cap; /* Format 6 compositor recorder/streamer (crates/backmux-app) */
     bool chat_loaded; /* the conversation log is replayed into it */
     struct { char id[24]; off_t off; } chat_from[8]; /* linked machines' history read so far (mux_chat.c) */
     bool chat_looked;                                /* their history was looked at once */

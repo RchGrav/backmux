@@ -135,6 +135,7 @@ static void record_free(struct backmux_recorder *r) {
     text_free(&r->stderr_text);
     if (r->w) (void)th_writer_close(r->w);
     record_moves_close(r, 0, false);
+    free(r->moves_read_written);
     th_state_destroy(r->state);
     if (r->fd >= 0) close(r->fd);
     free(r);
@@ -324,6 +325,7 @@ int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
         return 0;
     }
     if (r->pty) {
+        record_moves_end_read(r);
         backmux_screen_set_hooks(r->screen, NULL, NULL);
         /* An update still held ends with the span. The screen has left it
          * already, so there is no screen of the span to record. */

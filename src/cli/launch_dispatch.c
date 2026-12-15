@@ -1,5 +1,6 @@
 /* Bare invocation, launch/shell verb parsing, and non-owned launch dispatch. */
 #include "launch_dispatch.h"
+#include "backmux/app.h"
 #include "backmux/access.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
@@ -20,7 +21,8 @@ const char *cli_default_shell(char *buf, size_t n) {
 
 static const char shell_usage[] =
     "usage: backmux shell [--name NAME] [--size COLS ROWS]\n"
-    "                  [-e KEY=VALUE]... [--rm] [shell [args...]]\n";
+    "                  [--record-compositor | --record-compositor-fx | --no-record-compositor]\n"
+    "                  [--stream-compositor PATH] [-e KEY=VALUE]... [--rm] [shell [args...]]\n";
 
 bool cli_bare_argv(int *argc, char ***argv, int *exit_rc) {
     /* Bare backmux on a terminal shows panes there, as backmux shell does;
@@ -172,6 +174,32 @@ bool cli_parse_shell_verb(int argc, char **argv, int *argi, struct cli_run_optio
         if (!strcmp(argv[*argi], "--quiet")) {
             oo->quiet = true;
             (*argi)++;
+            continue;
+        }
+        if (!strcmp(argv[*argi], "--record-compositor")) {
+            bm_comp_capture_set_session_override(1);
+            (*argi)++;
+            continue;
+        }
+        if (!strcmp(argv[*argi], "--record-compositor-fx")) {
+            bm_comp_capture_set_session_override(2);
+            (*argi)++;
+            continue;
+        }
+        if (!strcmp(argv[*argi], "--no-record-compositor")) {
+            bm_comp_capture_set_session_override(0);
+            (*argi)++;
+            continue;
+        }
+        if (!strcmp(argv[*argi], "--stream-compositor")) {
+            if (*argi + 1 >= argc || !argv[*argi + 1][0]) {
+                fprintf(stderr, "backmux: error: --stream-compositor requires a socket path\n%s", shell_usage);
+                cli_free_run_options(run);
+                *exit_rc = BACKMUX_EXIT_USAGE;
+                return true;
+            }
+            bm_comp_capture_set_stream_path(argv[*argi + 1]);
+            *argi += 2;
             continue;
         }
         if (!strcmp(argv[*argi], "--")) {

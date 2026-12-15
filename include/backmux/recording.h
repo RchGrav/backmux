@@ -81,6 +81,8 @@ struct backmux_html_export_opts {
     const char *crt_params_json;    /* optional JSON overrides, or NULL */
     const char *control_visibility; /* optional: always|button|on-complete|hidden */
     const char *presentation_json;  /* optional JSON presentation timeline */
+    const char *aspect_ratio;       /* optional: fit-video|4:3|16:9|fit-browser */
+    bool no_filter;                 /* true to omit the embedded log filter */
 };
 
 int backmux_recording_export_html(struct backmux_recording *recording, uint64_t start, uint64_t end,

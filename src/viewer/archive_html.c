@@ -48,6 +48,8 @@ int backmux_recording_export_html(struct backmux_recording *r, uint64_t start, u
         .crt_params_json = opts->crt_params_json,
         .control_visibility = opts->control_visibility,
         .presentation_json = opts->presentation_json,
+        .aspect_ratio = opts->aspect_ratio,
+        .no_filter = opts->no_filter,
     };
     /* The chunks are copied as they were compressed; reading the lines of
      * text and compressing them is the long part, and libth reports it. */

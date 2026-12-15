@@ -286,6 +286,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         errno = error;
     } else if (argc >= 4 && !strcmp(argv[0], "export")) {
         bool report = false, saw_crt = false, saw_no_crt = false, saw_html_opt = false;
+        bool saw_filter = false, saw_no_filter = false;
         struct backmux_html_export_opts html_opts = {
             .initial_speed = 1.0,
             .initial_font = 14, /* CLI default matches web player default (Save Export dialog defaults to 32) */
@@ -302,6 +303,8 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             else if (!strcmp(argv[i], "--no-autoplay")) { html_opts.autoplay = false; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--loop")) { html_opts.loop = true; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--no-loop")) { html_opts.loop = false; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--filter")) { saw_filter = true; html_opts.no_filter = false; saw_html_opt = true; }
+            else if (!strcmp(argv[i], "--no-filter")) { saw_no_filter = true; html_opts.no_filter = true; saw_html_opt = true; }
             else if (!strcmp(argv[i], "--speed")) {
                 if (i + 1 >= argc) {
                     free(pres_buf);
@@ -356,6 +359,23 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
                 }
                 html_opts.crt_profile = argv[++i];
                 saw_html_opt = true;
+            } else if (!strcmp(argv[i], "--aspect")) {
+                if (i + 1 >= argc) {
+                    free(pres_buf);
+                    fputs("backmux: error: --aspect requires fit-video, 4:3, 16:9, or fit-browser\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                const char *a = argv[++i];
+                if (!strcmp(a, "4x3") || !strcmp(a, "4:3")) html_opts.aspect_ratio = "4:3";
+                else if (!strcmp(a, "16x9") || !strcmp(a, "16:9")) html_opts.aspect_ratio = "16:9";
+                else if (!strcmp(a, "fit-browser")) html_opts.aspect_ratio = "fit-browser";
+                else if (!strcmp(a, "fit-video")) html_opts.aspect_ratio = "fit-video";
+                else {
+                    free(pres_buf);
+                    fputs("backmux: error: --aspect must be fit-video, 4:3, 16:9, or fit-browser\n", stderr);
+                    return BACKMUX_EXIT_USAGE;
+                }
+                saw_html_opt = true;
             } else if (!strcmp(argv[i], "--controls-mode")) {
                 if (i + 1 >= argc) {
                     free(pres_buf);
@@ -407,7 +427,13 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             else return BACKMUX_EXIT_USAGE;
         }
         if (saw_crt && saw_no_crt) {
+            free(pres_buf);
             fputs("backmux: error: --crt and --no-crt cannot be used together\n", stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        if (saw_filter && saw_no_filter) {
+            free(pres_buf);
+            fputs("backmux: error: --filter and --no-filter cannot be used together\n", stderr);
             return BACKMUX_EXIT_USAGE;
         }
         int crt_flag = saw_crt ? 1 : saw_no_crt ? 0 : -1;

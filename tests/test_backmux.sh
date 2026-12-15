@@ -6787,6 +6787,8 @@ test_screen_verbs_need_a_tty() {
 . "$(dirname "${BASH_SOURCE[0]}")/test_viewer.sh"
 # shellcheck source=tests/test_record.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_record.sh"
+# shellcheck source=tests/test_record_v6.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_record_v6.sh"
 # shellcheck source=tests/test_record_cells.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_record_cells.sh"
 # shellcheck source=tests/test_playback_bar.sh
@@ -7078,6 +7080,11 @@ run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal'
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "primary screen history stays in the application during live and recorded playback" test_primary_scrollback_wheel
 run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
+run_test "un-bracketed cursor-redrawn panes infer regional scrolls and reversal" test_unbracketed_redrawn_regions_and_reversal
+run_test "compositor capture config refuses persisting fx mode and keeps fx transient" test_compositor_config_and_transient_fx_rule
+run_test "compositor capture records multi-pane scrolling cleanly without fx overlay vs with fx" test_compositor_multipane_without_fx_vs_with_fx
+run_test "compositor streams Format 6 live and accepts keyboard and mouse backchannel control" test_compositor_live_stream_and_backchannel
+run_test "HTML export supports era CRT profiles, aspect ratios, and optional embedded log filter" test_html_export_crt_eras_aspect_and_optional_filter
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept
 run_test "Bash output reflows when a divider moves and returns when the pane widens" test_bash_divider_reflow
