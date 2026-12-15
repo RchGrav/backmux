@@ -100,3 +100,13 @@ A test held the offline queue lock until the operation reported `delivering`. Ca
 The focused run passed 79 Rust tests and 15 shell cases, including sender attribution, linked delivery and launch cancellation. Four final shell cases, the policy bridge suite and the ACP messaging suite passed after receipt validation changed. The bridge suite included delegation recovery. The ACP suite exercised a real child sender and chat replies to `:user`. A 100×28 interface PNG showed the same sender and text as the MCP history entry with a simulated agent. Help captures at 80×24 and 48×16 showed the new limit. The surrounding fixed-width text wraps inside words at 48 columns. Strict Clippy reported the same 11 existing diagnostics.
 
 Next, replace the delegation pane command and align its result with `pane.open`. Check terminal selection and distinguish a submitted pane request from an attached pane. Keep broker identity available when a pane fails. Review blocking queue and inbox locks, cancellation before sender registration and timeouts during publication. Physical remote hosts and macOS remain unverified.
+
+## Local pane placement checkpoint
+
+The shared API now places new programs and running local processes through the compositor. The shell, viewer and interface actions use the same path. Delegation can request a view for the broker it just published. The compositor checks the terminal handle and stored execution ID. Discovery links identify the terminal, process and execution.
+
+The 122×38 Backmux capture showed a simulated agent in pane 1D beside the original shell. The broker and interface had different process IDs. Reopening the broker focused the same interface at the same home. The policy fixture verified delivery without a terminal and recovery after an oversized task failed with an open pane.
+
+The release test build, 56 focused Rust tests, six shell cases, policy bridge suite and lint passed on Linux. A stale handle launched nothing. Cancellation while the worker waited for the store lock preserved the published execution without adding a pane. A short program returned 37 through the execution link. That test accepts either order of exit and placement.
+
+Next, replace the command that starts the disposable interface in src/console/mux_procs.c. Preserve the broker working directory and automatic removal. Check the linked caller in src/runtime/linked_held.c. Native open, Record Manager launches, linked targets, system records and older terminals still use command paths. Test cancellation after the compositor claims a request. Keep the separate v6 and export work out of this series.

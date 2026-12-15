@@ -124,6 +124,14 @@ Check `done` and `failed` before saving a search.
 
 A pane has a home such as `2Cz3` for window 2, quad C in zone 3. Detaching a pane leaves the process running. Opening an ended process with `pane.open` can start it again. Use `argv` for a new program. A terminal handle expires when that compositor exits.
 
+For direct local placement, `pane.open`, `shell.open`, `viewer.open` and `interface.open` return the terminal handle and execution reference.
+Use `data.process` for the requested process and `data.pane_process` for the process displayed in the pane.
+If `data.opened` is true, `data.home` identifies the pane at the time of the reply.
+If a new program finishes before placement, the terminal can report `ended: true` and `opened: false`.
+Use `wait` with `data.execution` to retrieve the exit status.
+If placement fails after launch, check `pane.list` and `process.observe` before starting another program.
+Older terminals can return only the process ID.
+
 ## Exchange messages and delegate work
 
 Use the `messages` group for typed requests through `backmux_call`.
@@ -141,6 +149,7 @@ With an unrestricted control session, `host` and `cwd` select the machine and wo
 The sandbox bridge inherits its broker’s working directory and sandbox policy.
 
 A typed reply reports `data.broker` and `data.pane` when it can identify the new broker.
+For direct local placement, `data.pane.pane_process` identifies the interface process.
 If `data.pane.opened` is false, use `/resume ID` with that broker ID.
 Check delivery before repeating the task.
 A failed pane request can still leave a running broker with a queued task.

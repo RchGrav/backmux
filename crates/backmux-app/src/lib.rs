@@ -92,6 +92,7 @@ mod entry {
         let _ = backmux_core::api::install_process_source(&super::process::Processes);
         let _ = backmux_core::api::install_layout_list(super::workspace::list_layouts);
         let _ = backmux_core::api::install_layout_reader(super::workspace::read_layout);
+        let _ = backmux_core::api::install_linked_holder(super::workspace::linked_holder);
         let _ = backmux_core::api::install_workspace_exchange(super::workspace::exchange);
         let _ = backmux_core::api::install_log_reader(super::log_reader::open);
         let _ = backmux_core::api::install_renderer(super::recordings::render);

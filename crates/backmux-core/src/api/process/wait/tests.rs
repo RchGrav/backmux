@@ -9,6 +9,7 @@ fn sample() -> (ExecutionRef, ProcessRecord) {
     };
     let record = ProcessRecord {
         acp: false,
+        multi: false,
         observed: ProcessObservation {
             id: wanted.process.clone(),
             store: wanted.store.clone(),

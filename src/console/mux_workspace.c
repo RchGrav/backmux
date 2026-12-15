@@ -50,7 +50,9 @@ char *bm_workspace_state(struct mux *m) {
             fputc('@', f);
             backmux_json_escape(f, p->machine);
         }
-        fputs("\",\"name\":\"", f);
+        fputc('"', f);
+        if (backmux_valid_id(p->broker)) fprintf(f, ",\"broker\":\"%s\"", p->broker);
+        fputs(",\"name\":\"", f);
         backmux_json_escape(f, p->name);
         fprintf(f, "\",\"visible\":%s,\"connected\":%s,\"active\":%s,\"locked\":%s,\"axis\":\"%c\",\"rect\":",
                 boolean(p->visible), boolean(p->rfd >= 0), boolean(m->active == p), boolean(mux_pane_locked(p)),
@@ -133,6 +135,27 @@ static const char *apply(struct mux *m, const struct bm_workspace_change *c) {
 }
 
 int bm_workspace_apply(struct mux *m, const struct bm_workspace_change *change, char *why, size_t capacity) {
+    if (!strcmp(change->action, "pane.attach")) {
+        if (mux_approval_active(m)) {
+            snprintf(why, capacity, "A permission request is open.");
+            return -1;
+        }
+        char path[BACKMUX_PATH_MAX];
+        struct backmux_run_record record;
+        if (backmux_load_record_by_id(m->store->record_dir, change->target, &record, path, sizeof(path))) {
+            snprintf(why, capacity, "The process is unavailable in this terminal.");
+            return -1;
+        }
+        bool same = !strcmp(record.execution_id, change->execution);
+        backmux_free_run_record(&record);
+        if (!same) {
+            snprintf(why, capacity, "The process execution changed.");
+            return -1;
+        }
+        int rc = mux_open_request(m, change->target, change->other, true, NULL, NULL, why, capacity);
+        if (rc == 0) m->advertise = m->dirty = true;
+        return rc;
+    }
     const char *error = apply(m, change);
     if (!error) return 0;
     snprintf(why, capacity, "%s", error);

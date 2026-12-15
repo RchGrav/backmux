@@ -443,6 +443,11 @@ static int workspace_exchange(const struct backmux_store *store, int selector, c
     return err;
 }
 
+bool bm_workspace_linked(const char *directory, const char *id) {
+    struct backmux_store store;
+    return backmux_init_user_store_dir(directory, &store) == 0 && linked_held_by(&store, id, NULL, 0);
+}
+
 int bm_workspace_exchange(const char *directory, int selector, const char *request, int timeout_ms,
                           int wake, void *context, bm_workspace_receive receive) {
     struct backmux_store store;

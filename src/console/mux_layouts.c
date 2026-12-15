@@ -420,7 +420,7 @@ void mux_serve_requests(struct mux *m, int *requested_zone) {
         } else if (!strcmp(verb, "open")) {
             char machine[ALIAS_MAX_LEN + 1] = "", name[ALIAS_MAX_LEN + 1] = "";
             (void)sscanf(req, "%*s %*s %*s %64s %64s", machine, name);
-            ok = mux_open_request(m, a, b, machine[0] ? machine : NULL, name, why2, sizeof(why2));
+            ok = mux_open_request(m, a, b, false, machine[0] ? machine : NULL, name, why2, sizeof(why2));
         } else if (!strcmp(verb, "layout") && b[0] && (!strcmp(a, "save") || !strcmp(a, "load"))) {
             bool save = !strcmp(a, "save");
             char *at = save ? NULL : strchr(b, '@'); /* NAME@MACHINE: a linked machine's */

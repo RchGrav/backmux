@@ -7,7 +7,7 @@ import sys
 from mcp_collaboration import collaboration, messages, stopped_history
 from mcp_credentials import attached_session, credentials
 from mcp_driver import Client, PREFERENCE, binary, cli
-from mcp_workspace import cancel_pending_move
+from mcp_workspace import cancel_pending_move, open_panes, short_program
 
 
 FIFO_REQUESTED = os.getenv("BACKMUX_CONSOLE_TRANSPORT") == "fifo"
@@ -272,7 +272,7 @@ def workspace():
     cli("wait", "outer", "--match", "WORKSPACE_READY", "--timeout", "5000")
     t = action("terminal.list")["data"]["terminals"][0]["terminal"]
     assert len(action("zone.list", terminal=t)["data"]["zones"]) == 9
-    action("pane.open", terminal=t, argv=["cat"], name="right")
+    open_panes(client, t)
     assert len(action("pane.list", zone=1)["data"]["panes"]) == 2
     left_id = action("process.info", target="left")["data"]["id"]
     cli("rename", "left", "renamed")
@@ -341,6 +341,7 @@ def workspace():
     action("zone.show", zone=1)
     action("pane.detach", target="right", expect="accepted")
     assert action("process.info", target="right")["data"]["state"] == "running"
+    short_program(client, t)
     cli("detach", "--name", "outer2", "--size", "120", "38", "--", binary, "shell",
         "--name", "another", "--", "sh", "-c", "echo SECOND_READY; exec cat")
     cli("wait", "outer2", "--match", "SECOND_READY", "--timeout", "5000")

@@ -22,12 +22,16 @@ struct pane *mux_back_of(const struct mux *m, const struct pane *p) {
     return to && to != p && !to->ended ? to : NULL;
 }
 
-int mux_open_request(struct mux *m, const char *id, const char *from, const char *machine, const char *name, char *why,
-                     size_t wn) {
+int mux_open_request(struct mux *m, const char *id, const char *from, bool local_only, const char *machine,
+                     const char *name, char *why, size_t wn) {
     struct pick pick;
     struct pane *was = mux_pane_for_record(m, id);
     if (!backmux_valid_id(id)) {
         snprintf(why, wn, "no process ID to open");
+        return -1;
+    }
+    if (local_only && was && *was->machine) {
+        snprintf(why, wn, "A linked pane has the same process ID.");
         return -1;
     }
     if (was) {
@@ -36,7 +40,7 @@ int mux_open_request(struct mux *m, const char *id, const char *from, const char
         return 0;
     }
     char lm[ALIAS_MAX_LEN + 1], ln[ALIAS_MAX_LEN + 1];
-    bool linked = mux_links_find(m, id, lm, sizeof(lm), ln, sizeof(ln)); /* a linked machine's */
+    bool linked = !local_only && mux_links_find(m, id, lm, sizeof(lm), ln, sizeof(ln)); /* a linked machine's */
     int kind = linked ? PK_TTY : mux_record_pick(m, id, &pick);
     if (!linked && kind < 0 && machine && backmux_valid_alias(machine)) { /* no record here: the machine's */
         linked = true, kind = PK_TTY;
@@ -45,7 +49,7 @@ int mux_open_request(struct mux *m, const char *id, const char *from, const char
     }
     if (kind != PK_TTY && !(kind == PK_SCROLL && pick.acp)) {
         snprintf(why, wn, "%s", kind == PK_ENDED ? "it has ended" : "it has no terminal to show");
-        return -1;
+        return kind == PK_ENDED ? -2 : -1;
     }
     bool ok = linked ? mux_links_attach(m, lm, id, ln, false) : mux_launch_pick(m, &pick, kind);
     struct pane *np = ok ? mux_pane_for_record(m, id) : NULL;

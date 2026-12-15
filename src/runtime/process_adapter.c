@@ -112,6 +112,7 @@ static int read_process(struct bm_process_snapshot *s, const struct backmux_stor
         .watch_pid = backmux_record_watch_pid(r), .exit_code = r->has_exit_code ? r->exit_code : -1,
         .term_signal = r->has_term_signal ? r->term_signal : 0, .records_exit = backmux_call_records_exit(r),
         .auto_remove = r->auto_remove, .console = r->has_console, .acp = backmux_record_is_acp_broker(r),
+        .multi = r->recipe.allow_multi,
     };
     return 0;
 }

@@ -128,8 +128,12 @@ impl Runner<'_> {
         }
 
         // A failed pane request leaves the broker available for delivery.
-        let pane = match self.delivery_command(&["open".into(), id.clone()], None, "open") {
-            Ok(_) => json!({"opened":true}),
+        let pane = match self.delegated_pane(&receipt) {
+            Ok(Some(placement)) => placement,
+            Ok(None) => match self.delivery_command(&["open".into(), id.clone()], None, "open") {
+                Ok(_) => json!({"opened":true}),
+                Err(reply) => json!({"opened":false,"error":reply.body["error"]}),
+            },
             Err(reply) => json!({"opened":false,"error":reply.body["error"]}),
         };
         if let Some(op) = self.operation {

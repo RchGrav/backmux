@@ -1,5 +1,6 @@
 """Check cancellation at the compositor request boundary."""
 import ctypes
+import fcntl
 import os
 from pathlib import Path
 import select
@@ -39,3 +40,48 @@ def cancel_pending_move(client):
                 request.unlink(missing_ok=True)
     finally:
         os.close(watch)
+
+
+def open_panes(client, terminal):
+    stale = terminal.split("-")[0] + "-0"
+    client.action("pane.open", terminal=stale, argv=["cat"], name="stale-pane", expect="error")
+    client.action("process.observe", target="stale-pane", expect="error")
+    opened = client.action("pane.open", terminal=terminal, argv=["cat"], name="right")["data"]
+    assert opened["terminal"] == terminal and opened["opened"] and opened["launched"], opened
+    assert opened["active"] and opened["connected"] and opened["home"], opened
+    assert opened["target"] == opened["pane_process"] == opened["execution"]["process"], opened
+    state = client.linked_action("pane.open", {"data": opened}, "pane.list", "terminal")["data"]
+    assert any(p["target"] == opened["pane_process"] for p in state["panes"]), state
+    observed = client.linked_action("pane.open", {"data": opened}, "process.observe", "process")["data"]
+    assert observed["execution"] == opened["execution"], observed
+    focused = client.action("pane.open", target="right")["data"]
+    assert focused["home"] == opened["home"] and not focused["launched"], focused
+    assert focused["execution"] == opened["execution"] and focused["connected"], focused
+
+    # Cancel while the worker waits for the store lock. The process can
+    # publish, but the cancelled placement must leave the pane map intact.
+    directory = os.open(Path.home() / ".local/state/backmux", os.O_RDONLY)
+    try:
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        accepted = client.action("pane.open", terminal=terminal, argv=["cat"], name="unplaced",
+                                 background=True, expect="accepted")
+        job = accepted["data"]["id"]
+        event = client.action("operation.read", id=job, cursor="1", wait_ms=5000)
+        assert event["data"]["events"] == [{"phase": "launching"}], event
+        client.action("operation.cancel", id=job)
+    finally:
+        os.close(directory)
+    failed = client.follow(job)
+    assert failed["error"]["code"] == "cancelled", failed
+    assert failed["data"]["launched"] and not failed["data"]["opened"], failed
+    observed = client.action("process.observe", target="unplaced")["data"]
+    assert observed["execution"] == failed["data"]["execution"], failed
+    assert failed["next"]["action"] == "pane.list", failed
+
+
+def short_program(client, terminal):
+    reply = client.action("pane.open", terminal=terminal, argv=["sh", "-c", "exit 37"])
+    data = reply["data"]
+    assert data["launched"] and data["opened"] != data["ended"], data
+    done = client.linked_action("pane.open", reply, "wait", "execution", when={"timeout_ms": 5000})
+    assert done["data"]["exit_code"] == 37, done

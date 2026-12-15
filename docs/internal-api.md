@@ -139,7 +139,7 @@ Only a rejected process alias triggers an interface retry without that alias.
 The [native adapter](../src/cli/launch_adapter.c) and `backmux acp --serve` share policy checks and launch the server record directly.
 The saved command runs `acp _serve` so the broker can outlive the caller.
 The interface still uses commands for cleanup after a cancelled startup.
-Delegation still uses a command to request a pane.
+Delegation requests a local pane for the published broker through the shared placement service.
 The result retains the published broker and execution if delivery fails.
 
 `Application::dispatch` accepts a background request for `bmux.connections.create`.
@@ -190,6 +190,21 @@ Requests for system records, unresolved local records and hosts without that sou
 The command adapter can find public records in the system store.
 A registered machine can handle a forwarded request.
 The direct route never retries a submitted transaction through a command.
+
+### Pane placement
+
+[`Host::open_pane`](../crates/backmux-core/src/api/pane.rs) accepts a terminal handle and a `PanePlan`.
+Omit the handle to use the current terminal selection.
+The service checks the terminal before launching a program through the isolated worker.
+The compositor checks the terminal handle and stored execution ID before opening the pane.
+The placement identifies the requested process and the process displayed in the pane.
+A broker and its interface have separate process IDs.
+
+The host returns `unsupported` for plans that require the command adapter.
+MCP retains that adapter for older terminals, linked targets, system records and launches through the Record Manager.
+The compositor still uses a command to start a disposable interface for a broker.
+If placement fails after launch, check the execution in the error reply before retrying.
+A cancelled request can leave a running process.
 
 The [workspace client](../crates/backmux-core/src/api/workspace.rs) uses the compositor request handler directly for local views and changes.
 The compositor still owns each pane.

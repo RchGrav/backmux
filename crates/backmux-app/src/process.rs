@@ -44,6 +44,7 @@ struct Fields {
     auto_remove: bool,
     console: bool,
     acp: bool,
+    multi: bool,
 }
 
 extern "C" {
@@ -350,6 +351,7 @@ fn observation(f: &Fields) -> io::Result<ProcessRecord> {
     };
     Ok(ProcessRecord {
         acp: f.acp,
+        multi: f.multi,
         observed: ProcessObservation {
             id,
             store,

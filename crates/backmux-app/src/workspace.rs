@@ -81,6 +81,7 @@ struct Change {
     action: *const c_char,
     target: *const c_char,
     other: *const c_char,
+    execution: *const c_char,
     zone: i32,
     window: i32,
     from: i32,
@@ -148,13 +149,22 @@ enum Response {
 unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Response, String> {
     let name = req["action"].as_str().ok_or("Missing action.")?;
     let a = &req["arguments"];
-    if !backmux_core::api::valid_workspace_request(name, a) {
+    if name == "pane.attach" {
+        let attachment = serde_json::from_value::<backmux_core::api::PaneAttachment>(a.clone())
+            .map_err(|_| "Invalid pane attachment.")?;
+        if attachment.target.id() != a["target"] || attachment.terminal != handle {
+            return Err("Invalid process or terminal handle.".into());
+        }
+    } else if !backmux_core::api::valid_workspace_request(name, a) {
         return Err("Invalid workspace request.".into());
     }
     if a.get("terminal").is_some_and(|t| t != handle) {
         return Err("The selected terminal has closed.".into());
     }
-    let before = snapshot(m, handle)?;
+    let mut before = snapshot(m, handle)?;
+    if name == "pane.list" {
+        before["pane_attach"] = json!(true);
+    }
     if name.ends_with(".list") {
         return Ok(Response::Snapshot(before));
     }
@@ -198,7 +208,9 @@ unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Response, 
     let action = string(name)?;
     let target = string(target)?;
     let other = string(&other)?;
+    let execution = string(field("execution"))?;
     let change = Change {
+        execution: execution.as_ptr(),
         action: action.as_ptr(),
         target: target.as_ptr(),
         other: other.as_ptr(),
@@ -221,6 +233,9 @@ unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Response, 
         return Ok(Response::AwaitZone(change.zone + 1));
     }
     let mut after = snapshot(m, handle)?;
+    if name == "pane.attach" && code == -2 {
+        after["ended"] = json!(true);
+    }
     let homes = |s: &Value| -> Result<std::collections::BTreeMap<String, Value>, String> {
         s["panes"]
             .as_array()
@@ -311,6 +326,15 @@ extern "C" {
         context: *mut c_void,
         receive: unsafe extern "C" fn(*mut c_void, bool, *const c_char),
     ) -> i32;
+}
+
+pub fn linked_holder(dir: &Path, id: &str) -> io::Result<bool> {
+    extern "C" {
+        fn bm_workspace_linked(directory: *const c_char, id: *const c_char) -> bool;
+    }
+    let dir = CString::new(dir.as_os_str().as_bytes())?;
+    let id = CString::new(id)?;
+    Ok(unsafe { bm_workspace_linked(dir.as_ptr(), id.as_ptr()) })
 }
 
 pub fn exchange(

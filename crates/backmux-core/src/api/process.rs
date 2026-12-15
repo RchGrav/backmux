@@ -52,6 +52,7 @@ pub struct ProcessObservation {
 /// by a wait from one record. Neither the watch PID nor the history is a grant.
 pub struct ProcessRecord {
     pub acp: bool,
+    pub multi: bool,
     pub observed: ProcessObservation,
     pub watch_pid: i32,
     pub recent: String,

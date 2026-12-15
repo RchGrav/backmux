@@ -111,7 +111,7 @@ struct bm_process_fields {
     const char *store, *id, *name, *execution, *recent, *state, *type, *details;
     int64_t start_ns;
     int pid, broker_pid, watch_pid, exit_code, term_signal;
-    bool records_exit, auto_remove, console, acp;
+    bool records_exit, auto_remove, console, acp, multi;
 };
 enum bm_process_view { BM_OBSERVE, BM_INFO, BM_INSPECT, BM_INSPECT_MASKED };
 int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
@@ -275,6 +275,9 @@ int bm_pull_home(uint64_t free_homes, uint64_t visible);
 /* Workspace requests run on the compositor thread. Rust borrows the mux
  * and request for this call. C copies the reply before returning. */
 struct mux;
+/* Borrow the store directory and process ID to check for a linked holder. */
+bool bm_workspace_linked(const char *directory, const char *id);
+
 /* Select all terminals (0), the current terminal (-1), or one PID.
  * Input strings and the cancellation descriptor are borrowed for the call.
  * The receiver copies each reply before returning. Return zero or an errno. */
@@ -288,10 +291,11 @@ void bm_workspace_zone_reply(struct mux *m, int64_t started, bool confirmed);
 void bm_workspace_reply(struct mux *m, int status, const char *text);
 /* The compositor borrows the strings through bm_workspace_apply. */
 struct bm_workspace_change {
-    const char *action, *target, *other;
+    const char *action, *target, *other, *execution;
     int zone, window, from, to, left, top, width, height, grid, divider, cell;
     bool on;
 };
+/* A pane attachment returns -2 if the process ended before placement. */
 int bm_workspace_apply(struct mux *m, const struct bm_workspace_change *change, char *why, size_t capacity);
 /* The caller releases the returned JSON with free(). */
 char *bm_workspace_state(struct mux *m);

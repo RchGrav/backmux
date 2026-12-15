@@ -221,6 +221,9 @@ impl Runner<'_> {
                 }
             }
             "pane.open" => {
+                if let Some(reply) = self.pane_action(x)? {
+                    return Ok(reply);
+                }
                 args.push("open".into());
                 if x.get("target").is_some() {
                     if x.get("name").is_some() || x.get("cwd").is_some() {

@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from mcp_driver import Client, cli
+from mcp_driver import Client, binary, cli
 
 project = Path.cwd()
 fake = project / "fake_acp_agent.py"
@@ -39,6 +39,10 @@ try:
     assert cli("msg", "--received", child["delivery"]["id"], child["broker"]).endswith("check launch")
     detail = reader.linked_action("agent.delegate", reply, "message.received", "process")
     assert detail["data"]["message"]["text"] == "check launch"
+    assert not child["pane"]["opened"] and child["pane"]["error"]["code"] == "terminal_unavailable", child
+    cli("detach", "--name", "outer", "--size", "122", "38", "--", binary, "shell",
+        "--name", "side", "--", "sh", "-c", "echo SIDE_READY; exec cat")
+    cli("wait", "outer", "--match", "SIDE_READY", "--timeout", "5000")
     # The serialized session prompt exceeds the broker limit after publication.
     op = reader.action("agent.delegate", harness="agy", agent="large-task", message="z" * (4 * 1024 * 1024),
                        background=True, expect="accepted")
@@ -47,6 +51,11 @@ try:
     assert "too large" in failed["error"]["message"], failed
     published = failed["data"]
     assert published["execution"]["process"] == published["broker"] and "pane" in published, failed
+    pane = published["pane"]
+    assert pane["opened"] and pane["connected"] and pane["execution"] == published["execution"], pane
+    assert pane["pane_process"] != published["broker"], pane
+    focused = reader.action("pane.open", target=published["broker"], terminal=pane["terminal"])["data"]
+    assert focused["pane_process"] == pane["pane_process"] and focused["home"] == pane["home"], focused
     observed = reader.action("process.observe", target=published["broker"])["data"]
     assert observed["execution"] == published["execution"], failed
     recovered = reader.action("message.send", target=published["broker"], text="smaller task")

@@ -44,6 +44,15 @@ impl Config {
             | "process.observe" | "process.stats" | "wait" => {
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
+            "pane.open" | "shell.open" | "interface.open" | "viewer.open" => {
+                link("pane.list", "terminal", json!({"terminal":"data.terminal"}));
+                link(
+                    "process.observe",
+                    "process",
+                    json!({"target":"data.process"}),
+                );
+                link("wait", "execution", json!({"target":"data.execution"}));
+            }
             "layout.list" => link(
                 "layout.show",
                 "layout",

@@ -345,7 +345,7 @@ impl Runner<'_> {
         Ok(Reply::ok(data))
     }
 
-    fn launch(
+    pub(super) fn launch(
         &self,
         plan: LaunchPlan,
         isolation: Option<Isolation>,

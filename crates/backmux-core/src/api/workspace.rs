@@ -170,7 +170,7 @@ impl Runner<'_> {
             .collect()
     }
 
-    fn request(&self, name: &str, x: &Value) -> Result<Vec<Value>, Reply> {
+    pub(super) fn request(&self, name: &str, x: &Value) -> Result<Vec<Value>, Reply> {
         let states = self.exchange_workspace(name, x)?;
         for state in &states {
             if !state["terminal"].is_string()
