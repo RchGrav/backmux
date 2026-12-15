@@ -98,6 +98,8 @@ void record_moves_reset_inherited(struct backmux_recorder *r);
 void record_moves_clear(struct backmux_recorder *r);
 int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms);
 void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish);
+void record_moves_input(struct backmux_recorder *r, const struct backmux_screen *screen,
+                        const unsigned char *buf, size_t len);
 void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const char *buf, size_t len);
 
 /* record_text.c */

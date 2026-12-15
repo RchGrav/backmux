@@ -19,11 +19,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Mutex;
 
+use backmux_core::th::rec::mouse::MouseStep;
 use backmux_core::th::rec::recorder::CellIn;
 use backmux_core::th::rec::save::FileRecorder;
 use backmux_core::th::rec::stream::{
-    encode_packet, StreamHost, StreamPacket, Subscriber, CAP_COMPOSITOR, CAP_COMPOSITOR_NO_FX,
-    CAP_INPUT_KEYS, CAP_INPUT_MOUSE, CAP_RESIZE,
+    encode_packet, MouseLink, StreamHost, StreamPacket, Subscriber, CAP_COMPOSITOR,
+    CAP_COMPOSITOR_NO_FX, CAP_INPUT_KEYS, CAP_INPUT_MOUSE, CAP_RESIZE,
 };
 use backmux_core::th::SECOND_NS;
 use libc::{c_char, c_int, c_void};
@@ -104,6 +105,7 @@ extern "C" {
 struct ClientConn {
     stream: UnixStream,
     sub: Subscriber,
+    mouse_link: MouseLink,
     in_buf: Vec<u8>,
     out_buf: Vec<u8>,
     readonly: bool,
@@ -395,10 +397,10 @@ impl CompositorCapture {
             self.prev_cells[a..b].copy_from_slice(&cells[a..b]);
         }
 
-        // Set BM6T bit 1 (`mouse = true`) so per-pane regional spatial scrollback
-        // works across every split pane of the recorded compositor.
+        // Set BM6T bit 1 (`mouse = true`), bits 3..4 (`10` = DEC 1003), and bit 5 (`32` = compositor_owned)
+        // so per-pane regional spatial scrollback and mouse playback work across every split pane.
         let mut extra = Vec::with_capacity(6 + title.len().min(250));
-        extra.extend_from_slice(&[0, b'B', b'M', b'6', b'T', 2 | 4]);
+        extra.extend_from_slice(&[0, b'B', b'M', b'6', b'T', 2 | 4 | (2 << 3) | 32]);
         extra.extend_from_slice(&title.as_bytes()[..title.len().min(250)]);
         let _ = rec.extra(now, &extra);
         let _ = rec.cursor(now, cursor_tuple.0, cursor_tuple.1);
@@ -429,6 +431,40 @@ impl CompositorCapture {
         }
         self.clients.retain(|c| !c.closed);
         self.file_rec = Some(fr);
+    }
+
+    pub fn on_mouse(&mut self, sgr_b: i32, x1: i32, y1: i32, release: bool) {
+        if self.mode == CaptureMode::Off {
+            return;
+        }
+        let (Ok(cb), Ok(cx), Ok(cy)) = (u16::try_from(sgr_b.max(0)), u16::try_from(x1.max(1)), u16::try_from(y1.max(1))) else {
+            return;
+        };
+        let Some(step) = MouseStep::from_sgr(cb, cx, cy, release) else { return };
+        let now = self.now_ns();
+        let Some(mut fr) = self.file_rec.take() else { return };
+        let _ = fr.recorder().mouse(now, step.ctrl, step.x, step.y);
+        self.flush_and_broadcast(&mut fr);
+        self.file_rec = Some(fr);
+    }
+
+    fn flush_and_broadcast(&mut self, fr: &mut FileRecorder) {
+        let host = &mut self.host;
+        let _ = fr.flush_tap(|sealed| host.record_sealed_chunks(&[sealed.to_vec()]));
+        for cli in &mut self.clients {
+            if cli.closed {
+                continue;
+            }
+            if let Ok(pkts) = host.poll_subscriber(fr.recorder(), &mut cli.sub) {
+                for pkt in pkts {
+                    if let Ok(wire) = encode_packet(&pkt, Some(1)) {
+                        cli.out_buf.extend_from_slice(&wire);
+                    }
+                }
+            }
+            flush_client_out(cli);
+        }
+        self.clients.retain(|c| !c.closed);
     }
 }
 

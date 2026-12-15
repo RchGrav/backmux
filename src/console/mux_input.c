@@ -342,6 +342,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 if (sscanf(tmp, "%d;%d;%d", &mb, &mx, &my) == 3) {
                     flush_keys(m);
                     bool release = s[k - 1] == 'm';
+                    if (m->comp_cap) bm_comp_capture_mouse(m->comp_cap, mb, mx, my, release);
                     if (!release && !(mb & 32) && mux_sliding(m)) mux_slide_stop(m);
                     if (m->prompt == PROMPT_END) {
                         if (!release && (mb & 99) == 0) mux_end_click(m, my - 1, mx - 1);

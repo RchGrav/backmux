@@ -225,7 +225,10 @@ static int program_input(struct broker *b, const void *buf, size_t n, bool keys)
         errno = ENOBUFS;
         return -1;
     }
-    if (keys) backmux_shell_exec_key(b->shell_exec, b->ep.in_fd, b->target, buf, n);
+    if (keys) {
+        backmux_shell_exec_key(b->shell_exec, b->ep.in_fd, b->target, buf, n);
+        backmux_recorder_input(&b->rec, b->screen, buf, n);
+    }
     if (b->inq_len + n > b->inq_cap) {
         size_t cap = b->inq_cap ? b->inq_cap : 16384;
         while (cap < b->inq_len + n) cap *= 2;

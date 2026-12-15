@@ -257,11 +257,17 @@ bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
     return true;
 }
 
+static uint8_t bm6t_mouse_bits(enum backmux_mouse_mode mode) {
+    if (mode == BACKMUX_MOUSE_NONE) return 0;
+    uint8_t detail = mode == BACKMUX_MOUSE_MOVE ? 2 : (mode == BACKMUX_MOUSE_DRAG ? 1 : 0);
+    return (uint8_t)(2 | (detail << 3));
+}
+
 static bool moves_metadata(struct backmux_recorder *r, const struct backmux_screen *screen,
-                           uint64_t now, bool mouse) {
+                           uint64_t now, enum backmux_mouse_mode mouse) {
     const char *title = backmux_screen_title(screen);
     uint8_t extra[256 + 6] = {0, 'B', 'M', '6', 'T', (uint8_t)((r->agent ? 1 : 0) |
-                              (mouse ? 2 : 0) | (r->scoped ? 4 : 0))};
+                              bm6t_mouse_bits(mouse) | (r->scoped ? 4 : 0))};
     size_t len = strnlen(title, sizeof(extra) - 6);
     memcpy(extra + 6, title, len);
     return th_rec_extra(r->moves, now, extra, len + 6) == TH_OK;
@@ -277,7 +283,7 @@ void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *
     for (int row = 0; ok && row < snap.rows; row++)
         ok = moves_write(r, now, row, 0, snap.cols, snap.cells + (size_t)row * snap.cols);
     /* The mouse mode belongs to the same change as the screen it controls. */
-    if (ok) ok = moves_metadata(r, screen, now, snap.modes.mouse != BACKMUX_MOUSE_NONE);
+    if (ok) ok = moves_metadata(r, screen, now, snap.modes.mouse);
     backmux_snapshot_free(&snap);
     if (!ok) {
         moves_fail(r);
@@ -370,7 +376,7 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
     if (!moves_place(r, now, rows, cols, modes.alt_screen) ||
         th_rec_cursor(r->moves, now, (uint16_t)(row < rows ? row : rows - 1), (uint16_t)(col < cols ? col : cols)) != TH_OK ||
         th_rec_cursor_flags(r->moves, now, flags) != TH_OK ||
-        !moves_metadata(r, screen, now, modes.mouse != BACKMUX_MOUSE_NONE) ||
+        !moves_metadata(r, screen, now, modes.mouse) ||
         th_rec_flush(r->moves) != TH_OK)
         moves_fail(r);
     else r->moves_through = now;
@@ -420,7 +426,9 @@ void record_moves_clear(struct backmux_recorder *r) {
 /* Ends a hold for a clear once the program has paused, at the moment it
  * last wrote, or any hold whose time is up. Returns when to look again. */
 int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
-    if (!r->moves || r->text.active || !r->moves_held_until_ns) return timeout_ms;
+    if (!r->moves || r->text.active) return timeout_ms;
+    (void)th_rec_flush_mouse(r->moves, now);
+    if (!r->moves_held_until_ns) return timeout_ms;
     uint64_t paused = r->moves_output_ns + CLEAR_PAUSE_NS;
     if (now >= r->moves_held_until_ns) {
         moves_release(r, now);
@@ -448,4 +456,66 @@ void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish) {
     }
     else th_rec_abort(r->moves);
     r->moves = NULL;
+}
+
+static bool emit_sgr_mouse(struct backmux_recorder *r, uint64_t now, unsigned cb, unsigned cx, unsigned cy, bool rel) {
+    uint8_t low = (uint8_t)(cb & 3u);
+    uint8_t ctrl = 0;
+    if (cb & 64u) ctrl = (uint8_t)(0x10u | low);
+    else if (cb & 32u) ctrl = (uint8_t)(0x08u | low);
+    else if (low >= 3u) return false;
+    else ctrl = (uint8_t)((rel ? 0x04u : 0u) | low);
+    if (cb & 4u) ctrl |= 0x20u;
+    if (cb & 8u) ctrl |= 0x40u;
+    if (cb & 16u) ctrl |= 0x80u;
+    uint16_t col = cx > 0 ? (cx - 1u > 65535u ? 65535u : (uint16_t)(cx - 1u)) : 0;
+    uint16_t row = cy > 0 ? (cy - 1u > 65535u ? 65535u : (uint16_t)(cy - 1u)) : 0;
+    return th_rec_mouse(r->moves, now, ctrl, col, row) == TH_OK;
+}
+
+void record_moves_input(struct backmux_recorder *r, const struct backmux_screen *screen,
+                        const unsigned char *buf, size_t len) {
+    if (!r || !r->moves || r->text.active || !buf || len < 6) return;
+    struct backmux_screen_modes modes = {0};
+    if (screen) backmux_screen_modes(screen, &modes);
+    uint64_t now = record_now(r);
+    for (size_t i = 0; i + 5 < len;) {
+        if (buf[i] == 0x1b && buf[i + 1] == '[' && buf[i + 2] == '<') {
+            size_t j = i + 3;
+            unsigned vals[3] = {0, 0, 0};
+            int part = 0;
+            bool digits = false;
+            while (j < len && part < 3) {
+                if (buf[j] >= '0' && buf[j] <= '9') {
+                    vals[part] = vals[part] * 10u + (unsigned)(buf[j] - '0');
+                    digits = true;
+                    j++;
+                } else if (buf[j] == ';' && digits && part < 2) {
+                    part++;
+                    digits = false;
+                    j++;
+                } else break;
+            }
+            if (j < len && part == 2 && digits && (buf[j] == 'M' || buf[j] == 'm')) {
+                if (!emit_sgr_mouse(r, now, vals[0], vals[1], vals[2], buf[j] == 'm')) {
+                    moves_fail(r);
+                    return;
+                }
+                i = j + 1;
+                continue;
+            }
+        } else if (modes.mouse != BACKMUX_MOUSE_NONE && buf[i] == 0x1b && buf[i + 1] == '[' &&
+                   buf[i + 2] == 'M' && buf[i + 3] >= 32 && buf[i + 4] >= 33 && buf[i + 5] >= 33) {
+            unsigned cb = (unsigned)(buf[i + 3] - 32);
+            bool rel = !(cb & 96u) && (cb & 3u) == 3u;
+            if (rel) cb &= ~3u;
+            if (!emit_sgr_mouse(r, now, cb, (unsigned)(buf[i + 4] - 32), (unsigned)(buf[i + 5] - 32), rel)) {
+                moves_fail(r);
+                return;
+            }
+            i += 6;
+            continue;
+        }
+        i++;
+    }
 }

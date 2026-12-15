@@ -140,3 +140,16 @@ pub unsafe extern "C" fn bm_comp_capture_frame(
     };
     c.on_frame(with_fx, r, cl, cell_slice, (crow, ccol), flags, title_str);
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_comp_capture_mouse(
+    cap: *mut CompositorCapture,
+    sgr_b: c_int,
+    x1: c_int,
+    y1: c_int,
+    release: bool,
+) {
+    if !cap.is_null() {
+        (*cap).on_mouse(sgr_b, x1, y1, release);
+    }
+}

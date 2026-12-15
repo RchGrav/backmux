@@ -312,6 +312,7 @@ int bm_comp_capture_mode(const struct bm_comp_capture *cap);
 int bm_comp_capture_cycle(struct bm_comp_capture *cap, int rows, int cols, char *notice, size_t notice_cap);
 void bm_comp_capture_frame(struct bm_comp_capture *cap, bool with_fx, int rows, int cols, const void *cells,
                            int cursor_row, int cursor_col, bool cursor_visible, int cursor_style, const char *title);
+void bm_comp_capture_mouse(struct bm_comp_capture *cap, int sgr_b, int x1, int y1, bool release);
 struct bm_comp_capture *bm_console_capture(struct bm_console *console);
 int bm_console_inject_input(struct bm_console *console, const unsigned char *bytes, size_t len);
 void bm_console_inject_resize(struct bm_console *console, int rows, int cols);

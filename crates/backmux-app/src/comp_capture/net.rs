@@ -4,7 +4,9 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::io::AsRawFd;
 
-use backmux_core::th::rec::stream::{decode_packet, encode_packet, InputEvent, StreamPacket, Subscriber};
+use backmux_core::th::rec::stream::{
+    decode_packet, encode_packet, InputEvent, MouseLink, StreamPacket, Subscriber,
+};
 use libc::{c_int, c_void, pollfd, POLLERR, POLLHUP, POLLIN, POLLOUT};
 
 use super::{bm_console_inject_input, bm_console_inject_resize, ClientConn, CompositorCapture};
@@ -50,6 +52,7 @@ impl CompositorCapture {
                     let mut conn = ClientConn {
                         stream,
                         sub,
+                        mouse_link: MouseLink::new(),
                         in_buf: Vec::new(),
                         out_buf,
                         readonly: false,
@@ -107,7 +110,14 @@ impl CompositorCapture {
                                         bm_console_inject_resize(console, c_int::from(rows), c_int::from(cols));
                                     },
                                     other => {
-                                        let vt = other.to_vt_bytes(true);
+                                        let vt = match cli.mouse_link.accept_input(&other) {
+                                            Ok(Some((_, vt))) => vt,
+                                            Ok(None) => other.to_vt_bytes(true),
+                                            Err(_) => {
+                                                cli.closed = true;
+                                                break;
+                                            }
+                                        };
                                         if !vt.is_empty() {
                                             let rc = unsafe {
                                                 bm_console_inject_input(console, vt.as_ptr(), vt.len())
@@ -131,6 +141,14 @@ impl CompositorCapture {
             }
         }
         self.clients.retain(|c| !c.closed);
+        if self.file_rec.as_mut().is_some_and(|fr| fr.recorder().has_staged_mouse()) {
+            let now = self.now_ns();
+            if let Some(mut fr) = self.file_rec.take() {
+                let _ = fr.recorder().flush_mouse_settled(now);
+                self.flush_and_broadcast(&mut fr);
+                self.file_rec = Some(fr);
+            }
+        }
         detach_rc
     }
 }

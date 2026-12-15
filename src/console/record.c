@@ -372,6 +372,11 @@ void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const
     if (text_feed(r, channel, now, buf, len) != 0) record_stop(rp);
 }
 
+void backmux_recorder_input(struct backmux_recorder **rp, const struct backmux_screen *screen,
+                            const void *buf, size_t len) {
+    if (rp && *rp) record_moves_input(*rp, screen, buf, len);
+}
+
 /* After a run of the program's output, or a resize. The cells are recorded
  * already, each as it changed; this records where the cursor rests. */
 void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_screen *screen) {
