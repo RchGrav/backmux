@@ -12,6 +12,11 @@ impl Config {
             }
         };
         match name {
+            "process.create" => {
+                for action in ["process.observe", "process.start"] {
+                    link(action, "process", json!({"target":"data.process"}));
+                }
+            }
             "process.launch" | "process.observe" | "process.stats" | "wait" => {
                 link("wait", "execution", json!({"target":"data.execution"}));
             }

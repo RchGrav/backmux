@@ -18,6 +18,30 @@ def receipt(reply, mode):
     return data
 
 
+def creation(host):
+    cwd = Path.home() / "saved directory"
+    cwd.mkdir()
+    program = ["sh", "-c", 'printf "%s" "$1" > invoked; exit 24', "sh", "Δ", "", "--secret"]
+    for tty in (False, True):
+        name = f"held-{int(tty)}"
+        reply = host.action("process.create", name=name, cwd=str(cwd), tty=tty, command=program)
+        data = reply["data"]
+        assert data["target"] == data["process"] and data["mode"] is None, data
+        assert data["state"] == "created" and data["execution"] is None, data
+        observed = host.linked_action("process.create", reply, "process.observe", "process")["data"]
+        assert observed["state"] == "created" and observed["execution"] is None, observed
+        assert data["store"] == observed["store"] and not data["system_store"], data
+        native = json.loads(cli("inspect", name))[0]
+        assert native["id"] == data["process"] and native["Config"]["Tty"] == tty, native
+        assert native["working"] == str(cwd) and native["argv"] == program, native
+        assert not (cwd / "invoked").exists()
+        conflict = host.action("process.create", name=name, command=["true"], expect="error")
+        assert "target" not in conflict["data"] and "process" not in conflict["data"], conflict
+    host.linked_action("process.create", reply, "process.start", "process")
+    assert cli("wait", data["process"], "--timeout", "5s") == "24"
+    assert (cwd / "invoked").read_text() == "Δ"
+
+
 def modes(host):
     cwd = Path.home() / "work directory"
     cwd.mkdir()
@@ -51,21 +75,28 @@ def modes(host):
                 assert error["code"] == "exit_unavailable", error
 
 
-def cancel_after_admission(host):
+def cancel_after_admission(host, create=False):
     # Name reservation waits for the directory lock. Cancel after launch
     # admission and before publication without depending on process speed.
     directory = os.open(Path.home() / ".local/state/backmux", os.O_RDONLY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
-        job = host.action("process.launch", mode="job", background=True, expect="accepted",
-                          argv=["sh", "-c", "exit 27"], name="admitted")["data"]["id"]
+        operation, args = (("process.create", dict(command=["true"], name="reserved")) if create else
+                           ("process.launch", dict(mode="job", argv=["sh", "-c", "exit 27"], name="admitted")))
+        job = host.action(operation, background=True, expect="accepted", **args)["data"]["id"]
         event = host.action("operation.read", id=job, cursor="1", wait_ms=5000)
-        assert event["data"]["events"] == [{"phase": "launching"}], event
+        assert event["data"]["events"] == [{"phase": "creating" if create else "launching"}], event
         requested = host.action("operation.cancel", id=job)["data"]
         assert requested["cancel_requested"] and requested["state"] == "running", requested
     finally:
         os.close(directory)
-    data = receipt(host.follow(job), "job")
+    result = host.follow(job)
+    if create:
+        assert result["status"] == "ok" and result["data"]["execution"] is None, result
+        record = host.action("process.observe", target="reserved")["data"]
+        assert record["id"] == result["data"]["process"] and record["state"] == "created"
+        return
+    data = receipt(result, "job")
     assert host.action("wait", target=data["execution"])["data"]["exit_code"] == 27
 
 
@@ -110,6 +141,10 @@ def verify_saved(saved):
 
 
 def rejected(host):
+    failed = host.action("process.create", command=["true"], expect="error",
+                         cwd=str(Path.home() / "absent"))
+    assert failed["error"]["cli_status"] == 125 and failed["error"]["phase"] == "process.create", failed
+    assert "process" not in failed["data"]
     failed = host.action("process.launch", mode="job", argv=["true"], expect="error",
                          cwd=str(Path.home() / "absent"))
     assert failed["error"]["code"] == "command_error" and failed["error"]["phase"] == "prepare"
@@ -128,7 +163,9 @@ def rejected(host):
 client = Client("--control")
 try:
     rejected(client)
+    creation(client)
     modes(client)
+    cancel_after_admission(client, create=True)
     cancel_after_admission(client)
     rollback()
     saved_refs = detached(client)

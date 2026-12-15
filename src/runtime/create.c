@@ -17,6 +17,10 @@ int backmux_create_process(const struct backmux_invocation *inv, const struct ba
     if (backmux_reserve_run_id(store, opts->argv[0], opts->argc, opts->argv, cwd, created, id) != 0) goto failed;
 
     int rc = 125, lock = backmux_store_lock(store->record_dir);
+    if (lock < 0) {
+        backmux_abort_run_reservation(store, id);
+        goto failed;
+    }
     if (backmux_checked_snprintf(log, sizeof(log), "%s/%s.log", store->log_dir, id) != 0) goto release;
     struct backmux_run_record r;
     backmux_record_init_running(&r, id, log, 0, 0, 0, 0, created);
@@ -70,6 +74,8 @@ release:
     backmux_store_unlock(lock);
     backmux_abort_run_reservation(store, id);
     if (!rc) {
+        if (opts->publication) opts->publication->publish(opts->publication->context, &r, false);
+        if (opts->suppress_launch_id) return 0;
         puts(id);
         return ferror(stdout) ? 125 : 0;
     }

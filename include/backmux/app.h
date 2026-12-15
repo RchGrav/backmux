@@ -43,10 +43,10 @@ int bm_layout_list(bm_layout_emit emit, void *context, char **table);
  * array through bm_launch_start. The callback borrows the publication for
  * one call, after record and index publication and before exit processing. */
 struct bm_launch_request {
-    const char *store, *name, *host, *restart, *policy, *network;
+    const char *store, *name, *host, *restart, *policy, *network, *working;
     char **argv, **env, **secrets, **mounts, **tmpfs, **ports;
     int cols, rows;
-    bool tty, interactive, split_output, wait, auto_remove, sandbox, read_only, allow_system;
+    bool tty, interactive, split_output, wait, auto_remove, sandbox, read_only, allow_system, create;
 };
 struct bm_launch_publication {
     const char *store, *process, *execution, *run_id;

@@ -66,14 +66,14 @@ impl Operation {
 
     // An isolated launcher owns rollback through publication. Order its
     // admission with cancellation, then preserve the final receipt or error.
-    pub(super) fn admit_launch(&self) -> bool {
+    pub(super) fn admit_launch(&self, phase: &str) -> bool {
         let mut state = self.state.lock().unwrap();
         if state.cancelled || state.closing {
             return false;
         }
         state.launch_admitted = true;
         drop(state);
-        self.update(json!({"phase":"launching"}));
+        self.update(json!({"phase":phase}));
         true
     }
 

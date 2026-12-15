@@ -33,10 +33,7 @@ int backmux_cli_main(int argc, char **argv) {
     if (docker) {
         int run_rc = backmux_cli_docker_run_words(argc, argv, &argc, &argv, &workdir);
         if (run_rc) return run_rc;
-        if (workdir && chdir(workdir) != 0) {
-            fprintf(stderr, "backmux: cannot use working directory %s: %s\n", workdir, strerror(errno));
-            return 125;
-        }
+        if (cli_enter_workdir(workdir)) return 125;
     }
 
     int argi = 1;

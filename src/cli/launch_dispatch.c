@@ -198,6 +198,12 @@ bool cli_parse_shell_verb(int argc, char **argv, int *argi, struct cli_run_optio
     return false;
 }
 
+int cli_enter_workdir(const char *workdir) {
+    if (!workdir || chdir(workdir) == 0) return 0;
+    fprintf(stderr, "backmux: cannot use working directory %s: %s\n", workdir, strerror(errno));
+    return 125;
+}
+
 void cli_launch_store(const struct backmux_invocation *inv, bool requested_system, int argc, char **argv,
                       struct backmux_store *store) {
     if (backmux_ensure_start_store_for_command(inv, requested_system, false, NULL, argc, argv, store) != 0) {

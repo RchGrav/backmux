@@ -198,7 +198,7 @@ impl Config {
         let mut lines = Vec::new();
         if group == "cli" {
             let verbs = if self.verbs.is_empty() {
-                BASIC.iter().copied().collect::<Vec<_>>()
+                BASIC.to_vec()
             } else {
                 self.verbs.iter().map(String::as_str).collect()
             };

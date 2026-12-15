@@ -36,6 +36,7 @@ static int count(char *const *items) {
 int bm_launch_start(const struct bm_launch_request *q, void *context) {
     backmux_capture_self_exe_fd();
     bm_history_register_spawner(backmux_acp_sandbox_spawn);
+    if (cli_enter_workdir(q->working)) return 125;
     struct cli_run_options run = {
         .detach = true, .wait = q->wait, .interactive = q->interactive, .tty = q->tty,
         .auto_remove = q->auto_remove, .name = q->name, .host = q->host,
@@ -71,5 +72,6 @@ int bm_launch_start(const struct bm_launch_request *q, void *context) {
     opts.publication = &publication;
     opts.suppress_launch_id = true;
     opts.split_output = q->split_output;
-    return cli_start_program(&inv, &store, opts, false);
+    opts.working = q->working;
+    return cli_start_program(&inv, &store, opts, q->create);
 }

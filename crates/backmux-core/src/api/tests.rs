@@ -321,9 +321,13 @@ fn local_discovery_describes_the_method_and_rejects_silent_defaults() {
 fn result_links_supply_required_inputs_for_visible_actions() {
     let config = Config {
         control: true,
-        verbs: vec!["run".into(), "acp".into(), "layout".into()],
+        verbs: vec!["run".into(), "acp".into(), "layout".into(), "create".into()],
         ..Config::default()
     };
+    let create = config.describe_action("process.create").unwrap();
+    assert_eq!(create["resultLinks"], json!([
+        {"action":"process.observe","lifetime":"process","arguments":{"target":"data.process"}}
+    ]));
     let launch = config.describe_action("process.launch").unwrap();
     assert_eq!(
         launch["resultLinks"][0],

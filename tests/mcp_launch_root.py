@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from mcp_driver import Client
+from mcp_driver import Client, cli
 
 assert os.geteuid() == 0
 assert Path(os.environ["BACKMUX_TEST_SYSTEM_STATE_DIR"]).parent == Path(os.environ["TEST_ROOT"])
@@ -28,6 +28,12 @@ try:
     removed = owner.action("process.launch", mode="job", argv=["sh", "-c", "exit 52"], rm=True)["data"]
     assert system["system_store"] and removed["system_store"] and not personal["system_store"]
     assert system["execution"]["store"] != personal["execution"]["store"]
+    for reference, command in ((personal, ["sh", str(program)]), (system, ["true"])):
+        created = owner.action("process.create", command=command)["data"]
+        assert created["store"] == reference["execution"]["store"], created
+        assert created["system_store"] == reference["system_store"], created
+        observed = owner.action("process.observe", target=created["process"])["data"]
+        assert observed["store"] == created["store"] and observed["execution"] is None, observed
     for receipt in (personal, system):
         obs = owner.action("process.observe", target=receipt["target"])["data"]
         assert obs["execution"] == receipt["execution"], obs

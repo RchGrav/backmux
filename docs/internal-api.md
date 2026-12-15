@@ -22,7 +22,7 @@ A method count alone cannot measure process launches.
 | 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Check remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
 | 2. Discovery | The action catalog supplies schemas, examples and descriptions. Selected actions describe result lifetimes and [related calls](mcp.md#reuse-a-result). Session aliases inherit those links. Accepted operations include the next read request. | Describe additional result variants and permissions. Repeat the discovery measurements. |
 | 3. Console transaction | Local step, input, screen waits, capture and resize use the broker directly. The CLI and the service share saved screen matching and rendering. | Move the remaining CLI request encoding into the same service. Check older brokers, public records and reconnects. |
-| 4. Launch and wait | A detached launch returns an execution reference at publication. Exit waits use record and process events. | Extend publication receipts to recall, creation and agent launches where applicable. Verify remote recovery separately. |
+| 4. Launch and wait | Creation returns a record identity. A detached launch returns an execution reference at publication. Exit waits use record and process events. | Extend publication receipts to start, recall and agent launches. Verify remote recovery separately. |
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
 | 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
 
@@ -100,7 +100,10 @@ The worker may still be finishing. The caller cannot resume that operation ID on
 - The [application header](../include/backmux/app.h) specifies borrowing and destruction for the C interfaces.
 - The [MCP guide](mcp.md) describes the wire format, access modes and connection limits.
 
-The [launch service](../crates/backmux-core/src/api/launch.rs) accepts an owned plan through `Host::launch`.
+The [launch service](../crates/backmux-core/src/api/launch.rs) accepts owned plans through `Host::create` and `Host::launch`.
+`Host::create` returns a store and process ID after the native creator commits the record and any required public index.
+Creation runs in the isolated worker because directory selection and invocation setup affect the process.
+The CLI prints the ID. The worker copies it directly from the committed record through the publication callback.
 The process actions `process.launch` and `sandbox.launch` with `kind=process` share that service.
 A [worker](../crates/backmux-app/src/launch.rs) receives the plan on a pipe.
 It isolates descriptor setup, signal handling, privilege changes and native launch failures from the host.

@@ -58,4 +58,7 @@ const char *cli_default_shell(char *buf, size_t n);
  * machine, or saved layout). Frees ctx->run before returning. */
 int cli_dispatch_launch(struct cli_launch_ctx *ctx);
 
+/* Only the CLI or an isolated worker may change the process directory. */
+int cli_enter_workdir(const char *workdir);
+
 #endif /* BACKMUX_CLI_LAUNCH_DISPATCH_H */

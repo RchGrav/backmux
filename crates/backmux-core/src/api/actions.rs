@@ -128,13 +128,7 @@ impl Runner<'_> {
                 })));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
-            "process.create" => {
-                args.push("create".into());
-                if x["tty"] == true {
-                    args.push("-t".into())
-                }
-                options(&mut args, x, &[("name", "--name"), ("cwd", "-w")]);
-            }
+            "process.create" => return self.create_action(x),
             "process.list" => {
                 if let Some(result) = self.process_list(x)? {
                     return Ok(result);
@@ -372,7 +366,7 @@ impl Runner<'_> {
             }
             "record.show" | "remote.check" => out.json()?,
             "process.list" | "record.list" => json!({"records":out.json()?}),
-            "agent.start" | "process.create" | "pane.open" => {
+            "agent.start" | "pane.open" => {
                 let Some(id) =
                     parse_started_id(&out.stdout).or_else(|| parse_started_id(&out.stderr))
                 else {

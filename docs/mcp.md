@@ -85,6 +85,7 @@ Use the same machine and store. Check the action's prerequisites before calling 
 | `operation` | On the same host until the host closes or evicts the completed operation. |
 | `search` | On the same host until the search or host closes. Use the latest cursor after an edit. |
 | `execution` | Across connections while the store retains evidence for that execution. |
+| `process` | While the process record exists in the same store. A later start can replace its execution. |
 | `recording` | Across connections while the referenced recording remains available. |
 | `session` | While the broker's recorded session segment remains available. |
 | `layout` | A name selects the current saved layout. Renaming or replacing the layout can change the result. |
@@ -185,6 +186,14 @@ To stop the work, call `operation.cancel` or `recording.search.close` with its h
 A notification cannot interrupt a synchronous command.
 
 Operations belong to one connection. The broker keeps up to 64 operations, including up to 16 active ones. It discards the oldest completed entry when space is needed. Cancelling a command can leave a managed program running. Check its record before issuing another launch.
+
+## Create a process before starting it
+
+`process.create` saves a command and returns `data.store` and `data.process` after publication.
+`data.target` contains the same process ID. The initial state is `created` and `data.execution` is null.
+Use `process.start` with that ID to start the program. Use `process.observe` to read its current execution.
+For a background creation, the `creating` event means the worker can finish even after cancellation.
+Read the final operation result before deciding whether to repeat the request.
 
 ## Resume an exit wait
 

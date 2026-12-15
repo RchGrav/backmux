@@ -29,6 +29,14 @@ Paths below are relative to `crates/backmux-core/src/`. This inventory comes fro
 
 For each converted path, compare the native and Model Context Protocol (MCP) results, add discovery metadata and test failure cases. Include Docker syntax and bmux where applicable. Distinguish a reader cancellation from cancelling the operation itself.
 
+## Process creation checkpoint
+
+`Host::create` and `process.create` now receive the store and process ID directly at publication. No execution exists until start. The isolated worker calls the native creator and shares the CLI working directory check. Record creation stops if the store lock fails.
+
+The Linux run passed 48 Rust API tests and four local shell suites. The offline container passed four suites, including root and personal store selection. These runs overlap. Cases included terminal and nonterminal records, name conflicts, a missing directory, exact arguments, cancellation during creation and starting a retained command. The Rust test compiler needed a retry with `RUST_MIN_STACK=33554432`. `make lint` passed. Strict Clippy reported 11 diagnostics outside the changed paths.
+
+Next, align `process.start` and `process.restart` with native publication. Preserve the existing successful no-op when starting a running process. Keep the earlier inventory as the baseline.
+
 ## Deferred agent interface and sandbox work
 
 The [Linux compatibility report](../docs/acp-compatibility.md) covers 47 installed Agent Client Protocol (ACP) adapters that initialized. Live tests created 21 sessions. Sixteen list calls and ten load calls succeeded. Twelve adapters completed text, context, read and edit checks. Nine answered `access.self` through MCP. These were isolated projects with a selected provider. They do not establish native account support.

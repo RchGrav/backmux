@@ -1,7 +1,9 @@
 //! Single-use native launch adapter. No other host threads or service
 //! descriptors are present when the launcher changes process-wide state.
 use backmux_core::api::{
-    launch::{LaunchMode, LaunchReceipt, Request, MAX_REQUEST, WORKER},
+    launch::{
+        CreateReceipt, LaunchMode, LaunchPlan, LaunchReceipt, Plan, Request, MAX_REQUEST, WORKER,
+    },
     ExecutionRef,
 };
 use libc::{c_char, c_int, c_void};
@@ -30,6 +32,7 @@ struct NativeLaunch {
     restart: *const c_char,
     policy: *const c_char,
     network: *const c_char,
+    working: *const c_char,
     argv: *mut *mut c_char,
     env: *mut *mut c_char,
     secrets: *mut *mut c_char,
@@ -46,6 +49,7 @@ struct NativeLaunch {
     sandbox: bool,
     read_only: bool,
     allow_system: bool,
+    create: bool,
 }
 
 #[repr(C)]
@@ -103,13 +107,29 @@ impl Buffers {
 fn invoke(request: Request) -> Option<c_int> {
     request.validate().ok()?;
     let mut b = Buffers::default();
-    let p = request.plan;
-    let mut mode = p.mode;
-    let sandbox = request.isolation.as_ref().is_some_and(|i| i.enabled());
-    let isolation = request.isolation.unwrap_or_default();
+    let (p, isolation, create) = match request.plan {
+        Plan::Create(plan) => {
+            let mode = if plan.tty {
+                LaunchMode::Pty
+            } else {
+                LaunchMode::Job
+            };
+            let mut p = LaunchPlan::new(mode, plan.command);
+            p.cwd = plan.cwd;
+            p.name = plan.name;
+            (p, None, true)
+        }
+        Plan::Launch { plan, isolation } => (*plan, isolation, false),
+    };
+    let mode = p.mode;
+    let mut execution = (!create).then_some(mode);
+    let sandbox = isolation.as_ref().is_some_and(|i| i.enabled());
+    let isolation = isolation.unwrap_or_default();
     let assignment = |(k, v): (String, String)| format!("{k}={v}");
     let q = NativeLaunch {
         store: b.string(Some(request.store.id()))?,
+        create,
+        working: b.string(if create { p.cwd.as_deref() } else { None })?,
         name: b.string(p.name.as_deref())?,
         host: b.string(p.host.as_deref())?,
         restart: b.string(p.restart.as_deref())?,
@@ -125,14 +145,14 @@ fn invoke(request: Request) -> Option<c_int> {
         rows: p.rows.unwrap_or(0).into(),
         tty: mode == LaunchMode::Pty,
         interactive: mode == LaunchMode::Pipe,
-        split_output: matches!(mode, LaunchMode::Pipe | LaunchMode::Job),
+        split_output: create || matches!(mode, LaunchMode::Pipe | LaunchMode::Job),
         wait: mode == LaunchMode::Job || p.track_exit,
         auto_remove: p.rm,
         sandbox,
         read_only: isolation.read_only,
         allow_system: request.allow_system,
     };
-    Some(unsafe { bm_launch_start(&q, ptr::addr_of_mut!(mode).cast()) })
+    Some(unsafe { bm_launch_start(&q, ptr::addr_of_mut!(execution).cast()) })
 }
 
 pub fn worker() -> c_int {
@@ -157,9 +177,17 @@ pub fn worker() -> c_int {
     1
 }
 
-unsafe fn receipt(mode: LaunchMode, p: &Publication) -> Option<LaunchReceipt> {
+unsafe fn receipt(mode: Option<LaunchMode>, p: &Publication) -> Option<Vec<u8>> {
     let id = |s| CStr::from_ptr(s).to_str().ok().map(String::from);
-    Some(LaunchReceipt {
+    let Some(mode) = mode else {
+        return serde_json::to_vec(&CreateReceipt {
+            store: id(p.store)?.try_into().ok()?,
+            process: id(p.process)?.try_into().ok()?,
+            system_store: p.system_store,
+        })
+        .ok();
+    };
+    serde_json::to_vec(&LaunchReceipt {
         mode,
         execution: ExecutionRef {
             store: id(p.store)?.try_into().ok()?,
@@ -176,16 +204,15 @@ unsafe fn receipt(mode: LaunchMode, p: &Publication) -> Option<LaunchReceipt> {
         split_output: p.split_output,
         system_store: p.system_store,
     })
+    .ok()
 }
 
 // The committed record exists even if the caller disconnects. Suppress
 // SIGPIPE on this write so the launcher can release its exit writer.
 #[no_mangle]
 unsafe extern "C" fn bm_launch_published(context: *mut c_void, publication: *const Publication) {
-    let Some(data) = receipt(*context.cast::<LaunchMode>(), &*publication) else {
+    let Some(bytes) = receipt(*context.cast::<Option<LaunchMode>>(), &*publication) else {
         return;
     };
-    if let Ok(bytes) = serde_json::to_vec(&data) {
-        backmux_channel_write(libc::STDOUT_FILENO, bytes.as_ptr().cast(), bytes.len());
-    }
+    backmux_channel_write(libc::STDOUT_FILENO, bytes.as_ptr().cast(), bytes.len());
 }

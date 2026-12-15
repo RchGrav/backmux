@@ -14,6 +14,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+const CREATE: &str = "process.create";
 const ACTION: &str = "process.launch";
 pub const MAX_REQUEST: usize = 8 * 1024 * 1024;
 pub const WORKER: &str = "backmux-launch-worker-v1";
@@ -168,24 +169,65 @@ impl Isolation {
     }
 }
 
+/// Reserve a process identity without creating an execution.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePlan {
+    pub command: Vec<String>,
+    pub name: Option<String>,
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub tty: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateReceipt {
+    pub store: StoreRef,
+    pub process: ProcessRef,
+    pub system_store: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Plan {
+    Create(CreatePlan),
+    Launch {
+        plan: Box<LaunchPlan>,
+        isolation: Option<Isolation>,
+    },
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub store: StoreRef,
     pub allow_system: bool,
-    pub plan: LaunchPlan,
-    pub isolation: Option<Isolation>,
+    pub plan: Plan,
 }
 
 impl Request {
     pub fn validate(&self) -> Result<(), Reply> {
-        self.plan.validate()?;
-        if self
-            .isolation
-            .as_ref()
-            .is_some_and(|i| i.sandbox == Some(false))
-        {
-            return Err(invalid("Use process.launch to launch without isolation."));
+        match &self.plan {
+            Plan::Create(p) => {
+                if p.command.first().is_none_or(String::is_empty)
+                    || p.name
+                        .as_ref()
+                        .is_some_and(|n| n.is_empty() || n.starts_with('-'))
+                    || p.cwd.as_ref().is_some_and(String::is_empty)
+                {
+                    return Err(Reply::fail(
+                        "invalid_operand",
+                        "Check the program name, record name and working directory.",
+                        CREATE,
+                    ));
+                }
+            }
+            Plan::Launch { plan, isolation } => {
+                plan.validate()?;
+                if isolation.as_ref().is_some_and(|i| i.sandbox == Some(false)) {
+                    return Err(invalid("Use process.launch to launch without isolation."));
+                }
+            }
         }
         Ok(())
     }
@@ -213,17 +255,22 @@ fn invalid(message: &str) -> Reply {
     Reply::fail("invalid_launch", message, "validate")
 }
 
-fn unknown() -> Reply {
+fn unknown(action: &str) -> Reply {
     let mut error = Reply::fail(
         "launch_unknown",
-        "Backmux could not confirm publication. Check the process list before launching again.",
-        ACTION,
+        "Backmux could not confirm publication. Check the process list before trying again.",
+        action,
     );
     error.body["next"] = json!({"action":"process.list","arguments":{"all":true}});
     error
 }
 
 impl Host {
+    pub fn create(&mut self, plan: CreatePlan) -> Result<CreateReceipt, Reply> {
+        self.refresh_mask()?;
+        Runner::new(&self.config, Some(&self.masker)).create(plan)
+    }
+
     pub fn launch(&mut self, plan: LaunchPlan) -> Result<LaunchReceipt, Reply> {
         self.refresh_mask()?;
         Runner::new(&self.config, Some(&self.masker)).launch(plan, None)
@@ -231,6 +278,33 @@ impl Host {
 }
 
 impl Runner<'_> {
+    pub(super) fn create_action(&self, args: &Value) -> Result<Reply, Reply> {
+        let plan = CreatePlan::deserialize(args).map_err(|_| {
+            Reply::fail(
+                "invalid_operand",
+                "Check the process creation arguments.",
+                CREATE,
+            )
+        })?;
+        let receipt = self.create(plan)?;
+        let mut data = json!(receipt);
+        data["target"] = json!(receipt.process);
+        data["mode"] = Value::Null;
+        data["state"] = json!("created");
+        data["execution"] = Value::Null;
+        Ok(Reply::ok(data))
+    }
+
+    fn create(&self, plan: CreatePlan) -> Result<CreateReceipt, Reply> {
+        self.publish(Plan::Create(plan), |r: &CreateReceipt, req| {
+            if r.system_store {
+                req.allow_system
+            } else {
+                req.store == r.store
+            }
+        })
+    }
+
     pub(super) fn launch_action(
         &self,
         args: &Value,
@@ -250,29 +324,58 @@ impl Runner<'_> {
         plan: LaunchPlan,
         isolation: Option<Isolation>,
     ) -> Result<LaunchReceipt, Reply> {
+        let mode = plan.mode;
+        self.publish(
+            Plan::Launch {
+                plan: Box::new(plan),
+                isolation,
+            },
+            |r: &LaunchReceipt, req| {
+                r.mode == mode
+                    && if r.system_store {
+                        req.allow_system
+                    } else {
+                        req.store == r.execution.store
+                    }
+            },
+        )
+    }
+
+    fn publish<R: serde::de::DeserializeOwned>(
+        &self,
+        plan: Plan,
+        verify: impl FnOnce(&R, &Request) -> bool,
+    ) -> Result<R, Reply> {
         let cfg = self.config;
+        let (action, verb, admin) = match &plan {
+            Plan::Create(_) => (CREATE, "create", false),
+            Plan::Launch { plan, isolation } => {
+                let verb = match plan.mode {
+                    LaunchMode::Pty => "detach",
+                    LaunchMode::Pipe | LaunchMode::Job => "run",
+                    LaunchMode::Service => "server",
+                };
+                (ACTION, verb, isolation.is_some())
+            }
+        };
         let denied = || {
             Reply::fail(
                 "access_denied",
-                "This session cannot launch that process.",
-                ACTION,
+                "This session cannot perform that process operation.",
+                action,
             )
         };
-        cfg.action(ACTION).map_err(|_| denied())?;
-        let verb = match plan.mode {
-            LaunchMode::Pty => "detach",
-            LaunchMode::Pipe | LaunchMode::Job => "run",
-            LaunchMode::Service => "server",
-        };
+        cfg.action(action).map_err(|_| denied())?;
         cfg.check(&[verb.into()]).map_err(|_| denied())?;
-        if isolation.is_some() && !cfg.admin() {
+        if admin && !cfg.admin() {
             return Err(denied());
         }
+        let unknown = || unknown(action);
         let unavailable = || {
             Reply::fail(
                 "unavailable",
                 "The local launch service is unavailable.",
-                ACTION,
+                action,
             )
         };
         let worker = START.get().ok_or_else(unavailable)?;
@@ -282,7 +385,6 @@ impl Runner<'_> {
             store,
             allow_system: cfg.system_processes && !cfg.caller_sandbox.sandboxed,
             plan,
-            isolation,
         };
         request.validate()?;
         let bytes =
@@ -295,17 +397,22 @@ impl Runner<'_> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(dir) = request
-            .plan
-            .cwd
-            .as_deref()
-            .map(Path::new)
-            .or(cfg.caller_sandbox.cwd.as_deref())
-        {
+        let cwd = match &request.plan {
+            // Creation shares the CLI workdir check inside the worker.
+            Plan::Create(_) => None,
+            Plan::Launch { plan, .. } => plan.cwd.as_deref(),
+        };
+        if let Some(dir) = cwd.map(Path::new).or(cfg.caller_sandbox.cwd.as_deref()) {
             cmd.current_dir(dir);
         }
-        if self.operation.is_some_and(|op| !op.admit_launch()) {
-            return Err(Reply::fail("cancelled", "Cancelled before launch.", ACTION));
+        if self.operation.is_some_and(|op| {
+            !op.admit_launch(if action == CREATE {
+                "creating"
+            } else {
+                "launching"
+            })
+        }) {
+            return Err(Reply::fail("cancelled", "Cancelled before launch.", action));
         }
         // Once admitted, allow the worker to commit or roll back. Killing it
         // between fork and publication could strand an unrecorded process.
@@ -338,13 +445,10 @@ impl Runner<'_> {
                 image: None,
                 metadata: None,
             }
-            .checked(ACTION)?;
+            .checked(action)?;
         }
-        let receipt: LaunchReceipt = serde_json::from_slice(&out).map_err(|_| unknown())?;
-        if (receipt.system_store && !request.allow_system)
-            || (!receipt.system_store && request.store != receipt.execution.store)
-            || receipt.mode != request.plan.mode
-        {
+        let receipt = serde_json::from_slice(&out).map_err(|_| unknown())?;
+        if !verify(&receipt, &request) {
             return Err(unknown());
         }
         Ok(receipt)
