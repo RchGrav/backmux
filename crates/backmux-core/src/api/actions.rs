@@ -66,6 +66,11 @@ impl Runner<'_> {
                 }
             }
         }
+        if let Some(action) = super::launch::Termination::from_action(name) {
+            if x["target"].is_object() || self.local_processes(&field("target")).is_some() {
+                return self.termination_action(action, &x["target"]);
+            }
+        }
         if let Some(reply) = self.machine_action(name, x) {
             return reply;
         }
@@ -207,17 +212,6 @@ impl Runner<'_> {
                 return Ok(Reply::ok(json!(
                     self.remove_process(action, &field("target"))?
                 )));
-            }
-            "process.end" | "process.stop" | "process.kill"
-                if x["target"].is_object() || self.local_processes(&field("target")).is_some() =>
-            {
-                use super::launch::Termination;
-                let action = match name {
-                    "process.end" => Termination::End,
-                    "process.stop" => Termination::Stop,
-                    _ => Termination::Kill,
-                };
-                return self.termination_action(action, &x["target"]);
             }
             "process.start" | "process.restart" | "process.recall"
                 if !field("target").contains('@') =>

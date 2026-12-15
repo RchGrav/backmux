@@ -1,6 +1,7 @@
 //! The native registry supplies a command for the owning machine. Keep
 //! request data on stdin and retain ownership of the transport process group.
 pub(super) mod stream;
+mod termination;
 use super::{
     native::{Output, Runner},
     Reply,
@@ -25,6 +26,13 @@ impl Runner<'_> {
             data["target"] = json!(format!("{target}@{owner}"));
         }
         data["machine"] = json!(owner);
+        if matches!(
+            reply.body["next"]["action"].as_str(),
+            Some("process.observe" | "wait")
+        ) && reply.body["next"]["arguments"].is_object()
+        {
+            reply.body["next"]["arguments"]["machine"] = json!(owner);
+        }
     }
 
     pub(crate) fn peer_command(&self, machine: &str) -> Result<Option<Command>, Reply> {
@@ -86,19 +94,24 @@ impl super::Host {
         background: bool,
     ) -> Result<Option<Reply>, super::Error> {
         use super::catalog::invalid;
+        let termination = super::launch::Termination::from_action(name);
         let history = matches!(name, "logs.read" | "logs.search" | "message.received");
         let details = matches!(
             name,
             "process.info" | "process.inspect" | "process.top" | "process.stats" | "process.ports"
         );
-        let qualified =
-            if history || details || action["group"] == "tui" || name == "process.observe" {
-                args["target"]
-                    .as_str()
-                    .and_then(|token| token.split_once('@'))
-            } else {
-                None
-            };
+        let qualified = if history
+            || details
+            || termination.is_some()
+            || action["group"] == "tui"
+            || name == "process.observe"
+        {
+            args["target"]
+                .as_str()
+                .and_then(|token| token.split_once('@'))
+        } else {
+            None
+        };
         let (machine, target) = match (qualified, args["machine"].as_str()) {
             (Some(_), Some(_)) if action["group"] == "tui" => {
                 return Ok(Some(Reply::fail(
@@ -121,18 +134,6 @@ impl super::Host {
         }
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         runner.stream_masker = Some(&self.masker);
-        let command = match runner.peer_command(machine) {
-            Ok(Some(command)) => command,
-            Ok(None) if target.is_some() && (history || details) => return Ok(None),
-            Ok(None) => {
-                return Ok(Some(Reply::fail(
-                    "peer_unavailable",
-                    "A registered machine command is required for remote MCP.",
-                    "peer",
-                )))
-            }
-            Err(r) => return Ok(Some(r)),
-        };
         let mut request = args.clone();
         request.as_object_mut().unwrap().remove("machine");
         if let Some(token) = target {
@@ -143,15 +144,49 @@ impl super::Host {
                 Ok(wait) => wait.map(|w| w.wanted),
                 Err(r) => return Ok(Some(r)),
             }
+        } else if termination.is_some() && args["target"].is_object() {
+            match serde_json::from_value::<super::ExecutionRef>(args["target"].clone()) {
+                Ok(reference) => Some(reference),
+                Err(_) => {
+                    return Ok(Some(Reply::fail(
+                        "invalid_target",
+                        "Use a valid execution reference.",
+                        "resolve",
+                    )))
+                }
+            }
         } else {
             None
+        };
+        let unavailable = |mut reply: Reply| {
+            if let Some(reference) = &execution {
+                reference.identify(&mut reply);
+            }
+            runner.identify_owner(&mut reply, machine);
+            Ok(Some(reply))
+        };
+        let command = match runner.peer_command(machine) {
+            Ok(Some(command)) => command,
+            Ok(None) if target.is_some() && (history || details || termination.is_some()) => {
+                return Ok(None)
+            }
+            Ok(None) => {
+                return unavailable(Reply::fail(
+                    "peer_unavailable",
+                    "A registered machine command is required for remote MCP.",
+                    "peer",
+                ))
+            }
+            Err(r) => return unavailable(r),
         };
         let follow = name == "logs.read" && request["follow"] == true;
         let owner = machine.to_owned();
         let operation = name.to_owned();
         let expected = execution.clone();
         let run = move |job: &Runner<'_>| {
-            let result = if follow {
+            let result = if let Some(action) = termination {
+                job.terminate_owner(command, &owner, action, request, expected.as_ref())
+            } else if follow {
                 job.follow_owner(command, &owner, request)
             } else if operation == "logs.read" {
                 job.snapshot_owner(command, request)
@@ -164,7 +199,8 @@ impl super::Host {
             };
             let mut reply = result.unwrap_or_else(|error| error);
             if let Some(reference) = expected {
-                if reply.body["status"] == "ok"
+                if termination.is_none()
+                    && reply.body["status"] == "ok"
                     && reply.body["data"]["execution"] != json!(reference)
                 {
                     reply = Reply::fail(
@@ -174,7 +210,11 @@ impl super::Host {
                     );
                 }
                 if reply.body["status"] != "ok" {
-                    reply.body["data"]["execution"] = json!(reference);
+                    if termination.is_some() {
+                        reference.identify(&mut reply);
+                    } else {
+                        reply.body["data"]["execution"] = json!(reference);
+                    }
                 }
             }
             if reply.body["status"] == "ok" {

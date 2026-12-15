@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Transport(Arc<Mutex<Child>>);
+pub(super) struct Transport(Arc<Mutex<Child>>);
 impl Drop for Transport {
     fn drop(&mut self) {
         let mut child = self.0.lock().unwrap();
@@ -53,7 +53,10 @@ impl Runner<'_> {
         Reply::fail("peer_unavailable", &detail, "peer")
     }
 
-    fn connect_owner(&self, mut command: Command) -> Result<(Connection, Transport), Reply> {
+    pub(super) fn connect_owner(
+        &self,
+        mut command: Command,
+    ) -> Result<(Connection, Transport), Reply> {
         let wake = Notification::new().map_err(|e| self.connection_error(e))?;
         if let Some(op) = self.operation {
             let signal = wake.sender();
@@ -120,7 +123,7 @@ impl Runner<'_> {
         ))
     }
 
-    fn owner_failure(&self, mut body: Value) -> Reply {
+    pub(super) fn owner_failure(&self, mut body: Value) -> Reply {
         if !matches!(
             body["status"].as_str(),
             Some("error" | "cancelled" | "timeout")

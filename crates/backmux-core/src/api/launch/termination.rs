@@ -12,7 +12,13 @@ pub enum Termination {
 }
 
 impl Termination {
-    pub(super) fn route(self) -> (&'static str, &'static str) {
+    pub(in crate::api) fn from_action(name: &str) -> Option<Self> {
+        [Self::End, Self::Stop, Self::Kill]
+            .into_iter()
+            .find(|action| action.route().0 == name)
+    }
+
+    pub(in crate::api) fn route(self) -> (&'static str, &'static str) {
         match self {
             Self::End => ("process.end", "end"),
             Self::Stop => ("process.stop", "stop"),
@@ -45,7 +51,7 @@ pub struct TerminationResult {
     pub status: i32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct TerminationReceipt {
     pub action: Termination,
     pub store: StoreRef,
@@ -138,7 +144,14 @@ impl Runner<'_> {
         target: TerminationTarget,
     ) -> Result<TerminationReceipt, Reply> {
         let (phase, _) = action.route();
-        let (record, system_store) = self.termination_record(action, &target)?;
+        let (record, system_store) =
+            self.termination_record(action, &target)
+                .map_err(|mut error| {
+                    if let TerminationTarget::Execution(wanted) = &target {
+                        wanted.identify(&mut error);
+                    }
+                    error
+                })?;
         let request = TerminationRequest {
             action,
             system_store,
@@ -146,16 +159,22 @@ impl Runner<'_> {
             process: record.id.clone(),
             execution_id: record.execution.as_ref().map(|e| e.id.clone()),
         };
-        let (result, output) = self.publish(
-            Plan::Terminate(request.clone()),
-            move |r: &TerminationResult, _| r.request == request,
-        ).map_err(|mut error| {
-            if error.body["error"]["code"] == "termination_unknown" || error.body["error"]["code"] == "reader_failed" {
-                error.body["data"] = json!({"process":record.id,"store":record.store,"execution":record.execution});
-                error.body["next"] = json!({"action":"process.observe","arguments":{"target":record.id}});
-            }
-            error
-        })?;
+        let (result, output) = self
+            .publish(
+                Plan::Terminate(request.clone()),
+                move |r: &TerminationResult, _| r.request == request,
+            )
+            .map_err(|mut error| {
+                error.body["data"] =
+                    json!({"process":record.id,"store":record.store,"execution":record.execution});
+                if error.body["error"]["code"] == "termination_unknown"
+                    || error.body["error"]["code"] == "reader_failed"
+                {
+                    error.body["next"] =
+                        json!({"action":"process.observe","arguments":{"target":record.id}});
+                }
+                error
+            })?;
         let mut receipt = TerminationReceipt {
             action,
             system_store,
@@ -225,7 +244,7 @@ fn changed(phase: &str, wanted: &ExecutionRef) -> Reply {
         phase,
     );
     err.body["error"]["cli_status"] = json!(12);
-    err.body["data"] = json!({"execution":wanted,"process":wanted.process,"store":wanted.store});
+    wanted.identify(&mut err);
     err.body["next"] = json!({"action":"wait","arguments":{"target":wanted}});
     err
 }

@@ -49,6 +49,8 @@ def termination(host):
     ended = host.linked_action("process.launch", disposable, "process.end", "execution")
     missing = host.action("process.observe", target="disposable", expect="error")
     assert missing["error"]["code"] == "not_found", missing
+    gone = host.action("process.end", target=disposable["data"]["execution"], expect="error")
+    assert gone["error"]["code"] == "not_found" and gone["data"]["execution"] == disposable["data"]["execution"]
     exit_result = host.linked_action("process.end", ended, "wait", "execution", when={"timeout_ms": 5000})
     assert exit_result["data"]["historical"] and exit_result["data"]["exit_code"] == 129, exit_result
 

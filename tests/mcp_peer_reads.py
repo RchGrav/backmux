@@ -6,6 +6,7 @@ import select
 
 from mcp_driver import cli
 from mcp_peer_stream import live_reads
+from mcp_peer_termination import peer_termination
 
 
 def peer_reads(client, env):
@@ -65,6 +66,7 @@ def peer_reads(client, env):
     restored_wait(client, env, remote, linked)
     cancel_peer_read(client)
     live_reads(client, env)
+    peer_termination(client, env)
     large_snapshots(client, env)
 
 
@@ -104,7 +106,7 @@ def restored_wait(client, env, snapshot, page):
     spec = json.loads(client.tool("backmux_describe", target="backmux", action="process.observe"))
     for link in spec["resultLinks"]:
         if link["action"] in ("process.end", "process.stop", "process.kill"):
-            assert link["scope"] == "local", link
+            assert link["optionalArguments"] == {"machine": "data.machine"}, link
     process_queries(client, selected)
     wanted = selected["data"]["execution"]
     assert wanted == snapshot["data"]["execution"]
@@ -162,6 +164,8 @@ def reassigned_owner(client, env, wanted):
         args = dict(machine="moving", target=wanted)
         original = client.action("wait", **args)
         client.action("remote.add", machine="moving", command=local)
+        refused = client.action("process.end", **args, expect="error")
+        assert refused["error"]["code"] == "store_changed" and refused["data"]["execution"] == wanted
         mismatch = client.action("wait", **args, expect="error")
         job = client.action("wait", **args, background=True, expect="accepted")
         for reply in (mismatch, client.follow(job["data"]["id"])):

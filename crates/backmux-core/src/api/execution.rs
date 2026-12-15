@@ -109,6 +109,15 @@ pub struct ExecutionRef {
     pub id: ExecutionId,
 }
 
+impl ExecutionRef {
+    pub(super) fn identify(&self, reply: &mut super::Reply) {
+        let data = &mut reply.body["data"];
+        data["execution"] = serde_json::json!(self);
+        data["process"] = serde_json::json!(self.process);
+        data["store"] = serde_json::json!(self.store);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Completion {
     pub code: u8,

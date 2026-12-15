@@ -446,3 +446,9 @@ Backmux send, wait, MCP step and peek confirmed matching execution references fo
 ### Next goal
 
 Check lifecycle failures against saved execution targets. Preserve the requested reference when a record disappears or the selected store changes. Test owner delivery and late cancellation before advertising remote termination links. Preserve the local-only scope until the remote outcome can be reported reliably.
+
+### Owner termination and recovery
+
+Registered owners resolve a name once before termination. The request and receipt must identify the same execution. Late cancellation preserves the receipt. A broken connection or mismatched receipt after dispatch returns termination_unknown with the owner and execution for follow-up. Local failures also retain explicit references. Local background acceptance by name still needs review.
+
+Backmux send, wait, MCP step and ruler images confirmed the owner references and local failure details. Six shell suites and 79 focused Rust tests passed. The skipped system store fixture passed separately in offline Podman. Both binaries built. Lint, diff checks and strict application Clippy passed. Strict core Clippy produced the same ten baseline diagnostics. Physical SSH and macOS remain unverified.

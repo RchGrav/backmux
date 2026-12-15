@@ -321,6 +321,11 @@ The host checks access and resolves the record. The isolated worker verifies the
 The worker captures native diagnostics separately from its structured result. A missing acknowledgement returns `termination_unknown`.
 MCP keeps `stdout`, `stderr` and `cli_status` for compatibility.
 
+A registered owner resolves a name and receives the resulting execution reference on the same connection.
+A caller with a saved reference can submit it directly. A late cancellation leaves the connection open for the receipt.
+A missing or mismatched success receipt produces `termination_unknown`. The host never resends the shutdown automatically.
+A saved reference survives missing records, store changes and connection failures.
+
 The signal helper compares the execution ID with the record used for delivery.
 The native batch operation keeps that ID through escalation. Broker requests confirm the console after connecting.
 Records without execution IDs cannot supply a durable reference.

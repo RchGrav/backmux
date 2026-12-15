@@ -323,7 +323,12 @@ Use `wait` with the saved reference to retrieve the earlier exit status when ava
 | `process.stop` | Send SIGTERM and allow ten seconds before escalating. |
 | `process.kill` | Send SIGKILL. If the process has already ended, report `not_running`. |
 
-The local reply includes `data.process`, `data.store`, `data.execution` and `data.already_inactive`.
+For a registered owner, pass `machine` with the reference. A qualified name such as `editor@box` selects the current launch on that owner.
+The host resolves a remote name before delivery. The owner must supply an execution reference.
+After `termination_unknown`, check the execution on that machine before deciding whether to repeat the request.
+A reverse link without a saved command retains the command path for qualified names.
+
+The native reply includes `data.process`, `data.store`, `data.execution` and `data.already_inactive`.
 The execution can be null for an older record or a process that has never started.
 A successful request does not supply the program’s exit code. Use `wait` if the process records exits.
 After the background operation reports `terminating`, cancellation can no longer prevent signal delivery.
