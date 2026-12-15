@@ -2,7 +2,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use crate::acp::archive_safe::{
     extract_and_verify, extract_and_verify_with_limits, parse_tar_listing_line,

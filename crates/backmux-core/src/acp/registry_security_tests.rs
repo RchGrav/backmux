@@ -3,7 +3,8 @@ use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use crate::acp::archive_safe::{extract_and_verify, validate_entry_path, ArchiveKind};
 use crate::acp::install::{install_agent, InstallOutcome, UNPINNED_PACKAGE_ERR};

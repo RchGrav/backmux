@@ -96,7 +96,7 @@ impl Edit {
 
 impl ChangedFile {
     pub(super) fn project(first: &Edit, last: &Edit) -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        static NEXT: crate::AtomicU64 = crate::AtomicU64::new(1);
         let net_text =
             first.new.is_some() && last.new.is_some() && !first.inferred && !last.inferred;
         let base = if net_text { first } else { last };

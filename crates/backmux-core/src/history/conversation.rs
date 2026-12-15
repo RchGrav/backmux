@@ -99,7 +99,7 @@ fn read(
         if let (Some(limit), Some(index)) = (limit, changed) {
             let text = &mut turns.0[index].text;
             if text.len() > 4096 {
-                text.truncate(text.floor_char_boundary(4096));
+                text.truncate(crate::agent_text::byte_limit(text, 4096));
                 text.shrink_to_fit();
             }
             if text.trim().is_empty() {

@@ -207,7 +207,7 @@ impl Read {
         let mut rows = vec![];
         for (hit, line) in &page.rows {
             let text = line.to_string_lossy();
-            let end = text.floor_char_boundary(16384.min(text.len()));
+            let end = crate::agent_text::byte_limit(&text, 16384);
             rows.push(json!({
                 "occurrence":occurrence(*hit),"line":hit.line.to_string(),
                 "kind":if hit.logical{"logical"}else{"screen"},

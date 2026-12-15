@@ -1,6 +1,11 @@
 //! `backmux-core`: Rust library and C ABI for the Backmux secrets vault,
 //! streaming secret masker, OAuth loopback relay, ACP broker, and MCP server.
 
+#[cfg(not(target_has_atomic = "64"))]
+pub(crate) use portable_atomic::AtomicU64;
+#[cfg(target_has_atomic = "64")]
+pub(crate) use std::sync::atomic::AtomicU64;
+
 pub mod acp;
 mod agent_text;
 mod executable;

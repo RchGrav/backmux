@@ -69,7 +69,7 @@ fn drain(
                 // Keep a bounded diagnostic for clients that read only the
                 // final error. Events still contain the full masked stream.
                 if channel == "stderr" && buf.len() < 4096 {
-                    let end = text.floor_char_boundary((4096 - buf.len()).min(text.len()));
+                    let end = crate::agent_text::byte_limit(&text, 4096 - buf.len());
                     buf.extend_from_slice(&text.as_bytes()[..end]);
                 }
                 op.update(json!({"stream":channel,"text":text}));

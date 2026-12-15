@@ -52,11 +52,11 @@ pub(crate) fn rpc_message(error: &serde_json::Value) -> String {
 pub(crate) fn diagnostic(message: Option<&str>, data: Option<&serde_json::Value>) -> String {
     fn clean(text: &str) -> String {
         // Bound both the temporary buffer and the displayed diagnostic.
-        let end = text.floor_char_boundary(2048.min(text.len()));
+        let end = crate::agent_text::byte_limit(text, 2048);
         let clean = crate::agent_text::sanitize_agent_text(&text[..end]);
         let mut out = clean.split_whitespace().collect::<Vec<_>>().join(" ");
         if end < text.len() || out.len() > 2048 {
-            out.truncate(out.floor_char_boundary(2045.min(out.len())));
+            out.truncate(crate::agent_text::byte_limit(&out, 2045));
             out.push('…');
         }
         out

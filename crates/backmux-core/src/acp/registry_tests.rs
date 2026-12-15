@@ -3,7 +3,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::AtomicU64;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::acp::install::{install_agent, sha256_file_hex, InstallOutcome};

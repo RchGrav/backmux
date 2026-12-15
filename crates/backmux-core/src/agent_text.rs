@@ -1,5 +1,22 @@
 //! Sanitize untrusted display text at ACP consumer boundaries.
 
+/// The MIPS release compiler predates stable str::floor_char_boundary.
+pub(crate) fn byte_limit(text: &str, limit: usize) -> usize {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+#[test]
+fn byte_limits_preserve_utf8() {
+    let text = "a界🦀";
+    for (limit, end) in [0, 1, 1, 1, 4, 4, 4, 4, 8, 8].into_iter().enumerate() {
+        assert_eq!(byte_limit(text, limit), end);
+    }
+}
+
 const MAX_ESC_STRING_LEN: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

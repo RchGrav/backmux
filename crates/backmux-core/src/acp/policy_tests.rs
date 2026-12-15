@@ -3,7 +3,8 @@
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use crate::AtomicU64;
+use std::sync::atomic::Ordering;
 
 use crate::acp::policy::{
     default_policy, ensure_default_policy, list_policy_names, load_policy, parse_policy_text,

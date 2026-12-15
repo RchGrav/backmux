@@ -22,7 +22,7 @@ pub(super) fn continuation(method: &str, value: &Value) -> Option<Request> {
 fn preview(s: &str) -> String {
     let mut line = clean(s).replace(['\n', '\r', '\t'], " ");
     if line.len() > 160 {
-        line.truncate(line.floor_char_boundary(157));
+        line.truncate(crate::agent_text::byte_limit(&line, 157));
         line.push('…');
     }
     line

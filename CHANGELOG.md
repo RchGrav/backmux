@@ -1,6 +1,9 @@
 # Changelog
 
-## 0.6.0
+## 0.6.1
+
+This release includes the changes prepared for 0.6.0 and restores support for the MIPS Linux release toolchain.
+The 0.6.0 build failed before publication.
 
 ### Agents and collaboration
 
@@ -25,7 +28,7 @@
 On Linux, macOS or inside WSL, run the following command.
 
 ```sh
-curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.0/install.sh | sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.1/install.sh | sh
 ```
 
 ## 0.5.0

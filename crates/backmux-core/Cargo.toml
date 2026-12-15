@@ -34,3 +34,6 @@ futures-util = "0.3"
 async-stream = "0.3"
 tempfile = "3"
 th = { package = "libth", path = "../libth" }
+
+[target.'cfg(not(target_has_atomic = "64"))'.dependencies]
+portable-atomic = "1"

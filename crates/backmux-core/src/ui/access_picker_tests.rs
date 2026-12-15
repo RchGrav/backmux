@@ -7,7 +7,8 @@ fn scratch_home() -> PathBuf {
 }
 
 fn rand_suffix() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use crate::AtomicU64;
+    use std::sync::atomic::Ordering;
     static N: AtomicU64 = AtomicU64::new(0);
     N.fetch_add(1, Ordering::Relaxed)
 }
