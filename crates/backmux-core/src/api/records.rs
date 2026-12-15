@@ -1,35 +1,97 @@
 use super::{actions::Reply, native::Runner};
 use serde_json::{json, Value};
 
-impl Runner<'_> {
-    pub fn records(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
-        if name == "layout.show" {
-            let out = self.command(
-                &[
-                    "layout".into(),
-                    "_show".into(),
-                    x["name"].as_str().unwrap().into(),
-                ],
-                None,
-                name,
-            )?;
-            let mut panes = vec![];
-            let mut settings = vec![];
-            for line in out.stdout.lines() {
-                let fields = line.split_whitespace().collect::<Vec<_>>();
-                match fields.as_slice() {
-                    ["pane", place, label, rest @ ..] => {
-                        panes.push(json!({"home":place,"name":label,"id":rest.first()}))
-                    }
-                    ["from", place, owner, label, rest @ ..] => panes
-                        .push(json!({"home":place,"machine":owner,"name":label,"id":rest.first()})),
-                    _ => settings.push(line),
+use std::{io, sync::OnceLock};
+
+pub type LayoutReader = fn(&str) -> io::Result<String>;
+static READER: OnceLock<LayoutReader> = OnceLock::new();
+
+pub fn install_layout_reader(reader: LayoutReader) -> Result<(), LayoutReader> {
+    READER.set(reader)
+}
+
+fn read_error(error: io::Error) -> Reply {
+    let (code, message) = match error.raw_os_error() {
+        Some(libc::ENOENT) => (
+            "not_found",
+            "No saved layout has that name. Use layout.list to see saved layouts.",
+        ),
+        Some(libc::EINVAL) => (
+            "invalid_layout",
+            "Provide a valid name for a saved layout file.",
+        ),
+        Some(libc::EBADMSG) => ("invalid_layout", "Backmux cannot read this layout format."),
+        Some(libc::EFBIG) => (
+            "output_limit",
+            "The saved layout exceeds the layout size limit.",
+        ),
+        Some(libc::EACCES | libc::ELOOP | libc::EPERM) => (
+            "access_denied",
+            "Backmux cannot open this layout. Check file ownership and symbolic links.",
+        ),
+        _ => ("read_failed", "Backmux could not read the saved layout."),
+    };
+    let mut reply = Reply::fail(code, message, "layout.show");
+    if code == "not_found" {
+        reply.body["next"] = json!({"action":"layout.list"});
+    }
+    reply
+}
+
+fn summary(name: &str, text: &str) -> Value {
+    let mut panes = Vec::<Value>::new();
+    let mut settings = vec![];
+    for line in text.lines() {
+        let fields = line.split_whitespace().take(5).collect::<Vec<_>>();
+        match fields.as_slice() {
+            ["pane", place, label, rest @ ..] => {
+                if matches!(place.as_bytes(), [b'1'..=b'9', b'A'..=b'D'])
+                    && !panes.iter().any(|p| p["home"] == *place)
+                {
+                    panes.push(json!({"home":place,"name":label,"id":rest.first()}));
                 }
             }
-            return Ok(Reply::ok(
-                json!({"name":x["name"],"panes":panes,"settings":settings}),
-            ));
+            // A linked pane has both a pane line and a source line.
+            ["from", place, owner, label, rest @ ..] => {
+                if let Some(pane) = panes
+                    .iter_mut()
+                    .find(|p| p["home"] == *place && p["name"] == *label)
+                {
+                    pane["machine"] = json!(owner);
+                    pane["id"] = json!(rest.first());
+                }
+            }
+            ["view" | "wide" | "split", ..] => settings.push(line),
+            _ => {}
         }
-        self.search_logs(x)
+    }
+    json!({"name":name,"panes":panes,"settings":settings})
+}
+
+impl Runner<'_> {
+    pub fn records(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
+        if name != "layout.show" {
+            return self.search_logs(x);
+        }
+        let layout = x["name"].as_str().unwrap();
+        let args = ["layout".into(), "_show".into(), layout.into()];
+        let text = if let Some(read) = READER.get().filter(|_| self.config.store_dir.is_absolute())
+        {
+            self.config.check(&args).map_err(|_| {
+                Reply::fail(
+                    "access_denied",
+                    "This session cannot inspect layouts.",
+                    name,
+                )
+            })?;
+            read(layout).map_err(read_error)?
+        } else {
+            self.command(&args, None, name)?.stdout
+        };
+        let mut data = summary(layout, &text);
+        if let Some(masker) = self.masker {
+            crate::vault::mask::mask_json_value(&mut data, masker);
+        }
+        Ok(Reply::ok(data))
     }
 }

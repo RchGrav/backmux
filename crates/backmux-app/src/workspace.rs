@@ -14,6 +14,23 @@ use std::{
     time::Duration,
 };
 
+pub fn read_layout(name: &str) -> io::Result<String> {
+    extern "C" {
+        fn bm_layout_read(name: *const c_char, out: *mut *mut c_char) -> libc::c_int;
+    }
+    let name = CString::new(name)?;
+    let mut raw = std::ptr::null_mut();
+    unsafe {
+        let rc = bm_layout_read(name.as_ptr(), &mut raw);
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc));
+        }
+        let text = CStr::from_ptr(raw).to_string_lossy().into_owned();
+        libc::free(raw.cast());
+        Ok(text)
+    }
+}
+
 #[repr(C)]
 struct Change {
     action: *const c_char,

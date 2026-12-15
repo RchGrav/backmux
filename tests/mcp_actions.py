@@ -277,6 +277,24 @@ def workspace():
     action("window.swap", **{"from": dict(zone=1, window=1), "to": dict(zone=1, window=2)})
     assert len(action("layout.load", name="sample")["data"]["homes"]) == 2
     action("layout.rm", name="sample")
+    missing = action("layout.show", name="sample", expect="error")
+    assert missing["error"]["code"] == "not_found" and missing["next"]["action"] == "layout.list", missing
+    saved = Path.home() / ".config/backmux/layouts"
+    (saved / "linked").write_text(
+        "# Backmux layout 7\nview 0 0 2 2\npane 1A editor\n"
+        "from 1A other editor abcdef123456\nrecord abcdef123456 private-launch-data\n"
+        "pane 1B shell")
+    linked = action("layout.show", name="linked")["data"]
+    assert linked["panes"] == [
+        dict(home="1A", name="editor", machine="other", id="abcdef123456"),
+        dict(home="1B", name="shell", id=None),
+    ], linked
+    assert linked["settings"] == ["view 0 0 2 2"]
+    assert "private-launch-data" not in json.dumps(linked)
+    (saved / "old").write_text("# Backmux layout 4\n")
+    assert action("layout.show", name="old", expect="error")["error"]["code"] == "invalid_layout"
+    (saved / "alias").symlink_to("linked")
+    assert action("layout.show", name="alias", expect="error")["error"]["code"] == "access_denied"
     assert action("zone.show", zone=2)["data"]["zone"] == 2
     action("zone.show", zone=1)
     action("pane.detach", target="right", expect="accepted")

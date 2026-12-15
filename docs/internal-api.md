@@ -38,6 +38,14 @@ Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
 Targets outside the local adapter and unresolved store lookups still use the command adapter.
 
+## Saved layout inspection
+
+`layout.show` reads the invoking user's saved layout without loading it into a terminal.
+The local adapter shares file ownership, size and format checks with the private `layout _show` command.
+The reader excludes embedded process records.
+The API combines a linked pane and its source machine into one entry in `data.panes`.
+If the layout is missing, the action returns `not_found` and suggests `layout.list`.
+
 ## Resource samples
 
 `process.stats` returns the Docker-compatible row in `data.stats`.

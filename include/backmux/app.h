@@ -10,6 +10,10 @@
 struct backmux_store;
 struct backmux_help_view;
 
+/* The name is borrowed for this call. On success free *out with free().
+ * The returned text excludes embedded records. Failure returns an errno. */
+int bm_layout_read(const char *name, char **out);
+
 /* One isolated launch. The worker owns every string and null-terminated
  * array through bm_launch_start. The callback borrows the publication for
  * one call, after record and index publication and before exit processing. */

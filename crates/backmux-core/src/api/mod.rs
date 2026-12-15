@@ -55,6 +55,7 @@ pub use recording::{
     install_renderer, RecordedRun, RecordedRuns, RecordingView, RenderFormat, Renderer,
     ScreenHandle, SearchBookmark, ViewLease, ViewRequest,
 };
+pub use records::{install_layout_reader, LayoutReader};
 pub use references::{OccurrenceRef, ProcessRef, RunRef, SessionRef};
 pub use reply::Reply;
 pub(crate) use services::session_method;

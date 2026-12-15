@@ -3,6 +3,7 @@
  * rm, rename and default work on the files and the config. Save and load ask the
  * terminal (backmux_ask_terminal), which holds the map. */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -190,6 +191,40 @@ static int layout_default(const struct backmux_invocation *inv, const char *home
     return 0;
 }
 
+static int layout_summary(const char *dir, const char *name, char **out) {
+    if (!backmux_valid_alias(name)) return EINVAL;
+    char path[BACKMUX_PATH_MAX], *body = NULL;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0) return ENAMETOOLONG;
+    if (backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &body, NULL) != 0) return errno;
+    char *lines = body, *header = strsep(&lines, "\n");
+    if (strcmp(header, "# Backmux layout 7")) {
+        free(body);
+        return EBADMSG;
+    }
+    /* Removing the header leaves room for a final newline. Embedded
+     * process records can contain launch environment values. */
+    char *line, *write_at = body;
+    while ((line = strsep(&lines, "\n")) != NULL) {
+        if (strncmp(line, "pane ", 5) && strncmp(line, "from ", 5) &&
+            strncmp(line, "view ", 5) && strncmp(line, "wide ", 5) && strncmp(line, "split ", 6)) continue;
+        size_t n = strlen(line);
+        memmove(write_at, line, n);
+        write_at += n;
+        *write_at++ = '\n';
+    }
+    *write_at = '\0';
+    *out = body;
+    return 0;
+}
+
+int bm_layout_read(const char *name, char **out) {
+    struct backmux_invocation inv;
+    char home[BACKMUX_PATH_MAX], dir[BACKMUX_PATH_MAX];
+    if (!out || backmux_detect_invocation(&inv, false) || backmux_resolve_home(&inv, home, sizeof(home)) ||
+        backmux_layouts_dir(home, dir, sizeof(dir))) return EIO;
+    return layout_summary(dir, name, out);
+}
+
 int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv) {
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_inv_home(inv, home_buf, sizeof(home_buf));
@@ -199,16 +234,14 @@ int backmux_cmd_layout_action(const struct backmux_invocation *inv, const struct
         return BACKMUX_EXIT_USAGE;
     }
     const char *verb = argv[0], *name = argc > 1 ? argv[1] : NULL;
-    if (argc == 2 && !strcmp(verb, "_show") && backmux_valid_alias(name)) {
-        char path[BACKMUX_PATH_MAX], *body = NULL;
-        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s", dir, name) != 0 ||
-            backmux_read_owned_file_capped(path, MAX_LAYOUT_BYTES, &body, NULL) != 0) return 1;
-        /* Embedded process records can contain launch environment values. */
-        char *save = NULL;
-        for (char *line = strtok_r(body, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
-            if (!strncmp(line, "pane ", 5) || !strncmp(line, "from ", 5) ||
-                !strncmp(line, "view ", 5) || !strncmp(line, "wide ", 5) || !strncmp(line, "split ", 6))
-                puts(line);
+    if (argc == 2 && !strcmp(verb, "_show")) {
+        char *body = NULL;
+        int rc = layout_summary(dir, name, &body);
+        if (rc) {
+            fprintf(stderr, "backmux: cannot read layout %s: %s\n", name, strerror(rc));
+            return rc == ENOENT ? 5 : 1;
+        }
+        fputs(body, stdout);
         free(body);
         return ferror(stdout) ? 1 : 0;
     }
