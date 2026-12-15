@@ -75,6 +75,16 @@ int bm_process_open(const char *directory, const char *token, int view, struct b
 /* The snapshot owns the array and strings until the next port query or close.
  * A partial result omits some process descriptors or socket tables. */
 int bm_process_ports(struct bm_process_snapshot *snapshot, const char *const **items, size_t *count, bool *partial);
+/* Start and finish a sample on the same snapshot. The caller owns the
+ * result. Empty display strings indicate unavailable measurements. */
+struct bm_process_stats {
+    double cpu_percent;
+    uint64_t rss_bytes;
+    size_t pids;
+    char cpu[32], memory[32];
+};
+void bm_stats_begin(struct bm_process_snapshot *snapshot);
+void bm_stats_finish(struct bm_process_snapshot *snapshot, struct bm_process_stats *result);
 void bm_process_close(struct bm_process_snapshot *snapshot);
 int bm_process_watch_open(const char *directory, int pid, int wake, struct bm_process_watch **out);
 int bm_process_watch_wait(struct bm_process_watch *watch, int timeout_ms);

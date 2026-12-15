@@ -38,6 +38,20 @@ Whitespace and field order can differ from the CLI.
 The reply also retains `stderr` and `cli_status`.
 Targets outside the local adapter and unresolved store lookups still use the command adapter.
 
+## Resource samples
+
+`process.stats` returns the Docker-compatible row in `data.stats`.
+The local adapter holds one process snapshot across the 250 ms sampling interval.
+Cancellation wakes the sampling operation.
+The adapter skips the interval for a process already observed as stopped.
+
+`cpu_percent` reports CPU use across the process group.
+`rss_bytes` reports the sum of resident memory across its members.
+Unavailable measurements are null. Zero CPU use is a valid measurement.
+`execution` identifies the selected execution when the record provides a reference.
+The command fallback returns null for those three fields because the CLI row contains rounded values and no execution reference.
+Both paths retain `stdout`, `stderr` and `cli_status` on success.
+
 ## Process ports
 
 `process.ports` returns `data.ports` as an array of listening endpoints.

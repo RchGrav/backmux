@@ -6,6 +6,7 @@
 #include "backmux/store.h"
 #include "backmux/platform.h"
 #include "backmux/observe.h"
+#include "process_adapter.h"
 
 static volatile sig_atomic_t stats_stop;
 static void stop(int sig) {
@@ -13,15 +14,9 @@ static void stop(int sig) {
     stats_stop = 1;
 }
 
-struct sample {
-    uint64_t cpu, rss;
-    size_t pids;
-    bool known, measured;
-};
-
 struct stat_target {
     struct backmux_run_record r;
-    struct sample previous, current;
+    struct stats_sample previous, current;
 };
 
 struct stats {
@@ -32,7 +27,7 @@ struct stats {
     char boot[128];
 };
 
-static void sample(const struct backmux_run_record *r, struct sample *out) {
+static void sample(const struct backmux_run_record *r, struct stats_sample *out) {
     memset(out, 0, sizeof(*out));
     if (r->pid <= 1 || r->pgid <= 1 || r->sid <= 0) return;
     uint64_t here = backmux_current_pid_ns();
@@ -110,19 +105,32 @@ static void printed_value(FILE *f, const char *str) {
     }
 }
 
+static void measure(const struct stats_sample *a, const struct stats_sample *b, double seconds,
+                    struct bm_process_stats *result) {
+    *result = (struct bm_process_stats){0};
+    long ticks = sysconf(_SC_CLK_TCK);
+    if (a->measured && b->measured && ticks > 0 && seconds > 0 && a->cpu <= b->cpu) {
+        result->cpu_percent = 100.0 * (b->cpu - a->cpu) / ((double)ticks * seconds);
+        snprintf(result->cpu, sizeof(result->cpu), "%.2f%%", result->cpu_percent);
+    }
+    if (b->measured) {
+        result->rss_bytes = b->rss;
+        format_bytes(b->rss, result->memory);
+    }
+    if (b->known) result->pids = b->pids;
+}
+
 static int stats_row(const struct stats *stats, const struct stat_target *t, double seconds) {
-    char short_id[ID_DISPLAY_HEX_LEN + 1], cpu[32], mem[32], pids[24];
+    char short_id[ID_DISPLAY_HEX_LEN + 1], pids[24];
     const char *id = stats->full ? t->r.id : backmux_run_id_display(t->r.id, short_id);
     const char *name = t->r.name[0] ? t->r.name : "-";
-    const struct sample *a = &t->previous, *b = &t->current;
-    long ticks = sysconf(_SC_CLK_TCK);
-    bool measured = a->measured && b->measured && ticks > 0 && seconds > 0 && a->cpu <= b->cpu;
-    if (measured) snprintf(cpu, sizeof(cpu), "%.2f%%", 100.0 * (b->cpu - a->cpu) / ((double)ticks * seconds));
-    if (b->measured) format_bytes(b->rss, mem);
+    struct bm_process_stats result;
+    measure(&t->previous, &t->current, seconds, &result);
+    const struct stats_sample *b = &t->current;
     if (b->known) snprintf(pids, sizeof(pids), "%zu", b->pids);
     if (!stats->format) {
         printf("%-*s  %-20s  %-8s  %-12s  %s\n", stats->full ? ID_STR_LEN - 1 : 14, id, name,
-               measured ? cpu : "--", b->measured ? mem : "--", b->known ? pids : "--");
+               result.cpu[0] ? result.cpu : "--", result.memory[0] ? result.memory : "--", b->known ? pids : "--");
         return 0;
     }
     char *json = NULL;
@@ -131,8 +139,8 @@ static int stats_row(const struct stats *stats, const struct stat_target *t, dou
     if (!f) return 3;
     fputs("{\"ID\":", f); printed_value(f, id);
     fputs(",\"Name\":", f); printed_value(f, name);
-    fputs(",\"CPUPerc\":", f); printed_value(f, measured ? cpu : NULL);
-    fputs(",\"MemUsage\":", f); printed_value(f, b->measured ? mem : NULL);
+    fputs(",\"CPUPerc\":", f); printed_value(f, result.cpu[0] ? result.cpu : NULL);
+    fputs(",\"MemUsage\":", f); printed_value(f, result.memory[0] ? result.memory : NULL);
     fputs(",\"PIDs\":", f); fputs(b->known ? pids : "null", f);
     fputc('}', f);
     int rc = fclose(f) == 0 ? 0 : 3;
@@ -151,12 +159,29 @@ static double now(void) {
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
+static void sample_running(const struct backmux_run_record *r, const char *boot, struct stats_sample *out) {
+    if (backmux_eval_state(r, boot) == STATE_RUNNING) sample(r, out);
+    else memset(out, 0, sizeof(*out));
+}
+
+void bm_stats_begin(struct bm_process_snapshot *s) {
+    char boot[128];
+    s->sample_start = now();
+    sample_running(&s->record, backmux_boot_id_or_null(boot), &s->previous);
+}
+
+void bm_stats_finish(struct bm_process_snapshot *s, struct bm_process_stats *result) {
+    char boot[128];
+    struct stats_sample current;
+    double elapsed = now() - s->sample_start;
+    sample_running(&s->record, backmux_boot_id_or_null(boot), &current);
+    measure(&s->previous, &current, elapsed, result);
+}
+
 static void take(struct stats *stats, bool first) {
     for (size_t i = 0; i < stats->count; i++) {
         struct stat_target *t = &stats->targets[i];
-        if (backmux_eval_state(&t->r, stats->boot) == STATE_RUNNING)
-            sample(&t->r, first ? &t->previous : &t->current);
-        else memset(first ? &t->previous : &t->current, 0, sizeof(t->current));
+        sample_running(&t->r, stats->boot, first ? &t->previous : &t->current);
     }
 }
 

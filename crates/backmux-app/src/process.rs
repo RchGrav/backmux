@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+mod stats;
 mod terminal;
 
 #[repr(C)]
@@ -226,6 +227,15 @@ impl ProcessSource for Processes {
             return Err(io::Error::from_raw_os_error(libc::ESTALE));
         }
         Ok(Box::new(snapshot))
+    }
+
+    fn sampler(
+        &self,
+        dir: &Path,
+        target: &str,
+    ) -> io::Result<(ProcessRecord, Box<dyn backmux_core::api::ResourceSampler>)> {
+        let (snapshot, record) = open(dir, target, ProcessView::Observe, observation)?;
+        Ok((record, Box::new(snapshot)))
     }
 
     fn ports(&self, dir: &Path, target: &str) -> io::Result<(ProcessRecord, Vec<String>, bool)> {

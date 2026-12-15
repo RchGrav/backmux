@@ -159,6 +159,13 @@ impl Runner<'_> {
                     self.process(&field("target"), "info")?.observed
                 )))
             }
+            "process.stats" => {
+                if let Some(result) = self.process_stats(&field("target"))? {
+                    return Ok(result);
+                }
+                args = strings(&a["command"]);
+                args.push(field("target"));
+            }
             "process.ports" => {
                 if let Some(result) = self.process_ports(&field("target"))? {
                     return Ok(result);
@@ -348,6 +355,9 @@ impl Runner<'_> {
         }
         let out = out.checked(name)?;
         let data = match name {
+            "process.stats" => {
+                json!({"stats":out.json()?,"cpu_percent":null,"rss_bytes":null,"execution":null,"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code})
+            }
             "process.ports" => {
                 json!({"ports":out.stdout.lines().collect::<Vec<_>>(),"partial":null,"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code})
             }

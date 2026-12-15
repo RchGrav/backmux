@@ -144,10 +144,23 @@ input()
         result = host.action("process.ports", target="listener")["data"]
         assert result["ports"] == [endpoint] and result["partial"] is False, result
         assert result["stdout"] == endpoint + "\n" and result["cli_status"] == 0
+        stats = host.action("process.stats", target="listener")["data"]
+        native = json.loads(cli("stats", "--no-stream", "--format", "json", target))
+        assert json.loads(stats["stdout"]) == stats["stats"]
+        for key in ("ID", "Name", "PIDs"):
+            assert stats["stats"][key] == native[key], stats
+        assert stats["execution"]["process"] == target
+        assert stats["rss_bytes"] > 0 and stats["cpu_percent"] >= 0, stats
+        job = host.action("process.stats", target=target, background=True, expect="accepted")["data"]
+        host.action("operation.cancel", id=job["id"])
+        assert host.follow(job["id"])["status"] == "cancelled"
         cli("send", target, "-k", "Enter")
         assert cli("wait", target, "--timeout", "5s") == "0"
         ended = host.action("process.ports", target=target)["data"]
         assert ended["ports"] == [] and ended["partial"] is False and ended["stdout"] == ""
+        ended = host.action("process.stats", target=target)["data"]
+        assert ended["cpu_percent"] is None and ended["rss_bytes"] is None
+        assert ended["stats"]["PIDs"] is None and ended["execution"] == stats["execution"]
     finally:
         host.close()
 

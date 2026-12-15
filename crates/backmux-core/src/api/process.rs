@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 
+mod stats;
+pub use stats::{ResourceSample, ResourceSampler};
 mod wait;
 pub use wait::ExecutionExit;
 
@@ -81,6 +83,11 @@ pub trait ProcessSource: Sync {
         dir: &Path,
         target: &ProcessObservation,
     ) -> io::Result<Box<dyn super::terminal::Endpoint>>;
+    fn sampler(
+        &self,
+        dir: &Path,
+        target: &str,
+    ) -> io::Result<(ProcessRecord, Box<dyn ResourceSampler>)>;
     fn ports(&self, dir: &Path, target: &str) -> io::Result<(ProcessRecord, Vec<String>, bool)>;
     fn details(&self, dir: &Path, target: &str, view: ProcessView) -> io::Result<Value>;
     /// Release the name of an exited --rm process if it still has this execution.
