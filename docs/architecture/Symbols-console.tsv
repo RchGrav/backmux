@@ -1,0 +1,793 @@
+file	line	symbol	visibility	signature	matching_header
+src/console/agents.c	40	backmux_agents_set_extra	external	void backmux_agents_set_extra(const char *list)	include/backmux/console.h
+src/console/agents.c	82	backmux_console_home	external	const char *backmux_console_home(void)	include/backmux/console.h
+src/console/agents.c	88	backmux_agents_set_home	external	void backmux_agents_set_home(const char *home)	include/backmux/console.h
+src/console/agents.c	106	backmux_agent_name	external	bool backmux_agent_name(const char *word, char *out, size_t n)	include/backmux/console.h
+src/console/agents.c	190	backmux_agent_of_argv	external	bool backmux_agent_of_argv(char *const *argv, int argc, char *out, size_t n)	include/backmux/console.h
+src/console/agents.c	209	backmux_agent_word	external	bool backmux_agent_word(char *const *argv, int argc, char *out, size_t n)	include/backmux/console.h
+src/console/agents.c	274	backmux_agent_of_process	external	bool backmux_agent_of_process(pid_t pid, char *out, size_t n)	include/backmux/console.h
+src/console/agents.c	298	backmux_agent_of_record	external	bool backmux_agent_of_record(const struct backmux_run_record *r, char *out, size_t n)	include/backmux/console.h
+src/console/agents.c	333	backmux_agent_in_foreground	external	bool backmux_agent_in_foreground(int pty_fd, pid_t root_pid, char *out, size_t n)	include/backmux/console.h
+src/console/attach.c	86	backmux_console_term_release	external	void backmux_console_term_release(void)	include/backmux/console_internal.h
+src/console/attach.c	113	backmux_console_set_inline	external	void backmux_console_set_inline(bool on)	include/backmux/console.h
+src/console/attach.c	119	backmux_console_leave_inline	external	void backmux_console_leave_inline(void)	include/backmux/console_internal.h
+src/console/attach.c	128	backmux_console_was_inline	external	bool backmux_console_was_inline(void)	include/backmux/console.h
+src/console/attach.c	134	backmux_console_set_resident	external	void backmux_console_set_resident(bool on)	include/backmux/console.h
+src/console/attach.c	138	backmux_console_is_resident	external	bool backmux_console_is_resident(void)	include/backmux/console_internal.h
+src/console/attach.c	171	backmux_console_set_mux	external	void backmux_console_set_mux(const struct backmux_store *store, const char *chat_name)	include/backmux/console.h
+src/console/attach.c	179	backmux_console_was_refused	external	bool backmux_console_was_refused(pid_t *by)	include/backmux/console.h
+src/console/attach.c	184	backmux_console_was_gone	external	bool backmux_console_was_gone(void)	include/backmux/console.h
+src/console/attach.c	197	backmux_console_set_attached_name	external	void backmux_console_set_attached_name(const char *name)	include/backmux/console_internal.h
+src/console/attach.c	201	backmux_console_note_detached	external	void backmux_console_note_detached(const char *name)	include/backmux/console.h
+src/console/attach.c	211	backmux_console_was_detached	external	bool backmux_console_was_detached(const char **names)	include/backmux/console.h
+src/console/attach.c	218	backmux_console_reader_gone	external	bool backmux_console_reader_gone(void)	include/backmux/console.h
+src/console/attach.c	222	backmux_console_heard_output	external	bool backmux_console_heard_output(void)	include/backmux/console.h
+src/console/attach.c	226	backmux_console_get_detach_keys	external	size_t backmux_console_get_detach_keys(unsigned char *out, size_t cap)	include/backmux/console.h
+src/console/attach.c	231	backmux_console_set_composited	external	void backmux_console_set_composited(bool on)	include/backmux/console.h
+src/console/attach.c	235	backmux_console_set_line_mode	external	void backmux_console_set_line_mode(bool on, bool split_output)	include/backmux/console.h
+src/console/attach.c	240	backmux_console_set_stream	external	void backmux_console_set_stream(bool on)	include/backmux/console.h
+src/console/attach.c	244	backmux_console_set_no_stdin	external	void backmux_console_set_no_stdin(bool on)	include/backmux/console.h
+src/console/attach.c	248	backmux_console_set_forward_term	external	void backmux_console_set_forward_term(bool on)	include/backmux/console.h
+src/console/attach.c	263	backmux_console_set_detach_keys	external	int backmux_console_set_detach_keys(const unsigned char *keys, size_t len)	include/backmux/console.h
+src/console/attach.c	273	backmux_console_set_enclosing	external	void backmux_console_set_enclosing(const char *sock_path)	include/backmux/console.h
+src/console/attach.c	277	backmux_console_enclosing_sock	external	const char *backmux_console_enclosing_sock(void)	include/backmux/console_internal.h
+src/console/attach.c	746	backmux_run_native_console	external	int backmux_run_native_console(const char *sock_path)	include/backmux/console.h
+src/console/broker.c	1760	backmux_run_console_broker	external	void backmux_run_console_broker(int parent_pipe, int target_pid_fd, const struct backmux_store *store, const char *run_id, const char *log_path, const char *sock_path, uid_t owner_uid, bool have_allowed_peer_uid, uid_t allowed_peer_uid, int argc, char **argv, const char *exec_path, const struct backmux_console_options *options)	include/backmux/console.h
+src/console/broker_mask.c	28	backmux_broker_log_write	external	void backmux_broker_log_write(int logfd, int output_index, struct backmux_log_capture *capture, struct bm_masker *masker, struct bm_mask_stream **stream, unsigned channel, const char *buf, size_t len)	include/backmux/console_internal.h
+src/console/broker_mask.c	49	backmux_broker_log_flush	external	void backmux_broker_log_flush(int logfd, int output_index, struct backmux_log_capture *capture, struct bm_mask_stream **stream, unsigned channel)	include/backmux/console_internal.h
+src/console/broker_mask.c	63	backmux_broker_log_flush_all	external	void backmux_broker_log_flush_all(int logfd, int output_index, struct backmux_log_capture *capture, struct bm_mask_stream *streams[2], bool pty)	include/backmux/console_internal.h
+src/console/broker_mask.c	70	backmux_broker_replay_pending	external	int backmux_broker_replay_pending(int output, bool split_output, struct bm_mask_stream *const streams[2], bool pty)	include/backmux/console_internal.h
+src/console/broker_mask.c	185	backmux_mask_snapshot	external	int backmux_mask_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker)	include/backmux/console.h
+src/console/broker_mask.c	201	backmux_broker_serialize_snapshot	external	int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker, unsigned char **blob, size_t *len)	include/backmux/console_internal.h
+src/console/broker_mask.c	212	backmux_broker_format_msg_line	external	char *backmux_broker_format_msg_line(struct bm_masker *masker, const char *id, bool from_call, const char *label, const char *text, size_t len, size_t *out_len)	include/backmux/console_internal.h
+src/console/broker_mask.c	245	backmux_broker_child_clear_masker	external	int backmux_broker_child_clear_masker(void *ctx)	include/backmux/console_internal.h
+src/console/broker_mask.c	254	backmux_broker_unset_secret_env	external	void backmux_broker_unset_secret_env(const struct backmux_console_options *options)	include/backmux/console_internal.h
+src/console/broker_mask.c	267	backmux_broker_mask_cleanup	external	void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_stream *streams[2])	include/backmux/console_internal.h
+src/console/broker_sender.c	36	backmux_broker_resolve_sender	external	int backmux_broker_resolve_sender(const char *record_dir, const char *claim, char *label, size_t n, char id[ID_STR_LEN])	include/backmux/console_internal.h
+src/console/broker_sender.c	60	backmux_broker_sender_watch_fd	external	int backmux_broker_sender_watch_fd(struct backmux_event_watch *w, const char *record_dir)	include/backmux/console_internal.h
+src/console/bus.c	314	bus_open	external	struct bus *bus_open(const struct backmux_store *store, const struct bus_events *ev)	src/console/bus.h
+src/console/bus.c	335	bus_close	external	void bus_close(struct bus *b)	src/console/bus.h
+src/console/bus.c	347	bus_role	external	enum bus_role bus_role(const struct bus *b)	src/console/bus.h
+src/console/bus.c	349	bus_tell	external	void bus_tell(const struct backmux_store *store, const char *line)	src/console/bus.h
+src/console/bus.c	361	backmux_console_tell_attached	external	void backmux_console_tell_attached(const struct backmux_store *store, const char *id)	include/backmux/console.h
+src/console/bus.c	367	backmux_console_tell_return	external	void backmux_console_tell_return(const struct backmux_store *store, const char *id)	include/backmux/console.h
+src/console/bus.c	373	backmux_console_tell_setup_done	external	void backmux_console_tell_setup_done(const struct backmux_store *store)	include/backmux/console.h
+src/console/bus.c	377	bus_peer_pid	external	int bus_peer_pid(const struct bus *b, int peer)	src/console/bus.h
+src/console/bus.c	381	bus_poll_fds	external	int bus_poll_fds(struct bus *b, struct pollfd *pfds, int max)	src/console/bus.h
+src/console/bus.c	394	bus_poll_done	external	void bus_poll_done(struct bus *b, const struct pollfd *pfds, int n, int64_t now_ms)	src/console/bus.h
+src/console/bus.c	421	bus_due_in	external	int64_t bus_due_in(const struct bus *b, int64_t now_ms)	src/console/bus.h
+src/console/bus.c	428	bus_send	external	void bus_send(struct bus *b, int peer, const char *line)	src/console/bus.h
+src/console/bus_tool.c	62	backmux_bus_tool_send_ex	external	int backmux_bus_tool_send_ex(const struct backmux_store *store, const char *line, char *err, size_t err_n)	include/backmux/console.h
+src/console/bus_tool.c	103	backmux_bus_tool_send	external	bool backmux_bus_tool_send(const struct backmux_store *store, const char *line)	include/backmux/console.h
+src/console/chat.c	801	chat_poll_fds	external	int chat_poll_fds(const struct chat *c, struct pollfd *pfds, int max)	src/console/overlay.h
+src/console/chat.c	808	chat_poll_done	external	void chat_poll_done(struct chat *c, const struct pollfd *pfds, int n, int64_t now)	src/console/overlay.h
+src/console/chat.c	826	chat_inbound	external	void chat_inbound(struct chat *c, const char *sender_id, const char *label, bool operator, const char *text, size_t len)	src/console/overlay.h
+src/console/chat.c	1277	chat_input	external	void chat_input(struct chat *c, const unsigned char *buf, size_t n, int64_t now)	src/console/overlay.h
+src/console/chat.c	1305	chat_take_detach	external	bool chat_take_detach(struct chat *c)	src/console/overlay.h
+src/console/chat.c	1322	chat_due_in	external	int64_t chat_due_in(const struct chat *c, int64_t now)	src/console/overlay.h
+src/console/chat.c	1345	chat_tick	external	void chat_tick(struct chat *c, int64_t now)	src/console/overlay.h
+src/console/chat.c	1608	chat_wants_frame	external	bool chat_wants_frame(const struct chat *c)	src/console/overlay.h
+src/console/chat.c	1612	chat_screen_changed	external	void chat_screen_changed(struct chat *c)	src/console/overlay.h
+src/console/chat.c	1616	chat_render	external	int chat_render(struct chat *c, int64_t now, char **buf, size_t *len, size_t *cap)	src/console/overlay.h
+src/console/chat.c	1666	chat_new	external	struct chat *chat_new(const struct chat_host *host)	src/console/overlay.h
+src/console/chat.c	1683	chat_free	external	void chat_free(struct chat *c)	src/console/overlay.h
+src/console/chat.c	1693	chat_terminal_resized	external	void chat_terminal_resized(struct chat *c, int rows, int cols)	src/console/overlay.h
+src/console/chat.c	1703	chat_attached	external	void chat_attached(struct chat *c, int rows, int cols, int64_t now)	src/console/overlay.h
+src/console/chat.c	1726	chat_detached	external	void chat_detached(struct chat *c)	src/console/overlay.h
+src/console/chat.c	1738	chat_ready	external	void chat_ready(struct chat *c, int rows, int cols, int64_t now)	src/console/overlay.h
+src/console/chat.c	1749	chat_set_screen	external	void chat_set_screen(struct chat *c, struct backmux_screen *screen, const char *name)	src/console/overlay.h
+src/console/chat.c	1754	chat_toggle	external	void chat_toggle(struct chat *c)	src/console/overlay.h
+src/console/chat.c	1758	chat_open_on	external	void chat_open_on(struct chat *c, const char *call_id, const char *label)	src/console/overlay.h
+src/console/chat.c	1767	chat_put_away	external	void chat_put_away(struct chat *c)	src/console/overlay.h
+src/console/chat.c	1771	chat_draft	external	size_t chat_draft(const struct chat *c, char *text, size_t cap, char *call_id, size_t idn, char *label, size_t ln)	src/console/overlay.h
+src/console/chat.c	1780	chat_set_draft	external	void chat_set_draft(struct chat *c, const char *text, size_t len)	src/console/overlay.h
+src/console/chat.c	1791	chat_has_keyboard	external	bool chat_has_keyboard(const struct chat *c)	src/console/overlay.h
+src/console/chat.c	1795	chat_covers	external	bool chat_covers(const struct chat *c, int row, int col)	src/console/overlay.h
+src/console/chat.c	1799	chat_dragging	external	bool chat_dragging(const struct chat *c)	src/console/overlay.h
+src/console/chat.c	1803	chat_set_on_sent	external	void chat_set_on_sent(struct chat *c, void (*fn)(void *app, const char *label, const char *text, size_t len))	src/console/overlay.h
+src/console/chat.c	1807	chat_replay	external	void chat_replay(struct chat *c, bool mine, const char *key, const char *label, bool operator, time_t at, const char *text, size_t len)	src/console/overlay.h
+src/console/chat.c	1816	chat_draw	external	void chat_draw(struct chat *c, struct compositor *comp, int64_t now, struct comp_want *want)	src/console/overlay.h
+src/console/chat.c	1846	chat_visible	external	bool chat_visible(const struct chat *c)	src/console/overlay.h
+src/console/chat.c	1850	chat_unread	external	int chat_unread(const struct chat *c)	src/console/overlay.h
+src/console/chat.c	1856	chat_show_call	external	void chat_show_call(struct chat *c, const char *call_id, const char *label)	src/console/overlay.h
+src/console/chat.c	1865	chat_on_screen	external	bool chat_on_screen(const struct chat *c, int64_t now)	src/console/overlay.h
+src/console/chat_send.c	25	chat_send_helper	external	_Noreturn void chat_send_helper(const char *sock, const char *self_id, bool op, const char *body, size_t body_len, int wfd)	src/console/chat_send.h
+src/console/chat_send.c	75	chat_send_linked	external	_Noreturn void chat_send_linked(const char *target, const char *self, bool person, const char *body, size_t body_len, int wfd)	src/console/chat_send.h
+src/console/chat_send.c	124	chat_record_live	external	bool chat_record_live(const struct backmux_run_record *r)	src/console/chat_send.h
+src/console/chat_send.c	136	chat_send_acp	external	_Noreturn void chat_send_acp(const char *store, const char *target, const char *person, const char *run_id, const char *body, size_t len, int wfd)	src/console/chat_send.h
+src/console/chat_window.c	20	chat_refit	external	void chat_refit(struct chat *c)	src/console/chat_impl.h
+src/console/chat_window.c	37	chat_start_place	external	void chat_start_place(const struct chat *c, int *x, int *y, int *w, int *h)	src/console/overlay.h
+src/console/chat_window.c	44	chat_place	external	void chat_place(struct chat *c)	src/console/chat_impl.h
+src/console/chat_window.c	52	chat_rect	external	void chat_rect(const struct chat *c, int *x, int *y, int *w, int *h)	src/console/overlay.h
+src/console/chat_window.c	56	chat_is_aside	external	bool chat_is_aside(const struct chat *c)	src/console/overlay.h
+src/console/chat_window.c	60	chat_set_can_quick_focus	external	void chat_set_can_quick_focus(struct chat *c, bool yes)	src/console/overlay.h
+src/console/chat_window.c	72	chat_step_aside	external	void chat_step_aside(struct chat *c, int x, int y, int w, int h, int64_t now)	src/console/overlay.h
+src/console/chat_window.c	79	chat_come_back	external	void chat_come_back(struct chat *c, int64_t now)	src/console/overlay.h
+src/console/chat_window.c	89	chat_stop_aside	external	void chat_stop_aside(struct chat *c)	src/console/chat_impl.h
+src/console/chat_window.c	94	chat_moving	external	bool chat_moving(const struct chat *c)	src/console/overlay.h
+src/console/chat_window.c	104	chat_move_step	external	void chat_move_step(struct chat *c, int64_t now)	src/console/chat_impl.h
+src/console/client.c	75	backmux_client_run	external	enum backmux_client_end backmux_client_run(const struct backmux_client *c)	include/backmux/console.h
+src/console/compose.c	35	comp_new	external	struct compositor *comp_new(void)	src/console/overlay.h
+src/console/compose.c	39	comp_free	external	void comp_free(struct compositor *c)	src/console/overlay.h
+src/console/compose.c	46	comp_invalidate	external	void comp_invalidate(struct compositor *c)	src/console/overlay.h
+src/console/compose.c	56	comp_assume	external	void comp_assume(struct compositor *c, const struct backmux_snapshot *base)	src/console/overlay.h
+src/console/compose.c	64	comp_forget	external	void comp_forget(struct compositor *c, int row, int col, int n)	src/console/overlay.h
+src/console/compose.c	72	comp_set_size	external	int comp_set_size(struct compositor *c, int rows, int cols)	src/console/overlay.h
+src/console/compose.c	99	comp_take_frame	external	int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out)	src/console/overlay.h
+src/console/compose.c	143	comp_pointer	external	void comp_pointer(struct compositor *c, int x, int y, const uint8_t theme_bg[3], bool pressed)	src/console/overlay.h
+src/console/compose.c	176	comp_shown	external	int comp_shown(const struct compositor *c, struct backmux_snapshot *out)	src/console/overlay.h
+src/console/compose.c	188	comp_size	external	void comp_size(const struct compositor *c, int *rows, int *cols)	src/console/overlay.h
+src/console/compose.c	193	comp_begin	external	void comp_begin(struct compositor *c, const struct backmux_snapshot *base)	src/console/overlay.h
+src/console/compose.c	226	comp_blit	external	void comp_blit(struct compositor *c, const struct backmux_snapshot *snap, int row, int col, int rows, int cols)	src/console/overlay.h
+src/console/compose.c	282	comp_put	external	void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct comp_style *st)	src/console/overlay.h
+src/console/compose.c	308	comp_restyle	external	void comp_restyle(struct compositor *c, int row, int col, int width, const struct comp_style *st)	src/console/overlay.h
+src/console/compose.c	316	comp_scroll_thumb	external	void comp_scroll_thumb(struct compositor *c, int row, int col)	src/console/overlay.h
+src/console/compose.c	327	comp_fill	external	void comp_fill(struct compositor *c, int row, int col, int n, const struct comp_style *st)	src/console/overlay.h
+src/console/compose.c	332	comp_utf8_next	external	size_t comp_utf8_next(const char *s, size_t len, uint32_t *cp)	src/console/overlay.h
+src/console/compose.c	351	comp_text	external	int comp_text(struct compositor *c, int row, int col, int max_cols, const char *text, size_t len, const struct comp_style *st)	src/console/overlay.h
+src/console/compose.c	513	comp_flush	external	int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, size_t *len, size_t *cap)	src/console/overlay.h
+src/console/control.c	26	backmux_console_request	external	int backmux_console_request(const char *sock_path, const char *request, size_t request_len, unsigned char **reply, size_t *reply_len)	
+src/console/fifo.c	27	backmux_fifo_busy_holder	external	pid_t backmux_fifo_busy_holder(void)	include/backmux/console_internal.h
+src/console/fifo.c	68	backmux_make_fifo_listener	external	int backmux_make_fifo_listener(const char *path, int *writer)	include/backmux/console_internal.h
+src/console/fifo.c	85	backmux_open_channel	external	int backmux_open_channel(const char *path, char kind, int *output)	include/backmux/console_internal.h
+src/console/fifo.c	191	backmux_fifo_accept	external	int backmux_fifo_accept(int listener, const char *path, char *kind, int *output, uid_t *peer_uid, pid_t *peer_pid)	include/backmux/console_internal.h
+src/console/fifo.c	223	backmux_remove_fifo_exchanges	external	void backmux_remove_fifo_exchanges(const char *path)	include/backmux/console.h
+src/console/floatwin.c	11	float_open	external	void float_open(struct float_win *f, int x, int y, int w, int h)	src/console/floatwin.h
+src/console/floatwin.c	18	float_fit	external	void float_fit(struct float_win *f, int w, int h, int rows, int cols)	src/console/floatwin.h
+src/console/floatwin.c	27	float_part_at	external	enum float_part float_part_at(const struct float_win *f, int row, int col)	src/console/floatwin.h
+src/console/floatwin.c	33	float_title_style	external	const struct comp_style *float_title_style(bool focused)	src/console/floatwin.h
+src/console/floatwin.c	37	float_draw_title	external	void float_draw_title(const struct float_win *f, struct compositor *comp, const char *title, bool focused)	src/console/floatwin.h
+src/console/floatwin.c	44	float_pointer	external	enum float_event float_pointer(struct float_win *f, int b, int row, int col, bool release, int rows, int cols)	src/console/floatwin.h
+src/console/folder_browser.c	57	folder_browser_resolve_path	external	bool folder_browser_resolve_path(const char *path, const char *base_dir, char *out, size_t n)	src/console/folder_browser.h
+src/console/folder_browser.c	139	folder_browser_navigate	external	bool folder_browser_navigate(struct folder_browser *fb, const char *path)	src/console/folder_browser.h
+src/console/folder_browser.c	174	folder_browser_open	external	void folder_browser_open(struct folder_browser *fb, const char *initial_dir)	src/console/folder_browser.h
+src/console/folder_browser.c	186	folder_browser_close	external	void folder_browser_close(struct folder_browser *fb)	src/console/folder_browser.h
+src/console/folder_browser.c	193	folder_browser_toggle_hidden	external	void folder_browser_toggle_hidden(struct folder_browser *fb)	src/console/folder_browser.h
+src/console/folder_browser.c	200	folder_browser_complete	external	bool folder_browser_complete(struct folder_browser *fb)	src/console/folder_browser.h
+src/console/folder_browser.c	261	folder_browser_create_dir	external	bool folder_browser_create_dir(struct folder_browser *fb)	src/console/folder_browser.h
+src/console/folder_browser.c	293	folder_browser_enter_selected	external	void folder_browser_enter_selected(struct folder_browser *fb)	src/console/folder_browser.h
+src/console/folder_browser.c	305	folder_browser_go_parent	external	void folder_browser_go_parent(struct folder_browser *fb)	src/console/folder_browser.h
+src/console/folder_browser.c	312	folder_browser_path	external	const char *folder_browser_path(const struct folder_browser *fb)	src/console/folder_browser.h
+src/console/folder_browser_draw.c	56	folder_browser_draw	external	void folder_browser_draw(struct folder_browser *fb, struct mux *m, struct comp_want *want)	src/console/folder_browser.h
+src/console/folder_browser_input.c	56	folder_browser_key	external	enum folder_browser_action folder_browser_key(struct folder_browser *fb, const unsigned char *key, size_t len)	src/console/folder_browser.h
+src/console/folder_browser_input.c	170	folder_browser_mouse	external	enum folder_browser_action folder_browser_mouse(struct folder_browser *fb, int b, int col, int row, bool release)	src/console/folder_browser.h
+src/console/fx.c	29	fx_new	external	struct fx *fx_new(enum fx_kind kind, uint32_t seed)	src/console/fx.h
+src/console/fx.c	44	fx_set_level	external	void fx_set_level(struct fx *f, float level)	src/console/fx.h
+src/console/fx.c	48	fx_set_wind	external	void fx_set_wind(struct fx *f, float wind)	src/console/fx.h
+src/console/fx.c	53	fx_strike	external	void fx_strike(struct fx *f)	src/console/fx.h
+src/console/fx.c	58	fx_set_theme	external	void fx_set_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3])	src/console/fx.h
+src/console/fx.c	64	fx_guess_theme	external	void fx_guess_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3])	src/console/fx.h
+src/console/fx.c	69	fx_free	external	void fx_free(struct fx *f)	src/console/fx.h
+src/console/fx.c	75	fx_kind_name	external	const char *fx_kind_name(enum fx_kind kind)	src/console/fx.h
+src/console/fx.c	79	fx_kind_of	external	int fx_kind_of(const char *name)	src/console/fx.h
+src/console/fx.c	85	fx_set_phase	external	void fx_set_phase(struct fx *f, enum fx_phase phase)	src/console/fx_internal.h
+src/console/fx.c	94	fx_start	external	void fx_start(struct fx *f, int64_t now)	src/console/fx.h
+src/console/fx.c	105	fx_stop	external	void fx_stop(struct fx *f, int64_t now)	src/console/fx.h
+src/console/fx.c	113	fx_key	external	void fx_key(struct fx *f, int row, int col)	src/console/fx.h
+src/console/fx.c	117	fx_phase	external	enum fx_phase fx_phase(const struct fx *f)	src/console/fx.h
+src/console/fx.c	121	fx_due_in	external	int64_t fx_due_in(const struct fx *f, int64_t now)	src/console/fx.h
+src/console/fx.c	129	fx_cursor_shown	external	bool fx_cursor_shown(const struct fx *f)	src/console/fx.h
+src/console/fx.c	151	fx_draw	external	int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under, struct backmux_snapshot *out, int64_t now)	src/console/fx.h
+src/console/fx_canvas.c	15	fx_dots_init	external	int fx_dots_init(struct fx_dots *d, int rows, int cols)	src/console/fx_internal.h
+src/console/fx_canvas.c	29	fx_dots_free	external	void fx_dots_free(struct fx_dots *d)	src/console/fx_internal.h
+src/console/fx_canvas.c	36	fx_dots_clear	external	void fx_dots_clear(struct fx_dots *d)	src/console/fx_internal.h
+src/console/fx_canvas.c	43	fx_dot	external	void fx_dot(struct fx_dots *d, float x, float y, struct fx_rgb c, float level)	src/console/fx_internal.h
+src/console/fx_canvas.c	53	fx_dot_line	external	void fx_dot_line(struct fx_dots *d, float x0, float y0, float x1, float y1, struct fx_rgb c, float level)	src/console/fx_internal.h
+src/console/fx_canvas.c	60	fx_dots_paint	external	void fx_dots_paint(const struct fx *f, const struct fx_dots *d, struct backmux_snapshot *out, float glow, float over_text)	src/console/fx_internal.h
+src/console/fx_canvas.c	84	fx_pixels_init	external	int fx_pixels_init(struct fx_pixels *p, int rows, int cols)	src/console/fx_internal.h
+src/console/fx_canvas.c	97	fx_pixels_free	external	void fx_pixels_free(struct fx_pixels *p)	src/console/fx_internal.h
+src/console/fx_canvas.c	103	fx_pixels_clear	external	void fx_pixels_clear(struct fx_pixels *p)	src/console/fx_internal.h
+src/console/fx_canvas.c	108	fx_pixel	external	void fx_pixel(struct fx_pixels *p, int x, int y, struct fx_rgb c, float a)	src/console/fx_internal.h
+src/console/fx_canvas.c	119	fx_pixels_paint	external	void fx_pixels_paint(const struct fx *f, const struct fx_pixels *p, struct backmux_snapshot *out)	src/console/fx_internal.h
+src/console/fx_cells.c	18	fx_glyph	external	void fx_glyph(struct backmux_snapshot *out, int row, int col, uint32_t ch, struct fx_rgb fg, const struct fx_rgb *bg)	src/console/fx_internal.h
+src/console/fx_cells.c	52	fx_light_cell	external	void fx_light_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb)	src/console/fx_internal.h
+src/console/fx_cells.c	59	fx_tint_cell	external	void fx_tint_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb)	src/console/fx_internal.h
+src/console/fx_cells.c	81	fx_light_ramp	external	void fx_light_ramp(struct fx_ramp *m, struct fx_rgb light, float k, float kb)	src/console/fx_internal.h
+src/console/fx_cells.c	85	fx_tint_ramp	external	void fx_tint_ramp(struct fx_ramp *m, struct fx_rgb tint, float k, float kb)	src/console/fx_internal.h
+src/console/fx_cells.c	93	fx_under_cells	external	const struct backmux_cell *fx_under_cells(const struct backmux_snapshot *under, const struct backmux_snapshot *out)	src/console/fx_internal.h
+src/console/fx_cells.c	97	fx_fill_under	external	void fx_fill_under(struct backmux_snapshot *out, const struct backmux_snapshot *under)	src/console/fx_internal.h
+src/console/fx_cells.c	110	fx_repair_wide	external	void fx_repair_wide(struct backmux_snapshot *out)	src/console/fx_internal.h
+src/console/fx_math.c	5	fx_randi	external	int fx_randi(struct fx *f, int lo, int hi)	src/console/fx_internal.h
+src/console/fx_math.c	10	fx_ease_out_cubic	external	float fx_ease_out_cubic(float t)	src/console/fx_internal.h
+src/console/fx_math.c	15	fx_ease_in_cubic	external	float fx_ease_in_cubic(float t)	src/console/fx_internal.h
+src/console/fx_math.c	20	fx_ease_out_expo	external	float fx_ease_out_expo(float t)	src/console/fx_internal.h
+src/console/fx_math.c	25	fx_ease_in_expo	external	float fx_ease_in_expo(float t)	src/console/fx_internal.h
+src/console/fx_math.c	31	fx_ease_out_back	external	float fx_ease_out_back(float t)	src/console/fx_internal.h
+src/console/fx_math.c	37	fx_ease_in_out_sine	external	float fx_ease_in_out_sine(float t)	src/console/fx_internal.h
+src/console/fx_math.c	68	fx_noise3	external	float fx_noise3(uint32_t seed, float x, float y, float z)	src/console/fx_internal.h
+src/console/fx_math.c	74	fx_fbm3_run	external	float fx_fbm3_run(struct fx_noise_run *run, uint32_t seed, float x, float y, float z, int octaves)	src/console/fx_internal.h
+src/console/fx_math.c	87	fx_fbm3	external	float fx_fbm3(uint32_t seed, float x, float y, float z, int octaves)	src/console/fx_internal.h
+src/console/fx_math.c	98	fx_scale	external	struct fx_rgb fx_scale(struct fx_rgb c, float k)	src/console/fx_internal.h
+src/console/fx_math.c	102	fx_hue	external	struct fx_rgb fx_hue(float h)	src/console/fx_internal.h
+src/console/fx_ripple.c	32	fx_rings_free	external	void fx_rings_free(struct ripple *s)	src/console/fx_internal.h
+src/console/fx_ripple.c	61	fx_rings_key	external	void fx_rings_key(struct ripple *s, const struct fx *f, int row, int col, float level)	src/console/fx_internal.h
+src/console/fx_ripple.c	93	fx_rings_step	external	void fx_rings_step(struct ripple *s, float level)	src/console/fx_internal.h
+src/console/fx_ripple.c	126	fx_rings_paint	external	void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct backmux_snapshot *in, struct backmux_snapshot *out, const uint8_t *cover, float fade)	src/console/fx_internal.h
+src/console/fx_storm.c	339	fx_storm_drying	external	bool fx_storm_drying(const struct fx *f)	src/console/fx.h
+src/console/fx_storm.c	532	fx_test_fill	external	void fx_test_fill(struct fx *f, float depth)	
+src/console/fx_storm.c	538	fx_test_rain_band	external	float fx_test_rain_band(struct fx *f, bool *sheet)	
+src/console/fx_storm.c	545	fx_test_impact	external	float fx_test_impact(struct fx *f, const struct backmux_snapshot *in, int layer, bool full)	
+src/console/fx_water.c	9	fx_submerge	external	void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill)	src/console/fx_internal.h
+src/console/fx_water.c	19	fx_water_paint	external	void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots, struct backmux_snapshot *out, const float *glow, float flash, float fade)	src/console/fx_internal.h
+src/console/link_files.c	301	link_files_open	external	struct link_files *link_files_open(const struct backmux_store *store, const char *machine, const char *id)	src/console/link_files.h
+src/console/link_files.c	332	link_files_ready	external	int link_files_ready(struct link_files *f)	src/console/link_files.h
+src/console/link_files.c	343	link_files_close	external	void link_files_close(struct link_files *f)	src/console/link_files.h
+src/console/link_files.c	353	link_files_io	external	void link_files_io(struct link_files *f, struct backmux_recording_io *io)	src/console/link_files.h
+src/console/link_files.c	357	link_files_stable	external	void link_files_stable(struct link_files *f, int file, uint64_t end)	src/console/link_files.h
+src/console/link_lists.c	113	link_lists_each	external	void link_lists_each(const struct backmux_store *store, const char *home, bool (*fn)(const struct link_row *, void *), void *ctx)	src/console/link_lists.h
+src/console/link_lists.c	141	link_lists_layouts	external	void link_lists_layouts(const struct backmux_store *store, const char *home, bool (*fn)(const char *machine, const char *name, void *), void *ctx)	src/console/link_lists.h
+src/console/link_lists.c	167	link_lists_layout	external	int link_lists_layout(const struct backmux_store *store, const char *home, const char *machine, const char *name, char **text)	src/console/link_lists.h
+src/console/link_lists.c	196	link_lists_running	external	bool link_lists_running(const struct backmux_store *store, const char *home, const char *target, bool *listed)	src/console/link_lists.h
+src/console/link_lists.c	208	link_lists_known_as	external	bool link_lists_known_as(const struct backmux_store *store, const char *machine, char *out, size_t n)	src/console/link_lists.h
+src/console/link_lists.c	221	link_lists_machine_name	external	bool link_lists_machine_name(const struct backmux_store *store, const char *home, const char *id, char *out, size_t n)	src/console/link_lists.h
+src/console/manager_terminal.c	75	backmux_play_recording	external	int backmux_play_recording(const char *path, uint64_t run)	include/backmux/console.h
+src/console/manager_terminal.c	79	backmux_play_line	external	int backmux_play_line(const char *path, uint64_t run, uint64_t line)	include/backmux/console.h
+src/console/manager_terminal.c	83	backmux_open_record_manager	external	int backmux_open_record_manager(const struct backmux_store *store)	include/backmux/console.h
+src/console/msg_header.c	11	backmux_msg_header	external	void backmux_msg_header(const struct backmux_store *store, const char *run_id, const char *from, char *out, size_t n)	include/backmux/console_internal.h
+src/console/mux.c	16	backmux_console_set_slide	external	void backmux_console_set_slide(bool on)	include/backmux/console.h
+src/console/mux.c	130	bm_console_open	external	int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t *fd_cap, size_t *pane_cap, const struct backmux_store *store, const char *chat_name, const char *first_sock, unsigned char cmd, const unsigned char *rest, size_t rest_len)	include/backmux/app.h
+src/console/mux.c	264	bm_console_prepare	external	int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct pollfd *pfds, struct bm_pane_io *panes, char *handback, size_t hn)	include/backmux/app.h
+src/console/mux.c	391	bm_console_dispatch	external	int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct pollfd *pfds, const struct bm_pane_io *panes, bool ready, int64_t now, bool probe)	include/backmux/app.h
+src/console/mux.c	469	bm_console_close	external	void bm_console_close(struct bm_console *console, int result)	include/backmux/app.h
+src/console/mux_adjust.c	15	mux_adjust_toggle	external	void mux_adjust_toggle(struct mux *m)	src/console/mux_map.h
+src/console/mux_adjust.c	46	mux_adjust_mouse	external	bool mux_adjust_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux_map.h
+src/console/mux_agent_color.c	30	mux_agent_color	external	int mux_agent_color(const char *agent)	src/console/mux_agent_color.h
+src/console/mux_agent_color.c	32	mux_agent_style	external	struct comp_style mux_agent_style(const char *agent, bool selected)	src/console/mux_agent_color.h
+src/console/mux_approval.c	151	mux_approval_free	external	void mux_approval_free(struct mux *m)	src/console/mux_approval.h
+src/console/mux_approval.c	164	mux_approval_scan	external	void mux_approval_scan(struct mux *m)	src/console/mux_approval.h
+src/console/mux_approval.c	193	mux_approval_on_open	external	bool mux_approval_on_open(struct mux *m, const char *req_id)	src/console/mux_approval.h
+src/console/mux_approval.c	203	mux_approval_on_done	external	void mux_approval_on_done(struct mux *m, const char *args)	src/console/mux_approval.h
+src/console/mux_approval.c	282	mux_approval_authorize_newest	external	void mux_approval_authorize_newest(struct mux *m)	src/console/mux_approval.h
+src/console/mux_approval.c	290	mux_approval_active	external	bool mux_approval_active(const struct mux *m)	src/console/mux_approval.h
+src/console/mux_approval.c	295	mux_approval_due	external	int64_t mux_approval_due(struct mux *m)	src/console/mux_approval.h
+src/console/mux_approval.c	310	mux_approval_draw	external	void mux_approval_draw(struct mux *m)	src/console/mux_approval.h
+src/console/mux_approval.c	395	mux_approval_mouse	external	bool mux_approval_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux_approval.h
+src/console/mux_band.c	265	mux_band_lay_out	external	void mux_band_lay_out(struct mux *m, int rows, int cols)	src/console/mux_map.h
+src/console/mux_band.c	284	mux_band_drag	external	void mux_band_drag(struct mux *m, int d, int to)	src/console/mux_map.h
+src/console/mux_band.c	344	mux_band_divider_at	external	int mux_band_divider_at(const struct mux *m, bool across, int row, int col)	src/console/mux_map.h
+src/console/mux_bar.c	29	mux_draw_bar	external	void mux_draw_bar(struct mux *m)	src/console/mux.h
+src/console/mux_bar.c	226	mux_bar_click	external	void mux_bar_click(struct mux *m, enum bar_act act)	src/console/mux.h
+src/console/mux_changes.c	59	mux_changes_open	external	bool mux_changes_open(const struct mux *m)	src/console/mux.h
+src/console/mux_changes.c	63	mux_changes_hide	external	void mux_changes_hide(struct mux *m)	src/console/mux.h
+src/console/mux_changes.c	71	mux_changes_toggle	external	void mux_changes_toggle(struct mux *m)	src/console/mux.h
+src/console/mux_changes.c	161	mux_changes_key	external	void mux_changes_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux.h
+src/console/mux_changes.c	168	mux_changes_mouse	external	bool mux_changes_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux.h
+src/console/mux_changes.c	192	mux_changes_draw	external	void mux_changes_draw(struct mux *m, struct comp_want *want)	src/console/mux.h
+src/console/mux_chat.c	18	mux_write_small	external	bool mux_write_small(const char *path, const char *text, size_t len)	src/console/mux.h
+src/console/mux_chat.c	32	mux_read_small	external	size_t mux_read_small(const char *path, char *out, size_t cap)	src/console/mux.h
+src/console/mux_chat.c	79	mux_on_sent	external	void mux_on_sent(void *app, const char *label, const char *text, size_t len)	src/console/mux.h
+src/console/mux_chat.c	303	mux_chat_release	external	void mux_chat_release(struct mux *m)	src/console/mux.h
+src/console/mux_chat.c	352	mux_chat_look	external	void mux_chat_look(struct mux *m)	src/console/mux.h
+src/console/mux_chat.c	371	mux_chat_to_app	external	void mux_chat_to_app(void *app, const unsigned char *bytes, size_t n)	src/console/mux.h
+src/console/mux_chat.c	375	mux_chat_pointer	external	void mux_chat_pointer(void *app, int b, int x, int y, bool release)	src/console/mux.h
+src/console/mux_chat.c	381	mux_chat_key_pressed	external	void mux_chat_key_pressed(struct mux *m)	src/console/mux.h
+src/console/mux_chat.c	409	mux_advertise	external	void mux_advertise(struct mux *m)	src/console/mux.h
+src/console/mux_chat.c	442	mux_chat_avoid	external	void mux_chat_avoid(struct mux *m, struct pane *p, bool always)	src/console/mux.h
+src/console/mux_chat.c	472	mux_chat_click	external	void mux_chat_click(struct mux *m, int row, int col)	src/console/mux.h
+src/console/mux_chat.c	483	mux_chat_quick_keys	external	bool mux_chat_quick_keys(struct mux *m)	src/console/mux.h
+src/console/mux_control.c	72	mux_motion_cancel	external	void mux_motion_cancel(struct mux *m)	src/console/mux.h
+src/console/mux_control.c	79	mux_motion_tick	external	void mux_motion_tick(struct mux *m)	src/console/mux.h
+src/console/mux_control.c	120	mux_control	external	int mux_control(struct mux *m, const char *id, const char *action, char *why, size_t n)	src/console/mux.h
+src/console/mux_copy.c	8	mux_copy_before	external	bool mux_copy_before(struct mux_copy_point a, struct mux_copy_point b)	src/console/mux.h
+src/console/mux_copy.c	129	backmux_console_copy_external	external	void backmux_console_copy_external(int tty_fd, const char *data, size_t len)	include/backmux/console_internal.h
+src/console/mux_copy.c	146	mux_pane_take_clipboard	external	void mux_pane_take_clipboard(struct mux *m, struct pane *p)	src/console/mux.h
+src/console/mux_copy.c	185	mux_copy_selection	external	bool mux_copy_selection(struct mux *m, th_reader *reader, struct mux_copy_point a, struct mux_copy_point b)	src/console/mux.h
+src/console/mux_copy.c	210	mux_copy_highlight	external	void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmux_snapshot *snap)	src/console/mux.h
+src/console/mux_copy.c	242	mux_copy_mouse	external	bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release)	src/console/mux.h
+src/console/mux_draw.c	10	mux_put	external	int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st)	src/console/mux.h
+src/console/mux_draw.c	15	mux_text_cols	external	int mux_text_cols(const char *s)	src/console/mux.h
+src/console/mux_draw.c	23	mux_draw_frame	external	void mux_draw_frame(struct mux *m, int y, int x, int h, int w, const char *title, const char *hint)	src/console/mux.h
+src/console/mux_draw.c	85	mux_key_label	external	void mux_key_label(unsigned char k, char out[16])	src/console/mux.h
+src/console/mux_draw.c	114	mux_human_bytes	external	void mux_human_bytes(uint64_t b, char *out, size_t n)	src/console/mux.h
+src/console/mux_draw.c	282	mux_draw_travel	external	void mux_draw_travel(struct mux *m, struct mux_part *parts, int count, struct comp_want *want)	src/console/mux.h
+src/console/mux_draw.c	302	mux_compose_panes	external	void mux_compose_panes(struct mux *m, struct comp_want *want)	src/console/mux.h
+src/console/mux_draw.c	380	mux_finish_frame	external	void mux_finish_frame(struct mux *m, struct comp_want *want)	src/console/mux.h
+src/console/mux_draw.c	427	mux_render	external	void mux_render(struct mux *m)	src/console/mux.h
+src/console/mux_edges.c	5	mux_change_edges	external	void mux_change_edges(struct mux *m, int window)	src/console/mux.h
+src/console/mux_edges.c	11	mux_move_layout	external	void mux_move_layout(struct mux *m)	src/console/mux.h
+src/console/mux_edges.c	20	mux_animate_layout	external	void mux_animate_layout(struct mux *m, const struct mux_part *old, int n)	src/console/mux.h
+src/console/mux_edges.c	41	mux_edge_frame	external	bool mux_edge_frame(struct mux *m, struct comp_want *want)	src/console/mux.h
+src/console/mux_end.c	12	mux_pane_idle_shell	external	bool mux_pane_idle_shell(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_end.c	28	mux_pane_let_go	external	void mux_pane_let_go(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_end.c	60	mux_end_pane	external	void mux_end_pane(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_end.c	69	mux_kill_pane	external	void mux_kill_pane(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_end.c	78	mux_end_ask	external	void mux_end_ask(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_end.c	97	mux_end_answer	external	void mux_end_answer(struct mux *m, bool yes)	src/console/mux_map.h
+src/console/mux_end_dialog.c	16	mux_end_describe	external	void mux_end_describe(struct mux *m, struct pane *p)	src/console/mux.h
+src/console/mux_end_dialog.c	53	mux_end_draw	external	void mux_end_draw(struct mux *m, struct comp_want *want)	src/console/mux.h
+src/console/mux_end_dialog.c	109	mux_end_click	external	void mux_end_click(struct mux *m, int row, int col)	src/console/mux.h
+src/console/mux_export.c	14	mux_export_forget	external	void mux_export_forget(struct mux *m)	src/console/mux_export.h
+src/console/mux_export.c	23	mux_export_start	external	const char *mux_export_start(struct mux *m, char *const args[])	src/console/mux_export.h
+src/console/mux_export.c	36	mux_export_set_prefs	external	void mux_export_set_prefs(struct mux *m, const struct backmux_export_prefs *prefs, bool save_html_opts)	src/console/mux_export.h
+src/console/mux_export.c	43	mux_export_percent	external	unsigned mux_export_percent(const struct mux *m)	src/console/mux_export.h
+src/console/mux_export.c	47	mux_export_tick	external	void mux_export_tick(struct mux *m)	src/console/mux_export.h
+src/console/mux_export_dialog.c	71	mux_export_dialog_init	external	void mux_export_dialog_init(struct export_dialog *dlg, const char *home)	src/console/mux_export_dialog.h
+src/console/mux_export_dialog.c	94	mux_export_dialog_enter_save	external	void mux_export_dialog_enter_save(struct mux *m)	src/console/mux_export_dialog.h
+src/console/mux_export_dialog.c	246	mux_export_dialog_key	external	void mux_export_dialog_key(struct mux *m, const struct backmux_session_item *item, const unsigned char *key, size_t len)	src/console/mux_export_dialog.h
+src/console/mux_export_dialog.c	318	mux_export_dialog_mouse	external	void mux_export_dialog_mouse(struct mux *m, int b, int col, int row, bool release)	src/console/mux_export_dialog.h
+src/console/mux_export_dialog_draw.c	58	mux_export_dialog_draw	external	void mux_export_dialog_draw(struct mux *m, struct comp_want *want)	src/console/mux_export_dialog.h
+src/console/mux_field.c	77	mux_field_key	external	enum field_result mux_field_key(char *text, size_t max, size_t *cur, const unsigned char *key, size_t n, bool (*allowed)(unsigned char))	src/console/mux_field.h
+src/console/mux_field.c	115	mux_field_draw	external	int mux_field_draw(struct mux *m, struct comp_want *want, int row, int col, int width, const char *text, size_t cur, const struct comp_style *st)	src/console/mux_field.h
+src/console/mux_find.c	15	mux_find	external	struct pane *mux_find(const struct mux *m, const char *word, int *slot, const char **why)	src/console/mux.h
+src/console/mux_form_layout.c	104	mux_form_layout_open	external	void mux_form_layout_open(struct mux *m, bool change_default)	src/console/mux_page.h
+src/console/mux_form_process.c	150	mux_manager_form_open	external	void mux_manager_form_open(struct mux *m)	src/console/mux_manager.h
+src/console/mux_form_remote.c	111	mux_form_remote_open	external	void mux_form_remote_open(struct mux *m, bool new_machine)	src/console/mux_page.h
+src/console/mux_fx.c	33	mux_fx_virt_now	external	int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now)	src/console/mux_fx.h
+src/console/mux_fx.c	39	mux_fx_slot_clear	external	void mux_fx_slot_clear(struct mux_fx_slot *s)	src/console/mux_fx.h
+src/console/mux_fx.c	46	mux_fx_slot_for_pane	external	struct mux_fx_slot *mux_fx_slot_for_pane(struct mux_fx *f, const char *pane_id)	src/console/mux_fx.h
+src/console/mux_fx.c	54	mux_fx_slot_alloc	external	struct mux_fx_slot *mux_fx_slot_alloc(struct mux_fx *f, const char *pane_id)	src/console/mux_fx.h
+src/console/mux_fx.c	69	mux_fx_slot_start	external	bool mux_fx_slot_start(struct mux *m, struct mux_fx_slot *s, enum fx_kind kind, enum mux_fx_role role)	src/console/mux_fx.h
+src/console/mux_fx.c	94	mux_fx_load_prefs_from	external	void mux_fx_load_prefs_from(struct mux_fx *f, const char *home)	src/console/mux_fx.h
+src/console/mux_fx.c	117	mux_fx_save_key	external	void mux_fx_save_key(const char *key, const char *val)	src/console/mux_fx.h
+src/console/mux_fx.c	123	mux_fx_new	external	struct mux_fx *mux_fx_new(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	132	mux_fx_free	external	void mux_fx_free(struct mux_fx *f)	src/console/mux_fx.h
+src/console/mux_fx.c	139	mux_fx_set_speed	external	void mux_fx_set_speed(struct mux *m, int percent, bool save)	src/console/mux_fx.h
+src/console/mux_fx.c	163	mux_fx_stop_all	external	void mux_fx_stop_all(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	172	mux_fx_attaching	external	bool mux_fx_attaching(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	176	mux_fx_on_attach	external	void mux_fx_on_attach(struct mux *m, bool remote)	src/console/mux_fx.h
+src/console/mux_fx.c	184	mux_fx_on_pane_attach	external	void mux_fx_on_pane_attach(struct mux *m, struct pane *p)	src/console/mux_fx.h
+src/console/mux_fx.c	195	mux_fx_begin_detach	external	bool mux_fx_begin_detach(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	210	mux_fx_on_last_detach	external	void mux_fx_on_last_detach(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	224	mux_fx_on_pane_detach	external	void mux_fx_on_pane_detach(struct mux *m, struct pane *p)	src/console/mux_fx.h
+src/console/mux_fx.c	240	mux_fx_detach_ready	external	bool mux_fx_detach_ready(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	244	mux_fx_close_holding	external	bool mux_fx_close_holding(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	248	mux_fx_exiting	external	bool mux_fx_exiting(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	255	mux_fx_on_close	external	void mux_fx_on_close(struct mux *m, struct pane *p)	src/console/mux_fx.h
+src/console/mux_fx.c	286	mux_fx_active_pane_kind	external	int mux_fx_active_pane_kind(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	293	mux_fx_start_pane_effect	external	void mux_fx_start_pane_effect(struct mux *m, int kind)	src/console/mux_fx.h
+src/console/mux_fx.c	315	mux_fx_start_preview	external	void mux_fx_start_preview(struct mux *m, enum fx_kind kind)	src/console/mux_fx.h
+src/console/mux_fx.c	331	mux_fx_on_resize	external	void mux_fx_on_resize(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	349	mux_fx_on_key	external	void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux_fx.h
+src/console/mux_fx.c	365	mux_fx_skip_on_input	external	void mux_fx_skip_on_input(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	382	mux_fx_keeps_mux	external	bool mux_fx_keeps_mux(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	422	mux_fx_due_in	external	int64_t mux_fx_due_in(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx.c	428	mux_fx_needs_frame	external	bool mux_fx_needs_frame(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx_colors.c	19	mux_fx_load_colors	external	void mux_fx_load_colors(struct mux_fx *f, const char *home)	src/console/mux_fx.h
+src/console/mux_fx_colors.c	28	mux_fx_give_colors	external	void mux_fx_give_colors(const struct mux_fx *f, struct fx *fx)	src/console/mux_fx.h
+src/console/mux_fx_colors.c	34	mux_fx_ask_colors	external	void mux_fx_ask_colors(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx_colors.c	59	mux_fx_on_osc	external	bool mux_fx_on_osc(struct mux *m, const unsigned char *s, size_t n)	src/console/mux_fx.h
+src/console/mux_fx_draw.c	35	mux_fx_capture_rect	external	bool mux_fx_capture_rect(struct mux *m, bool scoped, int r0, int c0, int rows, int cols, struct backmux_snapshot *out)	src/console/mux_fx.h
+src/console/mux_fx_draw.c	151	mux_fx_apply_pane	external	void mux_fx_apply_pane(struct mux *m, struct comp_want *want)	src/console/mux_fx.h
+src/console/mux_fx_draw.c	162	mux_fx_apply_screen	external	void mux_fx_apply_screen(struct mux *m, struct comp_want *want)	src/console/mux_fx.h
+src/console/mux_fx_menu.c	132	mux_fx_menu_open	external	void mux_fx_menu_open(struct mux *m, bool speed)	src/console/mux_fx.h
+src/console/mux_fx_menu.c	144	mux_fx_menu_draw	external	void mux_fx_menu_draw(struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx_menu.c	284	mux_fx_menu_mouse	external	void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release)	src/console/mux_fx.h
+src/console/mux_fx_menu.c	334	mux_fx_menu_key	external	void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n)	src/console/mux_fx.h
+src/console/mux_fx_sky.c	59	sky_seed	external	void sky_seed(struct sky_pane *p, float lifetime_bps)	src/console/mux_fx_sky.h
+src/console/mux_fx_sky.c	201	sky_tick	external	void sky_tick(struct sky *s, float dt)	src/console/mux_fx_sky.h
+src/console/mux_fx_sky.c	217	sky_ground	external	enum sky_ground sky_ground(const struct sky_pane *p)	src/console/mux_fx_sky.h
+src/console/mux_fx_sky.c	224	sky_ground_name	external	const char *sky_ground_name(enum sky_ground g)	src/console/mux_fx_sky.h
+src/console/mux_fx_weather.c	69	mux_fx_on_pane_gone	external	void mux_fx_on_pane_gone(struct mux *m, const char *pane_id)	src/console/mux_fx.h
+src/console/mux_fx_weather.c	98	mux_fx_before_feed	external	void mux_fx_before_feed(struct mux *m, struct pane *p, const char *buf, size_t len, struct mux_fx_pre_feed *pre)	src/console/mux_fx.h
+src/console/mux_fx_weather.c	120	mux_fx_after_feed	external	void mux_fx_after_feed(struct mux *m, struct pane *p, size_t len, struct mux_fx_pre_feed *pre)	src/console/mux_fx.h
+src/console/mux_fx_weather.c	208	mux_fx_weather_due	external	int64_t mux_fx_weather_due(const struct mux *m)	src/console/mux_fx.h
+src/console/mux_fx_weather.c	216	mux_fx_weather_tick	external	void mux_fx_weather_tick(struct mux *m)	src/console/mux_fx.h
+src/console/mux_help.c	94	mux_draw_help	external	void mux_draw_help(struct mux *m)	src/console/mux.h
+src/console/mux_input.c	38	mux_handle_mouse	external	void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release)	src/console/mux.h
+src/console/mux_input.c	161	mux_to_pane	external	void mux_to_pane(struct mux *m, const unsigned char *b, size_t n)	src/console/mux.h
+src/console/mux_input.c	291	mux_handle_input	external	int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n)	src/console/mux.h
+src/console/mux_keys.c	12	mux_prompt_open	external	void mux_prompt_open(struct mux *m, enum prompt kind)	src/console/mux.h
+src/console/mux_keys.c	104	mux_prompt_key	external	void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux.h
+src/console/mux_keys.c	131	mux_arrow_of	external	char mux_arrow_of(const unsigned char *k, size_t n, int *mod, bool letters)	src/console/mux.h
+src/console/mux_keys.c	175	mux_mode_key	external	bool mux_mode_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux.h
+src/console/mux_keys.c	212	mux_floater_key	external	void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n)	src/console/mux.h
+src/console/mux_keys.c	249	mux_open_floater	external	void mux_open_floater(struct mux *m, enum floater f)	src/console/mux.h
+src/console/mux_keys.c	265	mux_pane_detach	external	void mux_pane_detach(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_keys.c	272	mux_command	external	int mux_command(struct mux *m, unsigned char key)	src/console/mux.h
+src/console/mux_layout.c	21	mux_view_window	external	int mux_view_window(const struct mux *m)	src/console/mux_map.h
+src/console/mux_layout.c	25	mux_view_zone	external	int mux_view_zone(const struct mux *m)	src/console/mux_map.h
+src/console/mux_layout.c	29	mux_window_key	external	int mux_window_key(int w)	src/console/mux_map.h
+src/console/mux_layout.c	34	mux_view_place	external	struct pane *mux_view_place(const struct mux *m, int qx, int qy)	src/console/mux_map.h
+src/console/mux_layout.c	43	mux_go_alt	external	void mux_go_alt(struct mux *m)	src/console/mux.h
+src/console/mux_layout.c	72	mux_decorated	external	bool mux_decorated(const struct mux *m)	src/console/mux.h
+src/console/mux_layout.c	76	mux_bar_on	external	bool mux_bar_on(const struct mux *m)	src/console/mux.h
+src/console/mux_layout.c	80	mux_info_on	external	bool mux_info_on(const struct mux *m)	src/console/mux.h
+src/console/mux_layout.c	84	mux_relayout	external	void mux_relayout(struct mux *m)	src/console/mux_map.h
+src/console/mux_layout.c	118	mux_place_parts	external	void mux_place_parts(struct mux *m)	src/console/mux.h
+src/console/mux_layout.c	141	mux_panes_fit	external	void mux_panes_fit(struct mux *m)	src/console/mux.h
+src/console/mux_layout.c	150	mux_open_size	external	void mux_open_size(const struct mux *m, const char *id, int *rows, int *cols)	src/console/mux.h
+src/console/mux_layout.c	179	mux_view_to	external	void mux_view_to(struct mux *m, int nx, int ny)	src/console/mux_map.h
+src/console/mux_layout.c	188	mux_set_focus	external	void mux_set_focus(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_layout.c	213	mux_view_show	external	void mux_view_show(struct mux *m, int slot)	src/console/mux_map.h
+src/console/mux_layout.c	229	mux_align	external	void mux_align(struct mux *m, int w)	src/console/mux_map.h
+src/console/mux_layout.c	233	mux_align_window	external	void mux_align_window(struct mux *m, int w)	src/console/mux_map.h
+src/console/mux_layout.c	241	mux_go_zone	external	void mux_go_zone(struct mux *m, int zone)	src/console/mux_map.h
+src/console/mux_layout.c	258	mux_settle	external	void mux_settle(struct mux *m)	src/console/mux_map.h
+src/console/mux_layout.c	280	mux_focus_in_view	external	void mux_focus_in_view(struct mux *m)	src/console/mux_map.h
+src/console/mux_layout.c	294	mux_add_pane_at	external	int mux_add_pane_at(struct mux *m, struct pane *p, int slot)	src/console/mux_map.h
+src/console/mux_layout.c	313	mux_add_pane	external	int mux_add_pane(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_layout.c	323	mux_pane_at	external	struct pane *mux_pane_at(const struct mux *m, int row, int col)	src/console/mux_map.h
+src/console/mux_layout_member.c	151	mux_layout_member	external	struct pane *mux_layout_member(struct mux *m, const char *machine, const char *layout, int z, const struct mux_lay_pane *lp, const char *cwd, int *how, const char **why)	src/console/mux.h
+src/console/mux_layouts.c	73	mux_layout_changed	external	bool mux_layout_changed(const struct mux *m, int z)	src/console/mux.h
+src/console/mux_layouts.c	127	mux_layout_save	external	bool mux_layout_save(struct mux *m, const char *name, const char **why)	src/console/mux.h
+src/console/mux_layouts.c	131	mux_layout_save_zone	external	bool mux_layout_save_zone(struct mux *m, const char *name, int z, const char **why)	src/console/mux.h
+src/console/mux_layouts.c	238	mux_layout_load	external	bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z, struct pane *keep, const char **why)	src/console/mux.h
+src/console/mux_layouts.c	329	mux_layout_autoload	external	void mux_layout_autoload(struct mux *m, struct pane *first)	src/console/mux.h
+src/console/mux_layouts.c	347	mux_layouts_read	external	void mux_layouts_read(struct mux *m)	src/console/mux.h
+src/console/mux_layouts.c	363	mux_layout_autoload_zone	external	int mux_layout_autoload_zone(const struct mux *m, const char *name)	src/console/mux.h
+src/console/mux_layouts.c	374	mux_serve_requests	external	void mux_serve_requests(struct mux *m)	src/console/mux.h
+src/console/mux_layouts.c	425	mux_answer	external	void mux_answer(struct mux *m, int ok, const char *why)	src/console/mux.h
+src/console/mux_link_wait.c	30	mux_link_wait	external	bool mux_link_wait(struct mux *m, struct pane *p, bool pull)	src/console/mux_links.h
+src/console/mux_link_wait.c	40	mux_link_waiting	external	struct pane *mux_link_waiting(const struct mux *m, const char *id)	src/console/mux_links.h
+src/console/mux_link_wait.c	77	mux_link_wait_tick	external	void mux_link_wait_tick(struct mux *m)	src/console/mux_links.h
+src/console/mux_link_wait.c	102	mux_link_wait_due	external	int64_t mux_link_wait_due(const struct mux *m)	src/console/mux_links.h
+src/console/mux_link_wait.c	104	mux_link_wait_drop	external	void mux_link_wait_drop(struct mux *m)	src/console/mux_links.h
+src/console/mux_links.c	63	mux_links_rows	external	size_t mux_links_rows(const struct mux *m, struct mux_link_row **out)	src/console/mux_links.h
+src/console/mux_links.c	83	mux_links_find	external	bool mux_links_find(const struct mux *m, const char *id, char *machine, size_t mn, char *name, size_t nn)	src/console/mux_links.h
+src/console/mux_links.c	92	mux_links_spawn	external	int mux_links_spawn(char *const args[], int in, int out, int err)	src/console/mux_links.h
+src/console/mux_links.c	130	mux_links_open	external	struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, const char *name)	src/console/mux_links.h
+src/console/mux_links.c	187	mux_links_attach	external	bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name, bool pull)	src/console/mux_links.h
+src/console/mux_links.c	214	mux_links_run_apart	external	void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine)	src/console/mux_links.h
+src/console/mux_links.c	224	mux_links_said	external	void mux_links_said(const struct mux *m, const char *machine, char *out, size_t n)	src/console/mux_links.h
+src/console/mux_links.c	239	mux_links_needs_signin	external	bool mux_links_needs_signin(const struct mux *m, const char *machine)	src/console/mux_links.h
+src/console/mux_links.c	249	mux_links_style	external	struct comp_style mux_links_style(const char *machine)	src/console/mux_links.h
+src/console/mux_links.c	278	mux_links_follow	external	void mux_links_follow(struct mux *m)	src/console/mux_links.h
+src/console/mux_links.c	292	mux_links_label	external	void mux_links_label(const char *name, const char *machine, char *out, size_t n)	src/console/mux_links.h
+src/console/mux_links.c	297	mux_links_start	external	void mux_links_start(const struct mux *m)	src/console/mux_links.h
+src/console/mux_links.c	309	mux_links_held	external	bool mux_links_held(const struct mux *m, const char *id, char *machine, size_t mn, char *addr, size_t an, bool *waiting)	src/console/mux_links.h
+src/console/mux_links.c	326	mux_links_note_place	external	void mux_links_note_place(const struct mux *m, const char *id, int slot, const char *name)	src/console/mux_links.h
+src/console/mux_links.c	338	mux_links_take_place	external	bool mux_links_take_place(const struct mux *m, const char *id, int *slot, char *name, size_t nn)	src/console/mux_links.h
+src/console/mux_links.c	352	mux_links_reconnecting	external	bool mux_links_reconnecting(const struct mux *m, const char *id)	src/console/mux_links.h
+src/console/mux_manager.c	26	mux_manager_selected	external	void mux_manager_selected(struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager.c	113	mux_manager_refresh	external	void mux_manager_refresh(struct mux *m, const char *selected)	src/console/mux_manager.h
+src/console/mux_manager.c	238	mux_manager_look	external	void mux_manager_look(struct mux *m)	src/console/mux.h
+src/console/mux_manager.c	256	mux_manager_reread	external	void mux_manager_reread(struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager.c	260	mux_manager_open	external	void mux_manager_open(struct mux *m)	src/console/mux.h
+src/console/mux_manager.c	274	mux_manager_select_kind	external	void mux_manager_select_kind(struct mux *m, int kind)	src/console/mux.h
+src/console/mux_manager.c	292	mux_manager_open_player	external	bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run)	src/console/mux.h
+src/console/mux_manager.c	300	mux_manager_close	external	void mux_manager_close(struct mux *m)	src/console/mux.h
+src/console/mux_manager.c	314	mux_manager_watch_fd	external	int mux_manager_watch_fd(struct mux *m)	src/console/mux.h
+src/console/mux_manager.c	318	mux_manager_growth	external	void mux_manager_growth(struct mux *m)	src/console/mux.h
+src/console/mux_manager.c	323	mux_manager_search_fd	external	int mux_manager_search_fd(struct mux *m)	src/console/mux.h
+src/console/mux_manager.c	327	mux_manager_moving	external	bool mux_manager_moving(const struct mux *m)	src/console/mux.h
+src/console/mux_manager.c	332	mux_manager_run	external	bool mux_manager_run(struct mux *m, const char *cwd, char *const args[], char *out, size_t on)	src/console/mux_manager.h
+src/console/mux_manager.c	347	mux_manager_enter_opens	external	bool mux_manager_enter_opens(const struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager.c	356	mux_manager_play	external	void mux_manager_play(struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager.c	430	mux_manager_launch	external	void mux_manager_launch(struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager.c	481	mux_manager_enter	external	void mux_manager_enter(struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager.c	495	mux_manager_export_result	external	void mux_manager_export_result(struct mux *m, bool ok, const char *error)	src/console/mux_export.h
+src/console/mux_manager_draw.c	372	mux_manager_draw	external	void mux_manager_draw(struct mux *m, struct comp_want *want)	src/console/mux.h
+src/console/mux_manager_form.c	31	mux_page_opened	external	void mux_page_opened(struct mux *m, enum manager_page page)	src/console/mux_page.h
+src/console/mux_manager_form.c	41	mux_page_run	external	bool mux_page_run(struct mux *m, int field, char *const args[])	src/console/mux_page.h
+src/console/mux_manager_form.c	52	mux_page_refuse	external	bool mux_page_refuse(char *why, size_t n, const char *fmt, ...)	src/console/mux_page.h
+src/console/mux_manager_form.c	60	mux_page_name_ok	external	bool mux_page_name_ok(const char *value, char *why, size_t n)	src/console/mux_page.h
+src/console/mux_manager_form.c	99	mux_manager_form_key	external	void mux_manager_form_key(struct mux *m, const unsigned char *key, size_t len)	src/console/mux_manager.h
+src/console/mux_manager_form.c	134	mux_manager_form_mouse	external	void mux_manager_form_mouse(struct mux *m, int b, int col, int row, bool release)	src/console/mux_manager.h
+src/console/mux_manager_form.c	151	mux_manager_form_draw	external	void mux_manager_form_draw(struct mux *m, struct comp_want *want)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	15	mux_manager_cell	external	bool mux_manager_cell(const struct mux_manager *g, size_t row, int column, bool *kept)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	26	mux_manager_column_shown	external	bool mux_manager_column_shown(const struct mux_manager *g, int column)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	30	mux_manager_tagged	external	bool mux_manager_tagged(const struct mux_manager *g, const char *id)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	36	mux_manager_tag	external	void mux_manager_tag(struct mux_manager *g, const char *id, bool on)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	51	mux_manager_tag_count	external	size_t mux_manager_tag_count(const struct mux_manager *g)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	95	mux_manager_toggle	external	void mux_manager_toggle(struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	121	mux_manager_grid_key	external	bool mux_manager_grid_key(struct mux *m, const unsigned char *key, size_t len)	src/console/mux_manager.h
+src/console/mux_manager_grid.c	164	mux_manager_cell_text	external	void mux_manager_cell_text(const struct mux *m, char *text, size_t size)	src/console/mux_manager.h
+src/console/mux_manager_keys.c	123	mux_manager_key	external	void mux_manager_key(struct mux *m, const unsigned char *key, size_t len)	src/console/mux.h
+src/console/mux_manager_keys.c	218	mux_manager_mouse	external	void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release)	src/console/mux.h
+src/console/mux_manager_layouts.c	29	mux_manager_add_layouts	external	void mux_manager_add_layouts(struct mux *m, struct backmux_session_item **items, int **kinds, size_t *count)	src/console/mux_manager.h
+src/console/mux_manager_layouts.c	53	mux_manager_on_layout	external	bool mux_manager_on_layout(const struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager_layouts.c	60	mux_manager_name_layout	external	void mux_manager_name_layout(struct mux *m)	src/console/mux.h
+src/console/mux_manager_layouts.c	86	mux_manager_layout_key	external	bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)	src/console/mux_manager.h
+src/console/mux_manager_layouts.c	164	mux_manager_layout_text	external	void mux_manager_layout_text(const struct mux *m, char *what, size_t wn, char *screen, size_t sn)	src/console/mux_manager.h
+src/console/mux_manager_remotes.c	35	mux_manager_add_remotes	external	void mux_manager_add_remotes(struct mux *m, struct backmux_session_item **items, int **kinds, size_t *count)	src/console/mux_manager.h
+src/console/mux_manager_remotes.c	58	mux_manager_on_remote	external	bool mux_manager_on_remote(const struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager_remotes.c	69	mux_manager_remote_command	external	void mux_manager_remote_command(const char *name, char *out, size_t n)	src/console/mux_manager.h
+src/console/mux_manager_remotes.c	74	mux_manager_remote_state	external	const char *mux_manager_remote_state(const struct mux *m, const char *name)	src/console/mux_manager.h
+src/console/mux_manager_remotes.c	80	mux_manager_remote_text	external	void mux_manager_remote_text(const struct mux *m, char *text, size_t size)	src/console/mux_manager.h
+src/console/mux_manager_remotes.c	120	mux_manager_remote_key	external	bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	10	mux_manager_tabs	external	int mux_manager_tabs(const struct mux *m)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	18	mux_manager_in_tab	external	bool mux_manager_in_tab(int tab, int kind, const struct backmux_session_item *item)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	29	mux_manager_tab_of_kind	external	int mux_manager_tab_of_kind(int kind)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	37	mux_manager_open_tab	external	void mux_manager_open_tab(struct mux *m, int tab)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	47	mux_manager_tab_key	external	bool mux_manager_tab_key(struct mux *m, const unsigned char *key, size_t len)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	57	mux_manager_tab_press	external	bool mux_manager_tab_press(struct mux *m, int row, int col)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	70	mux_manager_draw_tabs	external	void mux_manager_draw_tabs(struct mux *m, int y, int x, int width)	src/console/mux_manager.h
+src/console/mux_manager_tabs.c	93	mux_manager_tab_empty	external	const char *mux_manager_tab_empty(const struct mux *m)	src/console/mux_manager.h
+src/console/mux_map_keys.c	32	mux_panel_selection	external	int mux_panel_selection(const struct mux *m)	src/console/mux_panel.h
+src/console/mux_map_keys.c	44	mux_windows_panel_opened	external	void mux_windows_panel_opened(struct mux *m)	src/console/mux_panel.h
+src/console/mux_map_keys.c	51	mux_windows_panel_cut	external	struct pane *mux_windows_panel_cut(const struct mux *m)	src/console/mux_panel.h
+src/console/mux_map_keys.c	57	mux_windows_panel_uncut	external	bool mux_windows_panel_uncut(struct mux *m)	src/console/mux_panel.h
+src/console/mux_map_keys.c	104	mux_windows_panel_key	external	bool mux_windows_panel_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux_panel.h
+src/console/mux_map_panel.c	179	mux_windows_panel_draw	external	void mux_windows_panel_draw(struct mux *m)	src/console/mux_panel.h
+src/console/mux_map_panel.c	376	mux_windows_panel_mouse	external	void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux_panel.h
+src/console/mux_nav.c	8	mux_neighbor	external	struct pane *mux_neighbor(const struct mux *m, char dir)	src/console/mux_map.h
+src/console/mux_nav.c	38	mux_shift	external	bool mux_shift(struct mux *m, char dir)	src/console/mux_map.h
+src/console/mux_nav.c	85	mux_move_pane	external	bool mux_move_pane(struct mux *m, char dir)	src/console/mux_map.h
+src/console/mux_open.c	20	mux_back_of	external	struct pane *mux_back_of(const struct mux *m, const struct pane *p)	src/console/mux.h
+src/console/mux_open.c	25	mux_open_request	external	int mux_open_request(struct mux *m, const char *id, const char *from, const char *machine, const char *name, char *why, size_t wn)	src/console/mux.h
+src/console/mux_pane.c	7	mux_pane_locked	external	bool mux_pane_locked(const struct pane *p)	src/console/mux.h
+src/console/mux_pane.c	13	mux_set_locked	external	void mux_set_locked(const struct pane *p, bool on)	src/console/mux.h
+src/console/mux_pane.c	24	mux_mono_ms	external	int64_t mux_mono_ms(void)	src/console/mux.h
+src/console/mux_pane.c	30	mux_notice	external	void mux_notice(struct mux *m, const char *fmt, ...)	src/console/mux.h
+src/console/mux_pane.c	41	mux_pane_writing	external	bool mux_pane_writing(const struct pane *p)	src/console/mux.h
+src/console/mux_pane.c	45	mux_pane_flush	external	void mux_pane_flush(struct pane *p)	src/console/mux.h
+src/console/mux_pane.c	87	mux_pane_frame	external	int mux_pane_frame(struct pane *p, unsigned char type, const void *payload, uint16_t len)	src/console/mux.h
+src/console/mux_pane.c	94	mux_pane_send	external	int mux_pane_send(struct pane *p, const void *bytes, size_t n)	src/console/mux.h
+src/console/mux_pane.c	109	mux_pane_fit	external	void mux_pane_fit(struct pane *p, int rows, int cols)	src/console/mux.h
+src/console/mux_pane.c	123	mux_pane_free	external	void mux_pane_free(struct pane *p)	src/console/mux.h
+src/console/mux_pane.c	132	mux_pane_forget	external	void mux_pane_forget(struct mux *m, struct pane *p)	src/console/mux.h
+src/console/mux_pane.c	152	mux_pane_over	external	struct pane *mux_pane_over(const char *id, const char *name, const char *sock, int fd, int w, int rows, int cols, int refusal_ms, const char **why, bool *busy)	src/console/mux.h
+src/console/mux_pane.c	220	mux_pane_open	external	struct pane *mux_pane_open(const char *id, const char *name, const char *sock, int rows, int cols, const char **why)	src/console/mux.h
+src/console/mux_pane.c	283	mux_pane_for_record	external	struct pane *mux_pane_for_record(const struct mux *m, const char *id)	src/console/mux.h
+src/console/mux_pane.c	294	mux_pane_identify	external	void mux_pane_identify(struct mux *m, struct pane *p)	src/console/mux.h
+src/console/mux_pane.c	336	mux_pane_load	external	void mux_pane_load(struct pane *p, int64_t now)	src/console/mux.h
+src/console/mux_pane.c	359	mux_run_self	external	int mux_run_self(char *const args[], char *err, size_t en, char *out, size_t on)	src/console/mux.h
+src/console/mux_pane.c	363	mux_spawn_self	external	pid_t mux_spawn_self(const char *cwd, int input, char *const args[], FILE *errors, FILE *output, bool detached)	src/console/mux_self.h
+src/console/mux_pane.c	396	mux_tmpfile	external	FILE *mux_tmpfile(void)	src/console/mux.h
+src/console/mux_pane.c	405	mux_read_self_line	external	void mux_read_self_line(FILE *stream, char *line, size_t size)	src/console/mux_self.h
+src/console/mux_pane.c	413	mux_run_self_in	external	int mux_run_self_in(const char *cwd, char *const args[], char *err, size_t en, char *out, size_t on)	src/console/mux.h
+src/console/mux_pane.c	443	mux_pane_sync_scan	external	void mux_pane_sync_scan(struct pane *p, const char *buf, size_t n, int64_t now)	src/console/mux.h
+src/console/mux_pane.c	458	mux_sync_wait	external	int mux_sync_wait(const struct mux *m)	src/console/mux.h
+src/console/mux_pane_menu.c	57	mux_pane_menu_open	external	void mux_pane_menu_open(struct mux *m, struct pane *p, int row, int col)	src/console/mux_panel.h
+src/console/mux_pane_menu.c	67	mux_pane_menu_close	external	void mux_pane_menu_close(struct mux *m)	src/console/mux_panel.h
+src/console/mux_pane_menu.c	112	mux_pane_menu_key	external	bool mux_pane_menu_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux_panel.h
+src/console/mux_pane_menu.c	133	mux_pane_menu_mouse	external	bool mux_pane_menu_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux_panel.h
+src/console/mux_pane_menu.c	151	mux_pane_menu_draw	external	void mux_pane_menu_draw(struct mux *m)	src/console/mux_panel.h
+src/console/mux_panels.c	24	mux_panel_is_open	external	bool mux_panel_is_open(const struct mux *m, int which)	src/console/mux_panel.h
+src/console/mux_panels.c	28	mux_panel_body_row	external	int mux_panel_body_row(const struct mux *m, int which)	src/console/mux_panel.h
+src/console/mux_panels.c	32	mux_panel_body_col	external	int mux_panel_body_col(const struct mux *m, int which)	src/console/mux_panel.h
+src/console/mux_panels.c	70	mux_panel_open	external	void mux_panel_open(struct mux *m, int which)	src/console/mux_panel.h
+src/console/mux_panels.c	89	mux_panel_switch	external	void mux_panel_switch(struct mux *m, int from, int to)	src/console/mux_panel.h
+src/console/mux_panels.c	96	mux_panels_shown	external	bool mux_panels_shown(const struct mux *m)	src/console/mux_panel.h
+src/console/mux_panels.c	102	mux_panel_lit	external	bool mux_panel_lit(const struct mux *m, int which)	src/console/mux_panel.h
+src/console/mux_panels.c	106	mux_panel_close	external	void mux_panel_close(struct mux *m, int which)	src/console/mux_panel.h
+src/console/mux_panels.c	123	mux_panel_toggle	external	void mux_panel_toggle(struct mux *m, int which)	src/console/mux_panel.h
+src/console/mux_panels.c	128	mux_panels_stop	external	void mux_panels_stop(struct mux *m)	src/console/mux_panel.h
+src/console/mux_panels.c	139	mux_panel_key	external	bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux_panel.h
+src/console/mux_panels.c	181	mux_panels_first	external	bool mux_panels_first(struct mux *m, int b, int row, int col, bool release)	src/console/mux_panel.h
+src/console/mux_panels.c	209	mux_panels_mouse	external	bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux_panel.h
+src/console/mux_panels.c	252	mux_panels_want_motion	external	bool mux_panels_want_motion(const struct mux *m)	src/console/mux_panel.h
+src/console/mux_panels.c	274	mux_panels_draw	external	void mux_panels_draw(struct mux *m, struct comp_want *want)	src/console/mux_panel.h
+src/console/mux_play.c	98	mux_play_leave	external	void mux_play_leave(struct mux *m)	src/console/mux.h
+src/console/mux_play.c	147	mux_play_enter	external	void mux_play_enter(struct mux *m)	src/console/mux.h
+src/console/mux_play.c	162	mux_play_on	external	bool mux_play_on(const struct mux *m, const struct pane *p)	src/console/mux.h
+src/console/mux_play.c	164	mux_play_cursor	external	void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want *want)	src/console/mux.h
+src/console/mux_play.c	184	mux_play_moving	external	bool mux_play_moving(const struct mux *m)	src/console/mux.h
+src/console/mux_play.c	216	mux_play_watch_fd	external	int mux_play_watch_fd(struct mux *m)	src/console/mux.h
+src/console/mux_play.c	221	mux_play_growth	external	void mux_play_growth(struct mux *m)	src/console/mux.h
+src/console/mux_play.c	228	mux_play_search_fd	external	int mux_play_search_fd(struct mux *m)	src/console/mux.h
+src/console/mux_play.c	241	mux_play_find	external	void mux_play_find(struct mux *m)	src/console/mux.h
+src/console/mux_play.c	254	mux_play_key	external	bool mux_play_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux.h
+src/console/mux_play.c	354	mux_play_mouse	external	bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux.h
+src/console/mux_play.c	408	mux_play_tick	external	void mux_play_tick(struct mux *m)	src/console/mux.h
+src/console/mux_play.c	478	mux_play_blit	external	bool mux_play_blit(struct mux *m, const struct pane *p)	src/console/mux.h
+src/console/mux_preset.c	32	mux_preset_key	external	int mux_preset_key(const unsigned char *s, size_t n)	src/console/mux_map.h
+src/console/mux_preset.c	39	mux_preset	external	void mux_preset(struct mux *m, int which)	src/console/mux_map.h
+src/console/mux_procs.c	115	mux_record_look_meta	external	int mux_record_look_meta(const struct mux *m, const char *id, char *command, size_t n, bool *acp_out, char *view_broker, size_t vb_n)	src/console/mux.h
+src/console/mux_procs.c	141	mux_record_look	external	int mux_record_look(const struct mux *m, const char *id, char *command, size_t n)	src/console/mux.h
+src/console/mux_procs.c	145	mux_record_pick	external	int mux_record_pick(const struct mux *m, const char *id, struct pick *p)	src/console/mux.h
+src/console/mux_procs.c	180	mux_refresh_stats	external	void mux_refresh_stats(struct mux *m)	src/console/mux.h
+src/console/mux_procs.c	215	mux_open_id	external	struct pane *mux_open_id(struct mux *m, const char *id, const char *fallback_name)	src/console/mux.h
+src/console/mux_procs.c	242	mux_start_again	external	bool mux_start_again(struct mux *m, const char *id, const char *name, bool tty, bool pipe)	src/console/mux.h
+src/console/mux_procs.c	291	mux_launch_pick	external	bool mux_launch_pick(struct mux *m, const struct pick *p, int cat)	src/console/mux.h
+src/console/mux_procs.c	358	mux_active_cwd	external	void mux_active_cwd(const struct mux *m, char *cwd, size_t n)	src/console/mux.h
+src/console/mux_procs.c	372	mux_new_terminal	external	void mux_new_terminal(struct mux *m, int at)	src/console/mux.h
+src/console/mux_procs.c	393	mux_new_interface	external	void mux_new_interface(struct mux *m, int at)	src/console/mux.h
+src/console/mux_procs.c	427	backmux_open_agent_view	external	int backmux_open_agent_view(const char *broker, char *view, size_t cap, char *err, size_t en)	include/backmux/console_internal.h
+src/console/mux_procs.c	456	backmux_close_agent_view	external	void backmux_close_agent_view(char *view)	include/backmux/console_internal.h
+src/console/mux_scroll.c	223	mux_scroll_leave	external	void mux_scroll_leave(struct mux *m)	src/console/mux.h
+src/console/mux_scroll.c	281	mux_scroll_enter	external	void mux_scroll_enter(struct mux *m, int rows_up)	src/console/mux.h
+src/console/mux_scroll.c	303	mux_scroll_on	external	bool mux_scroll_on(const struct mux *m, const struct pane *p)	src/console/mux.h
+src/console/mux_scroll.c	350	mux_scroll_mouse	external	bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux.h
+src/console/mux_scroll.c	397	mux_scroll_key	external	bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux.h
+src/console/mux_scroll.c	446	mux_scroll_wheel	external	bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up)	src/console/mux.h
+src/console/mux_scroll.c	462	mux_scroll_due	external	int64_t mux_scroll_due(struct mux *m)	src/console/mux.h
+src/console/mux_scroll.c	538	mux_scroll_blit	external	bool mux_scroll_blit(struct mux *m, const struct pane *p)	src/console/mux.h
+src/console/mux_shape.c	34	mux_slot_rank	external	int mux_slot_rank(int s)	src/console/mux_map.h
+src/console/mux_shape.c	41	mux_rank_slot	external	int mux_rank_slot(int r)	src/console/mux_map.h
+src/console/mux_shape.c	48	mux_slot_window	external	int mux_slot_window(int s)	src/console/mux_map.h
+src/console/mux_shape.c	52	mux_window_residents	external	int mux_window_residents(struct pane *const *g, int w)	src/console/mux_map.h
+src/console/mux_shape.c	60	mux_place_owner	external	struct pane *mux_place_owner(const bool *wide, struct pane *const *g, int x, int y)	src/console/mux_map.h
+src/console/mux_shape.c	73	mux_place_address	external	void mux_place_address(int s, char out[4])	src/console/mux_map.h
+src/console/mux_shape.c	82	mux_parse_address	external	int mux_parse_address(const char *w)	src/console/mux_map.h
+src/console/mux_shape.c	90	mux_quad_label	external	void mux_quad_label(int s, char out[BACKMUX_LABEL_MAX])	src/console/mux_map.h
+src/console/mux_shape.c	99	mux_base_slot	external	int mux_base_slot(const struct mux *m, const struct pane *p)	src/console/mux_map.h
+src/console/mux_shape.c	118	mux_position_label	external	void mux_position_label(const struct mux *m, const struct pane *p, char out[BACKMUX_LABEL_MAX])	src/console/mux_map.h
+src/console/mux_shape.c	124	mux_pane_where	external	void mux_pane_where(const struct mux *m, const struct pane *p, char *out, size_t n)	src/console/mux_map.h
+src/console/mux_shape.c	132	mux_parse_position	external	int mux_parse_position(const struct mux *m, const char *w)	src/console/mux_map.h
+src/console/mux_shape.c	146	mux_free_in_pane	external	int mux_free_in_pane(const struct mux *m, int pane)	src/console/mux_map.h
+src/console/mux_shape.c	163	mux_new_place	external	int mux_new_place(const struct mux *m, int zone)	src/console/mux_map.h
+src/console/mux_shape.c	177	mux_base_put	external	void mux_base_put(struct mux *m, struct pane *p, int slot)	src/console/mux_map.h
+src/console/mux_shape.c	184	mux_base_add	external	bool mux_base_add(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_shape.c	191	mux_base_remove	external	void mux_base_remove(struct mux *m, struct pane *p)	src/console/mux_map.h
+src/console/mux_shape.c	201	mux_base_send	external	const char *mux_base_send(struct mux *m, struct pane *p, int to)	src/console/mux_map.h
+src/console/mux_shape.c	219	mux_base_step	external	const char *mux_base_step(struct mux *m, struct pane *p, int dx, int dy)	src/console/mux_map.h
+src/console/mux_shape.c	242	mux_base_to_window	external	const char *mux_base_to_window(struct mux *m, struct pane *p, int w)	src/console/mux_map.h
+src/console/mux_shape.c	259	mux_windows_swap	external	void mux_windows_swap(struct mux *m, int a, int b)	src/console/mux_map.h
+src/console/mux_shape.c	275	mux_window_count	external	int mux_window_count(const struct mux *m, int w)	src/console/mux_map.h
+src/console/mux_shape.c	281	mux_base_refresh	external	void mux_base_refresh(struct mux *m)	src/console/mux_map.h
+src/console/mux_shape.c	291	mux_window_send	external	const char *mux_window_send(struct mux *m, int w, int to)	src/console/mux_map.h
+src/console/mux_shape.c	304	mux_pane_total	external	int mux_pane_total(const struct mux *m)	src/console/mux_map.h
+src/console/mux_share.c	25	share_find_id	external	struct pane *share_find_id(const struct mux *m, const char *id, int *at)	src/console/mux_share_int.h
+src/console/mux_share.c	34	share_in_list	external	bool share_in_list(char (*l)[ID_STR_LEN], int n, const char *id)	src/console/mux_share_int.h
+src/console/mux_share.c	40	share_list_add	external	void share_list_add(char (*l)[ID_STR_LEN], int *n, const char *id)	src/console/mux_share_int.h
+src/console/mux_share.c	44	share_list_drop	external	void share_list_drop(char (*l)[ID_STR_LEN], int *n, const char *id)	src/console/mux_share_int.h
+src/console/mux_share.c	55	share_settle	external	void share_settle(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share.c	61	share_say	external	void share_say(struct mux *m, int peer, const char *fmt, ...)	src/console/mux_share_int.h
+src/console/mux_share.c	267	share_workspace_ended	external	bool share_workspace_ended(int pid)	src/console/mux_share_int.h
+src/console/mux_share.c	306	mux_share_open	external	void mux_share_open(struct mux *m)	src/console/mux_share.h
+src/console/mux_share.c	329	mux_share_close	external	void mux_share_close(struct mux *m)	src/console/mux_share.h
+src/console/mux_share.c	341	mux_pane_here	external	int mux_pane_here(const struct mux *m)	src/console/mux_share.h
+src/console/mux_share.c	349	mux_share_keeps_open	external	bool mux_share_keeps_open(const struct mux *m)	src/console/mux_share.h
+src/console/mux_share.c	353	mux_share_hand_back	external	void mux_share_hand_back(struct mux *m, struct pane *p)	src/console/mux_share.h
+src/console/mux_share.c	379	mux_share_first	external	bool mux_share_first(const struct mux *m)	src/console/mux_share.h
+src/console/mux_share.c	386	mux_share_zone_owner	external	int mux_share_zone_owner(const struct mux *m, int z)	src/console/mux_share.h
+src/console/mux_share.c	392	mux_share_zone_taken	external	bool mux_share_zone_taken(const struct mux *m, int z)	src/console/mux_share.h
+src/console/mux_share.c	396	mux_share_broadcast	external	void mux_share_broadcast(struct mux *m, const char *line)	src/console/mux_share.h
+src/console/mux_share.c	402	mux_share_sync	external	void mux_share_sync(struct mux *m)	src/console/mux_share.h
+src/console/mux_share_hold.c	51	share_prim_hold	external	void share_prim_hold(struct mux *m, int who, const char *id, bool held)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	67	share_prim_want	external	void share_prim_want(struct mux *m, int who, const char *id)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	83	share_prim_shows	external	void share_prim_shows(struct mux *m, int who, int pid, int z)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	97	share_on_release	external	void share_on_release(struct mux *m, const char *id)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	106	share_on_take	external	void share_on_take(struct mux *m, const char *id)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	118	share_say_held	external	void share_say_held(struct mux *m, const char *id, bool held)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	141	share_prim_check	external	void share_prim_check(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	152	share_prim_attached	external	void share_prim_attached(struct mux *m, const char *id)	src/console/mux_share_int.h
+src/console/mux_share_hold.c	165	share_prim_return	external	void share_prim_return(struct mux *m, const char *id)	src/console/mux_share_int.h
+src/console/mux_share_map.c	40	share_unheld_pane	external	struct pane *share_unheld_pane(const char *id, const char *name)	src/console/mux_share_int.h
+src/console/mux_share_map.c	55	share_drop_pane	external	void share_drop_pane(struct mux *m, struct pane *p)	src/console/mux_share_int.h
+src/console/mux_share_map.c	200	share_answered	external	void share_answered(struct mux_share *sh, long long req)	src/console/mux_share_int.h
+src/console/mux_share_map.c	209	share_send_again	external	void share_send_again(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share_map.c	213	share_took_over	external	void share_took_over(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share_map.c	229	share_send_changes	external	void share_send_changes(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share_map.c	253	share_send_map	external	void share_send_map(struct mux *m, int peer)	src/console/mux_share_int.h
+src/console/mux_share_map.c	261	share_prim_set	external	void share_prim_set(struct mux *m, int peer, const char *line)	src/console/mux_share_int.h
+src/console/mux_share_map.c	298	share_on_set	external	void share_on_set(struct mux *m, const char *line)	src/console/mux_share_int.h
+src/console/mux_share_map.c	309	share_on_refused	external	void share_on_refused(struct mux *m, const char *line)	src/console/mux_share_int.h
+src/console/mux_share_zone.c	31	mux_remember_window	external	void mux_remember_window(struct mux *m)	src/console/mux_share.h
+src/console/mux_share_zone.c	98	share_zone_agreed	external	void share_zone_agreed(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share_zone.c	105	share_zone_send_all	external	void share_zone_send_all(struct mux *m, int peer)	src/console/mux_share_int.h
+src/console/mux_share_zone.c	114	share_zone_send_changes	external	void share_zone_send_changes(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share_zone.c	129	share_prim_takes	external	void share_prim_takes(struct mux *m, int who, int pid, int z)	src/console/mux_share_int.h
+src/console/mux_share_zone.c	154	share_zone_kept	external	void share_zone_kept(struct mux *m, int z)	src/console/mux_share_int.h
+src/console/mux_share_zone.c	168	share_zone_follow	external	void share_zone_follow(struct mux *m)	src/console/mux_share_int.h
+src/console/mux_share_zone.c	218	share_zone_line	external	bool share_zone_line(struct mux *m, int peer, const char *line)	src/console/mux_share_int.h
+src/console/mux_slide.c	6	mux_sliding	external	bool mux_sliding(const struct mux *m)	src/console/mux.h
+src/console/mux_slide.c	10	mux_slide_stop	external	void mux_slide_stop(struct mux *m)	src/console/mux.h
+src/console/mux_slide.c	25	mux_slide_begin	external	void mux_slide_begin(struct mux *m, int nx, int ny)	src/console/mux.h
+src/console/mux_slide.c	60	mux_zoom_begin	external	void mux_zoom_begin(struct mux *m)	src/console/mux.h
+src/console/mux_slide.c	223	mux_slide_frame	external	bool mux_slide_frame(struct mux *m, struct comp_want *want)	src/console/mux.h
+src/console/mux_split.c	44	mux_split_find	external	const struct mux_split *mux_split_find(const struct mux_splits *s, const struct mux_split *key)	src/console/mux_map.h
+src/console/mux_split.c	52	mux_split_ratios	external	void mux_split_ratios(const struct mux *m, int *cw, int *rw)	src/console/mux_map.h
+src/console/mux_split.c	88	mux_split_put	external	bool mux_split_put(struct mux_splits *s, const struct mux_split *in)	src/console/mux_map.h
+src/console/mux_split.c	105	mux_split_set	external	void mux_split_set(struct mux *m, bool cols, const long *v)	src/console/mux_map.h
+src/console/mux_split.c	119	mux_split_even_window	external	void mux_split_even_window(struct mux *m, int w, bool cols, bool rows)	src/console/mux_map.h
+src/console/mux_split.c	134	mux_split_clear	external	void mux_split_clear(struct mux_splits *s)	src/console/mux_map.h
+src/console/mux_split.c	139	mux_split_copy	external	bool mux_split_copy(struct mux_splits *to, const struct mux_splits *from)	src/console/mux_map.h
+src/console/mux_split.c	151	mux_split_same	external	bool mux_split_same(const struct mux_split *a, const struct mux_split *b)	src/console/mux_map.h
+src/console/mux_split.c	158	mux_split_format	external	int mux_split_format(const struct mux_split *s, char *out, size_t size)	src/console/mux_map.h
+src/console/mux_split.c	184	mux_split_parse	external	bool mux_split_parse(const char *text, struct mux_split *s, const bool *wide)	src/console/mux_map.h
+src/console/mux_split.c	199	mux_split_write	external	void mux_split_write(const struct mux *m, int z, FILE *file)	src/console/mux_map.h
+src/console/mux_split.c	215	mux_split_read	external	bool mux_split_read(const char *line, struct mux_splits *s, const bool *wide)	src/console/mux_map.h
+src/console/mux_take.c	12	mux_pull_slot	external	int mux_pull_slot(struct mux *m)	src/console/mux_map.h
+src/console/mux_take.c	27	mux_pull_place	external	int mux_pull_place(struct mux *m, struct pane *p, int slot)	src/console/mux_map.h
+src/console/mux_take.c	62	mux_take_place	external	int mux_take_place(struct mux *m, struct pane *np, struct pane *known)	src/console/mux_map.h
+src/console/mux_th.c	47	mux_th_linked	external	bool mux_th_linked(const struct mux_th_src *src)	src/console/mux_th.h
+src/console/mux_th.c	81	mux_th_open	external	th_reader *mux_th_open(const struct mux *m, struct pane *p, struct mux_th_src *src, struct mux_history_pending *pending)	src/console/mux_th.h
+src/console/mux_th.c	104	mux_th_waiting	external	bool mux_th_waiting(struct mux_history_pending *pending, struct mux_th_src *src, th_reader *r, int64_t now)	src/console/mux_th.h
+src/console/mux_th.c	124	mux_th_moves	external	void mux_th_moves(const struct mux *m, const struct pane *p, struct mux_th_src *src, struct backmux_moves *moves)	src/console/mux_th.h
+src/console/mux_th.c	134	mux_th_refresh	external	bool mux_th_refresh(struct mux_th_src *src, th_reader *r, struct backmux_moves *moves)	src/console/mux_th.h
+src/console/mux_th.c	146	mux_th_close	external	void mux_th_close(struct mux_th_src *src)	src/console/mux_th.h
+src/console/mux_travel.c	11	mux_travel_begin	external	void mux_travel_begin(struct mux *m)	src/console/mux.h
+src/console/mux_travel.c	73	mux_travel_finish	external	void mux_travel_finish(struct mux *m)	src/console/mux.h
+src/console/mux_travel.c	78	mux_translate	external	struct mux_part mux_translate(struct mux_part from, struct mux_part to, double e)	src/console/mux.h
+src/console/mux_travel.c	86	mux_travel_frame	external	bool mux_travel_frame(struct mux *m, double e, struct comp_want *want)	src/console/mux.h
+src/console/mux_url.c	39	mux_url_at	external	bool mux_url_at(const struct pane *p, int row, int col, char *out, size_t n)	src/console/mux.h
+src/console/mux_url.c	88	mux_open_link	external	bool mux_open_link(struct mux *m, struct pane *p, int row, int col)	src/console/mux.h
+src/console/mux_view.c	22	mux_view_w	external	int mux_view_w(const struct mux *m)	src/console/mux_map.h
+src/console/mux_view.c	26	mux_view_h	external	int mux_view_h(const struct mux *m)	src/console/mux_map.h
+src/console/mux_view.c	31	mux_view_fit	external	void mux_view_fit(const struct mux *m, int *w, int *h)	src/console/mux_map.h
+src/console/mux_view.c	38	mux_view_wanted	external	void mux_view_wanted(const struct mux *m, int *w, int *h)	src/console/mux_map.h
+src/console/mux_view.c	42	mux_view_size_fit	external	void mux_view_size_fit(struct mux *m)	src/console/mux_map.h
+src/console/mux_view.c	53	mux_fit_zoom_on_resize	external	void mux_fit_zoom_on_resize(struct mux *m)	src/console/mux_map.h
+src/console/mux_view.c	103	mux_view_size_set	external	void mux_view_size_set(struct mux *m, int w, int h)	src/console/mux_map.h
+src/console/mux_view.c	107	mux_view_resize_corner	external	void mux_view_resize_corner(struct mux *m, int w, int h, bool left, bool top)	src/console/mux_map.h
+src/console/mux_view.c	113	mux_view_clamp	external	void mux_view_clamp(const struct mux *m, int *vx, int *vy)	src/console/mux_map.h
+src/console/mux_view.c	124	mux_base_cells	external	int mux_base_cells(const struct mux *m, struct pane **cell)	src/console/mux_map.h
+src/console/mux_view.c	131	mux_cells_have	external	bool mux_cells_have(const struct mux *m, struct pane *const *cell, const struct pane *p)	src/console/mux_map.h
+src/console/mux_view_fill.c	39	mux_view_fill	external	int mux_view_fill(const struct mux *m, struct pane **cell)	src/console/mux_map.h
+src/console/mux_view_fill.c	45	mux_window_hv_matters	external	bool mux_window_hv_matters(const struct mux *m, int w)	src/console/mux_map.h
+src/console/mux_workspace.c	11	bm_workspace_reply	external	void bm_workspace_reply(struct mux *m, int status, const char *text)	include/backmux/app.h
+src/console/mux_workspace.c	15	bm_workspace_state	external	char *bm_workspace_state(struct mux *m)	include/backmux/app.h
+src/console/mux_workspace.c	135	bm_workspace_apply	external	int bm_workspace_apply(struct mux *m, const struct bm_workspace_change *change, char *why, size_t capacity)	include/backmux/app.h
+src/console/mux_zone_panel.c	38	mux_zone_drag	external	void mux_zone_drag(struct mux *m, int row, int col, bool release)	src/console/mux_panel.h
+src/console/mux_zone_panel.c	57	mux_zone_panel_due	external	int64_t mux_zone_panel_due(const struct mux *m)	src/console/mux_panel.h
+src/console/mux_zone_panel.c	98	mux_zone_panel_draw	external	void mux_zone_panel_draw(struct mux *m)	src/console/mux_panel.h
+src/console/mux_zone_panel.c	158	mux_zone_panel_key	external	bool mux_zone_panel_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux_panel.h
+src/console/mux_zone_panel.c	180	mux_zone_panel_mouse	external	void mux_zone_panel_mouse(struct mux *m, int b, int row, int col, bool release)	src/console/mux_panel.h
+src/console/mux_zoom_panel.c	17	mux_zoom_toggle	external	void mux_zoom_toggle(struct mux *m)	src/console/mux_map.h
+src/console/mux_zoom_panel.c	26	mux_zoom_size_label	external	void mux_zoom_size_label(const struct mux *m, char *out, size_t size)	src/console/mux_panel.h
+src/console/mux_zoom_panel.c	30	mux_zoom_panel_draw	external	void mux_zoom_panel_draw(struct mux *m)	src/console/mux_panel.h
+src/console/mux_zoom_panel.c	39	mux_zoom_panel_key	external	bool mux_zoom_panel_key(struct mux *m, const unsigned char *k, size_t n)	src/console/mux_panel.h
+src/console/play_bar.c	50	play_bar_draw	external	void play_bar_draw(struct compositor *comp, int row, int col, int width, const struct play_bar *bar, struct play_bar_hit *hit)	src/console/play_bar.h
+src/console/play_bar.c	115	play_bar_part_at	external	enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col)	src/console/play_bar.h
+src/console/play_bar.c	125	play_bar_fraction	external	double play_bar_fraction(const struct play_bar_hit *hit, int col)	src/console/play_bar.h
+src/console/play_bar.c	132	play_scrollbar	external	void play_scrollbar(struct compositor *comp, int row, int col, int height, uint64_t count, uint64_t up)	src/console/play_bar.h
+src/console/play_search.c	5	play_search_close	external	void play_search_close(struct play_search *s)	src/console/play_search.h
+src/console/play_search.c	17	play_search_open	external	void play_search_open(struct play_search *s, const char *path, th_scope scope)	src/console/play_search.h
+src/console/play_search.c	34	play_search_key	external	bool play_search_key(struct play_search *s, const unsigned char *key, size_t n)	src/console/play_search.h
+src/console/play_search.c	113	play_search_mouse	external	bool play_search_mouse(struct play_search *s, int b, int row, int col)	src/console/play_search.h
+src/console/play_search.c	124	play_search_frame	external	bool play_search_frame(struct play_search *s, th_reader *reader, th_play *play, struct backmux_snapshot *frame, int cols, int rows)	src/console/play_search.h
+src/console/play_search.c	159	play_search_draw	external	void play_search_draw(struct play_search *s, struct compositor *c, int y, int x, int rows, int cols, uint64_t at, uint64_t end)	src/console/play_search.h
+src/console/record.c	75	record_now	external	uint64_t record_now(struct backmux_recorder *r)	src/console/record_internal.h
+src/console/record.c	93	record_style_of	external	th_style record_style_of(const struct backmux_cell *c)	src/console/record_internal.h
+src/console/record.c	164	backmux_record_archive_open	external	int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through)	include/backmux/console_internal.h
+src/console/record.c	227	backmux_recorder_open	external	struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen, bool pty, bool split_output)	include/backmux/console_internal.h
+src/console/record.c	263	backmux_recorder_open_spool	external	struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, const void *data, size_t len), void *ctx, const char *th5, struct backmux_screen *screen, uint64_t not_before_ns)	include/backmux/console_internal.h
+src/console/record.c	297	record_change_mode	external	int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now)	src/console/record_internal.h
+src/console/record.c	329	backmux_recorder_foreground	external	void backmux_recorder_foreground(struct backmux_recorder **rp, int master, pid_t root, bool (*agent)(int, pid_t, char *, size_t))	include/backmux/console_internal.h
+src/console/record.c	355	backmux_recorder_feed	external	void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const char *buf, size_t len)	src/console/record_internal.h
+src/console/record.c	365	backmux_recorder_read	external	void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_screen *screen)	include/backmux/console_internal.h
+src/console/record.c	392	backmux_recorder_tick	external	int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux_screen *screen, int64_t timeout_ms)	include/backmux/console_internal.h
+src/console/record.c	421	backmux_recorder_close	external	uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_screen *screen, bool ended, int wait_status)	include/backmux/console_internal.h
+src/console/record.c	449	backmux_recorder_commit	external	void backmux_recorder_commit(struct backmux_recorder **rp)	include/backmux/console_internal.h
+src/console/record_feed.c	107	backmux_recorder_output	external	void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen *screen, void (*feed)(void *, const char *, size_t), void *context, unsigned channel, const char *buf, size_t len)	include/backmux/console_internal.h
+src/console/record_moves.c	68	record_moves_open	external	void record_moves_open(struct backmux_recorder *r, const char *th5, uint64_t now, bool spool)	src/console/record_internal.h
+src/console/record_moves.c	137	record_moves_cursor	external	void record_moves_cursor(void *context, int row, int col, bool visible)	src/console/record_internal.h
+src/console/record_moves.c	157	record_moves_cells	external	void record_moves_cells(void *context, const struct backmux_screen_change *change)	src/console/record_internal.h
+src/console/record_moves.c	173	record_moves_rows	external	bool record_moves_rows(void *context, const struct backmux_screen_move *move)	src/console/record_internal.h
+src/console/record_moves.c	214	record_moves_sync	external	void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now)	src/console/record_internal.h
+src/console/record_moves.c	231	record_moves_discard	external	void record_moves_discard(struct backmux_recorder *r)	src/console/record_internal.h
+src/console/record_moves.c	238	record_moves_reset_inherited	external	void record_moves_reset_inherited(struct backmux_recorder *r)	src/console/record_internal.h
+src/console/record_moves.c	251	record_moves_open_span	external	void record_moves_open_span(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now)	src/console/record_internal.h
+src/console/record_moves.c	265	record_moves_beat_start	external	uint64_t record_moves_beat_start(struct backmux_recorder *r, uint64_t now)	src/console/record_internal.h
+src/console/record_moves.c	284	record_moves_leave	external	void record_moves_leave(struct backmux_recorder *r)	src/console/record_internal.h
+src/console/record_moves.c	292	record_moves_settle	external	void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now)	src/console/record_internal.h
+src/console/record_moves.c	317	record_moves_hold	external	void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held)	src/console/record_internal.h
+src/console/record_moves.c	340	record_moves_clear	external	void record_moves_clear(struct backmux_recorder *r)	src/console/record_internal.h
+src/console/record_moves.c	355	record_moves_tick	external	int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms)	src/console/record_internal.h
+src/console/record_moves.c	371	record_moves_close	external	void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish)	src/console/record_internal.h
+src/console/record_sgr.c	20	record_sgr	external	void record_sgr(th_style *s, const long args[], int count)	src/console/record_internal.h
+src/console/record_text.c	288	text_start	external	int text_start(struct backmux_recorder *r, uint64_t now)	src/console/record_internal.h
+src/console/record_text.c	306	text_feed	external	int text_feed(struct backmux_recorder *r, unsigned channel, uint64_t now, const char *data, size_t len)	src/console/record_internal.h
+src/console/record_text.c	325	text_stop	external	int text_stop(struct backmux_recorder *r, uint64_t now, th_line_ending ending)	src/console/record_internal.h
+src/console/record_text.c	332	text_tick	external	int64_t text_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms)	src/console/record_internal.h
+src/console/record_text.c	345	text_free	external	void text_free(struct text_rec *t)	src/console/record_internal.h
+src/console/recording_player.c	69	recording_player_open	external	struct recording_player *recording_player_open(const char *path, uint64_t run, int64_t now)	src/console/recording_player.h
+src/console/recording_player.c	81	recording_player_open_link	external	struct recording_player *recording_player_open_link(struct link_files *link, uint64_t run, int64_t now)	src/console/recording_player.h
+src/console/recording_player.c	103	recording_player_close	external	void recording_player_close(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	112	recording_player_moving	external	bool recording_player_moving(const struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	116	recording_player_run	external	uint64_t recording_player_run(const struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	118	recording_player_range_begin	external	void recording_player_range_begin(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	127	recording_player_range_end	external	void recording_player_range_end(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	134	recording_player_range_pick	external	void recording_player_range_pick(struct recording_player *p, bool end)	src/console/recording_player.h
+src/console/recording_player.c	140	recording_player_range_toggle	external	void recording_player_range_toggle(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	143	recording_player_range_block	external	void recording_player_range_block(struct recording_player *p, int dir)	src/console/recording_player.h
+src/console/recording_player.c	152	recording_player_range_part	external	bool recording_player_range_part(const struct recording_player *p, uint64_t *from_ns, uint64_t *to_ns)	src/console/recording_player.h
+src/console/recording_player.c	158	recording_player_line	external	bool recording_player_line(struct recording_player *p, uint64_t line)	src/console/recording_player.h
+src/console/recording_player.c	165	recording_player_searching	external	bool recording_player_searching(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	167	recording_player_watch_fd	external	int recording_player_watch_fd(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	171	recording_player_growth	external	void recording_player_growth(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	182	recording_player_search_fd	external	int recording_player_search_fd(struct recording_player *p)	src/console/recording_player.h
+src/console/recording_player.c	186	recording_player_find	external	void recording_player_find(struct recording_player *p, int row, int col)	src/console/recording_player.h
+src/console/recording_player.c	190	recording_player_key	external	bool recording_player_key(struct recording_player *p, const unsigned char *key, size_t len, int64_t now)	src/console/recording_player.h
+src/console/recording_player.c	241	recording_player_wheel	external	void recording_player_wheel(struct recording_player *p, int row, int col, bool up)	src/console/recording_player.h
+src/console/recording_player.c	249	recording_player_press	external	bool recording_player_press(struct recording_player *p, int row, int col, int64_t now)	src/console/recording_player.h
+src/console/recording_player.c	271	recording_player_seek	external	void recording_player_seek(struct recording_player *p, int col)	src/console/recording_player.h
+src/console/recording_player.c	277	recording_player_draw	external	int recording_player_draw(struct recording_player *p, struct compositor *comp, struct comp_want *want, int rows, int cols, int64_t now)	src/console/recording_player.h
+src/console/request.c	7	backmux_console_hex_value	external	int backmux_console_hex_value(int ch)	include/backmux/console_internal.h
+src/console/request.c	14	backmux_console_hex_decode	external	ssize_t backmux_console_hex_decode(char *s)	include/backmux/console_internal.h
+src/console/request.c	26	backmux_console_kv_get	external	const char *backmux_console_kv_get(const char *line, const char *key)	include/backmux/console_internal.h
+src/console/shell_exec.c	63	backmux_shell_exec_prepare	external	struct backmux_shell_exec *backmux_shell_exec_prepare(int argc, char **argv, const char *id)	src/console/shell_exec.h
+src/console/shell_exec.c	70	backmux_shell_exec_free	external	void backmux_shell_exec_free(struct backmux_shell_exec *shell)	src/console/shell_exec.h
+src/console/shell_exec.c	80	backmux_shell_restore	external	const char *backmux_shell_restore(struct backmux_shell_exec *shell, int master, pid_t pid, const struct backmux_screen *screen)	src/console/shell_exec.h
+src/console/shell_exec.c	97	backmux_shell_stale_mouse	external	bool backmux_shell_stale_mouse(const struct backmux_shell_exec *shell, int master, pid_t pid, const struct backmux_screen *screen, const unsigned char *data, size_t len)	src/console/shell_exec.h
+src/console/shell_exec.c	121	backmux_shell_exec_key	external	void backmux_shell_exec_key(struct backmux_shell_exec *shell, int master, pid_t pid, const void *buf, size_t n)	src/console/shell_exec.h
+src/console/shell_exec.c	143	backmux_shell_exec_timeout	external	int64_t backmux_shell_exec_timeout(const struct backmux_shell_exec *shell, int64_t timeout)	src/console/shell_exec.h
+src/console/shell_exec.c	160	backmux_shell_exec_pump	external	void backmux_shell_exec_pump(struct backmux_shell_exec *shell)	src/console/shell_exec.h
+src/console/shell_exec.c	174	backmux_shell_exec_result	external	bool backmux_shell_exec_result(struct backmux_shell_exec *shell, struct backmux_shell_result *result)	src/console/shell_exec.h
+src/console/shell_exec.c	218	backmux_shell_exec_submit	external	const char *backmux_shell_exec_submit(struct backmux_shell_exec *shell, pid_t pid, int master, backmux_shell_type_fn type, void *type_ctx, bool detached, const char *request, void *client, uint64_t generation)	src/console/shell_exec.h
+src/console/shell_exec.c	296	backmux_shell_exec_control	external	char *backmux_shell_exec_control(struct backmux_shell_exec *shell, const char *args, const char *body)	src/console/shell_exec.h
+src/console/socket.c	15	backmux_format_console_sock_path	external	int backmux_format_console_sock_path(const struct backmux_store *store, const char *id, char *out, size_t n)	include/backmux/console.h
+src/console/socket.c	119	backmux_console_fallback_selected	external	bool backmux_console_fallback_selected(void)	include/backmux/console.h
+src/console/socket.c	163	backmux_wait_console_released	external	void backmux_wait_console_released(const char *sock_path)	include/backmux/console_internal.h
+src/console/socket.c	187	backmux_test_console_close_delay	external	void backmux_test_console_close_delay(void)	include/backmux/console_internal.h
+src/console/socket.c	200	backmux_make_console_listener	external	int backmux_make_console_listener(const char *sock_path, int *fifo_writer)	include/backmux/console_internal.h
+src/console/socket.c	210	backmux_connect_console_socket	external	int backmux_connect_console_socket(const char *sock_path)	include/backmux/console_internal.h
+src/console/socket.c	235	backmux_console_peer_uid	external	int backmux_console_peer_uid(int fd, uid_t *uid_out)	include/backmux/console_internal.h
+src/console/socket.c	281	backmux_console_peer_pid	external	int backmux_console_peer_pid(int fd, pid_t *pid_out)	include/backmux/console_internal.h
+src/console/stream_output.c	12	backmux_console_write_wait	external	int backmux_console_write_wait(int fd, const void *buf, size_t n)	include/backmux/console_internal.h
+src/console/stream_output.c	38	backmux_console_emit_output	external	int backmux_console_emit_output(int fd, bool framed, unsigned stream, const char *buf, size_t size)	include/backmux/console_internal.h
+src/console/stream_output.c	53	backmux_console_decode_output	external	int backmux_console_decode_output(struct backmux_console_output_decoder *decoder, const char *buf, size_t size)	include/backmux/console_internal.h
+src/console/stream_output.c	96	backmux_console_replay_output	external	int backmux_console_replay_output(int fd, bool framed, const char *path, off_t start)	include/backmux/console_internal.h
+src/console/welcome.c	5	backmux_prepare_shell	external	int backmux_prepare_shell(void *ctx)	include/backmux/console_internal.h
