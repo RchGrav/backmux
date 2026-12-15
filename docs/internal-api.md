@@ -7,9 +7,9 @@ The sections below identify those cases and the evidence needed to replace them.
 
 ## Consolidation record
 
-The [API design](https://github.com/RchGrav/backmux/blob/b1ff9f28455e0fa1ef17390e485dbd9f914db722/docs/architecture/D-API-design.md),
-[gap analysis](https://github.com/RchGrav/backmux/blob/b1ff9f28455e0fa1ef17390e485dbd9f914db722/docs/architecture/G-Gaps.md)
-and [roadmap](https://github.com/RchGrav/backmux/blob/b1ff9f28455e0fa1ef17390e485dbd9f914db722/docs/architecture/H-Roadmap.md)
+The [API design](architecture/D-API-design.md),
+[gap analysis](architecture/G-Gaps.md)
+and [roadmap](architecture/H-Roadmap.md)
 describe the research baseline at `a9ad0ec`.
 Its inventory counted 107 of 120 MCP actions using a native command on their ordinary local path.
 That ratio describes the earlier tree.

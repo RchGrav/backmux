@@ -44,6 +44,8 @@ is available without a network connection or separate documentation files.
 
 ## Understand the design
 
+- [Architecture research](architecture/README.md) covers the code at `a9ad0ec`, the experiments and the proposed roadmap.
+- [Application interface](internal-api.md) tracks the current implementation and remaining API consolidation work.
 - [Product model](backmux-identity.md): managed processes, launch modes, and command groups.
 - [Interactive controls](backmux.md): pane and window navigation, resizing, movement, and help.
 - [Glossary](glossary.md): definitions and consistent product terminology.
