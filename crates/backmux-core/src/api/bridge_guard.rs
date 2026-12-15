@@ -226,11 +226,18 @@ fn require_allowed_target(
                 .to_string(),
         ));
     }
-    let resolved = inspect_record_id(backmux_bin, target)?;
-    if let Some(tid) = resolved {
-        if allowed.iter().any(|a| a == &tid) {
-            return Ok(());
-        }
+    // Only lowercase full IDs are reserved. Uppercase hex can be a process name.
+    let canonical = target.len() == 12
+        && target
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let resolved = if canonical {
+        Some(target.to_owned())
+    } else {
+        inspect_record_id(backmux_bin, target)?
+    };
+    if resolved.is_some_and(|id| allowed.contains(&id)) {
+        return Ok(());
     }
     Err(Error::InvalidArg(format!(
         "sandboxed MCP bridge may only run '{sub}' on its own record or records it delegated; target '{target}' is not allowed"
@@ -413,6 +420,31 @@ pub(crate) fn check_bridge_call_scope(
 mod tests {
     use super::{check_bridge_call_scope, extract_positionals, parse_started_id};
     use crate::api::CallerSandboxPolicy;
+
+    #[test]
+    fn canonical_ids_need_no_inspect_command() {
+        let caller = CallerSandboxPolicy {
+            sandboxed: true,
+            ..Default::default()
+        };
+        let check = |target: &str| {
+            check_bridge_call_scope(
+                "/no/backmux",
+                &["info".into(), target.into()],
+                "a1b2c3d4e5f6",
+                &caller,
+            )
+        };
+        assert!(check("a1b2c3d4e5f6").is_ok());
+        assert!(matches!(
+            check("0123456789ab"),
+            Err(super::Error::InvalidArg(_))
+        ));
+        caller.record_delegated_id("0123456789ab");
+        assert!(check("0123456789ab").is_ok());
+        assert!(check("0123456789AB").is_err());
+        assert!(check("012345").is_err());
+    }
 
     #[test]
     fn extracts_targets_and_blocks_peek_image_and_linked_targets() {

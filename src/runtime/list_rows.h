@@ -1,5 +1,6 @@
 #ifndef BACKMUX_LIST_ROWS_H
 #define BACKMUX_LIST_ROWS_H
+#include "backmux/app.h"
 #include "backmux/runtime.h"
 
 struct list_row {
@@ -24,7 +25,12 @@ struct list_row {
     bool redacted;    /* a projected global row: COMMAND and owner are hidden */
 };
 
-struct list_rows { struct list_row *items; size_t count; };
+struct list_rows {
+    struct list_row *items;
+    size_t count;
+    bm_process_filter filter;
+    void *context;
+};
 
 struct backmux_ps_options {
     bool all, quiet, full;

@@ -100,12 +100,14 @@ pub trait ProcessSource: Sync {
     fn system_directory(&self) -> Option<PathBuf> {
         None
     }
+    /// A missing filter permits every visible ID. An empty filter permits none.
     fn list(
         &self,
         dir: &Path,
         scope: ProcessScope,
         all: bool,
         name: Option<&str>,
+        allowed: Option<&[String]>,
     ) -> io::Result<Vec<ProcessSummary>>;
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
     fn terminal(
@@ -315,14 +317,21 @@ impl Runner<'_> {
     }
 
     pub(super) fn process_list(&self, x: &Value) -> Result<Option<Reply>, Reply> {
-        // The sandbox bridge applies a caller-specific ID filter in its child.
-        if self.config.caller_sandbox.sandboxed {
-            return Ok(None);
-        }
         let Some(source) = self.local_processes("") else {
             return Ok(None);
         };
         self.config.check(&["list".into()]).map_err(denied)?;
+        let caller = &self.config.caller_sandbox;
+        let allowed = (caller.sandboxed && !caller.operator)
+            .then(|| {
+                super::bridge_guard::allowed_ids(
+                    &self.config.backmux_bin,
+                    &self.config.session_id,
+                    caller,
+                )
+            })
+            .transpose()
+            .map_err(denied)?;
         let user_only = !self.system_allowed() && unsafe { libc::geteuid() } == 0;
         let scope = match x["store"].as_str() {
             Some("system" | "both") if user_only => {
@@ -344,6 +353,7 @@ impl Runner<'_> {
                 scope,
                 x["all"] == true,
                 x["name"].as_str(),
+                allowed.as_deref(),
             )
             .map_err(error)?;
         let mut data = serde_json::json!({"records":records});

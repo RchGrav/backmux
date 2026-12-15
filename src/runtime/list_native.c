@@ -144,13 +144,13 @@ int backmux_cmd_list(const struct backmux_invocation *inv, const struct backmux_
 }
 
 int bm_process_list(const char *directory, int scope, bool all, const char *name,
-                    bm_process_emit emit, void *context) {
+                    bm_process_filter filter, bm_process_emit emit, void *context) {
     if (!emit || scope < BACKMUX_LIST_SCOPE_DEFAULT || scope > BACKMUX_LIST_SCOPE_BOTH ||
         (name && !backmux_valid_alias(name))) return EINVAL;
     struct backmux_store user, system_store;
     if (backmux_init_user_store_dir(directory, &user) || backmux_init_system_store(&system_store)) return EIO;
     struct backmux_invocation inv = {.euid_root = geteuid() == 0};
-    struct list_rows rows = {0};
+    struct list_rows rows = {.filter = filter, .context = context};
     int rc = backmux_collect_list(&inv, &user, &system_store, name, scope, !all && !name, true, &rows);
     if (!rc) {
         for (size_t i = 0; i < rows.count; i++) {

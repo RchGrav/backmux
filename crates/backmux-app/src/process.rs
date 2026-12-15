@@ -148,8 +148,9 @@ impl ProcessSource for Processes {
         scope: backmux_core::api::ProcessScope,
         all: bool,
         name: Option<&str>,
+        allowed: Option<&[String]>,
     ) -> io::Result<Vec<backmux_core::api::ProcessSummary>> {
-        list::read(dir, scope, all, name)
+        list::read(dir, scope, all, name, allowed)
     }
 
     fn system_directory(&self) -> Option<std::path::PathBuf> {

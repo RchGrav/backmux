@@ -31,7 +31,9 @@ A method count alone cannot measure process launches.
 Local `process.list` reads typed rows from the native list collector. It preserves CLI ordering and public record redaction.
 Without a name, the default view shows live processes. Set `all` to include ended records.
 A name selects exact matches across states, including the literal name `all`.
-Sandboxed requests still use the command adapter so the bridge can restrict visible process IDs.
+For sandboxed non-operator callers, the collector checks each ID against the broker and its delegated records before observing the process.
+The filter belongs to one call. An empty set permits no rows.
+The bridge checks full lowercase record IDs directly. Names and prefixes still use the command adapter to resolve the record.
 
 `process.inspect` returns one process record in `data.record`.
 The local adapter refreshes live terminal state before reading the record and uses the same record renderer and prior-boot reconciliation as `backmux inspect`.

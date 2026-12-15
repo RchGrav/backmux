@@ -171,6 +171,7 @@ for line in sys.stdin:
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "host-sh", "text": "; touch $TOUCH_TARGET"}}},
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["peek", "host-sh"]}}},
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "host-sh"]}}},
+            {"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "action": "process.list", "arguments": {"all": True}}}},
             {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "backmux_delegate", "arguments": {"agent": "my-worker", "message": "hi", "harness": "claude"}}},
             {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["logs", "my-worker"]}}},
             {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["peek", "--image", "$WORK/pwned.png", "my-worker"]}}},
@@ -185,6 +186,8 @@ for line in sys.stdin:
             {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["ps", "-a", "--no-trunc"]}}},
             {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "backmux_msg", "arguments": {"target": "pi-script", "text": "import os; os.system('touch $TOUCH_TARGET')"}}},
             {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "args": ["list", "all", "--json"]}}},
+            {"jsonrpc": "2.0", "id": 19, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "action": "process.list", "arguments": {"all": True}}}},
+            {"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {"name": "backmux_call", "arguments": {"target": "backmux", "action": "process.list", "arguments": {"name": "host-sh"}}}},
         ]
         resps = {}
         for r in reqs:
@@ -217,6 +220,13 @@ for line in sys.stdin:
         list_json_txt = resps[18]["result"]["content"][0]["text"]
         assert "host-sh" not in list_json_txt and "pi-script" not in list_json_txt, f"list all --json leaked unrelated records: {list_json_txt}"
         assert "my-worker" in list_json_txt, f"list all --json missing delegated my-worker: {list_json_txt}"
+        rows = json.loads(resps[19]["result"]["content"][0]["text"])["data"]["records"]
+        initial = json.loads(resps[21]["result"]["content"][0]["text"])["data"]["records"]
+        assert len(initial) == 1 and initial[0]["name"] not in ("host-sh", "pi-script"), initial
+        assert len(rows) == 2 and any(row["name"] == "my-worker" for row in rows), rows
+        assert initial[0]["id"] in {row["id"] for row in rows}, rows
+        hidden = json.loads(resps[20]["result"]["content"][0]["text"])["data"]["records"]
+        assert hidden == [], hidden
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
 EOF
   chmod +x "$WORK/guard_agent.py"

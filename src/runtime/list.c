@@ -153,6 +153,10 @@ static void observe_native_row(const struct backmux_run_record *r, struct list_r
     backmux_free_term_state(&fresh);
 }
 
+static bool visible(const struct list_rows *rows, const char *id) {
+    return backmux_bridge_id_allowed(id) && (!rows->filter || rows->filter(rows->context, id));
+}
+
 static int collect_private_cb(const char *id, const char *path, struct backmux_run_record *r, void *vctx) {
     (void)path;
     struct private_walk *w = vctx;
@@ -162,7 +166,7 @@ static int collect_private_cb(const char *id, const char *path, struct backmux_r
     }
     if (backmux_record_needs_prior_boot_reconcile(r, w->boot_id)) w->need_reconcile = true;
     if (w->name_filter && (!r->has_name || strcmp(r->name, w->name_filter) != 0)) return 0;
-    if (!backmux_bridge_id_allowed(r->id)) return 0;
+    if (!visible(w->rows, r->id)) return 0;
     enum run_state st = backmux_eval_state(r, w->boot_id);
     /* Keep unknown: a process in another PID namespace may still be running. */
     if (w->running_only && st != STATE_RUNNING && st != STATE_UNKNOWN) return 0;
@@ -250,7 +254,7 @@ static int collect_list_public(const struct backmux_store *store, const char *na
         struct backmux_public_index pi;
         if (backmux_load_public_index(path, &pi) != 0 || strcmp(pi.id, file_id) != 0) continue;
         if (name_filter && (!pi.has_name || strcmp(pi.name, name_filter) != 0)) continue;
-        if (!backmux_bridge_id_allowed(pi.id)) continue;
+        if (!visible(rows, pi.id)) continue;
         bool running = public_call_running(&pi);
         if (running_only && !running) continue;
         struct list_row row = {0};
