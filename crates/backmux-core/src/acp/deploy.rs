@@ -144,7 +144,7 @@ pub fn wrap_posix_sh(script: &str) -> String {
     format!("sh -c '{escaped}'")
 }
 
-fn run_remote_script(transport: &[String], script: &str) -> Result<String, String> {
+pub(crate) fn script_command(transport: &[String], script: &str) -> Result<Command, String> {
     if transport.is_empty() {
         return Err("remote transport command is empty".to_string());
     }
@@ -159,24 +159,36 @@ fn run_remote_script(transport: &[String], script: &str) -> Result<String, Strin
     cmd.arg(&wrapped);
     cmd.stdin(Stdio::null());
 
-    let out = cmd
+    Ok(cmd)
+}
+
+fn run_remote_script(transport: &[String], script: &str) -> Result<String, String> {
+    let out = script_command(transport, script)?
         .output()
         .map_err(|e| format!("failed to run {}: {e}", transport[0]))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
     if !out.status.success() {
-        let detail = if !stderr.is_empty() {
-            stderr
-        } else {
-            stdout.trim().to_string()
-        };
-        return Err(if detail.is_empty() {
-            format!("remote command exited with status {}", out.status)
-        } else {
-            detail
-        });
+        return Err(failure_detail(
+            &stdout,
+            &stderr,
+            out.status.code().unwrap_or(-1),
+        ));
     }
     Ok(stdout)
+}
+
+pub(crate) fn failure_detail(stdout: &str, stderr: &str, status: i32) -> String {
+    let detail = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
+    if detail.is_empty() {
+        format!("remote command exited with status {status}")
+    } else {
+        detail.to_owned()
+    }
 }
 
 fn parse_kv(output: &str, key: &str) -> Option<String> {
@@ -378,20 +390,38 @@ fn install_script(harness: &str, os: &str, arch: &str) -> Result<String, String>
 /// Probes the remote machine over `transport` and installs `harness` into
 /// user space (`~/.cache/backmux/agents/<harness>/`) if missing or outdated.
 pub fn remote_install(transport: &[String], harness: &str) -> Result<DeployResult, String> {
+    install_with(harness, |_, script| run_remote_script(transport, script))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Stage {
+    Probe,
+    Install,
+}
+
+pub(crate) fn install_with(
+    harness: &str,
+    mut run: impl FnMut(Stage, &str) -> Result<String, String>,
+) -> Result<DeployResult, String> {
     let spec = find_harness(harness).ok_or_else(|| {
         format!("unknown harness '{harness}' (supported: claude, codex, agy, opencode, gemini)")
     })?;
     let version = pinned_version(spec.name)
         .ok_or_else(|| format!("no pinned version for harness '{}'", spec.name))?;
-    let probe_out = run_remote_script(transport, &probe_script(spec.name, version))?;
+    let probe_out = run(Stage::Probe, &probe_script(spec.name, version))?;
     let os = normalize_os(
-        &parse_kv(&probe_out, "BM_OS").ok_or_else(|| "remote probe did not report OS".to_string())?,
+        &parse_kv(&probe_out, "BM_OS")
+            .ok_or_else(|| "remote probe did not report OS".to_string())?,
     );
     let arch = normalize_arch(
         &parse_kv(&probe_out, "BM_ARCH")
             .ok_or_else(|| "remote probe did not report architecture".to_string())?,
     );
 
+    // Only an explicit empty marker means the wrapper needs installation.
+    if !probe_out.lines().any(|line| line.starts_with("BM_FOUND=")) {
+        return Err("remote probe did not report the adapter check".into());
+    }
     if let Some(existing) = parse_kv(&probe_out, "BM_FOUND") {
         return Ok(DeployResult {
             state: DeployState::AlreadyInstalled,
@@ -402,7 +432,7 @@ pub fn remote_install(transport: &[String], harness: &str) -> Result<DeployResul
     }
 
     let script = install_script(spec.name, &os, &arch)?;
-    let install_out = run_remote_script(transport, &script)?;
+    let install_out = run(Stage::Install, &script)?;
     let acp_path = parse_kv(&install_out, "BM_INSTALLED")
         .ok_or_else(|| "remote installer completed without reporting installed path".to_string())?;
 

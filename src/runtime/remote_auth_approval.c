@@ -10,7 +10,7 @@
 
 /* runtime/remote_auth_approval.c - non-blocking approval state machine for
  * `backmux remote agent-auth`. Writes <store>/approvals/<req_id>.json, notifies
- * open terminals over the bus, and polls for <req_id>.decision from
+ * open terminals over the bus, and checks <req_id>.decision from
  * remote_agent.c's main poll() loop so the remote link stays serviced live. */
 
 static int64_t wall_ms(void) {

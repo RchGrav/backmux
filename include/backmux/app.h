@@ -285,6 +285,12 @@ int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action a
                      const char *name, int argc, char **argv,
                      int wake_fd, bm_record_admit admit, bm_machine_emit emit, bm_machine_finish finish, void *context);
 
+/* Resolve the saved command without opening a connection. The caller owns
+ * name and context through return. Copy the words during emit. No callback
+ * on failure. Returns 0, 6 for a missing machine, or 1 for a read error. */
+typedef void (*bm_transport_emit)(void *context, int argc, const char *const *argv);
+int bm_machine_transport(const char *name, bm_transport_emit emit, void *context);
+
 /* All request pointers are borrowed through return. The result strings
  * are borrowed only during emit. A null value means the setting is unset.
  * A non-null renamed_from records a committed inbox rename even on error. */

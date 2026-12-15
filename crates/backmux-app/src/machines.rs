@@ -21,6 +21,11 @@ struct Row {
 }
 
 unsafe extern "C" {
+    fn bm_machine_transport(
+        name: *const c_char,
+        emit: unsafe extern "C" fn(*mut c_void, c_int, *const *const c_char),
+        context: *mut c_void,
+    ) -> c_int;
     fn bm_machine_apply(
         store: *const c_void,
         action: c_int,
@@ -179,4 +184,18 @@ pub fn apply(
         )
     };
     (call.receipt, call.error)
+}
+
+pub fn transport(name: &str) -> Result<Vec<String>, i32> {
+    unsafe extern "C" fn copy(context: *mut c_void, argc: c_int, argv: *const *const c_char) {
+        let words = std::slice::from_raw_parts(argv, argc as usize)
+            .iter()
+            .map(|&word| CStr::from_ptr(word).to_str().ok().map(str::to_owned))
+            .collect::<Option<Vec<_>>>();
+        *context.cast::<Option<Vec<String>>>() = words;
+    }
+    let name = CString::new(name).map_err(|_| 1)?;
+    let mut words: Option<Vec<String>> = None;
+    let code = unsafe { bm_machine_transport(name.as_ptr(), copy, (&raw mut words).cast()) };
+    words.ok_or(code.max(1))
 }

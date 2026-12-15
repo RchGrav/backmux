@@ -28,8 +28,15 @@ pub(crate) struct Runner<'a> {
 pub(super) enum ChildIo {
     Capture,
     Delivery,
+    Transport,
     Login,
     Follow,
+}
+
+impl ChildIo {
+    pub(super) fn owns_group(self) -> bool {
+        matches!(self, Self::Delivery | Self::Transport)
+    }
 }
 
 pub(crate) struct Output {
@@ -185,6 +192,15 @@ impl<'a> Runner<'a> {
         self.execute_prepared(cmd, ChildIo::Capture, None, &[])
     }
 
+    pub(super) fn transport(&self, mut cmd: Command) -> Result<Output, Error> {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        self.execute_prepared(cmd, ChildIo::Transport, None, &[])
+    }
+
     fn execute_prepared(
         &self,
         mut cmd: Command,
@@ -193,7 +209,7 @@ impl<'a> Runner<'a> {
         args: &[String],
     ) -> Result<Output, Error> {
         let child = if let Some(op) = self.operation {
-            op.spawn(&mut cmd, mode == ChildIo::Delivery)?
+            op.spawn(&mut cmd, mode)?
         } else {
             Arc::new(Mutex::new(
                 cmd.spawn().map_err(|e| Error::Io(e.to_string()))?,
@@ -207,7 +223,12 @@ impl<'a> Runner<'a> {
                 .map_or_else(|| text.to_string(), |m| m.mask_str(&text))
         };
         let truncated = out.len() > LIMIT || err.len() > LIMIT;
-        let (metadata, out) = if self.exec_result && out.starts_with(b"exec\0") {
+        let (metadata, out) = if mode == ChildIo::Login && out.ends_with(b"login_exit\n") {
+            (
+                Some("login_exit".into()),
+                &out[..out.len() - b"login_exit\n".len()],
+            )
+        } else if self.exec_result && out.starts_with(b"exec\0") {
             (Some("exec".into()), &out[5..])
         } else if self.frame && code == 0 {
             let split = out
@@ -302,14 +323,19 @@ impl<'a> Runner<'a> {
                     })
             } else if let Some(op) = login {
                 use std::io::{BufRead, BufReader};
+                let mut marker = Vec::new();
                 BufReader::new(out)
                     .lines()
                     .try_for_each(|line| {
                         let phase = line?;
-                        op.update(json!({"phase":phase}));
+                        if phase == "login_exit" {
+                            marker = b"login_exit\n".to_vec();
+                        } else {
+                            op.update(json!({"phase":phase}));
+                        }
                         Ok::<_, std::io::Error>(())
                     })
-                    .map(|_| Vec::new())
+                    .map(|_| marker)
             } else {
                 drain(out, stream, "stdout")
             };
@@ -333,8 +359,11 @@ impl<'a> Runner<'a> {
         let code = match status {
             Ok(Some(st)) => st.code().unwrap_or(-1),
             other => {
+                if mode == ChildIo::Login {
+                    super::remote_agent::stop_login(&child);
+                }
                 let mut c = child.lock().unwrap();
-                super::operations::terminate(&mut c, mode == ChildIo::Delivery);
+                super::operations::terminate(&mut c, mode.owns_group());
                 let _ = c.wait();
                 return Err(Error::Io(match other {
                     Err(e) => e.to_string(),

@@ -116,6 +116,16 @@ A link requires a matching protocol. The settings writer rechecks the command, c
 A concurrent edit can yield `machine_changed`. After admission, cancellation can shorten the wait for worker status.
 The receipt still reports the saved preference. If the worker cannot start, `worker_failed` includes the saved setting.
 
+The remote installer uses the registered transport resolver to copy the saved command once.
+The native CLI and `agent.install` share the deployment scripts, version checks and result decoder.
+The host owns the transport child and limits captured output. A partial probe cannot authorize installation.
+A cancelled deployment can leave the remote state unknown because the transport can exit after the adapter is published.
+
+The sign-in helper remains isolated because it changes signal handlers, manages a terminal and relays OAuth callbacks.
+It reports a remote exit separately from connection errors. The API keeps the login transcript out of operation events.
+On cancellation the helper forwards SIGTERM. If the login is still active after 1.5 seconds it requests SIGKILL.
+The helper waits up to 1.5 more seconds for the exit. The host limits the helper shutdown wait to five seconds.
+
 The settings writer checks capacity under its lock, including replacements at the limit.
 A saved machine rename checks the selected command, color, link preference and destination under the same lock.
 It replaces the keys in place so other rows keep their default colors.

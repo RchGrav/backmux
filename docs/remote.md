@@ -108,11 +108,12 @@ For remote ACP agent deployment (`backmux remote agent-install NAME HARNESS`),
 Backmux probes the remote machine's OS and architecture over its configured
 transport command and installs the pinned harness (`claude`, `codex`, `agy`,
 `opencode`, or `gemini`) in user space under
-`~/.cache/backmux/agents/<harness>/` with a `acp-run` wrapper and `.version`
-marker. Binary archives are downloaded over TLS 1.2+ and verified against
-pinned SHA-256 digests; npm packages are installed with `--ignore-scripts` and
-staged atomically under a per-harness lock directory (note that npm resolves
-transitive dependencies from the registry without a bundled lockfile).
+`~/.cache/backmux/agents/<harness>/` with an `acp-run` wrapper and `.version`
+marker. The probe reuses an executable wrapper with a matching version.
+Backmux verifies binary archives against pinned SHA-256 digests.
+It stages npm packages with `--ignore-scripts` under a per-harness lock.
+npm resolves transitive dependencies from the registry without a bundled lockfile.
+Replacing an existing directory takes two renames. An interruption can leave the previous directory under the `.old` name.
 
 For remote OAuth sign-in (`backmux remote agent-auth NAME HARNESS [-- CMD...]`),
 the auth client (`src/runtime/remote_agent.c`, `src/runtime/shim_oauth.c`)

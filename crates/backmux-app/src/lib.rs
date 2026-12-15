@@ -98,6 +98,7 @@ mod entry {
         let _ = backmux_core::api::launch::install_worker(super::launch::start);
         let _ = backmux_core::api::install_command_help(super::help::command);
         let _ = backmux_core::api::install_process_source(&super::process::Processes);
+        let _ = backmux_core::api::install_transport_resolver(super::machines::transport);
         let _ = backmux_core::api::install_machine_service(super::machines::apply);
         let _ = backmux_core::api::install_settings_service(super::settings::apply);
         let _ = backmux_core::api::install_layout_editor(super::layout::edit);

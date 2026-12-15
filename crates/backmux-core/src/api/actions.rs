@@ -321,15 +321,14 @@ impl Runner<'_> {
                 args.extend(strings(&x["argv"]));
             }
             "agent.start" => return self.broker_action(x, None),
-            "agent.install" | "agent.auth" => {
-                let op = match name {
-                    "agent.install" => "agent-install",
-                    _ => "agent-auth",
-                };
-                args.extend(["remote".into(), op.into(), field("machine")]);
-                if x.get("harness").is_some() {
-                    args.push(field("harness"))
-                }
+            "agent.install" => return self.install_remote(&field("machine"), &field("harness")),
+            "agent.auth" => {
+                args.extend([
+                    "remote".into(),
+                    "agent-auth".into(),
+                    field("machine"),
+                    field("harness"),
+                ]);
             }
             "pane.open" => {
                 if let Some(reply) = self.pane_action(x)? {
@@ -425,6 +424,9 @@ impl Runner<'_> {
         let out = runner
             .execute(&args, input)
             .map_err(|e| Reply::fail("command_error", &e.to_string(), name))?;
+        if name == "agent.auth" {
+            return self.login_result(&field("machine"), &field("harness"), out);
+        }
         if name == "process.exec" && out.metadata.is_some() {
             return Ok(Reply::new(
                 if x["detach"] == true {

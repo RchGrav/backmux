@@ -3,6 +3,10 @@
 #include "backmux/core.h"
 #include "backmux/store.h"
 #include "backmux/remote.h"
+#include "backmux/app.h"
+#include "backmux/approvals.h"
+#include <limits.h>
+#include "backmux/platform.h"
 #include "remote_internal.h"
 #include "shim_relay.h"
 #include "backmux_core.h"
@@ -14,7 +18,6 @@
  * valid loopback OAuth URLs, and tunnels callbacks over SHIM_TCP_*. */
 
 #define AUTH_INPUT_CHUNK 16384u
-#define AUTH_TICK_MS 100
 
 static int g_auth_sig[2] = {-1, -1};
 
@@ -44,22 +47,41 @@ static bool buf_put(unsigned char **buf, size_t *len, size_t *cap, const void *p
     return true;
 }
 
-int remote_agent_install(const char *home, const char *host, const char *harness) {
+static int saved_transport(const char *home, const char *host, char ***words, int *nw) {
     struct backmux_remote m;
-    if (backmux_remote_find(home, host, &m) != 0) {
-        fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
-        return 6;
+    int found = backmux_remote_find(home, host, &m);
+    if (found) return found < 0 ? 1 : 6;
+    if (backmux_split_words(m.command, words, nw) != 0 || *nw <= 0) return 1;
+    return 0;
+}
+
+int bm_machine_transport(const char *name, bm_transport_emit emit, void *context) {
+    char buf[BACKMUX_PATH_MAX], **words = NULL;
+    const char *home = backmux_home_dir(buf, sizeof(buf));
+    int nw = 0;
+    if (!name || !emit || !home || !*home) return 1;
+    int rc = saved_transport(home, name, &words, &nw);
+    if (!rc) {
+        emit(context, nw, (const char *const *)words);
+        backmux_free_argv_alloc(words, nw);
+    }
+    return rc;
+}
+
+int remote_agent_install(const char *home, const char *host, const char *harness) {
+    char **words = NULL;
+    int nw = 0;
+    int selected = saved_transport(home, host, &words, &nw);
+    if (selected) {
+        if (selected == 6) fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
+        else fprintf(stderr, "backmux: error: cannot read the command of %s\n", host);
+        return selected;
     }
     if (!bm_acp_has_harness(harness)) {
         fprintf(stderr, "backmux: error: unknown harness %s (supported: claude, codex, agy, opencode, gemini)\n",
                 harness);
+        backmux_free_argv_alloc(words, nw);
         return BACKMUX_EXIT_USAGE;
-    }
-    char **words = NULL;
-    int nw = 0;
-    if (backmux_split_words(m.command, &words, &nw) != 0 || nw <= 0) {
-        fprintf(stderr, "backmux: error: cannot read the command of %s\n", host);
-        return 1;
     }
     bm_acp_deploy_result_t res;
     memset(&res, 0, sizeof(res));
@@ -168,11 +190,11 @@ static int auth_apply_log(struct auth_log_state *s, struct shim_oauth *oauth, st
         unsigned char rtype = s->rec[0];
         const unsigned char *rp = s->rec + SHIM_REC_HEAD;
         if (rtype == SHIM_REC_OUTPUT && rlen > 0) {
-            if (s->live_run) shim_oauth_scan_output(oauth, link, rp, rlen);
+            if (oauth && s->live_run) shim_oauth_scan_output(oauth, link, rp, rlen);
             /* Login transcripts can contain callback parameters and credentials. */
             if (!getenv("BACKMUX_MCP_AUTH")) (void)backmux_write_all(STDOUT_FILENO, rp, rlen);
         } else if (rtype == SHIM_REC_EXIT && rlen >= 4) {
-            if (s->live_run) shim_oauth_scan_flush(oauth, link);
+            if (oauth && s->live_run) shim_oauth_scan_flush(oauth, link);
             s->exited = true;
             s->status = (int)remote_get_u32(rp);
         }
@@ -340,6 +362,11 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
     bool stdin_eof = !isatty(STDIN_FILENO);
     int exit_rc = 255;
     bool approval_failed = false;
+    int64_t cancel_deadline = 0;
+    bool forced = false;
+    struct backmux_event_watch decisions;
+    backmux_event_watch_init(&decisions);
+    bool watching = false, attempted = false;
     char lost_why[360] = "";
     for (;;) {
         if (log.exited) {
@@ -354,18 +381,46 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
             }
             break;
         }
-        struct pollfd pfds[5] = {
+        if (cancel_deadline && mono_ms() >= cancel_deadline) {
+            if (forced) {
+                snprintf(lost_why, sizeof(lost_why), "no remote exit after sign-in cancellation");
+                break;
+            }
+            unsigned char sig[4];
+            remote_put_u32(sig, SIGKILL);
+            (void)remote_link_send(&link, SHIM_SIGNAL, 0, sig, sizeof(sig), NULL, 0);
+            forced = true;
+            cancel_deadline = mono_ms() + 1500;
+        }
+        int64_t wait = shim_oauth_next_ms(&oauth);
+        if (cancel_deadline || appr.pending) {
+            int64_t left = (cancel_deadline ? cancel_deadline : appr.deadline_ms) - mono_ms();
+            if (left < 0) left = 0;
+            /* Some filesystems cannot notify us about decision files. */
+            if (appr.pending && !watching && left > 50) left = 50;
+            if (wait < 0 || left < wait) wait = left;
+        }
+        struct pollfd pfds[6] = {
             {.fd = stdin_eof ? -1 : STDIN_FILENO, .events = POLLIN},
             {.fd = g_auth_sig[0], .events = POLLIN},
             {.fd = t.out, .events = POLLIN},
             {.fd = remote_link_queued(&link) ? t.in : -1, .events = POLLOUT},
             {.fd = shim_oauth_wake_fd(&oauth), .events = POLLIN},
+            {.fd = watching ? decisions.watch_fd : -1, .events = POLLIN},
         };
-        if (poll(pfds, 5, appr.pending ? 50 : AUTH_TICK_MS) < 0 && errno != EINTR) {
+        if (poll(pfds, 6, wait > INT_MAX ? INT_MAX : (int)wait) < 0) {
+            if (errno == EINTR) continue;
             snprintf(lost_why, sizeof(lost_why), "poll failed: %s", strerror(errno));
             break;
         }
 
+        if (pfds[5].revents) {
+            (void)backmux_event_watch_drain(&decisions);
+            if (decisions.paths_changed || (pfds[5].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+                backmux_event_watch_close(&decisions);
+                watching = false;
+            }
+        }
         if (pfds[1].revents & POLLIN) {
             unsigned char sigs[16];
             ssize_t sn = read(g_auth_sig[0], sigs, sizeof(sigs));
@@ -378,6 +433,10 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
                         (void)remote_link_send(&link, SHIM_WINDOW, 0, p, sizeof(p), NULL, 0);
                     }
                 } else {
+                    if (sigs[i] == SIGTERM && getenv("BACKMUX_MCP_AUTH") && !cancel_deadline) {
+                        remote_auth_approve_cancel(&appr);
+                        cancel_deadline = mono_ms() + 1500;
+                    }
                     unsigned char s[4];
                     remote_put_u32(s, (uint32_t)sigs[i]);
                     (void)remote_link_send(&link, SHIM_SIGNAL, 0, s, sizeof(s), NULL, 0);
@@ -406,7 +465,7 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
                     unsigned flags = f.payload[16];
                     log.live_run = (run != 0 && (flags & SHIM_STATE_STARTED) != 0);
                 } else if (f.type == SHIM_LOG && f.len >= 8) {
-                    if (auth_apply_log(&log, &oauth, &link, remote_get_u64(f.payload), f.payload + 8, f.len - 8) != 0) {
+                    if (auth_apply_log(&log, cancel_deadline ? NULL : &oauth, &link, remote_get_u64(f.payload), f.payload + 8, f.len - 8) != 0) {
                         snprintf(lost_why, sizeof(lost_why), "damaged or out-of-order log stream from shim");
                         link.closed = true;
                         break;
@@ -425,6 +484,12 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
         }
         shim_oauth_tick(&oauth, &link);
         char appr_err[256] = "";
+        if (appr.pending && !attempted) {
+            char dir[BACKMUX_PATH_MAX];
+            attempted = true;
+            watching = !backmux_approval_dir(store, dir, sizeof(dir)) &&
+                       backmux_event_watch_add_dir(&decisions, dir);
+        }
         if (appr.pending) {
             enum shim_oauth_decision pd = remote_auth_approve_poll(&appr, appr_err, sizeof(appr_err));
             if (pd == SHIM_OAUTH_ALLOW) {
@@ -456,7 +521,7 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
             if (remote_link_send(&link, SHIM_ACK, 0, at, sizeof(at), NULL, 0) == 0) log.acked = log.applied;
         }
         if (remote_link_flush(&link) != 0 || link.closed) {
-            if (log.live_run) shim_oauth_scan_flush(&oauth, NULL);
+            if (log.live_run && !cancel_deadline) shim_oauth_scan_flush(&oauth, NULL);
             if (shim_oauth_failed(&oauth, appr_err, sizeof(appr_err))) {
                 approval_failed = true;
                 snprintf(lost_why, sizeof(lost_why), "%s", appr_err[0] ? appr_err : "sign-in approval failed");
@@ -469,8 +534,11 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
         if (remote_link_queued(&link) < SHIM_OAUTH_QUEUE_MAX) shim_oauth_drain(&oauth, &link);
     }
 
+    backmux_event_watch_close(&decisions);
     remote_auth_approve_cancel(&appr);
     shim_oauth_destroy(&oauth);
+    if (log.exited && !approval_failed && getenv("BACKMUX_MCP_AUTH"))
+        (void)backmux_write_all(STDOUT_FILENO, "login_exit\n", 11);
     if (log.exited) flush_final_ack(&link, &t, log.applied);
     if (tty_raw) (void)tcsetattr(STDIN_FILENO, TCSANOW, &saved_tty);
     if (approval_failed) {

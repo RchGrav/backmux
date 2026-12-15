@@ -13,6 +13,7 @@ impl Config {
         };
         match name {
             "mcp.add" | "mcp.rm" => link("mcp.list", "registry", json!({})),
+            "agent.install" => link("agent.auth","machine",json!({"machine":"data.machine","harness":"data.harness"})),
             "remote.check" => link("remote.link","machine",json!({"machine":"data.machine"})),
             "remote.link" => link("remote.unlink","machine",json!({"machine":"data.machine"})),
             "remote.list" => link(

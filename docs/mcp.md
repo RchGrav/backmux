@@ -511,7 +511,17 @@ A terminal launched here with `host` retains its record here. A screen target su
 
 This route requires an installed peer supporting `mcp --control`. A reverse link alone cannot open that connection. The broker does not retry a failed step through another route. Native commands retain their own forwarding rules. A successful `remote.check` reports the machine probe and does not establish MCP readiness.
 
-For remote sign-in, use `agent.auth` and follow the operation. Backmux suppresses the login transcript on MCP. A `waiting_user` event means a sign-in approval is pending in Backmux. The opener can report `opener_started`, `opener_failed` or `browser_suppressed`. A `relay_completed` event reports two-way traffic through the callback relay. Check the final result for the login command's exit status.
+Use `agent.install` with `machine` and a built-in `harness` to check the pinned adapter on that machine.
+Backmux runs the saved command to probe the machine and installs the adapter if needed.
+The result includes `machine`, the canonical `harness`, `version`, `system`, `arch` and `acp_path`.
+The `state` is `installed` or `already_installed` on success.
+A failure before the install stage reports `not_started`. An interruption during installation can leave the state `unknown`.
+Check the saved machine before repeating the action. A new call probes the adapter again and may install it.
+Set `background` to true to follow the `probing` and `installing` events.
+
+For remote sign-in, use `agent.auth` and follow the operation. Backmux suppresses the login transcript on MCP. A `waiting_user` event means a sign-in approval is pending in Backmux. The opener can report `opener_started`, `opener_failed` or `browser_suppressed`. A `relay_completed` event reports two-way traffic through the callback relay. Read `data.exit_code` for the observed login exit or null when the helper could not establish it.
+The helper's own exit is `data.cli_status`. A zero login exit does not verify an account or subscription.
+Cancelling a running sign-in requests termination through the shim. The result can include the remote exit even when the operation status is `cancelled`.
 
 ## Protect credentials
 

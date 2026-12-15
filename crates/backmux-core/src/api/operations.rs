@@ -1,6 +1,6 @@
 //! Host-owned event streams. Cancellation addresses the active command or
 //! the registered service callback. A managed process can outlive its launch.
-use super::{actions::Reply, catalog::invalid, masking::OutputGuard, Error};
+use super::{actions::Reply, catalog::invalid, masking::OutputGuard, native::ChildIo, Error};
 use serde_json::{json, Value};
 use std::{
     process::{Child, Command},
@@ -13,7 +13,7 @@ use std::{
 struct State {
     cancelled: bool,
     effect_admitted: bool,
-    child: Option<(Arc<Mutex<Child>>, bool)>,
+    child: Option<(Arc<Mutex<Child>>, ChildIo)>,
     result: Option<Reply>,
     updates: Vec<Value>,
     update_bytes: usize,
@@ -47,7 +47,7 @@ pub(super) struct Operation {
 }
 
 pub(super) fn terminate(child: &mut Child, owns_group: bool) {
-    // Only the private message helper owns a process group. A launch can
+    // Private message helpers and deployment transports own their groups. A launch can
     // leave a managed process running. Never signal a reaped child's PID.
     #[cfg(unix)]
     if owns_group && matches!(child.try_wait(), Ok(None)) {
@@ -77,7 +77,11 @@ impl Operation {
         true
     }
 
-    pub fn spawn(&self, cmd: &mut Command, owns_group: bool) -> Result<Arc<Mutex<Child>>, Error> {
+    pub(super) fn spawn(
+        &self,
+        cmd: &mut Command,
+        mode: ChildIo,
+    ) -> Result<Arc<Mutex<Child>>, Error> {
         let mut state = self.state.lock().unwrap();
         if state.cancelled {
             return Err(Error::Io("Operation cancelled.".into()));
@@ -85,7 +89,7 @@ impl Operation {
         let child = Arc::new(Mutex::new(
             cmd.spawn().map_err(|e| Error::Io(e.to_string()))?,
         ));
-        state.child = Some((child.clone(), owns_group));
+        state.child = Some((child.clone(), mode));
         Ok(child)
     }
 
@@ -144,8 +148,12 @@ impl Operation {
         if let Some(cancel) = callback {
             cancel();
         }
-        if let Some((child, owns_group)) = child {
-            terminate(&mut child.lock().unwrap(), owns_group);
+        if let Some((child, mode)) = child {
+            if mode == ChildIo::Login {
+                super::remote_agent::cancel_login(child);
+            } else {
+                terminate(&mut child.lock().unwrap(), mode.owns_group());
+            }
         }
     }
 

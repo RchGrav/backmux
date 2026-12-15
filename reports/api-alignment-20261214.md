@@ -346,3 +346,15 @@ The native client uses operation handles for checks and links. The interface tes
 Both Linux builds, 71 focused Rust tests, the simulated interface session and three MCP regressions passed. Lint and strict application Clippy passed. The 10 strict core Clippy diagnostics were unchanged. The installed binary was left in place. The native checks used an isolated test build.
 
 Next, trace remote agent installation and authentication, including what a caller can recover after cancellation. Check linked log and inbox results against their local counterparts. Leave recording export to the format 6 branch. Keep broker identity independent of optional attribution on forwarded requests.
+
+## Remote adapter installation and sign-in, December 15
+
+At 969ee8b2, a missing machine produced the code ambiguous and a successful installation returned display text. The shared host now resolves the machine through the native settings reader and calls the Rust deployment service directly. The CLI and API share the scripts and decoder. A missing adapter check in the probe now stops deployment. The result identifies the canonical harness, pinned version, platform, adapter path and installation state. The catalog links that result to agent.auth.
+
+The initial integration run caught a missing platform header in the new native resolver. After the fix the same case returned not_found. Both transport stages reported the MCP server as their parent. An offline npm stand-in exercised the actual install script in a home with spaces. Repeating the request through MCP and the native CLI reused the wrapper. Cancellation tests distinguish a stopped probe from an interrupted installation with unknown remote state.
+
+The original cancellation path stopped the sign-in helper before the remote login received its signal. The helper now forwards cancellation, bounds the exit wait and checks approval files on directory notifications. The API separates the login exit from internal command statuses. A sign-in exit of 7 returned login_failed. A simulated login that handled termination exited 23 and one that ignored it exited 137. Both operations reported cancelled. Foreground and background checks kept the login transcript out of results and history.
+
+Linux verification passed both builds, lint, strict application Clippy, 72 focused Rust tests, four MCP shell regressions, the eight approval scenarios and both shim tunnel checks. Strict core Clippy retained the same 10 diagnostics. A 122×38 ruler capture used send, wait, MCP step and peek alongside a simulated ACP pane. The receipt showed the reused adapter and login exit. The adjacent /bmux remote.list repeated the table inside JSON.
+
+No live login, package download, physical second host or macOS run. Further checks should cover the duplicated default login command definitions, loss of a transport during publication and linked log and inbox results. The installer still stages directories with two renames and can leave an old directory if the second rename fails.
