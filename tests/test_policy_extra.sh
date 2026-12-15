@@ -146,6 +146,10 @@ echo "  PASS: /permissions allow-all applies only to the running agent"
 #    default.txt under --dangerously-skip-permissions, explicit --sandbox recall,
 #    and extended skip-flag conflict flags).
 if [ "$CAN_SANDBOX" -eq 1 ]; then
+  if [ "$(uname -s)" = Linux ] && grep -qw overlay /proc/filesystems; then
+    TEST_ROOT="$TEST_ROOT" BACKMUX_ACTOR_HOME="$HOME" python3 -B "$ROOT/tests/mcp_stage.py" "$BM"
+    echo "  PASS: staged ACP restart, review, conflict detection, apply and discard"
+  fi
   # The broker launches the ACP adapter. Keep the worker running so the
   # bridge must deliver a prompt before we check its sandbox and directory.
   mkdir -p "$WORK/dir_a" "$WORK/dir_b"

@@ -42,7 +42,7 @@
 
 static const char usage[] =
     "usage: backmux acp --attach <id>\n"
-    "       backmux acp --serve [--name <name>] [--agent <harness>] [--policy <name>] [--sandbox|--no-sandbox] [--host <name>] [--cwd <dir>] [--vault] [--system-prompt <text>] [--secret ENV=NAME]... [--] [<command> [<args>...]]\n"
+    "       backmux acp --serve [--name <name>] [--agent <harness>] [--policy <name>] [--sandbox|--no-sandbox] [--stage] [--host <name>] [--cwd <dir>] [--vault] [--system-prompt <text>] [--secret ENV=NAME]... [--] [<command> [<args>...]]\n"
     "       backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n"
     "       backmux acp [--agent <harness>] [--session <id>] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n";
 
@@ -215,7 +215,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
     int ref_count = 0;
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
-    bool use_vault = false, serve = false;
+    bool use_vault = false, serve = false, stage = false;
     int sandbox_mode = -1;
     int at = 0;
     for (; at < argc && argv[at][0] == '-'; at++) {
@@ -240,6 +240,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             refs[ref_count++] = argv[at];
             continue;
         }
+        if (!strcmp(argv[at], "--stage")) { stage = true; continue; }
         if (!strcmp(argv[at], "--vault") || !strcmp(argv[at], "--serve") ||
             !strcmp(argv[at], "--sandbox") || !strcmp(argv[at], "--no-sandbox")) {
             if (!strcmp(argv[at], "--vault")) use_vault = true;
@@ -319,13 +320,13 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         }
         const struct bm_broker_request request = {
             .name = name, .host = host, .cwd = cwd, .agent = agent, .policy = policy, .role = role,
-            .system_prompt = system_prompt, .sandbox_mode = sandbox_mode, .vault = use_vault,
+            .system_prompt = system_prompt, .sandbox_mode = sandbox_mode, .vault = use_vault, .stage = stage,
             .refs = refs, .ref_count = ref_count, .dirs = add_dirs, .dir_count = add_dir_count,
             .argc = argc - at, .argv = argv + at,
         };
         return backmux_prepare_broker(inv, store, &request, start, NULL);
     }
-    if (system_prompt || ref_count || name || policy || sandbox_mode != -1 || add_dir_count > 0) {
+    if (stage || system_prompt || ref_count || name || policy || sandbox_mode != -1 || add_dir_count > 0) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }

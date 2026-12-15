@@ -322,6 +322,7 @@ int backmux_shell_run(const char *arg);
 struct backmux_acp_sandbox_ctx {
     const struct backmux_store *store;
     const char *backmux_bin;
+    const char *stage_dir, *stage_source;
     bool new_pgrp; /* true for probes on macOS; false for brokers so kill(-pgid) reaches agent */
     const char *const *add_dirs;
     int add_dir_count;

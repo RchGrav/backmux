@@ -104,6 +104,8 @@ static int write_proc_file(const char *path, const char *data, bool ignore_enoen
     return 0;
 }
 
+static int map_user(int extra_flags, char *err, size_t err_cap);
+
 static int enter_user_ns(const struct backmux_sandbox_cfg *cfg, int extra_flags,
                          char *err, size_t err_cap) {
     if (!cfg || !cfg->enabled) return 0;
@@ -126,6 +128,22 @@ static int enter_user_ns(const struct backmux_sandbox_cfg *cfg, int extra_flags,
     }
 #endif
 
+    return map_user(extra_flags, err, err_cap);
+}
+
+/* Only the dedicated review command enters this namespace. */
+int backmux_stage_namespace(char *err, size_t cap) {
+    if (backmux_sandbox_is_root()) {
+        backmux_sandbox_set_err(err, cap, "Review the stage as its owner.");
+        return -1;
+    }
+    if (map_user(CLONE_NEWNS, err, cap) != 0) return -1;
+    if (mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) == 0) return 0;
+    backmux_sandbox_set_err(err, cap, "Cannot make mounts private: %s", strerror(errno));
+    return -1;
+}
+
+static int map_user(int extra_flags, char *err, size_t err_cap) {
     uid_t orig_uid = geteuid();
     gid_t orig_gid = getegid();
 

@@ -58,11 +58,19 @@ struct bm_broker_request {
     const char *const *refs, *const *dirs;
     char **argv;
     int ref_count, dir_count, argc, sandbox_mode;
-    bool vault, allow_system;
+    bool vault, allow_system, stage;
 };
 /* The worker owns the request, arrays and strings until return. The
  * publication callback borrows the broker's process record for one call. */
 int bm_launch_broker(const struct bm_broker_request *request, void *context);
+
+/* The broker releases the opaque lease with bm_stage_close. The output
+ * directory and all input strings are borrowed only during each call. */
+struct bm_stage_lease;
+bool bm_stage_validate(const char *store, const char *source);
+void bm_stage_close(struct bm_stage_lease *lease);
+struct bm_stage_lease *bm_stage_open(const char *store, const char *id, const char *source, char *dir, size_t cap);
+int bm_stage_command(const char *store, const char *action, const char *id, const char *revision);
 
 /* One isolated launch. The worker owns every string and null-terminated
  * array through bm_launch_start. The callback borrows the publication for

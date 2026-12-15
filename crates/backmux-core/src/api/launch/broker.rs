@@ -12,6 +12,7 @@ pub struct BrokerPlan {
     pub cwd: Option<String>,
     pub name: Option<String>,
     pub vault: bool,
+    pub stage: bool,
     pub credentials: BTreeMap<String, String>,
     pub system_prompt: Option<String>,
 }
@@ -35,6 +36,16 @@ impl BrokerLaunch {
             && plan.command.first().is_none_or(String::is_empty)
         {
             return Err(invalid("Provide a harness or a command."));
+        }
+        if plan.stage
+            && (plan.host.is_some()
+                || self.sandbox == Some(false)
+                || !self.dirs.is_empty()
+                || !plan.cwd.as_deref().is_some_and(|s| s.starts_with('/')))
+        {
+            return Err(invalid(
+                "Staging requires a local sandbox and one absolute working directory.",
+            ));
         }
         if plan.credentials.len() > 64 || self.dirs.len() > 32 {
             return Err(invalid(

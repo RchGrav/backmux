@@ -287,7 +287,7 @@ int remote_acp_sandbox_spawn(void *vctx,
 
     struct backmux_sandbox_cfg *sb = NULL;
     char prep_err[512] = {0};
-    int prep_rc = backmux_policy_prepare_sandbox(NULL, ctx->store, &opts, cwd, NULL, &sb,
+    int prep_rc = backmux_policy_prepare_sandbox(NULL, ctx->store, &opts, ctx->stage_source ? ctx->stage_source : cwd, NULL, &sb,
                                                  prep_err, sizeof(prep_err));
     for (int j = 0; j < add_specc; j++) free(add_specs[j]);
     free(env_copy);
@@ -326,6 +326,18 @@ int remote_acp_sandbox_spawn(void *vctx,
         return -1;
     }
 
+    if (ctx->stage_dir) {
+        bool extra = sb->tmpfs_count > 0;
+        for (int i = 0; i < sb->mount_count; i++) extra |= !sb->mounts[i].internal;
+        if (extra || !sb->enabled || !strcmp(sb->cwd, sb->home) ||
+            backmux_checked_snprintf(sb->stage_dir, sizeof(sb->stage_dir), "%s", ctx->stage_dir) != 0 ||
+            backmux_checked_snprintf(sb->stage_view, sizeof(sb->stage_view), "%s", cwd) != 0) {
+            set_err(err, err_cap, "Cannot stage this sandbox directory.");
+            free(argv_copy);
+            free(sb);
+            return -1;
+        }
+    }
     maybe_expose_backmux_bin(sb, ctx->backmux_bin);
     /* The model relay runs inside this sandbox and starts the adapter in argv[4]. */
     if (argc >= 5 && !strcmp(argv[1], "_bmux_relay") && ctx->backmux_bin &&

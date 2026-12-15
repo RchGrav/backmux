@@ -182,7 +182,7 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         sbpl_append_path_rule(&b, "(allow file-write* (literal ", rw_devs[i], "))\n");
     }
     sbpl_append(&b, "(allow file-write* (subpath \"/tmp\") (subpath \"/private/tmp\"))\n");
-    if (cfg->cwd[0]) {
+    if (!cfg->stage_dir[0] && cfg->cwd[0]) {
         sbpl_append_path_rule(&b, "(allow file-write* (subpath ", cfg->cwd, "))\n");
     }
     for (int i = 0; i < cfg->rw_count; i++) {
@@ -267,10 +267,15 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         *slash = '\0';
         sbpl_append_path_rule(&b, "(allow file-read-metadata (literal ", store, "))\n");
     }
-    if (cfg->cwd[0]) {
+    const char *workspace = cfg->stage_dir[0] ? cfg->stage_view : cfg->cwd;
+    if (cfg->stage_dir[0]) {
+        sbpl_append_path_rule(&b, "(allow file-read* file-write* (subpath ", workspace, "))\n");
+        sbpl_append_path_rule(&b, "(deny file-write* (subpath ", cfg->cwd, "))\n");
+    }
+    if (workspace[0]) {
         /* Deny writes to .git itself (blocking mv .git .gitx) and sensitive git metadata. */
         char dotgit[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", cfg->cwd) == 0) {
+        if (backmux_checked_snprintf(dotgit, sizeof(dotgit), "%s/.git", workspace) == 0) {
             sbpl_append_path_rule(&b, "(deny file-write* (literal ", dotgit, "))\n");
         }
         static const char *const git_ro[] = {
@@ -279,7 +284,7 @@ static char *build_sbpl_profile(const struct backmux_sandbox_cfg *cfg, const cha
         };
         for (size_t i = 0; i < sizeof(git_ro) / sizeof(git_ro[0]); i++) {
             char gp[BACKMUX_PATH_MAX];
-            if (backmux_checked_snprintf(gp, sizeof(gp), "%s%s", cfg->cwd, git_ro[i]) == 0) {
+            if (backmux_checked_snprintf(gp, sizeof(gp), "%s%s", workspace, git_ro[i]) == 0) {
                 sbpl_append_path_rule(&b, "(deny file-write* (subpath ", gp, "))\n");
             }
         }

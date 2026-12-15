@@ -133,7 +133,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"network", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux network ls | create <name> --allow <host>... [--from <network>] | inspect <name> | rm <name>"},
     {"sandbox", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux sandbox setup [--print] [--bin <path>]"},
+     "usage: backmux sandbox setup | review <id> [<path>] | apply <id> <revision> | discard <id>"},
     /* cli/main.c parses shell launches; this row provides help. */
     {"shell", NULL, 0, -1, 0,
      "usage: backmux shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm]\n"

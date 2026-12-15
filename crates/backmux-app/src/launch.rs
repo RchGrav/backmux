@@ -44,6 +44,7 @@ struct NativeBroker {
     sandbox_mode: c_int,
     vault: bool,
     allow_system: bool,
+    stage: bool,
 }
 
 #[repr(C)]
@@ -180,6 +181,7 @@ fn invoke(request: Request) -> Option<c_int> {
                 argv: b.array(p.command)?,
                 sandbox_mode: launch.sandbox.map_or(-1, c_int::from),
                 vault: p.vault,
+                stage: p.stage,
                 allow_system: request.allow_system,
             };
             let mut kind = ReceiptKind::Launch(LaunchMode::Service);

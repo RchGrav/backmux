@@ -1,4 +1,23 @@
 usage: backmux sandbox setup [--print] [--bin <path>]
+       backmux sandbox review <id> [<path>]
+       backmux sandbox apply <id> <revision>
+       backmux sandbox discard <id>
+
+Review a staged project
+
+  Start a local broker with acp --serve --stage --cwd <absolute-path>.
+  Use a project root without linked worktrees or additional mounts.
+  Leave the original project unchanged until the broker stops.
+
+  review    After stopping the broker, use its process ID to list changes.
+            Include a relative path to read up to 64 KiB of UTF-8 text per side.
+  apply     Use the revision from review to publish changes file by file.
+            Failure can leave some changes applied. Check the project first.
+  discard   Delete the private changes without updating the project.
+
+Git metadata stays private. Apply supports regular files and directories.
+Linux requires rootless OverlayFS. On macOS the project and the Backmux
+store must share a volume that supports file cloning.
 
 Set up the AppArmor profile
 
@@ -19,4 +38,4 @@ profile that grants userns.
 
 Example: sudo backmux sandbox setup
 [agent]
-An agent's tasks don't need this command; backmux help lists them.
+Use backmux help --full sandbox for project review and AppArmor setup.

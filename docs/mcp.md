@@ -39,6 +39,7 @@ If the harness lacks support, the broker warns on standard error and omits custo
 
 ## Start and attach to a broker
 
+Set `stage` to true with an absolute local project root in `cwd` to [review edits before applying them](internal-api.md#stage-a-local-agent-project).
 `agent.start` returns `data.broker`, `data.execution`, `data.pid`, `data.system_store` and `data.records_exit`.
 The receipt confirms publication of the broker process. Harness initialization can still fail.
 Pass `data.broker` to `process.observe` as `target` to check the process.

@@ -38,6 +38,7 @@ mod removal;
 mod reply;
 mod retention;
 mod screen;
+pub mod stage;
 mod services;
 pub(crate) mod settings;
 pub mod terminal;

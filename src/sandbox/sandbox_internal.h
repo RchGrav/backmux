@@ -88,6 +88,9 @@ int backmux_sandbox_git_mount_private_file(const char *stage_dir, int *counter,
                                            char *err, size_t err_cap);
 int backmux_sandbox_git_mount_private_dir(const char *host_path, const char *newroot,
                                           char *err, size_t err_cap);
+int backmux_stage_namespace(char *err, size_t cap);
+int backmux_sandbox_stage_mount(const char *source, const char *dir, const char *dst,
+                                char *err, size_t cap);
 int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cfg,
                                             const char *newroot,
                                             char *mounted_root, size_t mounted_cap,

@@ -26,6 +26,8 @@ mod machines;
 mod settings;
 #[cfg(not(test))]
 mod workspace;
+#[cfg(not(test))]
+mod stage;
 mod zones;
 
 #[no_mangle]

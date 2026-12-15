@@ -57,6 +57,7 @@ struct backmux_sandbox_cfg {
     int tmpfs_count;
     char network[64]; /* "", "none", "host", "default", or network name */
     char cwd[BACKMUX_PATH_MAX];
+    char stage_dir[BACKMUX_PATH_MAX], stage_view[BACKMUX_PATH_MAX];
     char home[BACKMUX_PATH_MAX];
     char sandbox_dir[BACKMUX_PATH_MAX]; /* <store>/sandbox for per-launch private HOME & root */
     char hidden_paths[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];

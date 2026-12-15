@@ -391,7 +391,12 @@ int backmux_cli_main(int argc, char **argv) {
     } else if (!strcmp(canon, "network")) {
         rc = backmux_cmd_network_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "sandbox")) {
-        rc = backmux_cmd_sandbox_action(argv[0], cmd_argc, cmd_argv);
+        if (cmd_argc && (!strcmp(cmd_argv[0], "review") || !strcmp(cmd_argv[0], "apply") ||
+                         !strcmp(cmd_argv[0], "discard"))) {
+            if (cmd_argc != (!strcmp(cmd_argv[0], "apply") ? 3 : 2) &&
+                (strcmp(cmd_argv[0], "review") || cmd_argc != 3)) rc = BACKMUX_RC_SHOW_HELP;
+            else rc = bm_stage_command(user_store.base, cmd_argv[0], cmd_argv[1], cmd_argc == 3 ? cmd_argv[2] : NULL);
+        } else rc = backmux_cmd_sandbox_action(argv[0], cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "config") || !strcmp(canon, "secret")) {
         rc = (!strcmp(canon, "secret") ? backmux_cmd_secret_action
                                        : backmux_cmd_config_action)(&inv, &user_store, cmd_argc, cmd_argv);

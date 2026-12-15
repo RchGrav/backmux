@@ -541,3 +541,43 @@ A browser or view-only session needs a separate access decision for each operati
 A client that cannot confirm input delivery must inspect the terminal before deciding whether to repeat it.
 These are design constraints for future consumers.
 This checkpoint does not start a web server or embed an interpreter.
+
+## Stage a local agent project
+
+Set `BrokerPlan.stage` and supply one absolute project root in `cwd`.
+The CLI accepts `acp --serve --stage --cwd <path>`. MCP accepts `stage: true`
+on `agent.start`. The process receipt identifies the broker. Check the
+broker log if the harness fails during workspace setup.
+
+`api::stage::Stage` stores the original path, file hashes and modes under
+`history/<broker-id>/<path-hash>` in the personal store. The broker keeps a
+lease for its lifetime. Restarting that record reopens the stage if the
+source still matches. A second broker has its own stage.
+
+Linux mounts OverlayFS inside the sandbox. Review reads the merged tree
+through a separate mount namespace. macOS uses a private working directory
+with per-file clones on the same volume. The sandbox denies writes to the
+original project. Project staging does not cover external services,
+other brokers or changes outside that directory.
+
+Stop the broker before review. Leave the original project unchanged from
+launch through review. Linux requires stable lower files while mounted.
+The project lock coordinates staged brokers. Other editors can still write.
+
+1. Run `backmux sandbox review <id>` with the broker process ID.
+2. Run `backmux sandbox review <id> <relative-path>` for text before and after the edit.
+3. Run `backmux sandbox apply <id> <revision>` with the reviewed revision.
+   To drop the stage instead, run `backmux sandbox discard <id>`.
+
+The review lists creations, modifications and deletions. Text previews
+accept UTF-8 files up to 64 KiB per side. The manifest excludes Git
+metadata. Apply checks the revision and the source before writing.
+It copies changed files out of the private view before unmounting on Linux.
+A successful apply removes the stage. Check `cleanup_error` for a failure
+during removal.
+
+Apply replaces files individually. An error can leave a partially updated
+project. Inspect the project before retrying. Changes to symbolic links,
+existing hard-linked files, directory modes and file types require manual
+handling. The manifest does not track ownership, ACLs or extended attributes.
+Use a separate backup for projects that depend on those attributes.

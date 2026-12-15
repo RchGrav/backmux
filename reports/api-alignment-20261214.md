@@ -452,3 +452,21 @@ Check lifecycle failures against saved execution targets. Preserve the requested
 Registered owners resolve a name once before termination. The request and receipt must identify the same execution. Late cancellation preserves the receipt. A broken connection or mismatched receipt after dispatch returns termination_unknown with the owner and execution for follow-up. Local failures also retain explicit references. Local background acceptance by name still needs review.
 
 Backmux send, wait, MCP step and ruler images confirmed the owner references and local failure details. Six shell suites and 79 focused Rust tests passed. The skipped system store fixture passed separately in offline Podman. Both binaries built. Lint, diff checks and strict application Clippy passed. Strict core Clippy produced the same ten baseline diagnostics. Physical SSH and macOS remain unverified.
+
+### Project staging for local ACP brokers
+
+The CLI and agent.start share opt-in staging through BrokerPlan and the broker launch adapter. Rust owns project identity, manifests, leases, review, previews, revision checks, publication and discard. The platform adapters integrate the sandbox and mount namespace. Ordinary shared launches remain the default.
+
+Linux uses the descriptor-based [Bubblewrap mount pattern](https://github.com/containers/bubblewrap/blob/main/bubblewrap.c). Review remounts the merged view so the kernel interprets deletions and opaque directories. Backmux unmounts before writing to the source. [OverlayFS requires a stable source](https://docs.kernel.org/filesystems/overlayfs.html#changes-to-underlying-filesystems). Project locks coordinate staged brokers. Outside writers must leave the source alone.
+
+The macOS path uses [clonefile](https://manp.gs/mac/2/clonefile) separately for regular files, rebuilds directories and links, and sets the harness working directory to the clone. Seatbelt grants access to that view and denies writes to the original. A missing clone capability or a cross-volume source fails setup. A Mac is still needed to verify this behavior.
+
+The Linux policy test covers a Git project, ACP attachment to a simulated harness, shell edits, two brokers, restart, a binary file, previews, source conflicts, stale revisions, apply and discard. A mode-000 OverlayFS work directory initially prevented discard. Cleanup now restores owner access to private directories before removal. The parallel Rust test exposed a lock lingering after release. Explicit unlock and independent Git roots passed the final concurrent run. The restart test waits for ACP attachment because queue acceptance alone can precede harness readiness.
+
+Backmux send, wait, MCP step and ruler images showed the restarted agent, host file checks, refusal messages and final publication beside the ACP interface. Inspected sandbox and ACP help at 80 by 24. A separate Linux storage check found only the edited file in the upper directory beside an unchanged 16 MiB source file. Directory usage measurement could not traverse the kernel work directory. Discard succeeded.
+
+Both Linux binaries built. The 82 focused Rust tests, sandbox policy suite and six focused shell suites passed. The skipped system-store fixture passed in offline Podman. Lint, diff checks and strict application Clippy passed. Core Clippy retained its ten baseline diagnostics. One intermediate run failed the existing remote login fixture. The final run passed it without changes to that fixture.
+
+### Next goal
+
+Continue shared API alignment before Monty. Reuse the stage service for a permission-aware review interface and structured operations. Keep namespace changes in isolated workers. Test APFS and Seatbelt on macOS with a real adapter. Exercise large repositories, linked worktrees, interrupted publication, recovery when the source changes, and filesystem metadata. The current manifest hashes the tree, skips Git metadata and requires an unchanged source. Apply replaces files individually. It does not provide project-wide rollback. Changes and the agent permissions panel still need integration. Keep the separate recording worktree independent.

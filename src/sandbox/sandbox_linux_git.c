@@ -318,6 +318,15 @@ int backmux_sandbox_linux_mount_cwd_and_git(const struct backmux_sandbox_cfg *cf
         backmux_sandbox_set_err(err, err_cap, "sandbox working directory path too long");
         return -1;
     }
+    if (cfg->stage_dir[0]) {
+        if (linked_worktree || strcmp(root_to_mount, cfg->stage_view)) {
+            backmux_sandbox_set_err(err, err_cap, "Stage the project root. Linked worktrees require a shared launch.");
+            return -1;
+        }
+        if (backmux_sandbox_stage_mount(root_to_mount, cfg->stage_dir, dst, err, err_cap) != 0) return -1;
+        if (mounted_root && mounted_cap) snprintf(mounted_root, mounted_cap, "%s", root_to_mount);
+        return 0;
+    }
     if (backmux_sandbox_bind_mount_path(root_to_mount, dst, false, err, err_cap) != 0) {
         return -1;
     }

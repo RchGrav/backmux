@@ -7,7 +7,7 @@ The whole page: backmux help --full acp
 [person]
 usage: backmux acp --attach <id>
        backmux acp --serve [--name <name>] [--agent <harness>]
-                   [--policy <name>] [--sandbox|--no-sandbox]
+                   [--policy <name>] [--sandbox|--no-sandbox] [--stage]
                    [--host <name>] [--cwd <dir>] [--role <role>] [--vault]
                    [--system-prompt <text>]
                    [--secret ENV=NAME]... [--] [<command> [<args>...]]
@@ -31,6 +31,8 @@ and output to an agent harness or to a running ACP broker.
                      to "default" for local --serve brokers)
   --sandbox          Require Backmux's sandbox for a local --serve agent and
                      fail if the kernel refuses setup
+  --stage            Keep project edits private until review. Use an absolute
+                     --cwd project root. See backmux help sandbox.
   --no-sandbox       Run a local --serve agent without a sandbox; policy allow
                      rules ask instead unless allow-all is active
   --session <id>     Inject backmux mcp --session <id> into ACP sessions
