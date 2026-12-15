@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.6.0
+
+### Agents and collaboration
+
+- Use the native agent interface to choose a harness, provider and model.
+- Review session history, inspect file changes and follow delegated work through the agent broker.
+- Sandboxed agents can list their own process and delegated processes through MCP.
+
+### Terminal control and history
+
+- Send input, wait for a screen condition and capture the result in one MCP step.
+- Search recordings incrementally, exclude examples and return to a saved occurrence.
+- Inspect saved layouts and live terminal state through the shared application API.
+
+### Process management
+
+- Detached launches return an execution reference. Use it to wait for the same execution after a process restarts.
+- Process inspection, resource samples and port queries return structured data.
+- The process table adjusts the command column to fit the terminal.
+
+### Installation
+
+On Linux, macOS or inside WSL, run the following command.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.0/install.sh | sh
+```
+
 ## 0.5.0
 
 Backmux moves to pre-1.0 `0.x` versioning to reflect ongoing feature work before 1.0.
