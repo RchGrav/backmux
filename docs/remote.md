@@ -115,6 +115,11 @@ It stages npm packages with `--ignore-scripts` under a per-harness lock.
 npm resolves transitive dependencies from the registry without a bundled lockfile.
 Replacing an existing directory takes two renames. An interruption can leave the previous directory under the `.old` name.
 
+Both installation and default sign-in accept a built-in name, its registry ID or a registered alias.
+For example, `codex-acp` and `codex` select the same adapter and login command.
+The adapter and the CLI that handles sign-in can be separate programs.
+Pass a command after `--` to override the default login.
+
 For remote OAuth sign-in (`backmux remote agent-auth NAME HARNESS [-- CMD...]`),
 the auth client (`src/runtime/remote_agent.c`, `src/runtime/shim_oauth.c`)
 scans live remote terminal output (`SHIM_REC_OUTPUT`) for `https://` URLs with

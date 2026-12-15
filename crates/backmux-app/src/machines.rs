@@ -199,3 +199,23 @@ pub fn transport(name: &str) -> Result<Vec<String>, i32> {
     let code = unsafe { bm_machine_transport(name.as_ptr(), copy, (&raw mut words).cast()) };
     words.ok_or(code.max(1))
 }
+
+#[no_mangle]
+unsafe extern "C" fn bm_machine_login_script(
+    harness: *const c_char,
+    out: *mut c_char,
+    cap: usize,
+) -> bool {
+    let Ok(name) = CStr::from_ptr(harness).to_str() else {
+        return false;
+    };
+    let Some(script) = backmux_core::acp::harnesses::remote_login_script(name) else {
+        return false;
+    };
+    if script.len() >= cap {
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(script.as_ptr(), out.cast(), script.len());
+    out.add(script.len()).write(0);
+    true
+}

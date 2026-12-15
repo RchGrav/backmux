@@ -291,6 +291,10 @@ int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action a
 typedef void (*bm_transport_emit)(void *context, int argc, const char *const *argv);
 int bm_machine_transport(const char *name, bm_transport_emit emit, void *context);
 
+/* Borrow a non-null harness name through return. The caller owns out[cap].
+ * True means out contains a NUL-terminated script for the remote shell. */
+bool bm_machine_login_script(const char *harness, char *out, size_t cap);
+
 /* All request pointers are borrowed through return. The result strings
  * are borrowed only during emit. A null value means the setting is unset.
  * A non-null renamed_from records a committed inbox rename even on error. */

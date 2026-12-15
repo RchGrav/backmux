@@ -99,35 +99,6 @@ int remote_agent_install(const char *home, const char *host, const char *harness
     return 0;
 }
 
-static const char *default_login_script(const char *harness) {
-    if (!strcasecmp(harness, "claude"))
-        return "if [ -x \"$HOME/.local/bin/claude\" ]; then exec \"$HOME/.local/bin/claude\" auth login; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/claude/node_modules/.bin/claude\" ]; then exec \"$HOME/.cache/backmux/agents/claude/node_modules/.bin/claude\" auth login; "
-               "elif command -v claude >/dev/null 2>&1; then exec claude auth login; "
-               "else echo 'backmux: claude CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
-    if (!strcasecmp(harness, "codex"))
-        return "if [ -x \"$HOME/.local/bin/codex\" ]; then exec \"$HOME/.local/bin/codex\" login; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/codex/node_modules/.bin/codex\" ]; then exec \"$HOME/.cache/backmux/agents/codex/node_modules/.bin/codex\" login; "
-               "elif command -v codex >/dev/null 2>&1; then exec codex login; "
-               "else echo 'backmux: codex CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
-    if (!strcasecmp(harness, "agy"))
-        return "if [ -x \"$HOME/.local/bin/agy\" ]; then exec \"$HOME/.local/bin/agy\" login; "
-               "elif command -v agy >/dev/null 2>&1; then exec agy login; "
-               "else echo 'backmux: agy CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
-    if (!strcasecmp(harness, "opencode"))
-        return "if [ -x \"$HOME/.local/bin/opencode\" ]; then exec \"$HOME/.local/bin/opencode\" auth login; "
-               "elif [ -x \"$HOME/.opencode/bin/opencode\" ]; then exec \"$HOME/.opencode/bin/opencode\" auth login; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/opencode/opencode\" ]; then exec \"$HOME/.cache/backmux/agents/opencode/opencode\" auth login; "
-               "elif command -v opencode >/dev/null 2>&1; then exec opencode auth login; "
-               "else echo 'backmux: opencode CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
-    if (!strcasecmp(harness, "gemini"))
-        return "if [ -x \"$HOME/.local/bin/gemini\" ]; then exec \"$HOME/.local/bin/gemini\"; "
-               "elif [ -x \"$HOME/.cache/backmux/agents/gemini/node_modules/.bin/gemini\" ]; then exec \"$HOME/.cache/backmux/agents/gemini/node_modules/.bin/gemini\"; "
-               "elif command -v gemini >/dev/null 2>&1; then exec gemini; "
-               "else echo 'backmux: gemini CLI is not installed on this machine; install it or pass a login command after --' >&2; exit 127; fi";
-    return NULL;
-}
-
 static bool auth_env_pass(const char *entry) {
     return !strncmp(entry, "TERM=", 5) || !strncmp(entry, "COLORTERM=", 10) ||
            !strncmp(entry, "LANG=", 5) || !strncmp(entry, "LC_", 3);
@@ -259,22 +230,21 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
         fprintf(stderr, "backmux: error: no remote machine is named %s\n", host);
         return 6;
     }
-    char wrapped[2048];
+    char wrapped[2048], login[2048];
     char *default_argv[6] = {"/bin/sh", "-lc", NULL, NULL, NULL, NULL};
     char **alloc_argv = NULL;
     int cmd_argc = extra_argc;
     char **cmd_argv = extra_argv;
     if (cmd_argc <= 0) {
-        const char *login = default_login_script(harness);
-        if (!login) {
+        if (!bm_machine_login_script(harness, login, sizeof(login))) {
             fprintf(stderr, "backmux: error: unknown harness %s (supported: claude, codex, agy, opencode, gemini)\n",
                     harness);
             return BACKMUX_EXIT_USAGE;
         }
-        snprintf(wrapped, sizeof(wrapped), "%s eval \"$1\"", auth_browser_wrap());
+        snprintf(wrapped, sizeof(wrapped), "%s /bin/sh -c \"$1\"", auth_browser_wrap());
         default_argv[2] = wrapped;
         default_argv[3] = "_";
-        default_argv[4] = (char *)login;
+        default_argv[4] = login;
         cmd_argc = 5;
         cmd_argv = default_argv;
     } else {

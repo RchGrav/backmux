@@ -92,7 +92,7 @@ Use `/bmux bmux.help '{"method":"bmux.sessions.changes"}'` to see the arguments 
 
 Use `backmux bmux remote.list` to read saved machines without connecting.
 Run `/bmux remote.check '{"machine":"lab"}'` in the interface to execute the saved command.
-The interface summarizes checks and links. Esc requests cancellation while the operation runs.
+The interface shows each saved machine with its cached system details, link state and command. It summarizes checks and links. Esc requests cancellation while the operation runs.
 After a link is saved, cancelling the wait leaves the link enabled. Use `remote.unlink` to disable it.
 The CLI returns the complete [machine result](mcp.md#select-a-machine), including the operation status.
 Use `remote.add`, `remote.color`, `remote.rename` and `remote.rm` to edit machine settings.

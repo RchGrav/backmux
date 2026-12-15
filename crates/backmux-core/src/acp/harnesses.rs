@@ -4,6 +4,9 @@
 //! overrides, and vault secret mappings (`ENV_VAR -> SECRET_NAME`). Remote
 //! installation is defined in `crate::acp::deploy`.
 
+mod remote;
+pub use remote::remote_login_script;
+
 use std::os::raw::c_char;
 
 use crate::vault::Vault;

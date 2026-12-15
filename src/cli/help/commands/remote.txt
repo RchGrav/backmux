@@ -47,16 +47,22 @@ new machine with ssh and saves it under its host name.
                  connects again under the new name; processes running
                  there keep running.
   agent-install <name> <harness>
-                 probe the machine's OS and architecture and install an
-                 ACP harness (claude, codex, agy, opencode, or gemini) in
-                 user space under ~/.cache/backmux/agents/<harness>/ if it
-                 is not already present
+                 Install or update the pinned
+                 ACP adapter for this user.
   agent-auth <name> <harness> [-- <command>...]
-                 run the harness login command on the machine through the
-                 shim with local OAuth loopback relaying. Set
-                 BACKMUX_OAUTH_NO_BROWSER=1 to skip launching the browser.
+                 Sign in through the shim
+                 with local OAuth callbacks.
 
-The Record Manager's Remotes tab does the same: n adds a machine, e
+Use a built-in name or its registry ID.
+The built-in names are claude, codex, agy,
+opencode and gemini. For example, codex-acp
+selects codex. Backmux installs the adapter
+in ~/.cache/backmux/agents/<harness>/.
+Sign-in may require a separate CLI.
+Set BACKMUX_OAUTH_NO_BROWSER=1 to skip opening
+the browser.
+
+In the Record Manager's Remotes tab, n adds a machine, e
 changes its command, l links or unlinks it, c checks it, o sets its next
 color, r renames it, d removes it, and Enter lists its processes. Its
 State column shows Remote for an unlinked

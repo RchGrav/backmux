@@ -105,6 +105,14 @@ signal.pause()
 def login(client, receipt):
     # A remote exit is independent of Backmux CLI status conventions.
     add(client, "sh", "-c")
+    fake = home / ".local/bin/codex"
+    fake.parent.mkdir(parents=True, exist_ok=True)
+    fake.write_text('#!/bin/sh\nprintf "%s" "$*" > "$HOME/login-args"\n')
+    fake.chmod(0o755)
+    client.action("agent.auth", **args, background=False,
+                  command=["sh", "-c", 'test "$HOME" = "$1" && test -x "$HOME/.local/bin/codex"', "probe", str(home)])
+    alias = client.action("agent.auth", machine="lab", harness="codex-acp", background=False)
+    assert alias["data"]["exit_code"] == 0 and (home / "login-args").read_text() == "login", alias
     job = client.linked_action("agent.install", receipt, "agent.auth", "machine",
                                command=["sh", "-c", "echo PRIVATE_LOGIN; exit 7"], expect="accepted")
     reply = client.follow(job["data"]["id"])

@@ -358,3 +358,11 @@ The original cancellation path stopped the sign-in helper before the remote logi
 Linux verification passed both builds, lint, strict application Clippy, 72 focused Rust tests, four MCP shell regressions, the eight approval scenarios and both shim tunnel checks. Strict core Clippy retained the same 10 diagnostics. A 122×38 ruler capture used send, wait, MCP step and peek alongside a simulated ACP pane. The receipt showed the reused adapter and login exit. The adjacent /bmux remote.list repeated the table inside JSON.
 
 No live login, package download, physical second host or macOS run. Further checks should cover the duplicated default login command definitions, loss of a transport during publication and linked log and inbox results. The installer still stages directories with two renames and can leave an old directory if the second rename fails.
+
+## Shared harness names and machine presentation, December 15
+
+At de928fe2, installation accepted codex-acp and default sign-in rejected it before invoking the installed CLI. Default remote login now uses the Rust harness registry for names, aliases and arguments. The C helper passes the generated script to a separate shell so its own exit trap can remove the temporary browser wrapper. An explicit login command still overrides the default.
+
+A local shim with a stand-in CLI accepted codex-acp and recorded the expected login argument. A Rust test exercised every built-in login with a stand-in executable and compared registry IDs and aliases. The agent interface now renders remote.list from structured machine rows. It offers the remote.add help method when the list is empty. The 122×38 capture showed the deployment receipt beside one concise machine entry. Reviewed the remote help excerpt at 80×24 and 48×16 and shortened it to fit the smaller view.
+
+Linux verification passed both builds, 76 focused Rust tests, the MCP remote agent suite, the interface session suite, lint, diff checks and strict application Clippy. Strict core Clippy retained the same 10 diagnostics. These tests did not authenticate a real account. Continue with interrupted installation recovery and linked log and inbox result alignment.

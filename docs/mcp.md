@@ -513,6 +513,8 @@ This route requires an installed peer supporting `mcp --control`. A reverse link
 
 Use `agent.install` with `machine` and a built-in `harness` to check the pinned adapter on that machine.
 Backmux runs the saved command to probe the machine and installs the adapter if needed.
+Both installation and default sign-in accept the registry ID or alias of a built-in harness.
+The adapter can require a separate CLI for sign-in.
 The result includes `machine`, the canonical `harness`, `version`, `system`, `arch` and `acp_path`.
 The `state` is `installed` or `already_installed` on success.
 A failure before the install stage reports `not_started`. An interruption during installation can leave the state `unknown`.

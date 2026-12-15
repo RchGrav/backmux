@@ -1,5 +1,6 @@
 //! Keep the native command client's broker attachments together. Provider
 //! requests and broker replies must never block the terminal event loop.
+mod machines;
 mod sessions;
 
 use super::{
@@ -219,50 +220,6 @@ fn type_hint(field: &Value) -> String {
     field["type"].as_str().unwrap_or("value").to_owned()
 }
 
-fn machine_result(method: &str, value: &Value) -> Vec<Entry> {
-    let data = &value["data"];
-    let mut out = vec![Entry::Heading(format!(
-        "{method} · {}",
-        text(&value["status"])
-    ))];
-    if value["status"] != "ok" {
-        if let Some(message) = value["error"]["message"].as_str() {
-            out.push(Entry::Notice(clean(message)));
-        }
-        if let Some(code) = value["error"]["code"].as_str() {
-            out.push(Entry::Dim(clean(code)));
-        }
-        return out;
-    }
-    out.push(Entry::Plain(format!(
-        "{} · {} {} · {}",
-        text(&data["machine"]),
-        text(&data["system"]),
-        text(&data["arch"]),
-        text(&data["transport"])
-    )));
-    let compatibility = if data["installed"] == true {
-        "compatible"
-    } else {
-        "no compatible installation reported"
-    };
-    out.push(Entry::Plain(format!("Backmux · {compatibility}")));
-    if data["sign_in"] == "passwordless" {
-        out.push(Entry::Plain(
-            "SSH sign-in succeeded without a password.".into(),
-        ));
-    }
-    let state = if data["link_enabled"] != true {
-        "disabled".into()
-    } else if data["link_status"].is_string() {
-        text(&data["link_status"])
-    } else {
-        "enabled · connection status unknown".into()
-    };
-    out.push(Entry::Plain(format!("Link · {state}")));
-    out
-}
-
 fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
     let mut out = vec![];
     match verb {
@@ -325,8 +282,8 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
                 "List models with /models --provider <id>.".into(),
             ));
         }
-        _ if matches!(method, "remote.check" | "remote.link") => {
-            return machine_result(method, value)
+        _ if matches!(method, "remote.list" | "remote.check" | "remote.link") => {
+            return machines::display(method, value)
         }
         _ if method == "bmux.sessions.events" && value["status"] == "ok" => {
             sessions::events(&mut out, value);
