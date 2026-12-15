@@ -24,6 +24,8 @@ pub(crate) mod native;
 mod operations;
 mod pane;
 mod process;
+mod record_edit;
+mod record_failure;
 mod recording;
 mod records;
 mod references;
@@ -59,6 +61,8 @@ pub use process::{
     ProcessSource, ProcessState, ProcessSummary, ProcessView, ProcessWatch, ResourceSample,
     ResourceSampler,
 };
+pub use record_edit::{EditedRecord, RecordEdit, RecordEditReceipt};
+pub use record_failure::RecordFailure;
 pub use recording::{
     install_renderer, RecordedRun, RecordedRuns, RecordingView, RenderFormat, Renderer,
     ScreenHandle, SearchBookmark, ViewLease, ViewRequest,

@@ -253,6 +253,22 @@ A successful request does not supply the program’s exit code. Use `wait` if th
 After the background operation reports `terminating`, cancellation can no longer prevent signal delivery.
 Read the final operation result before repeating a request.
 
+## Save or rename a local process
+
+Use `process.save` with `target` to protect a process record from ordinary purge.
+Use `process.rename` with `target` and `name` to change its name and preserve its saved state.
+The local receipt includes `store`, `process`, `name`, `saved` and `changed`.
+Use `data.process` as the next `process.observe` target, including after a rename.
+
+A repeated save can refresh terminal state and retry layout cleanup even when `changed` is false.
+If `index_write_failed` is true or `layout_write_failures` is positive, the record update succeeded
+and a secondary write failed. After a background operation reports `saving` or `renaming`,
+read its final result even if you request cancellation.
+
+In `pane.list`, a disposable agent interface can display the broker name in `name`.
+In that case, `view_name` names the interface process identified by `target`.
+Use the separate `broker` ID to address the agent broker.
+
 ## Remove a local process record
 
 Use `process.delete` with a native target or `process.remove` with an exact name, full ID or unique ID prefix.

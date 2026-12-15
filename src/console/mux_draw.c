@@ -149,7 +149,11 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
     int nf = 0;
     mux_position_label(m, p, at);
     snprintf(chip, sizeof(chip), " %s ", at);
-    if (editing) snprintf(flags[nf++], 40, " %s ", m->prompt == PROMPT_SAVE ? "Save as" : "Rename");
+    if (editing) {
+        const char *verb = m->prompt == PROMPT_SAVE ? "Save as" : "Rename";
+        if (p->view_name[0]) verb = m->prompt == PROMPT_SAVE ? "Save view as" : "Rename view";
+        snprintf(flags[nf++], 40, " %s ", verb);
+    }
     if (mux_pane_locked(p)) snprintf(flags[nf++], 40, " LOCKED ");
     if (m->zoom && p == m->active) snprintf(flags[nf++], 40, " ZOOM ");
     if (focus && !mux_bar_on(m)) {

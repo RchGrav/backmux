@@ -62,7 +62,18 @@ try:
     assert recovered["data"]["delivery"]["process"] == published["broker"], recovered
     view = pane["pane_process"]
     cli("wait", view, "--match", "smaller task", "--timeout", "5000")
-    assert reader.action("process.observe", target=view)["data"]["auto_remove"]
+    original = reader.action("process.observe", target=view)["data"]
+    assert original["auto_remove"]
+    cli("send", "outer", "-k", "C-Space", "-k", "n")
+    cli("wait", "outer", "--match", "Rename view", "--timeout", "5000")
+    cli("send", "outer", "--text", "edited-view", "--enter")
+    cli("wait", "outer", "--match", "View renamed", "--timeout", "5000")
+    current = reader.action("process.observe", target="edited-view")["data"]
+    assert current["execution"] == original["execution"], current
+    rows = reader.action("pane.list", terminal=pane["terminal"])["data"]["panes"]
+    row = next(p for p in rows if p["target"] == view)
+    assert row["broker"] == published["broker"] and row["name"] == observed["name"], row
+    assert row["view_name"] == "edited-view", row
     terminal = reader.action("process.inspect", target=view)["data"]["record"]["terminal"]
     assert terminal["cwd"] == str(project.resolve()), terminal
     cli("end", view)

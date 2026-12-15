@@ -146,3 +146,15 @@ The final Linux integration run passed 12 cases with sudo disabled. Tests substi
 In a live 122×38 Backmux terminal with a simulated ACP harness, both actions refused to remove either the running interface or its broker. After those four refusals, send and wait completed another exchange. The ruled peek PNG showed the new reply and the controller prompt.
 
 Next, consolidate process.save and process.rename. Check failed writes, name collisions, saved layouts, native pane callers and cancellation. Keep the v6 recording format, libth and export work on Rich’s branch. Mixed privileged stores, macOS and physical remote hosts remain unverified for removal.
+
+## Save, rename and pane identity
+
+Local process.save and process.rename now use Host::edit_process. Both return a process reference, store, name, saved state, changed flag and secondary write outcomes. Discovery links the receipt to process.observe. Record edits and removal share typed failures. The catalog still contains 30 entries mentioning “command output”.
+
+The native CLI and application adapter share the locked update in src/runtime/record_edit.c. The handler uses the command arguments already loaded with the record. Lock and write failures return to the caller. The previous write failure exited the host. Save reports failed layout rewrites separately and a repeated save retries cleanup. Local pane prompts and layout saves use the host directly. Linked panes, system stores, replaced executables and non-UTF-8 pane input retain command compatibility.
+
+A ruled 122×38 capture exposed a mismatch. Rename displayed the agent broker name but changed the disposable interface process. The corrected Rename view prompt shows the interface name, and the title keeps the broker name. The new pane.list field view_name identifies the process behind that title. A retry cleared the reserved-name error. The simulated agent answered again after the rename. Its status row remains behind temporary pane notices.
+
+The final Linux run passed 19 targeted shell cases, including linked pane rename, layout restoration, shell workload recall and MCP lifecycle checks. Read-only process and layout directories distinguished failed edits from committed saves with incomplete cleanup. Cancelling each edit while the store was locked preserved its committed receipt. A separate CLI wait by the new name returned 19. The sandbox bridge suite passed with the new disposable interface test before the final error type refactor. The focused Rust run passed 56 tests. Lint, diff checks and strict application Clippy with --no-deps passed. Inspected help excerpts at 80×24 and 48×16, corrected a narrow wrap and reran the help case.
+
+Next, trace record.unsave, record.protect and record.unprotect through the Record Manager and the CLI. Verify process retention, launch settings and layout copies separately from log and recording retention. Keep format and export work on Rich’s branch. Remaining checks include privileged mixed stores and public index write failures, executable replacement, macOS and physical remote hosts.

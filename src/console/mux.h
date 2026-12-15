@@ -64,6 +64,7 @@ struct pane {
     pid_t pid;
     char agent[AGENT_NAME_MAX];
     char program[64];
+    char view_name[ALIAS_MAX_LEN + 1]; /* process name when the title shows its broker */
     char broker[ID_STR_LEN]; /* ACP broker shown by a backmux interface pane; "" none */
     bool interface;
     uint64_t cpu_prev;
@@ -537,6 +538,7 @@ void mux_draw_help(struct mux *m);
 void mux_draw_bar(struct mux *m);
 void mux_bar_click(struct mux *m, enum bar_act act);
 /* mux_keys.c */
+int mux_edit_pane(const struct mux *m, const struct pane *p, char *name, char *message, size_t size);
 void mux_prompt_open(struct mux *m, enum prompt kind);
 void mux_prompt_key(struct mux *m, const unsigned char *k, size_t n);
 char mux_arrow_of(const unsigned char *k, size_t n, int *mod, bool letters);

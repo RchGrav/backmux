@@ -45,10 +45,11 @@ static int emit_text(FILE *f, void *ctx) {
 
 /* Each layout of format 7 through change(), which says whether it changed
  * the text (and may replace it); a changed layout is written again. */
-static void each_layout(const char *home, bool (*change)(char **text, const char *name, void *ctx),
+static int each_layout(const char *home, bool (*change)(char **text, const char *name, void *ctx),
                         void *ctx, void (*written)(void *, const char *, bool)) {
     char dir[BACKMUX_PATH_MAX];
-    if (!home || backmux_layouts_dir(home, dir, sizeof(dir)) != 0) return;
+    if (!home || backmux_layouts_dir(home, dir, sizeof(dir)) != 0) return 0;
+    int failures = 0;
     struct dirent **ents = NULL;
     int n = scandir(dir, &ents, NULL, alphasort);
     for (int i = 0; i < n; i++) {
@@ -59,6 +60,7 @@ static void each_layout(const char *home, bool (*change)(char **text, const char
             if (!strncmp(text, LAYOUT_HEAD, strlen(LAYOUT_HEAD)) && change(&text, name, ctx)) {
                 struct text t = {text, strlen(text)};
                 int rc = backmux_atomic_write_json(dir, name, 0600, false, emit_text, &t, NULL, 0);
+                if (rc) failures++;
                 if (written) written(ctx, name, rc == 0);
             }
             free(text);
@@ -66,6 +68,7 @@ static void each_layout(const char *home, bool (*change)(char **text, const char
         free(ents[i]);
     }
     free(ents);
+    return failures;
 }
 
 /* The lines of text, each without its newline, to fn; stops when fn says. */
@@ -111,15 +114,15 @@ static bool drop(char **text, const char *name, void *ctx) {
     return take_out(text, ctx, false);
 }
 
-void backmux_layouts_drop_record(const char *home, const char *id) {
-    if (backmux_valid_id(id)) each_layout(home, drop, (void *)id, NULL);
+int backmux_layouts_drop_record(const char *home, const char *id) {
+    return backmux_valid_id(id) ? each_layout(home, drop, (void *)id, NULL) : 0;
 }
 
 struct forget {
     const char *id;
     char *names;
     size_t cap, used;
-    int count, failures;
+    int count;
 };
 
 static bool forget(char **text, const char *name, void *ctx) {
@@ -130,10 +133,7 @@ static bool forget(char **text, const char *name, void *ctx) {
 
 static void forgotten(void *ctx, const char *name, bool success) {
     struct forget *f = ctx;
-    if (!success) {
-        f->failures++;
-        return;
-    }
+    if (!success) return;
     f->count++;
     if (f->used < f->cap) {
         int w = snprintf(f->names + f->used, f->cap - f->used, "%s%s", f->used ? ", " : "", name);
@@ -144,8 +144,7 @@ static void forgotten(void *ctx, const char *name, bool success) {
 int backmux_layouts_forget(const char *home, const char *id, char *names, size_t cap, int *failures) {
     struct forget f = {.id = id, .names = names, .cap = cap};
     if (cap) names[0] = '\0';
-    if (backmux_valid_id(id)) each_layout(home, forget, &f, forgotten);
-    *failures = f.failures;
+    *failures = backmux_valid_id(id) ? each_layout(home, forget, &f, forgotten) : 0;
     if (cap && f.used >= cap) names[cap - 1] = '\0';
     return f.count;
 }

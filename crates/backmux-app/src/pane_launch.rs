@@ -1,7 +1,7 @@
 //! Keep the launch identity until a disposable view attaches or its link closes.
 use backmux_core::api::{
     launch::{LaunchMode, LaunchPlan, Termination, TerminationTarget},
-    Config, ExecutionRef, Host,
+    Config, ExecutionRef, Host, RecordEdit,
 };
 use libc::{c_char, c_int};
 use std::{ffi::CStr, os::unix::ffi::OsStrExt, path::Path};
@@ -119,19 +119,67 @@ unsafe extern "C" fn bm_terminal_start(
             0
         }
         Err((code, message)) => {
-            if !error.is_null() && size > 0 {
-                let text = message
-                    .lines()
-                    .next()
-                    .unwrap_or("Cannot start the terminal.");
-                let mut len = text.len().min(size - 1);
-                while !text.is_char_boundary(len) {
-                    len -= 1;
-                }
-                std::ptr::copy_nonoverlapping(text.as_ptr(), error.cast(), len);
-                *error.add(len) = 0;
-            }
+            diagnostic(error, size, &message);
             code
+        }
+    }
+}
+
+unsafe fn diagnostic(output: *mut c_char, size: usize, text: &str) {
+    if output.is_null() || size == 0 {
+        return;
+    }
+    let line = text.lines().next().unwrap_or_default();
+    let mut len = line.len().min(size - 1);
+    while !line.is_char_boundary(len) {
+        len -= 1;
+    }
+    std::ptr::copy_nonoverlapping(line.as_ptr(), output.cast(), len);
+    *output.add(len) = 0;
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_pane_edit(
+    directory: *const c_char,
+    id: *const c_char,
+    name: *const c_char,
+    message: *mut c_char,
+    size: usize,
+) -> c_int {
+    diagnostic(message, size, "");
+    if directory.is_null() || id.is_null() {
+        return -1;
+    }
+    let (Ok(target), Ok(name)) = (CStr::from_ptr(id).to_str(), optional(name)) else {
+        return libc::EILSEQ;
+    };
+    let config = Config {
+        store_dir: std::ffi::OsStr::from_bytes(CStr::from_ptr(directory).to_bytes()).into(),
+        control: true,
+        verbs: vec!["save".into(), "rename".into()],
+        ..Config::default()
+    };
+    let mut host = match Host::open(config) {
+        Ok(host) => host,
+        Err(error) => {
+            diagnostic(message, size, &error.to_string());
+            return -1;
+        }
+    };
+    let edit = name.as_deref().map_or(RecordEdit::Save, RecordEdit::Rename);
+    match host.edit_process(edit, target) {
+        Ok(receipt) => {
+            if receipt.record.layout_write_failures > 0 {
+                diagnostic(message, size, "Saved. Some layouts could not be updated.");
+            }
+            0
+        }
+        Err(reply) => {
+            let text = reply.body["error"]["message"]
+                .as_str()
+                .unwrap_or("Cannot update the process record.");
+            diagnostic(message, size, text);
+            -1
         }
     }
 }

@@ -311,14 +311,21 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
         (void)foreground_program(r.pid, p->program, sizeof(p->program));
     char name[sizeof(p->name)] = "";
     if (r.has_name && r.name[0]) snprintf(name, sizeof(name), "%s", r.name);
+    char previous[sizeof(p->view_name)];
+    memcpy(previous, p->view_name, sizeof(previous));
+    p->view_name[0] = 0;
     if (r.auto_remove && p->interface && p->broker[0]) {
         struct backmux_run_record br;
         char br_path[BACKMUX_PATH_MAX];
         if (backmux_load_record_by_id(m->store->record_dir, p->broker, &br, br_path, sizeof(br_path)) == 0) {
-            if (br.has_name && br.name[0]) snprintf(name, sizeof(name), "%s", br.name);
+            if (br.has_name && br.name[0]) {
+                snprintf(p->view_name, sizeof(p->view_name), "%s", *name ? name : p->id);
+                snprintf(name, sizeof(name), "%s", br.name);
+            }
             backmux_free_run_record(&br);
         }
     }
+    if (strcmp(previous, p->view_name)) m->advertise = m->dirty = true;
     if (*name && strcmp(p->name, name)) {
         snprintf(p->name, sizeof(p->name), "%s", name);
         if (m->chat && p == m->active) chat_set_screen(m->chat, p->scr, p->name);

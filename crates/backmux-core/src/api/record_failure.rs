@@ -1,0 +1,81 @@
+//! Record services return domain failures. Only the compatibility response
+//! translates them into native or Docker exit statuses.
+use super::Reply;
+use serde_json::json;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordFailure {
+    Running,
+    Busy,
+    AccessDenied,
+    Store,
+    NotFound,
+    Ambiguous,
+    UnknownState,
+    InvalidTarget,
+    Write,
+    TerminalWrite,
+    ReservedName,
+    InvalidName,
+    NameTaken,
+    Cancelled,
+    RunChanged,
+    InvalidReceipt,
+}
+
+impl RecordFailure {
+    pub(super) fn reply(self, phase: &str) -> Reply {
+        let (code, message, status) = match self {
+            Self::Running => ("running", "Stop the process before removing it.", 1),
+            Self::Busy => ("busy", "The process is starting or running.", 2),
+            Self::AccessDenied => (
+                "access_denied",
+                "The process store is unavailable to this caller.",
+                3,
+            ),
+            Self::Store => (
+                "store_error",
+                "Could not access or update the process record.",
+                4,
+            ),
+            Self::NotFound => ("not_found", "No process matches this target.", 5),
+            Self::Ambiguous => ("ambiguous", "Use the full process ID.", 6),
+            Self::UnknownState => (
+                "unknown_state",
+                "The process state cannot be determined.",
+                1,
+            ),
+            Self::InvalidTarget => ("invalid_target", "Provide a process name or ID.", 1),
+            Self::Write => ("write_failed", "Could not write the process record.", 1),
+            Self::TerminalWrite => (
+                "terminal_write_failed",
+                "Could not save the terminal state.",
+                1,
+            ),
+            Self::ReservedName => ("reserved_name", "Reserved name. Choose another.", 1),
+            Self::InvalidName => (
+                "invalid_name",
+                "Use letters, digits, underscores or hyphens.",
+                5,
+            ),
+            Self::NameTaken => ("name_taken", "This process name is already in use.", 11),
+            Self::RunChanged => (
+                "run_changed",
+                "The selected execution changed before removal.",
+                12,
+            ),
+            Self::Cancelled => return Reply::fail("cancelled", "Record update cancelled.", phase),
+            Self::InvalidReceipt => {
+                return Reply::fail(
+                    "invalid_receipt",
+                    "Check the process record before repeating the update.",
+                    phase,
+                )
+            }
+        };
+        let mut reply = Reply::fail(code, message, phase);
+        reply.body["error"]["cli_status"] =
+            json!(if phase == "process.remove" { 1 } else { status });
+        reply
+    }
+}

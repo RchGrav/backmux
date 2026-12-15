@@ -143,6 +143,20 @@ Disposable local viewers retain a cleanup handle until placement. Linked viewers
 An unsuccessful placement or a closed link requests termination of the corresponding view execution.
 A view started by the compatibility CLI still uses its process ID for cleanup.
 
+### Process names and retention
+
+[`Host::edit_process`](../crates/backmux-core/src/api/record_edit.rs) accepts `RecordEdit::Save` or `RecordEdit::Rename(name)` with a local process target.
+These edits follow the persistent process across restarts. The receipt links to `process.observe` by process ID.
+The [native handler](../src/runtime/record_edit.c) reads the record and its arguments under the store lock.
+It returns the saved flag and name from that update. `changed` refers to the requested field.
+The public index and saved layout copies have separate write outcomes.
+
+Local pane prompts and layout saves use the same host service for personal records.
+Linked panes, system stores, replaced executables and inputs outside UTF-8 retain the command path.
+The action dispatcher also retains a command path for linked targets and hosts without a local adapter.
+Record edits and removal share [typed failures](../crates/backmux-core/src/api/record_failure.rs).
+The native adapter translates operation-specific integer statuses before returning to the host.
+
 ### Named process removal
 
 [`Host::remove_process`](../crates/backmux-core/src/api/removal.rs) takes a `Removal` action and a local name or ID.

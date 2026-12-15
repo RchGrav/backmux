@@ -260,6 +260,10 @@ int backmux_refresh_terminal(const char *record_dir, const char *id) {
     /* Re-read under the store lock: an exit stamp, a save or a rename written
      * since the look above must survive this rewrite. */
     int lock_fd = backmux_store_lock(record_dir);
+    if (lock_fd < 0) {
+        backmux_free_term_state(&now);
+        return -1;
+    }
     int rc = 0;
     if (backmux_load_record_by_id(record_dir, id, &r, path, sizeof(path)) == 0) {
         /* The run observed is still the record's run, and its exit has not

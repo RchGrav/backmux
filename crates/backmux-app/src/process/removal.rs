@@ -26,21 +26,16 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-unsafe extern "C" fn admission(context: *mut c_void) -> bool {
-    // The adapter borrows the callback synchronously until removal returns.
-    let admit = unsafe { *context.cast::<&dyn Fn() -> bool>() };
-    admit()
-}
-
 pub(super) fn remove(
     dir: &Path,
     system: bool,
     action: Removal,
     target: &str,
     mut admit: &dyn Fn() -> bool,
-) -> Result<RemovedRecord, i32> {
-    let directory = CString::new(dir.as_os_str().as_bytes()).map_err(|_| 3)?;
-    let token = CString::new(target).map_err(|_| 9)?;
+) -> Result<RemovedRecord, RecordFailure> {
+    let directory =
+        CString::new(dir.as_os_str().as_bytes()).map_err(|_| RecordFailure::AccessDenied)?;
+    let token = CString::new(target).map_err(|_| RecordFailure::InvalidTarget)?;
     let mut result = MaybeUninit::uninit();
     let status = unsafe {
         bm_process_remove(
@@ -54,7 +49,14 @@ pub(super) fn remove(
         )
     };
     if status != 0 {
-        return Err(status);
+        return Err(match status {
+            1 => RecordFailure::Running,
+            2 => RecordFailure::Busy,
+            7 => RecordFailure::UnknownState,
+            9 => RecordFailure::InvalidTarget,
+            12 => RecordFailure::RunChanged,
+            other => record_failure(other),
+        });
     }
     // The adapter initializes and terminates all strings on success.
     let out = unsafe { result.assume_init() };
@@ -63,15 +65,17 @@ pub(super) fn remove(
             .to_string_lossy()
             .into_owned()
     };
-    let store = StoreRef::try_from(text(&out.store)).map_err(|_| 13)?;
-    let process = ProcessRef::try_from(text(&out.process)).map_err(|_| 13)?;
+    let store = StoreRef::try_from(text(&out.store)).map_err(|_| RecordFailure::InvalidReceipt)?;
+    let process =
+        ProcessRef::try_from(text(&out.process)).map_err(|_| RecordFailure::InvalidReceipt)?;
     let execution = if out.execution[0] == 0 {
         None
     } else {
         Some(ExecutionRef {
             store: store.clone(),
             process: process.clone(),
-            id: ExecutionId::try_from(text(&out.execution)).map_err(|_| 13)?,
+            id: ExecutionId::try_from(text(&out.execution))
+                .map_err(|_| RecordFailure::InvalidReceipt)?,
         })
     };
     Ok(RemovedRecord {

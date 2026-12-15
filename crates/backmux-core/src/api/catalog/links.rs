@@ -35,6 +35,11 @@ impl Config {
                     json!({"target":"data.broker"}),
                 );
             }
+            "process.save" | "process.rename" => link(
+                "process.observe",
+                "process",
+                json!({"target":"data.process"}),
+            ),
             "process.create" => {
                 for action in ["process.observe", "process.start"] {
                     link(action, "process", json!({"target":"data.process"}));

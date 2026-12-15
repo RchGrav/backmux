@@ -81,6 +81,10 @@ struct bm_terminal {
 /* Zero means published. EILSEQ rejects non-UTF-8 input before submission.
  * EEXIST means the name was taken. Never retry a negative result. */
 int bm_terminal_start(const struct bm_terminal *request, char *id, size_t capacity, char *error, size_t size);
+/* Local pane edits borrow all strings for this call. A null name saves.
+ * The caller owns the optional diagnostic buffer. Zero means committed,
+ * including a warning about secondary writes. EILSEQ precedes any change. */
+int bm_pane_edit(const char *directory, const char *id, const char *name, char *message, size_t size);
 
 /* Consume the handle. With end set, request shutdown of this execution. */
 void bm_view_release(struct bm_view_cleanup *cleanup, bool end);
@@ -197,9 +201,21 @@ struct bm_removal {
     int layout_count, layout_write_failures;
     bool system_store, saved;
 };
-typedef bool (*bm_removal_admit)(void *context);
+typedef bool (*bm_record_admit)(void *context);
 int bm_process_remove(const char *directory, bool system_allowed, const char *token, bool docker,
-                      bm_removal_admit admit, void *context, struct bm_removal *result);
+                      bm_record_admit admit, void *context, struct bm_removal *result);
+/* A null name saves the current process record. A name renames it.
+ * All inputs and the optional admission callback are borrowed synchronously.
+ * The caller owns the result. On success, index and layout failures describe
+ * secondary writes after the process record committed. */
+struct bm_record_edit {
+    char store[17], process[13], name[65];
+    int layout_write_failures;
+    bool system_store, saved, changed, index_write_failed;
+};
+bool bm_process_name_reserved(const char *name);
+int bm_process_edit(const char *directory, bool system_allowed, const char *token, const char *name,
+                    bm_record_admit admit, void *context, struct bm_record_edit *out);
 int bm_process_store_id(const char *directory, char *out, size_t cap);
 /* Complete --rm after observing a known exit. Borrow all inputs for
  * this call. Ignore a missing record or a replacement execution. */

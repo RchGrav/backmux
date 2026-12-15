@@ -2,7 +2,7 @@
 //! supplied to a watch belongs to the operation that requested it.
 use backmux_core::api::{
     Completion, ExecutionId, ExecutionRef, ProcessObservation, ProcessRecord, ProcessSource,
-    ProcessState, ProcessView, ProcessWatch, StoreRef,
+    ProcessState, ProcessView, ProcessWatch, RecordFailure, StoreRef,
 };
 use libc::{c_char, c_int, c_void};
 use std::{
@@ -19,6 +19,7 @@ use std::{
 };
 
 mod delivery;
+mod edit;
 mod list;
 mod messages;
 mod removal;
@@ -146,6 +147,23 @@ impl ProcessWatch for Watch<'_> {
     }
 }
 
+fn record_failure(status: c_int) -> RecordFailure {
+    match status {
+        3 => RecordFailure::AccessDenied,
+        4 => RecordFailure::Store,
+        5 => RecordFailure::NotFound,
+        6 => RecordFailure::Ambiguous,
+        10 => RecordFailure::Cancelled,
+        _ => RecordFailure::InvalidReceipt,
+    }
+}
+
+unsafe extern "C" fn admission(context: *mut c_void) -> bool {
+    // The adapter borrows the callback synchronously until removal returns.
+    let admit = unsafe { *context.cast::<&dyn Fn() -> bool>() };
+    admit()
+}
+
 impl ProcessSource for Processes {
     fn list(
         &self,
@@ -226,6 +244,16 @@ impl ProcessSource for Processes {
             .map_err(invalid)
     }
 
+    fn edit(
+        &self,
+        dir: &Path,
+        system: bool,
+        action: backmux_core::api::RecordEdit<'_>,
+        target: &str,
+        admit: &dyn Fn() -> bool,
+    ) -> Result<backmux_core::api::EditedRecord, RecordFailure> {
+        edit::edit(dir, system, action, target, admit)
+    }
     fn remove(
         &self,
         dir: &Path,
@@ -233,7 +261,7 @@ impl ProcessSource for Processes {
         action: backmux_core::api::Removal,
         target: &str,
         admit: &dyn Fn() -> bool,
-    ) -> Result<backmux_core::api::RemovedRecord, i32> {
+    ) -> Result<backmux_core::api::RemovedRecord, RecordFailure> {
         removal::remove(dir, system, action, target, admit)
     }
     fn message_route(

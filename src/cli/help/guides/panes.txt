@@ -152,10 +152,17 @@ active position, or opens a running process without a terminal (a
 server, a pipe-input process) in a viewer pane that leaves no record. r
 relaunches an ended process, and a comma plays a recording. With Info on,
 each name bar shows the address, process name and [x].
-Click the name to rename the process. Click [x] to end it.
-An idle shell exits immediately. For running programs, Enter confirms
-and Esc cancels. Ctrl-Space k does the same. The
-bar shows the size box, the counters, your chat name, Info, the pane and
+Click the name to rename the process.
+If the title shows the agent broker,
+Rename view changes the interface process name.
+The broker keeps its name.
+
+Click [x] or press Ctrl-Space k to end the
+process. An idle shell exits immediately.
+For running programs, Enter confirms and
+Esc cancels.
+
+The bar shows the size box, the counters, your chat name, Info, the pane and
 zone maps, Records, Move, Lock, Slide, =, ?, system load and the clock.
 On narrow terminals, Backmux shortens labels and hides some items.
 

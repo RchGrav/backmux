@@ -114,10 +114,7 @@ static void write_pane(FILE *file, const struct mux *m, const struct pane *p, in
                 s.saved ? " " : "", s.saved ? p->id : "");
         return;
     }
-    if (p->id[0]) {
-        char *args[] = {"save", (char *)p->id, NULL};
-        (void)mux_run_self(args, NULL, 0, NULL, 0);
-    }
+    if (p->id[0]) (void)mux_edit_pane(m, p, NULL, NULL, 0);
     bool record = p->id[0] && backmux_load_record_by_id(m->store->record_dir, p->id, &r, path, sizeof(path)) == 0;
     fprintf(file, "pane %s %s%s%s\n", place + 1, p->name, record ? " " : "", record ? r.id : "");
     char *json = record && !r.saved ? backmux_record_json_line(m->store->record_dir, r.id) : NULL;

@@ -134,6 +134,16 @@ impl Runner<'_> {
                 })));
             }
             "shell.open" | "interface.open" | "viewer.open" => return self.open_client(name, x),
+            "process.save" | "process.rename"
+                if self.local_processes(&field("target")).is_some() =>
+            {
+                let edit = if name == "process.save" {
+                    super::RecordEdit::Save
+                } else {
+                    super::RecordEdit::Rename(x["name"].as_str().unwrap_or_default())
+                };
+                return Ok(Reply::ok(json!(self.edit_process(edit, &field("target"))?)));
+            }
             "process.delete" | "process.remove"
                 if self.local_processes(&field("target")).is_some() =>
             {

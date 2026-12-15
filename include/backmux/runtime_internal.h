@@ -211,6 +211,8 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
 struct backmux_session_item;
 int backmux_manager_recording(const struct backmux_session_item *item, const struct backmux_store *store,
                            const char *home, int argc, char **argv, bool json);
+int backmux_select_record(const char *directory, bool system_allowed, const char *token, bool docker,
+                          struct backmux_invocation *inv, struct backmux_resolved_target *target);
 int backmux_resolve_action_token(const struct backmux_invocation *inv,
                                 const struct backmux_store *current_user_store,
                                 const struct backmux_store *system_store,

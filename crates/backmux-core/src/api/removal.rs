@@ -2,7 +2,6 @@
 //! selected execution even when the process can no longer be observed.
 use super::{native::Runner, ExecutionRef, Host, ProcessRef, Reply, StoreRef};
 use serde::Serialize;
-use serde_json::json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,37 +75,7 @@ impl Runner<'_> {
                 target,
                 &|| self.operation.is_none_or(|op| op.admit_effect("removing")),
             )
-            .map_err(|status| {
-                let (code, message) = match status {
-                    1 => ("running", "Stop the process before removing it."),
-                    2 => ("busy", "The process is starting or running."),
-                    3 => (
-                        "access_denied",
-                        "The process store is unavailable to this caller.",
-                    ),
-                    4 => (
-                        "store_error",
-                        "Could not read or remove the process record.",
-                    ),
-                    5 => ("not_found", "No process matches this target."),
-                    6 => ("ambiguous", "Use the full process ID."),
-                    7 => ("unknown_state", "The process state cannot be determined."),
-                    9 => ("invalid_target", "Provide a process name or ID."),
-                    10 => return Reply::fail("cancelled", "Removal cancelled.", phase),
-                    12 => (
-                        "run_changed",
-                        "The selected execution changed before removal.",
-                    ),
-                    _ => (
-                        "invalid_receipt",
-                        "Check the process list before repeating removal.",
-                    ),
-                };
-                let mut reply = Reply::fail(code, message, phase);
-                reply.body["error"]["cli_status"] =
-                    json!(if action == Removal::Remove { 1 } else { status });
-                reply
-            })?;
+            .map_err(|failure| failure.reply(phase))?;
         let (label, mut stdout, mut stderr) = match action {
             Removal::Delete => (
                 record.label.as_str(),

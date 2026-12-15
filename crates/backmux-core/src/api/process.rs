@@ -112,6 +112,14 @@ pub trait ProcessSource: Sync {
         allowed: Option<&[String]>,
     ) -> io::Result<Vec<ProcessSummary>>;
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
+    fn edit(
+        &self,
+        dir: &Path,
+        system: bool,
+        action: super::RecordEdit<'_>,
+        target: &str,
+        admit: &dyn Fn() -> bool,
+    ) -> Result<super::EditedRecord, super::RecordFailure>;
     fn remove(
         &self,
         dir: &Path,
@@ -119,7 +127,7 @@ pub trait ProcessSource: Sync {
         action: super::Removal,
         target: &str,
         admit: &dyn Fn() -> bool,
-    ) -> Result<super::RemovedRecord, i32>;
+    ) -> Result<super::RemovedRecord, super::RecordFailure>;
     fn message_route(
         &self,
         dir: &Path,

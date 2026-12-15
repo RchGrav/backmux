@@ -1,20 +1,27 @@
 /* console/mux_keys.c - the prefix's commands, the arrows that follow the
  * prefix (select, move), the name prompt, and the pane list's keys. */
 #include "mux.h"
+#include "backmux/app.h"
+#include "backmux/platform.h"
 #include "mux_links.h"
 #include "mux_share.h"
 #include "mux_approval.h"
 #include "mux_field.h"
 #include "mux_fx.h"
 
+static const char *process_name(const struct pane *p) {
+    return p->view_name[0] ? p->view_name : p->name;
+}
+
 /* A name typed in place: the active pane's (rename, save), or with
  * PROMPT_CHAT the person's chat name, on the bar (a right-click on it). */
 void mux_prompt_open(struct mux *m, enum prompt kind) {
     struct pane *p = kind == PROMPT_CHAT ? NULL : m->active;
     if (kind == PROMPT_CHAT ? !m->me[0] : !p || !p->id[0]) return;
+    if (p) m->notice_until = 0;
     m->prompt = kind;
     m->prompt_pane = p;
-    snprintf(m->in, sizeof(m->in), "%s", p ? p->name : m->me);
+    snprintf(m->in, sizeof(m->in), "%s", p ? process_name(p) : m->me);
     m->in_cur = strlen(m->in);
     m->in_fresh = true; /* the first key typed replaces the name; Enter or Esc keeps it */
     m->dirty = true;
@@ -35,14 +42,26 @@ static void chat_name_done(struct mux *m) {
     mux_notice(m, "Your chat name is %s; messages to %s still arrive", m->in, m->me);
 }
 
-/* backmux save: the launch record keeps the shell's current directory and
- * what runs in it. again: it was saved already, so this brings it up to
- * date. */
+/* The installed command handles linked machines and a compositor that
+ * predates an executable upgrade. Select the path before making a change. */
+int mux_edit_pane(const struct mux *m, const struct pane *p, char *name, char *message, size_t size) {
+    if (!p->machine[0] && m->store->kind == STORE_USER_LOCAL && backmux_self_exe_unchanged()) {
+        int rc = bm_pane_edit(m->store->base, p->id, name, message, size);
+        if (rc != EILSEQ) return rc;
+    }
+    char target[ID_STR_LEN + ALIAS_MAX_LEN + 2];
+    mux_links_target(p, target, sizeof(target));
+    char *args[] = {name ? "rename" : "save", target, name, NULL};
+    int rc = mux_run_self(args, message, size, NULL, 0);
+    if (!rc && message && size) message[0] = 0;
+    return rc;
+}
+
 static void save_pane(struct mux *m, struct pane *p, bool again) {
-    char err[200], target[ID_STR_LEN + ALIAS_MAX_LEN + 2];
-    mux_links_target(p, target, sizeof(target)); /* another machine's is saved there */
-    char *args[] = {"save", target, NULL};
-    if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) mux_notice(m, "not saved: %s", err[0] ? err : "backmux save failed");
+    char err[200] = "";
+    if (mux_edit_pane(m, p, NULL, err, sizeof(err)) != 0)
+        mux_notice(m, "not saved: %s", err[0] ? err : "backmux save failed");
+    else if (err[0]) mux_notice(m, "%s", err);
     else if (again) mux_notice(m, "Updated the saved launch record.");
     else mux_notice(m, "saved");
 }
@@ -68,19 +87,22 @@ static void prompt_done(struct mux *m) {
         return;
     }
     if (!p || mux_base_slot(m, p) < 0) return;
-    bool changed = m->in[0] && strcmp(m->in, p->name) != 0;
+    bool changed = !m->in_fresh && m->in[0] && strcmp(m->in, process_name(p)) != 0;
     char err[200];
     if (changed) {
-        char target[ID_STR_LEN + ALIAS_MAX_LEN + 2];
-        mux_links_target(p, target, sizeof(target)); /* another machine's is renamed there */
-        char *args[] = {"rename", target, m->in, NULL};
-        if (mux_run_self(args, err, sizeof(err), NULL, 0) != 0) {
+        if (mux_edit_pane(m, p, m->in, err, sizeof(err)) != 0) {
             mux_notice(m, "not renamed: %s", err[0] ? err : "backmux rename failed");
             return;
         }
-        snprintf(p->name, sizeof(p->name), "%s", m->in);
-        if (m->chat && p == m->active) chat_set_screen(m->chat, p->scr, p->name);
+        if (p->view_name[0]) {
+            snprintf(p->view_name, sizeof(p->view_name), "%s", m->in);
+            mux_notice(m, "View renamed. The title shows the broker.");
+        } else {
+            snprintf(p->name, sizeof(p->name), "%s", m->in);
+            if (m->chat && p == m->active) chat_set_screen(m->chat, p->scr, p->name);
+        }
         m->advertise = true;
+        if (err[0]) mux_notice(m, "%s", err);
         if (kind != PROMPT_SAVE) {
             return;
         }

@@ -91,7 +91,7 @@ static int resolve_rm(const struct backmux_invocation *inv, const struct backmux
  * Only the Docker CLI can request a forced removal. */
 static int remove_selected(const struct backmux_invocation *inv, const struct backmux_resolved_target *t,
                            const char *boot, bool docker, bool force, struct bm_removal *out,
-                           bm_removal_admit admit, void *context) {
+                           bm_record_admit admit, void *context) {
     if (t->requires_root || (t->store.kind == STORE_SYSTEM_MANAGED && !inv->euid_root)) return 3;
     if (!docker) (void)backmux_refresh_terminal(t->store.record_dir, t->id);
     struct backmux_run_record r;
@@ -134,15 +134,14 @@ static int remove_selected(const struct backmux_invocation *inv, const struct ba
     return 0;
 }
 
-int bm_process_remove(const char *directory, bool system_allowed, const char *token, bool docker,
-                      bm_removal_admit admit, void *context, struct bm_removal *out) {
-    struct backmux_invocation inv;
+int backmux_select_record(const char *directory, bool system_allowed, const char *token, bool docker,
+                          struct backmux_invocation *inv, struct backmux_resolved_target *target) {
     struct backmux_store user, system;
-    if (!out || !directory || !token || backmux_detect_invocation(&inv, false) ||
-        backmux_init_personal_store(&inv, &user) || strcmp(directory, user.base)) return 3;
-    inv.quiet = true;
-    struct backmux_invocation scope = inv;
-    scope.euid_root = inv.euid_root && system_allowed;
+    if (!directory || !token || backmux_detect_invocation(inv, false) ||
+        backmux_init_personal_store(inv, &user) || strcmp(directory, user.base)) return 3;
+    inv->quiet = true;
+    struct backmux_invocation scope = *inv;
+    scope.euid_root = inv->euid_root && system_allowed;
     if (scope.euid_root && backmux_init_system_store(&system)) return 3;
     const struct backmux_store *sys = scope.euid_root ? &system : NULL;
     struct backmux_resolved_target t;
@@ -161,6 +160,17 @@ int bm_process_remove(const char *directory, bool system_allowed, const char *to
         if (rc) return rc;
     }
     if (t.requires_root || (strcmp(t.store.base, user.base) && (!sys || strcmp(t.store.base, sys->base)))) return 3;
+    *target = t;
+    return 0;
+}
+
+int bm_process_remove(const char *directory, bool system_allowed, const char *token, bool docker,
+                      bm_record_admit admit, void *context, struct bm_removal *out) {
+    struct backmux_invocation inv;
+    struct backmux_resolved_target t;
+    if (!out) return 3;
+    int rc = backmux_select_record(directory, system_allowed, token, docker, &inv, &t);
+    if (rc) return rc;
     *out = (struct bm_removal){0};
     if (bm_process_store_id(t.store.base, out->store, sizeof(out->store))) return 4;
     char boot[128];

@@ -3,6 +3,7 @@
  * from there into the runtime's start options. */
 #include "backmux/config.h"
 #include "backmux/types.h"
+#include "backmux/app.h"
 #include "backmux/cli.h"
 #include "backmux/runtime.h"
 #include "backmux/core.h"
@@ -134,7 +135,12 @@ static const struct run_value_opt {
 /* Command names take precedence over process names at the top level.
  * Reject new names that would prevent recall by name; existing records
  * are unaffected. */
+bool bm_process_name_reserved(const char *name) {
+    return name && (!strcmp(name, "all") || !strcmp(name, "run") || backmux_cli_command_is_parser_owned(name));
+}
+
 int cli_refuse_verb_name(const char *name) {
+    if (!bm_process_name_reserved(name)) return 0;
     /* "all" too: list all and purge all would make a process named so
      * ambiguous. */
     if (name && (!strcmp(name, "all") || !strcmp(name, "run"))) {
@@ -142,7 +148,6 @@ int cli_refuse_verb_name(const char *name) {
                 !strcmp(name, "all") ? "backmux list all, backmux purge all" : "backmux run launches a program");
         return BACKMUX_EXIT_USAGE;
     }
-    if (!name || !backmux_cli_command_is_parser_owned(name)) return 0;
     fprintf(stderr, "backmux: error: '%s' is a backmux command and cannot be used as a process name\n",
             name);
     return BACKMUX_EXIT_USAGE;

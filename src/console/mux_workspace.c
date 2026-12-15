@@ -52,6 +52,11 @@ char *bm_workspace_state(struct mux *m) {
         }
         fputc('"', f);
         if (backmux_valid_id(p->broker)) fprintf(f, ",\"broker\":\"%s\"", p->broker);
+        if (p->view_name[0]) {
+            fputs(",\"view_name\":\"", f);
+            backmux_json_escape(f, p->view_name);
+            fputc('"', f);
+        }
         fputs(",\"name\":\"", f);
         backmux_json_escape(f, p->name);
         fprintf(f, "\",\"visible\":%s,\"connected\":%s,\"active\":%s,\"locked\":%s,\"axis\":\"%c\",\"rect\":",
