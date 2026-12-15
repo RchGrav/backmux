@@ -51,9 +51,9 @@ struct remote_system {
 };
 /* From the kept answer, else by asking the machine over transport. -1 with
  * why when the machine cannot be reached; -2 with the reason when it
- * refused to sign in. batch: for an ssh command, without a terminal, so ssh
- * cannot ask for a password (remote check and remote link). */
-int remote_identify(const char *home, const struct backmux_remote *m, char **transport, bool batch,
+ * refused to sign in. Timeout returns -3 and cancellation returns -4.
+ * A check bypasses cached results and uses SSH batch mode. Pass -1 for no wake descriptor. */
+int remote_identify(const char *home, const struct backmux_remote *m, char **transport, bool check, int wake_fd,
                     struct remote_system *out, char *why, size_t wn);
 /* The kept answer only: 0, or -1 when there is none for the command as it is. */
 int remote_remembered(const char *home, const struct backmux_remote *m, struct remote_system *out);
@@ -220,7 +220,7 @@ void remote_claim_name(const struct backmux_store *store, const char *name);
 /* The link to machine name runs in the background as backmux remote _link
  * NAME, in a session of its own: start starts it; stop ends it and waits up
  * to 3 s for it to go (remote_cmd.c). */
-void remote_link_start(const char *name);
+bool remote_link_start(const char *name);
 void remote_link_stop(const struct backmux_store *store, const char *name);
 /* backmux remote serve --console ID --from HOST --gen GEN [--resume]: that
  * process's console on standard input and output (linked_hold). ARGS

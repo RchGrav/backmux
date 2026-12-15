@@ -2,6 +2,7 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
+#include "backmux/term.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
 #include "backmux/link.h"
@@ -21,12 +22,12 @@ int transport_start(struct transport *t, char **command, const char *script, boo
     int in[2], out[2], err[2];
     memset(t, 0, sizeof(*t));
     t->pid = -1, t->in = t->out = t->err = -1;
-    if (pipe(in) != 0) return -1;
-    if (pipe(out) != 0) {
+    if (backmux_cloexec_pipe(in) != 0) return -1;
+    if (backmux_cloexec_pipe(out) != 0) {
         close(in[0]), close(in[1]);
         return -1;
     }
-    if (pipe(err) != 0) {
+    if (backmux_cloexec_pipe(err) != 0) {
         close(in[0]), close(in[1]), close(out[0]), close(out[1]);
         return -1;
     }

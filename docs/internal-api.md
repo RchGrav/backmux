@@ -98,7 +98,7 @@ Plain arguments and environment values remain in the saved JSON. Use the CLI to 
 
 ## Machine registry
 
-Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Rename`, `Remove` or `Unlink`.
+Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Rename`, `Remove`, `Check`, `Link` or `Unlink`.
 Local catalog actions and the CLI share the registry handlers.
 The Record Manager uses them to save commands and colors, rename machines and remove entries.
 The manager runs link operations and checks separately so the terminal can process input.
@@ -107,6 +107,11 @@ One settings snapshot supplies the command, color and link preference for each c
 The first command for a duplicate name remains the launch target.
 Cached system information and link status come from separate local files and can change independently.
 A matching protocol sets `cached_probe.installed`. Use `remote.check` for a fresh probe.
+
+A fresh check runs the configured transport directly. The host can cancel the probe while it reads the reply or waits for the transport to exit.
+A link requires a matching protocol. The settings writer rechecks the command, color and link preference under its lock.
+A concurrent edit can yield `machine_changed`. After admission, cancellation can shorten the wait for worker status.
+The receipt still reports the saved preference. If the worker cannot start, `worker_failed` includes the saved setting.
 
 The settings writer checks capacity under its lock, including replacements at the limit.
 A saved machine rename checks the selected command, color, link preference and destination under the same lock.

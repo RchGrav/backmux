@@ -63,7 +63,7 @@ pub use execution::{Completion, ExecutionId, ExecutionRef, StoreRef};
 pub use layout::{install_layout_editor, LayoutEdit, LayoutEditor, LayoutFailure, LayoutReceipt};
 pub use logs::{install_log_reader, LogReader, LogReceipt, LogSink, LogSnapshot};
 pub use machines::{
-    install_machine_service, CachedProbe, Machine, MachineAction, MachineReceipt, MachineRename,
+    install_machine_service, CachedProbe, Machine, MachineAction, MachineProbe, MachineReceipt, MachineRename,
     MachineService,
 };
 pub use operations::OperationHandle;

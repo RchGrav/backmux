@@ -1,7 +1,10 @@
 //! Copy registry entries and diagnostics before the native call returns.
-use backmux_core::api::{CachedProbe, Machine, MachineAction, MachineReceipt, MachineRename};
+use backmux_core::api::{
+    CachedProbe, Machine, MachineAction, MachineProbe, MachineReceipt, MachineRename,
+};
 use libc::{c_char, c_int, c_uint, c_void};
 use std::ffi::{CStr, CString};
+use std::os::fd::{AsRawFd, BorrowedFd};
 
 #[repr(C)]
 struct Row {
@@ -14,6 +17,7 @@ struct Row {
     protocol: c_uint,
     installed: bool,
     link_enabled: bool,
+    transport: *const c_char,
 }
 
 unsafe extern "C" {
@@ -23,6 +27,7 @@ unsafe extern "C" {
         name: *const c_char,
         argc: c_int,
         argv: *mut *mut c_char,
+        wake_fd: c_int,
         admit: unsafe extern "C" fn(*mut c_void) -> bool,
         emit: unsafe extern "C" fn(*mut c_void, *const Row),
         finish: unsafe extern "C" fn(
@@ -38,6 +43,7 @@ unsafe extern "C" {
 }
 
 struct Call<'a> {
+    link: bool,
     admit: &'a dyn Fn() -> bool,
     receipt: MachineReceipt,
     error: Option<String>,
@@ -53,22 +59,45 @@ unsafe fn text(s: *const c_char) -> Option<String> {
 
 unsafe extern "C" fn emit(context: *mut c_void, row: *const Row) {
     let r = &*row;
-    (*context.cast::<Call<'_>>())
-        .receipt
-        .machines
-        .push(Machine {
-            machine: text(r.machine).unwrap_or_default(),
-            command: text(r.command).unwrap_or_default(),
-            color: text(r.color).unwrap_or_default(),
-            link_enabled: r.link_enabled,
-            link_status: text(r.link_status),
-            cached_probe: text(r.system).map(|system| CachedProbe {
-                system,
+    let call = &mut *context.cast::<Call<'_>>();
+    if let Some(transport) = text(r.transport) {
+        let link_status = text(r.link_status);
+        call.receipt.probe = Some(MachineProbe {
+            system: CachedProbe {
+                system: text(r.system).unwrap_or_default(),
                 arch: text(r.arch).unwrap_or_default(),
                 protocol: r.protocol,
                 installed: r.installed,
-            }),
+            },
+            sign_in: if transport == "ssh" {
+                "passwordless"
+            } else {
+                "unknown"
+            },
+            transport,
+            link_enabled: r.link_enabled,
+            connected: if call.link {
+                link_status.as_deref().map(|s| s == "linked")
+            } else {
+                None
+            },
+            link_status,
         });
+        return;
+    }
+    call.receipt.machines.push(Machine {
+        machine: text(r.machine).unwrap_or_default(),
+        command: text(r.command).unwrap_or_default(),
+        color: text(r.color).unwrap_or_default(),
+        link_enabled: r.link_enabled,
+        link_status: text(r.link_status),
+        cached_probe: text(r.system).map(|system| CachedProbe {
+            system,
+            arch: text(r.arch).unwrap_or_default(),
+            protocol: r.protocol,
+            installed: r.installed,
+        }),
+    });
 }
 
 unsafe extern "C" fn finish(
@@ -96,8 +125,14 @@ unsafe extern "C" fn finish(
     call.receipt.stderr = text(diagnostics).unwrap_or_default();
 }
 
-pub fn apply(action: &MachineAction, admit: &dyn Fn() -> bool) -> (MachineReceipt, Option<String>) {
+pub fn apply(
+    action: &MachineAction,
+    wake: Option<BorrowedFd<'_>>,
+    admit: &dyn Fn() -> bool,
+) -> (MachineReceipt, Option<String>) {
     let (op, name, args): (i32, &str, &[String]) = match action {
+        MachineAction::Check(machine) => (6, machine, &[]),
+        MachineAction::Link(machine) => (7, machine, &[]),
         MachineAction::List => (0, "", &[]),
         MachineAction::Color { machine, color } => (1, machine, color.as_slice()),
         MachineAction::Add { machine, command } => (2, machine, command),
@@ -121,6 +156,7 @@ pub fn apply(action: &MachineAction, admit: &dyn Fn() -> bool) -> (MachineReceip
     };
     let mut pointers: Vec<_> = words[1..].iter().map(|s| s.as_ptr().cast_mut()).collect();
     let mut call = Call {
+        link: matches!(action, MachineAction::Link(_)),
         admit,
         error: Some("unavailable".into()),
         receipt: MachineReceipt {
@@ -135,6 +171,7 @@ pub fn apply(action: &MachineAction, admit: &dyn Fn() -> bool) -> (MachineReceip
             words[0].as_ptr(),
             pointers.len() as c_int,
             pointers.as_mut_ptr(),
+            wake.map_or(-1, |fd| fd.as_raw_fd()),
             admission,
             emit,
             finish,

@@ -6,6 +6,7 @@
 #include "backmux/remote.h"
 #include "remote_internal.h"
 #include "remote_builds.h"
+#include <limits.h>
 
 /* runtime/remote_probe.c - what a remote machine is, which decides how a
  * process is started there (remote_identify):
@@ -115,9 +116,13 @@ static void remember(const char *home, const struct backmux_remote *m, const str
 
 /* Closing both pipes does not mean the transport exited. Keep the original
  * deadline across the pipe drain and the exit notification. */
-static int probe_exit(struct transport *t, int64_t until, int *status) {
+static int probe_exit(struct transport *t, int64_t until, int wake_fd, int *status) {
     struct backmux_event_watch watch;
     backmux_event_watch_init(&watch);
+    if (wake_fd >= 0 && backmux_event_watch_add_fd(&watch, wake_fd) < 0) {
+        backmux_event_watch_close(&watch);
+        return EIO;
+    }
     bool armed = backmux_event_watch_add_pid(&watch, t->pid);
     int error = 0;
     for (;;) {
@@ -139,7 +144,12 @@ static int probe_exit(struct transport *t, int64_t until, int *status) {
         if (result < 0) continue;
         /* Older kernels without a process exit event require a status check. */
         if (!armed && left > 100) left = 100;
-        if (backmux_event_watch_wait(&watch, (int)left) & BACKMUX_EVENT_ERROR) {
+        int events = backmux_event_watch_wait(&watch, (int)left);
+        if (events & BACKMUX_EVENT_FD) {
+            error = ECANCELED;
+            break;
+        }
+        if (events & BACKMUX_EVENT_ERROR) {
             error = EIO;
             break;
         }
@@ -149,7 +159,7 @@ static int probe_exit(struct transport *t, int64_t until, int *status) {
 }
 
 /* Runs the probe: what it printed on each stream, and how it ended. */
-static int ask(char **transport, bool batch, char *out, size_t on, char *err, size_t en, int *status) {
+static int ask(char **transport, bool batch, int wake_fd, char *out, size_t on, char *err, size_t en, int *status) {
     struct transport t;
     if (transport_start(&t, transport, probe_script, batch && remote_is_ssh(transport[0])) != 0) return -1;
     close(t.in);
@@ -160,11 +170,16 @@ static int ask(char **transport, bool batch, char *out, size_t on, char *err, si
     int error = 0;
     while (t.out >= 0 || t.err >= 0) {
         int64_t left = until - backmux_monotonic_ms();
-        struct pollfd p[2] = {{.fd = t.out, .events = POLLIN}, {.fd = t.err, .events = POLLIN}};
-        int ready = left > 0 ? poll(p, 2, (int)left) : 0;
+        struct pollfd p[] = {{.fd = t.out, .events = POLLIN}, {.fd = t.err, .events = POLLIN},
+                             {.fd = wake_fd, .events = POLLIN}};
+        int ready = left > 0 ? poll(p, 3, (int)left) : 0;
         if (ready < 0 && errno == EINTR) continue;
         if (ready <= 0) {
             error = ready < 0 ? errno : ETIMEDOUT;
+            break;
+        }
+        if (p[2].revents) {
+            error = ECANCELED;
             break;
         }
         for (int k = 0; k < 2; k++) {
@@ -184,7 +199,7 @@ static int ask(char **transport, bool batch, char *out, size_t on, char *err, si
         }
     }
     *status = -1;
-    if (!error) error = probe_exit(&t, until, status);
+    if (!error) error = probe_exit(&t, until, wake_fd, status);
     /* The probe owns this unreaped child. A transport that ignores SIGTERM
      * must not hold the host beyond its deadline. */
     if (error && t.pid > 0) (void)kill(t.pid, SIGKILL);
@@ -193,26 +208,44 @@ static int ask(char **transport, bool batch, char *out, size_t on, char *err, si
     return 0;
 }
 
-int remote_identify(const char *home, const struct backmux_remote *m, char **transport, bool batch,
+int remote_identify(const char *home, const struct backmux_remote *m, char **transport, bool check, int wake_fd,
                     struct remote_system *out, char *why, size_t wn) {
-    if (remote_remembered(home, m, out) == 0) return 0;
+    if (!check && remote_remembered(home, m, out) == 0) return 0;
+    if (check) remote_forget(home, m->name);
     char text[2048], err[1024];
     int status;
-    if (ask(transport, batch, text, sizeof(text), err, sizeof(err), &status) != 0) {
-        if (errno == ETIMEDOUT) snprintf(why, wn, "the connection check for %s timed out", m->name);
-        else snprintf(why, wn, "cannot run %s: %s", transport[0], strerror(errno));
+    if (ask(transport, check, wake_fd, text, sizeof(text), err, sizeof(err), &status) != 0) {
+        if (errno == ETIMEDOUT) {
+            snprintf(why, wn, "the connection check for %s timed out", m->name);
+            return -3;
+        }
+        if (errno == ECANCELED) {
+            snprintf(why, wn, "cancelled the connection check for %s", m->name);
+            return -4;
+        }
+        snprintf(why, wn, "cannot run %s: %s", transport[0], strerror(errno));
         return -1;
     }
     memset(out, 0, sizeof(*out));
-    unsigned protocol = 0;
-    bool system = false, ran = false; /* ran: the script's last line came back */
+    bool system = false, ran = false;
     char *next = NULL;
     for (char *line = strtok_r(text, "\r\n", &next); line; line = strtok_r(NULL, "\r\n", &next)) {
-        if (sscanf(line, "BACKMUX-INSTALLED %u", &protocol) == 1) out->protocol = protocol;
-        if (!strncmp(line, "BACKMUX-SYSTEM", 14)) ran = true, system = sscanf(line + 14, "%15s %15s", out->os, out->arch) == 2;
+        char extra;
+        if (!strncmp(line, "BACKMUX-INSTALLED ", 18)) {
+            char digits[11];
+            if (sscanf(line + 18, "%10[0-9] %c", digits, &extra) == 1) {
+                unsigned long long value = strtoull(digits, NULL, 10);
+                if (value <= UINT_MAX) out->protocol = (unsigned)value;
+            }
+        }
+        if (!strncmp(line, "BACKMUX-SYSTEM ", 15)) {
+            ran = true;
+            system = sscanf(line + 15, "%15s%*[ \t]%15s %c", out->os, out->arch, &extra) == 2;
+        }
     }
-    if (!system && (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) == 255)) {
-        /* Nothing ran there: the machine was not reached (255 is ssh's own failure). */
+    if ((check && (!system || !WIFEXITED(status) || WEXITSTATUS(status) != 0)) ||
+        (!system && (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) == 255))) {
+        /* Explicit checks require the script to finish. Launches may still use a plain transport. */
         char *last = err[0] ? err : NULL;
         for (char *nl = strchr(err, '\n'); nl && nl[1]; nl = strchr(nl + 1, '\n')) last = nl + 1;
         if (last) last[strcspn(last, "\r\n")] = '\0';
@@ -221,7 +254,10 @@ int remote_identify(const char *home, const struct backmux_remote *m, char **tra
             snprintf(why, wn, "%s needs sign-in: %s (ssh said: %s)", m->name, reason, last);
             return -2;
         }
-        snprintf(why, wn, "cannot reach %s: %s", m->name, last && *last ? last : status == -1 ? "no answer" : "the connection failed");
+        if (last && *last) snprintf(why, wn, "cannot reach %s: %s", m->name, last);
+        else if (WIFEXITED(status) && WEXITSTATUS(status))
+            snprintf(why, wn, "cannot reach %s: the connection command exited with status %d", m->name, WEXITSTATUS(status));
+        else snprintf(why, wn, "cannot verify %s: the connection returned no valid system information", m->name);
         return -1;
     }
     if (!system) out->os[0] = out->arch[0] = '\0';

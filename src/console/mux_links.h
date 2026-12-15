@@ -46,7 +46,7 @@ int mux_links_spawn(char *const args[], int in, int out, int err);
 /* backmux ARGS apart from the terminal, its output kept in
  * <store>/links/MACHINE.said; said: that output's last line, without
  * "backmux: " ("" for none). */
-void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine);
+bool mux_links_run_apart(const struct mux *m, char *const args[], const char *machine);
 void mux_links_said(const struct mux *m, const char *machine, char *out, size_t n);
 /* The panes of a machine renamed here (backmux remote rename) take its new
  * name; it looks once a second. */

@@ -40,6 +40,10 @@ link_remotes_steps() {
   command="false box.example $(printf 'x %.0s' {1..60})last-argument"
   "$BACKMUX_TEST_BIN" send lrws -k C-u --text "$command" -k Enter || return 1
   wait_screen lrws 'Added box.' || return 1
+  wait_screen lrws 'connection command exited with status 1' || return 1
+  "$BACKMUX_TEST_BIN" send lrws c || return 1
+  wait_screen lrws 'Requested remote check box.' || return 1
+  wait_screen lrws 'connection command exited with status 1' || return 1
   out_has '^box .*false box.example .*last-argument$' "$BACKMUX_TEST_BIN" remote ls || { "$BACKMUX_TEST_BIN" remote ls >&2; return 1; }
   # e opens its page: a new command and name are saved together; r renames it
   "$BACKMUX_TEST_BIN" send lrws e || return 1

@@ -326,3 +326,13 @@ The [migration guide](https://agentclientprotocol.com/protocol/v2/migration) sep
 Linux verification passed 248 focused Rust tests. The interface session, tool display, first-run, agent registry and MCP action suites passed. First-run passed again after the v1 login reconnect change. A simulated v2 wrapper resolved unknown status with an event. The 48×16 ruler PNG showed active OAuth and inactive key details. Both builds, lint, diff checks and strict application Clippy passed. Strict core Clippy now reports 10 diagnostics. Boxing the picker removed the large enum diagnostic.
 
 Remaining work includes attached-session status updates, account actions, checking v1 agents that need explicit boolean-setting advertisement on downgrade, and additional harness compatibility tests. Keep draft feature negotiation separate from baseline version selection. Continue API consolidation for remote.check and remote.link.
+
+## Remote machine checks and links, December 15
+
+The CLI and shared host now use the same native handlers for remote.check and remote.link. The configured transport runs directly. The persistent link worker still runs independently. Tests verified the transport's parent process and compared CLI diagnostics with MCP results.
+
+A failing command previously produced a successful plain SSH check. Explicit checks now reject failed commands and missing or malformed system replies. A failed refresh clears the old cache. The API separates the saved preference from the observed worker state. Tests covered stale status, protocol mismatch, sign-in, timeout, cancellation with open and closed output, a changed command during the probe and cancellation after admission.
+
+Both Linux builds, 68 focused Rust tests, 12 shell regressions, lint and strict application Clippy passed. Strict core Clippy reported the same 10 diagnostics as the preceding checkpoint. Tests used local peer stores and simulated transports. Real two-machine SSH and macOS remain unverified.
+
+A 122×38 ruler PNG from a workspace with a simulated ACP agent showed the completed error alongside a stale checking message. The second capture showed the request and its result together. The Record Manager still runs these commands separately to stay responsive. The agent interface rejected /bmux remote.check as unknown. Review the trusted method catalog and cancellation path before exposing machine actions there. Keep the command allowlist under the embedding application's control.

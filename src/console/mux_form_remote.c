@@ -72,7 +72,7 @@ static void machine_result(void *context, const char *error, const char *color, 
 bool mux_machine_edit(struct mux *m, enum bm_machine_action action, const char *name, int argc, char **argv) {
     struct mux_manager *g = m->manager;
     g->status[0] = 0;
-    int rc = bm_machine_apply(m->store, action, name, argc, argv, NULL, NULL, machine_result, g);
+    int rc = bm_machine_apply(m->store, action, name, argc, argv, -1, NULL, NULL, machine_result, g);
     if (rc && !g->status[0]) snprintf(g->status, sizeof(g->status), "Cannot update the machine registry.");
     return rc == 0;
 }
@@ -105,8 +105,9 @@ static bool save(struct mux *m) {
     bool warning = strcmp(name, old) && g->status[0];
     if (added || commanded) {
         char *args[] = {"remote", "check", name, NULL};
-        mux_links_run_apart(m, args, name);
-        if (!warning) snprintf(g->status, sizeof(g->status), "%s %s. Checking it...", added ? "Added" : "Saved", name);
+        bool started = mux_links_run_apart(m, args, name);
+        if (!warning) snprintf(g->status, sizeof(g->status), "%s %s. %s", added ? "Added" : "Saved", name,
+                               started ? "Connection check requested." : "Could not start the connection check.");
     } else if (!warning) {
         snprintf(g->status, sizeof(g->status), "Saved %s.", name);
     }

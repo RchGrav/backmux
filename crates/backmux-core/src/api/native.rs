@@ -17,7 +17,6 @@ pub(crate) struct Runner<'a> {
     pub(super) operation: Option<&'a Arc<Operation>>,
     pub stream_masker: Option<&'a Arc<SecretMasker>>,
     pub exec_result: bool,
-    pub probe: bool,
     pub timeout: Duration,
     pub broker_pid: Option<i64>,
     pub wait_result: bool,
@@ -93,7 +92,6 @@ impl<'a> Runner<'a> {
             operation: None,
             stream_masker: None,
             exec_result: false,
-            probe: false,
             broker_pid: None,
             wait_result: false,
             frame: false,
@@ -132,9 +130,6 @@ impl<'a> Runner<'a> {
         }
         if self.exec_result {
             cmd.env("BACKMUX_MCP_EXEC_RESULT", "1");
-        }
-        if self.probe {
-            cmd.env("BACKMUX_MCP_PROBE", "1");
         }
         if self.frame {
             cmd.env("BACKMUX_MCP_FRAME", "1");
@@ -230,7 +225,7 @@ impl<'a> Runner<'a> {
             code,
             stdout: if png {
                 String::new()
-            } else if self.probe || args.iter().any(|a| a == "--json") {
+            } else if args.iter().any(|a| a == "--json") {
                 if let (Some(masker), Ok(mut data)) =
                     (self.masker, serde_json::from_slice::<Value>(out))
                 {

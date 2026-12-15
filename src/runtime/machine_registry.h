@@ -8,6 +8,7 @@ struct registry_call {
     bm_record_admit admit;
     bm_machine_emit emit;
     void *context;
+    int wake_fd;
     struct bm_machine_rename rename;
 };
 

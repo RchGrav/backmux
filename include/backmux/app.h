@@ -261,12 +261,16 @@ typedef bool (*bm_record_admit)(void *context);
 
 /* A null store selects the personal store. Requests borrow arguments until return. Row and result strings
  * live only for their callback. A null system means no matching cached probe.
- * The link status is the last recorded state, independent of link enablement. */
-enum bm_machine_action { BM_MACHINE_LIST, BM_MACHINE_COLOR, BM_MACHINE_ADD, BM_MACHINE_REMOVE, BM_MACHINE_UNLINK, BM_MACHINE_RENAME };
+ * The link status is the last recorded state, independent of link enablement.
+ * The caller owns wake_fd through return. Readability cancels a probe or
+ * ends the initial wait for an enabled link. Pass -1 for no cancellation. */
+enum bm_machine_action { BM_MACHINE_LIST, BM_MACHINE_COLOR, BM_MACHINE_ADD, BM_MACHINE_REMOVE, BM_MACHINE_UNLINK, BM_MACHINE_RENAME,
+                         BM_MACHINE_CHECK, BM_MACHINE_LINK };
 struct bm_machine_row {
     const char *machine, *command, *color, *system, *arch, *link_status;
     unsigned protocol;
     bool installed, link_enabled;
+    const char *transport; /* Set for a fresh probe. The command and color are omitted. */
 };
 typedef void (*bm_machine_emit)(void *context, const struct bm_machine_row *row);
 /* Rename details are borrowed during finish. A committed rename can
@@ -279,7 +283,7 @@ typedef void (*bm_machine_finish)(void *context, const char *error, const char *
                                   const char *output, const char *diagnostics, const struct bm_machine_rename *rename);
 int bm_machine_apply(const struct backmux_store *store, enum bm_machine_action action,
                      const char *name, int argc, char **argv,
-                     bm_record_admit admit, bm_machine_emit emit, bm_machine_finish finish, void *context);
+                     int wake_fd, bm_record_admit admit, bm_machine_emit emit, bm_machine_finish finish, void *context);
 
 /* All request pointers are borrowed through return. The result strings
  * are borrowed only during emit. A null value means the setting is unset.

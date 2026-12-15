@@ -1,7 +1,9 @@
-//! Local machine registry. A probe or a link handshake is a separate operation.
+//! Machine registry, fresh connection checks and persistent link requests.
 use super::{actions::strings, native::Runner, Host, Reply};
+use crate::events::Notification;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::OnceLock;
 
 pub enum MachineAction {
@@ -16,6 +18,8 @@ pub enum MachineAction {
     },
     Remove(String),
     Unlink(String),
+    Check(String),
+    Link(String),
     Rename {
         machine: String,
         new_name: String,
@@ -30,6 +34,8 @@ impl MachineAction {
             Self::Add { machine, .. } => ("remote.add", Some(machine)),
             Self::Remove(machine) => ("remote.rm", Some(machine)),
             Self::Rename { machine, .. } => ("remote.rename", Some(machine)),
+            Self::Check(machine) => ("remote.check", Some(machine)),
+            Self::Link(machine) => ("remote.link", Some(machine)),
             Self::Unlink(machine) => ("remote.unlink", Some(machine)),
         }
     }
@@ -64,6 +70,17 @@ pub struct MachineRename {
     pub incomplete: bool,
 }
 
+#[derive(Debug, Serialize)]
+pub struct MachineProbe {
+    #[serde(flatten)]
+    pub system: CachedProbe,
+    pub transport: String,
+    pub sign_in: &'static str,
+    pub link_enabled: bool,
+    pub link_status: Option<String>,
+    pub connected: Option<bool>,
+}
+
 #[derive(Default, Debug, Serialize)]
 pub struct MachineReceipt {
     pub machines: Vec<Machine>,
@@ -72,13 +89,19 @@ pub struct MachineReceipt {
     pub previous_name: Option<String>,
     #[serde(flatten)]
     pub rename: Option<MachineRename>,
+    #[serde(flatten)]
+    pub probe: Option<MachineProbe>,
     pub color: Option<String>,
     pub stdout: String,
     pub stderr: String,
     pub cli_status: i32,
 }
 
-pub type MachineService = fn(&MachineAction, &dyn Fn() -> bool) -> (MachineReceipt, Option<String>);
+pub type MachineService = fn(
+    &MachineAction,
+    Option<BorrowedFd<'_>>,
+    &dyn Fn() -> bool,
+) -> (MachineReceipt, Option<String>);
 static SERVICE: OnceLock<MachineService> = OnceLock::new();
 
 pub fn install_machine_service(service: MachineService) -> Result<(), MachineService> {
@@ -96,12 +119,16 @@ impl Host {
 
 impl Runner<'_> {
     pub(super) fn machine_action(&self, name: &str, x: &Value) -> Option<Result<Reply, Reply>> {
-        if !self.config.store_dir.is_absolute() || SERVICE.get().is_none() {
+        if !matches!(name, "remote.check" | "remote.link")
+            && (!self.config.store_dir.is_absolute() || SERVICE.get().is_none())
+        {
             return None;
         }
         let machine = || x["machine"].as_str().unwrap_or_default().to_owned();
         let action = match name {
             "remote.list" => MachineAction::List,
+            "remote.check" => MachineAction::Check(machine()),
+            "remote.link" => MachineAction::Link(machine()),
             "remote.color" => MachineAction::Color {
                 machine: machine(),
                 color: x["color"].as_str().map(str::to_owned),
@@ -118,10 +145,13 @@ impl Runner<'_> {
             "remote.unlink" => MachineAction::Unlink(machine()),
             _ => return None,
         };
-        Some(
-            self.machine_registry(action)
-                .map(|receipt| Reply::ok(json!(receipt))),
-        )
+        Some(self.machine_registry(action).map(|receipt| {
+            let mut data = json!(receipt);
+            if name == "remote.check" {
+                data["linked"] = data["link_enabled"].clone();
+            }
+            Reply::ok(data)
+        }))
     }
 
     fn machine_registry(&self, action: MachineAction) -> Result<MachineReceipt, Reply> {
@@ -178,7 +208,29 @@ impl Runner<'_> {
             .ok_or_else(|| {
                 Reply::fail("unavailable", "The machine registry is unavailable.", phase)
             })?;
-        let (mut receipt, error) = apply(&action, &|| {
+        let wake = match self.operation {
+            Some(op) if matches!(action, MachineAction::Check(_) | MachineAction::Link(_)) => {
+                let wake = Notification::new().map_err(|_| {
+                    Reply::fail(
+                        "unavailable",
+                        "Cannot create the connection notification.",
+                        phase,
+                    )
+                })?;
+                let sender = wake.sender();
+                op.on_cancel(move || sender.wake());
+                if op.cancelled() {
+                    return Err(Reply::fail(
+                        "cancelled",
+                        "Connection check cancelled.",
+                        phase,
+                    ));
+                }
+                Some(wake)
+            }
+            _ => None,
+        };
+        let (mut receipt, error) = apply(&action, wake.as_ref().map(AsFd::as_fd), &|| {
             self.operation.is_none_or(|op| op.admit_effect(phase))
         });
         receipt.machine = machine.map(str::to_owned);
@@ -196,6 +248,13 @@ impl Runner<'_> {
             }
             if let Some(old) = &mut receipt.previous_name {
                 mask(old);
+            }
+            if let Some(probe) = &mut receipt.probe {
+                mask(&mut probe.system.system);
+                mask(&mut probe.system.arch);
+                if let Some(status) = &mut probe.link_status {
+                    mask(status);
+                }
             }
             for row in &mut receipt.machines {
                 mask(&mut row.machine);

@@ -16,10 +16,13 @@ protocol of a `backmux` on the machine's `PATH`
 (`backmux remote serve --protocol`). Backmux keeps the answer in
 `~/.cache/backmux/remotes/NAME`, with the command it used, and asks again
 when the command changes (`src/runtime/remote_probe.c`). It keeps an answer
-only when the script ran there. A command that exits 255 (ssh's own
-failure) or gives no answer starts nothing. A command that fails in another
+only when the script ran there. A launch probe with no system reply and exit status 255 stops the launch. A command that fails in another
 way, such as a client that is not logged in, gets a plain ssh session, and
 the next launch asks again.
+
+An explicit `remote check` or `remote link` discards the cached answer and runs a fresh check.
+The command must exit successfully and return system information within 30 seconds.
+A link also requires a matching Backmux protocol.
 
 | The machine | How the process runs |
 | --- | --- |

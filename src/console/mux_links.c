@@ -211,14 +211,16 @@ bool mux_links_attach(struct mux *m, const char *machine, const char *id, const 
 /* blue, orange, purple, teal, red, green, pink, brown (backmux_remote_color_name) */
 static const int palette[BACKMUX_REMOTE_COLORS] = {25, 130, 91, 30, 124, 64, 133, 94};
 
-void mux_links_run_apart(const struct mux *m, char *const args[], const char *machine) {
+bool mux_links_run_apart(const struct mux *m, char *const args[], const char *machine) {
     char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX];
     if (links_dir(m, dir, sizeof(dir)) != 0 || backmux_mkdir_p_mode(dir, 0700) != 0 ||
         backmux_checked_snprintf(path, sizeof(path), "%s/%s.said", dir, machine) != 0)
-        return;
+        return false;
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
-    (void)mux_links_spawn(args, -1, fd, fd);
-    if (fd >= 0) close(fd);
+    if (fd < 0) return false;
+    bool started = mux_links_spawn(args, -1, fd, fd) == 0;
+    close(fd);
+    return started;
 }
 
 void mux_links_said(const struct mux *m, const char *machine, char *out, size_t n) {

@@ -162,8 +162,9 @@ bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len)
         snprintf(g->status, sizeof(g->status), "%s links this machine: change its link there.", name);
     } else if (key[0] == 'l' || key[0] == 'c') {
         char *args[] = {"remote", key[0] == 'c' ? "check" : r.linked ? "unlink" : "link", name, NULL};
-        mux_links_run_apart(m, args, name);
-        snprintf(g->status, sizeof(g->status), "%s %s...", key[0] == 'c' ? "Checking" : r.linked ? "Unlinking" : "Linking", name);
+        bool started = mux_links_run_apart(m, args, name);
+        snprintf(g->status, sizeof(g->status), started ? "Requested remote %s %s." : "Could not start remote %s %s.",
+                 args[1], name);
     } else if (key[0] == 'd' && !removing) {
         g->removing = true;
         snprintf(g->status, sizeof(g->status), "Press d again to remove %s; its processes there keep running.", name);

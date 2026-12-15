@@ -483,7 +483,14 @@ Call `remote.list` to read `data.machines` without connecting.
 Each local row includes `machine`, the quoted `command`, `color`, `link_enabled`, `link_status` and `cached_probe`.
 The link preference can be enabled while its last recorded status is unknown.
 A missing status or probe is null. A cached probe reports `system`, `arch`, `protocol` and `installed`.
-Use `remote.check` to refresh that probe.
+Use `remote.check` to refresh that probe. A successful result includes `system`, `arch`, `protocol`, `installed`, `transport` and `sign_in`.
+A successful SSH check reports `passwordless`. Other commands report `unknown`.
+Both `linked` and `link_enabled` describe the saved preference. The check leaves `connected` null.
+
+Use `remote.link` to check compatibility and enable a persistent link.
+Read `link_enabled` to see whether the preference is enabled and `link_status` for the worker's reported state.
+The result sets `connected` to true for `linked`, false for another observed state and null when no state was observed.
+A worker can keep trying after the operation returns. Use `remote.unlink` to disable the link.
 
 Pass `machine` to `remote.color` to read its color. Include `color` to save one.
 The color action also accepts an incoming link name without a local command.

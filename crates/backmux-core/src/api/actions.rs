@@ -321,11 +321,10 @@ impl Runner<'_> {
                 args.extend(strings(&x["argv"]));
             }
             "agent.start" => return self.broker_action(x, None),
-            "agent.install" | "agent.auth" | "remote.check" => {
+            "agent.install" | "agent.auth" => {
                 let op = match name {
                     "agent.install" => "agent-install",
-                    "agent.auth" => "agent-auth",
-                    _ => "check",
+                    _ => "agent-auth",
                 };
                 args.extend(["remote".into(), op.into(), field("machine")]);
                 if x.get("harness").is_some() {
@@ -419,7 +418,6 @@ impl Runner<'_> {
         let runner = Runner {
             terminal_pid,
             exec_result: name == "process.exec" && !field("target").contains('@'),
-            probe: name == "remote.check",
             ..*self
         };
         cfg.check(&args)
@@ -471,7 +469,7 @@ impl Runner<'_> {
                 })?;
                 json!({"record":record,"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code})
             }
-            "record.show" | "remote.check" => out.json()?,
+            "record.show" => out.json()?,
             "process.list" | "record.list" => json!({"records":out.json()?}),
             "pane.open" => {
                 let Some(id) =

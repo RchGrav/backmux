@@ -103,20 +103,20 @@ int backmux_remote_put(const char *home, const char *name, int argc, char **argv
     return backmux_settings_edit(home, keys, values, 1, &edit);
 }
 
-struct rename_check {
+struct machine_check {
     const struct backmux_remote *source;
     const char *destination;
 };
 
-static int check_rename(const char *text, const void *ctx) {
-    const struct rename_check *check = ctx;
+static int check_machine(const char *text, const void *ctx) {
+    const struct machine_check *check = ctx;
     const struct backmux_remote *source = check->source, *found = NULL;
     struct backmux_remote list[BACKMUX_REMOTE_MAX];
     struct gather g = {list, BACKMUX_REMOTE_MAX, 0};
     if (backmux_settings_visit(text, REMOTE_PREFIX, gather_one, &g) ||
         backmux_settings_visit(text, "", gather_details, &g)) return -1;
     for (int i = 0; i < g.count; i++) {
-        if (!strcmp(list[i].name, check->destination)) return errno = EEXIST, -1;
+        if (check->destination && !strcmp(list[i].name, check->destination)) return errno = EEXIST, -1;
         if (!strcmp(list[i].name, source->name)) found = &list[i];
     }
     if (!found || strcmp(found->command, source->command) || found->color != source->color ||
@@ -139,9 +139,20 @@ int backmux_remote_move(const char *home, const struct backmux_remote *source, c
     const char *match[] = {keys[0], keys[1], keys[2], keys[3], keys[4], keys[5]};
     const char *output[] = {keys[3], keys[4], keys[5], keys[3], keys[4], keys[5]};
     const char *values[] = {source->command, source->linked ? "on" : NULL, color, NULL, NULL, NULL};
-    struct rename_check check = {.source = source, .destination = name};
-    const struct settings_edit edit = {.check = check_rename, .context = &check, .replacement = output};
+    struct machine_check check = {.source = source, .destination = name};
+    const struct settings_edit edit = {.check = check_machine, .context = &check, .replacement = output};
     return backmux_settings_edit(home, match, values, 6, &edit);
+}
+
+/* Check the probed command again under the settings lock. */
+int backmux_remote_enable(const char *home, const struct backmux_remote *source) {
+    char key[sizeof(LINK_PREFIX) + ALIAS_MAX_LEN];
+    if (!backmux_valid_alias(source->name) ||
+        backmux_checked_snprintf(key, sizeof(key), LINK_PREFIX "%s", source->name) != 0)
+        return errno = EINVAL, -1;
+    struct machine_check check = {.source = source};
+    const struct settings_edit edit = {.check = check_machine, .context = &check};
+    return backmux_settings_edit(home, (const char *[]){key}, (const char *[]){"on"}, 1, &edit);
 }
 
 int backmux_remote_link_put(const char *home, const char *name, bool on) {

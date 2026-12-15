@@ -267,6 +267,7 @@ int backmux_remote_color_parse(const char *word);
  * following up to four renames; false when name was not renamed. */
 bool backmux_link_renamed(const struct backmux_store *store, const char *name, char *out, size_t n);
 /* Marks the machine linked or not ("link.NAME on" in the settings); 0 or -1. */
+int backmux_remote_enable(const char *home, const struct backmux_remote *source);
 int backmux_remote_link_put(const char *home, const char *name, bool on);
 /* Replace the selected entry under the settings lock. ESTALE rejects a changed source. */
 int backmux_remote_move(const char *home, const struct backmux_remote *source, const char *name);
