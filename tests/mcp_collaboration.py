@@ -52,14 +52,24 @@ def messages(client, broker):
     missing = client.action("message.received", target=broker, id="000000", expect="error")
     assert missing["error"]["code"] == "not_found" and missing["error"]["cli_status"] == 1, missing
     text = "--as\nline two 🚀\r\n"
-    sent = client.action("message.send", target=broker, text=text)["data"]["delivery"]
+    reply = client.action("message.send", target=broker, text=text)
+    sent = reply["data"]["delivery"]
+    direct = client.linked_action("message.send", reply, "message.received", "process")
+    assert direct["data"]["message"]["text"] == text, direct
     assert sent["status"] in ("sent", "queued"), sent
     assert len(sent["id"]) == 6
+    assert sent["process"] == broker and sent["store"] == empty["store"], sent
     listed = client.action("message.received", target="reviewer")
     row = listed["data"]["messages"][0]
     assert row["id"] == sent["id"] and row["timestamp"] > 0, row
     assert row["preview"] == "--as line two 🚀  " and not row["truncated"], row
     assert row["status"] in ("recorded", "queued", "sending") and "text" not in row, row
+    inbox = row["from"]
+    assert inbox
+    accepted = client.action("message.send", target=inbox, text="z" * 65536)
+    assert accepted["data"]["delivery"] == {"status": "inbox"}, accepted
+    oversized = client.action("message.send", target=inbox, text="z" * 65537, expect="error")
+    assert oversized["error"]["code"] == "message_too_large", oversized
     detail = client.linked_action("message.received", listed, "message.received", "process")["data"]
     assert detail["message"]["text"] == text and "preview" not in detail["message"], detail
     assert detail["store"] == empty["store"] and "execution" not in detail, detail
@@ -114,3 +124,21 @@ def stopped_history(client, broker):
             signal.alarm(0)
             queue.unlink()
             cli("secret", "rm", "history-key")
+
+    # Order cancellation between submission and the durable queue write.
+    with lock.open("a") as writer:
+        fcntl.flock(writer, fcntl.LOCK_EX)
+        job = client.action("message.send", target=broker, text="offline task", background=True,
+                            expect="accepted")["data"]["id"]
+        event = client.action("operation.read", id=job, cursor="1", wait_ms=5000)
+        assert event["data"]["events"] == [{"phase": "delivering"}], event
+        requested = client.action("operation.cancel", id=job)["data"]
+        assert requested["cancel_requested"] and requested["state"] == "running", requested
+    result = client.follow(job)
+    assert result["status"] == "ok", result
+    delivery = result["data"]["delivery"]
+    assert delivery["reason"] == "broker_unavailable" and delivery["position"] == 1, delivery
+    assert delivery["status"] == "queued" and delivery["process"] == broker, delivery
+    detail = client.action("message.received", target=broker, id=delivery["id"])["data"]
+    assert detail["message"]["text"] == "offline task" and detail["message"]["status"] == "queued"
+    queue.unlink()

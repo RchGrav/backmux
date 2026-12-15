@@ -8,6 +8,7 @@ fn sample() -> (ExecutionRef, ProcessRecord) {
         id: ExecutionId::try_from("3".repeat(32)).unwrap(),
     };
     let record = ProcessRecord {
+        acp: false,
         observed: ProcessObservation {
             id: wanted.process.clone(),
             store: wanted.store.clone(),

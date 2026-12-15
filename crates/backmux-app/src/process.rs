@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+mod delivery;
 mod list;
 mod messages;
 mod stats;
@@ -42,6 +43,7 @@ struct Fields {
     records_exit: bool,
     auto_remove: bool,
     console: bool,
+    acp: bool,
 }
 
 extern "C" {
@@ -222,6 +224,26 @@ impl ProcessSource for Processes {
             .map_err(invalid)
     }
 
+    fn message_route(
+        &self,
+        dir: &Path,
+        session: Option<&str>,
+        target: &str,
+    ) -> io::Result<backmux_core::api::MessageRoute> {
+        delivery::prepare(dir, session, target)
+    }
+    fn message_inbox(&self, dir: &Path, name: &str, from: &str, text: &str) -> io::Result<()> {
+        delivery::inbox(dir, name, from, text)
+    }
+    fn message_wire(
+        &self,
+        route: &backmux_core::api::MessageRoute,
+        safe: bool,
+        text: &str,
+    ) -> io::Result<Vec<u8>> {
+        delivery::wire(route, safe, text)
+    }
+
     fn messages(
         &self,
         dir: &Path,
@@ -327,6 +349,7 @@ fn observation(f: &Fields) -> io::Result<ProcessRecord> {
         _ => return Err(invalid(())),
     };
     Ok(ProcessRecord {
+        acp: f.acp,
         observed: ProcessObservation {
             id,
             store,

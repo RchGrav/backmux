@@ -59,7 +59,7 @@ int backmux_operator_name(const struct backmux_store *store, bool create, char *
 /* A live inbox named by *word, also in its polite form ("Ada Chat" for
  * ada_chat, as help shows names); on a match *word is the inbox's name. */
 bool backmux_inbox_target(const struct backmux_store *store, const char **word) {
-    static char friendly[ALIAS_MAX_LEN + 1];
+    static _Thread_local char friendly[ALIAS_MAX_LEN + 1];
     if (backmux_valid_alias(*word) && backmux_inbox_live(store, *word)) return true;
     if (!backmux_friendly_name(*word, friendly, sizeof(friendly)) || !backmux_inbox_live(store, friendly)) return false;
     *word = friendly;

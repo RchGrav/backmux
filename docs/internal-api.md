@@ -139,12 +139,29 @@ Only a rejected process alias triggers an interface retry without that alias.
 The [native adapter](../src/cli/launch_adapter.c) and `backmux acp --serve` share policy checks and launch the server record directly.
 The saved command runs `acp _serve` so the broker can outlive the caller.
 The interface still uses commands for cleanup after a cancelled startup.
-Delegation still uses commands to request a pane and deliver the message.
+Delegation still uses a command to request a pane.
+The result retains the published broker and execution if delivery fails.
 
 `Application::dispatch` accepts a background request for `bmux.connections.create`.
 Use the same application's operation handle to follow completion.
 The bmux CLI keeps its foreground result format.
 Saved connection reports include `broker` and the legacy `session` alias for the same process ID.
+
+### Message delivery
+
+[`Host::send_message`](../crates/backmux-core/src/api/collaboration/delivery.rs) returns a typed receipt for local recipients.
+The host supplies the sender claim. Native routines verify it against the running process and resolve inbox names.
+A first send from outside a managed process can create a reply inbox.
+
+The CLI and API use the same ACP client, console request encoder and inbox writer.
+The API checks the console execution before submitting a message.
+The broker chooses whether a sandboxed sender can type into the destination or must use its inbox.
+An invalid acknowledgement returns `delivery_unknown`. Inspect the recipient’s history before repeating a send.
+Linked delivery still uses the command adapter.
+
+The `delivering` event marks admission. Cancellation before admission prevents submission.
+An admitted durable write can finish after cancellation. Keep the final receipt even when the caller requested cancellation.
+The queue and inbox writers use blocking file locks. A stalled lock holder can delay completion.
 
 ### Received messages
 

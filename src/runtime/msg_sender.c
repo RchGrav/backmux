@@ -114,8 +114,8 @@ static int mark_peer_pane(pid_t pid, void *ctx) {
 
 /* The ancestors to trace: not pid 1, and not the init or service manager
  * processes that hold sockets to everything. */
-static void list_ancestors(struct sender_scan *s) {
-    pid_t pid = getppid();
+static void list_ancestors(struct sender_scan *s, bool embedded) {
+    pid_t pid = embedded ? getpid() : getppid();
     for (int step = 0; step < ANCESTRY_MAX && pid > 1; step++) {
         pid_t ppid = 0;
         char name[32] = "";
@@ -149,6 +149,10 @@ static int named(const struct sender_scan *s, const char *as, bool any) {
 }
 
 int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN]) {
+    return backmux_message_sender(store, as, false, id);
+}
+
+int backmux_message_sender(const struct backmux_store *store, const char *as, bool embedded, char id[ID_STR_LEN]) {
     id[0] = '\0';
     /* Only a command that claims a pane (BACKMUX_ID) or names one (--as) is
      * a pane's. Without either it is a person's or an outside sender's: a
@@ -182,7 +186,7 @@ int backmux_msg_sender(const struct backmux_store *store, const char *as, char i
     /* outside every pane: BACKMUX_ID was passed on by a program started in
      * one, which may run commands for others */
     bool traced = true;
-    list_ancestors(s);
+    list_ancestors(s, embedded);
     for (int i = 0; i < s->nancestors; i++)
         if (backmux_proc_socket_inodes(s->ancestors[i], add_mine, &s->mine, NULL) != 0) traced = false;
     if (traced && s->mine.n && backmux_unix_socket_peers(add_peer, s) != 0) traced = false;

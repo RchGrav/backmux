@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/remote.h"
@@ -894,6 +895,21 @@ static int msg_received(const struct backmux_invocation *inv, const struct backm
     return rc;
 }
 
+int bm_message_wire(const char *from, bool op, bool safe, bool submit, const char *text,
+                    size_t length, char **out, size_t *size) {
+    struct reqbuf req = {0};
+    if (rb_str(&req, "msg") || (!submit && rb_str(&req, " submit=0")) ||
+        (safe && rb_str(&req, " safe=1")) ||
+        (from && *from && (rb_str(&req, op ? " op=1 from=" : " from=") || rb_hex(&req, from, strlen(from)))) ||
+        rb_str(&req, "\n") || rb_hex(&req, text, length)) {
+        free(req.p);
+        return ENOMEM;
+    }
+    *out = req.p;
+    *size = req.len;
+    return 0;
+}
+
 static int msg_action_impl(const struct backmux_invocation *inv,
                         const struct backmux_store *user_store,
                         const struct backmux_store *system_store,
@@ -962,70 +978,30 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         fputs(msg_usage, stderr);
         goto out;
     }
-    /* A sender outside any process answers to a name of its own, and replies to
-     * it wait in an inbox (runtime/inbox.c): the receiver sees an ordinary
-     * header either way. */
-    /* From a process on another machine (runtime/linked_msgs.c): name@machine. */
-    char linked_from[BACKMUX_AT_MACHINE_MAX] = "";
-    bool linked = backmux_linked_sender(user_store, linked_from, sizeof(linked_from));
-    /* The pane this runs in or for (runtime/msg_sender.c); BACKMUX_ID only
-     * when none is found, as for a program that left its pane. */
-    char sender[ID_STR_LEN] = "";
-    if (!linked && backmux_msg_sender(user_store, as, sender) != 0) {
-        rc = 1;
-        goto out;
-    }
-    const char *self_id = linked ? NULL : sender[0] ? sender : getenv("BACKMUX_ID");
-    /* a pane found by its connection is named by its record, not by the
-     * BACKMUX_NAME a shared program passed on from another pane */
-    const char *self_name = linked ? linked_from : sender[0] ? NULL : getenv("BACKMUX_NAME");
-    bool outside = !(self_id && *self_id) && !(self_name && *self_name);
-    char opname[ALIAS_MAX_LEN + 1] = "";
-    bool made = false;
-    if (outside && backmux_operator_name(user_store, true, opname, sizeof(opname), &made) != 0) opname[0] = '\0';
-    if (wait_reply && !outside) {
-        fprintf(stderr, "backmux: message not sent: --wait-reply is for senders outside backmux.\n"
-                        "Replies arrive as input here: send without it (msg --received lists them).\n");
-        rc = BACKMUX_EXIT_USAGE;
-        goto out;
-    }
-    if (wait_reply && !opname[0]) {
-        fprintf(stderr, "backmux: cannot make an inbox for the reply: %s\n", strerror(errno));
-        goto out;
-    }
-    off_t reply_from = opname[0] ? backmux_inbox_size(user_store, opname) : 0;
-    char person[ALIAS_MAX_LEN + 1];
-    bool to_person = !strcmp(token, ":user");
-    if (to_person) {
-        if (backmux_operator_name_peek(user_store, true, person, sizeof(person)) != 0 ||
-            !backmux_inbox_live(user_store, person)) {
+    struct bm_message_route route;
+    int err = backmux_prepare_message(user_store, as, token, false, wait_reply, &route);
+    if (err) {
+        if (err == EINVAL && wait_reply) {
+            fprintf(stderr, "backmux: message not sent: --wait-reply is for senders outside backmux.\n"
+                            "Replies arrive as input here: send without it (msg --received lists them).\n");
+            rc = BACKMUX_EXIT_USAGE;
+        } else if (err == ENOENT && !strcmp(token, ":user")) {
             fprintf(stderr, "backmux: the user has no active chat inbox\n");
-            goto out;
+        } else if (err != EACCES) {
+            fprintf(stderr, "backmux: cannot prepare message: %s\n", strerror(err));
         }
-        token = person;
+        goto out;
     }
-    if (to_person || backmux_inbox_target(user_store, &token)) {
-        /* To an operator: no broker, straight into its inbox. From a process,
-         * its name as the record has it now: BACKMUX_NAME in a running
-         * program is the name it started with, and a rename (backmux set
-         * NAME name=...) would leave the reply going to a name that no
-         * longer answers. */
-        char current[ALIAS_MAX_LEN + 1] = "";
-        if (self_id && backmux_valid_id(self_id)) {
-            struct backmux_run_record me;
-            char mp[BACKMUX_PATH_MAX];
-            if (backmux_load_record_by_id(user_store->record_dir, self_id, &me, mp, sizeof(mp)) == 0) {
-                if (me.has_name && me.name[0]) snprintf(current, sizeof(current), "%s", me.name);
-                backmux_free_run_record(&me);
-            }
-        }
-        const char *from = current[0] ? current : self_name && *self_name ? self_name : opname[0] ? opname : "outside backmux";
-        if (backmux_inbox_deliver(user_store, token, from, text.p, text.len) != 0) {
-            fprintf(stderr, "backmux: cannot deliver to %s's inbox: %s\n", token, strerror(errno));
+    const char *opname = route.operator_name;
+    off_t reply_from = wait_reply ? backmux_inbox_size(user_store, opname) : 0;
+    if (route.inbox[0]) {
+        const char *from = route.label[0] ? route.label : "outside backmux";
+        if (backmux_inbox_deliver(user_store, route.inbox, from, text.p, text.len) != 0) {
+            fprintf(stderr, "backmux: cannot deliver to %s's inbox: %s\n", route.inbox, strerror(errno));
             goto out;
         }
         rc = 0;
-        if (made) backmux_operator_first_note(opname);
+        if (route.made) backmux_operator_first_note(opname);
         if (wait_reply) rc = backmux_inbox_wait(user_store, opname, reply_from, false, reply_timeout_ms);
         goto out;
     }
@@ -1033,9 +1009,8 @@ static int msg_action_impl(const struct backmux_invocation *inv,
     rc = open_screen_target(inv, user_store, system_store, "msg", token, &t);
     if (rc != 0) goto out;
     if (backmux_record_is_acp_broker(&t.r)) {
-        rc = backmux_acp_msg_deliver(&t.target.store, user_store, t.r.id, t.label, submit, linked, self_id, self_name,
-                                     opname, text.p, text.len);
-        if (rc == 0 && made) backmux_operator_first_note(opname);
+        rc = backmux_acp_msg_deliver(&t.target.store, t.r.id, t.label, submit, &route, text.p, text.len);
+        if (rc == 0 && route.made) backmux_operator_first_note(opname);
         if (rc == 0 && wait_reply) rc = backmux_inbox_wait(user_store, opname, reply_from, false, reply_timeout_ms);
     } else if (!t.r.has_console) {
         rc = no_screen(&t);
@@ -1046,15 +1021,8 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         struct reqbuf req = {0};
         const char *safe_env = getenv("BACKMUX_BRIDGE_SAFE_MSG");
         bool safe_msg = safe_env && !strcmp(safe_env, "1");
-        char num[96];
-        snprintf(num, sizeof(num), "msg%s%s", submit ? "" : " submit=0", safe_msg ? " safe=1" : "");
-        int bad = rb_str(&req, num);
-        /* The exact id names one process; the receiver shows its name. An
-         * operator sends its inbox name, marked op=1. */
-        const char *from = self_id && *self_id ? self_id : self_name;
-        if (from && *from) bad |= rb_str(&req, " from=") | rb_hex(&req, from, strlen(from));
-        else if (opname[0]) bad |= rb_str(&req, " op=1 from=") | rb_hex(&req, opname, strlen(opname));
-        bad |= rb_str(&req, "\n") | rb_hex(&req, text.p, text.len);
+        int bad = bm_message_wire(route.console_from, opname[0] != 0, safe_msg, submit,
+                                  text.p, text.len, &req.p, &req.len);
         unsigned char *reply = NULL;
         size_t len = 0;
         rc = bad ? 1 : control(&t, req.p, req.len, &reply, &len);
@@ -1073,7 +1041,7 @@ static int msg_action_impl(const struct backmux_invocation *inv,
             else if (inbox)
                 fputs("delivered to inbox (target pane is not an agent harness)\n", stderr);
             fflush(stdout);
-            if (made) backmux_operator_first_note(opname);
+            if (route.made) backmux_operator_first_note(opname);
         }
         free(reply);
         free(req.p);

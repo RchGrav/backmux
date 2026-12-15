@@ -86,3 +86,17 @@ The log and queue are separate observations. Check concurrent transfers between 
 Next, consolidate `message.send` and delegation delivery. Check the reported status for operator inboxes, validate sender identity and preserve the broker receipt on later failures. The delegation pane request also still uses a command. Keep the recording branch independent.
 
 One policy suite run passed the bridge assertions and then failed at the sandbox interpreter fixture in `tests/test_policy_bridge.sh`. The error was `/usr/bin/env: ‘mynode’: No such file or directory`. The full suite passed in isolation on the same build. The cause remains unknown.
+
+## Local message delivery checkpoint
+
+The Rust host, MCP actions and compact tools now use the same local delivery service. The service calls the ACP client, terminal endpoint or inbox writer directly. Linked targets and clients without native bindings keep the command adapter. Delegation still invokes `open` for its pane request.
+
+The native adapters share sender verification, inbox selection and console encoding with the CLI. Embedded verification includes the host in the ancestry scan. The inbox name buffer is thread-local. An unnamed process can now use its display ID as its reply label in an operator inbox.
+
+Named inboxes now report `inbox`. They reject messages over 65,536 bytes instead of silently truncating the text. Tests exercised both sides of that boundary. Local process receipts include process, store and message IDs. The discovery links for sending and delegating lead to the corresponding history entry. Missing or mismatched broker acknowledgements no longer imply successful delivery.
+
+A test held the offline queue lock until the operation reported `delivering`. Cancellation stayed visible and the final receipt identified the saved message. A separate test submitted an oversized task after broker publication. The error retained the broker and execution. A smaller task reached that broker.
+
+The focused run passed 79 Rust tests and 15 shell cases, including sender attribution, linked delivery and launch cancellation. Four final shell cases, the policy bridge suite and the ACP messaging suite passed after receipt validation changed. The bridge suite included delegation recovery. The ACP suite exercised a real child sender and chat replies to `:user`. A 100×28 interface PNG showed the same sender and text as the MCP history entry with a simulated agent. Help captures at 80×24 and 48×16 showed the new limit. The surrounding fixed-width text wraps inside words at 48 columns. Strict Clippy reported the same 11 existing diagnostics.
+
+Next, replace the delegation pane command and align its result with `pane.open`. Check terminal selection and distinguish a submitted pane request from an attached pane. Keep broker identity available when a pane fails. Review blocking queue and inbox locks, cancellation before sender registration and timeouts during publication. Physical remote hosts and macOS remain unverified.

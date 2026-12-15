@@ -37,6 +37,20 @@ try:
     child = reply["data"]
     assert child["broker"] == child["execution"]["process"] != receipt["broker"], child
     assert cli("msg", "--received", child["delivery"]["id"], child["broker"]).endswith("check launch")
+    detail = reader.linked_action("agent.delegate", reply, "message.received", "process")
+    assert detail["data"]["message"]["text"] == "check launch"
+    # The serialized session prompt exceeds the broker limit after publication.
+    op = reader.action("agent.delegate", harness="agy", agent="large-task", message="z" * (4 * 1024 * 1024),
+                       background=True, expect="accepted")
+    failed = reader.follow(op["data"]["id"])
+    assert failed["status"] == "error" and failed["error"]["phase"] == "message.send", failed
+    assert "too large" in failed["error"]["message"], failed
+    published = failed["data"]
+    assert published["execution"]["process"] == published["broker"] and "pane" in published, failed
+    observed = reader.action("process.observe", target=published["broker"])["data"]
+    assert observed["execution"] == published["execution"], failed
+    recovered = reader.action("message.send", target=published["broker"], text="smaller task")
+    assert recovered["data"]["delivery"]["process"] == published["broker"], recovered
 finally:
     reader.close()
     wrapper.unlink()

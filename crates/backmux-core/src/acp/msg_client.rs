@@ -168,6 +168,8 @@ pub enum MsgSendOutcome {
     QueuedBrokerDown { id: String, position: usize },
     QueuedBrokerTimeout { id: String, position: usize },
     QueueFull(String),
+    /// A message was submitted but the broker returned no usable receipt.
+    Unconfirmed,
 }
 
 fn is_timeout_io(e: &io::Error) -> bool {
@@ -295,16 +297,24 @@ pub(crate) fn send_or_queue_msg_with_timeout(
         Ok(BoundedLine::Line(s)) => s,
         Ok(BoundedLine::Eof) => return fallback_offline(store_dir, broker_id, entry, false),
         Ok(BoundedLine::Oversized | BoundedLine::InvalidUtf8) => {
-            return Err(AcpError::Protocol("invalid response from ACP broker".to_string()))
+            return Ok(MsgSendOutcome::Unconfirmed)
         }
         Err(e) if is_broker_gone_io(&e) => {
             return fallback_offline(store_dir, broker_id, entry, is_timeout_io(&e))
         }
         Err(e) => return Err(AcpError::Io(format!("read from broker socket: {e}"))),
     };
-    let val: Value = serde_json::from_str(resp_line.trim())
-        .map_err(|e| AcpError::Json(format!("broker reply parse error: {e}")))?;
-    if let Some(err) = val.get("error") {
+    decode_receipt(&resp_line)
+}
+
+fn decode_receipt(line: &str) -> Result<MsgSendOutcome, AcpError> {
+    let Ok(val) = serde_json::from_str::<Value>(line) else {
+        return Ok(MsgSendOutcome::Unconfirmed);
+    };
+    if val["id"] != 1 || val["jsonrpc"] != "2.0" || (!val["error"].is_null() && !val["result"].is_null()) {
+        return Ok(MsgSendOutcome::Unconfirmed);
+    }
+    if let Some(err) = val.get("error").filter(|e| !e.is_null()) {
         let code = err.get("code").and_then(Value::as_i64).unwrap_or(-32603);
         let msg = err
             .get("message")
@@ -316,20 +326,46 @@ pub(crate) fn send_or_queue_msg_with_timeout(
         }
         return Err(AcpError::Rpc { code, message: msg });
     }
-    let res = val
-        .get("result")
-        .ok_or_else(|| AcpError::Protocol("broker reply missing result".to_string()))?;
-    let id = res.get("id").and_then(Value::as_str).unwrap_or(&entry.id).to_string();
-    let status = res.get("status").and_then(Value::as_str).unwrap_or("sent");
-    if status == "queued" {
-        let pos = res.get("position").and_then(Value::as_u64).unwrap_or(1) as usize;
+    let res = &val["result"];
+    let Some(id) = res["id"].as_str().filter(|s| is_valid_msg_id(s)).map(str::to_owned) else {
+        return Ok(MsgSendOutcome::Unconfirmed);
+    };
+    if res["status"] == "queued" {
+        let Some(pos) = res["position"].as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&n| n > 0) else {
+            return Ok(MsgSendOutcome::Unconfirmed);
+        };
         let reason = res
             .get("reason")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         Ok(MsgSendOutcome::Queued { id, position: pos, reason })
-    } else {
+    } else if res["status"] == "sent" {
         Ok(MsgSendOutcome::Sent { id })
+    } else {
+        Ok(MsgSendOutcome::Unconfirmed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_or_unrelated_replies_cannot_confirm_delivery() {
+        let valid = json!({"jsonrpc":"2.0","id":1,"result":{"status":"sent","id":"0a1b2c"}});
+        assert!(matches!(decode_receipt(&valid.to_string()), Ok(MsgSendOutcome::Sent { .. })));
+        for (key, value) in [
+            ("/result/id", json!("invalid")),
+            ("/result/status", json!("queued")),
+            ("/result/status", json!("unknown")),
+            ("/result", json!({})),
+            ("/id", json!(2)),
+        ] {
+            let mut reply = valid.clone();
+            *reply.pointer_mut(key).unwrap() = value;
+            assert_eq!(decode_receipt(&reply.to_string()).unwrap(), MsgSendOutcome::Unconfirmed);
+        }
+        assert_eq!(decode_receipt("{").unwrap(), MsgSendOutcome::Unconfirmed);
     }
 }

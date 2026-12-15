@@ -51,6 +51,7 @@ pub struct ProcessObservation {
 /// The native adapter copies an observation and the private evidence used
 /// by a wait from one record. Neither the watch PID nor the history is a grant.
 pub struct ProcessRecord {
+    pub acp: bool,
     pub observed: ProcessObservation,
     pub watch_pid: i32,
     pub recent: String,
@@ -110,6 +111,19 @@ pub trait ProcessSource: Sync {
         allowed: Option<&[String]>,
     ) -> io::Result<Vec<ProcessSummary>>;
     fn read(&self, dir: &Path, target: &str) -> io::Result<ProcessRecord>;
+    fn message_route(
+        &self,
+        dir: &Path,
+        session: Option<&str>,
+        target: &str,
+    ) -> io::Result<super::MessageRoute>;
+    fn message_inbox(&self, dir: &Path, name: &str, from: &str, text: &str) -> io::Result<()>;
+    fn message_wire(
+        &self,
+        route: &super::MessageRoute,
+        safe: bool,
+        text: &str,
+    ) -> io::Result<Vec<u8>>;
     fn messages(
         &self,
         dir: &Path,

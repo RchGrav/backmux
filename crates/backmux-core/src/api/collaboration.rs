@@ -1,5 +1,6 @@
-//! The native command verifies the sender against the running pane and
-//! selects the recipient's broker, console, inbox or machine link.
+//! The host verifies sender identity before delivering to a local recipient.
+//! Linked transports and hosts without native bindings use the command adapter.
+pub mod delivery;
 pub mod received;
 use super::{
     catalog::invalid,
@@ -87,6 +88,11 @@ impl Runner<'_> {
     }
 
     fn send_message(&self, target: &str, text: &str) -> Result<Value, Reply> {
+        if self.local_processes(target).is_some() {
+            return self
+                .local_message(target, text)
+                .map(|receipt| json!(receipt));
+        }
         let mut args = vec!["msg".to_owned()];
         let id = &self.config.session_id;
         if !matches!(id.as_str(), "" | "default") {
@@ -137,9 +143,12 @@ impl Runner<'_> {
                 Ok(Reply::ok(data))
             }
             Err(mut reply) => {
+                if let Some(delivery) = reply.body["data"].get("delivery") {
+                    data["delivery"] = delivery.clone();
+                }
                 reply.body["data"] = data;
-                reply.body["next"] =
-                    json!({"note":format!("Check /resume {id} before resending the task.")});
+                reply.body["next"]["note"] =
+                    json!(format!("Check /resume {id} before resending the task."));
                 Err(reply)
             }
         }

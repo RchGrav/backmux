@@ -12,6 +12,16 @@ impl Config {
             }
         };
         match name {
+            "message.send" | "agent.delegate" => {
+                link(
+                    "message.received",
+                    "process",
+                    json!({"target":"data.delivery.process","id":"data.delivery.id"}),
+                );
+                if name == "agent.delegate" {
+                    link("agent.attach", "process", json!({"broker":"data.broker"}));
+                }
+            }
             "message.received" => link(
                 "message.received",
                 "process",

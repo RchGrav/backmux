@@ -7,6 +7,7 @@
 #include "backmux/runtime_internal.h"
 #include "backmux_core.h"
 #include "process_adapter.h"
+#include "backmux/remote.h"
 
 bool backmux_msg_stdin_size(const char *text, size_t *length) {
     const char *expected = getenv("BACKMUX_API_MSG_SIZE");
@@ -67,35 +68,66 @@ static void resolve_sender_label(const struct backmux_store *user_store,
     *out_reply = false;
 }
 
+int backmux_prepare_message(const struct backmux_store *store, const char *as, const char *target,
+                            bool embedded, bool wait_reply, struct bm_message_route *route) {
+    memset(route, 0, sizeof(*route));
+    char peer[BACKMUX_AT_MACHINE_MAX] = "", sender[ID_STR_LEN] = "";
+    bool linked = backmux_linked_sender(store, peer, sizeof(peer));
+    if (!linked && backmux_message_sender(store, as, embedded, sender)) return EACCES;
+    const char *id = linked ? NULL : sender[0] ? sender : getenv("BACKMUX_ID");
+    const char *name = linked ? peer : sender[0] ? NULL : getenv("BACKMUX_NAME");
+    bool outside = !(id && *id) && !(name && *name);
+    if (wait_reply && !outside) return EINVAL;
+    if (outside && backmux_operator_name(store, true, route->operator_name, sizeof(route->operator_name),
+                                         &route->made) != 0) {
+        if (wait_reply) return errno ? errno : EIO;
+        route->operator_name[0] = '\0';
+    }
+    if (id && *id && backmux_checked_snprintf(route->id, sizeof(route->id), "%s", id)) return EINVAL;
+    const char *from = id && *id ? id : name && *name ? name : route->operator_name;
+    if (backmux_checked_snprintf(route->console_from, sizeof(route->console_from), "%s", from)) return EINVAL;
+    resolve_sender_label(store, id, name, route->operator_name, linked, route->label, sizeof(route->label),
+                         &route->is_operator, &route->reply);
+    if (!strcmp(target, ":user")) {
+        if (backmux_operator_name_peek(store, true, route->inbox, sizeof(route->inbox)) ||
+            !backmux_inbox_live(store, route->inbox)) return ENOENT;
+    } else if (backmux_inbox_target(store, &target)) {
+        snprintf(route->inbox, sizeof(route->inbox), "%s", target);
+    }
+    return 0;
+}
+
+int bm_message_prepare(const char *user_dir, const char *session, const char *target,
+                       struct bm_message_route *route) {
+    struct backmux_store user;
+    if (!user_dir || !target || !route || backmux_init_user_store_dir(user_dir, &user)) return EINVAL;
+    return backmux_prepare_message(&user, session, target, true, false, route);
+}
+
+int bm_message_inbox(const char *user_dir, const char *inbox, const char *from, const char *text, size_t length) {
+    struct backmux_store user;
+    if (!user_dir || !inbox || !from || !text || backmux_init_user_store_dir(user_dir, &user)) return EINVAL;
+    if (!backmux_inbox_deliver(&user, inbox, from, text, length)) return 0;
+    return errno ? errno : EIO;
+}
+
 int backmux_acp_msg_deliver(const struct backmux_store *target_store,
-                            const struct backmux_store *user_store,
-                            const char *target_id,
-                            const char *target_label,
-                            bool submit,
-                            bool linked,
-                            const char *self_id,
-                            const char *self_name,
-                            const char *opname,
-                            const char *text,
-                            size_t text_len) {
+                            const char *target_id, const char *target_label, bool submit,
+                            const struct bm_message_route *route,
+                            const char *text, size_t text_len) {
     if (!submit) {
         fprintf(stderr, "backmux: error: --no-enter is not supported for ACP broker %s\n", target_label);
         return BACKMUX_EXIT_USAGE;
     }
-    char from_label[BACKMUX_AT_MACHINE_MAX] = "";
-    bool is_operator = false, want_reply = true;
-    resolve_sender_label(user_store, self_id, self_name, opname, linked, from_label, sizeof(from_label),
-                         &is_operator, &want_reply);
-
     bm_acp_msg_req_t req = {
         .store_dir = target_store->base,
         .id = target_id,
         .text = text,
         .text_len = text_len,
-        .from = from_label[0] ? from_label : NULL,
-        .from_id = (self_id && *self_id) ? self_id : NULL,
-        .is_operator = is_operator ? 1 : 0,
-        .want_reply = want_reply ? 1 : 0,
+        .from = route->label[0] ? route->label : NULL,
+        .from_id = route->id[0] ? route->id : NULL,
+        .is_operator = route->is_operator ? 1 : 0,
+        .want_reply = route->reply ? 1 : 0,
         .payload_json = NULL,
     };
     bm_acp_msg_res_t res;

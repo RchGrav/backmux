@@ -350,15 +350,13 @@ int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
 /* Validate the exact API byte count or trim line endings for CLI input. */
 bool backmux_msg_stdin_size(const char *text, size_t *length);
 
+struct bm_message_route;
+int backmux_prepare_message(const struct backmux_store *store, const char *as, const char *target,
+                            bool embedded, bool wait_reply, struct bm_message_route *route);
+int backmux_message_sender(const struct backmux_store *store, const char *as, bool embedded, char id[ID_STR_LEN]);
 int backmux_acp_msg_deliver(const struct backmux_store *target_store,
-                            const struct backmux_store *user_store,
-                            const char *target_id,
-                            const char *target_label,
-                            bool submit,
-                            bool linked,
-                            const char *self_id,
-                            const char *self_name,
-                            const char *opname,
+                            const char *target_id, const char *target_label, bool submit,
+                            const struct bm_message_route *route,
                             const char *text,
                             size_t text_len);
 int backmux_msg_history(const struct backmux_store *target_store,

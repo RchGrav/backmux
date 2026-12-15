@@ -345,6 +345,14 @@ chat_expect 'chat -> chatagent'
 "$BM" send chathost "RUN_MCP_TEST :user $TEST_ROOT/chat-mcp.out" --enter
 chat_expect 'HOLD from mcp tool'
 chat_expect 'queued from mcp'
+python3 "$AGENT" --wait-nonempty "$TEST_ROOT/chat-mcp.out" 15 || fail "Missing chat receipt"
+python3 - "$TEST_ROOT/chat-mcp.out" <<'PY' || fail "Incorrect chat inbox receipt"
+import json, sys
+replies = [json.loads(line) for line in open(sys.argv[1])]
+for reply in replies[1:3]:
+    receipt = json.loads(reply["result"]["content"][0]["text"])
+    assert receipt == {"status": "inbox"}, receipt
+PY
 grep -q 'reply with the backmux_msg tool to chatuser' "$CHAT_LOG" || fail "missing chat reply address"
 # Esc belongs to chat even when the Record Manager opens immediately.
 "$BM" send chathost -k Escape -k C-Space r

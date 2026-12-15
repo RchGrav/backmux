@@ -41,6 +41,7 @@ pub use crate::bmux::journal::{HistoryCursor, HistoryPage, InferenceHistory};
 pub use application::Application;
 pub use caller::CallerSandboxPolicy;
 pub use catalog::{install_command_help, CommandHelp};
+pub use collaboration::delivery::{DeliveryStatus, MessageReceipt, MessageRoute};
 pub use collaboration::received::{
     MessageContent, MessageHistory, MessageSink, MessageStatus, ReceivedMessage,
 };

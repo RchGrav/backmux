@@ -152,8 +152,15 @@ A compact delegation that starts a broker puts the pane report first.
 | Delivery status | Meaning |
 | --- | --- |
 | `sent` | The destination accepted the message. The recipient may still need to act on it. |
-| `inbox` | The sandbox bridge saved the message for a non-harness pane without typing into its terminal. |
+| `inbox` | A named inbox received the message, or the sandbox bridge saved it for a non-harness pane without typing into its terminal. |
+| `unknown` | The recipient did not confirm delivery. Check the error and message history before sending again. |
 | `queued` | Check `position` and `reason` when present. A linked machine can hold a message for up to one hour. |
+
+For a local process, use `data.delivery.process` and `data.delivery.id` to read the message.
+The receipt also identifies the process store in `data.delivery.store`.
+Named inboxes have no process or delivery ID. They reject messages longer than 65,536 bytes.
+A background send reports `delivering` when it accepts the request.
+Cancellation after that event can still leave a queued or sent message. Read the final result.
 
 Use `message.received` with `target` for a process’s history.
 Add the six-digit hexadecimal delivery `id` to read a single message.

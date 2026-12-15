@@ -111,11 +111,25 @@ struct bm_process_fields {
     const char *store, *id, *name, *execution, *recent, *state, *type, *details;
     int64_t start_ns;
     int pid, broker_pid, watch_pid, exit_code, term_signal;
-    bool records_exit, auto_remove, console;
+    bool records_exit, auto_remove, console, acp;
 };
 enum bm_process_view { BM_OBSERVE, BM_INFO, BM_INSPECT, BM_INSPECT_MASKED };
 int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields);
+/* Sender verification uses the host process and its session claim. Strings
+ * are borrowed until return. The caller owns the copied route and must
+ * release a successful wire buffer with free(). */
+struct bm_message_route {
+    char id[65], label[130], console_from[130], operator_name[65], inbox[65];
+    bool is_operator, reply, made;
+};
+int bm_message_prepare(const char *user_dir, const char *session, const char *target,
+                       struct bm_message_route *route);
+int bm_message_inbox(const char *user_dir, const char *inbox, const char *from,
+                     const char *text, size_t length);
+int bm_message_wire(const char *from, bool op, bool safe, bool submit, const char *text,
+                    size_t length, char **out, size_t *size);
+
 /* All inputs are borrowed until return. Row pointers expire when emit returns.
  * Text contains a masked preview unless want selects a full message. A null
  * row checks cancellation during a filtered scan. Return an errno to stop. */

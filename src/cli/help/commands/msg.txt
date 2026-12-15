@@ -68,7 +68,8 @@ name on stderr. Replies use the command in the header.
 
 <text> arguments are joined with spaces. For program input, terminal control
 sequences are stripped; multiline text uses bracketed paste when enabled,
-otherwise line breaks become spaces. Outside inboxes retain message text.
+otherwise line breaks become spaces. Outside inboxes retain message text
+and reject messages longer than 65,536 bytes.
 
 Sending to a process or ACP broker prints a six-character delivery ID on
 stdout; sending to an outside inbox prints no ID. --wait-reply then prints

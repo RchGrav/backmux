@@ -199,7 +199,10 @@ int backmux_inbox_deliver(const struct backmux_store *s, const char *name, const
         return -1;
     }
     if (inbox_path(s, name, ".msgs", path, sizeof(path)) != 0) return -1;
-    if (len > BACKMUX_INBOX_MAX_TEXT) len = BACKMUX_INBOX_MAX_TEXT;
+    if (len > BACKMUX_INBOX_MAX_TEXT) {
+        errno = EMSGSIZE;
+        return -1;
+    }
     size_t fl = strlen(from);
     size_t cap = 32 + fl * 2 + len * 2 + 3;
     char *line = malloc(cap);

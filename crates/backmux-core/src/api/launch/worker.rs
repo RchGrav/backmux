@@ -83,7 +83,7 @@ impl Runner<'_> {
             cmd.current_dir(dir);
         }
         if self.operation.is_some_and(|op| {
-            !op.admit_launch(if action == CREATE {
+            !op.admit_effect(if action == CREATE {
                 "creating"
             } else {
                 "launching"

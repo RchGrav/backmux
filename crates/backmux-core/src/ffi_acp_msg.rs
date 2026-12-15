@@ -161,6 +161,10 @@ pub unsafe extern "C" fn bm_acp_msg_send(
             payload,
         };
         match send_or_queue_msg(Path::new(store_dir), broker_id, &send_req) {
+            Ok(MsgSendOutcome::Unconfirmed) => {
+                write_error(err, err_cap, "Delivery is uncertain. Check the message history before sending again.");
+                BM_ERR_IO
+            }
             Ok(MsgSendOutcome::Sent { id }) => {
                 out_ref.status = BM_ACP_MSG_SENT;
                 copy_c_buf(&mut out_ref.id, &id);
