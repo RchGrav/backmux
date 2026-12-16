@@ -1841,19 +1841,19 @@ test_cap_flags_are_rejected() {
 }
 
 test_docker_rm_removes_run_artifacts_after_exit() {
-  local out id store json log
-  store="$HOME/.local/state/backmux"
-  out=$("$BACKMUX_TEST_BIN" -d --rm -- /bin/sh -c 'echo rm-gone; sleep 0.3' 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
+  local out id json log gate="$TEST_ROOT/finish" store="$HOME/.local/state/backmux"
+  # Keep the process alive until the test has observed both files.
+  local watch="$(dirname "${BASH_SOURCE[0]}")/wait_file.py"
+  mkfifo "$gate" || return 1
+  actor_chown "$gate"
+  out=$("$BACKMUX_TEST_BIN" -d --rm -- /bin/sh -c 'echo rm-gone; read -r done < "$1"' sh "$gate" 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
   id=$(printf '%s\n' "$out" | extract_id)
   [ -n "$id" ] || { printf '%s\n' "$out" >&2; return 1; }
-  json=$(record_path "$id" "$store") || { find "$store" -maxdepth 1 -type f -print >&2 || true; return 1; }
-  log=$(log_path "$id" "$store") || { find "$store" -maxdepth 1 -type f -print >&2 || true; return 1; }
-  [ -f "$json" ] || { find "$store" -maxdepth 1 -type f -print >&2 || true; return 1; }
-  [ -f "$log" ] || { find "$store" -maxdepth 1 -type f -print >&2 || true; return 1; }
-  sleep 0.1
-  [ -f "$json" ] || { echo "--rm removed record before process exit" >&2; return 1; }
-  path_absent_soon "$json" || { echo "--rm did not remove record $json" >&2; cat "$json" >&2 2>/dev/null || true; return 1; }
-  path_absent_soon "$log" || { echo "--rm did not remove log $log" >&2; return 1; }
+  json=$(record_path "$id") && [ -f "$json" ] || { find "$store" -type f -print >&2; return 1; }
+  log=$(log_path "$id") && [ -f "$log" ] || { find "$store" -type f -print >&2; return 1; }
+  printf 'exit\n' >"$gate" || return 1
+  python3 "$watch" "$json" --absent || return 1
+  python3 "$watch" "$log" --absent || return 1
 }
 
 # --rm, Docker-style: kill/end remove the process before they return (the name is
@@ -7083,7 +7083,7 @@ run_test "playback scrolls adjacent regions independently" test_playback_adjacen
 run_test "un-bracketed cursor-redrawn panes infer regional scrolls and reversal" test_unbracketed_redrawn_regions_and_reversal
 run_test "compositor capture config refuses persisting fx mode and keeps fx transient" test_compositor_config_and_transient_fx_rule
 run_test "compositor capture records multi-pane scrolling cleanly without fx overlay vs with fx" test_compositor_multipane_without_fx_vs_with_fx
-run_test "compositor streams Format 6 live and accepts keyboard and mouse backchannel control" test_compositor_live_stream_and_backchannel
+run_test "compositor input with and without a live Format 6 stream" test_compositor_live_stream_and_backchannel
 run_test "HTML export supports era CRT profiles, aspect ratios, and optional embedded log filter" test_html_export_crt_eras_aspect_and_optional_filter
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept

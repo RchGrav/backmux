@@ -215,6 +215,14 @@ test_compositor_live_stream_and_backchannel() {
   "$b" -dt --name comp-stream --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --stream-compositor "$sock" /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-stream --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-stream >&2; return 1; }
 
+  if [ -n "${BACKMUX_TEST_SOCKETS_DENIED:-}" ]; then
+    [ ! -e "$sock" ] || { echo "Unexpected compositor socket at $sock" >&2; return 1; }
+    "$b" send comp-stream -k C-Space -k r || return 1
+    "$b" wait comp-stream --match 'Record Manager' --timeout 8000 || return 1
+    "$b" end comp-stream >/dev/null || return 1
+    return 0
+  fi
+
   # 1. Connect late-joiner StreamClient and verify full compositor GUI bootstrap + capabilities
   "$STREAM_PROBE" "$sock" --wait 'Records' >"$TEST_ROOT/stream1.txt" || return 1
   grep -q '^# 100x26 ' "$TEST_ROOT/stream1.txt" || { cat "$TEST_ROOT/stream1.txt" >&2; return 1; }
