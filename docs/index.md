@@ -44,6 +44,8 @@ is available without a network connection or separate documentation files.
 
 ## Understand the design
 
+- [Agents panel proposal](agents-panel-spec.md) covers background activity, file review, permissions and session management.
+- [Web interface proposal](web-interface-spec.md) covers remote agents, terminal sharing, recording playback and administration.
 - [Architecture research](architecture/README.md) covers the code at `a9ad0ec`, the experiments and the proposed roadmap.
 - [Application interface](internal-api.md) tracks the current implementation and remaining API consolidation work.
 - [Product model](backmux-identity.md): managed processes, launch modes, and command groups.
