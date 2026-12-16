@@ -340,8 +340,8 @@ crt-frame-test: tests/crt_frame_test.c src/viewer/crt_frame.c src/viewer/crt_fra
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/viewer $(CFLAGS) $(LDFLAGS) -o crt-frame-test tests/crt_frame_test.c src/viewer/crt_frame.c -lm
 	@./crt-frame-test
 
-folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h src/console/mux_utf8.h src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c include/backmux/config.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o folder-browser-test tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/mux_field.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c
+folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/folder_browser.h src/console/mux_field.c src/console/mux_field.h src/console/mux_utf8.h src/store/settings.c src/store/atomic.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c include/backmux/config.h
+	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^)
 	@./folder-browser-test
 
 FX_SRCS := $(wildcard src/console/fx*.c)
