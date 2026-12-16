@@ -4,28 +4,26 @@ Processes
   r           Open Record Manager
   [           Attach a process
   ]           Detach, keeps running
-  h           Attach here, detach current process
+  h           Switch process in pane
   v           Send Ctrl-V to program
   k           End process
   n           Rename process
   x           Exit and keep processes
 
-Select
+Selection and layout
   arrows      Select adjacent process
   g           Select process by name
   1-9         Show that pane
   w           Toggle Window Panel
   t           Toggle Terminal zones
-
-Arrange
   m           Move with arrows
   s           Save this layout
   S           Save it under a name
   Alt-1 to 5  Apply tmux layout
 
-View
-  z           Zoom active pane or restore view
-  Z           Zoom bar for pane rows and columns
+View and active process
+  z           Toggle active pane zoom
+  Z           Toggle the zoom bar
   V           Revoke agent terminal access
   =           Toggle equal or custom splits
   b           Toggle the bottom bar
@@ -33,8 +31,6 @@ View
   p           Adjust animation speed
   e           Open Effects menu
   R           Record compositor
-
-Active process
   ;           Save, or update if saved
   \           Toggle pane key passthrough
   Ctrl-Space  Second press sends Ctrl-Space

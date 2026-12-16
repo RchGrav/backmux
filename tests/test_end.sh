@@ -56,7 +56,7 @@ test_lead_key_commands_and_cancel() {
   if "$BACKMUX_TEST_BIN" peek kp | grep -q '\^@\^@'; then echo "the prefix twice sent two" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || { echo "the prefix then ? showed no keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  for label in 'Show Help Screen' 'Playback Controls' 'Second press sends Ctrl-Space'; do
+  for label in 'Switch process in pane' 'Toggle the zoom bar' 'Show Help Screen' 'Playback Controls' 'Second press sends Ctrl-Space'; do
     out_has "$label" "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   done
   if "$BACKMUX_TEST_BIN" peek term | grep -q 'Ctrl-P'; then echo "the keys name Ctrl-P" >&2; return 1; fi
