@@ -147,7 +147,11 @@ crates/libth/Cargo.toml:
 
 # Cargo shares GNU Make's jobserver. The + prefix keeps its descriptors open.
 # Keep -n, -q and -t from starting Cargo when only inspecting the build.
+# libth builds its player bundle on the host, even when CC targets a remote machine.
 CARGO_ENV := env -u CFLAGS
+ifneq ($(TH_TARGET),)
+CARGO_ENV += HOST_CC=$(or $(HOST_CC),cc)
+endif
 ifeq (,$(strip $(foreach mode,n q t,$(findstring $(mode),$(firstword -$(MAKEFLAGS))))))
 CARGO_ENV := +$(CARGO_ENV)
 endif
@@ -273,7 +277,11 @@ THST_TEXT := target/release/examples/thst_text
 $(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
 	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example thst_text
 
-test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
+STREAM_PROBE := target/release/examples/stream_probe
+$(STREAM_PROBE): $(TH_SRCS) crates/libth/examples/stream_probe.rs
+	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example stream_probe
+
+test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
 	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux-core
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh

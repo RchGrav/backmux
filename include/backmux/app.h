@@ -48,7 +48,7 @@ int bm_layout_list(bm_layout_emit emit, void *context, char **table);
  * The caller supplies a replacement name for rename, otherwise zone -1
  * removes a layout and 0..9 clears or sets the default. The message buffer
  * holds cap bytes. Status 2 means the file changed but the setting failed. */
-int bm_layout_paths(const char *home, char *resolved, char *dir);
+int bm_layout_paths(const char *explicit_home, char *home, char *dir);
 bool bm_layout_file(const char *path, bool require_readable);
 int bm_layout_edit(const char *home, const char *name, const char *replacement,
                    int zone, char *message, size_t cap);

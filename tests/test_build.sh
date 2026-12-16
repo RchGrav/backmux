@@ -2,7 +2,7 @@
 # tree independently of archive timestamps and any existing build.
 test_build_nested_rust_sources() {
   local expected="$TEST_ROOT/expected" actual="$TEST_ROOT/actual"
-  find crates/libth/src crates/backmux-core/src crates/backmux-app/src -type f -name '*.rs' |
+  find crates/libth/build.rs crates/libth/src crates/backmux-core/src crates/backmux-app/src -type f -name '*.rs' |
     LC_ALL=C sort >"$expected" || return 1
   MAKEFLAGS= make -s --no-print-directory -f Makefile -f - print-rust-inputs <<'MAKE' >"$actual.raw" || return 1
 print-rust-inputs:

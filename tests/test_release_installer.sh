@@ -126,6 +126,7 @@ SH
   a1="$(.github/scripts/package_tarball.sh linux-amd64-gnu-static 1.2.3 "$bin" "$out1")"
   tar -tf "$a1" | sed 's#^./##' | sort >"$tmp/pkg-files.txt"
   grep -qx 'backmux' "$tmp/pkg-files.txt"
+  grep -qx 'licenses/stars.LICENSE' "$tmp/pkg-files.txt"
   sleep 1
   a2="$(.github/scripts/package_tarball.sh linux-amd64-gnu-static 1.2.3 "$bin" "$out2")"
   s1="$(sha256_file "$a1")"

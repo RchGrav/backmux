@@ -76,7 +76,11 @@ def removal(host):
             original = path.read_bytes()
             replacement = original.replace(old["execution"]["id"].encode(), b"b" * 32)
             assert replacement != original
-            path.write_bytes(replacement)
+            # Match the store's atomic publication. A concurrent reader must
+            # see either complete record while it waits for the store lock.
+            staged = path.with_suffix(".replacement")
+            staged.write_bytes(replacement)
+            staged.replace(path)
         result = host.follow(job)
         assert result["error"]["code"] == "run_changed" and path.read_bytes() == replacement, result
         with admitted(host, action, store, old["process"]) as job:

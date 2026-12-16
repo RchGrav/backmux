@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.4
+
+The 0.6.3 build stopped before publication. This release includes the
+recording and playback work prepared for 0.6.3.
+
+### Agent access
+
+Backmux no longer provides its built-in agent sandbox or project staging.
+Review the account and project access available to a harness before you
+launch it. Agent permission prompts do not provide filesystem isolation.
+
+### Recording and terminal controls
+
+- Record terminal motion and mouse input in Format 6. Capture the compositor with or without effects.
+- Export named chapters from Record Manager. Adjust the camera, display and playback speed in the HTML player.
+- Set weather and animation speed separately for each terminal zone.
+
+### Installation
+
+On Linux, macOS or inside WSL, run the following command.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.4/install.sh | sh
+```
+
 ## 0.6.3
 
 ### Recording, streaming and playback

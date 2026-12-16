@@ -113,10 +113,10 @@ bool bm_process_name_reserved(const char *name) {
 }
 
 int cli_refuse_verb_name(const char *name) {
-    if (!bm_process_name_reserved(name)) return 0;
+    if (!name || !bm_process_name_reserved(name)) return 0;
     /* "all" too: list all and purge all would make a process named so
      * ambiguous. */
-    if (name && (!strcmp(name, "all") || !strcmp(name, "run"))) {
+    if (!strcmp(name, "all") || !strcmp(name, "run")) {
         fprintf(stderr, "backmux: error: '%s' is reserved (%s); choose another name\n", name,
                 !strcmp(name, "all") ? "backmux list all, backmux purge all" : "backmux run launches a program");
         return BACKMUX_EXIT_USAGE;

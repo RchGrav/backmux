@@ -37,6 +37,7 @@ Installation: https://github.com/RchGrav/backmux/blob/main/docs/install.md
 EOF
 licenses="$stage_dir/licenses"
 mkdir -p "$licenses/zstd"
+cp crates/backmux-core/src/weather/scene/stars.LICENSE "$licenses/stars.LICENSE"
 cp third_party/libvterm/LICENSE "$licenses/libvterm.txt"
 cp third_party/noto-emoji/OFL.txt "$licenses/noto-emoji.txt"
 cp third_party/unifont/OFL.txt "$licenses/unifont.txt"

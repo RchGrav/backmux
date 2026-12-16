@@ -27,6 +27,7 @@ fn empty_masker() -> Arc<SecretMasker> {
 #[test]
 fn controller_disconnect_and_take_control_reissue_pending_fs_and_permission() {
     let store = temp_store("a2c-reissue");
+    let (denied, denial) = std::sync::mpsc::channel();
     let (b2a_r, b2a_w) = pipe_pair();
     let (a2b_r, mut a2b_w) = pipe_pair();
     let agent_answers = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -59,6 +60,7 @@ fn controller_disconnect_and_take_control_reissue_pending_fs_and_permission() {
         reader.read_line(&mut line).unwrap();
         ans_clone.lock().unwrap().push(serde_json::from_str(line.trim()).unwrap());
 
+        denied.send(()).unwrap();
         // Wait for c2's prompt, then send permission 503 while c2 is attached for c3 take_control handover.
         line.clear();
         reader.read_line(&mut line).unwrap();
@@ -102,6 +104,8 @@ fn controller_disconnect_and_take_control_reissue_pending_fs_and_permission() {
     let _r_b = recv_a2c(&mut c1);
     let c1_fs_id = r_a["id"].clone();
     drop(c1);
+    // A new connection can register as an observer before the broker processes EOF.
+    denial.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
 
     // c2 connects as new controller and receives preserved fs/read_text_file with a fresh ID
     // (permission 502 was denied when no controller remained).
