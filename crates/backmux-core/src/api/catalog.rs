@@ -82,6 +82,20 @@ impl Config {
                 "This command form is unavailable. Check the command description for supported forms.",
             ));
         }
+        let launch = matches!(
+            verb,
+            "run" | "call" | "create" | "server" | "detach" | "open" | "acp" | "interface"
+        );
+        if launch
+            && args
+                .iter()
+                .take_while(|a| a.as_str() != "--")
+                .any(|a| a == "--secret" || a.starts_with("--secret="))
+        {
+            return Err(invalid(
+                "Use credential references in typed launch actions.",
+            ));
+        }
         Ok(())
     }
 
