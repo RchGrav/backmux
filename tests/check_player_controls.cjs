@@ -3,6 +3,27 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright-core');
 
+// Exercise the projected controls at an angle. The cap recedes around
+// its center while the socket and the hit rectangle remain stationary.
+async function checkPress(page, key) {
+    const inspect=()=>key.evaluate(el=>{
+        const cap=el.querySelector('g'), style=getComputedStyle(el);
+        const m=new DOMMatrix(getComputedStyle(cap).transform);
+        return [el.getBoundingClientRect().toJSON(),m.a,m.f,style.outlineStyle,
+            style.filter,style.webkitTapHighlightColor,getComputedStyle(cap.firstChild).opacity];
+    });
+    const [box]=await inspect();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await page.mouse.down();
+    const [down,scale,y,outline,filter,tap,opacity]=await inspect();
+    assert.deepEqual(down,box);
+    assert(scale>0 && scale<1 && y===0 && +opacity<1);
+    assert.deepEqual([outline,filter,tap],['none','none','rgba(0, 0, 0, 0)']);
+    await page.mouse.up();
+    await key.evaluate(async el=>Promise.all(el.getAnimations({subtree:true}).map(a=>a.finished)));
+    assert.equal((await inspect())[1],1);
+}
+
 async function check() {
     const browser = await chromium.launch({executablePath:process.env.CHROMIUM,args:['--enable-unsafe-swiftshader']});
     try {
@@ -28,10 +49,16 @@ async function check() {
             assert.equal((await state()).elapsed,12);
             await hw('previous').click();
             assert.equal((await state()).elapsed,7);
-            await hw('power').click();
+            await call('setScene',{angle:-17});
+            await checkPress(page,hw('power'));
             await wait('power',0);
-            await hw('power').click();
+            await page.keyboard.down('Enter');
+            await page.keyboard.down('Enter');
+            assert.equal(await hw('power').getAttribute('data-down'),'');
+            await page.keyboard.up('Enter');
+            assert.equal(await hw('power').getAttribute('data-down'),null);
             await wait('power',1);
+            await call('setScene',{angle:0});
             if(view!=='studio'){
                 const initial=(await state()).crtParams.brightness;
                 await hw('dimmer').click();
@@ -87,6 +114,10 @@ async function check() {
         assert.equal(await page.locator('[data-find] svg').count(),1);
         console.log('Studio dials, CRT settings and toolbar passed');
         await call('setScene',{view:'lcd',mode:'manual',preset:'ark'});
+        await checkPress(page,hw('power'));
+        await page.waitForFunction(()=>THPlayer.first().getState().lcd.power===0);
+        await hw('power').press('Space');
+        await page.waitForFunction(()=>THPlayer.first().getState().lcd.power===1);
         await hw('pivot').click();
         await page.waitForFunction(()=>THPlayer.first().getState().lcd.pivot===90,null,{timeout:5000});
         await click('settings');

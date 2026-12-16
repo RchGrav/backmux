@@ -40,6 +40,54 @@ if command -v node >/dev/null 2>&1; then
   node "$ROOT/crates/libth/web/check_jog.js" >/dev/null || fail "check_jog.js failed"
 fi
 
+# The outer mux requests free motion during both capture modes. An ordinary
+# shell stays in drag mode outside capture. Exercise the actual TUI exporter.
+"$BM" config set wizard skipped >/dev/null
+"$BM" -dt --name capture --size 110 30 -- "$(realpath "$BM")" shell /bin/sh </dev/null >/dev/null
+capture_screen() {
+  "$BM" wait capture --match "$1" --timeout 8000 >/dev/null || { "$BM" peek capture >&2; fail "$1"; }
+}
+capture_screen 'Records'
+"$BM" send capture -k C-Space R
+capture_screen 'Compositor capture: GUI'
+"$BM" peek capture --json | grep -q '"mouse": "move"' || fail "missing free motion in clean capture"
+"$BM" send capture --mouse move,8,6 --mouse move,10,7 --mouse move,16,8 --mouse press,16,8 --mouse move,17,9 --mouse release,17,9
+"$BM" send capture -k C-Space R
+capture_screen 'Compositor capture: full'
+"$BM" peek capture --json | grep -q '"mouse": "move"' || fail "missing free motion with effects"
+"$BM" send capture --mouse move,18,8 --mouse move,24,10 --mouse scroll-up,24,10
+"$BM" send capture -k C-Space R
+capture_screen 'Compositor capture: off'
+"$BM" peek capture --json | grep -q '"mouse": "drag"' || fail "mouse mode not restored"
+"$BM" send capture -k C-Space r
+capture_screen 'Record Manager'
+"$BM" send capture x
+capture_screen 'Clip Selection'
+"$BM" send capture c
+capture_screen 'HTML Chapters'
+"$BM" send capture -k Enter
+capture_screen 'Save Export'
+"$BM" send capture --text "$TEST_ROOT/movement" -k Enter
+capture_screen 'Export complete'
+"$BM" end capture >/dev/null
+if command -v node >/dev/null 2>&1; then
+  node - "$ROOT/crates/libth/web" "$TEST_ROOT/movement.html" <<'JS'
+const [web, file] = process.argv.slice(2), html = require('fs').readFileSync(file,'utf8');
+const mouse = require(web+'/mouse.js'), steps=[], decode=mouse.decodeBeat;
+mouse.decodeBeat = (...args) => {
+    const events=decode(...args);
+    steps.push(...events.map(({ctrl,x,y})=>[ctrl,x,y]));
+    return events;
+};
+const Recording = require(web+'/reader.js')(require(web+'/fzstd.js').decompress);
+const chunks = new Map([...html.matchAll(/data-th-chunk="(\d+)"[^>]*>([^<]+)/g)]
+    .map(([,t,b])=>[+t,new Uint8Array(Buffer.from(b,'base64'))]));
+const rec = new Recording([...chunks.keys()],t=>chunks.get(t));
+rec.show(1e3,false);
+require('assert').deepStrictEqual(steps,[[11,8,6],[11,10,7],[11,16,8],[0,16,8],[8,17,9],[4,17,9],[11,18,8],[11,24,10],[16,24,10]]);
+JS
+fi
+
 # 1. Plain shell recording (non-agent, mouse reporting off).
 "$BM" detach --name plainrec --size 80 24 -- sh -c 'printf "plain output\n"; sleep 0.3' >/dev/null || fail "start plainrec"
 "$BM" wait plainrec --exit --timeout 10000 >/dev/null || fail "wait plainrec"

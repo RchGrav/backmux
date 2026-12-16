@@ -12,6 +12,9 @@ function checkSelection(html) {
     for (const [,start,data] of chunks) {
         const rec = new Recording([Number(start)], () => new Uint8Array(Buffer.from(data, 'base64')));
         const initial = rec.show(1,true);
+        // Reference positions remain compatible with the native decoder.
+        assert.equal(rec.mouseAt(1.03125).x,38.0625);
+        assert.equal(rec.mouseAt(19.25/16).y,7.34375);
         const from = 6 * initial.cols, to = (initial.rows-4) * initial.cols;
         const glyphs = initial.s[initial.active][0].slice(from,to);
         for (let i=32*8; i<=73*8; i++) {
@@ -42,12 +45,7 @@ async function check() {
         assert.deepEqual(await call('getViews'), ['terminal','lcd']);
         // Finish the initial reveal before measuring fractions of a pixel.
         await call('setScene',{view:'lcd',preset:'ark',mode:'transition'});
-        // Beat 16 slows from two samples to one. The left tangent is 24
-        // cells/s and the right one is 16. Linear interpolation would give 38.
-        await call('seek', 1.03125);
-        assert.equal((await call('getPointer')).x,38.0625);
-        // Sample the projected hotspot as well as the decoded curve. The
-        // y tangents at beats 19 and 20 are zero on this one-row turn.
+        // Sample the visible hotspot including the curved panel projection.
         const trace=await page.evaluate(async()=>{
             const p=THPlayer.first(), marker=document.createElement('i');
             marker.style.cssText='position:absolute;left:12px;top:12px;width:0;height:0';
@@ -60,6 +58,7 @@ async function check() {
             const anchors=[31/16,2,71/16,4.5,5.8].map(at);
             const curve=[0,.25,.5,.75,1,.75,.5,.25,0].map(t=>at((19+t)/16));
             const sub=[0,1,2,3,4].map(n=>at(n/64));
+            const points=[18,19,20,21].map(n=>at(n/16));
             const slow=[];
             for (const speed of [.0001,-.0001]){
                 const a=at(19.5/16);
@@ -70,13 +69,24 @@ async function check() {
             }
             p.setSpeed(1);
             marker.remove();
-            return {anchors,curve,sub,slow};
+            return {anchors,curve,points,sub,slow};
         });
         assert.deepEqual(trace.anchors.map(([x,y,,,held])=>[x,y,held]),[
             [52.5,6.5,0],[52.5,6.5,1],[10.5,13.5,1],[10.5,13.5,0],[10.5,13.5,0]]);
-        assert.deepEqual(trace.curve.map(s=>s[1]),[7.5,7.34375,7,6.65625,6.5,6.65625,7,7.34375,7.5]);
+        // Check the four-point Catmull-Rom equation on both axes.
+        for (const axis of [0,1]) {
+            const [a,b,c,d]=trace.points.map(v=>v[axis]);
+            for(const i of [1,2,3]){
+                const u=i/4;
+                const expected=b+.5*u*((c-a)+u*(2*a-5*b+4*c-d+u*(3*b-3*c+d-a)));
+                assert(Math.abs(trace.curve[i][axis]-expected)<1e-9);
+            }
+        }
+        // A shallow sweep should already move vertically before a row change.
+        assert(trace.points[0][1]>trace.points[1][1] && trace.points[2][1]>trace.points[3][1]);
         assert.deepEqual(trace.curve,trace.curve.slice().reverse());
-        assert.deepEqual(trace.sub.map(s=>s[0]),[5.5,6,6.5,7,7.5]);
+        assert.deepEqual(trace.sub.filter((_,i)=>!(i%2)).map(s=>Math.floor(s[0])),[5,6,7]);
+        assert(trace.sub.every((s,i,a)=>!i || s[0]>a[i-1][0]));
         for(const [speed,a,b] of trace.slow){
             assert((b[0]-a[0])*speed>0&&(b[1]-a[1])*speed<0,JSON.stringify([a,b]));
             assert((b[2]-a[2])*speed>0&&(b[3]-a[3])*speed<0,JSON.stringify([a,b]));

@@ -5,13 +5,22 @@ Start with [record-manager.html](record-manager.html) to watch the export proces
 | File | What to try | HTML bytes |
 | --- | --- | ---: |
 | [record-manager.html](record-manager.html) | Watch Backmux assemble and export two named chapters. Jump to 13 seconds for Save Export. | 71,911 |
-| [regions.html](regions.html) | Click either pane and scroll it. Click the header to restore zoom. Right-click the left pane at five seconds, type `0004 capture frame` and press Enter. The second chapter shows terminal history. | 120,329 |
-| [pivot.html](pivot.html) | Watch the pointer arc toward the first row, press, drag and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 95,677 |
-| [nyan.html](nyan.html) | Use the display button to switch between Terminal, Classic, Studio, Wide, CRT Auto and LCD. Try the physical controls on each monitor. | 121,549 |
+| [regions.html](regions.html) | Click either pane and scroll it. Click the header to restore zoom. Right-click the left pane at five seconds, type `0004 capture frame` and press Enter. The second chapter shows terminal history. | 121,801 |
+| [pivot.html](pivot.html) | Watch the pointer arc toward the first row, press, drag and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 97,129 |
+| [nyan.html](nyan.html) | Use the display button to switch between Terminal, Classic, Studio, Wide, CRT Auto and LCD. Try the physical controls on each monitor. | 123,021 |
 
-The walkthrough records the real Record Manager with two test jobs and scripted keystrokes. Regions and Pivot use synthetic data written by the libth Format 6 recorder. Nyan loops a 34-second clip rebuilt from visible terminal cells in the supplied recording at 16 frames per second. The [player specification](https://github.com/RchGrav/libth/blob/c1615f168fccc75ea0fb00df38dbbd763ee743b8/PLAYER.md) covers export, controls, history, input, scripting and limitations.
+The walkthrough records the real Record Manager with two test jobs and scripted keystrokes. Regions and Pivot use synthetic data written by the libth Format 6 recorder. Nyan loops a 34-second clip rebuilt from visible terminal cells in the supplied recording at 16 frames per second. The [player specification](https://github.com/RchGrav/libth/blob/dfce0194a1ab0bd742d1a99312475a0b32f5a52a/PLAYER.md) covers export, controls, history, input, scripting and limitations.
 
 ![Two independent panes, with the left pane scrolled back five rows](panes.jpg)
+
+## Record your mouse in Backmux
+
+1. Press **Ctrl-Space**, then uppercase **R**. Move, click and drag anywhere in the mux. Both capture modes include movement with no button held.
+2. Repeat **Ctrl-Space R** to include effects. Repeat it once more to stop.
+3. Press **Ctrl-Space r** to open Record Manager. Select a recorded session and press **x**. In Clip Selection, press **c** to add the latest mux capture.
+4. Press **Enter** on the chapter list. Keep **Pointer** checked in Save Export, type a name and press **Enter**.
+
+A recording of one pane includes only mouse input sent to its program. Use the mux capture to follow the pointer between panes.
 
 ## Export in Backmux
 
@@ -53,15 +62,15 @@ settings, the complete files measured as follows.
 
 | Included views | Search | Pointer | HTML bytes |
 | --- | --- | --- | ---: |
-| Terminal | Off | Off | 71,509 |
-| Terminal | Off | On | 75,605 |
-| Terminal | On | On | 86,871 |
-| Terminal and Classic | On | On | 108,739 |
-| All five | On | On | 121,300 |
+| Terminal | Off | Off | 71,513 |
+| Terminal | Off | On | 76,229 |
+| Terminal | On | On | 87,499 |
+| Terminal and Classic | On | On | 110,127 |
+| All five | On | On | 122,772 |
 
 These are whole files, including the recording. The raw source costs for
-the optional pointer, LCD and live client are 9,402, 20,262 and 30,920
-bytes respectively. The live client requires `--stream` and a host
+the optional pointer, LCD and live client are 9,815, 20,430 and 30,920
+bytes respectively. All monitor views share 890 source bytes for the buttons. A terminal-only export omits them. The live client requires `--stream` and a host
 transport. The screenshots add zero bytes to the exports.
 
 The nyan demo also includes a [starting camera position](scene.json), autoplay

@@ -93,6 +93,12 @@ Enter always opens the latest run. Use [ or ] to switch runs. Press x to
 export. In Clip Selection, press Space to switch ends and use the arrows
 to trim. Press Enter to choose a file type, then Enter to continue.
 
+To record the entire mux, press Ctrl-Space R (uppercase) in the mux.
+This records pointer movement even over programs that ignore the mouse.
+Repeat Ctrl-Space R to include effects, then repeat it to stop.
+In Clip Selection, press c to export the latest mux recording.
+Keep Pointer selected in Save Export to include mouse playback.
+
 For HTML chapters, press a in Clip Selection to add a clip. In HTML
 Chapters, press r to rename it, then Enter to apply. Press a to pick
 another recording, then x and a to add its range. Press c to include
