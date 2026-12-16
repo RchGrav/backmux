@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.6
+
+### MCP and agent access
+
+- Remove remaining sandbox access types, gates, and environment bindings (`CallerSandboxPolicy`, `sandbox_admin`, `BACKMUX_MCP_BOUND`, `system_binding`, and `system_active`).
+- Enable full standard MCP control and policy access by default for `backmux mcp --broker`, `backmux mcp --session <id>`, `backmux mcp --control`, and every ACP broker injected by Backmux.
+- Unblock `models`, `provider`, `bmux`, `policy.*`, `config default-policy`, `peek --mux`, `send --mux`, `acp test`, and launch flags through the MCP broker.
+- Default `target` to `"backmux"` in `backmux_call` and `backmux_describe` when `action` or `args` is supplied.
+- Remove the recurring `Agent access` startup modal in `backmux interface` so configured default agents start immediately with the `default` policy.
+- Fix on-disk `default.txt` policies to allow `allow_always` auto-approval fallback when an ACP adapter omits `allow_once`.
+- Preserve user `HOME` and Backmux state paths for routed models and start routed Claude Code sessions in `bypassPermissions` mode so tool calls run without Anthropic auto-mode classifier failures.
+
+### Installation
+
+On Linux, macOS or inside WSL, run the following command.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.6/install.sh | sh
+```
+
 ## 0.6.5
 
 The 0.6.3 and 0.6.4 builds stopped before publication. This release includes
