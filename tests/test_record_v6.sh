@@ -210,7 +210,7 @@ JS
 
 test_compositor_live_stream_and_backchannel() {
   [ -x "$STREAM_PROBE" ] || { echo "stream_probe not built" >&2; return 1; }
-  local b="$BACKMUX_TEST_BIN" sock="$TEST_ROOT/comp.stream.sock"
+  local b="$BACKMUX_TEST_BIN" sock="$HOME/comp.stream.sock"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" -dt --name comp-stream --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --stream-compositor "$sock" /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-stream --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-stream >&2; return 1; }
@@ -246,22 +246,22 @@ test_html_export_crt_eras_aspect_and_optional_filter() {
   "$b" detach --name v6-html --size 80 24 -- sh -c 'printf "MAINFRAME-3278-OK\n"; sleep 0.2' >/dev/null || return 1
   "$b" wait v6-html --exit --timeout 8000 >/dev/null || return 1
 
-  "$b" manager export v6-html html "$TEST_ROOT/era-with-filter.html" \
+  "$b" manager export v6-html html "$HOME/era-with-filter.html" \
     --crt --crt-profile ibm-3278 --aspect 4x3 --filter || return 1
-  grep -q '"crtProfile":"ibm-3278"' "$TEST_ROOT/era-with-filter.html" || return 1
-  grep -q '"aspect":"4:3"' "$TEST_ROOT/era-with-filter.html" || return 1
-  grep -q 'data-find title=' "$TEST_ROOT/era-with-filter.html" || return 1
+  grep -q '"crtProfile":"ibm-3278"' "$HOME/era-with-filter.html" || return 1
+  grep -q '"aspect":"4:3"' "$HOME/era-with-filter.html" || return 1
+  grep -q 'data-find title=' "$HOME/era-with-filter.html" || return 1
 
-  "$b" manager export v6-html html "$TEST_ROOT/era-no-filter.html" \
+  "$b" manager export v6-html html "$HOME/era-no-filter.html" \
     --crt --crt-profile composite --aspect fit-browser --no-filter || return 1
-  grep -q '"crtProfile":"composite"' "$TEST_ROOT/era-no-filter.html" || return 1
-  grep -q '"aspect":"fit-browser"' "$TEST_ROOT/era-no-filter.html" || return 1
-  grep -q '"filter":false' "$TEST_ROOT/era-no-filter.html" || return 1
-  if ! grep -q 'data-find hidden title=' "$TEST_ROOT/era-no-filter.html"; then
+  grep -q '"crtProfile":"composite"' "$HOME/era-no-filter.html" || return 1
+  grep -q '"aspect":"fit-browser"' "$HOME/era-no-filter.html" || return 1
+  grep -q '"filter":false' "$HOME/era-no-filter.html" || return 1
+  if ! grep -q 'data-find hidden title=' "$HOME/era-no-filter.html"; then
     echo "Search button was not hidden with --no-filter" >&2
     return 1
   fi
-  if "$b" manager export v6-html html "$TEST_ROOT/conflict.html" --filter --no-filter >/dev/null 2>&1; then
+  if "$b" manager export v6-html html "$HOME/conflict.html" --filter --no-filter >/dev/null 2>&1; then
     echo "accepted --filter and --no-filter together" >&2
     return 1
   fi
