@@ -250,8 +250,6 @@ where
     let hs_cwd = opts.cwd.clone();
     let hs_role = opts.role.clone();
     let hs_prompt = opts.system_prompt.clone();
-    let system_binding = opts.host.is_none()
-        && matches!(&opts.policy, BrokerPolicy::Named(spec) if spec.builtin_system);
     let handshake_thread = thread::spawn(move || {
         match run_initial_handshake(
             &mut agent_in,
@@ -264,7 +262,6 @@ where
             &hs_cwd,
             hs_prompt.as_deref(),
             hs_role.as_deref(),
-            system_binding,
         ) {
             Ok(hs) => {
                 *hs_slot_bg.lock().unwrap_or_else(|e| e.into_inner()) =

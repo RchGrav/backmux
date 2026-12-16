@@ -100,32 +100,18 @@ Agent, configuration, and process selectors
   Press ? for connection controls. Esc clears a filter or closes the list.
   In the resume selector, typing filters the sessions.
 
-Agent access
-  With a default agent and no saved default-policy, Ctrl-Space / opens
-  the prompt. Enter /agent <id> to switch agents. Your first plain prompt
-  opens the access screen before Backmux sends it to the default agent.
-  Running backmux interface directly asks for access at startup.
-  Choose a role for the agent.
+Agent policies
+  With a default agent set, backmux interface starts it immediately using
+  default-policy (or "default" when unset). Enter /agent <id> to switch
+  agents, /agent --policy <name> <id> to launch with a specific policy, or
+  /policy to change permissions on a running agent.
   default                 Auto-approve tool calls, runs as your user
   ask                     Ask before tool calls, runs as your user
-  system                  System administration, full access as your user
+  system                  Full access as your user
   <policy>                A policy file in ~/.config/backmux/policies/ (a file
                           named like a role above replaces that role)
-The default and system roles auto-approve tool calls. Custom policies can ask
-or deny by tool kind.
-The role and folders apply to later /agent launches without --policy.
-Esc returns to the prompt. The next prompt opens the screen again.
---dangerously-skip-permissions skips the screen.
-
-Access screen keys:
-  Up / Down, k / j        Move selection
-  Enter                   Start the agent with the selected role
-  d                       Start and save the selected role as default-policy
-  ?                       Show what each role can and cannot do
-  f                       Add a folder (type its path, then Enter)
-  x, Backspace            Remove the last added folder
-  Tab                     Return to the prompt to edit it
-  Esc                     Cancel startup and restore the queued prompt
+The default and system roles auto-approve tool calls and grant full Backmux
+MCP controls. Custom policies can ask or deny by tool kind.
 
 Resume picker keys (while /resume or -r is open):
   Up / Down               Move selection

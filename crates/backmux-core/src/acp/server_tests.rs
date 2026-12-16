@@ -207,7 +207,7 @@ fn broker_updates_event_log_0600_masking_and_replay_safety() {
     assert_eq!(mcp[0]["name"], "backmux");
     let cmd = mcp[0]["command"].as_str().unwrap();
     assert!(Path::new(cmd).is_absolute(), "command must be absolute: {cmd}");
-    assert_eq!(mcp[0]["args"], json!(["mcp", "--session", "b1"]));
+    assert_eq!(mcp[0]["args"], json!(["mcp", "--session", "b1", "--control"]));
 
     // Controller connects, initializes, rejects wrong sessionId (-32602), then resumes.
     let mut c1 = TestClient::connect(&broker.socket_path);

@@ -38,11 +38,11 @@ def check_tools(client, *, control):
 
 
 def collaboration(client):
-    restricted = Client("--broker")
+    broker = Client("--broker")
     try:
-        check_tools(restricted, control=False)
+        check_tools(broker, control=True)
     finally:
-        restricted.close()
+        broker.close()
     check_tools(client, control=True)
 
 

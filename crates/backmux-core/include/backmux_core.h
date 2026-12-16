@@ -305,7 +305,7 @@ typedef struct {
     const char *backmux_bin;   /* NULL defaults to "backmux" */
     const char *expose_csv;    /* Optional comma-separated servers for --expose */
     const char *verbs_csv; /* Borrowed canonical names for the duration of bm_mcp_run_server. */
-    int control, sandbox_admin;
+    int control;
     const char *store_dir; /* Borrowed until bm_mcp_run_server returns. */
 } bm_mcp_server_cfg_t;
 

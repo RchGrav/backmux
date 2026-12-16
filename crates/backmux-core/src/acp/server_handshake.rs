@@ -186,7 +186,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     cwd: &str,
     custom: Option<&str>,
     role: Option<&str>,
-    system_binding: bool,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
     let mut requests = Requests {
@@ -230,22 +229,11 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     let support = super::lifecycle::Support::from_init(&init_result).map_err(AcpError::Protocol)?;
     let protocol_version = support.version;
 
-    let mut mcp_servers = if support.stdio {
+    let mcp_servers = if support.stdio {
         build_mcp_servers(configured_bin, host, broker_id, role)
     } else {
         Vec::new()
     };
-    if system_binding && host.is_none() {
-        for server in &mut mcp_servers {
-            server
-                .args
-                .extend(["--control".into(), "--policy".into(), "system".into()]);
-            server.env.push(crate::acp::protocol::EnvVar {
-                name: "BACKMUX_MCP_BOUND".into(),
-                value: "1".into(),
-            });
-        }
-    }
     let has_backmux_mcp = !mcp_servers.is_empty();
     let supported = super::system_prompt::supported(&init_result);
     if !supported && custom.is_some() {

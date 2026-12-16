@@ -69,7 +69,7 @@ serve_args() {
 
 open_ui() {
   (cd "$WORK" && "$BM" detach --name "$1" --size 90 30 -- "$BM" interface >/dev/null) || fail "detach $1 failed"
-  expect "$1" 'Agent access for Google Antigravity'
+  expect "$1" 'Google Antigravity · ready' 20000
 }
 
 close_ui() {
@@ -80,71 +80,37 @@ close_ui() {
 "$BM" config set wizard done >/dev/null
 "$BM" config set default-agent antigravity-acp >/dev/null
 
-# Ctrl-Space / passes the prefix to the new interface. No access choice
-# should consume the first command or apply a highlighted process action.
+# 1. Opening with Ctrl-Space / starts the default agent immediately with no modal.
 for size in '80 24' '120 40'; do
   read -r cols rows <<<"$size"
   pane="prefix-$cols"
   (cd "$WORK" && "$BM" detach --name "$pane" --size "$cols" "$rows" -e BACKMUX_PREFIX_KEY=Ctrl-Space -- "$BM" interface >/dev/null)
-  expect "$pane" 'Type a prompt'
-  "$BM" send "$pane" '/info' --enter
-  expect "$pane" 'Select a process for /info'
-  "$BM" send "$pane" '/peek' --enter
-  expect "$pane" 'Select a process for /peek'
+  expect "$pane" 'Google Antigravity · ready' 20000
   "$BM" send "$pane" --paste 'first prompt' --enter
-  expect "$pane" 'Agent access for Google Antigravity'
-  "$BM" send "$pane" -k Tab --wait 100
-  "$BM" send "$pane" ' edited' --enter
-  expect "$pane" 'Agent access for Google Antigravity'
-  "$BM" send "$pane" -k Enter
-  expect "$pane" 'Fake reply to first prompt edited.' 20000
+  expect "$pane" 'Fake reply to first prompt.' 20000
   close_ui "$pane"
 done
 
-# 1. The screen lists the built-in roles; ? shows what each can and cannot do.
-open_ui acc-help
-screen="$("$BM" peek acc-help)"
-for want in 'default' 'ask' 'system' 'd Save as default' 'f Add folder' '? Role details'; do
-  grep -qF -- "$want" <<<"$screen" || fail "screen lacks '$want': $screen"
-done
-"$BM" send acc-help '?' >/dev/null
-expect acc-help 'cannot: manage Backmux policies'
-"$BM" send acc-help -k Escape >/dev/null
-expect acc-help 'No agent started'
-close_ui acc-help
-
-# 2. Enter starts the default role; a tool call needs no answer.
+# 2. Direct launch uses the default role without prompting; tool calls run automatically.
 open_ui acc-def
-"$BM" send acc-def -k Enter >/dev/null
 expect acc-def 'policy: default' 20000
 case "$(serve_args)" in *'--policy default'*) ;; *) fail "default role not passed: $(serve_args)" ;; esac
 "$BM" send acc-def 'tools' --enter >/dev/null
 expect acc-def 'Removed.'
 close_ui acc-def
 
-# 3. The system role runs with system administration and needs no answer.
-open_ui acc-sys
-"$BM" send acc-sys -k Down >/dev/null
-"$BM" send acc-sys -k Down >/dev/null
-"$BM" send acc-sys -k Enter >/dev/null
+# 3. Explicit --policy system works and runs tool calls without prompting.
+(cd "$WORK" && "$BM" detach --name acc-sys --size 90 30 -- "$BM" interface >/dev/null) || fail "detach acc-sys failed"
+expect acc-sys 'Google Antigravity · ready' 20000
+"$BM" send acc-sys '/agent --policy system agy' --enter >/dev/null
 expect acc-sys 'policy: system' 20000
 case "$(serve_args)" in *'--policy system'*) ;; *) fail "system role not passed: $(serve_args)" ;; esac
 "$BM" send acc-sys 'tools' --enter >/dev/null
 expect acc-sys 'Removed.'
 close_ui acc-sys
 
-# 4. Esc, then a prompt: the screen opens again; f adds a folder; the queued
-#    prompt reaches the agent.
-open_ui acc-dir
-"$BM" send acc-dir -k Escape >/dev/null
-expect acc-dir 'No agent started'
-"$BM" send acc-dir 'hello access' --enter >/dev/null
-expect acc-dir 'Agent access for Google Antigravity'
-"$BM" send acc-dir f >/dev/null
-"$BM" send acc-dir "$EXTRA" >/dev/null
-"$BM" send acc-dir -k Enter >/dev/null
-expect acc-dir 'extra_dir'
-"$BM" send acc-dir -k Enter >/dev/null
+# 4. --add-dir passes extra directories directly and an initial query reaches the agent.
+(cd "$WORK" && "$BM" detach --name acc-dir --size 90 30 -- "$BM" interface --add-dir "$EXTRA" 'hello access' >/dev/null) || fail "detach acc-dir failed"
 expect acc-dir 'Fake reply to hello access.' 20000
 case "$(serve_args)" in *"--add-dir $(cd "$EXTRA" && pwd -P)"*) ;; *) fail "folder not passed: $(serve_args)" ;; esac
 close_ui acc-dir

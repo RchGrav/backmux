@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(entry["name"], "backmux");
         let cmd = entry["command"].as_str().unwrap();
         assert!(std::path::Path::new(cmd).is_absolute());
-        assert_eq!(entry["args"], serde_json::json!(["mcp", "--session", "pane-9"]));
+        assert_eq!(entry["args"], serde_json::json!(["mcp", "--session", "pane-9", "--control"]));
 
         let masker = SecretMasker::from_pairs([("API_KEY", "sk-live-987654")]).unwrap();
         let agent_line = r#"{"jsonrpc":"2.0","method":"session/update","params":{"text":"leaked sk-live-987654 here"}}"#;

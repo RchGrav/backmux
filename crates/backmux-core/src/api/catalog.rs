@@ -35,9 +35,9 @@ impl Config {
             return true;
         }
         if verb == "policy" {
-            return self.admin();
+            return self.control;
         }
-        if self.caller_sandbox.operator
+        if self.caller.operator
             && matches!(
                 verb,
                 "config" | "layout" | "open" | "swap" | "rename" | "mcp"
@@ -47,10 +47,7 @@ impl Config {
         }
         self.control
             && self.verbs.iter().any(|v| v == verb)
-            && !matches!(
-                verb,
-                "shell" | "attach" | "secret" | "connect" | "bmux" | "models" | "provider"
-            )
+            && !matches!(verb, "shell" | "attach" | "secret" | "connect")
     }
 
     pub(crate) fn check(&self, args: &[String]) -> Result<(), Error> {
@@ -65,32 +62,18 @@ impl Config {
         }
         let op = args.get(1).map(String::as_str).unwrap_or("");
         let unavailable = match verb {
-            "remote" => !matches!(
-                op,
-                "ls" | "add"
-                    | "rm"
-                    | "link"
-                    | "unlink"
-                    | "check"
-                    | "color"
-                    | "rename"
-                    | "agent-install"
-                    | "agent-auth"
-            ),
             "msg" => args
                 .iter()
                 .take_while(|a| a.as_str() != "--")
                 .any(|a| a == "--as" || a.starts_with("--as=")),
             "layout" => op == "_start",
             "mcp" => !matches!(op, "add" | "ls" | "rm"),
-            "acp" => op != "--serve",
-            "interface" => !matches!(op, "-p" | "--print"),
+            "acp" => !matches!(op, "--serve" | "test" | "-h" | "--help"),
+            "interface" => !matches!(op, "-p" | "--print" | "-h" | "--help"),
             "manager" => {
                 !args[1..].iter().any(|v| !v.starts_with('-'))
                     || args[1..].iter().any(|v| v == "play")
             }
-            "config" => !self.admin() && args.iter().any(|v| v == "default-policy"),
-            "peek" | "send" => args.iter().any(|v| v == "--mux"),
             "logs" => args.iter().any(|v| v == "--view"),
             _ => false,
         };
@@ -98,46 +81,6 @@ impl Config {
             return Err(invalid(
                 "This command form is unavailable. Check the command description for supported forms.",
             ));
-        }
-        let launch = matches!(
-            verb,
-            "run" | "call" | "create" | "server" | "detach" | "open" | "acp" | "mcp" | "interface"
-        );
-        if !launch
-            && verb != "send"
-            && args
-                .iter()
-                .any(|v| v == "--secret" || v.starts_with("--secret="))
-        {
-            return Err(invalid(
-                "Use credential references in typed launch actions.",
-            ));
-        }
-        let admin = launch && self.admin();
-        for a in args.iter().take_while(|a| launch && a.as_str() != "--") {
-            if a == "--secret" || a.starts_with("--secret=") {
-                return Err(invalid(
-                    "Use credential references in typed launch actions.",
-                ));
-            }
-            if !admin
-                && !(verb == "interface" && a == "-p")
-                && matches!(
-                    a.split('=').next().unwrap(),
-                    "--secret"
-                        | "--policy"
-                        | "-p"
-                        | "-v"
-                        | "--volume"
-                        | "--publish"
-                        | "--dangerously-skip-permissions"
-                        | "--permission-mode"
-                )
-            {
-                return Err(invalid(
-                    "The broker does not accept credential or policy options.",
-                ));
-            }
         }
         Ok(())
     }
@@ -155,8 +98,8 @@ impl Config {
             return Err(invalid("Selecting a machine requires a control session."));
         }
         super::validation::verify(name, &action["inputSchema"], args)?;
-        if name == "agent.start" && args.get("policy").is_some() && !self.admin() {
-            return Err(invalid("Selecting a policy requires system administration."));
+        if name == "agent.start" && args.get("policy").is_some() && !self.control {
+            return Err(invalid("Selecting a policy requires a control session."));
         }
         if matches!(name, "message.send" | "agent.delegate") {
             self.validate_delivery(name, args)?;
@@ -258,7 +201,7 @@ impl Config {
                 .unwrap()
                 .remove("machine");
         }
-        if a["name"] == "agent.start" && !self.admin() {
+        if a["name"] == "agent.start" && !self.control {
             schema["properties"]
                 .as_object_mut()
                 .unwrap()

@@ -39,13 +39,7 @@ impl Config {
         if x[text].as_str().unwrap().trim().is_empty() {
             return Err(invalid(format!("Provide nonblank {text}.")));
         }
-        let caller = &self.caller_sandbox;
         if name == "agent.delegate" {
-            if caller.delegate_denied() {
-                return Err(invalid(
-                    "Delegation is denied by this session's permission policy.",
-                ));
-            }
             if let Some(harness) = x["harness"].as_str() {
                 if find_harness(harness).is_none() {
                     return Err(invalid(
@@ -56,7 +50,7 @@ impl Config {
             for key in ["host", "cwd"] {
                 if let Some(value) = x[key].as_str() {
                     if !self.control || x.get("harness").is_none() {
-                        return Err(invalid("Use host and cwd with --control and a harness."));
+                        return Err(invalid("Use host and cwd with a harness."));
                     }
                     if value.trim().is_empty() || value.starts_with('-') {
                         return Err(invalid(format!("Invalid {key}.")));
@@ -110,7 +104,7 @@ impl Runner<'_> {
             return Ok(Reply::ok(json!({"delivery":delivery})));
         };
 
-        let caller = &self.config.caller_sandbox;
+        let caller = &self.config.caller;
         let plan = BrokerPlan {
             name: Some(target.to_owned()),
             harness: Some(spec.name.to_string()),
@@ -118,7 +112,7 @@ impl Runner<'_> {
             cwd: x["cwd"].as_str().map(str::to_owned),
             ..Default::default()
         };
-        let receipt = self.broker(BrokerLaunch::delegate(plan, caller))?;
+        let receipt = self.broker(BrokerLaunch::delegate(plan))?;
         let id = receipt.broker.id().to_owned();
         caller.record_delegated_id(&id);
         if let Some(op) = self.operation {
@@ -221,16 +215,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn delegation_preserves_inherited_policy() {
-        let sb = crate::api::CallerSandboxPolicy {
-            operator: false,
-            launch_policy_name: Some("default".into()),
-            live_policy: None,
-            cwd: None,
-            delegated_ids: Default::default(),
-        };
-        let launch = BrokerLaunch::delegate(BrokerPlan::default(), &sb);
-        assert_eq!(launch.policy.as_deref(), Some("default"));
+    fn delegation_marks_launch_as_delegated() {
+        let launch = BrokerLaunch::delegate(BrokerPlan::default());
+        assert_eq!(launch.policy, None);
         assert!(launch.delegated && !launch.operator && !launch.administrative);
     }
 }

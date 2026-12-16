@@ -79,7 +79,7 @@ impl Runner<'_> {
         let mut code = "probe_failed";
         let result = deploy::install_with(spec.name, |stage, script| {
             let mut command = deploy::script_command(&words, script)?;
-            if let Some(dir) = &self.config.caller_sandbox.cwd {
+            if let Some(dir) = &self.config.caller.cwd {
                 command.current_dir(dir);
             }
             let timeout = deadline.saturating_duration_since(Instant::now());

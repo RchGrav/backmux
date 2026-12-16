@@ -39,11 +39,7 @@ impl Runner<'_> {
         };
         cfg.action(action).map_err(|_| denied())?;
         match &plan {
-            Plan::Broker(b) if b.delegated => {
-                if cfg.caller_sandbox.delegate_denied() {
-                    return Err(denied());
-                }
-            }
+            Plan::Broker(b) if b.delegated => {}
             Plan::Broker(_) => cfg
                 .check(&["acp".into(), "--serve".into()])
                 .map_err(|_| denied())?,
@@ -52,7 +48,7 @@ impl Runner<'_> {
                 .map_err(|_| denied())?,
             _ => cfg.check(&[verb.into()]).map_err(|_| denied())?,
         }
-        if admin && !cfg.admin() {
+        if admin && !cfg.control {
             return Err(denied());
         }
         let terminating = matches!(plan, Plan::Terminate(_));
@@ -102,7 +98,7 @@ impl Runner<'_> {
             Plan::Record { cwd, .. } => cwd.as_deref(),
             Plan::Launch { plan, .. } => plan.cwd.as_deref(),
         };
-        if let Some(dir) = cwd.map(Path::new).or(cfg.caller_sandbox.cwd.as_deref()) {
+        if let Some(dir) = cwd.map(Path::new).or(cfg.caller.cwd.as_deref()) {
             cmd.current_dir(dir);
         }
         if self.operation.is_some_and(|op| {

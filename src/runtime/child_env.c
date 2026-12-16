@@ -109,7 +109,7 @@ static int apply_default_term(void) {
 
 static int apply_child_identity(void) {
     /* Never leak operator role to child processes; only ACP brokers set it explicitly. */
-    if (unsetenv("BACKMUX_ROLE") != 0 || unsetenv("BACKMUX_MCP_BOUND") != 0 ||
+    if (unsetenv("BACKMUX_ROLE") != 0 ||
         unsetenv("BACKMUX_MCP_TERMINAL_PID") != 0) return -1;
     if (!g_child_identity.set) return 0;
     if (setenv("BACKMUX_ID", g_child_identity.id, 1) != 0) return -1;

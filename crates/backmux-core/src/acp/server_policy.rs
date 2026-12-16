@@ -21,21 +21,25 @@ pub(crate) struct BrokerPolicyOpts {
     pub shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
 }
 
-/// True when `policy` explicitly authorizes full YOLO auto-approval (including
-/// `allow_always` fallback when an adapter omits `allow_once`).
+/// True when `policy` auto-approves all tools (including `allow_always`
+/// fallback when an adapter omits `allow_once`).
 fn policy_allows_always_fallback(policy: &BrokerPolicy) -> bool {
     match policy {
         BrokerPolicy::AllowAll => true,
-        BrokerPolicy::Named(spec) => spec.builtin_system,
+        BrokerPolicy::Named(spec) => {
+            spec.builtin_system
+                || spec.default_permission == PermissionDecision::Allow
+                || spec.allows_all_tools()
+        }
         BrokerPolicy::Ask => false,
     }
 }
 
 /// Chooses the ACP permission response `outcome` for an auto-answered decision.
 ///
-/// On `Allow`, prefers `allow_once` or `allow`. Only falls back to
-/// `allow_always` when `allow_always_ok` is true (`AllowAll` or built-in
-/// `system` YOLO policy); ordinary named policies never auto-pick `allow_always`.
+/// On `Allow`, prefers `allow_once` or `allow`. Falls back to `allow_always`
+/// when `allow_always_ok` is true (`AllowAll` or a policy that allows all
+/// tools); partial named policies keep prompting when only `allow_always` exists.
 pub(crate) fn select_permission_outcome(
     decision: PermissionDecision,
     options: Option<&Value>,

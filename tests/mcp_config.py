@@ -29,8 +29,8 @@ def check(host):
     def read(setting):
         return host.action("config.get", setting=setting)["data"]
 
-    denied = host.action("config.get", setting="default-policy", expect="error")
-    assert denied["error"]["code"] == "access_denied", denied
+    policy_setting = host.action("config.get", setting="default-policy", expect="error")
+    assert policy_setting["error"]["code"] == "unset", policy_setting
 
     for key, value, saved in [
         ("export-speed", "-2", "-2.000"), ("detach-size", "110 32", "110 32"),

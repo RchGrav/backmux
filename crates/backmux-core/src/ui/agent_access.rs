@@ -5,7 +5,7 @@
 use crossterm::event::KeyCode;
 use super::selection::Selection;
 
-use super::access_picker::{load_roles, AccessAction, AccessPicker};
+use super::access_picker::{AccessAction, AccessPicker};
 use super::agent_pane::AgentPane;
 use super::agent_pane_setup::PendingFirstRunSave;
 use super::agent_picker::{prepare_install_action, PickerAction};
@@ -101,26 +101,11 @@ impl AgentPane {
         self.ask_access(&agent.id, agent.display_name(), then)
     }
 
-    fn ask_access(&mut self, agent_id: &str, label: &str, then: AccessThen) -> Vec<TranscriptEntry> {
-        if self.launch_policy.is_some() || self.skip_permissions || self.store.is_none() {
-            return self.start_with_access(agent_id, then);
+    fn ask_access(&mut self, agent_id: &str, _label: &str, then: AccessThen) -> Vec<TranscriptEntry> {
+        if self.launch_policy.is_none() && !self.skip_permissions {
+            self.launch_policy = Some("default".to_string());
         }
-        let home = match resolve_home_dir() {
-            Ok(h) => h,
-            Err(e) => {
-                self.pending_first_run_save = None;
-                return vec![TranscriptEntry::Notice(e)];
-            }
-        };
-        let roles = load_roles(&home);
-        if roles.is_empty() {
-            self.pending_first_run_save = None;
-            let reason = super::access_picker::load_role(&home, "default").err().unwrap_or_default();
-            return vec![TranscriptEntry::Notice(format!("No usable access policy. {reason}"))];
-        }
-        let picker = AccessPicker::new(agent_id, label, &self.cwd, roles, self.add_dirs.clone());
-        self.access = Some((picker, then));
-        Vec::new()
+        self.start_with_access(agent_id, then)
     }
 
     fn start_with_access(&mut self, agent_id: &str, then: AccessThen) -> Vec<TranscriptEntry> {

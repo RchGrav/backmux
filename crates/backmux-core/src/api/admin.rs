@@ -1,5 +1,4 @@
-//! Resolve the assignment from the host launch and policy origin. A role,
-//! session ID or tool parameter cannot select the built-in system policy.
+//! Policy inspection and management for standard MCP control sessions.
 use super::{actions::Reply, native::Runner, Config};
 use crate::acp::{
     home::resolve_home_dir,
@@ -10,17 +9,7 @@ use serde_json::{json, Value};
 
 impl Config {
     pub fn admin(&self) -> bool {
-        self.system_selected()
-            && (self.caller_sandbox.launch_policy_name.is_none()
-                || super::agents::system_active(&self.store_dir, &self.session_id))
-    }
-
-    pub fn system_selected(&self) -> bool {
-        self.sandbox_admin
-            && self.control
-            && resolve_home_dir()
-                .and_then(|h| policy::load_policy(&h, "system"))
-                .is_ok_and(|spec| spec.builtin_system)
+        self.control
     }
 }
 

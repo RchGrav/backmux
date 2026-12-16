@@ -1,14 +1,13 @@
 use super::*;
 use crate::{
-    acp::policy::BrokerPolicy,
-    api::{CallerSandboxPolicy, Config},
+    api::Config,
     vault::mask::SecretMasker,
 };
 use std::{
     fs,
     os::unix::fs::symlink,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 use th::{
     gop::TRANSPORT_PTY,
@@ -203,15 +202,10 @@ fn filters_and_independent_readers_use_the_current_generation() {
 }
 
 #[test]
-fn permissions_are_live_and_paths_are_never_request_arguments() {
+fn paths_are_never_request_arguments() {
     let (dir, _) = setup();
-    let policy = Arc::new(Mutex::new(BrokerPolicy::AllowAll));
     let mut h = Host::open(Config {
         session_id: ID.into(),
-        caller_sandbox: CallerSandboxPolicy {
-            live_policy: Some(policy.clone()),
-            ..Default::default()
-        },
         ..config(dir.path())
     })
     .unwrap();
@@ -222,17 +216,8 @@ fn permissions_are_live_and_paths_are_never_request_arguments() {
             json!({"id":id,"until":"complete","wait_ms":3000}),
         )
         .unwrap();
-    *policy.lock().unwrap() = BrokerPolicy::Ask;
-    assert_eq!(
-        pending.wait().unwrap().body["error"]["code"],
-        "access_denied"
-    );
-    assert_eq!(
-        search(&mut h, "edit", json!({"id":id,"query":"a"}))["error"]["code"],
-        "access_denied"
-    );
+    assert_eq!(pending.wait().unwrap().body["status"], "ok");
     assert_eq!(search(&mut h, "close", json!({"id":id}))["status"], "ok");
-    *policy.lock().unwrap() = BrokerPolicy::AllowAll;
     assert!(h
         .call(
             "recording.search.open",

@@ -79,7 +79,7 @@ send_case() {
 }
 
 cfg_get() { HOME="$1" XDG_STATE_HOME="$1/.local/state" XDG_CONFIG_HOME="$1/.config" "$BM" config get "$2"; }
-pick_access() { expect "$1" "$2" 'Agent access'; send_case "$1" "$2" -k Enter; }
+pick_access() { :; }
 pick_default_access() { expect "$1" "$2" 'run by default?'; send_case "$1" "$2" -k Enter; }
 
 end_case() {
