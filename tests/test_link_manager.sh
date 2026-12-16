@@ -56,7 +56,7 @@ link_remotes_steps() {
   out_has '^crate .*false crate.example' "$BACKMUX_TEST_BIN" remote ls || return 1
   # d twice removes it
   "$BACKMUX_TEST_BIN" send lrws d || return 1
-  wait_screen lrws 'Press d again to remove crate' || return 1
+  wait_screen lrws 'Press d or Delete again to remove crate. Its processes keep running.' || return 1
   "$BACKMUX_TEST_BIN" send lrws d || return 1
   wait_screen lrws 'Removed crate.' || return 1
   if "$BACKMUX_TEST_BIN" remote ls | grep -q '^crate '; then echo "crate was not removed" >&2; return 1; fi
