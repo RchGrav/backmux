@@ -15,11 +15,10 @@
 #define RUN_USAGE "backmux run [OPTIONS] PROGRAM [ARG...]"
 
 struct docker_run {
-    bool detach, interactive, tty, rm, help, sandbox, read_only;
-    const char *name, *restart, *detach_keys, *workdir, *network, *policy;
-    const char **env; /* -e, --env-file, --secret, -v, --tmpfs, -p, in order, as native words */
+    bool detach, interactive, tty, rm, help;
+    const char *name, *restart, *detach_keys, *workdir, *policy;
+    const char **env; /* -e, --env-file, --secret, in order, as native words */
     int nenv;
-    bool has_volume, has_tmpfs, has_publish;
     char *made[64];   /* -e KEY values copied from the environment, freed on an error */
     int nmade;
 };
@@ -56,7 +55,9 @@ static int add_env(struct docker_run *d, const char *kv) {
 
 /* Container-only flags: refused, never quietly ignored or remapped. */
 static const char *container_only(const char *a) {
-    static const char *const flags[] = {"-P", "--publish-all", "--mount",
+    static const char *const flags[] = {"-p", "--publish", "-P", "--publish-all",
+                                        "-v", "--volume", "--mount", "--tmpfs",
+                                        "--network", "--net", "--read-only",
                                         "--privileged", "--cap-add", "--cap-drop", NULL};
     for (int i = 0; flags[i]; i++) {
         size_t l = strlen(flags[i]);
@@ -97,7 +98,10 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
                 fprintf(stderr, "backmux: error: --privileged is not supported; backmux launches with the invoker's rights\n");
             } else if (!strcmp(c, "-p") || !strcmp(c, "--publish") || !strcmp(c, "-P") || !strcmp(c, "--publish-all")) {
                 fprintf(stderr, "backmux: %s: Backmux is not containerized and does not publish or forward ports; "
-                                "use --sandbox to enable isolation (see backmux help aliases)\n", c);
+                                "listening ports are observed automatically and shown in `backmux ps` (see backmux help aliases)\n", c);
+            } else if (!strcmp(c, "-v") || !strcmp(c, "--volume")) {
+                fprintf(stderr, "backmux: %s: Backmux is not containerized and does not mount or remap volumes; "
+                                "pass host paths directly (see backmux help aliases)\n", c);
             } else {
                 fprintf(stderr, "backmux: %s needs a container, and backmux runs host processes; "
                                 "see backmux help aliases\n", c);
@@ -110,30 +114,17 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
         else if (!strcmp(a, "--interactive")) d->interactive = true;
         else if (!strcmp(a, "--tty")) d->tty = true;
         else if (!strcmp(a, "--rm")) d->rm = true;
-        else if (!strcmp(a, "--sandbox")) d->sandbox = true;
-        else if (!strcmp(a, "--read-only")) d->read_only = true;
         else if (!strcmp(a, "--help")) d->help = true;
         else if (long_value(argc, argv, i, "--workdir", &d->workdir, &rc) ||
                  long_value(argc, argv, i, "--name", &d->name, &rc) ||
                  long_value(argc, argv, i, "--restart", &d->restart, &rc) ||
                  long_value(argc, argv, i, "--detach-keys", &d->detach_keys, &rc) ||
-                 long_value(argc, argv, i, "--network", &d->network, &rc) ||
-                 long_value(argc, argv, i, "--net", &d->network, &rc) ||
                  long_value(argc, argv, i, "--policy", &d->policy, &rc)) {
             if (rc) return rc;
             if (d->policy && !d->policy[0]) {
                 fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
                 return 125;
             }
-        } else if (long_value(argc, argv, i, "--volume", &v, &rc)) {
-            d->has_volume = true;
-            if (rc || push_env(d, "-v", v) != 0) return rc ? rc : 125;
-        } else if (long_value(argc, argv, i, "--tmpfs", &v, &rc)) {
-            d->has_tmpfs = true;
-            if (rc || push_env(d, "--tmpfs", v) != 0) return rc ? rc : 125;
-        } else if (long_value(argc, argv, i, "--publish", &v, &rc)) {
-            d->has_publish = true;
-            if (rc || push_env(d, "-p", v) != 0) return rc ? rc : 125;
         } else if (long_value(argc, argv, i, "--env-file", &v, &rc)) {
             if (rc || push_env(d, "--env-file", v) != 0) return rc ? rc : 125;
         } else if (long_value(argc, argv, i, "--secret", &v, &rc)) {
@@ -150,20 +141,22 @@ static int parse(int argc, char **argv, int *i, struct docker_run *d) {
                 else if (*p == 'i') d->interactive = true;
                 else if (*p == 't') d->tty = true;
                 else if (*p == 'h') d->help = true;
-                else if (*p == 'w' || *p == 'e' || *p == 'v' || *p == 'p') {
+                else if (*p == 'v') {
+                    fprintf(stderr, "backmux: -v: Backmux is not containerized and does not mount or remap volumes; "
+                                    "pass host paths directly (see backmux help aliases)\n");
+                    return 125;
+                } else if (*p == 'p') {
+                    fprintf(stderr, "backmux: -p: Backmux is not containerized and does not publish or forward ports; "
+                                    "listening ports are observed automatically and shown in `backmux ps` (see backmux help aliases)\n");
+                    return 125;
+                } else if (*p == 'w' || *p == 'e') {
                     const char *val = p[1] ? p + 1 : (*i + 1 < argc ? argv[++*i] : NULL);
                     if (!val) {
                         char f[3] = {'-', *p, '\0'};
                         return run_error("flag needs an argument: %s", f);
                     }
                     if (*p == 'w') d->workdir = val;
-                    else if (*p == 'v') {
-                        d->has_volume = true;
-                        if (push_env(d, "-v", val) != 0) return 125;
-                    } else if (*p == 'p') {
-                        d->has_publish = true;
-                        if (push_env(d, "-p", val) != 0) return 125;
-                    } else if (add_env(d, val) != 0) return 125;
+                    else if (add_env(d, val) != 0) return 125;
                     break;
                 } else {
                     char f[3] = {'-', *p, '\0'};
@@ -206,21 +199,6 @@ int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***a
         fprintf(stderr, "backmux create: --detach applies to run\n");
         return 125;
     }
-    if (!d.sandbox && !d.policy && (d.has_volume || d.read_only || d.has_tmpfs || d.network || d.has_publish)) {
-        free(d.env);
-        for (int k = 0; k < d.nmade; k++) free(d.made[k]);
-        if (d.has_volume)
-            fprintf(stderr, "backmux: error: Backmux is not containerized and does not mount or remap volumes; use --sandbox to enable isolation\n");
-        else if (d.has_publish)
-            fprintf(stderr, "backmux: error: Backmux is not containerized and does not publish or forward ports; use --sandbox to enable isolation\n");
-        else if (d.read_only)
-            fprintf(stderr, "backmux: error: --read-only requires --sandbox; use --sandbox to enable isolation\n");
-        else if (d.has_tmpfs)
-            fprintf(stderr, "backmux: error: --tmpfs requires --sandbox; use --sandbox to enable isolation\n");
-        else
-            fprintf(stderr, "backmux: error: --network requires --sandbox; use --sandbox to enable isolation\n");
-        return 125;
-    }
     if (create) d.detach = true;
     /* Native words: the mode, then the options, then "--" and the program.
      * Without -t there is no terminal: the foreground is a plain waiter (-w)
@@ -240,7 +218,7 @@ int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***a
     static char **out;
     memcpy(mode_copy, mode, sizeof(mode_copy));
     free(out);
-    out = calloc((size_t)(argc + d.nenv + 28), sizeof(char *));
+    out = calloc((size_t)(argc + d.nenv + 24), sizeof(char *));
     if (!out) return 125;
     int k = 0;
     out[k++] = argv[0];
@@ -248,9 +226,6 @@ int backmux_cli_docker_run_words(int argc, char **argv, int *argc_out, char ***a
     out[k++] = "--quiet"; /* docker run prints no notes of its own: -d prints the ID, nothing else */
     if (d.name) out[k++] = "--name", out[k++] = (char *)d.name;
     if (d.rm) out[k++] = "--rm";
-    if (d.sandbox) out[k++] = "--sandbox";
-    if (d.read_only) out[k++] = "--read-only";
-    if (d.network) out[k++] = "--network", out[k++] = (char *)d.network;
     if (d.policy) out[k++] = "--policy", out[k++] = (char *)d.policy;
     if (d.restart) out[k++] = "--restart", out[k++] = (char *)d.restart;
     if (d.detach_keys) out[k++] = "--detach-keys", out[k++] = (char *)d.detach_keys;

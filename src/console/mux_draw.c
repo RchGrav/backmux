@@ -366,9 +366,9 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
 
 /* The bar along the bottom, with a new chat name's cursor in it, or a
  * notice when no pane is on screen to say it in. */
-static void draw_bar_line(struct mux *m, struct comp_want *want) {
+static void draw_bar_line(struct mux *m, struct comp_want *want, bool effects) {
     if (mux_bar_on(m)) {
-        mux_draw_bar(m);
+        mux_draw_bar(m, effects);
         for (int i = 0; m->prompt == PROMPT_CHAT && i < m->nhits; i++) /* a new chat name: its cursor */
             if (m->hits[i].act == BA_CHAT)
                 mux_field_draw(m, want, m->trows - 1, m->hits[i].x0 + 1, m->hits[i].x1 - m->hits[i].x0 - 1, m->in, m->in_cur,
@@ -420,7 +420,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         if (comp_take_frame(m->comp, &panes_snap) == 0) {
             struct comp_want clean = *want;
             draw_gui_chrome(m, &clean);
-            draw_bar_line(m, &clean);
+            draw_bar_line(m, &clean, false);
             if (m->prompt == PROMPT_END) mux_end_draw(m, &clean);
             bm_comp_capture_frame(m->comp_cap, false, m->trows, m->tcols, comp_frame_cells(m->comp),
                                   clean.cursor_row, clean.cursor_col, clean.cursor_visible, clean.cursor_style, clean.title);
@@ -431,12 +431,12 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
     mux_fx_apply_pane(m, want);
     bool coming_on = mux_fx_attaching(m);
     if (coming_on) {
-        draw_bar_line(m, want);
+        draw_bar_line(m, want, true);
         mux_fx_apply_screen(m, want);
     }
     draw_gui_chrome(m, want);
     if (!coming_on) {
-        draw_bar_line(m, want);
+        draw_bar_line(m, want, true);
         mux_fx_apply_screen(m, want);
     }
     if (m->prompt == PROMPT_END) mux_end_draw(m, want);

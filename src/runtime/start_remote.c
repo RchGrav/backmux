@@ -134,8 +134,8 @@ static int refuse(const char *fmt, const char *arg) {
 
 int backmux_start_remote(const struct backmux_invocation *inv, const struct backmux_store *store,
                          const struct backmux_start_options *opts) {
-    if (opts->sandbox || (opts->policy && opts->policy[0]))
-        return refuse("%s cannot be combined with --host yet", opts->sandbox ? "--sandbox" : "--policy");
+    if (opts->policy && opts->policy[0])
+        return refuse("%s cannot be combined with --host yet", "--policy");
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     struct backmux_remote machine;

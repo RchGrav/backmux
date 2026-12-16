@@ -10,7 +10,6 @@
 #include "backmux/console.h"
 #include "backmux/access.h"
 #include "backmux/output.h"
-#include "backmux/sandbox.h"
 
 /* runtime/start: launch orchestration — hashed-id reservation (via the store
  * reserve API), name generation, recipe capture, transactional record+index
@@ -177,7 +176,6 @@ struct launch_undo {
     char **launch_argv;
     char **observed_argv;
     int argc;
-    struct backmux_sandbox_cfg *sandbox_cfg;
 };
 
 static void launch_undo(struct launch_undo *u) {
@@ -200,10 +198,7 @@ static void launch_undo(struct launch_undo *u) {
     if (u->unlink_log && u->log_path[0]) backmux_unlink_log_artifacts(u->log_path);
     if (u->console_sock[0]) unlink(u->console_sock);
     free_launch_and_observed_argv(u->launch_argv, u->observed_argv, u->argc);
-    if (u->sandbox_cfg && u->sandbox_cfg->life_fd >= 0) close(u->sandbox_cfg->life_fd);
-    free(u->sandbox_cfg);
     u->launch_argv = u->observed_argv = NULL;
-    u->sandbox_cfg = NULL;
     errno = saved;
 }
 
@@ -365,11 +360,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     } else if (!getcwd(observed_cwd, sizeof(observed_cwd))) {
         observed_cwd[0] = '\0';
     }
-    int sb_rc = backmux_policy_prepare_launch(inv, store, opts, observed_cwd, &argc,
-                                              &u.observed_argv, &u.launch_argv, &u.sandbox_cfg);
+    int sb_rc = backmux_policy_prepare_launch(inv, opts, &argc,
+                                              &u.observed_argv, &u.launch_argv);
     if (sb_rc != 0) return sb_rc;
     u.argc = argc;
-    console_options.sandbox = u.sandbox_cfg;
     char **observed_argv = u.observed_argv;
     char **launch_argv = u.launch_argv;
 
@@ -499,10 +493,6 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     bool fallback = !brokered && backmux_console_fallback_selected();
     g_liveness_lock = fallback && waiter;
     g_output_lock = fallback && !waiter;
-    if (u.sandbox_cfg && backmux_sandbox_proxy_start(store, id, u.sandbox_cfg, NULL, 0) != 0) {
-        launch_undo(&u);
-        return 1;
-    }
     struct bm_masker *secret_masker = NULL;
     if (backmux_child_secrets_prepare(inv, store, opts->secretc, opts->secrets, &secret_masker) != 0) {
         launch_undo(&u);
@@ -539,7 +529,6 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
                 .restart_delay_seconds = opts->restart_delay_seconds,
                 .split_output = opts->split_output,
                 .liveness_lock = g_liveness_lock,
-                .sandbox_cfg = u.sandbox_cfg,
                 .secret_masker = secret_masker,
                 .record_ready_fd = io[RR_R],
                 .done_fd = io[DONE_W],
@@ -619,13 +608,13 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             _exit(127);
         }
         if (!capture_output) redirect_output_to_log(log_path, io[HS_W], g_output_lock);
-        backmux_sandbox_exec_or_fail(u.sandbox_cfg, io[HS_W], resolved_exec_path, launch_argv);
+        execv(resolved_exec_path, launch_argv);
+        child_fail_errno(io[HS_W]);
     }
 
     backmux_child_secrets_clear();
     backmux_child_secrets_free_masker(secret_masker);
     secret_masker = NULL;
-    if (u.sandbox_cfg && u.sandbox_cfg->life_fd >= 0) { close(u.sandbox_cfg->life_fd); u.sandbox_cfg->life_fd = -1; }
     u.reap_pid = pid;
     u.group = pid;
     u.supervisor = pid;
@@ -689,7 +678,6 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     struct backmux_run_record r;
     backmux_record_init_running(&r, id, log_path, pid, pid, pid, start_unix_ns,
                              opts->existing_created_unix_ns > 0 ? opts->existing_created_unix_ns : start_unix_ns);
-    if (u.sandbox_cfg && u.sandbox_cfg->sandbox_dir_name[0]) { r.has_sandbox_dir = true; snprintf(r.sandbox_dir, sizeof(r.sandbox_dir), "%s", u.sandbox_cfg->sandbox_dir_name); }
     if (opts->existing_created_at && *opts->existing_created_at) {
         copy_field(&u, r.created_at, sizeof(r.created_at), opts->existing_created_at, "backmux: created timestamp too long");
     }
@@ -770,8 +758,10 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     r.recipe.envc = envc;
     if (opts->secretc > 0 && backmux_copy_argv(&r.recipe.secrets, opts->secretc, opts->secrets) != 0) launch_die(&u, "backmux: failed to copy secret metadata");
     r.recipe.secretc = opts->secretc;
-    if (backmux_recipe_copy_sandbox(&r.recipe, opts) != 0) launch_die(&u, "backmux: failed to copy sandbox metadata");
-    r.recipe.sandbox = (u.sandbox_cfg && u.sandbox_cfg->enabled);
+    if (opts->policy && opts->policy[0]) {
+        r.recipe.has_policy = true;
+        copy_field(&u, r.recipe.policy, sizeof(r.recipe.policy), opts->policy, "backmux: policy name too long");
+    }
     if (restart_enabled) {
         copy_field(&u, r.recipe.restart_policy, sizeof(r.recipe.restart_policy), restart_policy, "backmux: restart policy too long");
         r.recipe.has_restart_policy = true;
@@ -949,7 +939,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
              * nothing is reprinted inline - so it is shown from the log. Not
              * when the person detached: a quiet program has said nothing yet. */
             bool streamed = !(isatty(STDIN_FILENO) && isatty(STDOUT_FILENO)) ||
-                            (backmux_console_was_inline() && !backmux_console_was_detached(NULL));
+                            (backmux_console_was_inline() && !backmux_console_was_detached(NULL) &&
+                             !backmux_console_exited_tui());
             bool unseen = backmux_console_was_gone() || (streamed && tail_rc == 0 && !backmux_console_heard_output());
             if (unseen) tail_rc = 0;
             /* Detached, or over (an attach that failed has said so itself).
@@ -976,14 +967,12 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             if (tail_rc == 0 && prune_rc != 0 && prune_rc != 5) tail_rc = prune_rc;
         }
         backmux_recipe_free_launch_lists(&r.recipe);
-        free(u.sandbox_cfg);
         return tail_rc;
     }
     if (opts->auto_remove) {
         spawn_auto_remove_watcher(store, &r);
     }
     backmux_recipe_free_launch_lists(&r.recipe);
-    free(u.sandbox_cfg);
     free_launch_and_observed_argv(launch_argv, observed_argv, argc);
     return 0;
 }

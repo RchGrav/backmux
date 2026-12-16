@@ -132,7 +132,7 @@ const fn tty(
 pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Interface built-ins
     cmd("help", "Show keys, commands, or a help topic", "[topic]", false),
-    cmd("agent", "Choose an agent, attach to a session or test a provider", "[--policy <name>] [--no-sandbox] [harness|id]", false),
+    cmd("agent", "Choose an agent, attach to a session or test a provider", "[--policy <name>] [harness|id]", false),
     cmd("history", "Search project messages across harnesses", "[phrase]", false),
     cmd("resume", "Reconnect or continue project work", "[--agent <harness>] [name|id]", false),
     cmd("continue", "Resume an earlier session (alias for /resume)", "[name|id]", false),
@@ -197,8 +197,6 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("remote", "Configure remote machines", "ls | add | rm | link | unlink", true),
     tty("connect", "Sign in to a new machine", "[user@]<address>", true),
     tty("secret", "Manage encrypted secrets", "set|ls|rm|get [name]", true),
-    cmd("network", "Manage sandbox networks", "ls | create | inspect | rm", false),
-    cmd("sandbox", "Set up the AppArmor profile", "setup [--print]", false),
     // Message
     cmd("msg", "Message a process or person", "<target> <text>...", true),
     cmd("inbox", "Read replies sent to you", "[name] [options]", false),
@@ -250,8 +248,7 @@ pub fn needs_terminal(cmd: &str, args: &[String]) -> bool {
 /// Options of `run` that take a value in the next word.
 const RUN_VALUE_OPTIONS: &[&str] = &[
     "-w", "--workdir", "-e", "--env", "--env-file", "--secret", "--name", "--host",
-    "--restart", "--detach-keys", "--policy", "-v", "--volume", "--tmpfs",
-    "--network", "--net", "-p", "--publish",
+    "--restart", "--detach-keys", "--policy", "-v", "--volume", "-p", "--publish",
 ];
 
 /// Returns the option words of a `run` command line, which end at the
@@ -417,13 +414,13 @@ mod tests {
         let specs_cmds = parse_specs_commands(&specs_src);
         let index_cmds = parse_index_commands(&index_src);
         assert!(
-            specs_cmds.len() >= 45,
-            "expected at least 45 commands in specs.c, parsed {}",
+            specs_cmds.len() >= 44,
+            "expected at least 44 commands in specs.c, parsed {}",
             specs_cmds.len()
         );
         assert!(
-            index_cmds.len() >= 45,
-            "expected at least 45 commands in index.txt, parsed {}",
+            index_cmds.len() >= 44,
+            "expected at least 44 commands in index.txt, parsed {}",
             index_cmds.len()
         );
 

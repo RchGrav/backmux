@@ -161,7 +161,6 @@ bool backmux_removed_execution(const struct backmux_store *store, const char *id
                                int *code, int *term_signal);
 bool backmux_auto_removed_exit(const struct backmux_store *store, const char *token, int *code);
 bool backmux_record_matches_alias_intent(const char *command, const struct backmux_run_record *r, enum run_state st);
-bool backmux_bridge_id_allowed(const char *id);
 int backmux_report_not_found(const char *token);
 int backmux_report_requires_root(const char *token);
 struct backmux_restore {
@@ -263,7 +262,6 @@ bool backmux_restart_policy_enabled(const char *policy);
 bool backmux_restart_status_failed(int status);
 bool backmux_restart_should_run_again(const char *policy, int status, int failures);
 
-struct backmux_sandbox_cfg;
 struct bm_masker;
 struct backmux_restart_supervisor_cfg {
     const struct backmux_store *store;
@@ -276,7 +274,6 @@ struct backmux_restart_supervisor_cfg {
     int restart_delay_seconds;
     bool split_output;
     bool liveness_lock;
-    const struct backmux_sandbox_cfg *sandbox_cfg;
     struct bm_masker *secret_masker;
     int record_ready_fd;
     int done_fd;
@@ -313,45 +310,21 @@ int backmux_secret_mask_stream_write(struct backmux_secret_masker *m, int fd, co
 int backmux_secret_mask_stream_finish(struct backmux_secret_masker *m, int fd);
 void backmux_secret_masker_close(struct backmux_secret_masker *m);
 
-/* Sandbox launch preparation and recipe persistence (runtime/sandbox_prep.c). */
-struct backmux_sandbox_cfg;
-int backmux_sandbox_prepare(const struct backmux_invocation *inv, const struct backmux_store *store,
-                            const struct backmux_start_options *opts, const char *cwd,
-                            struct backmux_sandbox_cfg **out, char *err_out, size_t err_cap);
-
-/* Policy loading, sandbox merging, and terminal harness skip-permission flag
- * injection (runtime/policy_apply.c). */
+/* Policy loading and terminal harness skip-permission flag injection
+ * (runtime/policy_apply.c). */
 struct backmux_policy_plan {
     int argc;
     char **argv; /* non-NULL only when argv was augmented with skip-permission flags */
 };
-int backmux_policy_prepare_sandbox(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                   const struct backmux_start_options *opts, const char *cwd,
-                                   bool *allow_skip_perms_out, struct backmux_sandbox_cfg **sandbox_out,
-                                   char *err_out, size_t err_cap);
-int backmux_policy_apply(const struct backmux_invocation *inv, const struct backmux_store *store,
-                         const struct backmux_start_options *opts, const char *cwd,
-                         struct backmux_policy_plan *plan, struct backmux_sandbox_cfg **sandbox_out);
-int backmux_policy_prepare_launch(const struct backmux_invocation *inv, const struct backmux_store *store,
-                                  const struct backmux_start_options *opts, const char *cwd,
-                                  int *argc_inout, char ***observed_out, char ***launch_out,
-                                  struct backmux_sandbox_cfg **sandbox_out);
+int backmux_policy_apply(const struct backmux_invocation *inv,
+                         const struct backmux_start_options *opts,
+                         struct backmux_policy_plan *plan);
+int backmux_policy_prepare_launch(const struct backmux_invocation *inv,
+                                  const struct backmux_start_options *opts,
+                                  int *argc_inout, char ***observed_out, char ***launch_out);
 void backmux_policy_plan_free(struct backmux_policy_plan *plan);
-void backmux_sandbox_exec_or_fail(const struct backmux_sandbox_cfg *cfg, int handshake_fd,
-                                  const char *exec_path, char *const *argv);
-int backmux_recipe_copy_sandbox(struct backmux_recipe *dst, const struct backmux_start_options *opts);
 void backmux_recipe_free_launch_lists(struct backmux_recipe *r);
 int backmux_report_start_failure(const char *name, int err_no, const char *detail);
-
-/* Host-side sandbox proxy lifecycle and live network switching (runtime/sandbox_proxy.c). */
-int backmux_sandbox_proxy_start(const struct backmux_store *store, const char *id,
-                                struct backmux_sandbox_cfg *cfg, char *err_out, size_t err_cap);
-int backmux_sandbox_network_live_switch(const struct backmux_invocation *inv,
-                                        const struct backmux_store *user_store,
-                                        const struct backmux_store *system_store,
-                                        const char *home,
-                                        const char *net_name,
-                                        const char *target_token);
 
 /* Message input, delivery and history (runtime/acp_msg.c). */
 /* Validate the exact API byte count or trim line endings for CLI input. */
@@ -373,15 +346,5 @@ int backmux_msg_history(const struct backmux_store *target_store,
                         const char *want);
 bool backmux_acp_msg_has_pending(const struct backmux_store *store,
                                  const struct backmux_run_record *r);
-
-void backmux_cleanup_mcp_bridge_dir(const struct backmux_store *store, const char *id);
-void backmux_sandbox_expose_runtime_paths(struct backmux_sandbox_cfg *sb, int argc, char *const *argv);
-bool backmux_sandbox_has_writable_symlink_component(const struct backmux_sandbox_cfg *sb, const char *path);
-void backmux_sandbox_remove_dir_tree(const char *dir);
-void backmux_sandbox_gc_stale_dirs(const char *store_base);
-int backmux_sandbox_get_private_self_bin(const char *store_base, char *out_path, size_t out_cap,
-                                         char *err_out, size_t err_cap);
-int backmux_sandbox_collect_hidden_paths(const struct backmux_store *store, const char *home,
-                                         char out[][BACKMUX_PATH_MAX], int cap);
 
 #endif /* BACKMUX_RUNTIME_INTERNAL_H */

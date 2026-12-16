@@ -1,4 +1,4 @@
-/* Storm rendering and the transition from rain to drying. */
+/* Storm rendering and persistent water. */
 #include "fx.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -40,6 +40,7 @@ static void submerged(struct backmux_snapshot in) {
     struct backmux_snapshot ripple = draw(f, in, 1);
     assert(!memcmp(calm.cells, ripple.cells, 6 * COLS * sizeof(*ripple.cells)));
     assert(memcmp(calm.cells + 8 * COLS, ripple.cells + 8 * COLS, 4 * COLS * sizeof(*ripple.cells)));
+    for (int i = 0; i < ROWS * COLS; i++) assert(ripple.cells[i].ch == calm.cells[i].ch);
     free(ripple.cells);
     free(calm.cells);
     fx_free(f);
@@ -57,14 +58,14 @@ static void submerged(struct backmux_snapshot in) {
     fx_free(f);
 }
 
-static void drying(struct backmux_snapshot in) {
+static void full_pool(struct backmux_snapshot in) {
     struct fx *f = fill(in, 4 * ROWS);
     fx_strike(f);
     struct backmux_snapshot full = draw(f, in, 2);
-    assert(fx_storm_drying(f));
+    assert(fx_phase(f) == FX_RUNNING);
     for (int i = 0; i < ROWS * COLS; i++) {
-        assert(full.cells[i].ch == in.cells[i].ch);
-        assert(!memcmp(full.cells[i].bg, BLUE, 3));
+        if (i >= COLS || in.cells[i].ch != ' ') assert(full.cells[i].ch == in.cells[i].ch);
+        if (i >= COLS) assert(!memcmp(full.cells[i].bg, BLUE, 3));
     }
     fx_key(f, 5, 21);
     struct backmux_snapshot ripple = draw(f, in, 2);
@@ -78,17 +79,87 @@ static void drying(struct backmux_snapshot in) {
             fx_strike(f);
         }
         struct backmux_snapshot frame = draw(f, in, i);
-        if (i == 1303) {
-            assert(fx_storm_drying(f));
-            assert(frame.cells[0].bg[2] > 29 && frame.cells[0].bg[2] < BLUE[2]);
-        }
-        if (i == 2703) {
-            assert(fx_phase(f) == FX_OFF);
-            assert(!fx_storm_drying(f));
-            assert(!memcmp(frame.cells, in.cells, in.cols * in.rows * sizeof(*in.cells)));
-        }
+        assert(fx_phase(f) == FX_RUNNING);
+        if (i == 2703) assert(!memcmp(frame.cells[0].bg, BLUE, 3));
         free(frame.cells);
     }
+    fx_free(f);
+}
+
+static struct backmux_snapshot weather_frame(struct backmux_snapshot in, enum fx_kind kind, float light) {
+    struct fx *f = fx_new(kind, 77);
+    fx_set_sky(f, (struct bm_sky){.latitude = 0.68f, .sidereal = 1.2f, .daylight = light,
+                                 .cloud = kind == FX_SUN ? 0 : 1}, NULL, 0);
+    fx_start(f, 0);
+    for (int i = 0; i < 45; i++) free(draw(f, in, i).cells);
+    struct backmux_snapshot frame = draw(f, in, 45);
+    fx_free(f);
+    return frame;
+}
+
+static void night_precipitation(struct backmux_snapshot in, enum fx_kind kind) {
+    struct backmux_snapshot clear = weather_frame(in, FX_SUN, 0);
+    struct backmux_snapshot day = weather_frame(in, kind, 1);
+    struct backmux_snapshot night = weather_frame(in, kind, 0);
+    int stars = 0, weather = 0;
+    for (int i = 0; i < ROWS * COLS; i++) {
+        if (day.cells[i].ch != ' ') {
+            assert(night.cells[i].ch == day.cells[i].ch);
+            if (day.cells[i].ch >= 0x2800) weather++;
+        } else if (night.cells[i].ch != ' ') {
+            assert(night.cells[i].ch == clear.cells[i].ch);
+            stars++;
+        }
+    }
+    assert(stars > 5 && weather > 0);
+    free(clear.cells);
+    free(day.cells);
+    free(night.cells);
+}
+
+static void outlet(struct backmux_snapshot in) {
+    struct fx *f = fill(in, 32);
+    fx_world(f, NULL, true);
+    fx_set_sky(f, (struct bm_sky){.daylight = 1}, NULL, 0);
+    struct bm_outlet d;
+    struct backmux_cell bar[BM_DRAIN_WIDTH];
+    free(draw(f, in, 2).cells);
+    assert(fx_drain(f, 17, false, &d)); /* drain remains available under text */
+    fx_drain_cells(f, bar);
+    for (int x = 0; x < BM_DRAIN_WIDTH; x++) {
+        assert(bar[x].ch == (uint32_t)FX_DRAIN_LABEL[x]);
+        assert(!memcmp(bar[x].bg, BLUE, 3));
+    }
+    assert(fx_drain(f, 17, true, &d));
+    assert(d.left == 17);
+    assert(fx_drain(f, 17, true, &d)); /* the open outlet is also its close control */
+    assert(d.left == 0);
+    assert(fx_drain(f, 17, true, &d));
+    free(draw(f, in, 3).cells);
+    assert(fx_drain(f, 17, false, &d));
+    assert(d.flow > 0 && d.head == 0);
+    assert(d.stream[0][0] && !d.stream[1][0]);
+    assert(fx_drain(f, 7, false, &d));
+    assert(!d.left && !d.flow); /* Moving the control closes the old opening. */
+    for (int i = 4; i < 60; i++) free(draw(f, in, i).cells);
+    assert(fx_drain(f, 7, true, &d)); /* no rain, same pool */
+    for (int i = 60; i < 120; i++) free(draw(f, in, i).cells);
+    assert(fx_drain(f, 7, false, &d) && d.flow > 0 && d.head > 0);
+    fx_drain_cells(f, bar);
+    assert(bar[0].ch > 0x2800 && bar[6].ch > 0x2800);
+    assert(bar[3].ch == ' ' && !d.stream[0][7]);
+    in.cells[10 * COLS + 9].ch = 'T';
+    struct backmux_snapshot frame = draw(f, in, 120);
+    assert(frame.cells[10 * COLS + 9].ch == 'T');
+    assert(fx_drain(f, 7, false, &d));
+    assert(d.head == 0); /* an obstruction does not stop the physical outlet */
+    free(frame.cells);
+    in.cells[10 * COLS + 9].ch = ' ';
+    assert(fx_drain(f, 7, true, &d) && !d.left && !d.flow);
+    for (int tick = 121; tick <= 240; tick++) free(draw(f, in, tick).cells);
+    assert(fx_drain(f, 7, false, &d) && !d.left && !d.flow);
+    fx_drain_cells(f, bar);
+    assert(bar[1].ch == 'D' && !memcmp(bar[3].bg, BLUE, 3));
     fx_free(f);
 }
 
@@ -99,8 +170,17 @@ void test_storm_water(void) {
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+    night_precipitation(in, FX_STORM);
+    night_precipitation(in, FX_SNOW);
+    cells[9 * COLS + 20].ch = ' ';
+    cells[9 * COLS + 21].attrs = 0;
+    cells[9 * COLS + 24].ch = 'X';
+    outlet(in);
+    cells[9 * COLS + 24].ch = ' ';
+    cells[9 * COLS + 20].ch = 'x';
+    cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     submerged(in);
-    drying(in);
+    full_pool(in);
     assert(cells[9 * COLS + 21].attrs == BACKMUX_ATTR_REVERSE);
     assert(cells[9 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT);
 }

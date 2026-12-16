@@ -41,10 +41,8 @@ struct NativeBroker {
     ref_count: c_int,
     dir_count: c_int,
     argc: c_int,
-    sandbox_mode: c_int,
     vault: bool,
     allow_system: bool,
-    stage: bool,
 }
 
 #[repr(C)]
@@ -54,14 +52,10 @@ struct NativeLaunch {
     host: *const c_char,
     restart: *const c_char,
     policy: *const c_char,
-    network: *const c_char,
     working: *const c_char,
     argv: *mut *mut c_char,
     env: *mut *mut c_char,
     secrets: *mut *mut c_char,
-    mounts: *mut *mut c_char,
-    tmpfs: *mut *mut c_char,
-    ports: *mut *mut c_char,
     cols: c_int,
     rows: c_int,
     tty: bool,
@@ -69,8 +63,6 @@ struct NativeLaunch {
     split_output: bool,
     wait: bool,
     auto_remove: bool,
-    sandbox: bool,
-    read_only: bool,
     allow_system: bool,
     create: bool,
 }
@@ -156,7 +148,7 @@ enum ReceiptKind {
 fn invoke(request: Request) -> Option<c_int> {
     request.validate().ok()?;
     let mut b = Buffers::default();
-    let (p, isolation, create) = match request.plan {
+    let (p, policy, create) = match request.plan {
         Plan::Broker(launch) => {
             let p = launch.plan;
             let q = NativeBroker {
@@ -179,9 +171,7 @@ fn invoke(request: Request) -> Option<c_int> {
                 )?,
                 dirs: b.array(launch.dirs)?,
                 argv: b.array(p.command)?,
-                sandbox_mode: launch.sandbox.map_or(-1, c_int::from),
                 vault: p.vault,
-                stage: p.stage,
                 allow_system: request.allow_system,
             };
             let mut kind = ReceiptKind::Launch(LaunchMode::Service);
@@ -255,7 +245,7 @@ fn invoke(request: Request) -> Option<c_int> {
             p.name = plan.name;
             (p, None, true)
         }
-        Plan::Launch { plan, isolation } => (*plan, isolation, false),
+        Plan::Launch { plan, policy } => (*plan, policy, false),
     };
     let mode = p.mode;
     let mut execution = if create {
@@ -263,8 +253,6 @@ fn invoke(request: Request) -> Option<c_int> {
     } else {
         ReceiptKind::Launch(mode)
     };
-    let sandbox = isolation.as_ref().is_some_and(|i| i.enabled());
-    let isolation = isolation.unwrap_or_default();
     let assignment = |(k, v): (String, String)| format!("{k}={v}");
     let q = NativeLaunch {
         store: b.string(Some(request.store.id()))?,
@@ -273,14 +261,10 @@ fn invoke(request: Request) -> Option<c_int> {
         name: b.string(p.name.as_deref())?,
         host: b.string(p.host.as_deref())?,
         restart: b.string(p.restart.as_deref())?,
-        policy: b.string(isolation.policy.as_deref())?,
-        network: b.string(isolation.network.as_deref())?,
+        policy: b.string(policy.as_deref())?,
         argv: b.array(p.argv)?,
         env: b.array(p.env.into_iter().map(assignment).collect())?,
         secrets: b.array(p.credentials.into_iter().map(assignment).collect())?,
-        mounts: b.array(isolation.volume)?,
-        tmpfs: b.array(isolation.tmpfs)?,
-        ports: b.array(isolation.port)?,
         cols: p.cols.unwrap_or(0).into(),
         rows: p.rows.unwrap_or(0).into(),
         tty: mode == LaunchMode::Pty,
@@ -288,8 +272,6 @@ fn invoke(request: Request) -> Option<c_int> {
         split_output: create || matches!(mode, LaunchMode::Pipe | LaunchMode::Job),
         wait: mode == LaunchMode::Job || p.track_exit,
         auto_remove: p.rm,
-        sandbox,
-        read_only: isolation.read_only,
         allow_system: request.allow_system,
     };
     Some(unsafe { bm_launch_start(&q, ptr::addr_of_mut!(execution).cast()) })

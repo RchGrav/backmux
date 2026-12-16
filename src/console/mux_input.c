@@ -291,10 +291,6 @@ static bool codex_paste(struct mux *m) {
 
 /* Returns 1 to detach. */
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
-    /* Why not for an OSC: the terminal answering mux_fx_ask_colors is not a
-     * key, and the attach effect it answers for is still playing. */
-    bool osc = (n >= 2 && buf[0] == 0x1b && buf[1] == ']') || (m->esc_len >= 2 && m->esc[1] == ']');
-    if (!osc) mux_fx_skip_on_input(m);
     unsigned char all[4096 + 64];
     size_t total = 0;
     memcpy(all, m->esc, m->esc_len);
@@ -306,6 +302,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
     int rc = 0;
     for (size_t i = 0; i < total && !rc && !mux_fx_exiting(m);) {
         unsigned char b = all[i];
+        if (b != 0x1b) mux_fx_skip_on_input(m);
         if (b == 0x1b) {
             /* Esc and the next prefix can arrive in a single PTY read. */
             bool followed_by_prefix = !m->panel && i + 1 < total && all[i + 1] == m->prefix &&
@@ -343,6 +340,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     flush_keys(m);
                     bool release = s[k - 1] == 'm';
                     if (m->comp_cap) bm_comp_capture_mouse(m->comp_cap, mb, mx, my, release);
+                    if (!release && !(mb & 32)) mux_fx_skip_on_input(m);
                     if (!release && !(mb & 32) && mux_sliding(m)) mux_slide_stop(m);
                     if (m->prompt == PROMPT_END) {
                         if (!release && (mb & 99) == 0) mux_end_click(m, my - 1, mx - 1);
@@ -368,6 +366,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 }
                 continue;
             }
+            mux_fx_skip_on_input(m);
             if (m->pn.choice.owner) {
                 mux_zone_panel_key(m, s, k);
                 continue;

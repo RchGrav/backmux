@@ -322,7 +322,7 @@ mod tests {
         drop(writer);
 
         let cancel = crate::acp::probe::CancelPipe::new().unwrap();
-        let mut cat = Catalog::open(&store, &work, &cancel, false).unwrap();
+        let mut cat = Catalog::open(&store, &work, &cancel).unwrap();
         cat.scan(&store, Some("terminal"), None);
         assert_eq!(cat.sessions.len(), 1);
         assert_eq!(cat.sessions[0].id, format!("terminal:{term_id}"));

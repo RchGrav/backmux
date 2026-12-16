@@ -105,7 +105,7 @@ impl Drop for CancelPipe {
 }
 
 /// Event-driven 1-slot semaphore backed by a 1-byte cloexec pipe so parallel
-/// probe threads serialize C sandbox spawns while honoring BOTH `deadline` and
+/// probe threads serialize adapter spawns while honoring BOTH `deadline` and
 /// `CancelPipe` via `poll(2)` (zero polling, instant Esc wake).
 pub(crate) struct SpawnGate {
     read_fd: RawFd,

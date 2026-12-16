@@ -18,7 +18,7 @@ use std::sync::Arc;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
-    backmux_mcp_bridge_config, backmux_mcp_server_config_with_role, InitializeParams, JsonRpcId,
+    backmux_mcp_server_config_with_role, InitializeParams, JsonRpcId,
     JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams,
     ACP_LEGACY_VERSION, ACP_PROTOCOL_VERSION, ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
@@ -127,24 +127,10 @@ fn build_mcp_servers(
     configured_bin: Option<&str>,
     host: Option<&str>,
     broker_id: &str,
-    sandboxed: bool,
-    mcp_bridge_sock: Option<&str>,
     role: Option<&str>,
 ) -> Vec<McpServerConfig> {
     match resolve_backmux_bin(configured_bin, host) {
-        Some(abs_bin) => match mcp_bridge_sock {
-            Some(sock) => vec![backmux_mcp_bridge_config(&abs_bin, sock)],
-            None if sandboxed => {
-                eprintln!(
-                    "backmux: warning: MCP bridge unavailable for sandboxed ACP broker {broker_id}; \
-                     refusing --session fallback"
-                );
-                Vec::new()
-            }
-            None => vec![backmux_mcp_server_config_with_role(
-                &abs_bin, broker_id, role,
-            )],
-        },
+        Some(abs_bin) => vec![backmux_mcp_server_config_with_role(&abs_bin, broker_id, role)],
         None => {
             eprintln!(
                 "backmux: warning: could not resolve an absolute path for backmux; \
@@ -198,8 +184,6 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     host: Option<&str>,
     broker_id: &str,
     cwd: &str,
-    sandboxed: bool,
-    mcp_bridge_sock: Option<&str>,
     custom: Option<&str>,
     role: Option<&str>,
     system_binding: bool,
@@ -247,11 +231,11 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     let protocol_version = support.version;
 
     let mut mcp_servers = if support.stdio {
-        build_mcp_servers(configured_bin, host, broker_id, sandboxed, mcp_bridge_sock, role)
+        build_mcp_servers(configured_bin, host, broker_id, role)
     } else {
         Vec::new()
     };
-    if system_binding && host.is_none() && !sandboxed && mcp_bridge_sock.is_none() {
+    if system_binding && host.is_none() {
         for server in &mut mcp_servers {
             server
                 .args

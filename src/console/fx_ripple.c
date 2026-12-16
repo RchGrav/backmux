@@ -2,11 +2,9 @@
  * drops a pebble where it was typed.
  *
  * Rings spread from each drop, cross and pass through each other, reflect
- * from the screen's edges, and fade. Each cell
- * shows the cell its light comes from through the water: one shifted down
- * the slope of the surface under it. The slope also shades the cell, light
- * where the surface faces the upper left and dark where it faces away, so
- * the rings read as raised glass.
+ * from the screen's edges, and fade. Each cell keeps its character in place
+ * while the slope shades the cell, light where the surface faces the upper
+ * left and dark where it faces away, so the rings read as raised water.
  *
  * How: the classic two-buffer wave: each step a point's new height is half
  * the sum of its four neighbors minus its height a step ago, a little
@@ -24,7 +22,6 @@
 #define DAMPING 0.982f
 #define DROP_DEPTH 5.0f
 #define DROP_RADIUS 2.2f /* in points */
-#define BEND 1.1f        /* cells of shift for a slope of 1 */
 #define STILL 0.02f      /* below this height everywhere the water is still */
 
 static const struct fx_rgb SHINE = {0xd8, 0xf0, 0xff}, DEEP = {0x00, 0x08, 0x14};
@@ -143,31 +140,17 @@ void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct bac
             }
             if (fabsf(gx) + fabsf(gy) < 0.01f) continue;
             /* Several keys can land at one cursor position in a single
-             * frame. Limit refraction without clipping the wave itself. */
+             * frame. Limit slope strength without clipping the wave itself. */
             float scale = fade / (1.0f + 0.58f * (fabsf(gx) + fabsf(gy)));
             gx *= scale;
             gy *= scale;
-            int sc = c + fx_round(gx * BEND), sr = r + fx_round(gy * BEND / FX_ASPECT);
-            sc = sc < 0 ? 0 : sc >= f->cols ? f->cols - 1 : sc;
-            sr = sr < 0 ? 0 : sr >= f->rows ? f->rows - 1 : sr;
-            if (cover && cover[(size_t)sr * f->cols + sc] < 128) continue;
-            const struct backmux_cell *src = fx_get(in, sr, sc);
-            if (src->width == 0 && sc > 0) src = fx_get(in, sr, sc - 1);
             float light = -(gx * 0.6f + gy * 0.8f) * 0.6f; /* the surface facing the upper left is lit */
-            if (cover && src->width == 2 && (c + 1 == f->cols || cover[i + 1] < 128)) continue;
-            bool moved = sr != r || sc != c;
-            if (moved || f->ops == &fx_ripple_ops) fx_place(out, r, c, src);
-            for (int k = 0; k < src->width && c + k < f->cols; k++) { /* a wide character moves whole */
-                struct backmux_cell *d = fx_at(out, r, c + k);
-                if (moved && f->ops == &fx_storm_ops)
-                    fx_submerge(f, d, cover ? fade * cover[i + k] / 255.0f : fade);
-                if (light > 0.0f) {
-                    float crest = fx_smoothstep(0.08f, 0.48f, light);
-                    struct fx_rgb hue = fx_lerp((struct fx_rgb){48, 155, 209}, SHINE, crest);
-                    fx_light(f, d, hue, fx_clamp01(light * 1.4f), fx_clamp01(light * 0.24f + crest * 0.14f));
-                } else fx_tint(f, d, DEEP, fx_clamp01(-light * 0.9f), fx_clamp01(-light * 0.8f));
-            }
-            if (src->width == 2) c++;
+            struct backmux_cell *d = fx_at(out, r, c);
+            if (light > 0.0f) {
+                float crest = fx_smoothstep(0.08f, 0.48f, light);
+                struct fx_rgb hue = fx_lerp((struct fx_rgb){48, 155, 209}, SHINE, crest);
+                fx_light(f, d, hue, fx_clamp01(light * 1.4f), fx_clamp01(light * 0.24f + crest * 0.14f));
+            } else fx_tint(f, d, DEEP, fx_clamp01(-light * 0.9f), fx_clamp01(-light * 0.8f));
         }
 }
 

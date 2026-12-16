@@ -1,6 +1,7 @@
 /* console/mux_bar.c - the bar along the bottom: its items, how they shorten
  * and drop on a narrow terminal, and what a click on each does. */
 #include "mux.h"
+#include "mux_fx.h"
 
 /* ---- the bar -------------------------------------------------------------
  * Every item has a full and a short form and a rank. When the terminal is
@@ -26,7 +27,11 @@ static int bar_width(const struct bar_item *it, int n) {
     return w;
 }
 
-void mux_draw_bar(struct mux *m) {
+static struct fx *world_fx(struct mux *m) {
+    return m->fx ? m->fx->world->fx : NULL;
+}
+
+static void draw_bar(struct mux *m, bool try_drain) {
     int row = m->trows - 1;
     comp_fill(m->comp, row, 0, m->tcols, &ST_BAR);
     struct bar_item it[MUX_BAR_ITEMS];
@@ -106,6 +111,11 @@ void mux_draw_bar(struct mux *m) {
         char *o = b->full;
         for (int k = 0; k < 2; k++) o += backmux_utf8_encode(0x2800 + dots[k], o, 4);
         *o = '\0';
+    }
+    struct bar_item *drain = NULL;
+    if (try_drain) {
+        drain = ITEM(0, 7, &ST_BAR, BA_DRAIN);
+        strcpy(drain->full, FX_DRAIN_LABEL);
     }
     /* Fit the controls first so changing the active process or starting
      * a recording cannot move the buttons. */
@@ -196,6 +206,15 @@ void mux_draw_bar(struct mux *m) {
         recording->gone = false;
         recording->gone = bar_width(it, n) > m->tcols;
     }
+    if (drain && !drain->gone) {
+        int left = 1;
+        for (struct bar_item *a = it; a < drain; a++)
+            if (!a->gone) left += 1 + mux_text_cols(a->use_brief ? a->brief : a->full);
+        if (!fx_drain(world_fx(m), left, false, NULL)) {
+            draw_bar(m, false);
+            return;
+        }
+    }
     /* left from the left edge, right against the right one, the middle
      * centered between them */
     int wl = 0, wm = 0, wr = 0, cl = 0, cm = 0, cr = 0;
@@ -215,11 +234,20 @@ void mux_draw_bar(struct mux *m) {
         if (it[i].gone) continue;
         const char *t = it[i].use_brief ? it[i].brief : it[i].full;
         int g = it[i].group, w = mux_text_cols(t);
-        mux_put(m, row, x[g], w, t, it[i].st);
+        if (it[i].act == BA_DRAIN) {
+            struct backmux_cell cells[BM_DRAIN_WIDTH];
+            fx_drain_cells(world_fx(m), cells);
+            struct backmux_snapshot bar = {.rows = 1, .cols = BM_DRAIN_WIDTH, .cells = cells};
+            comp_blit(m->comp, &bar, row, x[g], 1, w);
+        } else mux_put(m, row, x[g], w, t, it[i].st);
         if (it[i].act != BA_NONE && m->nhits < MUX_BAR_ITEMS)
             m->hits[m->nhits++] = (struct bar_hit){x[g], x[g] + w, it[i].act};
         x[g] += w + 1;
     }
+}
+
+void mux_draw_bar(struct mux *m, bool effects) {
+    draw_bar(m, effects && m->fx && world_fx(m) && m->fx->world->kind == FX_STORM);
 }
 
 /* A button on the bar: what its key does. */
@@ -228,6 +256,10 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
     m->help = false;
     m->dirty = true;
     switch (act) {
+    case BA_DRAIN:
+        for (int i = 0; i < m->nhits; i++)
+            if (m->hits[i].act == BA_DRAIN) fx_drain(world_fx(m), m->hits[i].x0, true, NULL);
+        return;
     case BA_TTY: case BA_SCROLL: case BA_ENDED:
         m->fl = FL_NONE;
         mux_open_floater(m, FL_MANAGER);
@@ -260,7 +292,7 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
     case BA_SLIDE: /* pane slides and movements on or off, kept in config */
         g_slide = !g_slide;
         if (!g_slide) mux_slide_stop(m);
-        if (backmux_console_home()) (void)backmux_settings_put(backmux_console_home(), "slide", g_slide ? "on" : "off");
+        mux_fx_save_key(m, "slide", g_slide ? "on" : "off");
         return; /* the button shows on or off: no notice repeats it */
     case BA_HELP: /* shows keyboard help, or closes it when it is shown */
         if (help_was_shown) return;

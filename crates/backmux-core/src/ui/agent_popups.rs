@@ -69,7 +69,7 @@ impl AgentPane {
 
     pub(crate) fn finish_picker_action(&mut self, act: PickerAction) -> Vec<TranscriptEntry> {
         match act {
-            PickerAction::Routed(id,route) => self.launch_broker(&id,&route.command(),None,false),
+            PickerAction::Routed(id, route) => self.launch_broker(&id, &route.command(), None),
             PickerAction::Resume => self.open_resume_picker(),
             PickerAction::Stay => Vec::new(),
             PickerAction::Close => {
@@ -104,7 +104,7 @@ impl AgentPane {
             PickerAction::Start { harness, notice } => {
                 let mut out: Vec<TranscriptEntry> =
                     notice.into_iter().map(TranscriptEntry::Notice).collect();
-                out.extend(self.launch_broker(&harness, &[], None, false));
+                out.extend(self.launch_broker(&harness, &[], None));
                 out
             }
         }
@@ -251,12 +251,11 @@ impl AgentPane {
 
     /// `/permissions [ask|allow-all|<policy>]`.
     pub fn permissions_command(&mut self, args: &[String]) -> Vec<TranscriptEntry> {
-        let Some((session, _)) = self.attached.as_ref() else {
+        if self.attached.is_none() {
             return vec![TranscriptEntry::Notice(
                 "No agent is attached. Run /agent to start one.".into(),
             )];
-        };
-        let sandboxed = session.sandboxed;
+        }
         let home = match resolve_home_dir() {
             Ok(h) => h,
             Err(e) => return vec![TranscriptEntry::Notice(e)],
@@ -271,18 +270,16 @@ impl AgentPane {
                         name,
                         allows_any: spec.allows_any_tool(),
                         allows_all: spec.allows_all_tools(),
-                        sandbox_off: spec.sandbox == Some(false),
                     },
                     Err(_) => PolicyPickerItem {
                         name,
                         allows_any: false,
                         allows_all: false,
-                        sandbox_off: false,
                         builtin: false,
                     },
                 })
                 .collect();
-            self.config_picker = Some(ConfigPicker::permissions(&current, sandboxed, items));
+            self.config_picker = Some(ConfigPicker::permissions(&current, items));
             return Vec::new();
         }
         if args.len() > 1 {
@@ -304,45 +301,7 @@ impl AgentPane {
     }
 
     fn apply_policy_choice(&mut self, choice: PolicyChoice) -> Vec<TranscriptEntry> {
-        let Some((session, _)) = self.attached.as_ref() else {
-            return vec![TranscriptEntry::Notice(
-                "No agent is attached. Run /agent to start one.".into(),
-            )];
-        };
-        if !self.explicit_no_sandbox && self.owned_broker.is_some() {
-            if let PolicyChoice::Named(name) = &choice {
-                if let Ok(home) = resolve_home_dir() {
-                    if let Ok(spec) = load_policy(&home, name) {
-                        // An omitted sandbox setting only changes permission answers.
-                        if spec.sandbox.is_some_and(|want| want != session.is_sandboxed()) {
-                            if session.is_turn_running() {
-                                self.pending_policy_restart = Some(name.clone());
-                                return vec![TranscriptEntry::Notice(format!(
-                                    "Switching to '{name}' (temporary for this session) when the current turn ends; press Esc to interrupt now."
-                                ))];
-                            }
-                            return self.restart_with_policy(name);
-                        }
-                    }
-                }
-            }
-        }
         self.with_session(|s| s.set_policy(&choice))
-    }
-
-    pub(crate) fn restart_with_policy(&mut self, policy: &str) -> Vec<TranscriptEntry> {
-        let Some((session, _)) = self.attached.as_ref() else {
-            return Vec::new();
-        };
-        let harness = session.harness().to_string();
-        let cmd = self.last_command.clone();
-        let mut out = vec![TranscriptEntry::Notice(format!(
-            "Restarting {harness} under '{policy}' (temporary for this session; saved default unchanged)…"
-        ))];
-        self.attached = None;
-        self.sync_pane_broker_marker();
-        out.extend(self.launch_broker(&harness, &cmd, Some(policy), false));
-        out
     }
 }
 

@@ -1,6 +1,6 @@
 //! Session config option updates (`session/set_config_option`, legacy v1
-//! `session/set_mode`) and broker permission policy state (`_backmux/set_policy`,
-//! `policy_changed` and `sandboxed`).
+//! `session/set_mode`) and broker permission policy state (`_backmux/set_policy`
+//! and `policy_changed`).
 
 use serde_json::{json, Value};
 
@@ -9,8 +9,6 @@ use super::config_picker::PolicyChoice;
 use super::session::{Effect, Pending, Session};
 use super::session_config::ConfigOptions;
 use super::status::StatusPolicy;
-use crate::acp::policy::load_policy;
-use crate::acp::registry::resolve_home_dir;
 
 pub(crate) fn parse_policy_meta(meta: &Value) -> PolicyChoice {
     match meta["policyMode"].as_str() {
@@ -49,17 +47,10 @@ impl Session {
         &self.policy
     }
 
-    pub fn is_sandboxed(&self) -> bool {
-        self.sandboxed == Some(true)
-    }
-
     pub(crate) fn apply_backmux_meta(&mut self, meta: &Value) {
         self.activity.active.restore(&meta["activities"]);
         self.update_gateway(meta);
         self.policy = parse_policy_meta(meta);
-        if let Some(sb) = meta["sandboxed"].as_bool() {
-            self.sandboxed = Some(sb);
-        }
     }
 
     /// The right side of the status line, from the config options.
@@ -142,9 +133,6 @@ impl Session {
     }
 
     pub(crate) fn on_set_policy_response(&mut self, result: &Value) -> Vec<Effect> {
-        if let Some(sb) = result["sandboxed"].as_bool() {
-            self.sandboxed = Some(sb);
-        }
         let next = match result["mode"].as_str() {
             Some("allow_all") => PolicyChoice::AllowAll,
             Some("named") => result["policyName"]
@@ -162,9 +150,6 @@ impl Session {
         event: &Value,
         replayed: bool,
     ) -> Vec<TranscriptEntry> {
-        if let Some(sb) = event["sandboxed"].as_bool() {
-            self.sandboxed = Some(sb);
-        }
         let next = match event["mode"].as_str() {
             Some("allow_all") => PolicyChoice::AllowAll,
             Some("named") => event["policyName"]
@@ -184,30 +169,9 @@ impl Session {
             ))];
         }
         let msg = match next {
-            _ if self.sandboxed.is_none() => {
-                format!("Permissions: {}. Sandbox status unknown.", next.label())
-            }
             PolicyChoice::Ask => "Permissions: ask.".to_string(),
-            PolicyChoice::AllowAll if self.is_sandboxed() => "Permissions: allow-all.".to_string(),
-            PolicyChoice::AllowAll => {
-                "Permissions: allow-all. Warning: this agent is not sandboxed.".to_string()
-            }
-            PolicyChoice::Named(name) if self.is_sandboxed() => format!("Permissions: policy {name}."),
-            PolicyChoice::Named(name) => {
-                let spec = resolve_home_dir()
-                    .ok()
-                    .and_then(|home| load_policy(&home, &name).ok());
-                let allows_any = spec.as_ref().is_some_and(|s| s.allows_any_tool());
-                if spec.as_ref().is_some_and(|s| s.sandbox == Some(false)) {
-                    format!("Permissions: policy {name}. This agent is not sandboxed, as the policy sets.")
-                } else if allows_any {
-                    format!(
-                        "Permissions: policy {name}. Warning: this agent is not sandboxed; allow rules ask instead and sandbox settings do not apply."
-                    )
-                } else {
-                    format!("Permissions: policy {name}. Note: this agent is not sandboxed.")
-                }
-            }
+            PolicyChoice::AllowAll => "Permissions: allow-all.".to_string(),
+            PolicyChoice::Named(name) => format!("Permissions: policy {name}."),
         };
         vec![TranscriptEntry::Notice(msg)]
     }
@@ -248,16 +212,16 @@ mod tests {
         let mut s = Session::new(target);
         let _ = s.start();
         let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 1, "result": {
-            "protocolVersion": 2, "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 1, "sandboxed": false}}
+            "protocolVersion": 2, "_meta": {"backmux": {"role": "controller", "sessionId": "s1", "clientId": 1}}
         }}));
         let on_join = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {
-            "sessionId": "s1", "_meta": {"backmux": {"role": "controller", "policyMode": "ask", "sandboxed": false}}
+            "sessionId": "s1", "_meta": {"backmux": {"role": "controller", "policyMode": "ask"}}
         }}));
         assert!(sends(&on_join).iter().any(|m| m["method"] == "_backmux/set_policy" && m["params"]["mode"] == "allow_all"));
-        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"mode": "allow_all", "policyName": "allow-all", "sandboxed": false}}));
+        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 3, "result": {"mode": "allow_all", "policyName": "allow-all"}}));
 
         let _ = s.set_policy(&PolicyChoice::Ask);
-        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"mode": "ask", "policyName": null, "sandboxed": false}}));
+        let _ = feed(&mut s, json!({"jsonrpc": "2.0", "id": 4, "result": {"mode": "ask", "policyName": null}}));
 
         let _ = feed(&mut s, json!({"jsonrpc": "2.0", "method": "_backmux/event", "params": {
             "sessionId": "s1", "replayed": false, "event": {"type": "controller_changed", "controller": 9, "controllerName": "bob"}

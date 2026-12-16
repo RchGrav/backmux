@@ -112,7 +112,8 @@ static void state_text(const struct mux *m, size_t row, bool letter, char *out, 
                        : kind == PK_TTY || kind == PK_SCROLL ? "Running"
                        : kind == PK_ENDED ? (g->items[row].lost ? "Lost" : "Ended")
                        : kind == MUX_MANAGER_LAYOUT ? "Layout"
-                       : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(m, g->items[row].name) : "No record";
+                       : kind == MUX_MANAGER_REMOTE ? mux_manager_remote_state(m, g->items[row].name)
+                       : g->items[row].recording ? "Recording" : "Log";
     if (place[0]) snprintf(out, size, "%s", letter ? "P" : place);
     else snprintf(out, size, "%.*s", letter ? 1 : kind == MUX_MANAGER_REMOTE ? 11 : 9, word);
 }
@@ -181,7 +182,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (g->renaming) KEY("Enter", "Rename");
         else if (g->tab == TAB_REMOTES) KEY("n", "New machine");
     } else if (g->removing) {
-        KEY("d", mux_manager_on_layout(m) ? "Delete" : "Remove");
+        KEY("Del", mux_manager_on_remote(m) ? "Remove" : "Delete");
     } else if (mux_manager_on_layout(m) && g->items[g->selected].machine[0]) { /* a linked machine's */
         KEY("Enter", "Load here"), KEY("e", "Edit"), KEY("n", "New layout");
     } else if (mux_manager_on_layout(m)) {
@@ -206,7 +207,9 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         char place[16];
         bool kept;
         bool visible = pane_place(m, item->id, place);
-        const char *enter = mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
+        const char *enter = g->attach_here && g->tab == TAB_RUNNING
+                            ? (kind == PK_TTY || !item->machine[0] ? "Attach here" : NULL)
+                            : mux_manager_tagged(g, item->id) && mux_manager_tag_count(g) > 1 ? "Open tagged"
                             : !mux_manager_enter_opens(m) ? (g->run_count ? "Play" : NULL)
                             : kind == PK_SCROLL && g->detail.acp && !strcmp(g->detail.id, item->id)
                                 ? (!place[0] ? "Attach agent" : visible ? "Select pane" : "Move here")
@@ -217,6 +220,7 @@ static void draw_footer(struct mux *m, int y, int x, int width) {
         if (g->column != COL_NAME && mux_manager_cell(g, g->selected, g->column, &kept)) KEY("Space", "Toggle");
         if (enter) KEY("Enter", enter);
         if (g->column == COL_NAME) KEY("Space", "Tag");
+        if (!item->machine[0]) KEY("Del", "Delete");
         if (item->has_record) KEY("e", "Edit");
         if ((item->recording || item->machine[0]) && strcmp(enter ? enter : "", "Play")) KEY("p", "Play");
         if (item->recording || item->log) KEY("x", "Export");
@@ -457,7 +461,13 @@ void mux_manager_draw(struct mux *m, struct comp_want *want) {
     int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, inner = w - 4;
     char title[ALIAS_MAX_LEN + 40], text[560];
     if (g->filter[0] || g->filtering) snprintf(title, sizeof(title), "Record Manager \u00b7 filter %s", g->filter);
-    else snprintf(title, sizeof(title), "Record Manager");
+    else if (g->attach_here && g->tab == TAB_RUNNING)
+        snprintf(title, sizeof(title), "Record Manager · Attach here %s", g->here_place);
+    else if (m->comp_cap && w >= 45) {
+        int mode = bm_comp_capture_mode(m->comp_cap);
+        const char *state = mode == 2 ? "Screen + effects" : mode == 1 ? "Screen" : "Off";
+        snprintf(title, sizeof(title), "Record Manager · R Capture %s", state);
+    } else snprintf(title, sizeof(title), "Record Manager");
     mux_draw_frame(m, y, x, h, w, title, NULL);
     g->box_x = x, g->box_y = y, g->box_w = w, g->box_h = h;
     struct grid grid = grid_of(g, x + 2, inner);

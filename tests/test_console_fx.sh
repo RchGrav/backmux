@@ -48,6 +48,17 @@ if "$BM" config set fx-kill vortex >/dev/null 2>&1; then fail "fx-kill accepted 
 if "$BM" config set fx-tui burn >/dev/null 2>&1; then fail "fx-tui accepted invalid value"; fi
 if "$BM" config set fx-weather storm >/dev/null 2>&1; then fail "fx-weather accepted invalid value"; fi
 
+for point in 91,0 30,181 30 nan,42; do
+  if "$BM" config set fx-location "$point" >/dev/null 2>&1; then fail "Accepted $point"; fi
+done
+"$BM" config set fx-location 40,-75 >/dev/null
+[ "$("$BM" config get fx-location)" = 40.0000,-75.0000 ] || fail "Location"
+"$BM" config set fx-location auto >/dev/null
+[ "$("$BM" config get fx-location)" = auto ] || fail "Automatic location"
+"$BM" config unset fx-location >/dev/null
+# Keep the console test independent of external services.
+"$BM" config set fx-location off >/dev/null
+
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard skipped failed"
 
 if "$BM" config set fx-speed medium >/dev/null 2>&1; then fail "fx-speed accepted medium"; fi
@@ -71,7 +82,7 @@ done
 "$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Missing speed slider"
 "$BM" send fxhost --mouse click,75,16 -k Right
 "$BM" wait fxhost --match '500% ━━━━━━━━━━━━━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Maximum speed"
-[ "$("$BM" config get fx-speed)" = 500 ] || fail "Maximum speed did not persist"
+[ "$("$BM" config get zone1-fx-speed)" = 500 ] || fail "Maximum speed did not persist"
 "$BM" send fxhost --mouse press,62,16 --mouse release,62,16
 "$BM" wait fxhost --regex 'Animation speed +100%' --timeout 5000 >/dev/null || fail "Logarithmic midpoint"
 "$BM" send fxhost -k Right
@@ -80,11 +91,11 @@ done
 "$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Midpoint knob"
 "$BM" send fxhost --mouse press,75,16 --mouse drag,49,16 --mouse release,49,16
 "$BM" wait fxhost --regex 'Animation speed +20%' --timeout 5000 >/dev/null || fail "Speed slider drag"
-[ "$("$BM" config get fx-speed)" = 20 ] || fail "Speed drag did not persist"
+[ "$("$BM" config get zone1-fx-speed)" = 20 ] || fail "Speed drag did not persist"
 "$BM" send fxhost --keys 'Left Right Right Right'
 "$BM" wait fxhost --regex 'Animation speed +29%' --timeout 5000 >/dev/null || fail "Speed keys"
 "$BM" send fxhost -k Enter
-[ "$("$BM" config get fx-speed)" = 29 ] || fail "Speed keys"
+[ "$("$BM" config get zone1-fx-speed)" = 29 ] || fail "Speed keys"
 if "$BM" config get slide >/dev/null 2>&1; then fail "Ctrl-Space p changed slide"; fi
 
 # 3. Effects menu (prefix + e): Active pane gated by Special effects Off -> On.
@@ -95,7 +106,7 @@ seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
 "$BM" wait fxhost --match 'aurora' --timeout 5000 >/dev/null || fail "missing aurora preview"
 seq="$("$BM" send fxhost --seq --keys "Up Right")"
 "$BM" wait fxhost --since "$seq" --regex 'Animation speed +33%' --timeout 5000 >/dev/null || fail "speed menu"
-[ "$("$BM" config get fx-speed)" = 33 ] || fail "speed menu did not save the change"
+[ "$("$BM" config get zone1-fx-speed)" = 33 ] || fail "speed menu did not save the change"
 "$BM" send fxhost --keys "Left Down"
 # Attempting to enable ripple while Special effects is Off must keep Active pane off.
 "$BM" send fxhost --keys "Down Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
@@ -106,7 +117,8 @@ fi
 # Toggle Special effects On, then enable ripple on Active pane.
 seq="$("$BM" send fxhost --seq --keys "Up Up Up Up Up Up Enter")" || fail "toggle Special effects On failed"
 "$BM" wait fxhost --since "$seq" --regex 'Special effects[[:space:]]+On' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Special effects did not toggle On"; }
-[ "$("$BM" config get fx)" = "on" ] || fail "fx not persisted as on"
+"$BM" wait fxhost --match '(clock)' --timeout 3000 >/dev/null || fail "Missing local clock"
+[ "$("$BM" config get zone1-fx)" = "on" ] || fail "fx not persisted as on"
 if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wrote slide"; fi
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
@@ -118,7 +130,19 @@ for effect in storm snow sand sun flock Off ripple; do
 done
 seq="$("$BM" send fxhost --seq --keys "Down Left")"
 "$BM" wait fxhost --since "$seq" --match disintegrate --timeout 5000 >/dev/null || fail "missing disintegrate preview"
-"$BM" send fxhost --keys "Right Up"
+# At 29%, Aurora runs for about four seconds. A second preview can
+# start immediately from the same row. Escape returns to the menu.
+seq=$("$BM" send fxhost --keys "Right Enter" --seq)
+"$BM" wait fxhost --since "$seq" --match Records --timeout 2000 >/dev/null || fail "Preview did not hide the menu"
+if "$BM" peek fxhost | grep -q "Special effects"; then fail "Menu covered the preview"; fi
+"$BM" wait fxhost --regex 'Active pane +ripple' --timeout 6500 >/dev/null || fail "Preview lost ripple or the menu"
+seq=$("$BM" send fxhost --keys "Left Enter" --seq)
+"$BM" wait fxhost --since "$seq" --match Records --timeout 2000 >/dev/null || fail "Second preview did not start"
+"$BM" send fxhost -k Escape
+"$BM" wait fxhost --match disintegrate --timeout 3000 >/dev/null || fail "Lost preview selection"
+"$BM" peek fxhost | grep -Eq 'Active pane +ripple' || fail "Interrupted preview lost ripple"
+"$BM" send fxhost --keys "Down Right Right Right Right Right Right Right Right Right Right"
+"$BM" wait fxhost --regex 'Animation speed +100%' --timeout 3000 >/dev/null || fail "Restore speed"
 
 
 "$BM" send fxhost -k Escape >/dev/null || fail "Esc close failed"
@@ -149,6 +173,30 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 "$BM" send fxhost --text 'exit' -k Enter >/dev/null || fail "exit fxhost failed"
 "$BM" wait fxhost --exit --timeout 8000 >/dev/null || fail "fxhost did not exit cleanly"
 
+# 5. Click opposite ends of the seven-column outlet. The two maps
+# immediately before it stay in place while the label disappears.
+"$BM" detach --name drainhost --size 120 30 -- "$BM" shell /bin/sh
+"$BM" wait drainhost --match Records --timeout 8000
+"$BM" send drainhost -k C-Space e
+"$BM" wait drainhost --match 'Special effects' --timeout 5000
+"$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right'
+"$BM" wait drainhost --regex 'Active pane +storm' --timeout 5000
+"$BM" send drainhost -k Escape
+"$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain"
+bar=$("$BM" peek drainhost --ruler | tail -1)
+buttons=${bar#*|}
+before=${buttons%% DRAIN *}
+left=${#before}
+maps=${before: -6}
+seq=$("$BM" send drainhost --seq --mouse "click,$left,29")
+"$BM" wait drainhost --since "$seq" --regex "$maps"'.[^D]' --timeout 4000 ||
+  { "$BM" peek drainhost --ruler >&2; fail "Drain did not open"; }
+if "$BM" peek drainhost | grep -q DRAIN; then fail "Drain stayed closed"; fi
+seq=$("$BM" send drainhost --seq --mouse "click,$((left + 6)),29")
+"$BM" wait drainhost --since "$seq" --match DRAIN --timeout 4000 || fail "Drain did not close"
+"$BM" send drainhost --text exit -k Enter
+"$BM" wait drainhost --exit --timeout 8000 >/dev/null
+
 # 6. Attach key passthrough, Record Manager placement with fx-kill on, and
 #    detach crt-off preserving unread stdin typed DURING the exit animation.
 "$BM" config set fx-speed fast >/dev/null || fail "set fx-speed fast failed"
@@ -169,7 +217,7 @@ seq="$("$BM" send outer --seq -k C-Space r)" || fail "open Record Manager failed
 "$BM" send outer -k Enter >/dev/null || fail "attach target_proc failed"
 "$BM" wait outer --match 'TARGET_READY' --timeout 5000 >/dev/null || { "$BM" peek outer >&2; fail "Record Manager attach onto single idle shell failed"; }
 
-# Detach via prefix + x (starts ~625 ms crt-off animation); once crt-off is
+# Detach via prefix + x (starts the crt-off animation); once crt-off is
 # running, type a marker command for the outer shell DURING the animation and
 # verify TCSADRAIN preserves it for the outer shell.
 MARKER="$TEST_ROOT/outer_kept_marker"

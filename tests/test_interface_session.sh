@@ -138,7 +138,7 @@ expect ui-a 'idle · watching'
 
 # The native API client keeps its broker attachment across slash commands.
 # Cancellation releases the client for the next turn.
-api_id=$("$BM" acp --serve --no-sandbox --name example -- python3 "$ROOT/tests/fake_acp_v2.py")
+api_id=$("$BM" acp --serve --name example -- python3 "$ROOT/tests/fake_acp_v2.py")
 "$BM" detach --name ui-api --size 80 24 -- "$BM" interface >/dev/null
 expect ui-api 'idle · no agent'
 "$BM" send ui-api '/provider list' --enter

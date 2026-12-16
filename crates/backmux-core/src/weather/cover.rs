@@ -6,7 +6,6 @@ use super::{Pool, FULL};
 pub(super) struct Water {
     depth: *const f32,
     cover: *const u8,
-    full: u8,
 }
 
 impl Pool {
@@ -56,7 +55,6 @@ impl Pool {
         Water {
             depth: self.depth.as_ptr(),
             cover: self.cover.as_ptr(),
-            full: full as u8,
         }
     }
 }
@@ -75,7 +73,7 @@ mod tests {
             p.add(7, x, if (4..20).contains(&x) { 12. } else { 16. });
         }
         p.step(24, 8, &mask);
-        assert_eq!(p.frame(&mask).full, 0);
+        p.frame(&mask);
         assert_eq!(p.cover[6 * 12 + 6], 255);
         assert_eq!(p.depth[6 * 24 + 12], 0.);
         mask.rotate_left(12);

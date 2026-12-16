@@ -121,7 +121,7 @@ pub unsafe extern "C" fn bm_mcp_run_server(
             vault_path,
             expose,
             backmux_bin,
-            caller_sandbox: crate::mcp::bridge::CallerSandboxPolicy {
+            caller_sandbox: crate::api::CallerSandboxPolicy {
                 launch_policy_name: (cfg_ref.sandbox_admin != 0
                     && std::env::var_os("BACKMUX_MCP_BOUND").is_some())
                 .then(|| "system".to_string()),
@@ -313,35 +313,6 @@ pub unsafe extern "C" fn bm_mcp_registry_remove(
         };
         match McpRegistry::unregister(&path, name_str) {
             Ok(_) => BM_OK,
-            Err(e) => {
-                write_error(err, err_cap, &e.to_string());
-                mcp_status(&e)
-            }
-        }
-    })
-}
-
-/// Runs the stdio <-> Unix socket MCP bridge client (`backmux mcp --bridge <path>`).
-///
-/// # Safety
-/// `sock_path` and `err` (if non-null) must be valid pointers.
-#[no_mangle]
-pub unsafe extern "C" fn bm_mcp_run_bridge(
-    sock_path: *const c_char,
-    err: *mut c_char,
-    err_cap: usize,
-) -> c_int {
-    ffi_catch_status(err, err_cap, || {
-        clear_error(err, err_cap);
-        let path_str = match cstr_to_str(sock_path, "sock_path") {
-            Ok(s) => s,
-            Err(e) => {
-                write_error(err, err_cap, &e.to_string());
-                return status_of(&e);
-            }
-        };
-        match crate::mcp::bridge::run_mcp_bridge_client(std::path::Path::new(path_str)) {
-            Ok(()) => BM_OK,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
                 mcp_status(&e)

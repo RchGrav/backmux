@@ -366,7 +366,7 @@ def workspace():
 def agents():
     harness = Path(__file__).resolve().with_name("fake_acp_agent.py")
     sessions = Path.home() / "unsupported.jsonl"
-    broker = cli("acp", "--serve", "--no-sandbox", "--name", "reviewer",
+    broker = cli("acp", "--serve", "--policy", "ask", "--name", "reviewer",
                  "--system-prompt", "Review changes.", "--", "python3", str(harness),
                  "--sessions", str(sessions))
     assert action("agent.attach", broker=broker)["data"]["session"] == "fake-session-1"
@@ -411,7 +411,7 @@ def agents():
 
 def preview_sessions():
     harness = Path(__file__).resolve().with_name("fake_acp_v2.py")
-    broker = cli("acp", "--serve", "--no-sandbox", "--name", "preview", "--", "python3", str(harness))
+    broker = cli("acp", "--serve", "--name", "preview", "--", "python3", str(harness))
     try:
         action("agent.attach", broker=broker)
         status = action("agent.status", broker=broker)["data"]
@@ -504,13 +504,13 @@ def administration():
     else:
         assert console["transport"] == "fifo", console
         assert console["reason"] == ("fifo_requested" if FIFO_REQUESTED else "socket_denied"), console
-        result = admin.action("sandbox.launch", kind="agent", policy="system", expect="error",
-                              launch=dict(name="bound", command=["/bin/true"]))
+        result = admin.action("agent.start", policy="system", expect="error",
+                              name="bound", command=["/bin/true"])
         assert "sockets are unavailable, so no ACP broker can start" in result["error"]["message"], result
         assert "bound" not in cli("list"), "failed launch left a process record"
     assert identity["sandbox_admin"] and identity["mcp_euid"] == os.geteuid()
     assert admin.action("policy.show", name="system")["data"]["origin"] == "builtin"
-    admin.action("policy.save", name="demo", text="sandbox on\npermission default allow\n")
+    admin.action("policy.save", name="demo", text="skip_permissions on\npermission default allow\n")
     assert admin.action("policy.show", name="demo")["data"]["origin"] == "file"
     admin.action("policy.rm", name="demo")
     if CAN_BROKER:
@@ -520,7 +520,7 @@ def administration():
         command = ["sh", "-c", 'test -n "$TOKEN" && exec python3 "$@"', "worker",
                    str(harness), "--system-prompts", "--sessions", str(sessions)]
         launch = dict(name="bound", system_prompt="Review changes.", credentials=dict(TOKEN="worker-key"), command=command)
-        job = admin.action("sandbox.launch", kind="agent", policy="system", launch=launch,
+        job = admin.action("agent.start", policy="system", **launch,
                            background=True, expect="accepted")["data"]["id"]
         started = admin.follow(job)
         assert started["status"] == "ok", started
@@ -530,14 +530,10 @@ def administration():
             assert receipt["execution"]["process"] == broker and not receipt["records_exit"], receipt
             observed = admin.linked_action("agent.start", started, "process.observe", "process")["data"]
             assert receipt["execution"] == observed["execution"] and receipt["pid"] == observed["pid"]
-            duplicate = admin.action("sandbox.launch", kind="agent", policy="system",
-                                     launch=launch, expect="error")
+            duplicate = admin.action("agent.start", policy="system",
+                                     **launch, expect="error")
             assert duplicate["error"]["code"] == "name_taken" and not duplicate["data"], duplicate
             assert admin.action("process.observe", target="bound")["data"]["execution"] == receipt["execution"]
-            inspection = admin.action("sandbox.inspect", target="bound")["data"]
-            info = json.loads(cli("info", "--json", broker))
-            assert inspection["target"] == broker and inspection["cwd"] == info["working"]
-            assert inspection["requested"] == info.get("sandbox") and inspection["actual"] is None
             attached = admin.linked_action("agent.start", started, "agent.attach", "process")
             assert attached["data"]["session"] != broker, attached
             admin.action("agent.clear", broker=broker)
@@ -554,7 +550,7 @@ def administration():
         finally:
             cli("end", broker)
             cli("secret", "rm", "worker-key")
-    admin.action("policy.save", name="system", text="sandbox on\n")
+    admin.action("policy.save", name="system", text="skip_permissions on\n")
     try:
         admin.invalid(action="policy.list")
         assert not admin.action("access.self")["data"]["sandbox_admin"]

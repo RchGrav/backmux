@@ -1,6 +1,6 @@
-//! Broker permission policy evaluation, auto-answering, unsandboxed safety
-//! rules, no-controller denial, live switching (`_backmux/set_policy`),
-//! and `allow_all` revert on controller detach.
+//! Broker permission policy evaluation, auto-answering, no-controller denial,
+//! live switching (`_backmux/set_policy`), and `allow_all` revert on controller
+//! detach.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -9,16 +9,15 @@ use serde_json::{json, Value};
 
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventDir;
-use crate::acp::policy::{load_policy, named_decision, BrokerPolicy, PermissionDecision, ToolKind};
+use crate::acp::policy::{load_policy, BrokerPolicy, PermissionDecision, ToolKind};
 use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_READ_ONLY_OBSERVER};
 use crate::acp::server_client::ClientId;
 use crate::acp::server_state::BrokerState;
 
-/// Policy and sandbox metadata passed into `BrokerState::new`.
+/// Policy metadata passed into `BrokerState::new`.
 pub(crate) struct BrokerPolicyOpts {
     pub policy: BrokerPolicy,
     pub home_dir: PathBuf,
-    pub sandboxed: bool,
     pub shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
 }
 
@@ -79,14 +78,9 @@ pub(crate) fn select_permission_outcome(
 }
 
 impl BrokerState {
-    /// Effective decision for `kind` under the current policy; see
-    /// `named_decision` for the rule outside a sandbox.
+    /// Effective decision for `kind` under the current policy.
     pub(crate) fn effective_permission(&self, kind: ToolKind) -> PermissionDecision {
-        match &self.policy {
-            BrokerPolicy::Ask => PermissionDecision::Ask,
-            BrokerPolicy::AllowAll => PermissionDecision::Allow,
-            BrokerPolicy::Named(spec) => named_decision(spec, kind, self.sandboxed),
-        }
+        self.policy.evaluate(kind)
     }
 
     /// Evaluates an incoming `session/request_permission` against `self.policy`
@@ -217,7 +211,6 @@ impl BrokerState {
                 "sessionId": self.session_id,
                 "mode": self.policy.mode_str(),
                 "policyName": pname_val,
-                "sandboxed": self.sandboxed,
                 "reason": "controller_detached",
                 "changedBy": Value::Null,
                 "changedByName": "broker",
@@ -332,7 +325,6 @@ impl BrokerState {
             "sessionId": self.session_id,
             "mode": mode_str,
             "policyName": pname_val,
-            "sandboxed": self.sandboxed,
             "changedBy": client_id,
             "changedByName": self.client_name(client_id),
         }));
@@ -341,16 +333,11 @@ impl BrokerState {
         // the new policy now resolves (and that have a valid outcome). If any
         // write fails (e.g. full agent queue), restore the failed and remaining
         // requests back into `pending_a2c` without losing them.
-        let sandboxed = self.sandboxed;
         let policy_snapshot = self.policy.clone();
         let allow_always_ok = policy_allows_always_fallback(&policy_snapshot);
         let to_answer = self.pending_a2c.drain_matching_permissions(|req| {
             let tool_kind = self.activities.permission_kind(&req.params);
-            let decision = match &policy_snapshot {
-                BrokerPolicy::Ask => PermissionDecision::Ask,
-                BrokerPolicy::AllowAll => PermissionDecision::Allow,
-                BrokerPolicy::Named(spec) => named_decision(spec, tool_kind, sandboxed),
-            };
+            let decision = policy_snapshot.evaluate(tool_kind);
             decision != PermissionDecision::Ask
                 && select_permission_outcome(decision, req.params.get("options"), allow_always_ok)
                     .is_some()
@@ -395,7 +382,6 @@ impl BrokerState {
         let result = json!({
             "mode": self.policy.mode_str(),
             "policyName": self.policy.policy_name(),
-            "sandboxed": self.sandboxed,
         });
         self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
         Ok(())

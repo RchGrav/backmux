@@ -9,7 +9,6 @@
 #include "backmux/store.h"
 #include "backmux/term.h"
 #include "backmux/output.h"
-#include "backmux/sandbox.h"
 
 static volatile sig_atomic_t g_restart_stop = 0;
 static int g_restart_stop_pipe[2] = {-1, -1};
@@ -155,8 +154,14 @@ _Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_super
                 if (first) supervisor_fail_errno(exec_pipe[1]);
                 _exit(125);
             }
-            backmux_sandbox_exec_or_fail(cfg->sandbox_cfg, first ? exec_pipe[1] : -1,
-                                         cfg->resolved_exec_path, cfg->launch_argv);
+            execv(cfg->resolved_exec_path, cfg->launch_argv);
+            int e = errno ? errno : EIO;
+            if (first) {
+                (void)backmux_write_all(exec_pipe[1], &e, sizeof(e));
+            } else {
+                fprintf(stderr, "backmux: cannot restart '%s': %s\n", cfg->resolved_exec_path, strerror(e));
+            }
+            _exit(127);
         }
         if (first) {
             close(exec_pipe[1]);

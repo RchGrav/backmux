@@ -1,10 +1,6 @@
 //! Resolve the assignment from the host launch and policy origin. A role,
 //! session ID or tool parameter cannot select the built-in system policy.
-use super::{
-    actions::{strings, Reply},
-    native::Runner,
-    Config,
-};
+use super::{actions::Reply, native::Runner, Config};
 use crate::acp::{
     home::resolve_home_dir,
     policy::{self, ALL_TOOL_KINDS},
@@ -22,7 +18,6 @@ impl Config {
     pub fn system_selected(&self) -> bool {
         self.sandbox_admin
             && self.control
-            && !self.caller_sandbox.sandboxed
             && resolve_home_dir()
                 .and_then(|h| policy::load_policy(&h, "system"))
                 .is_ok_and(|spec| spec.builtin_system)
@@ -59,7 +54,7 @@ fn policies(action: &str, x: &Value) -> Result<Reply, Reply> {
             for kind in ALL_TOOL_KINDS {
                 rules[kind.as_str()] = json!(p.permission_for(kind).as_str())
             }
-            json!({"name":name,"origin":origin(name),"sandbox":p.sandbox,"network":p.network,"read_only":p.read_only,"volumes":p.volumes,"tmpfs":p.tmpfs,"ports":p.ports,"exclude_sections":p.exclude_sections,"skip_permissions":p.skip_permissions,"permissions":rules})
+            json!({"name":name,"origin":origin(name),"skip_permissions":p.skip_permissions,"permissions":rules})
         }
         "policy.save" | "policy.rm" => {
             policy_store::write_override(&home, name, x["text"].as_str()).map_err(error)?;
@@ -74,76 +69,12 @@ impl Runner<'_> {
     pub fn administrative(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
         if !self.config.admin() {
             return Err(error(
-                "The session has no sandbox administration assignment.",
+                "The session has no policy administration assignment.",
             ));
         }
         if name.starts_with("policy.") {
             return policies(name, x);
         }
-        let mut args = vec![];
-        if name == "sandbox.launch" {
-            let agent = x["kind"] == "agent";
-            self.config
-                .action(if agent {
-                    "agent.start"
-                } else {
-                    "process.launch"
-                })
-                .map_err(error)?;
-            let isolation = super::launch::Isolation::from_action(x)?;
-            if !agent {
-                if isolation.sandbox == Some(false) {
-                    return Err(error("Use process.launch to launch without isolation."));
-                }
-                return self.launch_action(&x["launch"], Some(isolation));
-            }
-            if ["network", "volume", "read_only", "tmpfs", "port"]
-                .iter()
-                .any(|k| x.get(k).is_some())
-            {
-                return Err(error(
-                    "Use a named policy for ACP network and filesystem settings.",
-                ));
-            }
-            return self.broker_action(&x["launch"], Some(isolation));
-        }
-        if name == "sandbox.inspect" {
-            let t = x["target"].as_str().unwrap();
-            if t.starts_with('-') || t.contains('@') {
-                return Err(error("Select a local process record."));
-            }
-            let info = self.process_info(t, name)?;
-            return Ok(Reply::ok(
-                json!({"target":info["id"],"cwd":info["working"],"policy":info["policy"],"requested":info["sandbox"],"platform":std::env::consts::OS,"actual":null}),
-            ));
-        }
-        if name == "sandbox.setup" {
-            args.extend(["sandbox".into(), "setup".into()]);
-            if x["print"] == true {
-                args.push("--print".into())
-            }
-            if let Some(bin) = x["bin"].as_str() {
-                args.extend(["--bin".into(), bin.into()])
-            }
-        } else if let Some(op) = name.strip_prefix("network.") {
-            args.extend(["network".into(), op.into()]);
-            if let Some(words) = x.get("args") {
-                args.extend(strings(words))
-            }
-            for key in ["name", "target"] {
-                if let Some(v) = x[key].as_str() {
-                    if v.starts_with('-') || v.contains('@') {
-                        return Err(error("Use a local network and target."));
-                    }
-                    args.push(v.into())
-                }
-            }
-        } else {
-            return Err(error("Unknown administration command."));
-        }
-        let out = self.command(&args, None, name)?;
-        Ok(Reply::ok(
-            json!({"stdout":out.stdout,"stderr":out.stderr,"cli_status":out.code}),
-        ))
+        Err(error("Unknown administration command."))
     }
 }

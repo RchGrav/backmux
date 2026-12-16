@@ -22,7 +22,6 @@ pub(crate) fn start_with_policy<F>(
     id: &str,
     sid: &'static str,
     policy: BrokerPolicy,
-    sandboxed: bool,
     mut on_msg: F,
 ) -> (BrokerHandle, JoinHandle<()>, Arc<Mutex<Vec<Value>>>)
 where
@@ -76,7 +75,6 @@ where
         "/tmp".to_string(),
         policy,
         home.to_path_buf(),
-        sandboxed,
     )
     .unwrap();
     (broker, agent, seen)
@@ -125,7 +123,6 @@ fn named_policy_evaluates_allow_deny_ask_unknown_and_logs_all() {
         "pe1",
         "s-pe",
         BrokerPolicy::Named(spec),
-        true,
         move |m, w| {
             if m["method"] == "session/prompt" {
                 *pending_c.lock().unwrap() = Some(m["id"].clone());
@@ -222,7 +219,6 @@ fn named_policy_evaluates_allow_deny_ask_unknown_and_logs_all() {
     let (_, join_resp) = join(&mut ctrl, 1, "s-pe");
     assert_eq!(join_resp["result"]["_meta"]["backmux"]["policyMode"], "named");
     assert_eq!(join_resp["result"]["_meta"]["backmux"]["policyName"], "mixed");
-    assert_eq!(join_resp["result"]["_meta"]["backmux"]["sandboxed"], true);
 
     ctrl.send(&json!({
         "jsonrpc": "2.0", "id": 2, "method": "session/prompt",
@@ -324,7 +320,6 @@ fn set_policy_switches_live_rejects_invalid_and_resolves_pending() {
         "pl1",
         "s-pl",
         BrokerPolicy::Ask,
-        false,
         move |m, w| {
             if m["method"] == "session/prompt" {
                 *pending_c.lock().unwrap() = Some(m["id"].clone());

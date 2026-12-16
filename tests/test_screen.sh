@@ -102,9 +102,9 @@ test_shell_is_the_persons_screen() {
   "$BACKMUX_TEST_BIN" send sterm --mouse "click,$((c + 1)),$r" || return 1
   wait_gone sterm 'chat ->' || { echo "the name on the bar did not put chat away" >&2; return 1; }
   # the bar hides and comes back
-  "$BACKMUX_TEST_BIN" send sterm -k C-Space -k f || return 1
-  wait_gone sterm ' Info ' || { echo "f did not hide the bar" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send sterm -k C-Space -k f || return 1
+  "$BACKMUX_TEST_BIN" send sterm -k C-Space -k b || return 1
+  wait_gone sterm ' Info ' || { echo "b did not hide the bar" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send sterm -k C-Space -k b || return 1
   "$BACKMUX_TEST_BIN" wait sterm --match ' Info ' --timeout 5000 >/dev/null || return 1
   # the keys, framed
   "$BACKMUX_TEST_BIN" send sterm -k C-Space --text '?' || return 1

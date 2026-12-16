@@ -34,9 +34,6 @@ pub struct PolicyPickerItem {
     pub name: String,
     pub allows_any: bool,
     pub allows_all: bool,
-    /// The policy sets `sandbox off`, so its `allow` rules still allow on an
-    /// unsandboxed agent.
-    pub sandbox_off: bool,
     /// A built-in policy with no file of the same name.
     pub builtin: bool,
 }
@@ -116,19 +113,10 @@ impl ConfigPicker {
     }
 
     /// Opens the `/permissions` picker (`ask`, `allow-all`, and named policies).
-    /// Only describe sandbox behavior when the broker supplied that state.
     pub fn permissions(
         current: &PolicyChoice,
-        sandboxed: Option<bool>,
         policies: Vec<PolicyPickerItem>,
     ) -> Self {
-        let allow_desc = if sandboxed.is_none() {
-            "Allow every tool call. Sandbox status unknown."
-        } else if sandboxed == Some(true) {
-            "Allow every tool call (sandboxed)"
-        } else {
-            "Allows every tool call; this agent is not sandboxed"
-        };
         let mut items = vec![
             (
                 PolicyChoice::Ask,
@@ -138,30 +126,19 @@ impl ConfigPicker {
             (
                 PolicyChoice::AllowAll,
                 "allow-all".to_string(),
-                allow_desc.to_string(),
+                "Allow every tool call".to_string(),
             ),
         ];
         for pol in policies {
-            let desc = if sandboxed.is_none() {
-                "Sandbox status unknown".to_string()
-            } else if sandboxed == Some(true) {
-                if pol.name == "default" {
-                    "Default policy (sandboxed)".to_string()
-                } else if pol.builtin {
-                    "Built-in policy: allows every tool call".to_string()
-                } else {
-                    format!("Policy ~/.config/backmux/policies/{}.txt", pol.name)
+            let desc = if pol.builtin {
+                match pol.name.as_str() {
+                    "default" => "Default policy: auto-approve tool calls".to_string(),
+                    "ask" => "Built-in policy: ask before tool calls".to_string(),
+                    "system" => "Built-in policy: system administration".to_string(),
+                    _ => "Built-in policy".to_string(),
                 }
-            } else if pol.sandbox_off && pol.allows_all {
-                "Not sandboxed, as this policy sets: every tool call allowed".to_string()
-            } else if pol.sandbox_off && pol.allows_any {
-                "Not sandboxed, as this policy sets: allow rules allow".to_string()
-            } else if pol.allows_all {
-                "Not sandboxed: all allow rules ask instead".to_string()
-            } else if pol.allows_any {
-                "Not sandboxed: allow rules ask instead; deny rules still deny".to_string()
             } else {
-                "Not sandboxed: ask/deny rules only (cannot add sandbox)".to_string()
+                format!("Policy ~/.config/backmux/policies/{}.txt", pol.name)
             };
             items.push((PolicyChoice::Named(pol.name.clone()), pol.name, desc));
         }

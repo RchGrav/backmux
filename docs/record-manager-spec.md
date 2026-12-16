@@ -130,6 +130,11 @@ The specification dates from 2026-12-03. The label **(filled in)** marks additio
    state, so nothing kept today becomes removable until the person clears
    it. **(filled in)**
 
+Press Delete twice to kill a running process and erase its row, including
+its log, recording and layout references. Esc cancels the first press.
+On a tagged row, Delete applies to visible tagged rows. Backmux skips
+linked rows and rows with any checked protection.
+
 ## 5. Purge rules
 
 1. `purge` removes ended process records that are not saved, and the logs

@@ -3,7 +3,7 @@ use crate::acp::{
     probe::{agent_accounts, AccountState},
     registry::{resolve_home_dir, AgentAvailability},
 };
-use crate::ui::{first_run_flow::build_probe_sandbox, format_ui::sanitize_agent_text};
+use crate::ui::format_ui::sanitize_agent_text;
 
 impl Browser {
     pub(super) fn check_account(&mut self, entry: &AgentEntry, wake: Option<WakeSender>) {
@@ -16,14 +16,13 @@ impl Browser {
             self.note = "Account check unavailable.".into();
             return;
         };
-        let sandbox = build_probe_sandbox(&home, self.spawner.clone());
         let store = self.store.clone();
         let cwd = self.cwd.clone();
         let entry = entry.clone();
         self.cancel = Some(cancel.clone());
         self.note = "Checking account…   Esc Back".into();
         self.spawn(wake, move || {
-            Reply::Account(agent_accounts(&entry, &store, &cwd, &sandbox, &cancel))
+            Reply::Account(agent_accounts(&entry, &store, &cwd, &home, &cancel))
         });
     }
 
@@ -38,7 +37,6 @@ impl Browser {
             AccountState::Unsupported => "Adapter does not report sign-in",
             AccountState::NeedsAdapter => "Prepare the adapter first",
             AccountState::TimedOut => "Check timed out",
-            AccountState::SandboxUnavailable => "Sandbox unavailable",
             AccountState::Cancelled => "Check cancelled",
             AccountState::Failed => "Account check failed",
             AccountState::Unknown => "Sign-in unknown",

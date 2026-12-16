@@ -9,7 +9,6 @@ mod admin;
 pub(crate) mod agent_history;
 mod agents;
 mod application;
-pub(crate) mod bridge_guard;
 mod caller;
 pub(crate) mod catalog;
 mod collaboration;
@@ -38,7 +37,6 @@ mod removal;
 mod reply;
 mod retention;
 mod screen;
-pub mod stage;
 mod services;
 pub(crate) mod settings;
 pub mod terminal;
@@ -186,7 +184,7 @@ impl Host {
     pub fn open(config: Config) -> Result<Self, Error> {
         if config.sandbox_admin && !config.system_selected() {
             return Err(catalog::invalid(
-                "Sandbox administration requires the built-in system policy.",
+                "Policy administration requires the built-in system policy.",
             ));
         }
         let mut host = Self {

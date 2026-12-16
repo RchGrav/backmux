@@ -167,15 +167,6 @@ impl<'a> Runner<'a> {
         if let Some(dir) = &caller.cwd {
             cmd.current_dir(dir);
         }
-        if caller.sandboxed {
-            cmd.env("BACKMUX_MASK_ENV", "1")
-                .env("BACKMUX_BRIDGE_SAFE_MSG", "1");
-            if !caller.operator && matches!(args.first().map(String::as_str), Some("ps" | "list")) {
-                let ids =
-                    super::bridge_guard::allowed_ids(&cfg.backmux_bin, &cfg.session_id, caller)?;
-                cmd.env("BACKMUX_BRIDGE_ALLOWED_IDS", ids.join(","));
-            }
-        }
         let follow = matches!(args[0].as_str(), "logs" | "tail" | "monitor" | "inbox")
             && (matches!(args[0].as_str(), "tail" | "monitor")
                 || args

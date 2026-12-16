@@ -416,10 +416,13 @@ test_bus_two_workspaces_stay_idle() {
   after=0; for p in $pids; do after=$((after + $(cpu_ticks "$p"))); done
   hz=$(getconf CLK_TCK); used=$(( (after - before) * 100 / (2 * hz) ))
   [ "$used" -lt 20 ] || { echo "idle terminals and brokers used ${used}% of a CPU: $pids" >&2; return 1; }
-  # Ctrl-Space x leaves, and names the panes this terminal showed, not the other's
+  # Ctrl-Space x leaves the second terminal quietly; its panes stay running and term1 stays attached
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k x || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --regex '^backmux: detached om2' --timeout 5000 >/dev/null || { echo "Ctrl-Space x did not leave the second terminal" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term2 | grep -q '^backmux: detached.*om1'; then echo "leaving named a pane of the other terminal" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; fi
+  for _ in $(seq 1 50); do [ "$(mux_pids | wc -l)" = 1 ] && break; sleep 0.1; done
+  [ "$(mux_pids | wc -l)" = 1 ] || { echo "Ctrl-Space x did not leave the second terminal" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek term2 | grep -q '^backmux: detached'; then echo "leaving the TUI printed a CLI detach notice" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; fi
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' om2)" = running ] || { echo "om2 did not keep running" >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' om1)" = running ] || { echo "om1 did not keep running" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -488,6 +491,6 @@ register_bus_tests() {
   run_test "one map: with its zone full, a new pane goes to the next zone no other terminal shows, and the view follows" test_bus_new_terminal_rolls_over
   run_test "one map: the primary refuses a change made on an outdated map, applies a current one, and acknowledges a request sent again" test_bus_refuses_stale_changes
   run_test "the bus: a terminal whose primary speaks another version says so and keeps its own map" test_bus_other_version
-  run_test "the bus: two terminals made from plain attaches stay idle, and Ctrl-Space x leaves one naming only its panes" test_bus_two_workspaces_stay_idle
+  run_test "the bus: two terminals made from plain attaches stay idle, and Ctrl-Space x leaves one quietly" test_bus_two_workspaces_stay_idle
   run_test "the bus: a terminal that claims another's zone gets none of its panes, and the primary stays idle" test_bus_want_of_another_zone
 }

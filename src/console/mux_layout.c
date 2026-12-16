@@ -180,6 +180,7 @@ void mux_view_to(struct mux *m, int nx, int ny) {
     mux_view_clamp(m, &nx, &ny);
     if (nx != m->vx || ny != m->vy) mux_slide_begin(m, nx, ny);
     m->vx = nx, m->vy = ny;
+    mux_fx_sync_zone(m);
     mux_relayout(m);
 }
 

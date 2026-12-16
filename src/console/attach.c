@@ -185,11 +185,9 @@ bool backmux_console_was_gone(void) {
     return g_gone;
 }
 
-/* Explicit detachment: comma-separated names of removed panes, or an empty
- * string for a single-process attach. Replacement by a newer client does
- * not set this state. */
-static bool g_detached;
-static char g_detached_names[512];
+/* Explicit detachment in plain attach or leaving from the compositor TUI.
+ * Replacement by a newer client does not set g_detached. */
+static bool g_detached, g_exited_tui;
 /* The process a compositor handed back to plain attach: a detach from then
  * on is from it, not from the one the attach began with. */
 static char g_attached_name[128];
@@ -199,18 +197,17 @@ void backmux_console_set_attached_name(const char *name) {
 }
 
 void backmux_console_note_detached(const char *name) {
-    if (!name) {
-        g_detached = true;
-        g_detached_names[0] = '\0';
-        return;
-    }
-    size_t used = strlen(g_detached_names);
-    snprintf(g_detached_names + used, sizeof(g_detached_names) - used, "%s%s", used ? ", " : "", name);
+    (void)name;
+    g_detached = true;
 }
 
 bool backmux_console_was_detached(const char **names) {
-    if (names) *names = g_detached_names;
+    if (names) *names = g_attached_name;
     return g_detached;
+}
+
+bool backmux_console_exited_tui(void) {
+    return g_exited_tui;
 }
 
 static bool g_heard, g_reader_gone;
@@ -544,9 +541,7 @@ static void read_parting_words(int sock, struct attach_state *a) {
 static int attach_once(const char *sock_path) {
     int writer = -1;
     g_mux_cmd = 0;
-    g_refused = g_gone = g_heard = g_reader_gone = false;
-    g_detached = false;
-    g_detached_names[0] = '\0';
+    g_refused = g_gone = g_heard = g_reader_gone = g_detached = false;
     g_refused_by = 0;
     int sock = backmux_open_channel(sock_path, 'A', &writer);
     if (sock < 0) {
@@ -617,7 +612,7 @@ static int attach_once(const char *sock_path) {
     bool mux_keys = interactive && !g_line_mode && !g_composited && g_mux_store && g_detach_key_count == 2 &&
                     term->owned;
     if (mux_keys) {
-        static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', '\n', '/', ',', 'F', 'r', '[', 'x', 'w', 't', 'T', 'e', 'p', 'k',
+        static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', '\n', '/', ',', 'f', 'h', 'r', '[', 'x', 'w', 't', 'T', 'e', 'p', 'k',
                                              's', 'S', 'v'};
         _Static_assert(sizeof(cmds) <= sizeof(detach.commands), "Plain attach must recognize every registered key");
         backmux_term_detach_set_commands(&detach, cmds, sizeof(cmds));
@@ -668,10 +663,7 @@ static int attach_once(const char *sock_path) {
 
     /* The connection closing just after the detach keys is the detach. */
     if (a.detach_sent_ms && attach_now_ms() - a.detach_sent_ms < 2000) rc = 0;
-    if (a.detach_sent_ms && !g_mux_cmd) {
-        backmux_console_note_detached(NULL);
-        if (g_attached_name[0]) backmux_console_note_detached(g_attached_name);
-    }
+    if (a.detach_sent_ms && !g_mux_cmd) g_detached = true;
     /* Inline and letting go: the program's own full screen (vim) is switched
      * back, or, if there is none, the prompt that follows starts on a line
      * of its own instead of after the program's. A program that ended has
@@ -744,22 +736,24 @@ int backmux_run_native_console(const char *sock_path) {
     char cur[BACKMUX_PATH_MAX];
     snprintf(cur, sizeof(cur), "%s", sock_path);
     g_attached_name[0] = '\0';
+    g_exited_tui = false;
     bool resident = !g_no_stdin && g_resident && g_mux_store && g_detach_key_count == 2 && !g_line_mode && !g_composited &&
                     isatty(STDIN_FILENO) && isatty(STDOUT_FILENO) && own_terminal_for_resident();
     if (resident) {
         g_inline = g_was_inline = false;
         g_refused = g_gone = g_heard = g_reader_gone = g_detached = false;
-        g_detached_names[0] = '\0';
         char back[BACKMUX_PATH_MAX] = "";
         bool handed_back = false;
         static const unsigned char none[1];
         int rc = backmux_mux_run(g_mux_store, g_chat_name, cur, backmux_shell_start_cmd(backmux_console_home()), none, 0, back, sizeof(back), &handed_back);
         backmux_console_term_release();
         if (rc == 3) g_gone = true; /* the console was not there to attach */
+        else g_exited_tui = true;
         return rc;
     }
     g_resident = false; /* the compositor that starts from a key below hands back as usual */
     for (;;) {
+        g_exited_tui = false;
         int rc = attach_once(cur);
         if (!g_mux_cmd) return rc;
         /* Panes or a floating window were asked for: the compositor takes the
@@ -772,6 +766,7 @@ int backmux_run_native_console(const char *sock_path) {
         g_mux_rest_len = 0;
         if (!handed_back) {
             backmux_console_term_release();
+            if (rc != 3) g_exited_tui = true;
             return rc;
         }
         snprintf(cur, sizeof(cur), "%s", back);

@@ -167,7 +167,7 @@ def exercise():
     start("outer", "bash", "--norc")
     send("outer", "backmux attach live", "--enter")
     wait("outer", "FIRST_MARK")
-    send("outer", "-k", "C-Space", "F")
+    send("outer", "-k", "C-Space", "f")
     wait("outer", "Find ")
     send("outer", "MARK")
     wait("outer", "MARK  Ready")

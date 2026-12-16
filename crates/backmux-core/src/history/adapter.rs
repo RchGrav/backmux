@@ -4,22 +4,14 @@ use super::conversation::Messages;
 use super::*;
 use crate::acp::{
     lifecycle::session_page,
-    probe::{spawn_probe_with_policy, ProbeSandbox},
+    probe::spawn_probe_guarded,
     probe_proc::ProbeGuard,
     probe_session::{Scope, Session as Connection},
 };
-use crate::ffi_policy::{wrap_c_sandbox_spawner, BmAcpSandboxSpawnFn};
 use std::{
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
-
-static SPAWNER: OnceLock<BmAcpSandboxSpawnFn> = OnceLock::new();
-
-#[no_mangle]
-pub extern "C" fn bm_history_register_spawner(spawn: BmAcpSandboxSpawnFn) {
-    let _ = SPAWNER.set(spawn);
-}
 
 #[derive(Clone)]
 pub(super) struct Launch {
@@ -32,25 +24,15 @@ struct Client {
 }
 impl Client {
     fn start(catalog: &Catalog, launch: &Launch, cwd: &Path) -> Result<Self, String> {
-        let sandbox = ProbeSandbox {
-            home: catalog.home.clone(),
-            policy_name: None,
-            sandbox_mode: catalog.sandboxed.then_some(true),
-            spawner: SPAWNER
-                .get()
-                .map(|f| wrap_c_sandbox_spawner(*f, std::ptr::null_mut())),
-            setup_cmd: String::new(),
-        };
         let cancel = Arc::clone(catalog.cancel);
-        let (child, stdin, stdout) = spawn_probe_with_policy(
+        let (child, stdin, stdout) = spawn_probe_guarded(
             &launch.argv,
             &launch.env,
             cwd,
-            Some(&sandbox),
             Instant::now() + Duration::from_secs(10),
             &cancel,
         )
-        .map_err(|_| "Cannot start the adapter under the current sandbox policy.")?;
+        .map_err(|_| "Cannot start the adapter.")?;
         let mut session = Connection::new(stdin, stdout, cancel, Scope::History);
         session.initialize(12)?;
         Ok(Self {

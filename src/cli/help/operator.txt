@@ -15,12 +15,12 @@ Window Panel and recovery
   layout    Save or load a zone layout           backmux layout load dev
   guide     Window Panel and subquads            backmux help panes
 
-Launch, sandbox, and secrets
+Launch, agents, and secrets
   run       Run a managed host program           backmux run -d --name a CMD
   detach    Start a detached terminal process    backmux detach --name s sh
   acp       Run or serve an ACP agent broker     backmux help acp
   secret    Manage encrypted vault secrets       backmux help secret
-  guide     Launch modes, sandbox, networks      backmux help launch
+  guide     Launch modes and options             backmux help launch
 
 Inspect and drive live terminals, logs, and recordings
   peek      Read a process's live screen         backmux peek <t> --json

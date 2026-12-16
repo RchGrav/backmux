@@ -1,4 +1,5 @@
 #include "backmux/config.h"
+#include <signal.h>
 #include "backmux/types.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
@@ -40,7 +41,13 @@ static void unlink_call_artifacts(const struct backmux_store *store, const struc
         unlink(sock_path);
         backmux_remove_fifo_exchanges(sock_path); /* a FIFO console's half-made channels */
     }
-    backmux_cleanup_mcp_bridge_dir(store, r->id);
+    if (store->console_dir[0] && backmux_valid_id(r->id)) {
+        char acp_path[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(acp_path, sizeof(acp_path), "%s/%s.acp.sock", store->console_dir, r->id) == 0)
+            (void)unlink(acp_path);
+        if (backmux_checked_snprintf(acp_path, sizeof(acp_path), "%s/%s.acp.lock", store->console_dir, r->id) == 0)
+            (void)unlink(acp_path);
+    }
 }
 
 /* Unlink a process's record. A test build fails it on request: the suite
@@ -56,8 +63,15 @@ static int unlink_record(const char *path) {
     return unlink(path);
 }
 
+static bool kept_media(const struct backmux_store *store, const char *id) {
+    struct backmux_history h;
+    if (backmux_history_read(store, id, &h)) return true;
+    return (h.log_protected && (backmux_media_exists(store, id, ".log") || backmux_media_exists(store, id, ".output"))) ||
+           (h.recording_protected && backmux_recording_exists(store, id));
+}
+
 static int prune_record(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale,
-                        bool allow_unknown, const char *op, bool *removed, const struct backmux_run_record *wanted) {
+                        bool allow_unknown, const char *op, bool *removed, const struct backmux_run_record *wanted, bool grid) {
     if (removed) *removed = false;
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX];
@@ -120,7 +134,8 @@ static int prune_record(const struct backmux_store *store, const char *id, const
         backmux_free_run_record(&r);
         return wanted && replaced ? BACKMUX_SIGNAL_CHANGED : 2;
     }
-    if (purge && (r.saved || backmux_acp_msg_has_pending(store, &r))) {
+    if ((grid && (r.saved || kept_media(store, id))) ||
+        (purge && (r.saved || backmux_acp_msg_has_pending(store, &r)))) {
         backmux_store_unlock(lock_fd);
         backmux_free_run_record(&r);
         return 0;
@@ -151,7 +166,7 @@ static int prune_record(const struct backmux_store *store, const char *id, const
 
 int backmux_prune_named(const struct backmux_store *store, const struct backmux_run_record *wanted,
                         const char *boot, bool allow_unknown, const char *op, bool *removed) {
-    return prune_record(store, wanted->id, boot, true, allow_unknown, op, removed, wanted);
+    return prune_record(store, wanted->id, boot, true, allow_unknown, op, removed, wanted, false);
 }
 
 int backmux_prune_execution(const struct backmux_store *store, const struct backmux_run_record *wanted,
@@ -163,7 +178,7 @@ int backmux_prune_execution(const struct backmux_store *store, const struct back
 
 int backmux_prune_one_run_ex(const struct backmux_store *store, const char *id, const char *boot, bool allow_stale,
                              bool allow_unknown, const char *op, bool *removed) {
-    return prune_record(store, id, boot, allow_stale, allow_unknown, op, removed, NULL);
+    return prune_record(store, id, boot, allow_stale, allow_unknown, op, removed, NULL, false);
 }
 
 /* A young .<id>.reserve marks a process mid-creation (log and socket exist
@@ -177,6 +192,49 @@ static bool orphan_creation_reserved(const struct backmux_store *store, const ch
     if (time(NULL) - st.st_mtime < 600) return true;
     unlink(reserve);
     return false;
+}
+
+/* A row can outlive its record. Never follow a reused name or kill a
+ * process that started after the manager showed an ended row. */
+int bm_grid_delete(const struct backmux_store *store, const char *home, const char *id, bool record, bool running) {
+    if (!backmux_valid_id(id) || (store->kind == STORE_SYSTEM_MANAGED && geteuid() != 0)) return -1;
+    char path[BACKMUX_PATH_MAX], boot_buf[128];
+    if (!record) {
+        int lock = backmux_store_lock(store->record_dir);
+        if (lock < 0) return -1;
+        struct stat st;
+        int result = 1;
+        if (!backmux_checked_snprintf(path, sizeof(path), "%s/%s.json", store->record_dir, id) &&
+            lstat(path, &st) && errno == ENOENT && !orphan_creation_reserved(store, id) &&
+            !backmux_existing_run_claimed(store, id) &&
+            !kept_media(store, id) && !backmux_checked_snprintf(path, sizeof(path), "%s/%s.log", store->log_dir, id)) {
+            backmux_unlink_log_artifacts(path);
+            result = backmux_media_exists(store, id, ".log") || backmux_media_exists(store, id, ".output") ||
+                     backmux_recording_exists(store, id) ? -1 : 0;
+        }
+        backmux_store_unlock(lock);
+        return result;
+    }
+    struct backmux_run_record r;
+    if (backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path))) return -1;
+    const char *boot = backmux_boot_id_or_null(boot_buf);
+    bool live = backmux_eval_state(&r, boot) == STATE_RUNNING;
+    bool removed = false;
+    int rc = 0;
+    if (!strcmp(id, r.id) && !r.saved && !kept_media(store, id) &&
+        (!live || (running && !backmux_process_keep_running(&r)))) {
+        bool done;
+        if (live) rc = backmux_signal_one_timeout(store, id, r.execution_id, SIGKILL, BACKMUX_SIGNAL_GRACE,
+                                                   false, STOP_TIMEOUT_MS, &done);
+        if (!rc) rc = prune_record(store, id, boot, true, true, NULL, &removed, &r, true);
+    }
+    backmux_free_run_record(&r);
+    if (rc) return -1;
+    if (!removed) return 1;
+    char layouts[512];
+    int failures = 0;
+    backmux_layouts_forget(home, id, layouts, sizeof(layouts), &failures);
+    return failures ? -1 : 0;
 }
 
 /* Collect abandoned dot-prefixed temp files (left by a writer that died

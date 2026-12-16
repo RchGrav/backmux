@@ -4,8 +4,8 @@
 #include "backmux/platform.h"
 #include "backmux/console_internal.h"
 
-/* The console over FIFOs, for environments that deny Unix-domain sockets
- * (some sandboxes refuse socket(AF_UNIX) with EPERM). The broker's endpoint
+/* The console over FIFOs, for environments that deny Unix-domain sockets.
+ * The broker's endpoint
  * becomes a FIFO at the usual <id>.sock path; it only ever carries fixed-size
  * introductions, which are atomic (far below PIPE_BUF), so concurrent clients
  * never interleave. Each client makes a private directory beside it,

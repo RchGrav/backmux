@@ -8,8 +8,7 @@ use std::sync::Arc;
 use std::thread;
 
 use super::agent_cmd::{
-    backmux_output, handle_default_cmd, plan, resolve_launch_policy_and_sandbox, start_broker,
-    AgentPlan,
+    backmux_output, handle_default_cmd, plan, resolve_launch_policy, start_broker, AgentPlan,
 };
 use super::session_mgr::save_session_name;
 use super::agent_picker::{prepare_install_action, AgentPicker, InstallPrompt, PickerAction};
@@ -280,7 +279,6 @@ pub enum RegistryResolution {
         harness: String,
         command: Vec<String>,
         policy: Option<String>,
-        no_sandbox: bool,
         notice: Option<String>,
     },
     Attach(String),
@@ -307,7 +305,6 @@ pub fn resolve_registry_command(
             harness,
             command,
             policy,
-            no_sandbox,
         }) => {
             if command.is_empty() {
                 let pos = loaded
@@ -350,7 +347,6 @@ pub fn resolve_registry_command(
                                 harness,
                                 command,
                                 policy,
-                                no_sandbox,
                                 notice: registry_changed
                                     .then(|| "registry changed; /agent to review".to_string()),
                             }
@@ -362,7 +358,6 @@ pub fn resolve_registry_command(
                 harness,
                 command,
                 policy,
-                no_sandbox,
                 notice: None,
             }
         }
@@ -422,10 +417,15 @@ pub(super) fn resolve_default_start(
     if cancel.load(Ordering::Relaxed) {
         return Err("Agent startup cancelled.".to_string());
     }
-    let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(launch_policy, false);
+    let launch_pol = resolve_launch_policy(launch_policy);
     let (receipt, alias_note) = start_broker(crate::acp::launch::OperatorBroker {
-        store, cwd, harness: agent_id, command: &[], policy: launch_pol.as_deref(),
-        sandbox: sb_mode, session_name, add_dirs,
+        store,
+        cwd,
+        harness: agent_id,
+        command: &[],
+        policy: launch_pol.as_deref(),
+        session_name,
+        add_dirs,
     })?;
     let started = receipt.broker.id().to_owned();
     if cancel.load(Ordering::Relaxed) {

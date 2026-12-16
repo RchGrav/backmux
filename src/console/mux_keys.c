@@ -277,7 +277,7 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
     }
 }
 
-void mux_open_floater(struct mux *m, enum floater f) {
+static void open_floater(struct mux *m, enum floater f, const struct pane *here) {
     if (m->chat && f != FL_NONE) chat_put_away(m->chat); /* the list and the Record Manager are up alone */
     mux_panels_stop(m); /* the map panels are hidden while either is up */
     mux_changes_hide(m);
@@ -289,8 +289,12 @@ void mux_open_floater(struct mux *m, enum floater f) {
     if (f == FL_MANAGER && m->assumed) mux_go_alt(m);
     m->pick_sel = 0;
     m->fl = f;
-    if (f == FL_MANAGER) mux_manager_open(m);
+    if (f == FL_MANAGER) mux_manager_open(m, here);
     m->dirty = true;
+}
+
+void mux_open_floater(struct mux *m, enum floater f) {
+    open_floater(m, f, NULL);
 }
 
 void mux_pane_detach(struct mux *m, struct pane *p) {
@@ -397,7 +401,11 @@ int mux_command(struct mux *m, unsigned char key) {
         if (f) m->mode = MODE_MOVE;
         else mux_notice(m, "no pane here to move");
         return 0;
-    case 'F':
+    case 'h':
+        if (f) open_floater(m, FL_MANAGER, f);
+        else mux_notice(m, "Select a pane first.");
+        return 0;
+    case 'f':
         if (f) mux_play_find(m);
         return 0;
     case ',': /* open playback for the active pane, going back from the end */
@@ -409,7 +417,7 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'Z': /* the zoom bar: the view's width and height */
         mux_panel_toggle(m, PANEL_ZOOM);
         return 0;
-    case 'f': /* the bar */
+    case 'b': /* the bar */
         g_bar = !g_bar;
         mux_relayout(m);
         return 0;

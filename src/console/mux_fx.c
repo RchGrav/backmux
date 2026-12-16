@@ -21,19 +21,10 @@ static void prepare_exit_stdin(void) {
     }
 }
 
-/* At 100%, continuous pane effects use the simulation's native clock.
- * One-shot transitions run at four times that rate. */
-#define RATE_UNIT 400 /* quarter percentages preserve the ripple rate at low speeds */
-static int effect_rate(const struct mux_fx_slot *s) {
-    if (s->kind == FX_RIPPLE) return 3 * g_motion_percent;
-    if (s->role == MUX_FX_PANE || s->role == MUX_FX_WEATHER) return 4 * g_motion_percent;
-    return 16 * g_motion_percent;
-}
-
 int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now) {
     int64_t dt = real_now - s->real_anchor;
     if (dt < 0) dt = 0;
-    return s->virt_anchor + dt * effect_rate(s) / RATE_UNIT;
+    return s->virt_anchor + dt * g_motion_percent / 100;
 }
 
 void mux_fx_slot_clear(struct mux_fx_slot *s) {
@@ -77,61 +68,64 @@ bool mux_fx_slot_start(struct mux *m, struct mux_fx_slot *s, enum fx_kind kind, 
     s->role = role;
     s->real_anchor = m->now;
     s->virt_anchor = m->now;
-    s->stop_at_ms = 0;
     fx_start(s->fx, m->now);
     m->dirty = true;
     return true;
 }
 
-static bool read_on_off(const char *home, const char *key, bool def_val) {
-    char val[32];
-    if (backmux_settings_get(home, key, val, sizeof(val)) != 0) return def_val;
-    if (!strcmp(val, "on")) return true;
-    if (!strcmp(val, "off")) return false;
-    return def_val;
+static bool preference(struct mux_fx *f, const char *home, const char *key, char *v, size_t n) {
+    char local[48];
+    snprintf(local, sizeof(local), "zone%d-%s", f->zone + 1, key);
+    return home && (backmux_settings_get(home, local, v, n) == 0 || backmux_settings_get(home, key, v, n) == 0);
+}
+
+static bool enabled(struct mux_fx *f, const char *home, const char *key, bool fallback) {
+    char v[32];
+    return preference(f, home, key, v, sizeof(v)) ? !strcmp(v, "on") : fallback;
 }
 
 void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
-    g_motion_percent = 100;
-    f->fx_enabled = false;
-    f->fx_attach = true;
-    f->fx_detach = true;
-    f->fx_kill = true;
-    f->fx_tui = true;
-    f->fx_weather = true;
-    if (!home || !*home) return;
-    char val[64];
-    if (backmux_settings_get(home, "fx-speed", val, sizeof(val)) == 0) {
-        int percent = backmux_fx_percent(val, true);
-        if (percent) g_motion_percent = percent;
-    }
-    f->fx_enabled = read_on_off(home, "fx", false);
-    f->fx_attach = read_on_off(home, "fx-attach", true);
-    f->fx_detach = read_on_off(home, "fx-detach", true);
-    f->fx_kill = read_on_off(home, "fx-kill", true);
-    f->fx_tui = read_on_off(home, "fx-tui", true);
-    f->fx_weather = read_on_off(home, "fx-weather", true);
-    mux_fx_load_colors(f, home);
+    char v[64];
+    int speed = preference(f, home, "fx-speed", v, sizeof(v)) ? backmux_fx_percent(v, true) : 0;
+    g_motion_percent = speed ? speed : 100;
+    g_slide = enabled(f, home, "slide", true);
+    f->fx_enabled = enabled(f, home, "fx", false);
+    f->fx_attach = enabled(f, home, "fx-attach", true);
+    f->fx_detach = enabled(f, home, "fx-detach", true);
+    f->fx_kill = enabled(f, home, "fx-kill", true);
+    f->fx_tui = enabled(f, home, "fx-tui", true);
+    f->fx_weather = enabled(f, home, "fx-weather", true);
+    f->panes = f->zones[f->zone].panes;
+    f->world = &f->zones[f->zone].world;
+    f->sky_at = 0;
 }
 
-void mux_fx_save_key(const char *key, const char *val) {
+void mux_fx_save_key(struct mux *m, const char *key, const char *val) {
     const char *home = backmux_console_home();
-    if (!home || !*home || !key) return;
-    (void)backmux_settings_put(home, key, val);
+    char local[48];
+    snprintf(local, sizeof(local), "zone%d-%s", mux_view_zone(m) + 1, key);
+    if (!home || backmux_settings_put(home, local, val) != 0)
+        mux_notice(m, "Could not save the setting for this zone.");
 }
 
 struct mux_fx *mux_fx_new(struct mux *m) {
-    (void)m;
     struct mux_fx *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
-    f->sky.rng = 0x9E3779B9u ^ (uint32_t)(uintptr_t)f;
-    mux_fx_load_prefs_from(f, backmux_console_home());
+    f->zone = mux_view_zone(m);
+    f->sky = (struct bm_sky){.arc = 0.5f, .daylight = 1};
+    const char *home = backmux_console_home();
+    if (home) (void)backmux_settings_get(home, "fx-location", f->location, sizeof(f->location));
+    mux_fx_load_colors(f, home);
+    mux_fx_load_prefs_from(f, home);
     return f;
 }
 
 void mux_fx_free(struct mux_fx *f) {
     if (!f) return;
-    for (int i = 0; i < MUX_FX_SLOTS; i++) mux_fx_slot_clear(&f->panes[i]);
+    for (int z = 0; z < MUX_ZONES; z++) {
+        mux_fx_slot_clear(&f->zones[z].world);
+        for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_slot_clear(&f->zones[z].panes[i]);
+    }
     mux_fx_slot_clear(&f->screen);
     free(f);
 }
@@ -140,10 +134,14 @@ void mux_fx_set_speed(struct mux *m, int percent, bool save) {
     struct mux_fx *f = m->fx;
     if (!f) return;
     int64_t now = m->now;
-    for (int i = 0; i < MUX_FX_SLOTS; i++) {
+    for (int i = 0; i < MUX_FX_TOTAL; i++) {
         if (!f->panes[i].fx) continue;
         f->panes[i].virt_anchor = mux_fx_virt_now(&f->panes[i], now);
         f->panes[i].real_anchor = now;
+    }
+    if (f->world->fx) {
+        f->world->virt_anchor = mux_fx_virt_now(f->world, now);
+        f->world->real_anchor = now;
     }
     if (f->screen.fx) {
         f->screen.virt_anchor = mux_fx_virt_now(&f->screen, now);
@@ -153,11 +151,9 @@ void mux_fx_set_speed(struct mux *m, int percent, bool save) {
     if (percent > BACKMUX_FX_MAX_PERCENT) percent = BACKMUX_FX_MAX_PERCENT;
     g_motion_percent = percent;
     if (save) {
-        const char *home = backmux_console_home();
         char value[8];
         snprintf(value, sizeof(value), "%d", g_motion_percent);
-        if (!home || backmux_settings_put(home, "fx-speed", value) != 0)
-            mux_notice(m, "Could not save the speed. It applies only to this terminal.");
+        mux_fx_save_key(m, "fx-speed", value);
     }
     m->dirty = true;
 }
@@ -165,8 +161,10 @@ void mux_fx_set_speed(struct mux *m, int percent, bool save) {
 void mux_fx_stop_all(struct mux *m) {
     struct mux_fx *f = m->fx;
     if (!f) return;
-    for (int i = 0; i < MUX_FX_SLOTS; i++) mux_fx_slot_clear(&f->panes[i]);
+    for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_slot_clear(&f->panes[i]);
     mux_fx_slot_clear(&f->screen);
+    mux_fx_slot_clear(f->world);
+    f->sky_at = 0;
     f->close_hold = false;
     m->dirty = true;
 }
@@ -287,6 +285,8 @@ void mux_fx_on_close(struct mux *m, struct pane *p) {
 
 int mux_fx_active_pane_kind(const struct mux *m) {
     if (!m || !m->fx || !m->active) return -1;
+    struct mux_fx_slot *world = m->fx->world;
+    if (world->role == MUX_FX_PANE) return FX_STORM;
     struct mux_fx_slot *s = mux_fx_slot_for_pane(m->fx, m->active->id);
     if (!s || s->role != MUX_FX_PANE) return -1;
     return (int)s->kind;
@@ -297,6 +297,12 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
     struct pane *p = m->active && m->active->visible ? m->active : NULL;
     if (!f || !p) return;
     struct mux_fx_slot *cur = mux_fx_slot_for_pane(f, p->id);
+    struct mux_fx_slot *world = f->world;
+    if (world->role == MUX_FX_PANE && kind != FX_STORM) {
+        if (f->fx_weather) world->role = MUX_FX_WEATHER;
+        else mux_fx_slot_clear(world);
+        f->sky_at = 0;
+    }
     if (kind < 0) {
         if (cur && cur->role == MUX_FX_PANE) {
             fx_stop(cur->fx, mux_fx_virt_now(cur, m->now));
@@ -309,6 +315,13 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
         return;
     }
     if (p->rows < 2 || p->cols < 4) return;
+    if (kind == FX_STORM) {
+        if (cur) mux_fx_slot_clear(cur);
+        if (!world->fx && !mux_fx_slot_start(m, world, FX_STORM, MUX_FX_PANE)) return;
+        world->role = MUX_FX_PANE;
+        fx_set_level(world->fx, 1);
+        return;
+    }
     struct mux_fx_slot *s = mux_fx_slot_alloc(f, p->id);
     snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
     (void)mux_fx_slot_start(m, s, (enum fx_kind)kind, MUX_FX_PANE);
@@ -322,7 +335,8 @@ void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
     }
     struct pane *p = m->active && m->active->visible ? m->active : NULL;
     if (!p || p->rows < 2 || p->cols < 4) return;
-    struct mux_fx_slot *s = mux_fx_slot_alloc(f, p->id);
+    struct mux_fx_slot *s = &f->panes[MUX_FX_PREVIEW_SLOT];
+    mux_fx_slot_clear(s);
     snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
     if (kind == FX_DUST || kind == FX_MELT || kind == FX_BURN || kind == FX_VORTEX || kind == FX_CRT_OFF) {
         if (!mux_fx_capture_rect(m, true, p->row, p->col, p->rows, p->cols, &s->snap_from)) return;
@@ -333,7 +347,7 @@ void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
 void mux_fx_on_resize(struct mux *m) {
     struct mux_fx *f = m->fx;
     if (!f) return;
-    for (int i = 0; i < MUX_FX_SLOTS; i++) {
+    for (int i = 0; i < MUX_FX_TOTAL; i++) {
         if (f->panes[i].fx && (f->panes[i].snap_from.cells || f->panes[i].fixed_rect)) {
             mux_fx_slot_clear(&f->panes[i]);
             m->dirty = true;
@@ -352,13 +366,15 @@ void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_fx *f = m->fx;
     if (!f || !m->active || !m->active->visible) return;
     struct mux_fx_slot *s = mux_fx_slot_for_pane(f, m->active->id);
-    if (!s || !s->fx || (s->role != MUX_FX_PANE && s->role != MUX_FX_WEATHER) ||
+    if (!s) s = f->world;
+    if (!s->fx || (s->role != MUX_FX_PANE && s->role != MUX_FX_WEATHER) ||
         (s->kind != FX_RIPPLE && s->kind != FX_STORM)) return;
     if (fx_phase(s->fx) != FX_RUNNING) return;
     bool printable = (n == 1 && k[0] >= 0x20 && k[0] < 0x7f) || (n > 1 && k[0] >= 0xc0);
     if (!printable) return;
     int row, col;
     backmux_screen_cursor(m->active->scr, &row, &col);
+    if (s == f->world) row += m->active->row, col += m->active->col;
     fx_key(s->fx, row, col);
     m->dirty = true;
 }
@@ -371,9 +387,9 @@ void mux_fx_skip_on_input(struct mux *m) {
         mux_fx_slot_clear(&f->screen);
         m->dirty = true;
     }
-    for (int i = 0; i < MUX_FX_SLOTS; i++) {
+    for (int i = 0; i < MUX_FX_TOTAL; i++) {
         if (!f->panes[i].fx) continue;
-        if (f->panes[i].role == MUX_FX_PREVIEW || f->panes[i].role == MUX_FX_CLOSE ||
+        if (f->panes[i].role == MUX_FX_CLOSE ||
             f->panes[i].role == MUX_FX_TUI || f->panes[i].role == MUX_FX_ATTACH) {
             mux_fx_slot_clear(&f->panes[i]);
             m->dirty = true;
@@ -383,10 +399,10 @@ void mux_fx_skip_on_input(struct mux *m) {
 
 bool mux_fx_keeps_mux(const struct mux *m) {
     if (!m) return false;
-    if (m->fl == FL_FX) return true;
+    if (m->fl == FL_FX || (m->fx && m->fx->world->fx)) return true;
     if (!m->fx) return false;
     if (m->fx->screen.fx) return true;
-    for (int i = 0; i < MUX_FX_SLOTS; i++)
+    for (int i = 0; i < MUX_FX_TOTAL; i++)
         if (m->fx->panes[i].fx) return true;
     return false;
 }
@@ -395,14 +411,8 @@ static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
     if (!s->fx) return -1;
     int64_t due = fx_due_in(s->fx, mux_fx_virt_now(s, now));
     if (due > 0) {
-        int rate = effect_rate(s);
-        due = (due * RATE_UNIT + rate - 1) / rate;
+        due = (due * 100 + g_motion_percent - 1) / g_motion_percent;
         if (due < MUX_FRAME_MS) due = MUX_FRAME_MS;
-    }
-    if (s->stop_at_ms > 0) {
-        int64_t rem = s->stop_at_ms - now;
-        if (rem < 0) rem = 0;
-        if (due < 0 || rem < due) due = rem;
     }
     return due;
 }
@@ -412,8 +422,10 @@ static int64_t frames_due(const struct mux *m) {
     if (!m || !m->fx) return -1;
     const struct mux_fx *f = m->fx;
     int64_t best = slot_due(&f->screen, m->now);
+    int64_t weather = slot_due(f->world, m->now);
+    if (weather >= 0 && (best < 0 || weather < best)) best = weather;
     if (!mux_sliding(m)) { /* pane effects pause during a view slide: never spin at 0 */
-        for (int i = 0; i < MUX_FX_SLOTS; i++) {
+        for (int i = 0; i < MUX_FX_TOTAL; i++) {
             int64_t d = slot_due(&f->panes[i], m->now);
             if (d >= 0 && (best < 0 || d < best)) best = d;
         }
@@ -426,7 +438,7 @@ int64_t mux_fx_due_in(const struct mux *m) {
     return sky >= 0 && (best < 0 || sky < best) ? sky : best;
 }
 
-/* Why not mux_fx_due_in: the weather's tick changes numbers, not the screen. */
+/* Weather schedules its own redraw when it updates the sky. */
 bool mux_fx_needs_frame(const struct mux *m) {
     if (!m || !m->fx) return false;
     return frames_due(m) == 0;

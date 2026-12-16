@@ -27,6 +27,7 @@ import threading
 import time
 
 SESSION_LOG = sys.argv[sys.argv.index("--sessions") + 1] if "--sessions" in sys.argv else None
+SESSION_MCP_SERVERS = []
 
 OPTIONS = [
     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "opus",
@@ -190,6 +191,8 @@ for line in sys.stdin:
         if SESSION_LOG:
             with open(SESSION_LOG, "a") as log:
                 print(json.dumps(params.get("systemPrompt")), file=log)
+        if params.get("mcpServers"):
+            SESSION_MCP_SERVERS[:] = params["mcpServers"]
         sid = params.get("sessionId") or SESSION
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid, "configOptions": OPTIONS}})
         update("available_commands_update", availableCommands=[
@@ -224,6 +227,23 @@ for line in sys.stdin:
             continue
         if asked == "delayed-perm":
             run_delayed_perm(rid)
+            continue
+        if asked.startswith("mcp-call "):
+            import subprocess
+            _, out_path, req_line = asked.split(" ", 2)
+            srv = next(s for s in SESSION_MCP_SERVERS if s.get("name") == "backmux")
+            env = dict(os.environ)
+            for item in srv.get("env") or []:
+                env[item["name"]] = item["value"]
+            init = '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}}'
+            p = subprocess.run([srv["command"], *(srv.get("args") or [])],
+                               input=f"{init}\n{req_line}\n", text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            lines_out = [l for l in p.stdout.splitlines() if l.strip()]
+            with open(out_path, "w") as f:
+                f.write((lines_out[-1] if lines_out else "") + "\n")
+            update("agent_message_chunk", content=text("MCP_CALL_DONE\n"))
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))
         if "slow" in asked:

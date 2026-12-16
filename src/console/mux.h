@@ -117,7 +117,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_INFO, BA_SIZE, BA_LOCK,
-               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP };
+               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -435,7 +435,7 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
 void mux_layout_autoload(struct mux *m, struct pane *first);
 bool mux_layout_changed(const struct mux *m, int z); /* zone z differs from its layout */
 int mux_layout_autoload_zone(const struct mux *m, const char *name); /* the zone that loads it at start, 1-9; 0 none */
-void mux_manager_open(struct mux *m);
+void mux_manager_open(struct mux *m, const struct pane *here);
 void mux_manager_select_kind(struct mux *m, int kind);
 void mux_manager_look(struct mux *m);
 bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run);
@@ -482,7 +482,7 @@ int mux_record_look_meta(const struct mux *m, const char *id, char *command, siz
 /* Attach a running terminal as a pane, open a process without a terminal
  * in a viewer pane, or start an ended process again. New panes use
  * free subquads. A failed launch returns false with a notice. */
-bool mux_launch_pick(struct mux *m, const struct pick *p, int cat);
+bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *replace);
 void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */
 void mux_new_interface(struct mux *m, int at); /* backmux interface, placed as mux_new_terminal */
@@ -538,7 +538,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want);
 /* mux_help.c */
 void mux_draw_help(struct mux *m);
 /* mux_bar.c */
-void mux_draw_bar(struct mux *m);
+void mux_draw_bar(struct mux *m, bool effects);
 void mux_bar_click(struct mux *m, enum bar_act act);
 /* mux_keys.c */
 int mux_edit_pane(const struct mux *m, const struct pane *p, char *name, char *message, size_t size);

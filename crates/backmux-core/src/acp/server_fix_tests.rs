@@ -299,9 +299,6 @@ fn server_config(store: &Path, command: &str) -> crate::acp::server::AcpServerCo
         role: None,
         command: vec![command.to_string()],
         policy: crate::acp::policy::BrokerPolicy::Ask,
-        sandbox: None,
-        sandbox_policy_name: None,
-        sandbox_spawn: None,
     }
 }
 

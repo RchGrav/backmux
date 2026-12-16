@@ -24,7 +24,7 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
     InterfaceTopic {
         name: "agent",
         summary: "Start an agent, browse the registry, or attach to a running one.",
-        usage: "/agent [--policy <name>] [--no-sandbox] [harness|id]",
+        usage: "/agent [--policy <name>] [harness|id]",
         details: &[
             "Use /agent list to choose an agent. Enter starts it with native settings.",
             "Press Tab to browse models or c to review the last model. Press ? for connection controls.",
@@ -38,12 +38,12 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
     },
     InterfaceTopic {
         name: "permissions",
-        summary: "Switch the attached agent's permission mode or sandbox policy.",
+        summary: "Switch the attached agent's permission mode or policy.",
         usage: "/permissions [ask|allow-all|<policy>]",
         details: &[
             "Run /permissions to select a mode or policy.",
             "Use Alt+1 through Alt+9 to answer a permission request. If the dialog shows Alt+0, that shortcut dismisses the request.",
-            "Switching between sandboxed (default) and unrestricted (system) restarts the agent between turns and keeps your saved default posture unchanged.",
+            "Changes apply immediately to the attached broker session and keep your saved default policy unchanged.",
         ],
         related: "/agent, /wizard, /mode, /options",
     },

@@ -16,7 +16,7 @@ enum fx_menu_row {
     FX_ROW_PANE,
     FX_ROW_PREVIEW,
     FX_ROW_SPEED,
-    FX_ROW_SKY, /* the active pane's weather: shown, not chosen */
+    FX_ROW_SKY, /* weather across the console: shown, not chosen */
     FX_ROW_COUNT,
 };
 
@@ -84,31 +84,25 @@ static const char *row_label(int row, int width) {
     }
 }
 
-/* The active pane's weather, in a few words. */
 static void sky_value(const struct mux *m, const struct mux_fx *f, char *buf, size_t n) {
-    struct mux_fx_slot *s = m->active ? mux_fx_slot_for_pane(m->fx, m->active->id) : NULL;
-    if (s && fx_storm_drying(s->fx)) {
-        snprintf(buf, n, "drying");
-        return;
+    const struct bm_sky *sky = &f->sky;
+    const char *source[] = {"clock", "loading", "offline", "NWS", "forecast", "cached"};
+    const char *phase = sky->daylight < 0.5f ? "Night" : sky->arc < 0.08f ? "Dawn" :
+                        sky->arc > 0.92f ? "Dusk" : "Day";
+    const char *weather = sky->thunder ? "thunder" : sky->snow ? "snow" : sky->rain > 0 ? "rain" :
+                          sky->cloud > 0.65f ? "cloudy" : sky->cloud > 0.1f ? "partly cloudy" : "clear";
+    static const char *air[] = {NULL, "fog", "haze", "smoke", "dust", "heat", "cold", "blizzard",
+                                "ice", "sleet", "tornado", "hurricane", "tropical storm", "wind"};
+    char combined[36];
+    if (sky->air) {
+        snprintf(combined, sizeof(combined), "%s%s", air[sky->air],
+                 sky->thunder ? " + thunder" : sky->rain && sky->air <= BM_ICE ? " + rain" : "");
+        weather = combined;
     }
-    const struct sky_pane *sp = NULL;
-    for (int i = 0; m->active && i < SKY_PANES && !sp; i++)
-        if (f->sky.p[i].used && !strcmp(f->sky_id[i], m->active->id)) sp = &f->sky.p[i];
-    if (!f->fx_enabled || !f->fx_weather || !sp) {
-        snprintf(buf, n, "-");
-        return;
-    }
-    if (m->tcols < 53) {
-        const char *event[] = {"", "sun", "flock", "snow"};
-        snprintf(buf, n, "%s", sp->storm_len > 0 ? "raining" :
-                 sp->event ? event[sp->event] : sky_ground_name(sky_ground(sp)));
-        return;
-    }
-    int cloud = (int)(sp->cloud * 100.0f + 0.5f), charge = (int)(sp->charge * 100.0f + 0.5f);
-    if (sp->storm_len > 0.0f) snprintf(buf, n, "raining, charge %d%%", charge);
-    else if (sp->event != SKY_CLEAR)
-        snprintf(buf, n, "%s, cloud %d%%", sp->event == SKY_SUN ? "sun" : sp->event == SKY_SNOW ? "snow" : "flock", cloud);
-    else snprintf(buf, n, "%s, cloud %d%%, charge %d%%", sky_ground_name(sky_ground(sp)), cloud, charge);
+    if (!f->fx_enabled || !f->fx_weather) snprintf(buf, n, "-");
+    else if (sky->source < 3) snprintf(buf, n, "%s (%s)", phase, source[sky->source]);
+    else if (m->tcols < 42) snprintf(buf, n, "%s %s", phase, weather);
+    else snprintf(buf, n, "%s %s (%s)", phase, weather, source[sky->source]);
 }
 
 static void row_value(const struct mux *m, const struct mux_fx *f, int row, char *buf, size_t n) {
@@ -168,18 +162,18 @@ static struct menu_layout menu_layout(const struct mux *m) {
 
 void mux_fx_menu_draw(struct mux *m) {
     struct mux_fx *f = m->fx;
-    if (!f) return;
+    if (!f || f->panes[MUX_FX_PREVIEW_SLOT].fx) return;
     if (m->tcols < 24 || m->arows < 5) {
         m->fl = FL_NONE;
         return;
     }
     static const char *const help[] = {
-        "Enter toggles effects for this terminal.",
+        "Enter toggles effects for this zone.",
         "Local panes use crt-on. Remote panes use decrypt.",
         "Play crt-off when detaching a pane.",
         "Play vortex when ending or killing a process.",
         "Use burn and melt for full-screen programs.",
-        "Output and system load drive pane weather.",
+        "Weather covers all panes in this zone.",
         "Off  ripple  storm  snow  sand  sun  flock",
         "Left/Right selects an effect. Enter plays it.",
         "Drag or use Left/Right. 20% to 500%, center 100%.",
@@ -188,15 +182,19 @@ void mux_fx_menu_draw(struct mux *m) {
     int x = box.x, y = box.y, w = box.w, h = box.h, inner_w = w - 4;
     const char *keys = w >= 48 ? "Up/Down  Left/Right  Enter  Esc Close" :
                        w >= 30 ? "Left/Right  Enter  Esc" : "h/l  Enter  Esc";
-    mux_draw_frame(m, y, x, h, w, "Effects", keys);
+    char title[40];
+    snprintf(title, sizeof(title), "Effects · Zone %d", f->zone + 1);
+    mux_draw_frame(m, y, x, h, w, title, keys);
     if (box.extra && f->menu_sel < FX_ROW_SKY) {
         bool needs_fx = !f->fx_enabled && (f->menu_sel == FX_ROW_PANE || f->menu_sel == FX_ROW_PREVIEW);
         const char *hint = help[f->menu_sel];
         if (needs_fx) hint = "Turn on Special effects to play this effect.";
+        else if (f->menu_sel == FX_ROW_WEATHER && (!f->location[0] || !strcmp(f->location, "auto")))
+            hint = "Weather estimates location from your public IP.";
         else if (f->menu_sel == FX_ROW_PANE) {
             switch (mux_fx_active_pane_kind(m)) {
             case FX_RIPPLE: hint = "Type in the pane to make ripples."; break;
-            case FX_STORM: hint = "Type underwater for ripples. Resize for waves."; break;
+            case FX_STORM: hint = "Storm covers all panes. Move a split for waves."; break;
             case FX_SNOW: hint = "Snow settles on text and reversed spaces."; break;
             case FX_SAND: hint = "Sand slides down slopes and through gaps."; break;
             case FX_SUN: hint = "Gulls glide through the sunbeams."; break;
@@ -235,32 +233,31 @@ static void change_row(struct mux *m, int dir, bool activate) {
         f->fx_enabled = !f->fx_enabled;
         if (!f->fx_enabled) mux_fx_stop_all(m);
         else mux_fx_ask_colors(m);
-        mux_fx_save_key("fx", f->fx_enabled ? "on" : "off");
+        mux_fx_save_key(m, "fx", f->fx_enabled ? "on" : "off");
         break;
     case FX_ROW_ATTACH:
         f->fx_attach = !f->fx_attach;
-        mux_fx_save_key("fx-attach", f->fx_attach ? "on" : "off");
+        mux_fx_save_key(m, "fx-attach", f->fx_attach ? "on" : "off");
         break;
     case FX_ROW_DETACH:
         f->fx_detach = !f->fx_detach;
-        mux_fx_save_key("fx-detach", f->fx_detach ? "on" : "off");
+        mux_fx_save_key(m, "fx-detach", f->fx_detach ? "on" : "off");
         break;
     case FX_ROW_KILL:
         f->fx_kill = !f->fx_kill;
-        mux_fx_save_key("fx-kill", f->fx_kill ? "on" : "off");
+        mux_fx_save_key(m, "fx-kill", f->fx_kill ? "on" : "off");
         break;
     case FX_ROW_TUI:
         f->fx_tui = !f->fx_tui;
-        mux_fx_save_key("fx-tui", f->fx_tui ? "on" : "off");
+        mux_fx_save_key(m, "fx-tui", f->fx_tui ? "on" : "off");
         break;
     case FX_ROW_WEATHER:
         f->fx_weather = !f->fx_weather;
         if (!f->fx_weather) {
-            for (int i = 0; i < MUX_FX_SLOTS; i++)
-                if (f->panes[i].role == MUX_FX_WEATHER) mux_fx_slot_clear(&f->panes[i]);
+            if (f->world->role == MUX_FX_WEATHER) mux_fx_slot_clear(f->world);
             f->sky_at = 0;
         }
-        mux_fx_save_key("fx-weather", f->fx_weather ? "on" : "off");
+        mux_fx_save_key(m, "fx-weather", f->fx_weather ? "on" : "off");
         break;
     case FX_ROW_PANE: {
         int next = cycle_int(mux_fx_active_pane_kind(m), pane_opts, sizeof(pane_opts)/sizeof(pane_opts[0]), dir);
@@ -277,7 +274,6 @@ static void change_row(struct mux *m, int dir, bool activate) {
             break;
         }
         if (activate) {
-            m->fl = FL_NONE;
             mux_fx_start_preview(m, selected_preview(f));
         } else {
             f->preview_idx = (f->preview_idx + dir + nprev) % nprev;
@@ -301,6 +297,13 @@ void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release
         return;
     }
     if (button & 32) return;
+    if (f->panes[MUX_FX_PREVIEW_SLOT].fx) {
+        if (!release) {
+            mux_fx_slot_clear(&f->panes[MUX_FX_PREVIEW_SLOT]);
+            m->dirty = true;
+        }
+        return;
+    }
     bool play = f->preview_pressed;
     f->preview_pressed = false;
     if (button & 64) {
@@ -342,6 +345,11 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
     struct mux_fx *f = m->fx;
     if (!f) {
         m->fl = FL_NONE;
+        return;
+    }
+    if (f->panes[MUX_FX_PREVIEW_SLOT].fx) {
+        mux_fx_slot_clear(&f->panes[MUX_FX_PREVIEW_SLOT]);
+        m->dirty = true;
         return;
     }
     bool esc = n == 1 && (seq[0] == 0x1b || seq[0] == 'q');

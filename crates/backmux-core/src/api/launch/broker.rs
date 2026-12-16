@@ -12,7 +12,7 @@ pub struct BrokerPlan {
     pub cwd: Option<String>,
     pub name: Option<String>,
     pub vault: bool,
-    pub stage: bool,
+    pub policy: Option<String>,
     pub credentials: BTreeMap<String, String>,
     pub system_prompt: Option<String>,
 }
@@ -22,7 +22,6 @@ pub struct BrokerPlan {
 pub struct BrokerLaunch {
     pub plan: BrokerPlan,
     pub policy: Option<String>,
-    pub sandbox: Option<bool>,
     pub dirs: Vec<String>,
     pub operator: bool,
     pub(crate) delegated: bool,
@@ -36,16 +35,6 @@ impl BrokerLaunch {
             && plan.command.first().is_none_or(String::is_empty)
         {
             return Err(invalid("Provide a harness or a command."));
-        }
-        if plan.stage
-            && (plan.host.is_some()
-                || self.sandbox == Some(false)
-                || !self.dirs.is_empty()
-                || !plan.cwd.as_deref().is_some_and(|s| s.starts_with('/')))
-        {
-            return Err(invalid(
-                "Staging requires a local sandbox and one absolute working directory.",
-            ));
         }
         if plan.credentials.len() > 64 || self.dirs.len() > 32 {
             return Err(invalid(
@@ -65,12 +54,7 @@ impl BrokerLaunch {
         Self {
             plan,
             delegated: true,
-            sandbox: caller.sandboxed.then_some(true),
-            policy: if caller.sandboxed {
-                caller.delegate_policy_name()
-            } else {
-                None
-            },
+            policy: caller.delegate_policy_name(),
             ..Default::default()
         }
     }
@@ -96,22 +80,17 @@ impl Host {
 }
 
 impl Runner<'_> {
-    pub(in crate::api) fn broker_action(
-        &self,
-        args: &Value,
-        isolation: Option<Isolation>,
-    ) -> Result<Reply, Reply> {
-        let plan = BrokerPlan::deserialize(args)
+    pub(in crate::api) fn broker_action(&self, args: &Value) -> Result<Reply, Reply> {
+        let mut plan = BrokerPlan::deserialize(args)
             .map_err(|_| invalid("Check the broker launch arguments."))?;
-        let mut launch = BrokerLaunch {
+        let policy = plan.policy.take();
+        let administrative = policy.is_some();
+        let launch = BrokerLaunch {
             plan,
+            policy,
+            administrative,
             ..Default::default()
         };
-        if let Some(settings) = isolation {
-            launch.administrative = true;
-            launch.sandbox = settings.enabled().then_some(true).or(settings.sandbox);
-            launch.policy = settings.policy;
-        }
         self.broker(launch).map(|receipt| Reply::ok(json!(receipt)))
     }
 

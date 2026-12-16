@@ -23,7 +23,7 @@ const char backmux_config_usage[] =
     "          export-autoplay on|off, export-loop on|off,\n"
     "          export-controls 0..127, fx on|off, fx-speed 20..500,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
-    "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB,\n"
+    "          fx-tui on|off, fx-weather on|off, fx-location auto|off|LAT,LON, fx-bg #RRGGBB,\n"
     "          record-compositor on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
@@ -255,6 +255,22 @@ static int parse_fx_tui_value(int argc, char **argv, char *out, size_t n, FILE *
     return parse_one_of("fx-tui", "on", "off", argc, argv, out, n, diagnostics);
 }
 
+static int parse_location(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc == 1 && (!strcmp(argv[0], "auto") || !strcmp(argv[0], "off"))) {
+        snprintf(out, n, "%s", argv[0]);
+        return 0;
+    }
+    double lat, lon;
+    char extra;
+    if (argc != 1 || sscanf(argv[0], "%lf,%lf%c", &lat, &lon, &extra) != 2 ||
+        !isfinite(lat) || !isfinite(lon) || fabs(lat) > 90 || fabs(lon) > 180) {
+        fprintf(diagnostics, "backmux: fx-location requires auto, off or latitude,longitude in degrees\n");
+        return -1;
+    }
+    snprintf(out, n, "%.4f,%.4f", lat, lon);
+    return 0;
+}
+
 static int parse_fx_weather_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     return parse_one_of("fx-weather", "on", "off", argc, argv, out, n, diagnostics);
 }
@@ -384,12 +400,19 @@ static const struct config_setting settings[] = {
     {"fx-detach", parse_fx_detach_value, "fx-detach is unset: detach effect (crt-off) runs when fx is on"},
     {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
     {"fx-tui", parse_fx_tui_value, "fx-tui is unset: burn and melt on full-screen program start/end run when fx is on"},
-    {"fx-weather", parse_fx_weather_value, "fx-weather is unset: load-driven storm and post-storm ripple run when fx is on"},
+    {"fx-weather", parse_fx_weather_value, "fx-weather is unset: weather runs when fx is on"},
+    {"fx-location", parse_location, "fx-location is unset: Weather estimates the location from the public IP address"},
     {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
     {"record-compositor", parse_record_compositor_value, "record-compositor is unset: full-GUI compositor capture (without effects overlay) is off"},
 };
 
 const struct config_setting *backmux_config_setting(const char *name) {
+    if (!strncmp(name, "zone", 4) && name[4] >= '1' && name[4] <= '9' && name[5] == '-') {
+        name += 6;
+        if (strcmp(name, "slide") && strcmp(name, "fx") && strcmp(name, "fx-speed") &&
+            strcmp(name, "fx-weather") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
+            strcmp(name, "fx-kill") && strcmp(name, "fx-tui")) return NULL;
+    }
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++)
         if (!strcmp(settings[i].name, name)) return &settings[i];
     return NULL;

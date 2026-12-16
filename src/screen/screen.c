@@ -58,6 +58,8 @@ const VTermScreenCallbacks backmux_screen_callbacks = {
     .bell = screen_bell_cb,
 };
 
+enum { SCREEN_LIMIT = 1000 };
+
 static int clamp_dim(int v, int max) {
     if (v < 1) return 1;
     return v > max ? max : v;
@@ -66,7 +68,7 @@ static int clamp_dim(int v, int max) {
 struct backmux_screen *backmux_screen_new(int rows, int cols) {
     struct backmux_screen *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
-    s->vt = vterm_new(clamp_dim(rows, 1000), clamp_dim(cols, 1000));
+    s->vt = vterm_new(clamp_dim(rows, SCREEN_LIMIT), clamp_dim(cols, SCREEN_LIMIT));
     if (!s->vt) {
         free(s);
         return NULL;
@@ -113,10 +115,11 @@ void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n) 
 }
 
 void backmux_screen_resize(struct backmux_screen *s, int rows, int cols) {
-    if (s) vterm_set_size(s->vt, clamp_dim(rows, 1000), clamp_dim(cols, 1000));
+    if (s) vterm_set_size(s->vt, clamp_dim(rows, SCREEN_LIMIT), clamp_dim(cols, SCREEN_LIMIT));
 }
 
 bool backmux_screen_row_continues(const struct backmux_screen *s, int row) {
+    if (!s || !s->state || row < 0 || row >= SCREEN_LIMIT || row >= s->state->rows) return false;
     const VTermLineInfo *info = vterm_state_get_lineinfo(s->state, row);
     return info && info->continuation;
 }
@@ -326,11 +329,15 @@ void backmux_screen_mouse_event(struct backmux_screen *s, enum backmux_mouse_eve
 
 /* ---- snapshots ----------------------------------------------------------- */
 
-
 int backmux_screen_snapshot(const struct backmux_screen *s, struct backmux_snapshot *out) {
     memset(out, 0, sizeof(*out));
     int rows = 0, cols = 0;
+    if (!s || !s->vt || !s->state || !s->vs) return -1;
     vterm_get_size(s->vt, &rows, &cols);
+    /* The terminal dimensions drive allocation, while the state owns
+     * the row metadata. Both must describe the same bounded grid. */
+    if (rows < 1 || rows > SCREEN_LIMIT || cols < 1 || cols > SCREEN_LIMIT ||
+        rows != s->state->rows || cols != s->state->cols || s->state->vt != s->vt) return -1;
     out->rows = (uint16_t)rows;
     out->cols = (uint16_t)cols;
     out->cells = calloc((size_t)rows * (size_t)cols, sizeof(*out->cells));

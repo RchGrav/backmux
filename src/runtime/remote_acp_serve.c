@@ -10,7 +10,6 @@
 #include "backmux/remote.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
-#include "backmux/sandbox.h"
 #include "remote_internal.h"
 #include "backmux_core.h"
 
@@ -52,6 +51,7 @@ fail_dir:
 #endif
 
 #define NO_SOCKETS_NOTE "backmux: sockets are unavailable; this agent runs without sharing or replay\n"
+#define MAX_PROTECTED_PATHS 8
 
 static bool add_dir_path_under(const char *path, const char *root) {
     if (!path || !root || !root[0]) return false;
@@ -82,6 +82,53 @@ static bool resolve_nearest_ancestor(const char *path, char *out, size_t cap) {
         snprintf(tail, sizeof(tail), "%s", next_tail);
         *sl = '\0';
     }
+}
+
+static void append_protected_path(char out[][BACKMUX_PATH_MAX], int *count, int cap, const char *path) {
+    if (!out || !count || !path || !path[0] || *count >= cap) return;
+    for (int i = 0; i < *count; i++) {
+        if (strcmp(out[i], path) == 0) return;
+    }
+    if (backmux_checked_snprintf(out[*count], BACKMUX_PATH_MAX, "%s", path) == 0) {
+        (*count)++;
+    }
+}
+
+static int collect_protected_paths(const struct backmux_store *store, const char *home,
+                                   char out[][BACKMUX_PATH_MAX], int cap) {
+    int count = 0;
+    if (store && store->base[0]) {
+        append_protected_path(out, &count, cap, store->base);
+        char vault_path[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(vault_path, sizeof(vault_path), "%s/vault", store->base) == 0) {
+            append_protected_path(out, &count, cap, vault_path);
+        }
+    }
+    if (home && home[0] == '/') {
+        char cfg_dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config/%s", home, BACKMUX_DIR_NAME) == 0) {
+            append_protected_path(out, &count, cap, cfg_dir);
+        }
+        char state_dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(state_dir, sizeof(state_dir), "%s/.local/state/%s", home, BACKMUX_DIR_NAME) == 0) {
+            append_protected_path(out, &count, cap, state_dir);
+        }
+    }
+    const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
+    if (xdg_cfg && xdg_cfg[0] == '/') {
+        char dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_cfg, BACKMUX_DIR_NAME) == 0) {
+            append_protected_path(out, &count, cap, dir);
+        }
+    }
+    const char *xdg_state = getenv("XDG_STATE_HOME");
+    if (xdg_state && xdg_state[0] == '/') {
+        char dir[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(dir, sizeof(dir), "%s/%s", xdg_state, BACKMUX_DIR_NAME) == 0) {
+            append_protected_path(out, &count, cap, dir);
+        }
+    }
+    return count;
 }
 
 int backmux_validate_add_dir(const struct backmux_store *store,
@@ -121,14 +168,14 @@ int backmux_validate_add_dir(const struct backmux_store *store,
             return -1;
         }
     }
-    char hidden[BACKMUX_SANDBOX_MAX_HIDDEN][BACKMUX_PATH_MAX];
-    int nhidden = backmux_sandbox_collect_hidden_paths(store, home_buf, hidden, BACKMUX_SANDBOX_MAX_HIDDEN);
-    for (int i = 0; i < nhidden; i++) {
+    char protected_paths[MAX_PROTECTED_PATHS][BACKMUX_PATH_MAX];
+    int nprotected = collect_protected_paths(store, home_buf, protected_paths, MAX_PROTECTED_PATHS);
+    for (int i = 0; i < nprotected; i++) {
         char hres[BACKMUX_PATH_MAX];
-        const char *hp = resolve_nearest_ancestor(hidden[i], hres, sizeof(hres)) ? hres : hidden[i];
-        if (add_dir_path_under(res, hp) || add_dir_path_under(res, hidden[i]) ||
-            add_dir_path_under(hp, res) || add_dir_path_under(hidden[i], res)) {
-            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses protected Backmux path '%s' or its ancestors", hidden[i]);
+        const char *hp = resolve_nearest_ancestor(protected_paths[i], hres, sizeof(hres)) ? hres : protected_paths[i];
+        if (add_dir_path_under(res, hp) || add_dir_path_under(res, protected_paths[i]) ||
+            add_dir_path_under(hp, res) || add_dir_path_under(protected_paths[i], res)) {
+            if (err && err_cap) snprintf(err, err_cap, "--add-dir refuses protected Backmux path '%s' or its ancestors", protected_paths[i]);
             return -1;
         }
     }
@@ -177,13 +224,10 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     const char *id = NULL, *host = NULL, *cwd = NULL, *agent = NULL, *policy = NULL, *role = NULL;
     const char *system_prompt = NULL;
-    const char *add_dirs[BACKMUX_SANDBOX_MAX_MOUNTS];
     int add_dir_count = 0;
     const char *refs[ACP_MAX_SECRET_REFS];
     int ref_count = 0;
     bool use_vault = false;
-    bool stage = false;
-    int sandbox_mode = -1;
     int at = 0;
     for (; at < argc && argv[at][0] == '-'; at++) {
         if (!strcmp(argv[at], "--")) {
@@ -210,15 +254,6 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
             use_vault = true;
             continue;
         }
-        if (!strcmp(argv[at], "--stage")) { stage = true; continue; }
-        if (!strcmp(argv[at], "--sandbox")) {
-            sandbox_mode = 1;
-            continue;
-        }
-        if (!strcmp(argv[at], "--no-sandbox")) {
-            sandbox_mode = 0;
-            continue;
-        }
         if (!strncmp(argv[at], "--policy=", 9)) {
             policy = argv[at] + 9;
             if (!policy[0]) {
@@ -240,19 +275,20 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
             return BACKMUX_EXIT_USAGE;
         }
         if (!strcmp(argv[at], "--add-dir") && at + 1 < argc) {
-            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+            if (add_dir_count >= ACP_MAX_ADD_DIRS) {
                 fprintf(stderr, "backmux: error: too many --add-dir entries\n");
                 return BACKMUX_EXIT_USAGE;
             }
-            add_dirs[add_dir_count++] = argv[++at];
+            add_dir_count++;
+            at++;
             continue;
         }
         if (!strncmp(argv[at], "--add-dir=", 10)) {
-            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+            if (add_dir_count >= ACP_MAX_ADD_DIRS) {
                 fprintf(stderr, "backmux: error: too many --add-dir entries\n");
                 return BACKMUX_EXIT_USAGE;
             }
-            add_dirs[add_dir_count++] = argv[at] + 10;
+            add_dir_count++;
             continue;
         }
         if ((!strcmp(argv[at], "--id") || !strcmp(argv[at], "--host") ||
@@ -275,15 +311,12 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
                     fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
                     return BACKMUX_EXIT_USAGE;
                 }
-            }
-            else agent = argv[at];
+            } else agent = argv[at];
         } else {
             fprintf(stderr, "backmux: error: unknown flag '%s' for acp _serve\n", argv[at]);
             return BACKMUX_EXIT_USAGE;
         }
     }
-    if (stage && (host || !cwd || *cwd != '/' || sandbox_mode != 1 || add_dir_count))
-        return BACKMUX_EXIT_USAGE;
     if (!id || !*id) id = getenv("BACKMUX_ID");
     if (!id || !*id || !store || !store->base[0]) {
         fprintf(stderr, "backmux: error: acp _serve requires --id (or BACKMUX_ID) and a valid store\n");
@@ -294,8 +327,8 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         return BACKMUX_EXIT_USAGE;
     }
     if (backmux_console_fallback_selected()) {
-        if (system_prompt || ref_count || policy || sandbox_mode == 1) {
-            fputs("backmux: error: --system-prompt, --secret, --policy and --sandbox are not supported for ACP brokers when Unix sockets are unavailable\n",
+        if (system_prompt || ref_count || policy) {
+            fputs("backmux: error: --system-prompt, --secret and --policy are not supported for ACP brokers when Unix sockets are unavailable\n",
                   stderr);
             return 1;
         }
@@ -315,14 +348,6 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     } else {
         (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
     }
-#elif defined(__APPLE__)
-    if (!host && sandbox_mode != 0 && store->base[0]) {
-        if (backmux_sandbox_get_private_self_bin(store->base, self, sizeof(self), NULL, 0) != 0) {
-            return 1;
-        }
-    } else {
-        (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
-    }
 #else
     (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
 #endif
@@ -332,13 +357,6 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         (use_vault || backmux_path_exists(vp)))
         snprintf(vault_path, sizeof(vault_path), "%s", vp);
 
-    struct backmux_acp_sandbox_ctx sb_ctx = {
-        .store = store,
-        .backmux_bin = self,
-        .new_pgrp = false,
-        .add_dirs = add_dir_count > 0 ? add_dirs : NULL,
-        .add_dir_count = add_dir_count,
-    };
     bm_acp_serve_cfg_t cfg = {
         .id = id,
         .store_dir = store->base,
@@ -349,9 +367,6 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         .role = role,
         .vault_path = vault_path[0] ? vault_path : NULL,
         .policy = policy,
-        .sandbox_mode = sandbox_mode,
-        .sandbox_spawn = remote_acp_sandbox_spawn,
-        .sandbox_ctx = &sb_ctx,
         .system_prompt = system_prompt,
         .refs = refs,
         .ref_count = (size_t)ref_count,
@@ -360,28 +375,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     };
     char err[512] = {0};
     int exit_code = 0;
-    char dir[BACKMUX_PATH_MAX] = "", source[PATH_MAX];
-#ifdef __APPLE__
-    char clone[BACKMUX_PATH_MAX];
-#endif
-    struct bm_stage_lease *lease = NULL;
-    int rc = -1;
-    if (stage && !backmux_validate_add_dir(store, cwd, source, sizeof(source), NULL, 0)) {
-        lease = bm_stage_open(store->base, id, source, dir, sizeof(dir));
-        sb_ctx.stage_source = source;
-        sb_ctx.stage_dir = dir;
-#ifdef __APPLE__
-        if (backmux_checked_snprintf(clone, sizeof(clone), "%s/view", dir) != 0) {
-            bm_stage_close(lease);
-            lease = NULL;
-        }
-        cfg.cwd = clone;
-#else
-        cfg.cwd = source;
-#endif
-    }
-    if (!stage || lease) rc = bm_acp_serve(&cfg, &exit_code, err, sizeof(err));
-    bm_stage_close(lease);
+    int rc = bm_acp_serve(&cfg, &exit_code, err, sizeof(err));
 #ifdef __linux__
     if (private_bin) {
         (void)unlink(self);
@@ -405,28 +399,10 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
 int backmux_prepare_broker(const struct backmux_invocation *inv, const struct backmux_store *store,
                            const struct bm_broker_request *q, backmux_broker_start start, void *context) {
     const char *host = q->host, *cwd = q->cwd, *policy = q->policy;
-    int sandbox_mode = q->sandbox_mode, add_dir_count = q->dir_count;
-    if (add_dir_count > BACKMUX_SANDBOX_MAX_MOUNTS || q->ref_count > ACP_MAX_SECRET_REFS ||
+    int add_dir_count = q->dir_count;
+    if (add_dir_count > ACP_MAX_ADD_DIRS || q->ref_count > ACP_MAX_SECRET_REFS ||
         (!q->agent && !q->argc)) return BACKMUX_EXIT_USAGE;
-    char stage_root[PATH_MAX];
-    if (q->stage) {
-        if (host || !cwd || *cwd != '/' || sandbox_mode == 0 || add_dir_count) {
-            fputs("Staging requires a local sandbox and one absolute --cwd directory.\n", stderr);
-            return BACKMUX_EXIT_USAGE;
-        }
-        if (!store || backmux_validate_add_dir(store, cwd, stage_root, sizeof(stage_root), NULL, 0)) {
-            fputs("Choose an existing project outside the protected Backmux directories.\n", stderr);
-            return BACKMUX_EXIT_USAGE;
-        }
-        if (!bm_stage_validate(store->base, stage_root)) return BACKMUX_EXIT_USAGE;
-        cwd = stage_root;
-        sandbox_mode = 1;
-    }
-    if (host && sandbox_mode == 1) {
-        fprintf(stderr, "backmux: error: --sandbox cannot be combined with --host yet\n");
-        return BACKMUX_EXIT_USAGE;
-    }
-    if (!host && !policy && sandbox_mode != 0) policy = "default";
+    if (!host && !policy) policy = "default";
     if (host && cwd && cwd[0] != '/') {
         fprintf(stderr, "backmux: error: --cwd needs an absolute path, as ACP does\n");
         return BACKMUX_EXIT_USAGE;
@@ -435,7 +411,7 @@ int backmux_prepare_broker(const struct backmux_invocation *inv, const struct ba
         fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
         return 1;
     }
-    char resolved_dirs[BACKMUX_SANDBOX_MAX_MOUNTS][PATH_MAX];
+    char resolved_dirs[ACP_MAX_ADD_DIRS][PATH_MAX];
     for (int i = 0; i < add_dir_count; i++) {
         char derr[256] = {0};
         if (backmux_validate_add_dir(store, q->dirs[i], resolved_dirs[i], sizeof(resolved_dirs[i]), derr, sizeof(derr)) != 0) {
@@ -443,92 +419,24 @@ int backmux_prepare_broker(const struct backmux_invocation *inv, const struct ba
             return BACKMUX_EXIT_USAGE;
         }
     }
-    bool want_sandbox = false;
     char home_buf[BACKMUX_PATH_MAX] = "";
     const char *home = backmux_resolve_env_or_passwd_home(home_buf, sizeof(home_buf)) == 0 ? home_buf : "";
-    bm_policy_t *pol = NULL;
     if (policy) {
         if (!policy[0]) {
             fprintf(stderr, "backmux: error: --policy requires a non-empty policy name\n");
             return BACKMUX_EXIT_USAGE;
         }
+        if (host && host[0]) {
+            fprintf(stderr, "backmux: error: --policy cannot be combined with --host yet\n");
+            return BACKMUX_EXIT_USAGE;
+        }
+        bm_policy_t *pol = NULL;
         char perr[256] = {0};
         if (bm_policy_load(home, policy, &pol, perr, sizeof(perr)) != BM_OK) {
             fprintf(stderr, "backmux: error: %s\n", perr[0] ? perr : "failed to load policy");
             return BACKMUX_EXIT_USAGE;
         }
-        if (host && host[0] && pol->sandbox == 1 && sandbox_mode != 0) {
-            bm_policy_free(pol);
-            fprintf(stderr, "backmux: error: policy '%s' requires --sandbox, which cannot be combined with --host yet\n",
-                    policy);
-            return BACKMUX_EXIT_USAGE;
-        }
-    }
-    want_sandbox = bm_policy_wants_local_sandbox(host && host[0] ? 1 : 0, sandbox_mode, pol) != 0;
-    if (pol) bm_policy_free(pol);
-    if (store && want_sandbox) {
-        bool is_root = (geteuid() == 0);
-#ifdef BACKMUX_TESTING
-        const char *fake_root = getenv("BACKMUX_TEST_FAKE_ROOT");
-        if (fake_root && fake_root[0] && strcmp(fake_root, "0") != 0) is_root = true;
-#endif
-        if (is_root) {
-            fprintf(stderr, "backmux: error: running as root; sandboxing refuses root\n");
-            return 1;
-        }
-        char *mount_specs[BACKMUX_SANDBOX_MAX_MOUNTS];
-        int mount_spec_count = 0;
-#ifndef __APPLE__
-        for (int i = 0; i < add_dir_count; i++) {
-            size_t len = strlen(resolved_dirs[i]);
-            char *spec = malloc(len * 2 + 2);
-            if (!spec) {
-                for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
-                return 1;
-            }
-            snprintf(spec, len * 2 + 2, "%s:%s", resolved_dirs[i], resolved_dirs[i]);
-            mount_specs[mount_spec_count++] = spec;
-        }
-#endif
-        struct backmux_start_options vopts;
-        memset(&vopts, 0, sizeof(vopts));
-        vopts.sandbox = true;
-        vopts.policy = policy;
-        vopts.sandbox_mounts = mount_spec_count > 0 ? mount_specs : NULL;
-        vopts.sandbox_mountc = mount_spec_count;
-        vopts.argc = q->argc;
-        vopts.argv = q->argv;
-        char cwd_buf[BACKMUX_PATH_MAX] = "";
-        const char *eff_cwd = cwd;
-        if (!eff_cwd || !eff_cwd[0]) eff_cwd = getcwd(cwd_buf, sizeof(cwd_buf));
-        struct backmux_sandbox_cfg *sb = NULL;
-        int vrc = backmux_policy_prepare_sandbox(NULL, store, &vopts, eff_cwd, NULL, &sb, NULL, 0);
-        for (int j = 0; j < mount_spec_count; j++) free(mount_specs[j]);
-        if (vrc != 0 || !sb) {
-            free(sb);
-            return vrc ? vrc : 1;
-        }
-        for (int i = 0; i < sb->mount_count; i++) {
-            struct stat st;
-            if (q->stage && !sb->mounts[i].internal) {
-                fputs("The staging policy cannot include additional volumes.\n", stderr);
-                free(sb);
-                return BACKMUX_EXIT_USAGE;
-            }
-            if (stat(sb->mounts[i].host, &st) != 0) {
-                fprintf(stderr, "backmux: error: sandbox volume host path '%s': %s\n",
-                        sb->mounts[i].host, strerror(errno));
-                free(sb);
-                return BACKMUX_EXIT_USAGE;
-            }
-        }
-        char uerr[512] = {0};
-        if (backmux_sandbox_probe_userns(sb, uerr, sizeof(uerr)) != 0) {
-            fprintf(stderr, "backmux: error: %s\n", uerr[0] ? uerr : "sandbox setup unavailable");
-            free(sb);
-            return 1;
-        }
-        free(sb);
+        bm_policy_free(pol);
     }
 #ifndef __linux__
     if (!backmux_self_exe_unchanged()) {
@@ -537,7 +445,7 @@ int backmux_prepare_broker(const struct backmux_invocation *inv, const struct ba
     }
 #endif
     char self[BACKMUX_PATH_MAX];
-    const char **args = calloc((size_t)q->argc + (size_t)(add_dir_count + q->ref_count) * 2 + 30, sizeof(*args));
+    const char **args = calloc((size_t)q->argc + (size_t)(add_dir_count + q->ref_count) * 2 + 24, sizeof(*args));
     if (!args || backmux_resolve_self_executable_path("backmux", self, sizeof(self)) != 0) {
         fputs("backmux: error: cannot find the backmux executable\n", stderr);
         free(args);
@@ -551,9 +459,6 @@ int backmux_prepare_broker(const struct backmux_invocation *inv, const struct ba
     if (policy) args[n++] = "--policy", args[n++] = policy;
     if (q->system_prompt) args[n++] = "--system-prompt", args[n++] = q->system_prompt;
     if (q->role) args[n++] = "--role", args[n++] = q->role;
-    if (sandbox_mode == 1) args[n++] = "--sandbox";
-    else if (sandbox_mode == 0) args[n++] = "--no-sandbox";
-    if (q->stage) args[n++] = "--stage";
     if (q->vault) args[n++] = "--vault";
     for (int i = 0; i < q->ref_count; i++) args[n++] = "--secret", args[n++] = q->refs[i];
     for (int i = 0; i < add_dir_count; i++) args[n++] = "--add-dir", args[n++] = resolved_dirs[i];

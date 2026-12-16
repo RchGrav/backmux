@@ -6217,10 +6217,10 @@ test_footers_lock_rearrange_and_names() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k i || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┤ zed ├' --timeout 5000 >/dev/null || { echo "i did not bring the name bars back" >&2; return 1; }
   out_has ' Info ' "$BACKMUX_TEST_BIN" peek term || { echo "no bar with panes up" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k f || return 1
-  wait_gone term ' Info ' || { echo "f did not hide the bar" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k C-Space -k f || return 1
-  "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { echo "f did not bring the bar back" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k b || return 1
+  wait_gone term ' Info ' || { echo "b did not hide the bar" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k b || return 1
+  "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { echo "b did not bring the bar back" >&2; return 1; }
   # the active pane is xray (the last one arranged): lock it
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '\' || return 1
   "$BACKMUX_TEST_BIN" wait term --regex '^━ 1C ━ LOCKED .*┥ xray ┝' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
@@ -7019,7 +7019,7 @@ run_test "the attach list holds only living processes" test_attach_list_only_liv
 run_test "detach says so, one pane at a time; a second pane is clean; left panes named at the left" test_detach_says_so_and_split_is_clean
 run_test "a launch on a terminal is inline: the screen stays, chat is no eraser" test_inline_launch_keeps_the_screen
 run_test "panes: A B / C D; swap by letter, past the window to the next; Ctrl-Space 1-9 and m; z; backmux swap by name" test_panes_windows_and_swap
-run_test "footers, f, lock and Alt-arrows, n rename and ; save" test_footers_lock_rearrange_and_names
+run_test "footers, b, lock and Alt-arrows, n rename and ; save" test_footers_lock_rearrange_and_names
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
 run_test "the grid: half-window slides, o and O, a new pane in the next window when the active one is full" test_grid_new_terminals
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
@@ -7039,7 +7039,7 @@ run_test "the log viewer: type to filter, Space excludes lines like the selected
 run_test "the log viewer: help for its mode; numbers and times come from the index, none shown without one" test_viewer_help_and_index
 run_test "the log viewer: follows a growing log, leaves and returns to the tail, says how the process ended" test_viewer_follows_a_growing_log
 run_test "the log viewer: playback stops, starts either way, speeds up, slows down, and returns to browsing" test_viewer_playback_transport
-run_test "backmux shell: a cleared screen of its own, chat hidden, the bar, f, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
+run_test "backmux shell: a cleared screen of its own, chat hidden, the bar, b, Esc, the keys framed, exit restores the screen" test_shell_is_the_persons_screen
 run_test "chat lists running agent harnesses only; --agent remembers one; Assist asks for help with the app" test_chat_agents_only_and_assist
 run_test "Show foreground programs in the Window Panel and keep pane names stable" test_name_bar_and_foreground_program
 run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch

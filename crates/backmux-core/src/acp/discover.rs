@@ -11,10 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::acp::harnesses::{all_harnesses, find_harness, same_harness_or_id};
-use crate::acp::probe::{
-    check_probe_sandbox, probe_acp_command_with_sandbox, probe_timeout, sandbox_unavailable_hint,
-    CancelPipe, ProbeSandbox, SignInState,
-};
+use crate::acp::probe::{probe_acp_command, probe_timeout, CancelPipe, SignInState};
 #[cfg(test)]
 use crate::acp::registry::load_registry_cached_only_with;
 use crate::acp::registry::{
@@ -74,7 +71,6 @@ pub struct DiscoveryReport {
     pub harnesses: Vec<DiscoveredHarness>,
     pub registry_entries: Vec<AgentEntry>,
     pub allow_local_archive: bool,
-    pub sandbox_error: Option<String>,
 }
 
 type ProbeLaunch = (Vec<String>, Vec<(String, String)>);
@@ -93,9 +89,7 @@ pub(super) fn open_store_vault(store_dir: Option<&Path>) -> Option<Vault> {
     Vault::open(&vp).ok()
 }
 
-/// Test-only unsandboxed discovery entry point.
-#[cfg(test)]
-#[allow(dead_code)]
+/// Local harness discovery and parallel ACP sign-in probing.
 pub fn discover_and_probe(
     home: &Path,
     path_var: &str,
@@ -104,20 +98,7 @@ pub fn discover_and_probe(
     cancel: &Arc<CancelPipe>,
 ) -> DiscoveryReport {
     let reg = load_registry_cached_only(home);
-    discover_and_probe_in(reg, home, path_var, cwd, store_dir, None, cancel)
-}
-
-/// Discovery and probing with the default broker's sandbox configuration.
-pub fn discover_and_probe_sandboxed(
-    home: &Path,
-    path_var: &str,
-    cwd: &Path,
-    store_dir: Option<&Path>,
-    sandbox: Option<ProbeSandbox>,
-    cancel: &Arc<CancelPipe>,
-) -> DiscoveryReport {
-    let reg = load_registry_cached_only(home);
-    discover_and_probe_in(reg, home, path_var, cwd, store_dir, sandbox, cancel)
+    discover_and_probe_in(reg, home, path_var, cwd, store_dir, cancel)
 }
 
 /// Test-only offline discovery entry point accepting an explicit registry file
@@ -132,7 +113,7 @@ pub fn discover_and_probe_with(
     cancel: &Arc<CancelPipe>,
 ) -> DiscoveryReport {
     let reg = load_registry_cached_only_with(home, registry_file);
-    discover_and_probe_in(reg, home, path_var, cwd, store_dir, None, cancel)
+    discover_and_probe_in(reg, home, path_var, cwd, store_dir, cancel)
 }
 
 fn compute_login_label(
@@ -181,7 +162,6 @@ fn discover_and_probe_in(
     path_var: &str,
     cwd: &Path,
     store_dir: Option<&Path>,
-    sandbox: Option<ProbeSandbox>,
     cancel: &Arc<CancelPipe>,
 ) -> DiscoveryReport {
     let allow_local = reg.source_is_local_file;
@@ -191,7 +171,6 @@ fn discover_and_probe_in(
             harnesses: Vec::new(),
             registry_entries: entries,
             allow_local_archive: allow_local,
-            sandbox_error: None,
         };
     }
 
@@ -366,27 +345,17 @@ fn discover_and_probe_in(
     }
 
     let timeout = probe_timeout();
-    let sandbox_ref = sandbox.as_ref();
-    let needs_preflight = sandbox_ref.is_some()
-        && (candidates.is_empty() || candidates.iter().any(|c| c.probe.is_none()));
-    let preflight_err = if needs_preflight {
-        sandbox_ref.and_then(|sb| check_probe_sandbox(cwd, sb).err())
-    } else {
-        None
-    };
     // A registry can contain dozens of separate runtimes. Limit concurrent
     // processes and share the discovery deadline across all the workers.
     let deadline = Instant::now() + timeout;
     probe_candidates(&mut candidates, |cand| {
         if let Some((argv, env)) = &cand.probe {
             cand.harness.sign_in = match deadline.checked_duration_since(Instant::now()) {
-                Some(left) if !cancel.is_cancelled() => probe_acp_command_with_sandbox(
-                    argv, env, cwd, left, cancel, sandbox_ref,
-                ),
+                Some(left) if !cancel.is_cancelled() => {
+                    probe_acp_command(argv, env, cwd, left, cancel)
+                }
                 _ => SignInState::NotChecked,
             };
-        } else if let Some(err_state) = &preflight_err {
-            cand.harness.sign_in = err_state.clone();
         }
         cand.harness.login_label = compute_login_label(
             &cand.harness.harness_name,
@@ -404,20 +373,10 @@ fn discover_and_probe_in(
             SignInState::SessionReady => 1u8,
             SignInState::NeedsAdapter | SignInState::NotChecked => 2u8,
             SignInState::SignedOut { .. } => 3u8,
-            SignInState::SandboxUnavailable { .. } | SignInState::SandboxFailed(_) => 4u8,
-            SignInState::TimedOut => 5u8,
-            SignInState::Unknown(_) => 6u8,
+            SignInState::TimedOut => 4u8,
+            SignInState::Unknown(_) => 5u8,
         };
         (tier, *order)
-    });
-
-    let sandbox_error = preflight_err.as_ref().map(|st| match st {
-        SignInState::SandboxUnavailable { reason, setup_cmd } => {
-            sandbox_unavailable_hint(reason, setup_cmd)
-        }
-        SignInState::SandboxFailed(msg) => format!("sandbox failed: {msg}"),
-        SignInState::Unknown(msg) => msg.clone(),
-        _ => "sandbox unavailable".into(),
     });
 
     // The built-in inventory can locate installed CLIs but lacks platform
@@ -427,7 +386,6 @@ fn discover_and_probe_in(
         harnesses: ranked.into_iter().map(|(_, h)| h).collect(),
         registry_entries: if fallback { Vec::new() } else { entries },
         allow_local_archive: allow_local,
-        sandbox_error,
     }
 }
 

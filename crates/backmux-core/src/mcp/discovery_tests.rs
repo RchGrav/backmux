@@ -1,7 +1,7 @@
-//! Unit tests for MCP discovery, call filtering, and delegate sandbox enforcement.
+//! Unit tests for MCP discovery, call filtering, and delegate policy enforcement.
 
 use super::handle_delegate;
-use crate::mcp::bridge::CallerSandboxPolicy;
+use crate::api::CallerSandboxPolicy;
 use crate::mcp::registry::McpError;
 use crate::vault::mask::SecretMasker;
 
@@ -46,7 +46,6 @@ fn backmux_delegate_rejects_unknown_harness_and_enforces_sandbox_policy() {
     let deny_spec =
         crate::acp::policy::parse_policy_text("noexec", "permission execute deny\n").unwrap();
     let deny_sb = CallerSandboxPolicy {
-        sandboxed: true,
         operator: false,
         launch_policy_name: Some("noexec".into()),
         live_policy: Some(std::sync::Arc::new(std::sync::Mutex::new(

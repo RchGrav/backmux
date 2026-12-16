@@ -27,7 +27,7 @@ pub(super) fn prepare(
     id: &str,
     cancel: &Arc<CancelPipe>,
 ) -> Result<(String, String), String> {
-    let mut cat = Catalog::open(store, cwd, cancel, false)?;
+    let mut cat = Catalog::open(store, cwd, cancel)?;
     cat.scan(store, None, Some(id));
     let source = cat.sessions.first().ok_or_else(|| {
         cat.warnings
@@ -48,7 +48,7 @@ fn rows(
     query: Option<&str>,
     cancel: &Arc<CancelPipe>,
 ) -> Result<ResultPage, String> {
-    let mut cat = Catalog::open(store, cwd, cancel, false)?;
+    let mut cat = Catalog::open(store, cwd, cancel)?;
     cat.scan(store, None, None);
     let mut rows = if query.is_none() {
         session_mgr::list_folder_sessions(store, cwd)

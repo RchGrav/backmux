@@ -1,99 +1,19 @@
-//! Edge-case broker policy tests: unsandboxed `allow` -> `ask` downgrade,
-//! no-controller denial, `allow_all` revert on controller detach, implicit
-//! sandbox fallback to `Ask`, and explicit `--sandbox` fail-closed refusal.
+//! Edge-case broker policy tests: no-controller denial and `allow_all` revert
+//! on controller detach.
 
 use std::fs;
 use std::io::Write;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::acp::event_log::{segment_path,EventLog};
-use crate::acp::policy::{default_policy, parse_policy_text, BrokerPolicy};
-use crate::acp::server::{run_acp_server, AcpServerConfig};
+use crate::acp::event_log::{segment_path, EventLog};
+use crate::acp::policy::BrokerPolicy;
 use crate::acp::server_fix_tests::{is_event, join};
 use crate::acp::server_policy_tests::{perm_request, start_with_policy};
-use crate::acp::server_sandbox::SandboxSpawnError;
 use crate::acp::server_tests::{temp_store, TestClient};
-
-#[test]
-fn unsandboxed_named_policy_downgrades_allow_to_ask_while_keeping_deny() {
-    let store = temp_store("pol-unsb");
-    let home = store.join("home");
-    fs::create_dir_all(&home).unwrap();
-
-    let spec = parse_policy_text(
-        "mixed",
-        "permission read allow\npermission execute deny\n",
-    )
-    .unwrap();
-
-    let answers: Arc<Mutex<Vec<(i64, Value)>>> = Arc::new(Mutex::new(Vec::new()));
-    let answers_c = Arc::clone(&answers);
-    let pending: Arc<Mutex<Option<Value>>> = Arc::new(Mutex::new(None));
-    let pending_c = Arc::clone(&pending);
-
-    let (broker, agent, _) = start_with_policy(
-        &store,
-        &home,
-        "pu1",
-        "s-pu",
-        BrokerPolicy::Named(spec),
-        false, // unsandboxed!
-        move |m, w| {
-            if m["method"] == "session/prompt" {
-                *pending_c.lock().unwrap() = Some(m["id"].clone());
-                let opts = json!([
-                    {"optionId": "ok", "name": "Allow", "kind": "allow_once"},
-                    {"optionId": "no", "name": "Reject", "kind": "reject_once"},
-                ]);
-                writeln!(w, "{}", perm_request(301, "s-pu", Some("execute"), opts.clone())).unwrap();
-                writeln!(w, "{}", perm_request(302, "s-pu", Some("read"), opts)).unwrap();
-            } else if m.get("method").is_none() && m.get("id").is_some() {
-                let id = m["id"].as_i64().unwrap();
-                answers_c.lock().unwrap().push((id, m["result"]["outcome"].clone()));
-                if id == 302 {
-                    if let Some(pid) = pending_c.lock().unwrap().take() {
-                        writeln!(w, "{}", json!({"jsonrpc": "2.0", "id": pid, "result": {"stopReason": "end_turn"}})).unwrap();
-                    }
-                }
-            }
-        },
-    );
-
-    let mut ctrl = TestClient::connect(&broker.socket_path);
-    let (_, jresp) = join(&mut ctrl, 1, "s-pu");
-    assert_eq!(jresp["result"]["_meta"]["backmux"]["sandboxed"], false);
-
-    ctrl.send(&json!({
-        "jsonrpc": "2.0", "id": 2, "method": "session/prompt",
-        "params": {"sessionId": "s-pu", "prompt": [{"type": "text", "text": "go"}]}
-    }));
-    // `execute` is still auto-denied; `read` MUST ask controller because agent is unsandboxed!
-    let req = loop {
-        let m = ctrl.recv();
-        if m["method"] == "session/request_permission" {
-            break m;
-        }
-    };
-    assert_eq!(req["params"]["toolCall"]["kind"], "read");
-    ctrl.send(&json!({
-        "jsonrpc": "2.0", "id": req["id"],
-        "result": {"outcome": {"outcome": "selected", "optionId": "ok"}}
-    }));
-    let _ = ctrl.recv_until_id(2);
-
-    let got = answers.lock().unwrap().clone();
-    assert_eq!(got.len(), 2);
-    assert_eq!(got[0], (301, json!({"outcome": "selected", "optionId": "no"})));
-    assert_eq!(got[1], (302, json!({"outcome": "selected", "optionId": "ok"})));
-
-    broker.shutdown_and_join().unwrap();
-    let _ = agent.join();
-    let _ = fs::remove_dir_all(&store);
-}
 
 #[test]
 fn ask_without_controller_denies_immediately_and_logs_no_controller() {
@@ -155,7 +75,6 @@ fn ask_without_controller_denies_immediately_and_logs_no_controller() {
         "/tmp".into(),
         BrokerPolicy::Ask,
         home.clone(),
-        false,
     )
     .unwrap();
 
@@ -191,7 +110,6 @@ fn allow_all_reverts_to_launch_policy_when_controller_detaches() {
         "pr1",
         "s-pr",
         BrokerPolicy::Ask,
-        false,
         |_m, _w| {},
     );
 
@@ -205,7 +123,7 @@ fn allow_all_reverts_to_launch_policy_when_controller_detaches() {
     let (_, r2) = c1.recv_until_id(2);
     assert_eq!(r2["result"]["mode"], "allow_all");
 
-    // Controller disconnects -> broker reverts allow_all back to launch policy (`ask`)!
+    // Controller disconnects -> broker reverts allow_all back to launch policy (`ask`).
     drop(c1);
 
     let mut saw_revert = false;
@@ -221,82 +139,12 @@ fn allow_all_reverts_to_launch_policy_when_controller_detaches() {
     }
     assert!(saw_revert, "observer never received allow_all revert policy_changed event");
 
-    // A new controller joining sees `ask`, NOT `allow_all`!
+    // A new controller joining sees `ask`, NOT `allow_all`.
     let mut c2 = TestClient::connect(&broker.socket_path);
     let (_, j2) = join(&mut c2, 1, "s-pr");
     assert_eq!(j2["result"]["_meta"]["backmux"]["policyMode"], "ask");
 
     broker.shutdown_and_join().unwrap();
     let _ = agent.join();
-    let _ = fs::remove_dir_all(&store);
-}
-
-#[test]
-fn sandbox_unavailable_refuses_explicit_and_implicit_sandbox() {
-    let store = temp_store("pol-sbfb");
-    fs::create_dir_all(&store).unwrap();
-    let script = store.join("mini_agent.py");
-    fs::write(
-        &script,
-        concat!(
-            "import json, sys\n",
-            "for line in sys.stdin:\n",
-            "    m = json.loads(line)\n",
-            "    if m.get('method') == 'initialize':\n",
-            "        print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'protocolVersion':1,'agentCapabilities':{}}}), flush=True)\n",
-            "    elif m.get('method') == 'session/new':\n",
-            "        print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'sessionId':'fb-1'}}), flush=True)\n",
-            "    elif m.get('method') == 'session/prompt':\n",
-            "        print(json.dumps({'jsonrpc':'2.0','id':m['id'],'result':{'stopReason':'end_turn'}}), flush=True)\n",
-            "        break\n",
-        ),
-    )
-    .unwrap();
-
-    // Explicit --sandbox refuses to fall back when sandbox is unavailable.
-    let explicit_cfg = AcpServerConfig {
-        id: "fb-explicit".into(),
-        store_dir: store.clone(),
-        backmux_bin: None,
-        host: None,
-        cwd: Some(store.to_string_lossy().into_owned()),
-        harness: None,
-        role: None,
-        command: vec!["python3".into(), script.to_string_lossy().into_owned()],
-        policy: BrokerPolicy::Named(default_policy()),
-        sandbox: Some(true),
-        sandbox_policy_name: Some("default".into()),
-        sandbox_spawn: Some(Arc::new(|_, _, _, _, _, _| {
-            Err(SandboxSpawnError::Unavailable("userns blocked".into()))
-        })),
-    };
-    let explicit_err = run_acp_server(&explicit_cfg, None).unwrap_err();
-    assert!(
-        explicit_err.to_string().contains("userns blocked"),
-        "explicit --sandbox must fail closed: {explicit_err}"
-    );
-
-    // Implicit policy sandbox (sandbox: None) also fails closed rather than falling back to Ask.
-    let cfg = AcpServerConfig {
-        id: "fb1".into(),
-        store_dir: store.clone(),
-        backmux_bin: None,
-        host: None,
-        cwd: Some(store.to_string_lossy().into_owned()),
-        harness: None,
-        role: None,
-        command: vec!["python3".into(), script.to_string_lossy().into_owned()],
-        policy: BrokerPolicy::Named(default_policy()),
-        sandbox: None,
-        sandbox_policy_name: Some("default".into()),
-        sandbox_spawn: Some(Arc::new(|_, _, _, _, _, _| {
-            Err(SandboxSpawnError::Unavailable("userns blocked".into()))
-        })),
-    };
-    let implicit_err = run_acp_server(&cfg, None).unwrap_err();
-    assert!(
-        implicit_err.to_string().contains("userns blocked"),
-        "default-sandboxed policy must fail closed on userns refusal: {implicit_err}"
-    );
     let _ = fs::remove_dir_all(&store);
 }

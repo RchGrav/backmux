@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Integration tests for the access screen of `backmux interface`: before the
-# default agent starts, the person picks its role (default, open-network,
+# default agent starts, the person picks its role (default, ask,
 # system, or a policy file) and extra folders. Checks: the screen and its `?`
 # help; Enter starts the agent with `--policy <role>`; a tool call runs without
-# a permission prompt under `default` (sandboxed) and `system` (no sandbox);
+# a permission prompt under `default` and `system`;
 # `f` adds a folder as `--add-dir`; Esc starts nothing and a later prompt opens
 # the screen again, then reaches the agent.
 set -euo pipefail
@@ -104,16 +104,16 @@ done
 # 1. The screen lists the built-in roles; ? shows what each can and cannot do.
 open_ui acc-help
 screen="$("$BM" peek acc-help)"
-for want in 'default' 'open-network' 'system' 'd Save as default' 'f Add folder' '? Role details'; do
+for want in 'default' 'ask' 'system' 'd Save as default' 'f Add folder' '? Role details'; do
   grep -qF -- "$want" <<<"$screen" || fail "screen lacks '$want': $screen"
 done
 "$BM" send acc-help '?' >/dev/null
-expect acc-help 'cannot: reach sites that are not on the allow list'
+expect acc-help 'cannot: manage Backmux policies'
 "$BM" send acc-help -k Escape >/dev/null
 expect acc-help 'No agent started'
 close_ui acc-help
 
-# 2. Enter starts the default role in a sandbox; a tool call needs no answer.
+# 2. Enter starts the default role; a tool call needs no answer.
 open_ui acc-def
 "$BM" send acc-def -k Enter >/dev/null
 expect acc-def 'policy: default' 20000
@@ -122,13 +122,12 @@ case "$(serve_args)" in *'--policy default'*) ;; *) fail "default role not passe
 expect acc-def 'Removed.'
 close_ui acc-def
 
-# 3. The system role runs without a sandbox and still needs no answer.
+# 3. The system role runs with system administration and needs no answer.
 open_ui acc-sys
 "$BM" send acc-sys -k Down >/dev/null
 "$BM" send acc-sys -k Down >/dev/null
 "$BM" send acc-sys -k Enter >/dev/null
 expect acc-sys 'policy: system' 20000
-expect acc-sys 'not sandboxed'
 case "$(serve_args)" in *'--policy system'*) ;; *) fail "system role not passed: $(serve_args)" ;; esac
 "$BM" send acc-sys 'tools' --enter >/dev/null
 expect acc-sys 'Removed.'

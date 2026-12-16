@@ -44,7 +44,6 @@ impl Runner<'_> {
             )
         };
         if !self.config.control
-            || self.config.caller_sandbox.sandboxed
             || machine.is_empty()
             || machine.starts_with('-')
             || !self.config.store_dir.is_absolute()
@@ -122,11 +121,7 @@ impl super::Host {
             }
             (Some(_), Some(_)) => return Err(invalid("Choose one machine for this action.")),
             (None, Some(machine)) if machine != "local" => (machine, None),
-            (Some((target, machine)), None)
-                if self.config.control && (!history || !self.config.caller_sandbox.sandboxed) =>
-            {
-                (machine, Some(target))
-            }
+            (Some((target, machine)), None) if self.config.control => (machine, Some(target)),
             _ => return Ok(None),
         };
         if target.is_some_and(|t| t.is_empty() || t.starts_with('-')) || machine.contains('@') {

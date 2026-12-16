@@ -34,8 +34,8 @@ AGENTS                                      remote   Configure remote machines
   provider  Configure model providers
   models    List provider models
   bmux      Run a local API operation
-HELP                                        network  Manage sandbox networks
-  help       Show help on a topic           sandbox  Set up the AppArmor profile
+HELP
+  help       Show help on a topic
   interface  Open the Backmux interface
 
 GUIDES  backmux help <guide>

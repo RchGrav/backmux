@@ -245,7 +245,7 @@ void cli_launch_store(const struct backmux_invocation *inv, bool requested_syste
 
 int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
     struct cli_run_options *run = ctx->run;
-    int sb_rc = cli_validate_sandbox_options(run);
+    int sb_rc = cli_validate_policy_options(run);
     if (sb_rc != 0) {
         cli_free_run_options(run);
         return ctx->docker ? 125 : sb_rc;
@@ -267,8 +267,8 @@ int cli_dispatch_launch(struct cli_launch_ctx *ctx) {
     bool restart_asked = run->restart_policy[0] && strcmp(run->restart_policy, "no") != 0;
     bool bare = !run->detach && !run->interactive && !run->tty && !ctx->console_mode && !run->tail_flag && !run->wait &&
                 !restart_asked;
-    bool lone = !ctx->force_raw && !ctx->shell_mode && !run->name && !run->host && !run->sandbox && !run->policy && ctx->cmd_argc == 1;
-    int open_rc = !ctx->shell_mode && bare && !ctx->docker && !run->sandbox && !run->policy && backmux_shown_in_terminal(ctx->user_store)
+    bool lone = !ctx->force_raw && !ctx->shell_mode && !run->name && !run->host && !run->policy && ctx->cmd_argc == 1;
+    int open_rc = !ctx->shell_mode && bare && !ctx->docker && !run->policy && backmux_shown_in_terminal(ctx->user_store)
                       ? backmux_open_as_pane(ctx->inv, ctx->user_store, ctx->system_store, ctx->argc - 1, ctx->argv + 1,
                                              ctx->cmd_argc, ctx->cmd_argv, !ctx->force_raw && !run->host,
                                              run->name != NULL)

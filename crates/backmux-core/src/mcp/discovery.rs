@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::mcp::bridge::CallerSandboxPolicy;
+use crate::api::CallerSandboxPolicy;
 use crate::mcp::msg_tool;
 use crate::mcp::registry::McpError;
 use crate::mcp::upstream::{UpstreamPool, DEFAULT_CALL_TIMEOUT};

@@ -151,7 +151,7 @@ impl Runner<'_> {
         terminal: Option<&str>,
         plan: PanePlan,
     ) -> Result<Option<PanePlacement>, Reply> {
-        if !self.config.control || self.config.caller_sandbox.sandboxed {
+        if !self.config.control {
             return Err(fail(
                 "access_denied",
                 "This broker has no terminal control.",

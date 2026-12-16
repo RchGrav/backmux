@@ -64,12 +64,7 @@ const struct backmux_record_field backmux_record_fields[] = {
     SH("env_source", RF_ABS, recipe.env_source, recipe.has_env_source), /* the environment source (set NAME source=FILE) */
     SH("shell", RF_ABS, recipe.shell, recipe.has_shell), /* Shell on: the shell the program is typed into (set NAME shell=) */
     SH("host", RF_ALIAS, recipe.host, recipe.has_host), /* --host: the remote machine it runs on */
-    F("sandbox", RF_BOOL, 0, recipe.sandbox),
-    F("sandbox_explicit", RF_BOOL, 0, recipe.sandbox_explicit),
-    F("sandbox_read_only", RF_BOOL, 0, recipe.sandbox_read_only),
-    SH("sandbox_network", RF_NONEMPTY, recipe.sandbox_network, recipe.has_sandbox_network),
     SH("policy", RF_NONEMPTY, recipe.policy, recipe.has_policy),
-    SH("sandbox_dir", RF_NONEMPTY, sandbox_dir, has_sandbox_dir),
     FH("acp_broker", RF_BOOL, 0, acp_broker, has_acp_broker),
     FH("restart_delay_seconds", RF_INT, 0, recipe.restart_delay_seconds, recipe.has_restart_delay),
     FH("invoked_by_uid", RF_UID, 0, invoked_by_uid, has_invocation),
@@ -250,18 +245,6 @@ static void emit_launch_details(FILE *f, bool *first, const struct backmux_run_r
     if (r->recipe.secretc > 0 && r->recipe.secrets) {
         backmux_emit_kv(f, first, "secrets");
         backmux_write_json_argv(f, r->recipe.secretc, r->recipe.secrets);
-    }
-    if (r->recipe.sandbox_mountc > 0 && r->recipe.sandbox_mounts) {
-        backmux_emit_kv(f, first, "sandbox_mounts");
-        backmux_write_json_argv(f, r->recipe.sandbox_mountc, r->recipe.sandbox_mounts);
-    }
-    if (r->recipe.sandbox_tmpfsc > 0 && r->recipe.sandbox_tmpfs) {
-        backmux_emit_kv(f, first, "sandbox_tmpfs");
-        backmux_write_json_argv(f, r->recipe.sandbox_tmpfsc, r->recipe.sandbox_tmpfs);
-    }
-    if (r->recipe.sandbox_portc > 0 && r->recipe.sandbox_ports) {
-        backmux_emit_kv(f, first, "sandbox_ports");
-        backmux_write_json_argv(f, r->recipe.sandbox_portc, r->recipe.sandbox_ports);
     }
     if (r->recipe.mode_interactive || r->recipe.mode_tty || r->recipe.mode_detach || r->recipe.mode_wait ||
         r->recipe.allow_multi || r->recipe.mode_chat || r->recipe.mode_shell) {

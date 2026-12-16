@@ -42,7 +42,6 @@ endif
 # directory (GNU make has no portable recursive **). Rust supplies main.
 SRCS := $(wildcard src/*.c) \
         $(wildcard src/core/*.c) \
-        $(wildcard src/sandbox/*.c) \
         $(wildcard src/link/*.c) \
         $(wildcard src/platform/*.c) \
         $(wildcard src/store/*.c) \
@@ -57,7 +56,7 @@ SRCS := $(wildcard src/*.c) \
 # The shim: the program a --host launch copies to a remote machine to run a
 # process there (src/shim). It has its own main, and only what it uses:
 # the terminal's model, the PTY, and the recorder. No store, no CLI.
-SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) $(wildcard src/sandbox/*.c) \
+SHIM_SRCS := $(wildcard src/shim/*.c) $(wildcard src/link/*.c) $(wildcard src/core/*.c) \
              src/screen/screen.c src/screen/snapshot_text.c src/screen/screen_hooks.c src/screen/marks.c src/screen/links.c src/term/spawn.c \
              $(wildcard src/console/record*.c)
 # No player and no help: help.c reads the pages compiled into backmux alone.
@@ -77,12 +76,6 @@ VTERM_OBJS := $(patsubst third_party/libvterm/src/%.c,$(OBJ)/vterm/%.o,$(VTERM_S
 # generated C file compiles them in, so backmux reads no files to print help.
 HELP_TXT := $(sort $(wildcard src/cli/help/*.txt src/cli/help/*/*.txt))
 HELP_GEN := $(GEN)/help_text.c
-DEFAULT_ALLOW_TXT := data/sandbox/default-allow.txt
-DEFAULT_ALLOW_GEN := $(GEN)/default_allow.c
-HARNESS_PATHS_TXT := data/sandbox/harness-paths.txt
-HARNESS_PATHS_GEN := $(GEN)/harness_paths.c
-TOOLCHAIN_PATHS_TXT := data/sandbox/toolchain-paths.txt
-TOOLCHAIN_PATHS_GEN := $(GEN)/toolchain_paths.c
 # The shims a --host launch copies to a remote machine, embedded: the one
 # built here, and those for other systems and processors in remote-builds/
 # (scripts/build_remote_builds.sh makes them). The shim built here is named
@@ -104,9 +97,9 @@ endif
 REMOTE_GEN := $(GEN)/remote_embed.c
 STRIP ?= strip
 
-OBJS      := $(patsubst src/%.c,$(OBJ)/%.o,$(SRCS)) $(OBJ)/gen/help_text.o $(OBJ)/gen/default_allow.o $(OBJ)/gen/harness_paths.o $(OBJ)/gen/toolchain_paths.o $(OBJ)/gen/remote_embed.o $(VTERM_OBJS)
-SHIM_OBJS := $(patsubst src/%.c,$(OBJ)/%.o,$(SHIM_SRCS)) $(OBJ)/gen/harness_paths.o $(OBJ)/gen/toolchain_paths.o $(VTERM_OBJS)
-TEST_OBJS := $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SRCS)) $(TEST_OBJ)/gen/help_text.o $(TEST_OBJ)/gen/default_allow.o $(TEST_OBJ)/gen/harness_paths.o $(TEST_OBJ)/gen/toolchain_paths.o $(TEST_OBJ)/gen/remote_embed.o $(VTERM_OBJS)
+OBJS      := $(patsubst src/%.c,$(OBJ)/%.o,$(SRCS)) $(OBJ)/gen/help_text.o $(OBJ)/gen/remote_embed.o $(VTERM_OBJS)
+SHIM_OBJS := $(patsubst src/%.c,$(OBJ)/%.o,$(SHIM_SRCS)) $(VTERM_OBJS)
+TEST_OBJS := $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SRCS)) $(TEST_OBJ)/gen/help_text.o $(TEST_OBJ)/gen/remote_embed.o $(VTERM_OBJS)
 
 # libth, the terminal history library (crates/libth, Rust): what the broker
 # records a terminal's screen with (src/console/record.c) and playback reads.
@@ -198,42 +191,6 @@ $(TEST_OBJ)/gen/help_text.o: $(HELP_GEN) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(DEFAULT_ALLOW_GEN): $(DEFAULT_ALLOW_TXT) scripts/gen_default_allow.sh
-	@mkdir -p $(dir $@)
-	sh scripts/gen_default_allow.sh $(DEFAULT_ALLOW_TXT) > $@.tmp && mv $@.tmp $@
-
-$(OBJ)/gen/default_allow.o: $(DEFAULT_ALLOW_GEN) Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
-
-$(TEST_OBJ)/gen/default_allow.o: $(DEFAULT_ALLOW_GEN) Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
-
-$(HARNESS_PATHS_GEN): $(HARNESS_PATHS_TXT) scripts/gen_harness_paths.sh
-	@mkdir -p $(dir $@)
-	sh scripts/gen_harness_paths.sh $(HARNESS_PATHS_TXT) > $@.tmp && mv $@.tmp $@
-
-$(OBJ)/gen/harness_paths.o: $(HARNESS_PATHS_GEN) Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
-
-$(TEST_OBJ)/gen/harness_paths.o: $(HARNESS_PATHS_GEN) Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
-
-$(TOOLCHAIN_PATHS_GEN): $(TOOLCHAIN_PATHS_TXT) scripts/gen_toolchain_paths.sh
-	@mkdir -p $(dir $@)
-	sh scripts/gen_toolchain_paths.sh $(TOOLCHAIN_PATHS_TXT) > $@.tmp && mv $@.tmp $@
-
-$(OBJ)/gen/toolchain_paths.o: $(TOOLCHAIN_PATHS_GEN) Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
-
-$(TEST_OBJ)/gen/toolchain_paths.o: $(TOOLCHAIN_PATHS_GEN) Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -c -o $@ $<
-
 $(OBJ)/bin/backmux-shim: $(SHIM_OBJS) $(TH_LIB)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(STATIC_LDFLAGS) -o $@ $(SHIM_OBJS) $(TH_LIBS)
@@ -295,18 +252,8 @@ backmux backmux-dynamic backmux-test backmux-shim: %: $(OBJ)/bin/% FORCE
 install: backmux
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 backmux "$(DESTDIR)$(BINDIR)/backmux"
-	@if [ "$$(uname -s)" != "Linux" ]; then \
-		true; \
-	elif [ -n "$(DESTDIR)" ]; then \
-		echo "Skipping AppArmor setup (DESTDIR is set)."; \
-	elif [ ! -d /etc/apparmor.d ]; then \
-		echo "Skipping AppArmor setup (/etc/apparmor.d not present)."; \
-	elif [ "$$(id -u)" != "0" ]; then \
-		echo "Skipping AppArmor setup (not root; $(BINDIR)/backmux is not root-owned)."; \
-		echo "Install backmux into a folder only root can write (for example: sudo make install PREFIX=/usr/local), remove any user-writable copy (such as ~/.local/bin/backmux), and run 'sudo <installed-bin> sandbox setup'."; \
-	else \
-		"$(BINDIR)/backmux" sandbox setup || true; \
-	fi
+	install -d "$(DESTDIR)$(PREFIX)/share/licenses/backmux"
+	install -m 0644 crates/backmux-core/src/weather/scene/stars.LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/backmux/"
 
 $(TEST_OBJ)/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)
@@ -337,14 +284,6 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_secret_mask_write.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_root.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_network.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_isolation.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_proxy.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_root.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_harnesses.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_sandbox_harnesses_extra.sh
-	@$(MAKE) network-test
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_sessions.sh
@@ -359,12 +298,10 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_launch.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_extra.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_policy_bridge.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_registry.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_acp_msg.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run_edge.sh
-	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run_sandbox.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_shim_tunnel.sh
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_auth_approval.sh
 	@$(MAKE) history-test
@@ -399,15 +336,11 @@ folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c sr
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o folder-browser-test tests/folder_browser_test.c src/console/folder_browser.c src/console/folder_browser_input.c src/console/mux_field.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c
 	@./folder-browser-test
 
-FX_SRCS := $(wildcard src/console/fx*.c) src/console/mux_fx_sky.c
+FX_SRCS := $(wildcard src/console/fx*.c)
 FX_SCREEN := $(TEST_OBJ)/screen/render.o $(TEST_OBJ)/screen/render_png.o $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SCREEN_TEST_SRCS)) $(VTERM_OBJS)
-fx-test: tests/fx_test.c tests/fx_water_test.c src/console/mux_fx_sky.h $(FX_SCREEN) $(CORE_LIB) crates/backmux-core/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
+fx-test: tests/fx_test.c tests/fx_water_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux-core/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c tests/fx_water_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
 	@./fx-test
-
-network-test: tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c $(DEFAULT_ALLOW_GEN) include/backmux/network.h
-	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o network-test tests/network_test.c src/store/networks.c src/store/settings.c src/core/fs.c src/core/util.c src/core/json.c src/core/validate.c $(DEFAULT_ALLOW_GEN)
-	@./network-test
 
 $(TEST_OBJ)/history-sync.o: src/runtime/shim_apply.c
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) $(DEPFLAGS) $(CFLAGS) -Dfsync=history_test_sync -c -o $@ $<
@@ -467,9 +400,9 @@ lint:
 -include $(wildcard $(OBJ)/*.d $(OBJ)/*/*.d $(TEST_OBJ)/*.d $(TEST_OBJ)/*/*.d)
 
 clean:
-	rm -f backmux backmux-dynamic backmux-test backmux-shim screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test viewer-demo shim-oauth-test home-test
+	rm -f backmux backmux-dynamic backmux-test backmux-shim screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test viewer-demo shim-oauth-test home-test
 	rm -rf obj obj-test gen
 
-.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test network-test viewer-test shim-oauth-test history-test home-test print-version
+.PHONY: all clean install test test-040 check ci lint screen-test marks-test lines-test crt-frame-test folder-browser-test fx-test viewer-test shim-oauth-test history-test home-test print-version
 
 $(OBJ)/cli/main.o $(OBJ)/runtime/commands.o $(TEST_OBJ)/cli/main.o $(TEST_OBJ)/runtime/commands.o: $(VERSION_STAMP)

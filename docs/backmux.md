@@ -32,11 +32,12 @@ sending either byte to the program.
 | Detach pane | Ctrl-Space ] | Detach the active pane and leave its process running. Detaching the last pane returns to the invoking terminal. |
 | Send Ctrl-V | Ctrl-Space v | Send Ctrl-V to the active program when the terminal emulator intercepts that key. The program handles clipboard access. |
 | End process | Ctrl-Space k | Close the active pane and end its process. Click `[x]` for a specific pane. An idle shell exits immediately. For running programs, Enter confirms and Esc cancels. The process record stays. |
-| Leave the panes | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running; Backmux lists the ones it detached. |
+| Leave the panes | Ctrl-Space x | Detach every pane at once and return to the invoking terminal. Every process keeps running. |
 | Open or hide chat | Ctrl-Space c | Open chat, focus it if visible, or hide it when it already has keyboard focus. Esc also hides it. |
 | New shell | Ctrl-Space Enter | Start your shell in the active process's directory, in the active process’s pane at its first free subquad in the order A, D, B, C, else in the next pane, else in the next zone no other terminal shows (see Placement). |
 | New pane (interface) | Ctrl-Space / | Start `backmux interface` in the active pane's directory, placed the same way as Ctrl-Space Enter (see Placement). |
 | Attach a pane | Ctrl-Space [ | Open the Record Manager's Running tab at the first running terminal; Enter attaches the selection (see Placement). Ctrl-Space ] detaches a pane. |
+| Attach here | Ctrl-Space h | Select a running session and press Enter to bring it to this pane. Its old slot becomes free. The replaced process keeps running detached. Esc cancels. |
 | Record Manager | Ctrl-Space r | List every process record, log, and recording: attach a running process, launch an ended one, play a recording, export, set Keep Running and which logs and recordings purge keeps. |
 | Save the layout | Ctrl-Space s | Save the zone in view over its layout. In a zone with no layout, ask for a name, as Ctrl-Space S does. |
 | Save under a name | Ctrl-Space S | Save the zone in view as a new layout. |
@@ -51,10 +52,10 @@ sending either byte to the program.
 | Swap places | `backmux swap A,B` | Two labels, names or ids. There is no key: Ctrl-Alt-arrows and the Window Panel move processes on the screen. |
 | Zoom | Ctrl-Space z | Toggle between the active pane alone and the full view. Resizing the terminal keeps the zoomed pane in view. Zoom follows selection and stays on when you move a pane. Zoom turns off when one pane is left. |
 | Window size | Ctrl-Space Z | Open or close the zoom bar, a small floating window in the lower right: Left and Right change the window's width, Up and Down its height, each 1 to 6 subquads; Esc closes it, and a drag on its title bar moves it. A change of size ends zoom. A terminal too small for the size chosen shows the largest window that fits and says "room for W×H at most". The bar's size box shows the size, such as ` 2x2 `. |
-| Bottom bar | Ctrl-Space f | Hide or show the bar along the bottom. |
+| Bottom bar | Ctrl-Space b | Hide or show the bar along the bottom. |
 | Info | Ctrl-Space i | Hide or show every pane's name bar. |
-| Animation speed | Ctrl-Space p | Drag the slider or use Left and Right. Backmux saves the percentage in `fx-speed` for future terminals. |
-| Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), animation speed, or one-shot pane previews such as `disintegrate`. Active pane offers `ripple`, `storm`, `snow`, `sand`, `sun` and `flock`. In `sun`, gulls glide independently. In `flock`, arrowheads turn and adjust their speed as they approach other birds. Use the wheel to select a row. Click a setting to change it. |
+| Animation speed | Ctrl-Space p | Drag the slider or use Left and Right. Backmux saves the percentage for the current zone. Each zone inherits `fx-speed` until you set its speed. |
+| Effects menu | Ctrl-Space e | Open the Effects menu to toggle special visual effects (`fx`), trigger categories (`fx-attach`, `fx-detach`, `fx-kill`, `fx-tui`, `fx-weather`), animation speed, or one-shot pane previews such as `disintegrate`. Active pane offers `ripple`, `storm`, `snow`, `sand`, `sun` and `flock`. Previews return to the same selection. Weather and storms cover the console. Weather estimates the console host’s location by public IP. Set `fx-location` to coordinates to override it or `off` for clock-only lighting. In `sun`, gulls glide independently. In `flock`, arrowheads turn and adjust their speed as they approach other birds. Use the wheel to select a row. Click a setting to change it. |
 | Rename process | Ctrl-Space n | Rename the active pane's process. When the title shows a broker, Rename view changes the interface process name and leaves the broker name intact. |
 | Save process | Ctrl-Space ; | Save the active pane's process for reuse. On a saved process, update its saved launch record at once (the shell's folder and what runs in it), with no prompt. |
 | tmux layouts | Ctrl-Space Alt-1 to Alt-5 | Arrange the active process’s pane as tmux's preset layouts do, with the active process as the main one: Alt-1 even-horizontal (2 processes side by side), Alt-2 even-vertical (2 stacked), Alt-3 main-horizontal (the main process across the top, up to 2 below), Alt-4 main-vertical (the main process on the left, up to 2 stacked on the right), Alt-5 tiled (up to 4). The pane's dividers go to its middle. A process stays in its pane, so a pane with more processes than the layout shows is left as it is, with a notice. Zoom turns off. |
@@ -147,7 +148,7 @@ directory that `backmux manager` was run from.
 
 Use `[` and `]` to switch runs in playback.
 
-Press `f` during playback or use **Ctrl-Space F** in a live pane to search.
+Press `f` during playback or use **Ctrl-Space f** in a live pane to search.
 Right-click a scrolling region to search its history. Type a phrase with
 spaces. Case and common punctuation are ignored. Insert or a click hides
 similar rows. Delete or Ctrl-Z restores the last group. Backspace erases a
@@ -162,7 +163,10 @@ recording and repeat `x`, `a`. Use `l` in clip selection to reopen the
 list. Enter in the list opens Save Export. The clips share a timeline.
 The LCD, recorded pointer, live client and search are separate choices.
 Ctrl-Space R cycles mux capture through screen, screen with effects, and
-off. Effects become part of the captured frames when enabled.
+off. Open Ended in Record Manager to find `compositor_<pid>`.
+For a demo with effects from the first frame, use `backmux shell --record-compositor-fx`.
+For an ACP conversation, select the broker in Running or Ended.
+Press `p` to play the masked prompts, replies and tool titles.
 Press `x` to export. For a recording, the export starts with clip
 selection on the playback bar: all of the run is chosen, the bar filled
 between the clip's start and end, and the Clip Selection window in the
@@ -692,7 +696,7 @@ back would make it redraw twice for nothing.
 
 ## The bar
 
-The bar along the bottom (Ctrl-Space f hides it) is the mouse's way to what
+The bar along the bottom (Ctrl-Space b hides it) is the mouse's way to what
 the keys do. From the left:
 
 | Item | Shows | Click |

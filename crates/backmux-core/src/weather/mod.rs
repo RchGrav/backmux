@@ -4,7 +4,12 @@
 use std::slice;
 mod basin;
 mod cover;
+mod dividers;
 mod dust;
+mod local;
+mod location;
+mod nws;
+mod outlet;
 mod resize;
 mod scene;
 
@@ -19,7 +24,9 @@ struct Pool {
     flux: Vec<f32>,
     spill: Vec<f32>,
     surface: Vec<basin::Surface>,
+    vortex: outlet::Vortex,
     first: usize,
+    draining: bool,
 }
 
 impl Pool {
@@ -59,12 +66,37 @@ impl Pool {
                     continue;
                 }
                 let blocked = solid[i / 2] != 0;
-                if !blocked && y + 1 < h && solid[(i + w) / 2] == 0 {
-                    let fall = amount.min(FULL - self.depth[i + w]);
-                    self.depth[i + w] += fall;
-                    amount -= fall;
-                    if fall > 0. {
-                        self.first = self.first.min(y + 1);
+                if !blocked && y + 1 < h {
+                    if solid[(i + w) / 2] == 0 {
+                        let mut space = FULL - self.depth[i + w];
+                        if self.vortex.vented(x, h - y) {
+                            // Air and descending water share the throat. Only part
+                            // of a void travels up to the next row in one step.
+                            space *= 0.18;
+                        }
+                        let fall = amount.min(space);
+                        self.depth[i + w] += fall;
+                        amount -= fall;
+                        if fall > 0. {
+                            self.first = self.first.min(y + 1);
+                        }
+                    } else if self.draining && solid[(i + w) / 2] == 1 && y + 2 < h {
+                        // Only while DRAIN is open: seep trapped water down
+                        // through text lines so water flows fast to the floor
+                        // while letters still shape and slow it. Never exits
+                        // below the bottom row (`dst < h`).
+                        let mut dst = y + 2;
+                        while dst < h && solid[(dst * w + x) / 2] == 1 {
+                            dst += 1;
+                        }
+                        if dst < h && solid[(dst * w + x) / 2] == 0 {
+                            let seep = amount.min(0.24).min(FULL - self.depth[dst * w + x]);
+                            if seep > 0. {
+                                self.depth[dst * w + x] += seep;
+                                amount -= seep;
+                                self.first = self.first.min(dst);
+                            }
+                        }
                     }
                 }
                 let keep = if blocked { 0. } else { amount.min(FULL) };
@@ -91,7 +123,11 @@ impl Pool {
             for i in base..base + w - 1 {
                 let a = self.depth[i];
                 let b = self.depth[i + 1];
-                if a + b == 0. || solid[i / 2] != 0 || solid[(i + 1) / 2] != 0 {
+                if a + b == 0.
+                    || solid[i / 2] != 0
+                    || solid[(i + 1) / 2] != 0
+                    || self.vortex.surface_edge(i - base, h - y)
+                {
                     self.flux[i] = 0.;
                     continue;
                 }
@@ -173,6 +209,8 @@ impl Pool {
             }
         }
         self.level(solid);
+        self.vortex.decay();
+        self.draining = false;
     }
 }
 
@@ -286,6 +324,28 @@ mod tests {
             assert!((pool.depth.iter().sum::<f32>() - 40.).abs() < 0.01);
         }
         assert!(wave);
+    }
+
+    #[test]
+    fn text_stays_watertight_when_closed_and_seeps_gently_while_draining() {
+        let mut pool = Pool::default();
+        let mut solid = [0; 40];
+        solid[10..20].fill(1);
+        pool.step(20, 4, &solid);
+        for x in 0..20 {
+            pool.add(0, x, 2.);
+        }
+        for _ in 0..20 {
+            pool.step(20, 4, &solid);
+        }
+        assert_eq!(pool.depth[40..].iter().sum::<f32>(), 0.);
+        pool.draining = true;
+        pool.step(20, 4, &solid);
+        let first_step = pool.depth[40..].iter().sum::<f32>();
+        assert!(first_step > 2. && first_step < 6., "drain-only seep: {first_step}");
+        // Next step with drain closed stops seeping again.
+        pool.step(20, 4, &solid);
+        assert!((pool.depth[40..].iter().sum::<f32>() - first_step).abs() < 0.01);
     }
 
     #[test]

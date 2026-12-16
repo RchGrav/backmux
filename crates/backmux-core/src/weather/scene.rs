@@ -2,6 +2,9 @@
 use std::slice;
 
 mod boids;
+mod catalog;
+mod daylight;
+use super::local::Sky;
 
 const SNOW: i32 = 0;
 const SAND: i32 = 1;
@@ -15,12 +18,14 @@ struct Cell {
     dots: u8,
     tone: u8,
     light: u8,
+    flakes: u8,
 }
 
 struct Scene {
     kind: i32,
     seed: u32,
     tick: u32,
+    sky: Sky,
     w: usize,
     h: usize,
     cells: Vec<Cell>,
@@ -52,7 +57,7 @@ impl Scene {
     }
     fn size(&mut self, w: usize, h: usize) {
         self.cells.resize(w * h / 8, Cell::default());
-        if self.kind == SNOW || self.kind == SAND {
+        if self.kind == SNOW || self.kind == SAND || !self.grains.is_empty() {
             let mut next = vec![0; w * h];
             // A rising floor lifts only grains in its path. When it drops,
             // the old pile keeps its coordinates until gravity moves it.
@@ -88,7 +93,17 @@ impl Scene {
             match self.kind {
                 SNOW | SAND => self.granular(mask, draw),
                 FLOCK => self.fly(draw),
-                SUN if draw => self.sun(),
+                SUN => {
+                    if draw {
+                        self.sun();
+                    }
+                    if self.sky.snow != 0 || !self.grains.is_empty() {
+                        if self.grains.is_empty() {
+                            self.grains.resize(self.w * self.h, 0);
+                        }
+                        self.granular(mask, draw);
+                    }
+                }
                 _ => {}
             }
         }
@@ -98,8 +113,12 @@ impl Scene {
         let (w, h) = (self.w, self.h);
         let sand = self.kind == SAND;
         let time = self.tick as f32 * 0.016;
-        let gust = (time * 0.87).sin() + 0.6 * (time * 1.73).cos();
-        let amount = if sand {
+        let gust = (time * 0.87).sin() + 0.6 * (time * 1.73).cos() + self.sky.wind * 1.8;
+        let amount = if self.kind == SUN && self.sky.snow == 0 {
+            0
+        } else if self.sky.air == super::nws::Air::Blizzard {
+            (w / 32).clamp(3, 24)
+        } else if sand {
             (w / 18).clamp(1, 32)
         } else {
             (w / 110).clamp(1, 8)
@@ -179,6 +198,11 @@ impl Scene {
                 if !draw {
                     continue;
                 }
+                if self.kind == SUN {
+                    let (x, y) = (j % w, j / w);
+                    self.cells[y / 4 * (w / 2) + x / 2].flakes |= DOT[y % 4 * 2 + x % 2];
+                    continue;
+                }
                 self.dot((j % w) as i32, (j / w) as i32, tone);
                 if !sand && falling && tone > 243 && y > 0 {
                     self.dot(x as i32 - 1, y as i32, tone);
@@ -193,32 +217,15 @@ impl Scene {
         let (w, h) = (self.w as f32, self.h as f32);
         let t = self.tick as f32 * 0.016;
 
-        // Sunbeams drift around a shared point above the pane.
-        for x in 0..self.w / 2 {
-            let a = x as f32 * 2. / w - 0.72;
-            let phase = a * 29. + t * 0.52;
-            let mut xray = a * w;
-            let dx = a * 2.4;
-            for y in 0..self.h / 4 {
-                let f = y as f32 * 4. / h;
-                let beam = (phase - f * phase * 0.38).sin().max(0.).powi(4);
-                let glow = (1. - xray.abs() / (0.53 * w)).max(0.);
-                self.cells[y * (self.w / 2) + x].light =
-                    ((28. + beam * 90. + glow * 130.) * (1. - f).powi(2)) as u8;
-                xray += dx;
-            }
+        self.sky_light(t);
+        if self.sky.daylight < 0.5
+            || self.sky.cloud > 0.9
+            || self.sky.rain > 0.
+            || self.sky.snow != 0
+            || self.sky.air != super::nws::Air::Normal
+        {
+            return;
         }
-        let x = (w * 0.72) as i32;
-        let y = (h * 0.11) as i32;
-        let radius = (h * 0.055).clamp(2., 10.) as i32;
-        for dy in -radius..=radius {
-            for dx in -radius..=radius {
-                if dx * dx + dy * dy <= radius * radius {
-                    self.dot(x + dx, y + dy, 255);
-                }
-            }
-        }
-
         // Distant gulls cross the sky independently. Draw only the final
         // step, with the wings held level between short bursts of flapping.
         let count = (self.w * self.h / 5000).clamp(1, 9);
@@ -247,6 +254,28 @@ impl Scene {
     }
 }
 
+// Precipitation owns the physics clock. Project the same sky behind it
+// without advancing another simulation or treating stars as obstacles.
+#[no_mangle]
+extern "C" fn bm_scene_stars(
+    s: &mut Scene,
+    sky: Sky,
+    rows: u16,
+    cols: u16,
+    time: f32,
+) -> *const Cell {
+    s.sky = sky;
+    s.size(cols as usize * 2, rows as usize * 4);
+    s.cells.fill(Cell::default());
+    s.stars(time);
+    s.cells.as_ptr()
+}
+
+#[no_mangle]
+extern "C" fn bm_scene_set_sky(s: &mut Scene, sky: Sky) {
+    s.sky = sky;
+}
+
 #[no_mangle]
 extern "C" fn bm_scene_create(kind: i32, seed: u32) -> *mut Scene {
     Box::into_raw(Box::new(Scene {
@@ -255,6 +284,7 @@ extern "C" fn bm_scene_create(kind: i32, seed: u32) -> *mut Scene {
         w: 0,
         h: 0,
         tick: 0,
+        sky: Sky::default(),
         cells: vec![],
         grains: vec![],
         birds: vec![],
@@ -321,6 +351,8 @@ mod tests {
                 .map(|(i, c)| (i, c.dots))
                 .collect::<Vec<_>>()
         };
+        assert!(s.cells.iter().any(|c| c.light > 0));
+        assert!(s.cells.iter().all(|c| c.tone < 255));
         let before = gulls(&s);
         assert!(!before.is_empty());
         s.advance(&[], 60);

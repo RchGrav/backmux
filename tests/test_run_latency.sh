@@ -134,34 +134,30 @@ else
     fail "background child delayed or broke foreground run"
 fi
 
-# 6. Sandboxed run returns promptly without leaking done_pipe/record_ready into sandbox.
-if [ "$(id -u)" -eq 0 ]; then
-    printf '  SKIP: --sandbox refuses to run as root\n'
-elif [ "$(uname -s)" = "Linux" ] && unshare -Umr true 2>/dev/null; then
+# 6. Foreground run returns promptly without leaking internal done_pipe/record_ready fds into the child.
+if [ "$(uname -s)" = "Linux" ]; then
     if python3 - "$BIN" <<'PY'
 import subprocess, sys, time
 
 bin_path = sys.argv[1]
 t0 = time.monotonic()
 r = subprocess.run(
-    [bin_path, "run", "--sandbox", "--network", "none", "--", "/bin/sh", "-c",
+    [bin_path, "run", "--", "/bin/sh", "-c",
      'for p in /proc/self/fd/*; do [ -e "$p" ] && printf "%s\\n" "${p##*/}"; done; true'],
     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10,
 )
 dt_ms = (time.monotonic() - t0) * 1000.0
 fds = sorted(int(line) for line in r.stdout.splitlines() if line.strip().isdigit())
 if r.returncode != 0 or dt_ms >= 2000.0 or any(fd > 2 for fd in fds):
-    sys.stderr.write(f"sandbox rc={r.returncode} fds={fds} stderr={r.stderr!r} dt={dt_ms:.1f}ms\n")
+    sys.stderr.write(f"run rc={r.returncode} fds={fds} stderr={r.stderr!r} dt={dt_ms:.1f}ms\n")
     sys.exit(1)
-print(f"  INFO: sandbox run returned in {dt_ms:.2f} ms with open fds={fds}")
+print(f"  INFO: run returned in {dt_ms:.2f} ms with open fds={fds}")
 PY
     then
-        pass "sandboxed run --network none returned cleanly (< 2 s) with no leaked fds"
+        pass "foreground run returned cleanly (< 2 s) with no leaked fds"
     else
-        fail "sandboxed run --network none failed, hung, or leaked fds"
+        fail "foreground run failed, hung, or leaked fds"
     fi
-else
-    printf '  SKIP: unprivileged user namespaces unavailable for sandbox test\n'
 fi
 
 # 7. Event-driven wakeup latency: each timestamped line printed every 50 ms arrives within 20 ms.

@@ -4,6 +4,7 @@ Processes
   r           Open Record Manager
   [           Attach a process
   ]           Detach, keeps running
+  h           Attach here, detach current process
   v           Send Ctrl-V to program
   k           End process
   n           Rename process
@@ -23,10 +24,11 @@ Arrange
   Alt-1 to 5  Apply tmux layout
 
 View
-  z Z         Zoom, or window size
-  V           Stop terminal sharing
+  z           Zoom active pane or restore view
+  Z           Zoom bar for pane rows and columns
+  V           Revoke agent terminal access
   =           Toggle equal or custom splits
-  f           Toggle the bar
+  b           Toggle the bottom bar
   i           Toggle name bars
   p           Adjust animation speed
   e           Open Effects menu
@@ -37,7 +39,7 @@ Active process
   \           Toggle pane key passthrough
   Ctrl-Space  Second press sends Ctrl-Space
   ,           Playback Controls
-  F           Search the recording
+  f           Search the recording
   PgUp        Open scrollback
 
 Chat and help

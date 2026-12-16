@@ -40,9 +40,6 @@ impl Config {
             return Err(invalid(format!("Provide nonblank {text}.")));
         }
         let caller = &self.caller_sandbox;
-        if caller.sandboxed && !caller.operator && target.contains('@') {
-            return Err(invalid("This sandbox cannot send to a linked machine."));
-        }
         if name == "agent.delegate" {
             if caller.delegate_denied() {
                 return Err(invalid(
@@ -58,7 +55,7 @@ impl Config {
             }
             for key in ["host", "cwd"] {
                 if let Some(value) = x[key].as_str() {
-                    if !self.control || caller.sandboxed || x.get("harness").is_none() {
+                    if !self.control || x.get("harness").is_none() {
                         return Err(invalid("Use host and cwd with --control and a harness."));
                     }
                     if value.trim().is_empty() || value.starts_with('-') {
@@ -78,7 +75,7 @@ impl Runner<'_> {
     }
 
     // Only use this path for arguments constructed here. The public command
-    // interface cannot choose a sender or an inherited sandbox policy.
+    // interface cannot choose a sender or an inherited policy.
     fn delivery_command(
         &self,
         args: &[String],
@@ -224,9 +221,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn delegation_preserves_the_sandbox_and_inherited_policy() {
+    fn delegation_preserves_inherited_policy() {
         let sb = crate::api::CallerSandboxPolicy {
-            sandboxed: true,
             operator: false,
             launch_policy_name: Some("default".into()),
             live_policy: None,
@@ -235,7 +231,6 @@ mod tests {
         };
         let launch = BrokerLaunch::delegate(BrokerPlan::default(), &sb);
         assert_eq!(launch.policy.as_deref(), Some("default"));
-        assert_eq!(launch.sandbox, Some(true));
         assert!(launch.delegated && !launch.operator && !launch.administrative);
     }
 }

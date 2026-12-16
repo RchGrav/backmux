@@ -1,4 +1,4 @@
-"""Check broker publication and delegation in the sandbox test project."""
+"""Check broker publication and delegation in the MCP test project."""
 import os
 from pathlib import Path
 

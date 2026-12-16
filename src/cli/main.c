@@ -19,11 +19,9 @@
 
 int backmux_cli_main(int argc, char **argv) {
     backmux_capture_self_exe_fd();
-    bm_history_register_spawner(backmux_acp_sandbox_spawn);
     int bare_rc = 0;
     if (cli_bare_argv(&argc, &argv, &bare_rc)) return bare_rc;
     if (argc == 3 && !strcmp(argv[1], "_run")) return backmux_shell_run(argv[2]); /* typed by backmux exec */
-    if (argc >= 2 && !strcmp(argv[1], "_sandbox-proxy")) return backmux_cmd_sandbox_proxy_main(argc - 2, argv + 2);
     if (argc == 3 && !strcmp(argv[1], "_open-url")) {
         unsetenv("BROWSER");
         return backmux_open_url(argv[2]) == 0 ? 0 : 1;
@@ -246,16 +244,6 @@ int backmux_cli_main(int argc, char **argv) {
         return 3;
     }
 
-    /* `backmux mcp --bridge <sock>` runs inside a sandbox where HOME and the
-     * user store are read-only or hidden; it only connects over `<sock>` and
-     * must not initialize or touch storage. */
-    if (owned && !strcmp(canon, "mcp") && cmd_argc >= 1 &&
-        (!strcmp(cmd_argv[0], "--bridge") || !strncmp(cmd_argv[0], "--bridge=", 9))) {
-        int brc = backmux_cli_mcp(BACKMUX_BUILD_VERSION, cmd_argc, cmd_argv);
-        free(cmd_argv);
-        return brc;
-    }
-
     struct backmux_store user_store;
     struct backmux_store system_store;
     memset(&user_store, 0, sizeof(user_store));
@@ -388,15 +376,6 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_cmd_monitor_action(&inv, &user_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "resize")) {
         rc = backmux_cmd_resize_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
-    } else if (!strcmp(canon, "network")) {
-        rc = backmux_cmd_network_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
-    } else if (!strcmp(canon, "sandbox")) {
-        if (cmd_argc && (!strcmp(cmd_argv[0], "review") || !strcmp(cmd_argv[0], "apply") ||
-                         !strcmp(cmd_argv[0], "discard"))) {
-            if (cmd_argc != (!strcmp(cmd_argv[0], "apply") ? 3 : 2) &&
-                (strcmp(cmd_argv[0], "review") || cmd_argc != 3)) rc = BACKMUX_RC_SHOW_HELP;
-            else rc = bm_stage_command(user_store.base, cmd_argv[0], cmd_argv[1], cmd_argc == 3 ? cmd_argv[2] : NULL);
-        } else rc = backmux_cmd_sandbox_action(argv[0], cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "config") || !strcmp(canon, "secret")) {
         rc = (!strcmp(canon, "secret") ? backmux_cmd_secret_action
                                        : backmux_cmd_config_action)(&inv, &user_store, cmd_argc, cmd_argv);

@@ -1,8 +1,7 @@
 //! C ABI entry point for the Backmux interactive interface (`bm_interface_run`).
 
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_char, c_int};
 
-use crate::ffi_policy::{wrap_c_sandbox_spawner, BmAcpSandboxSpawnFn};
 use crate::ffi_util::{
     clear_error, ffi_catch_status, opt_cstr, write_error, BM_ERR_INVALID_ARG, BM_ERR_IO, BM_OK,
 };
@@ -19,10 +18,6 @@ pub struct bm_interface_cfg_t {
     pub skip_permissions: c_int,
     /// Configured pane prefix key label (e.g. `"Ctrl-Space"`); may be null.
     pub prefix_label: *const c_char,
-    /// Optional C sandbox child launcher callback for first-run ACP probes.
-    pub sandbox_spawn: Option<BmAcpSandboxSpawnFn>,
-    /// Opaque context pointer passed to `sandbox_spawn`.
-    pub sandbox_ctx: *mut c_void,
     /// Nonzero for `-c` / `--continue`.
     pub continue_recent: c_int,
     /// Nonzero for `-r` / `--resume` with no target (open picker).
@@ -114,17 +109,12 @@ pub unsafe extern "C" fn bm_interface_run(
             }
         }
 
-        let sandbox_spawn = cfg_ref
-            .sandbox_spawn
-            .map(|f| wrap_c_sandbox_spawner(f, cfg_ref.sandbox_ctx));
-
         let ui_cfg = InterfaceConfig {
             version,
             cwd,
             store_dir,
             skip_permissions: cfg_ref.skip_permissions != 0,
             prefix_label,
-            sandbox_spawn,
             continue_recent: cfg_ref.continue_recent != 0,
             resume_picker: cfg_ref.resume_picker != 0,
             resume_target,

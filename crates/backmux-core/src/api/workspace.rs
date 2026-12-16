@@ -191,7 +191,7 @@ impl Runner<'_> {
     }
 
     pub fn workspace(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
-        if !self.config.control || self.config.caller_sandbox.sandboxed {
+        if !self.config.control {
             return Err(Reply::fail(
                 "access_denied",
                 "This broker has no terminal control.",

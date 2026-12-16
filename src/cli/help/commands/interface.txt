@@ -29,10 +29,10 @@ Options:
   --model <model>         Set the initial session model via ACP config options
   --permission-mode <mode>
                           Set the initial ACP session mode
-  --add-dir <dir>         Expose an extra directory read-write at its resolved
-                          path in the sandbox (repeatable; refuses /, home or
-                          its ancestors, and protected Backmux store/config
-                          paths or their ancestors; ignored with -c or -r)
+  --add-dir <dir>         Pass an extra project directory to the session
+                          (repeatable; refuses /, home or its ancestors, and
+                          protected Backmux store/config paths or their
+                          ancestors; ignored with -c or -r)
   -p, --print[=<query>]   Run non-interactively, print the answer, and exit
                           (0 on normal completion; nonzero on error, refused
                           permission, unknown model/mode, or running session)
@@ -106,15 +106,13 @@ Agent access
   opens the access screen before Backmux sends it to the default agent.
   Running backmux interface directly asks for access at startup.
   Choose a role for the agent.
-  default                 This folder and the added folders, the sites on the
-                          default allow list, in a sandbox
-  open-network            This folder and the added folders, any site, in a
-                          sandbox
-  system                  Your whole machine as your user, no sandbox
+  default                 Auto-approve tool calls, runs as your user
+  ask                     Ask before tool calls, runs as your user
+  system                  System administration, full access as your user
   <policy>                A policy file in ~/.config/backmux/policies/ (a file
                           named like a role above replaces that role)
-Built-in roles allow tool requests. Custom policies can ask or deny.
-A policy file needs sandbox on to start an agent in a sandbox.
+The default and system roles auto-approve tool calls. Custom policies can ask
+or deny by tool kind.
 The role and folders apply to later /agent launches without --policy.
 Esc returns to the prompt. The next prompt opens the screen again.
 --dangerously-skip-permissions skips the screen.
@@ -156,7 +154,7 @@ Commands:
   /help commands          List interface commands
   /help <command>         Show help for a command
   /help cli [topic]       Show command-line help
-  /agent [--policy <name>] [--no-sandbox] [<harness>|list|default|<id>]
+  /agent [--policy <name>] [<harness>|list|default|<id>]
                           Browse, install, set default, start, or attach agent
   /history [<phrase>]     Search or read project messages across harnesses
   /resume [<name|id>]     Resume an earlier session in this folder (alias:
@@ -272,9 +270,8 @@ starts the default agent after access selection and sends the prompt. Use -c,
 -r, or /resume to reopen an earlier session. Run /agent <harness> -- <command>
 to launch a custom agent command, or /agent <id> to attach to a live broker.
 
-Agents started by the interface run sandboxed under the default policy unless
---no-sandbox or a policy with sandbox off is chosen. Kernel or policy refusals
-stop the launch and show the setup command. Brokers started by the interface
+Agents started by the interface run as your user under the chosen policy
+(defaulting to the default policy). Brokers started by the interface
 set BACKMUX_ROLE=operator on the agent and its MCP (Model Context Protocol)
 server and prepend an operator context block to the first prompt of a new
 session. Exiting the interface stops a broker that this pane started unless
@@ -287,7 +284,7 @@ calls. Enter sends the input as a prompt. Messages appear as they arrive.
 Ctrl-O opens the detailed transcript, including reasoning and tool output.
 
 The status line shows the turn state and whether this pane has control.
-It also shows the permission policy and sandbox state when available.
+It also shows the active permission policy when available.
 The right side shows the harness, model, thinking level and remote machine
 when space permits.
 
@@ -344,10 +341,8 @@ call commits with its final status. A watching pane shows no box; its status
 line says "waiting for <controller>", and it shows who answered. With ask and
 no controller attached, the broker denies the request immediately.
 
-/permissions [ask|allow-all|<policy>] changes how the broker answers requests.
-When an explicit sandbox setting changes, the interface can restart its own
-agent after the turn ends. On an unsandboxed agent, a named policy's allow
-rules ask unless the policy specifies sandbox off. Deny rules still deny.
+/permissions [ask|allow-all|<policy>] changes how the broker answers requests
+for the attached session without altering your saved default policy.
 The broker restores the launch policy when the controller that selected
 allow-all detaches. In
 -p/--print mode, Backmux refuses permission requests and exits nonzero unless

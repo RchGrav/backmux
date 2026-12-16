@@ -49,10 +49,10 @@ pub(crate) mod server_pre_init;
 pub mod server_perms;
 mod server_policy;
 pub mod server_replay;
-pub mod server_sandbox;
 pub(crate) mod server_signal;
 pub mod server_spawn;
 pub mod server_state;
+pub mod server_streams;
 mod server_turns;
 pub mod sock;
 pub mod transport;
@@ -61,8 +61,6 @@ pub mod transport;
 mod archive_safe_tests;
 #[cfg(test)]
 mod policy_tests;
-#[cfg(test)]
-mod probe_sandbox_tests;
 #[cfg(test)]
 mod probe_tests;
 #[cfg(test)]

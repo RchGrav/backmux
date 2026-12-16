@@ -157,31 +157,6 @@ pub(super) fn credential(key: &str, secret: &str, duplicate: bool) -> Result<(),
     Ok(())
 }
 
-#[derive(Default, Serialize, Deserialize)]
-pub struct Isolation {
-    pub policy: Option<String>,
-    pub sandbox: Option<bool>,
-    pub network: Option<String>,
-    #[serde(default)]
-    pub read_only: bool,
-    #[serde(default)]
-    pub volume: Vec<String>,
-    #[serde(default)]
-    pub tmpfs: Vec<String>,
-    #[serde(default)]
-    pub port: Vec<String>,
-}
-
-impl Isolation {
-    pub(super) fn from_action(args: &Value) -> Result<Self, Reply> {
-        Self::deserialize(args).map_err(|_| invalid("Check the sandbox settings."))
-    }
-
-    pub fn enabled(&self) -> bool {
-        self.sandbox.unwrap_or(self.policy.is_none())
-    }
-}
-
 /// Reserve a process identity without creating an execution.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,7 +194,7 @@ pub enum Plan {
     Create(CreatePlan),
     Launch {
         plan: Box<LaunchPlan>,
-        isolation: Option<Isolation>,
+        policy: Option<String>,
     },
 }
 
@@ -268,11 +243,8 @@ impl Request {
                     ));
                 }
             }
-            Plan::Launch { plan, isolation } => {
+            Plan::Launch { plan, .. } => {
                 plan.validate()?;
-                if isolation.as_ref().is_some_and(|i| i.sandbox == Some(false)) {
-                    return Err(invalid("Use process.launch to launch without isolation."));
-                }
             }
         }
         Ok(())
@@ -355,11 +327,11 @@ impl Runner<'_> {
     pub(super) fn launch_action(
         &self,
         args: &Value,
-        isolation: Option<Isolation>,
+        policy: Option<String>,
     ) -> Result<Reply, Reply> {
         let plan = LaunchPlan::deserialize(args)
             .map_err(|_| invalid("Check the process launch arguments."))?;
-        let receipt = self.launch(plan, isolation)?;
+        let receipt = self.launch(plan, policy)?;
         let mut data = json!(receipt);
         data["target"] = json!(receipt.execution.process);
         data["process"] = json!(receipt.execution.process);
@@ -369,13 +341,13 @@ impl Runner<'_> {
     pub(super) fn launch(
         &self,
         plan: LaunchPlan,
-        isolation: Option<Isolation>,
+        policy: Option<String>,
     ) -> Result<LaunchReceipt, Reply> {
         let mode = plan.mode;
         self.publish(
             Plan::Launch {
                 plan: Box::new(plan),
-                isolation,
+                policy,
             },
             move |r: &LaunchReceipt, req| {
                 r.mode == mode

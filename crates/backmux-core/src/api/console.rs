@@ -60,8 +60,8 @@ fn probe() -> io::Result<()> {
     let _socket = unsafe { OwnedFd::from_raw_fd(fd) };
     #[cfg(target_os = "linux")]
     {
-        // A sandbox can permit socket() but deny bind() or listen(). Autobind
-        // chooses an abstract address per socket, even for concurrent callers.
+        // Kernel filters can permit socket() while denying bind() or listen().
+        // Autobind chooses an abstract address per socket, even for concurrent callers.
         let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
         addr.sun_family = libc::AF_UNIX as _;
         let len = std::mem::offset_of!(libc::sockaddr_un, sun_path);

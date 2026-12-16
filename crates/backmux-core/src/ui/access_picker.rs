@@ -11,8 +11,8 @@ use ratatui::text::{Line, Span};
 
 use super::format_ui::sanitize_agent_text;
 use crate::acp::policy::{
-    list_policy_names, load_policy, named_decision, policy_file_path, policy_wants_local_sandbox,
-    PermissionDecision, PolicySpec, ALL_TOOL_KINDS,
+    list_policy_names, load_policy, policy_file_path, PermissionDecision, PolicySpec,
+    ALL_TOOL_KINDS,
 };
 use crate::acp::policy_builtin::{builtin_role, BUILTIN_POLICY_NAMES};
 
@@ -23,7 +23,6 @@ const MAX_EXTRA_FOLDERS: usize = 32;
 pub struct RoleEntry {
     pub name: String,
     pub label: String,
-    pub sandboxed: bool,
     pub can: Vec<String>,
     pub cannot: Vec<String>,
 }
@@ -54,24 +53,15 @@ pub struct AccessPicker {
     note: Option<String>,
 }
 
-/// Describes a policy file: its sandbox and network, and the tool kinds it
-/// denies or asks about.
+/// Describes a policy file and the tool kinds it denies or asks about.
 fn describe_spec(name: &str, spec: &PolicySpec) -> RoleEntry {
-    let sandboxed = policy_wants_local_sandbox(false, None, spec.sandbox);
-    let net = spec.network.as_deref().unwrap_or("default");
-    let label = if sandboxed {
-        format!("Sandbox · network {net} · custom policy")
-    } else {
-        "No sandbox · runs as you · custom policy".to_string()
-    };
-    let mut can = vec![if sandboxed {
-        format!("use network policy '{net}'")
-    } else {
-        "read and change any file you can, run any program".to_string()
-    }];
+    let label = "Runs as your user · custom policy".to_string();
+    let mut can = vec![
+        "read and change files, run commands, and reach sites as your user".to_string(),
+    ];
     let mut cannot = Vec::new();
     for kind in ALL_TOOL_KINDS {
-        match named_decision(spec, kind, sandboxed) {
+        match spec.permission_for(kind) {
             PermissionDecision::Deny => cannot.push(format!("use its {} tools", kind.as_str())),
             PermissionDecision::Ask => cannot.push(format!("use its {} tools without asking you", kind.as_str())),
             PermissionDecision::Allow => {}
@@ -80,7 +70,7 @@ fn describe_spec(name: &str, spec: &PolicySpec) -> RoleEntry {
     if cannot.is_empty() {
         can.push("work without permission prompts".to_string());
     }
-    RoleEntry { name: name.to_string(), label, sandboxed, can, cannot }
+    RoleEntry { name: name.to_string(), label, can, cannot }
 }
 
 /// The roles to offer: the built-in roles first, then the person's own
@@ -102,7 +92,6 @@ pub(super) fn load_role(home: &Path, name: &str) -> Result<RoleEntry, String> {
             return Ok(RoleEntry {
                 name: r.name.to_string(),
                 label: r.label.to_string(),
-                sandboxed: policy_wants_local_sandbox(false, None, spec.sandbox),
                 can: r.can.iter().map(|s| s.to_string()).collect(),
                 cannot: r.cannot.iter().map(|s| s.to_string()).collect(),
             });
@@ -202,7 +191,6 @@ impl AccessPicker {
             return AccessAction::Stay;
         }
         self.note = None;
-        let sandboxed = self.selected().is_none_or(|r| r.sandboxed);
         match code {
             KeyCode::Up | KeyCode::Char('k') => self.sel = self.sel.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => {
@@ -211,20 +199,19 @@ impl AccessPicker {
                 }
             }
             KeyCode::Char('?') => self.help = !self.help,
-            KeyCode::Char('f') if sandboxed => {
+            KeyCode::Char('f') => {
                 self.help = false;
                 self.typing = Some(String::new());
             }
-            KeyCode::Char('x') | KeyCode::Backspace if sandboxed => {
+            KeyCode::Char('x') | KeyCode::Backspace => {
                 self.folders.pop();
             }
             KeyCode::Esc => return AccessAction::Cancel,
             KeyCode::Enter | KeyCode::Char('d') => {
                 if let Some(role) = self.selected() {
-                    let folders = if role.sandboxed { self.folders.clone() } else { Vec::new() };
                     return AccessAction::Start {
                         policy: role.name.clone(),
-                        folders,
+                        folders: self.folders.clone(),
                         save_default: code == KeyCode::Char('d'),
                     };
                 }
@@ -251,18 +238,12 @@ impl AccessPicker {
             let style = if i == self.sel { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
             lines.push(Line::from(Span::styled(text, style)));
         }
-        if self.selected().is_some_and(|r| !r.sandboxed) {
-            lines.push(Line::from(Span::raw(fit(
-                "Folders: every folder you can use (this role has no sandbox)".to_string(),
-            ))));
-        } else {
-            // One folder per line; a long path keeps its end, where the folder's name is.
-            let cwd = sanitize_agent_text(&self.cwd.display().to_string());
-            lines.push(Line::from(Span::raw(fit_tail("Folders: ", &cwd, " (this folder)", w))));
-            for f in &self.folders {
-                let sf = sanitize_agent_text(f);
-                lines.push(Line::from(Span::raw(fit_tail("         ", &sf, " (added)", w))));
-            }
+        // One folder per line; a long path keeps its end, where the folder's name is.
+        let cwd = sanitize_agent_text(&self.cwd.display().to_string());
+        lines.push(Line::from(Span::raw(fit_tail("Folders: ", &cwd, " (this folder)", w))));
+        for f in &self.folders {
+            let sf = sanitize_agent_text(f);
+            lines.push(Line::from(Span::raw(fit_tail("         ", &sf, " (added)", w))));
         }
         if let Some(text) = &self.typing {
             let clean = sanitize_agent_text(text);
@@ -293,18 +274,11 @@ impl AccessPicker {
             else { "Enter Start · Up/Down Choose · ? Role details · Esc Cancel" },
             " · ",
         ));
-        if self.selected().is_some_and(|r| r.sandboxed) {
-            lines.push(super::format_ui::styled_key_hints(
-                if w < 65 { "d Save · f Add folder · x Remove last" }
-                else { "d Save as default · f Add folder · x Remove last · Tab Edit prompt" },
-                " · ",
-            ));
-        } else {
-            lines.push(super::format_ui::styled_key_hints(
-                "d Save as default · Tab Edit prompt",
-                " · ",
-            ));
-        }
+        lines.push(super::format_ui::styled_key_hints(
+            if w < 65 { "d Save · f Add folder · x Remove last" }
+            else { "d Save as default · f Add folder · x Remove last · Tab Edit prompt" },
+            " · ",
+        ));
         lines
     }
 }

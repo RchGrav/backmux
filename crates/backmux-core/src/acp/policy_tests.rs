@@ -3,8 +3,8 @@
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::PathBuf;
-use crate::AtomicU64;
 use std::sync::atomic::Ordering;
+use crate::AtomicU64;
 
 use crate::acp::policy::{
     default_policy, ensure_default_policy, list_policy_names, load_policy, parse_policy_text,
@@ -42,29 +42,13 @@ fn validates_policy_names() {
 fn parses_full_policy_and_evaluates_permissions() {
     let text = "\
 # comment
-sandbox on
-network default # inline comment
-read_only on
-volume /data:/data:ro
-volume /cache:/cache
-tmpfs /tmp/work
-port 127.0.0.1:8080:80
-exclude_section dev:npm
-exclude_section harness:codex
-skip_permissions off
+skip_permissions off # inline comment
 permission default deny
 permission read allow
 permission edit ask
 permission execute allow
 ";
     let spec = parse_policy_text("strict", text).unwrap();
-    assert_eq!(spec.sandbox, Some(true));
-    assert_eq!(spec.network.as_deref(), Some("default"));
-    assert_eq!(spec.read_only, Some(true));
-    assert_eq!(spec.volumes, vec!["/data:/data:ro", "/cache:/cache"]);
-    assert_eq!(spec.tmpfs, vec!["/tmp/work"]);
-    assert_eq!(spec.ports, vec!["127.0.0.1:8080:80"]);
-    assert_eq!(spec.exclude_sections, vec!["dev:npm", "harness:codex"]);
     assert_eq!(spec.skip_permissions, Some(false));
     assert_eq!(spec.permission_for(ToolKind::Read), PermissionDecision::Allow);
     assert_eq!(spec.permission_for(ToolKind::Edit), PermissionDecision::Ask);
@@ -79,43 +63,15 @@ permission execute allow
 }
 
 #[test]
-fn fails_closed_on_unknown_keys_kinds_duplicates_and_bad_sections() {
+fn fails_closed_on_unknown_keys_kinds_and_duplicates() {
     assert!(parse_policy_text("p", "bogus on\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "sandbox maybe\n").unwrap_err().contains("line 1"));
+    assert!(parse_policy_text("p", "sandbox on\n").unwrap_err().contains("line 1"));
+    assert!(parse_policy_text("p", "network default\n").unwrap_err().contains("line 1"));
     assert!(parse_policy_text("p", "permission bogus allow\n").unwrap_err().contains("line 1"));
     assert!(parse_policy_text("p", "permission read maybe\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "tmpfs relative/path\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "volume /no-colon\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "port 8080\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "port notaport:80\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "port 99999:80\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "port 0:80\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "port badip:8080:80\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "network ../bad\n").unwrap_err().contains("line 1"));
-    assert!(parse_policy_text("p", "sandbox on extra\n").unwrap_err().contains("line 1"));
+    assert!(parse_policy_text("p", "skip_permissions maybe\n").unwrap_err().contains("line 1"));
+    assert!(parse_policy_text("p", "skip_permissions on extra\n").unwrap_err().contains("line 1"));
     assert!(parse_policy_text("p", "permission read allow extra\n").unwrap_err().contains("line 1"));
-    // Unknown exclude_section fails closed.
-    assert!(
-        parse_policy_text("p", "exclude_section dev:nonexistent\n")
-            .unwrap_err()
-            .contains("unknown default allow-list section")
-    );
-    // Duplicate scalar and permission keys fail closed.
-    assert!(
-        parse_policy_text("p", "sandbox on\nsandbox off\n")
-            .unwrap_err()
-            .contains("duplicate 'sandbox'")
-    );
-    assert!(
-        parse_policy_text("p", "network default\nnetwork none\n")
-            .unwrap_err()
-            .contains("duplicate 'network'")
-    );
-    assert!(
-        parse_policy_text("p", "read_only on\nread_only off\n")
-            .unwrap_err()
-            .contains("duplicate 'read_only'")
-    );
     assert!(
         parse_policy_text("p", "skip_permissions on\nskip_permissions off\n")
             .unwrap_err()
@@ -155,19 +111,19 @@ fn default_policy_fallback_ensure_no_overwrite_and_list() {
     assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
     // Editing default.txt is preserved by ensure_default_policy.
-    fs::write(&path, "sandbox on\npermission execute deny\n").unwrap();
+    fs::write(&path, "skip_permissions off\npermission execute deny\n").unwrap();
     assert!(!ensure_default_policy(&home).unwrap());
     let loaded = load_policy(&home, "default").unwrap();
     assert_eq!(loaded.permission_for(ToolKind::Execute), PermissionDecision::Deny);
     assert_eq!(loaded.permission_for(ToolKind::Read), PermissionDecision::Ask);
 
     // Listing sorts valid names and always includes the built-in policies.
-    fs::write(dir.join("zebra.txt"), "sandbox off\n").unwrap();
-    fs::write(dir.join("alpha.txt"), "sandbox on\n").unwrap();
-    fs::write(dir.join("BadName.txt"), "sandbox on\n").unwrap();
+    fs::write(dir.join("zebra.txt"), "skip_permissions off\n").unwrap();
+    fs::write(dir.join("alpha.txt"), "skip_permissions on\n").unwrap();
+    fs::write(dir.join("BadName.txt"), "skip_permissions on\n").unwrap();
     assert_eq!(
         list_policy_names(&home),
-        vec!["alpha", "default", "open-network", "system", "zebra"]
+        vec!["alpha", "ask", "default", "system", "zebra"]
     );
 
     let _ = fs::remove_dir_all(&home);
@@ -180,7 +136,7 @@ fn rejects_symlink_policy_file() {
     fs::create_dir_all(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     let target = home.join("real.txt");
-    fs::write(&target, "sandbox on\n").unwrap();
+    fs::write(&target, "skip_permissions on\n").unwrap();
     symlink(&target, dir.join("linkpol.txt")).unwrap();
 
     let err = load_policy(&home, "linkpol").unwrap_err();
@@ -196,7 +152,7 @@ fn rejects_group_or_world_writable_policy_dir_and_file() {
     let dir = policies_dir(&home);
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("open.txt");
-    fs::write(&path, "sandbox on\n").unwrap();
+    fs::write(&path, "skip_permissions on\n").unwrap();
 
     // Group-writable policy file is refused.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();

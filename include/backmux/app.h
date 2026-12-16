@@ -57,29 +57,21 @@ struct bm_broker_request {
     const char *store, *name, *host, *cwd, *agent, *policy, *role, *system_prompt;
     const char *const *refs, *const *dirs;
     char **argv;
-    int ref_count, dir_count, argc, sandbox_mode;
-    bool vault, allow_system, stage;
+    int ref_count, dir_count, argc;
+    bool vault, allow_system;
 };
 /* The worker owns the request, arrays and strings until return. The
  * publication callback borrows the broker's process record for one call. */
 int bm_launch_broker(const struct bm_broker_request *request, void *context);
 
-/* The broker releases the opaque lease with bm_stage_close. The output
- * directory and all input strings are borrowed only during each call. */
-struct bm_stage_lease;
-bool bm_stage_validate(const char *store, const char *source);
-void bm_stage_close(struct bm_stage_lease *lease);
-struct bm_stage_lease *bm_stage_open(const char *store, const char *id, const char *source, char *dir, size_t cap);
-int bm_stage_command(const char *store, const char *action, const char *id, const char *revision);
-
 /* One isolated launch. The worker owns every string and null-terminated
  * array through bm_launch_start. The callback borrows the publication for
  * one call after publication or when reporting an existing execution. */
 struct bm_launch_request {
-    const char *store, *name, *host, *restart, *policy, *network, *working;
-    char **argv, **env, **secrets, **mounts, **tmpfs, **ports;
+    const char *store, *name, *host, *restart, *policy, *working;
+    char **argv, **env, **secrets;
     int cols, rows;
-    bool tty, interactive, split_output, wait, auto_remove, sandbox, read_only, allow_system, create;
+    bool tty, interactive, split_output, wait, auto_remove, allow_system, create;
 };
 struct bm_launch_publication {
     const char *store, *process, *execution, *run_id;
@@ -370,6 +362,10 @@ int bm_record_inventory(const char *directory, bool system_allowed, const char *
 /* The caller owns out and borrows all inputs through return. A false
  * admission cancels the operation before taking the store lock. */
 enum bm_retention_item { BM_RECIPE, BM_KEEP_RUNNING, BM_LOG, BM_RECORDING };
+struct backmux_store;
+/* Borrow the manager's store, home and full ID until return. A positive
+ * result means the row was skipped, a negative result means failure. */
+int bm_grid_delete(const struct backmux_store *store, const char *home, const char *id, bool record, bool running);
 /* Local grid changes borrow directory and process through return. The caller
  * owns the diagnostic buffer. A committed change may report a warning. */
 int bm_grid_change(const char *directory, const char *process, int item, bool keep, char *message, size_t size);

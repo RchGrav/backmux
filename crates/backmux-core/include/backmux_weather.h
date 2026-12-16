@@ -1,15 +1,41 @@
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
+
+enum bm_air { BM_NORMAL, BM_FOG, BM_HAZE, BM_SMOKE, BM_DUST_AIR, BM_HEAT, BM_COLD, BM_BLIZZARD,
+              BM_ICE, BM_SLEET, BM_TORNADO, BM_HURRICANE, BM_TROPICAL, BM_WIND };
+struct bm_sky {
+    float arc, daylight, cloud, wind, rain, latitude, sidereal;
+    uint8_t snow, thunder, source, air;
+};
+/* Borrow the configured coordinates for this call. Fetches run asynchronously. */
+struct bm_sky bm_local_sky(const char *location);
+struct bm_divider { int at, from, to, vertical; };
 
 /* One pane owns each simulation from create to free. The solid mask is
  * borrowed for the call only. Depths are borrowed until the next mutation,
  * in Braille dots, two horizontal samples per terminal cell, row major. */
 struct bm_pool;
+/* The bar spans seven cells. Four dot rows carry the latest discharge
+ * samples downward, with two samples per column. Travel is the distance
+ * in dots that water in each lane has moved past the lip, modulo 16. */
+enum { BM_DRAIN_WIDTH = 7 };
+struct bm_outlet {
+    int left;
+    float head, flow, opening;
+    uint8_t stream[4][2 * BM_DRAIN_WIDTH];
+    float travel[2 * BM_DRAIN_WIDTH];
+};
+bool bm_pool_has_water(const struct bm_pool *);
+struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet);
 struct bm_pool *bm_pool_create(void);
+/* The solver borrows and updates the obstacle mask before each step. */
+void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count);
 void bm_pool_free(struct bm_pool *);
 /* Both arrays are borrowed until the next pool mutation. Cover is the
  * fraction underwater per cell (0..255), including submerged glyphs. */
-struct bm_water { const float *depth; const uint8_t *cover; uint8_t full; };
+struct bm_water { const float *depth; const uint8_t *cover; };
 struct bm_water bm_pool_step(struct bm_pool *, int rows, int cols, const uint8_t *solid);
 void bm_pool_add(struct bm_pool *, int row, int dot_x, float volume);
 
@@ -17,8 +43,10 @@ void bm_pool_add(struct bm_pool *, int row, int dot_x, float volume);
  * then lends its result until the next update or destruction. */
 enum bm_scene_kind { BM_SNOW, BM_SAND, BM_FLOCK, BM_SUN };
 struct bm_scene;
-struct bm_sky_cell { uint8_t dots, tone, light; };
+struct bm_sky_cell { uint8_t dots, tone, light, flakes; };
 struct bm_scene *bm_scene_create(int kind, uint32_t seed);
+void bm_scene_set_sky(struct bm_scene *, struct bm_sky);
+const struct bm_sky_cell *bm_scene_stars(struct bm_scene *, struct bm_sky, uint16_t rows, uint16_t cols, float time);
 void bm_scene_free(struct bm_scene *);
 const struct bm_sky_cell *bm_scene_advance(struct bm_scene *, int rows, int cols, const uint8_t *mask, uint32_t steps);
 

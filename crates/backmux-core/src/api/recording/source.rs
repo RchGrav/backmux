@@ -2,7 +2,7 @@
 //! worker reads from its own descriptors, including the two live sidecars.
 use super::{failure, invalid, ActionResult};
 use crate::acp::policy::{PermissionDecision, ToolKind};
-use crate::api::{bridge_guard::allowed_ids, native::Runner, Config, ProcessRef, RunRef};
+use crate::api::{native::Runner, Config, ProcessRef, RunRef};
 use std::{
     ffi::CString,
     fs::{File, OpenOptions},
@@ -30,22 +30,7 @@ pub(super) struct Run {
     pub running: bool,
 }
 
-pub(super) fn permitted(config: &Config, id: &ProcessRef) -> ActionResult<()> {
-    let caller = &config.caller_sandbox;
-    if caller.sandboxed && !caller.operator {
-        let ids = allowed_ids(&config.backmux_bin, &config.session_id, caller).map_err(|_| {
-            failure(
-                "access_denied",
-                "Cannot confirm access to this process record.",
-            )
-        })?;
-        if !ids.iter().any(|s| s == id.id()) {
-            return Err(failure(
-                "access_denied",
-                "Select your own process record or a record you delegated.",
-            ));
-        }
-    }
+pub(super) fn permitted(config: &Config, _id: &ProcessRef) -> ActionResult<()> {
     authorize(config)
 }
 

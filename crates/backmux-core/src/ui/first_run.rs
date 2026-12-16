@@ -23,9 +23,7 @@ use ratatui::text::Line;
 use super::access_picker::{load_role, RoleEntry};
 use super::first_run_view::render_first_run_lines;
 use crate::acp::harnesses::{all_harnesses, same_harness_or_id};
-use crate::acp::probe::{
-    sandbox_unavailable_hint, DiscoveredHarness, DiscoveryReport, SignInState,
-};
+use crate::acp::probe::{DiscoveredHarness, DiscoveryReport, SignInState};
 use crate::acp::registry::{AgentAvailability, AgentEntry, InstallMethod};
 
 pub const OTHER_AGENTS_LABEL: &str = "Other agents (browse & install from registry)";
@@ -110,7 +108,6 @@ pub struct FirstRun {
     prefix_label: String,
     registry_entries: Vec<AgentEntry>,
     allow_local_archive: bool,
-    sandbox_error: Option<String>,
 }
 
 impl FirstRun {
@@ -124,7 +121,6 @@ impl FirstRun {
             prefix_label: "Ctrl-Space".to_string(),
             registry_entries: Vec::new(),
             allow_local_archive: false,
-            sandbox_error: None,
         }
     }
 
@@ -138,7 +134,6 @@ impl FirstRun {
             prefix_label: "Ctrl-Space".to_string(),
             registry_entries: Vec::new(),
             allow_local_archive: false,
-            sandbox_error: None,
         }
     }
 
@@ -167,7 +162,6 @@ impl FirstRun {
             harnesses: Vec::new(),
             registry_entries: Vec::new(),
             allow_local_archive: false,
-            sandbox_error: None,
         });
         fr.error = Some(reason);
         fr
@@ -193,15 +187,7 @@ impl FirstRun {
         let unresponsive: Vec<DiscoveredHarness> = report
             .harnesses
             .iter()
-            .filter(|h| {
-                matches!(
-                    h.sign_in,
-                    SignInState::TimedOut
-                        | SignInState::Unknown(_)
-                        | SignInState::SandboxUnavailable { .. }
-                        | SignInState::SandboxFailed(_)
-                )
-            })
+            .filter(|h| matches!(h.sign_in, SignInState::TimedOut | SignInState::Unknown(_)))
             .cloned()
             .collect();
 
@@ -228,7 +214,6 @@ impl FirstRun {
             prefix_label: "Ctrl-Space".to_string(),
             registry_entries: report.registry_entries,
             allow_local_archive: report.allow_local_archive,
-            sandbox_error: report.sandbox_error,
         }
     }
 
@@ -388,14 +373,6 @@ impl FirstRun {
                 if let Some(h) = harnesses.get(self.selected).cloned() {
                     match &h.sign_in {
                         SignInState::SignedOut { .. } => FirstRunAction::SignInHarness(Box::new(h)),
-                        SignInState::SandboxUnavailable { reason, setup_cmd } => {
-                            self.error = Some(sandbox_unavailable_hint(reason, setup_cmd));
-                            FirstRunAction::Stay
-                        }
-                        SignInState::SandboxFailed(reason) => {
-                            self.error = Some(format!("sandbox failed: {reason}"));
-                            FirstRunAction::Stay
-                        }
                         SignInState::Unknown(msg) if msg.contains("store unavailable") => {
                             self.error = Some(msg.clone());
                             FirstRunAction::Stay
@@ -423,10 +400,6 @@ impl FirstRun {
                 if let Some(p) = popular.get(self.selected) {
                     if let Some(why) = &p.unavailable {
                         self.error = Some(format!("{} is unavailable ({why}). Select another agent or browse the registry.", p.display_name));
-                        return FirstRunAction::Stay;
-                    }
-                    if let Some(err) = self.sandbox_error.clone() {
-                        self.error = Some(err);
                         return FirstRunAction::Stay;
                     }
                     self.enter_ask_access(FirstRunChoice::InstallPopular {

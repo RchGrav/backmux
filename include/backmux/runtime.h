@@ -67,18 +67,7 @@ struct backmux_start_options {
     int exec_argc;
     char **exec_argv;
     bool relay;
-    bool sandbox;
-    bool sandbox_read_only;
-    const char *sandbox_network;
-    int sandbox_mountc;
-    char **sandbox_mounts;
-    int sandbox_tmpfsc;
-    char **sandbox_tmpfs;
-    int sandbox_portc;
-    char **sandbox_ports;
     const char *policy;
-    int sandbox_exclude_count;
-    char **sandbox_exclude_sections;
 };
 int backmux_cmd_exec_request(const struct backmux_invocation *inv, const struct backmux_store *user,
                           const struct backmux_store *system, const char *token, const char *body, size_t size);
@@ -235,12 +224,6 @@ int backmux_cmd_msg_action(const struct backmux_invocation *inv, const struct ba
 int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 /* backmux secret set|ls|rm|get (src/runtime/secret_cmd.c). */
 int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
-/* backmux network ls|create|inspect|rm (src/runtime/network_cmd.c). */
-int backmux_cmd_network_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, const struct backmux_store *system_store, int argc, char **argv);
-/* backmux sandbox setup (src/runtime/sandbox_setup.c). */
-int backmux_cmd_sandbox_action(const char *argv0, int argc, char **argv);
-/* Internal fresh-process sandbox proxy entry point (src/runtime/sandbox_proxy_main.c). */
-int backmux_cmd_sandbox_proxy_main(int argc, char **argv);
 /* backmux mcp add|ls|rm and broker mode (src/runtime/mcp_cmd.c). */
 int backmux_workspace_request(const struct backmux_store *store, const char *selector, const char *request);
 int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs);
@@ -317,29 +300,6 @@ void backmux_usage(void);
 /* backmux _run ID.TOKEN, the helper backmux exec types into a shell (src/runtime/shell_run.c). */
 int backmux_shell_run(const char *arg);
 
-/* Sandboxed ACP child launcher context (src/runtime/remote_acp_sandbox.c),
- * passed as `void *vctx` to bm_acp_sandbox_spawn_fn. */
-struct backmux_acp_sandbox_ctx {
-    const struct backmux_store *store;
-    const char *backmux_bin;
-    const char *stage_dir, *stage_source;
-    bool new_pgrp; /* true for probes on macOS; false for brokers so kill(-pgid) reaches agent */
-    const char *const *add_dirs;
-    int add_dir_count;
-};
-struct bm_acp_sandbox_child;
-int backmux_acp_sandbox_spawn(void *vctx,
-                              const char *id,
-                              const char *cwd,
-                              const char *policy_name,
-                              const char *mcp_bridge_dir,
-                              const char *const *argv,
-                              size_t argc,
-                              const char *const *env_pairs,
-                              size_t env_count,
-                              struct bm_acp_sandbox_child *out,
-                              char *err,
-                              size_t err_cap);
 int backmux_validate_add_dir(const struct backmux_store *store,
                              const char *dir,
                              char *resolved_out,

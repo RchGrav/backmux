@@ -30,9 +30,10 @@ use crate::acp::queue_watch::QueueWatcher;
 use crate::acp::server_client::{flush_and_join_all, ClientWriter, CLIENT_WRITE_TIMEOUT};
 use crate::acp::server_handshake::{run_initial_handshake, HandshakeResult};
 use crate::acp::server_pre_init::{handle_pre_init_client_line, PreInitState};
-pub use crate::acp::server_spawn::{
-    run_acp_server, spawn_broker_on_streams, spawn_broker_on_streams_ex,
-    spawn_broker_on_streams_with_policy, AcpServerConfig, BrokerHandle,
+pub use crate::acp::server_spawn::{run_acp_server, AcpServerConfig};
+pub use crate::acp::server_streams::{
+    spawn_broker_on_streams, spawn_broker_on_streams_ex, spawn_broker_on_streams_with_policy,
+    BrokerHandle,
 };
 use crate::acp::server_policy::BrokerPolicyOpts;
 use crate::acp::server_signal::StopPipe;
@@ -187,8 +188,6 @@ pub struct BrokerStreamOptions {
     pub on_agent_eof: Option<AgentExitCallback>,
     pub policy: BrokerPolicy,
     pub home_dir: PathBuf,
-    pub sandboxed: bool,
-    pub mcp_bridge_sock: Option<String>,
     pub shared_policy: Option<Arc<Mutex<BrokerPolicy>>>,
     pub on_handshake_failed: Option<Box<dyn FnOnce() -> Option<String> + Send>>,
 }
@@ -249,10 +248,9 @@ where
     let hs_host = opts.host.clone();
     let hs_id = opts.broker_id.clone();
     let hs_cwd = opts.cwd.clone();
-    let hs_mcp_bridge = opts.mcp_bridge_sock.clone();
     let hs_role = opts.role.clone();
     let hs_prompt = opts.system_prompt.clone();
-    let system_binding = opts.host.is_none() && !opts.sandboxed
+    let system_binding = opts.host.is_none()
         && matches!(&opts.policy, BrokerPolicy::Named(spec) if spec.builtin_system);
     let handshake_thread = thread::spawn(move || {
         match run_initial_handshake(
@@ -264,8 +262,6 @@ where
             hs_host.as_deref(),
             &hs_id,
             &hs_cwd,
-            opts.sandboxed,
-            hs_mcp_bridge.as_deref(),
             hs_prompt.as_deref(),
             hs_role.as_deref(),
             system_binding,
@@ -435,7 +431,6 @@ where
         BrokerPolicyOpts {
             policy: opts.policy,
             home_dir: opts.home_dir,
-            sandboxed: opts.sandboxed,
             shared_policy: opts.shared_policy,
         },
     );

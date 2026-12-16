@@ -72,20 +72,22 @@ the mode. Ctrl-Space 1-9 shows the numbered pane in the current zone.
 
 Ctrl-Space z zooms the active process or shell. Zoom follows selection.
 Resizing the terminal keeps the zoomed pane in view.
-Ctrl-Space Z opens the zoom bar. Left and Right change the window width.
-Up and Down change its height. Each dimension ranges from one to six
-subquads. Changing the size in the zoom bar ends zoom. Click the size box
-on the bar to open or close the zoom bar.
+
+Ctrl-Space Z opens the zoom bar to show more or fewer panes. Left and
+Right change the width. Up and Down change the height. Changing the
+size ends single-pane zoom. Press Esc to close the zoom bar, or click
+the size box on the bottom bar to toggle it.
 
 WINDOW PANEL
-Ctrl-Space w or the left map on the bar opens the Window Panel.
+Press Ctrl-Space w or click the left map on the bar.
 The heavy outline marks the window. During zoom it marks the zoomed
 area. Green marks the entire selected subquad, including blank cells.
 
 Click a subquad or select it with the arrows. You can also type a pane
 number and a subquad letter, such as 3d. Press Enter to move the window
 there. Drag the three blocks at the top center to move the window. Drag
-the two blocks at any corner to resize it. Shift-arrows also resize it.
+the two blocks at any corner to resize it. Hold Shift and press Left or
+Right for width, Up or Down for height. Each ranges from 1 to 6 subquads.
 
 Drag a process or shell to a subquad to move it. During a drag, each
 name appears at its home. Drag a pane by its top border onto another
@@ -191,10 +193,11 @@ This includes zoom. Hidden processes keep their last size.
 Switching zones is immediate.
 
 Ctrl-Space p opens the animation speed slider. Drag it or press Left
-or Right. Backmux saves the percentage (20 to 500) as fx-speed.
+or Right. Backmux saves the percentage (20 to 500) for this zone.
+Each of the nine zones has its own settings for Slide, speed and effects.
 The logarithmic slider has its midpoint at the default speed of 100%.
 The setting also affects zoom, chat movement, the agent pointer
-and visual effects.
+and visual effects, including Weather.
 
 Effects menu
 
@@ -204,8 +207,8 @@ to select a row. Use Left and Right to change the setting.
 
   Active pane   Choose ripple, storm, snow, sand, sun, flock or Off.
   Preview       Press Enter to play the selected effect once.
-  Weather       Toggle automatic weather for this terminal.
-  Weather here  Check the active pane's simulated weather.
+  Weather       Toggle automatic weather for this zone.
+  Weather here  Check the light, conditions and data source.
 
 Use the wheel to select a row. Click a setting to change it.
 Click < or > to change the preview. Click its name to play it.
@@ -214,8 +217,8 @@ The narrowest menus label Active pane as Pane and Preview as Play.
 Rain varies in intensity. Only splashing drops add water. Text and
 reversed spaces hold water, snow and sand. Drag a divider to make waves.
 Submerged text takes on the blue background. Type underwater to make
-ripples. When the pane fills, the storm ends. The blue background and
-the ripples fade together.
+ripples. Switching zones pauses the water simulation. Return to the zone
+to resume it. Turning off Weather clears the automatic simulation.
 
 Sand slides down slopes. Snow sticks to ledges.
 In flock, each arrowhead points in the direction of flight. Nearby
@@ -223,7 +226,10 @@ birds turn together and spread out when they get too close.
 
 The disintegrate preview scatters the letters into colored dots and
 reassembles them. Aurora sweeps two bands of color across the pane.
-Typing skips a preview and sends the input to the program.
+When the preview ends, the menu returns to the same selection.
+The previous pane effect continues underneath. Press Esc or click
+in the pane to end a preview early. The program receives no key.
+At 100%, Aurora lasts about 1.15 seconds and Vortex about 4.3 seconds.
 
 Automatic effects
 
@@ -231,13 +237,40 @@ Each trigger has its own switch. Local and remote attachments use
 crt-on and decrypt respectively. Detach uses crt-off. End process
 and Kill use vortex.
 
-With Weather on, output builds clouds and processor load adds lightning.
-Wind carries rain between panes. Typing makes ripples in puddles.
-Sun, snow or birds can appear between storms. A full-screen program
-triggers burn when it starts on dry ground and melt when it ends on
-damp ground. With Weather off, both transitions ignore ground conditions.
+Weather spans the console. Backmux estimates the location from the
+console host's public IP address using ipwho.is or IPinfo. It sends
+coordinates to the U.S. National Weather Service (NWS).
+Weather here shows NWS for observations or forecast for the current hour.
+If updates fail, Weather here shows cached for the last known report.
+Without coordinates, daylight follows the system clock.
 
-Pane effects appear behind floating windows. Effects leave recordings
-and output logs unchanged.
+Use backmux config set fx-location LAT,LON to override the estimate.
+Use backmux config set fx-location off for clock-only lighting.
+Use backmux config unset fx-location to restore automatic lookup.
+Start a new console after changing the setting.
+
+Sunbeams move from the lower right at sunrise to overhead at noon.
+They reach the lower left at sunset. Clouds dim the rays.
+At night, stars follow the time and location. North is in the center
+and east is on the right. Thick clouds hide stars as they pass.
+Higher animation speeds make rain fall and water collect and drain
+faster. Weather reports and daylight still follow the real clock.
+
+Storm spans all panes, including when selected under Active pane.
+Water spills across horizontal splits and levels out in the lower panes.
+Move a divider to change where water flows. Rain follows the reported
+intensity and wind. A west wind carries drops to the right.
+When rain stops, water stays in the console. Click DRAIN beside the two
+maps on the bottom bar to open a seven-column outlet. Click anywhere
+in that opening to close it and keep the remaining water.
+
+In deep, unobstructed water, a funnel can form above the outlet.
+Water flows down the sides as the center opens. Shallow water drains
+without a funnel. Text or a divider can interrupt the funnel.
+The full-screen program switch controls burn on entry and melt on exit.
+
+Pane effects appear behind floating windows. Program recordings and
+output logs exclude effects. To capture effects, start a console with
+backmux shell --record-compositor-fx. See backmux help manager.
 
 See backmux help keys, layout, swap, attach, shell, and config.

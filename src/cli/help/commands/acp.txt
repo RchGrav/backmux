@@ -7,7 +7,7 @@ The whole page: backmux help --full acp
 [person]
 usage: backmux acp --attach <id>
        backmux acp --serve [--name <name>] [--agent <harness>]
-                   [--policy <name>] [--sandbox|--no-sandbox] [--stage]
+                   [--policy <name>] [--add-dir <dir>]...
                    [--host <name>] [--cwd <dir>] [--role <role>] [--vault]
                    [--system-prompt <text>]
                    [--secret ENV=NAME]... [--] [<command> [<args>...]]
@@ -29,12 +29,9 @@ and output to an agent harness or to a running ACP broker.
   --agent <harness>  Select a harness (claude, codex, opencode, agy, gemini)
   --policy <name>    Select a policy in ~/.config/backmux/policies/ (defaults
                      to "default" for local --serve brokers)
-  --sandbox          Require Backmux's sandbox for a local --serve agent and
-                     fail if the kernel refuses setup
-  --stage            Keep project edits private until review. Use an absolute
-                     --cwd project root. See backmux help sandbox.
-  --no-sandbox       Run a local --serve agent without a sandbox; policy allow
-                     rules ask instead unless allow-all is active
+  --add-dir <dir>    Record an extra project directory for the broker session
+                     (repeatable; refuses /, home or its ancestors, and
+                     protected Backmux store/config paths)
   --session <id>     Inject backmux mcp --session <id> into ACP sessions
   --role <role>      Set BACKMUX_ROLE ("operator" enables full help and the
                      first-turn operator primer on new sessions)
@@ -51,9 +48,9 @@ remote machine and clears clientCapabilities. With --agent, --session, or
 --vault, backmux acp injects Backmux's MCP (Model Context Protocol) server and
 masks vault secrets on standard output and standard error.
 
-A local broker launched with the built-in system policy and no sandbox passes
---control --policy system to its MCP server. The harness can then run programs
-as your user account. See backmux help mcp for access details.
+A local broker launched with the built-in system policy passes
+--control --policy system to its MCP server. See backmux help mcp for access
+details.
 
 With --serve, backmux acp starts the broker as a server record and prints the
 record ID. The broker runs the harness named by --agent, or <command> when

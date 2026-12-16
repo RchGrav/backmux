@@ -1019,9 +1019,7 @@ static int msg_action_impl(const struct backmux_invocation *inv,
         rc = WAIT_EXIT_ENDED;
     } else {
         struct reqbuf req = {0};
-        const char *safe_env = getenv("BACKMUX_BRIDGE_SAFE_MSG");
-        bool safe_msg = safe_env && !strcmp(safe_env, "1");
-        int bad = bm_message_wire(route.console_from, opname[0] != 0, safe_msg, submit,
+        int bad = bm_message_wire(route.console_from, opname[0] != 0, false, submit,
                                   text.p, text.len, &req.p, &req.len);
         unsigned char *reply = NULL;
         size_t len = 0;

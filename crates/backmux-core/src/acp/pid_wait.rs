@@ -198,119 +198,12 @@ pub(crate) fn wait_child_status(child: &mut Child, timeout: Duration) -> (Option
     }
 }
 
-#[cfg(unix)]
-fn decode_wait_status(status: libc::c_int) -> (Option<i32>, Option<i32>) {
-    if libc::WIFEXITED(status) {
-        (Some(libc::WEXITSTATUS(status)), None)
-    } else if libc::WIFSIGNALED(status) {
-        (None, Some(libc::WTERMSIG(status)))
-    } else {
-        (None, None)
-    }
-}
-
-/// Waits for raw child `pid` up to `timeout`, sending `SIGKILL` only when the
-/// deadline expires, and returns `(exit_code, signal)`. Unknown status (such
-/// as `pid <= 0` or `ECHILD`) returns `(None, None)` instead of fabricating `0`.
-#[cfg(unix)]
-pub(crate) fn wait_pid_status(pid: i32, timeout: Duration) -> (Option<i32>, Option<i32>) {
-    if pid <= 0 {
-        return (None, None);
-    }
-    let mut st: libc::c_int = 0;
-    let try_reap = |st: &mut libc::c_int| -> Option<(Option<i32>, Option<i32>)> {
-        loop {
-            let rc = unsafe { libc::waitpid(pid as libc::pid_t, st, libc::WNOHANG) };
-            if rc > 0 {
-                return Some(decode_wait_status(*st));
-            }
-            if rc == 0 {
-                return None;
-            }
-            if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-                return Some((None, None));
-            }
-        }
-    };
-    if let Some(res) = try_reap(&mut st) {
-        return res;
-    }
-    let deadline = Instant::now() + timeout;
-    loop {
-        match wait_pid_event(pid, deadline) {
-            PidWaitOutcome::Ready => {
-                if let Some(res) = try_reap(&mut st) {
-                    return res;
-                }
-                if Instant::now() < deadline {
-                    continue;
-                }
-            }
-            PidWaitOutcome::TimedOut => {
-                if let Some(res) = try_reap(&mut st) {
-                    return res;
-                }
-            }
-            PidWaitOutcome::Unsupported => {
-                let now = Instant::now();
-                if now < deadline {
-                    // Fallback only when the OS lacks pidfd_open / EVFILT_PROC support.
-                    std::thread::sleep(
-                        deadline
-                            .saturating_duration_since(now)
-                            .min(Duration::from_millis(20)),
-                    );
-                    if let Some(res) = try_reap(&mut st) {
-                        return res;
-                    }
-                    continue;
-                }
-                if let Some(res) = try_reap(&mut st) {
-                    return res;
-                }
-            }
-        }
-        unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGKILL);
-        }
-        loop {
-            let wr = unsafe { libc::waitpid(pid as libc::pid_t, &mut st, 0) };
-            if wr > 0 {
-                return decode_wait_status(st);
-            }
-            if wr < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            return (None, Some(9));
-        }
-    }
-}
-
-#[cfg(not(unix))]
-pub(crate) fn wait_pid_status(_pid: i32, _timeout: Duration) -> (Option<i32>, Option<i32>) {
-    (None, None)
-}
-
 #[cfg(test)]
 mod tests {
     use std::process::Command;
     use std::time::{Duration, Instant};
 
-    use super::{wait_child_exit, wait_child_status, wait_pid_status};
-
-    #[test]
-    fn wait_pid_status_does_not_fabricate_zero_for_invalid_pid_or_echild() {
-        assert_eq!(wait_pid_status(0, Duration::from_millis(20)), (None, None));
-        assert_eq!(wait_pid_status(-1, Duration::from_millis(20)), (None, None));
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "exit 0"])
-            .spawn()
-            .unwrap();
-        let pid = child.id() as i32;
-        let _ = child.wait().unwrap();
-        // Reaped child yields ECHILD; must return unknown (None, None), never Some(0).
-        assert_eq!(wait_pid_status(pid, Duration::from_millis(20)), (None, None));
-    }
+    use super::{wait_child_exit, wait_child_status};
 
     #[test]
     fn wait_child_exit_reaps_fast_child_without_waiting_full_timeout() {

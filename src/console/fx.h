@@ -36,6 +36,7 @@
  * the view arriving. crt-on, decrypt, aurora and disintegrate end by themselves. */
 
 #include "backmux/screen.h"
+#include "backmux_weather.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -84,19 +85,26 @@ void fx_stop(struct fx *f, int64_t now);
  * host decides which keys count, for example printable characters, at the
  * cursor. Storm also accepts keys where water covers the cursor. */
 void fx_key(struct fx *f, int row, int col);
+/* The bottom bar owns the outlet position. Borders are borrowed for one draw. */
+void fx_world(struct fx *f, const uint8_t *borders, bool weather);
+#define FX_DRAIN_LABEL " DRAIN "
+/* Layout checks availability. A click toggles the same seven cells. */
+bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state);
+void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH]);
 /* For the effects a weather drives, which keep these across fx_start:
  * how strong it is, 0 to 1 (1 until set): storm's rain, where 0 is
  * lightning from a dry sky; ripple's water depth; how soft melt's ground
  * is, softer falling sooner and faster. For sun, flock, sand and snow,
  * the level controls opacity. */
 void fx_set_level(struct fx *f, float level);
+/* Borrow the divider array through the next draw only. */
+void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines, size_t count);
 /* Storm's wind, -1 (to the left) to 1 (to the right). Until it is set the
  * storm's wind gusts by itself. */
 void fx_set_wind(struct fx *f, float wind);
 /* Storm: lightning strikes at the next step. From the first call the
  * storm strikes only when asked. */
 void fx_strike(struct fx *f);
-bool fx_storm_drying(const struct fx *f);
 
 enum fx_phase fx_phase(const struct fx *f);
 /* Milliseconds until the effect needs another frame, 0 if it needs one now,

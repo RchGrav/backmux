@@ -133,7 +133,7 @@ impl Host {
         let result = match name {
             "policy.apply" => {
                 if !self.config.admin() {
-                    return Err(failed("Sandbox administration is unavailable."));
+                    return Err(failed("Policy administration is unavailable."));
                 }
                 client.call(
                     "_backmux/set_policy",

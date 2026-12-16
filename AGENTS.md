@@ -1,3 +1,23 @@
+# Install the build
+
+The user tests development builds through `~/.local/bin/backmux`.
+**Install every development build that changes Backmux before reporting completion.**
+This includes merges and release builds. Replace the installed executable
+without asking for confirmation, even when older sessions are running.
+Tests in a private directory or another worktree do not satisfy this requirement.
+
+1. Build the production executable with `make backmux` and run the relevant checks.
+2. Install the verified build with `make install PREFIX="$HOME/.local"`.
+   Existing sessions can keep running with their previous executable.
+3. In a fresh shell, run `command -v backmux` and `backmux --version`.
+   Verify that `cmp ./backmux "$(command -v backmux)"` succeeds.
+4. Check the affected behavior through the installed `backmux` command.
+   Report the installed path, version and result. Identify any sessions
+   that still need a restart to use the new build.
+
+If installation or verification fails, fix the problem or report the blocker.
+Do not report the build as installed until the checks pass.
+
 # Product language
 
 These rules apply to first-party help, interface labels, menus, CLI output,

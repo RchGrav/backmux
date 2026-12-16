@@ -14,7 +14,6 @@ use std::thread::{self, JoinHandle};
 use crossterm::event::{KeyEvent, KeyModifiers};
 use crossterm::terminal;
 
-use super::agent_cmd::resolve_launch_policy_and_sandbox;
 use super::agent_pane_setup::PendingFirstRunSave;
 use super::first_run::{FirstRun, FirstRunAction, FirstRunChoice};
 use super::format_ui::sanitize_agent_text;
@@ -26,13 +25,11 @@ use super::wakeup::WakeSender;
 use super::{insert_lines, UiContext};
 use crate::acp::harnesses::{find_harness, same_harness_or_id};
 use crate::acp::probe::{
-    default_sandbox_setup_cmd, discover_and_probe_sandboxed, probe_acp_command_with_sandbox,
-    probe_timeout, sandbox_unavailable_hint, CancelPipe, DiscoveredHarness, DiscoveryReport,
-    ProbeSandbox, SignInState,
+    discover_and_probe, probe_acp_command, probe_timeout, CancelPipe, DiscoveredHarness,
+    DiscoveryReport, SignInState,
 };
 use crate::acp::registry::{resolve_home_dir, validate_registry_env, AgentAvailability};
 use crate::acp::registry_detect::find_on_path;
-use crate::acp::server_sandbox::SandboxSpawnFn;
 
 /// Background local harness discovery and parallel ACP sign-in probing.
 pub struct PendingDiscovery {
@@ -50,38 +47,24 @@ pub struct PendingReprobe {
     pub handle: Option<JoinHandle<()>>,
 }
 
-pub(super) fn build_probe_sandbox(home: &Path, spawner: Option<SandboxSpawnFn>) -> ProbeSandbox {
-    let (policy_name, sandbox_mode) = resolve_launch_policy_and_sandbox(None, false);
-    ProbeSandbox {
-        home: home.to_path_buf(),
-        policy_name,
-        sandbox_mode,
-        spawner,
-        setup_cmd: default_sandbox_setup_cmd(),
-    }
-}
-
 /// Spawns parallel local harness discovery and ACP sign-in probing on a
 /// background thread, cancellable immediately via `CancelPipe`.
 pub(super) fn spawn_discovery(
     cwd: PathBuf,
     store_dir: Option<PathBuf>,
-    sandbox_spawn: Option<SandboxSpawnFn>,
     wake: Option<WakeSender>,
 ) -> io::Result<PendingDiscovery> {
     let home = resolve_home_dir().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let sandbox = Some(build_probe_sandbox(&home, sandbox_spawn));
     let cancel = CancelPipe::new()?;
     let cancel_bg = Arc::clone(&cancel);
     let path_var = std::env::var("PATH").unwrap_or_default();
     let (tx, rx) = mpsc::channel();
     let handle = thread::spawn(move || {
-        let report = discover_and_probe_sandboxed(
+        let report = discover_and_probe(
             &home,
             &path_var,
             &cwd,
             store_dir.as_deref(),
-            sandbox,
             &cancel_bg,
         );
         if !cancel_bg.is_cancelled() {
@@ -105,19 +88,15 @@ pub(super) fn spawn_reprobe(
     previous_screen: FirstRun,
     argv: Vec<String>,
     cwd: PathBuf,
-    sandbox_spawn: Option<SandboxSpawnFn>,
     wake: Option<WakeSender>,
 ) -> io::Result<PendingReprobe> {
-    let home = resolve_home_dir().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
-    let sandbox = build_probe_sandbox(&home, sandbox_spawn);
     let cancel = CancelPipe::new()?;
     let cancel_bg = Arc::clone(&cancel);
     let env = harness.probe_env.clone();
     let timeout = probe_timeout();
     let (tx, rx) = mpsc::channel();
     let handle = thread::spawn(move || {
-        let state =
-            probe_acp_command_with_sandbox(&argv, &env, &cwd, timeout, &cancel_bg, Some(&sandbox));
+        let state = probe_acp_command(&argv, &env, &cwd, timeout, &cancel_bg);
         if !cancel_bg.is_cancelled() {
             let _ = tx.send(state);
             if let Some(w) = wake {
@@ -463,20 +442,6 @@ pub(super) fn format_reprobe_failure(display_name: &str, state: &SignInState) ->
         SignInState::NotChecked => format!("Backmux did not check sign-in for {name}."),
         SignInState::NeedsAdapter => {
             format!("{name} needs its adapter downloaded before sign-in can be checked.")
-        }
-        SignInState::SandboxUnavailable { reason, setup_cmd } => {
-            format!(
-                "{} ({name}). Press Esc to skip.",
-                sanitize_agent_text(&sandbox_unavailable_hint(reason, setup_cmd))
-            )
-        }
-        SignInState::SandboxFailed(reason) => {
-            let clean = sanitize_agent_text(reason).trim().to_string();
-            if clean.is_empty() {
-                format!("Sandbox failed for {name}. Press Esc to skip.")
-            } else {
-                format!("Sandbox failed for {name}: {clean}. Press Esc to skip.")
-            }
         }
         SignInState::SignedIn => format!("{name} is signed in."),
         SignInState::NotRequired => format!("{name} does not require sign-in."),

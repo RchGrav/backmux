@@ -67,7 +67,7 @@ pub const BMUX_CATALOG: &[(&str, &str)] = &[
     ),
     (
         "bmux.connections.create",
-        "Start a sandboxed broker with id, route and optional directory. Live routes require confirmed.",
+        "Start a broker with id, route and optional directory. Live routes require confirmed.",
     ),
     (
         "bmux.compatibility.list",

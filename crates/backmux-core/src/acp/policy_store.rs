@@ -1,4 +1,4 @@
-//! Filesystem storage for named permission and sandbox policies
+//! Filesystem storage for named permission policies
 //! (`~/.config/backmux/policies/<name>.txt`), enforcing `0700` dir, `0600`
 //! files, `O_NOFOLLOW` symlink rejection, and `create_new(true)` for first-run
 //! default creation.

@@ -59,7 +59,6 @@ int bm_terminate(const char *store, const char *process, const char *execution, 
 int bm_launch_retained(const char *store, const char *process, bool system, int action,
                        const char *source, void *context) {
     backmux_capture_self_exe_fd();
-    bm_history_register_spawner(backmux_acp_sandbox_spawn);
     struct backmux_invocation inv;
     struct backmux_resolved_target target = {0};
     if (!selected_target(&inv, store, process, system, &target)) return 1;
@@ -112,7 +111,6 @@ int cli_start_broker(const struct backmux_invocation *inv, const struct bm_broke
 
 int bm_launch_broker(const struct bm_broker_request *q, void *context) {
     backmux_capture_self_exe_fd();
-    bm_history_register_spawner(backmux_acp_sandbox_spawn);
     struct backmux_invocation inv;
     if (backmux_detect_invocation(&inv, false)) return 1;
     inv.quiet = true;
@@ -126,22 +124,17 @@ int bm_launch_broker(const struct bm_broker_request *q, void *context) {
 
 int bm_launch_start(const struct bm_launch_request *q, void *context) {
     backmux_capture_self_exe_fd();
-    bm_history_register_spawner(backmux_acp_sandbox_spawn);
     if (cli_enter_workdir(q->working)) return 125;
     struct cli_run_options run = {
         .detach = true, .wait = q->wait, .interactive = q->interactive, .tty = q->tty,
         .auto_remove = q->auto_remove, .name = q->name, .host = q->host,
         .env = q->env, .envc = count(q->env), .secrets = q->secrets, .secretc = count(q->secrets),
-        .size_cols = q->cols, .size_rows = q->rows, .sandbox = q->sandbox, .policy = q->policy,
-        .sandbox_read_only = q->read_only, .sandbox_network = q->network,
-        .sandbox_mounts = q->mounts, .sandbox_mountc = count(q->mounts),
-        .sandbox_tmpfs = q->tmpfs, .sandbox_tmpfsc = count(q->tmpfs),
-        .sandbox_ports = q->ports, .sandbox_portc = count(q->ports),
+        .size_cols = q->cols, .size_rows = q->rows, .policy = q->policy,
     };
     if (cli_refuse_verb_name(q->name) ||
         (q->restart && cli_parse_restart_policy_arg(q->restart, run.restart_policy)))
         return BACKMUX_EXIT_USAGE;
-    int rc = cli_validate_sandbox_options(&run);
+    int rc = cli_validate_policy_options(&run);
     if (rc) return q->split_output ? 125 : rc;
 
     struct backmux_invocation inv;

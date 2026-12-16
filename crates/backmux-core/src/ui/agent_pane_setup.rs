@@ -5,8 +5,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use super::agent_cmd::{
-    handle_default_cmd, inspect_broker, live_brokers, plan, resolve_launch_policy_and_sandbox,
-    start_broker, AgentPlan, BrokerRecord,
+    handle_default_cmd, inspect_broker, live_brokers, plan, resolve_launch_policy, start_broker,
+    AgentPlan, BrokerRecord,
 };
 use super::agent_conn::Connection;
 use super::agent_pane::{client_name, AgentPane};
@@ -115,8 +115,7 @@ impl AgentPane {
                     harness,
                     command,
                     policy,
-                    no_sandbox,
-                }) => self.launch_broker(&harness, &command, policy.as_deref(), no_sandbox),
+                }) => self.launch_broker(&harness, &command, policy.as_deref()),
                 Err(msg) => vec![TranscriptEntry::Notice(msg)],
                 _ => Vec::new(),
             });
@@ -168,7 +167,6 @@ impl AgentPane {
             ));
             let browser = &mut self.picker.as_mut().unwrap().browser;
             browser.init(self.store.as_deref(), &self.cwd);
-            browser.spawner = self.account_spawner.clone();
             return Vec::new();
         }
         match resolve_registry_command(args, loaded, &home) {
@@ -178,7 +176,6 @@ impl AgentPane {
             }
             RegistryResolution::OpenPicker(mut picker) => {
                 picker.browser.init(self.store.as_deref(), &self.cwd);
-                picker.browser.spawner = self.account_spawner.clone();
                 self.pending_first_run_save = None;
                 self.picker = Some(*picker);
                 Vec::new()
@@ -188,12 +185,11 @@ impl AgentPane {
                 harness,
                 command,
                 policy,
-                no_sandbox,
                 notice,
             } => {
                 let mut out: Vec<TranscriptEntry> =
                     notice.into_iter().map(TranscriptEntry::Notice).collect();
-                out.extend(self.launch_broker(&harness, &command, policy.as_deref(), no_sandbox));
+                out.extend(self.launch_broker(&harness, &command, policy.as_deref()));
                 out
             }
             RegistryResolution::Attach(target) => self.attach_broker(&target),
@@ -227,7 +223,6 @@ impl AgentPane {
         harness: &str,
         command: &[String],
         explicit_policy: Option<&str>,
-        no_sandbox: bool,
     ) -> Vec<TranscriptEntry> {
         let Some(store) = self.store.clone() else {
             self.pending_first_run_save = None;
@@ -247,13 +242,16 @@ impl AgentPane {
         if let Some(note) = self.release_owned_broker() {
             out.push(TranscriptEntry::Notice(note));
         }
-        self.last_command = command.to_vec();
-        self.explicit_no_sandbox = no_sandbox;
         let chosen = explicit_policy.map(str::to_string).or_else(|| self.launch_policy.clone());
-        let (launch_pol, sb_mode) = resolve_launch_policy_and_sandbox(chosen.as_deref(), no_sandbox);
+        let launch_pol = resolve_launch_policy(chosen.as_deref());
         let (id, alias_note) = match start_broker(crate::acp::launch::OperatorBroker {
-            store: &store, cwd: &self.cwd, harness, command, policy: launch_pol.as_deref(),
-            sandbox: sb_mode, session_name: self.session_name.as_deref(), add_dirs: &self.add_dirs,
+            store: &store,
+            cwd: &self.cwd,
+            harness,
+            command,
+            policy: launch_pol.as_deref(),
+            session_name: self.session_name.as_deref(),
+            add_dirs: &self.add_dirs,
         }) {
             Ok((receipt, note)) => (receipt.broker.id().to_owned(), note),
             Err(msg) => {

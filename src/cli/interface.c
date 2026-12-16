@@ -6,7 +6,6 @@
 #include "backmux/platform.h"
 #include "backmux/console.h"
 #include "backmux/runtime.h"
-#include "backmux/sandbox.h"
 #include "backmux_core.h"
 #include <errno.h>
 #include <limits.h>
@@ -77,8 +76,9 @@ int backmux_cli_interface(const char *version, const struct backmux_store *store
     const char *model = NULL;
     const char *permission_mode = NULL;
     const char *output_format = NULL;
-    char add_dir_bufs[BACKMUX_SANDBOX_MAX_MOUNTS][PATH_MAX];
-    const char *add_dirs[BACKMUX_SANDBOX_MAX_MOUNTS];
+    enum { MAX_INTERFACE_ADD_DIRS = 32 };
+    char add_dir_bufs[MAX_INTERFACE_ADD_DIRS][PATH_MAX];
+    const char *add_dirs[MAX_INTERFACE_ADD_DIRS];
     size_t add_dir_count = 0;
 
     bool opts_done = false;
@@ -157,7 +157,7 @@ int backmux_cli_interface(const char *version, const struct backmux_store *store
             if (opt_matches(arg, "--add-dir")) {
                 const char *dir = NULL;
                 if (!take_opt_val(arg, "--add-dir", &i, argc, argv, &dir)) return BACKMUX_EXIT_USAGE;
-                if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+                if (add_dir_count >= MAX_INTERFACE_ADD_DIRS) {
                     fprintf(stderr, "backmux: error: too many --add-dir entries\n");
                     return BACKMUX_EXIT_USAGE;
                 }
@@ -207,24 +207,12 @@ int backmux_cli_interface(const char *version, const struct backmux_store *store
     char prefix_label[32] = "Ctrl-Space";
     resolve_prefix_label(prefix_label);
 
-    char self[BACKMUX_PATH_MAX] = "";
-    (void)backmux_resolve_self_executable_path("backmux", self, sizeof(self));
-    struct backmux_acp_sandbox_ctx sb_ctx = {
-        .store = store,
-        .backmux_bin = self[0] ? self : NULL,
-        .new_pgrp = true,
-        .add_dirs = add_dir_count > 0 ? add_dirs : NULL,
-        .add_dir_count = (int)add_dir_count,
-    };
-
     bm_interface_cfg_t cfg = {
         .version = version,
         .cwd = cwd_ptr,
         .store_dir = store && store->base[0] ? store->base : NULL,
         .skip_permissions = skip_permissions ? 1 : 0,
         .prefix_label = prefix_label,
-        .sandbox_spawn = (store && store->base[0]) ? backmux_acp_sandbox_spawn : NULL,
-        .sandbox_ctx = (store && store->base[0]) ? &sb_ctx : NULL,
         .continue_recent = continue_recent ? 1 : 0,
         .resume_picker = resume_picker ? 1 : 0,
         .resume_target = resume_target,

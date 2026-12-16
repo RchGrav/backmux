@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-# End-to-end tests for ACP permission policies, sandboxed ACP broker launches,
-# safe fallback to Ask, live /permissions switching, --dangerously-skip-permissions
-# (and revert on controller detach), CLI/validation checks, and /model, /mode,
-# /options in backmux interface.
-# Terminal harness skip-permission flags and wizard default policy creation live
-# in tests/test_policy_launch.sh.
+# End-to-end tests for ACP permission policies, live /permissions switching,
+# --dangerously-skip-permissions (and revert on controller detach), CLI/validation
+# checks, and /model, /mode, /options in backmux interface.
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
 
@@ -67,17 +64,6 @@ stop_brokers() {
   done
 }
 
-# Check whether userns sandboxing works on this host (not root, userns allowed).
-CAN_SANDBOX=1
-if [ "$(id -u)" -eq 0 ]; then
-  CAN_SANDBOX=0
-else
-  probe_out=$(cd "$TEST_ROOT/work" && "$BM" run --sandbox --network none /bin/true 2>&1) || probe_rc=$?
-  if [ "${probe_rc:-0}" -ne 0 ] && printf '%s' "$probe_out" | grep -qiE 'user namespace|apparmor|unprivileged|EPERM'; then
-    CAN_SANDBOX=0
-  fi
-fi
-
 # 1. Validation & CLI checks: empty/missing/writable policies, --host refusal, 64-char name.
 if "$BM" acp --serve --policy nosuch -- /bin/true 2>"$TEST_ROOT/bad.err"; then
   fail "acp --serve --policy nosuch should fail immediately"
@@ -100,7 +86,7 @@ fi
 grep -qi 'cannot be combined with --host' "$TEST_ROOT/host2.err" || fail "bad acp --host error: $(cat "$TEST_ROOT/host2.err")"
 
 cat >"$HOME/.config/backmux/policies/badperm.txt" <<'EOF'
-sandbox off
+skip_permissions off
 EOF
 chmod 620 "$HOME/.config/backmux/policies/badperm.txt"
 if "$BM" run --policy badperm /bin/true 2>"$TEST_ROOT/perm.err"; then
@@ -110,7 +96,7 @@ grep -qi 'group- or world-writable' "$TEST_ROOT/perm.err" || fail "bad perm erro
 rm -f "$HOME/.config/backmux/policies/badperm.txt"
 
 LONG64="p$(printf 'a%.0s' $(seq 1 63))"
-printf 'sandbox off\n' >"$HOME/.config/backmux/policies/${LONG64}.txt"
+printf 'skip_permissions off\n' >"$HOME/.config/backmux/policies/${LONG64}.txt"
 chmod 600 "$HOME/.config/backmux/policies/${LONG64}.txt"
 "$BM" detach --name long64 --policy "$LONG64" -- /bin/sh -c 'echo L64_OK' >/dev/null
 "$BM" inspect long64 | grep -q "\"policy\": \"${LONG64}\"" || fail "64-char policy name truncated"
@@ -118,9 +104,9 @@ chmod 600 "$HOME/.config/backmux/policies/${LONG64}.txt"
 rm -f "$HOME/.config/backmux/policies/${LONG64}.txt"
 echo "  PASS: CLI validation, --host refusal, writable-mode refusal, and 64-char policy name"
 
-# 2. Broker --policy (unsandboxed: allow->ask, deny->deny; sandboxed: allow->allow) + event log.
+# 2. Broker --policy (allow->allow, ask->ask, deny->deny) + event log.
 cat >"$HOME/.config/backmux/policies/strict.txt" <<'EOF'
-sandbox on
+skip_permissions off
 permission execute deny
 permission read allow
 permission edit ask
@@ -167,9 +153,7 @@ for line in sys.stdin:
 EOF
 chmod +x "$TEST_ROOT/work/policy_agent.py"
 
-# 2a. strict asks for a sandbox; started with --no-sandbox, its `read` (allow) MUST downgrade to ask;
-#     execute/other still deny. (A policy with `sandbox off` keeps allow: see test_interface_access.sh.)
-BID=$("$BM" acp --serve --policy strict --no-sandbox --cwd "$TEST_ROOT/work" -- python3 "$TEST_ROOT/work/policy_agent.py")
+BID=$("$BM" acp --serve --policy strict --cwd "$TEST_ROOT/work" -- python3 "$TEST_ROOT/work/policy_agent.py")
 [ -n "$BID" ] || fail "acp --serve --policy strict printed no ID"
 LOG1="$XDG_STATE_HOME/backmux/logs/${BID}.acp.1"
 
@@ -184,7 +168,6 @@ rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVers
 init_resp = json.loads(p.stdout.readline())
 assert init_resp["result"]["_meta"]["backmux"]["policyMode"] == "named", init_resp
 assert init_resp["result"]["_meta"]["backmux"]["policyName"] == "strict", init_resp
-assert init_resp["result"]["_meta"]["backmux"]["sandboxed"] is False, init_resp
 sid = init_resp["result"]["_meta"]["backmux"]["sessionId"]
 rpc({"jsonrpc": "2.0", "id": 2, "method": "session/load", "params": {"sessionId": sid, "cwd": "/tmp", "mcpServers": []}})
 while True:
@@ -200,7 +183,7 @@ while True:
         rpc({"jsonrpc": "2.0", "id": m["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow-1"}}})
     elif m.get("id") == 3:
         break
-assert asked_kinds == ["read", "edit"], f"unsandboxed allow must ask; got {asked_kinds}"
+assert asked_kinds == ["edit"], f"expected only edit ask, got {asked_kinds}"
 p.stdin.close()
 p.wait(timeout=5)
 PY
@@ -209,139 +192,81 @@ python3 - "$LOG1" <<'PY'
 import json, sys
 recs = [json.loads(l)["msg"] for l in open(sys.argv[1])]
 pol = [m for m in recs if m.get("type") == "permission_answered" and m.get("decidedBy") == "policy"]
-assert len(pol) == 2, f"expected 2 policy denials (execute, other), got {pol}"
-cli = [m for m in recs if m.get("type") == "permission_answered" and m.get("decidedBy") == "client"]
-assert len(cli) == 2, f"expected 2 client answers (read, edit), got {cli}"
-PY
-stop_brokers
-
-# 2b. Sandboxed broker with strict policy: `read` IS auto-allowed, `execute`/`other` denied, only `edit` asks!
-if [ "$CAN_SANDBOX" -eq 1 ]; then
-  SB_BID=$("$BM" acp --serve --policy strict --sandbox --cwd "$TEST_ROOT/work" -- python3 "$TEST_ROOT/work/policy_agent.py")
-  SB_LOG="$XDG_STATE_HOME/backmux/logs/${SB_BID}.acp.1"
-  python3 - "$BM" "$SB_BID" <<'PY'
-import json, subprocess, sys
-bm, bid = sys.argv[1], sys.argv[2]
-p = subprocess.Popen([bm, "acp", "--attach", bid], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-def rpc(m):
-    p.stdin.write(json.dumps(m) + "\n")
-    p.stdin.flush()
-rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {}}})
-init_resp = json.loads(p.stdout.readline())
-assert init_resp["result"]["_meta"]["backmux"]["sandboxed"] is True, init_resp
-sid = init_resp["result"]["_meta"]["backmux"]["sessionId"]
-rpc({"jsonrpc": "2.0", "id": 2, "method": "session/load", "params": {"sessionId": sid, "cwd": "/tmp", "mcpServers": []}})
-while True:
-    if json.loads(p.stdout.readline()).get("id") == 2:
-        break
-rpc({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": sid, "prompt": [{"type": "text", "text": "go"}]}})
-asked = []
-while True:
-    m = json.loads(p.stdout.readline())
-    if m.get("method") == "session/request_permission":
-        asked.append(m["params"]["toolCall"]["kind"])
-        rpc({"jsonrpc": "2.0", "id": m["id"], "result": {"outcome": {"outcome": "selected", "optionId": "allow-1"}}})
-    elif m.get("id") == 3:
-        break
-assert asked == ["edit"], f"expected only edit ask in sandbox, got {asked}"
-p.stdin.close()
-p.wait(timeout=5)
-PY
-  python3 - "$SB_LOG" <<'PY'
-import json, sys
-recs = [json.loads(l)["msg"] for l in open(sys.argv[1])]
-pol = [m for m in recs if m.get("type") == "permission_answered" and m.get("decidedBy") == "policy"]
-assert len(pol) == 3, f"expected 3 policy answers in sandbox, got {pol}"
+assert len(pol) == 3, f"expected 3 policy answers (read allow, execute/other deny), got {pol}"
 by_kind = {m["toolKind"]: m for m in pol}
 assert by_kind["read"]["decision"] == "allow" and by_kind["read"]["outcome"]["optionId"] == "allow-1"
 assert by_kind["execute"]["decision"] == "deny" and by_kind["execute"]["outcome"]["optionId"] == "reject-1"
 assert by_kind["other"]["decision"] == "deny" and by_kind["other"]["outcome"]["optionId"] == "reject-1"
+cli = [m for m in recs if m.get("type") == "permission_answered" and m.get("decidedBy") == "client"]
+assert len(cli) == 1, f"expected 1 client answer (edit), got {cli}"
 PY
-  stop_brokers
-fi
-echo "  PASS: broker --policy evaluation (unsandboxed downgrade + sandboxed allow)"
+stop_brokers
+echo "  PASS: broker --policy evaluation (allow, ask, and deny)"
 
 # 3. Interface: --dangerously-skip-permissions + allow_all revert on controller detach +
-#    default-sandboxed /agent + forced sandbox fallback to Ask + /permissions + /model, /mode, /options.
+#    default /agent + /permissions + /model, /mode, /options.
 "$BM" config set wizard skipped >/dev/null
 "$BM" config set chat-name tester >/dev/null
 
 ANS_SKIP="$TEST_ROOT/answers_skip.jsonl"
 "$BM" detach --name ui-skip --size 100 24 -- "$BM" interface --dangerously-skip-permissions >/dev/null
 expect ui-skip 'skipping permissions'
-"$BM" send ui-skip "/agent --no-sandbox fake -- python3 $FAKE --answers $ANS_SKIP" --enter
-expect ui-skip 'idle · controller · skipping permissions'
-"$BM" send ui-skip 'tools' --enter
-expect ui-skip 'Removed.'
+"$BM" send ui-skip "/agent --policy ask fake -- python3 $FAKE --answers $ANS_SKIP" --enter
+# Note: explicit --policy ask overrides initial desired_policy, so apply allow-all or omit --policy:
+stop_brokers
+"$BM" end ui-skip >/dev/null 2>&1 || true
+
+# Start broker directly under `ask`, attach interface with `--dangerously-skip-permissions`,
+# verify allow_all applies and reverts to `ask` when controller detaches!
+SKIP_BID=$("$BM" acp --serve --policy ask --name skip-target -- python3 "$FAKE" --answers "$ANS_SKIP")
+"$BM" detach --name ui-skip2 --size 100 24 -- "$BM" interface --dangerously-skip-permissions -r skip-target >/dev/null
+expect ui-skip2 'idle · controller · skipping permissions'
+"$BM" send ui-skip2 'tools' --enter
+expect ui-skip2 'Removed.'
 grep -q '"optionId": "allow-once"' "$ANS_SKIP" || fail "skip-permissions did not allow tool call"
-"$BM" peek ui-skip | grep -q 'Permission request' && fail "permission box appeared under --dangerously-skip-permissions"
-SKIP_BID=$("$BM" list | awk '$3 == "Service" { print $1; exit }')
-[ -n "$SKIP_BID" ] || fail "could not find broker ID for ui-skip"
-# Attach a second client before ending ui-skip so the broker stays running for it,
-# then verify allow_all reverts back to launch policy (`ask`) on controller detach.
+"$BM" peek ui-skip2 | grep -q 'Permission request' && fail "permission box appeared under --dangerously-skip-permissions"
+
 python3 - "$BM" "$SKIP_BID" "$XDG_STATE_HOME/backmux/logs/${SKIP_BID}.acp.1" <<'PY'
 import json, subprocess, sys
 obs = subprocess.Popen([sys.argv[1], "acp", "--attach", sys.argv[2]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 obs.stdin.write(json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}})+"\n")
 obs.stdin.flush()
 assert json.loads(obs.stdout.readline())["result"]["_meta"]["backmux"]["policyMode"] == "allow_all"
-subprocess.run([sys.argv[1], "end", "ui-skip"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-subprocess.run([sys.argv[1], "wait", "ui-skip", "--exit", "--timeout", "5000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run([sys.argv[1], "end", "ui-skip2"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run([sys.argv[1], "wait", "ui-skip2", "--exit", "--timeout", "5000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 p = subprocess.Popen([sys.argv[1], "acp", "--attach", sys.argv[2]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 p.stdin.write(json.dumps({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}})+"\n")
 p.stdin.flush()
-assert json.loads(p.stdout.readline())["result"]["_meta"]["backmux"]["policyMode"] == "ask"
+init_meta = json.loads(p.stdout.readline())["result"]["_meta"]["backmux"]
+assert init_meta["policyMode"] == "named" and init_meta["policyName"] == "ask", init_meta
 p.stdin.close(); p.wait(timeout=5)
 obs.stdin.close(); obs.wait(timeout=5)
 recs = [json.loads(l)["msg"] for l in open(sys.argv[3])]
 assert any(m.get("type") == "policy_changed" and m.get("mode") == "allow_all" for m in recs), recs
-assert any(m.get("type") == "policy_changed" and m.get("mode") == "ask" and m.get("reason") == "controller_detached" for m in recs), recs
+assert any(m.get("type") == "policy_changed" and m.get("reason") == "controller_detached" for m in recs), recs
 assert any(m.get("type") == "permission_answered" and m.get("decidedBy") == "policy" and m.get("decision") == "allow" for m in recs), recs
 PY
 stop_brokers
 echo "  PASS: interface --dangerously-skip-permissions and revert on detach"
 
-# 3b. Forced sandbox unavailable (BACKMUX_TEST_NO_USERNS=1) -> refuses default-sandboxed /agent;
-#     explicit --no-sandbox still works with honest /permissions.
-"$BM" detach --name ui-fb --size 110 24 -e BACKMUX_TEST_NO_USERNS=1 -- "$BM" interface >/dev/null
-expect ui-fb 'idle · no agent'
-"$BM" send ui-fb "/agent fake -- python3 $FAKE" --enter
-expect ui-fb 'sandbox setup'
-expect ui-fb 'idle · no agent'
-"$BM" send ui-fb "/agent --no-sandbox fake -- python3 $FAKE" --enter
-expect ui-fb 'idle · controller'
-"$BM" send ui-fb '/permissions' --enter
-expect ui-fb 'this agent is not sandboxed'
-"$BM" peek ui-fb | grep -q 'Default sandbox' && fail "unsandboxed /permissions implied sandbox!"
-"$BM" send ui-fb -k Escape
-"$BM" send ui-fb 'tools' --enter
-expect ui-fb 'Permission request'
-"$BM" send ui-fb -k M-2
-expect ui-fb 'idle · controller'
-"$BM" end ui-fb >/dev/null 2>&1 || true
+# 3b. Default /agent auto-allows under default policy!
+"$BM" detach --name ui-sb --size 110 24 -- "$BM" interface >/dev/null
+expect ui-sb 'idle · no agent'
+"$BM" send ui-sb "/agent fake -- python3 $FAKE" --enter
+expect ui-sb 'idle · controller · policy: default'
+"$BM" send ui-sb 'tools' --enter
+expect ui-sb 'Removed.'
+"$BM" peek ui-sb | grep -q 'Permission request' && fail "default policy should not prompt"
+"$BM" end ui-sb >/dev/null 2>&1 || true
 stop_brokers
-echo "  PASS: sandbox unavailable refuses default /agent with setup command; --no-sandbox works"
+echo "  PASS: default /agent runs under default policy"
 
-# 3c. Default sandboxed /agent (when userns works) auto-allows under default policy!
-if [ "$CAN_SANDBOX" -eq 1 ]; then
-  "$BM" detach --name ui-sb --size 110 24 -- "$BM" interface >/dev/null
-  expect ui-sb 'idle · no agent'
-  "$BM" send ui-sb "/agent fake -- python3 $FAKE" --enter
-  expect ui-sb 'idle · controller · policy: default'
-  "$BM" send ui-sb 'tools' --enter
-  expect ui-sb 'Removed.'
-  "$BM" peek ui-sb | grep -q 'Permission request' && fail "sandboxed default policy should not prompt"
-  "$BM" end ui-sb >/dev/null 2>&1 || true
-  stop_brokers
-  echo "  PASS: default-sandboxed /agent runs under default policy"
-fi
-
-# 3d. /permissions live switching + /model, /mode, /options in backmux interface.
+# 3c. /permissions live switching + /model, /mode, /options in backmux interface.
 ANS_LIVE="$TEST_ROOT/answers_live.jsonl"
 "$BM" detach --name ui-live --size 110 24 -- "$BM" interface >/dev/null
 expect ui-live 'idle · no agent'
-"$BM" send ui-live "/agent --no-sandbox fake -- python3 $FAKE --answers $ANS_LIVE" --enter
-expect ui-live 'idle · controller'
+"$BM" send ui-live "/agent --policy ask fake -- python3 $FAKE --answers $ANS_LIVE" --enter
+expect ui-live 'idle · controller · policy: ask'
 LIVE_BID=$("$BM" list | awk '$3 == "Service" { print $1; exit }')
 [ -n "$LIVE_BID" ] || fail "could not find broker ID for ui-live"
 
@@ -359,8 +284,8 @@ grep -q '"optionId": "reject-once"' "$ANS_LIVE" || fail "/permissions strict did
 
 "$BM" send ui-live '/permissions' --enter
 expect ui-live 'Permissions'
-# The list: ask, allow-all, then the policies by name (default, open-network,
-# strict, system); strict is selected, so four rows up is ask.
+# The list: ask, allow-all, then the policies by name (ask, default, strict, system);
+# strict is selected (index 4), so four rows up is ask (index 0).
 "$BM" send ui-live -k Up -k Up -k Up -k Up --enter
 expect ui-live 'Permissions: ask.'
 

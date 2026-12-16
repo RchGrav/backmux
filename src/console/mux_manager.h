@@ -48,6 +48,9 @@ struct mux_manager {
                  * record, or MUX_MANAGER_LAYOUT for a saved layout (name only) */
     char (*command)[MANAGER_COMMAND_MAX]; /* per row: what its process runs now (mux_record_look); "" for none */
     size_t count, selected;
+    bool attach_here;
+    int here_slot;
+    char here_id[ID_STR_LEN], here_place[16];
     int column;                 /* enum manager_column under the cursor */
     int tab;                    /* enum manager_tab: the open tab; the rows are its rows */
     size_t tab_rows[TAB_COUNT]; /* rows in each tab that the filter shows */
@@ -81,7 +84,7 @@ struct mux_manager {
     char page_state[32];             /* shown at the page's top right, as the grid shows it */
     bool page_fixed;                 /* remote: a machine that links this one; layout: a linked machine's */
     bool naming; /* typing a name for a new layout (into input) */
-    bool removing;         /* d pressed once on a machine */
+    bool removing;         /* waiting for a second Delete */
     bool renaming;         /* typing (into input) a new name for rename_from */
     char rename_from[ALIAS_MAX_LEN + 1];
     struct export_chapter chapters[32];
@@ -136,6 +139,7 @@ void mux_manager_tag(struct mux_manager *g, const char *id, bool on);
 size_t mux_manager_tag_count(const struct mux_manager *g); /* tagged rows the filter shows */
 void mux_manager_toggle(struct mux *m);
 /* Arrows, Shift-Up and Shift-Down, Space, and Ctrl-A. True when the key was one. */
+void mux_manager_delete(struct mux *m);
 bool mux_manager_grid_key(struct mux *m, const unsigned char *key, size_t len);
 /* What the cell under the cursor holds, in one sentence. */
 void mux_manager_cell_text(const struct mux *m, char *text, size_t size);

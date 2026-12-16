@@ -188,34 +188,6 @@ int bm_acp_run_broker(const bm_acp_broker_cfg_t *cfg,
 
 /* --- Durable headless ACP broker server --- */
 
-typedef struct bm_acp_sandbox_child {
-    int pid;
-    int stdin_fd;
-    int stdout_fd;
-    int stderr_fd;
-    int life_fd; /* host sandbox proxy lifetime fd; -1 if none */
-} bm_acp_sandbox_child_t;
-
-/* Spawns an ACP harness child inside Backmux's sandbox.
- * Returns 0 on success (filling `out`), 1 when the sandbox cannot start
- * (caller falls back to unsandboxed + Ask), or -1 on non-sandbox fatal error. */
-typedef int (*bm_acp_sandbox_spawn_fn)(void *ctx,
-                                       const char *id,
-                                       const char *cwd,
-                                       const char *policy_name,
-                                       const char *mcp_bridge_dir,
-                                       const char *const *argv,
-                                       size_t argc,
-                                       const char *const *env_pairs,
-                                       size_t env_count,
-                                       bm_acp_sandbox_child_t *out,
-                                       char *err,
-                                       size_t err_cap);
-
-/* Process-lifetime callback. History probes pass NULL context and borrow
- * argv and environment strings only for the duration of the call. */
-void bm_history_register_spawner(bm_acp_sandbox_spawn_fn spawn);
-
 typedef struct {
     const char *id;                 /* Backmux process/session ID (required) */
     const char *store_dir;          /* Backmux store base directory (required) */
@@ -226,9 +198,6 @@ typedef struct {
     const char *role;               /* Optional role (e.g. "operator") */
     const char *vault_path;         /* Optional vault path for secrets & masking */
     const char *policy;             /* Optional permission policy name (--policy) */
-    int sandbox_mode;               /* -1 follow policy, 0 --no-sandbox, 1 --sandbox */
-    bm_acp_sandbox_spawn_fn sandbox_spawn; /* Optional C sandbox child launcher */
-    void *sandbox_ctx;              /* Opaque context passed to sandbox_spawn */
     const char *const *command;     /* Optional explicit argv (-- <cmd> ...) */
     size_t command_argc;
     const char *const *refs;        /* ENV=NAME references borrowed until bm_acp_serve returns. */
@@ -351,9 +320,6 @@ int bm_mcp_run_server(const bm_mcp_server_cfg_t *cfg,
                       char *err,
                       size_t err_cap);
 
-/* Relays MCP JSON-RPC between stdio and a host-side bridge Unix socket. */
-int bm_mcp_run_bridge(const char *sock_path, char *err, size_t err_cap);
-
 /* Registers or updates an upstream MCP server in `registry_path`.
  * `secret_refs_csv` accepts comma-separated `ENV=SECRET_NAME` entries. */
 int bm_mcp_registry_add(const char *registry_path,
@@ -381,8 +347,6 @@ typedef struct {
     const char *store_dir;    /* The user's store, where ACP broker sockets are (optional) */
     int skip_permissions;     /* Nonzero for --dangerously-skip-permissions */
     const char *prefix_label; /* Configured pane prefix label, e.g. "Ctrl-Space" (optional) */
-    bm_acp_sandbox_spawn_fn sandbox_spawn; /* Optional C sandbox child launcher for ACP probes */
-    void *sandbox_ctx;                     /* Opaque context passed to sandbox_spawn */
     int continue_recent;      /* Nonzero for -c / --continue */
     int resume_picker;        /* Nonzero for -r / --resume without target */
     const char *resume_target;/* Target name or ID for -r / --resume <target> (optional) */
@@ -401,56 +365,10 @@ int bm_interface_run(const bm_interface_cfg_t *cfg,
                      char *err,
                      size_t err_cap);
 
-/* --- Sandbox HTTP/HTTPS allow-list proxy and port forwarder --- */
+/* --- Permission policies --- */
 
 typedef struct {
-    const char *host_ip;
-    uint16_t host_port;
-    uint16_t sandbox_port;
-} bm_sandbox_port_t;
-
-typedef struct {
-    const char *sandbox_dir;
-    const char *network_name;
-    const char *const *allow_hosts;
-    size_t allow_host_count;
-    const bm_sandbox_port_t *ports;
-    size_t port_count;
-    int allow_loopback;
-    int bind_tcp_proxy;
-    int ready_fd;
-    int life_fd;
-} bm_sandbox_proxy_cfg_t;
-
-/* Runs the host-side sandbox proxy server on `<sandbox_dir>/bridge/proxy.sock`
- * and `<sandbox_dir>/ctl.sock` until `life_fd` reaches EOF. */
-int bm_sandbox_proxy_run(const bm_sandbox_proxy_cfg_t *cfg,
-                         char *err,
-                         size_t err_cap);
-
-/* Atomically replaces a running sandbox proxy's allow-list via `ctl_sock_path`. */
-int bm_sandbox_proxy_reload(const char *ctl_sock_path,
-                            const char *network_name,
-                            const char *const *allow_hosts,
-                            size_t allow_host_count,
-                            char *err,
-                            size_t err_cap);
-
-/* --- Permission and sandbox policies --- */
-
-typedef struct {
-    int sandbox;          /* -1 unset, 0 off, 1 on */
-    int read_only;        /* -1 unset, 0 off, 1 on */
     int skip_permissions; /* -1 unset, 0 off, 1 on */
-    char *network;        /* NULL if unset */
-    char **volumes;
-    size_t volume_count;
-    char **tmpfs;
-    size_t tmpfs_count;
-    char **ports;
-    size_t port_count;
-    char **exclude_sections;
-    size_t exclude_section_count;
 } bm_policy_t;
 
 /* Loads policy `name` from `<home>/.config/backmux/policies/<name>.txt`
@@ -463,11 +381,6 @@ int bm_policy_load(const char *home,
 
 /* Frees a policy returned by `bm_policy_load`. */
 void bm_policy_free(bm_policy_t *policy);
-
-/* Returns 1 if a local ACP broker with `(has_host, sandbox_mode, policy)`
- * should run sandboxed, 0 otherwise (`sandbox_mode`: 1/--sandbox, 0/--no-sandbox,
- * -1/unset). Matches the Rust broker's `policy_wants_local_sandbox`. */
-int bm_policy_wants_local_sandbox(int has_host, int sandbox_mode, const bm_policy_t *policy);
 
 /* Looks up static skip-permission CLI flags for exact CLI binary `program`.
  * Returns 1 if found (setting `*out_args` and `*out_count`), 0 otherwise. */

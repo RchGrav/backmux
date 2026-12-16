@@ -7,7 +7,6 @@ use std::{
 /// The host derives this scope from the broker launch and its live policy.
 #[derive(Debug, Clone, Default)]
 pub struct CallerSandboxPolicy {
-    pub sandboxed: bool,
     pub operator: bool,
     pub launch_policy_name: Option<String>,
     pub live_policy: Option<Arc<Mutex<BrokerPolicy>>>,

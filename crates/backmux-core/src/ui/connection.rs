@@ -47,7 +47,6 @@ enum Reply {
 }
 #[derive(Default)]
 pub struct Browser {
-    pub(super) spawner: Option<crate::acp::server_sandbox::SandboxSpawnFn>,
     account: Option<crate::acp::probe::AccountReport>,
     page: Page,
     store: PathBuf,

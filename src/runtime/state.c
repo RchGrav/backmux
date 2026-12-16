@@ -92,7 +92,7 @@ static enum run_state eval_local_state(const struct backmux_run_record *r, const
 
 /* Under the socket-denied fallback, a process's broker or waiter holds a shared
  * lock on the process's log for as long as it lives. A process in another PID
- * namespace (some sandboxes give each shell its own) cannot see the process's
+ * namespace cannot see the process's
  * pid, but it shares the filesystem, and the lock is in the kernel: held
  * means the process is alive somewhere. A failed observation is not a released
  * lock: the log may be missing or unreadable while the supervisor runs. */

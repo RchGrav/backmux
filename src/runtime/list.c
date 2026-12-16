@@ -144,7 +144,7 @@ static void observe_native_row(const struct backmux_run_record *r, struct list_r
 }
 
 static bool visible(const struct list_rows *rows, const char *id) {
-    return backmux_bridge_id_allowed(id) && (!rows->filter || rows->filter(rows->context, id));
+    return !rows->filter || rows->filter(rows->context, id);
 }
 
 static int collect_private_cb(const char *id, const char *path, struct backmux_run_record *r, void *vctx) {

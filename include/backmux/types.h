@@ -45,19 +45,8 @@ struct backmux_recipe {
     int restart_delay_seconds;
     bool has_restart_policy;
     bool has_restart_delay;
-    bool sandbox;
-    bool sandbox_read_only;
-    char sandbox_network[64];
-    bool has_sandbox_network;
-    int sandbox_mountc;
-    char **sandbox_mounts; /* HOST:PATH[:ro] specs */
-    int sandbox_tmpfsc;
-    char **sandbox_tmpfs;  /* target paths */
-    int sandbox_portc;
-    char **sandbox_ports;  /* [HOSTIP:]HOSTPORT:PORT specs */
     char policy[65];
     bool has_policy;
-    bool sandbox_explicit;
 };
 
 /* What a terminal process was doing when last observed (store/term_state.c):
@@ -142,8 +131,6 @@ struct backmux_run_record {
     bool liveness_lock; /* its supervisor holds a lifetime lock on the log (the fallback) */
     pid_t broker_pid;   /* a TTY process's console broker, a session leader: it speaks for the process */
     bool has_broker;
-    char sandbox_dir[128]; /* per-launch sandbox proxy dir basename under <store>/sandbox/ */
-    bool has_sandbox_dir;
     bool acp_broker;       /* true for durable ACP broker server records (`backmux acp --serve`) */
     bool has_acp_broker;
     struct backmux_recipe recipe;

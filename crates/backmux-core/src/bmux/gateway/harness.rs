@@ -227,7 +227,6 @@ pub fn attach(
     broker: &str,
     id: &str,
     backmux_bin: Option<&str>,
-    bridge: Option<&str>,
     route: Route,
     argv: &mut Vec<String>,
     env: &mut Vec<(String, String)>,
@@ -250,15 +249,8 @@ pub fn attach(
         env.push(("BMUX_NODE_PATH".into(), path));
     }
     resolve_package(id, &cache, &cache, argv)?;
-    let host = bridge
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| store.join("console"));
-    let socket = host.join(format!("{broker}.model"));
-    let local = if bridge.is_some() && cfg!(target_os = "linux") {
-        format!("/tmp/.backmux-mcp/{broker}.model")
-    } else {
-        socket.to_string_lossy().into_owned()
-    };
+    let socket = store.join("console").join(format!("{broker}.model"));
+    let local = socket.to_string_lossy().into_owned();
     // The broker holds the session lock. A crash can leave its model socket behind.
     use std::os::unix::fs::FileTypeExt;
     if socket.symlink_metadata().is_ok_and(|m| m.file_type().is_socket()) {

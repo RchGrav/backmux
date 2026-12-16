@@ -11,6 +11,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 mod reader;
+mod transcript;
 pub(crate) use reader::Segment;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,7 @@ pub struct EventLog {
     file: File,
     masker: Arc<SecretMasker>,
     last_seq: u64,
+    transcript: transcript::Transcript,
 }
 
 /// Returns the path of segment `n` of the log at `base`: `<base>.<n>`.
@@ -248,6 +250,7 @@ impl EventLog {
             file,
             masker,
             last_seq,
+            transcript:Default::default(),
         })
     }
 
@@ -293,6 +296,7 @@ impl EventLog {
                 ))
             })?;
         self.last_seq = seq;
+        self.transcript.append(&self.base, &record);
         Ok(record)
     }
 

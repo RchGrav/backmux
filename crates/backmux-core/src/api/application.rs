@@ -135,7 +135,6 @@ impl Application {
                     ..Default::default()
                 },
                 policy: Some("default".into()),
-                sandbox: Some(true),
                 operator: true,
                 ..Default::default()
             };

@@ -72,7 +72,16 @@ clear a local layout's startup default. Space changes the zone. Enter saves.
 
 On process tabs, Left and Right select a cell. Space toggles it.
 Space on the name tags the row, and a toggle on a tagged row applies to
-every tagged row. A toggle deletes nothing. Inside Backmux, Enter attaches
+every tagged row. A toggle deletes nothing.
+
+Delete kills running processes and erases their records, logs and
+recordings. It removes processes from layouts. On a tagged row, it
+applies to all tagged rows in view. Backmux skips linked rows and
+any row with a checked protection. Use Space to clear each protection.
+Press Delete twice to confirm. Press Esc after the first press to cancel.
+On Layouts and Remotes, Delete removes the entry and leaves processes running.
+
+Inside Backmux, Enter attaches
 a running terminal in a free subquad. Backmux tries A, D, B, C, then
 the next pane. Enter selects a visible process in its current pane.
 Pulling a process from another zone or machine checks free subquads
@@ -96,7 +105,14 @@ to trim. Press Enter to choose a file type, then Enter to continue.
 To record the entire mux, press Ctrl-Space R (uppercase) in the mux.
 This records pointer movement even over programs that ignore the mouse.
 Repeat Ctrl-Space R to include effects, then repeat it to stop.
+In the Record Manager grid, press R to cycle through the same modes.
+Record Manager lists mux recordings under Ended as compositor_<pid>.
+Select the recording and press p to play it or x to export it.
 In Clip Selection, press c to export the latest mux recording.
+
+An ACP broker records prompts, replies and tool titles under its own
+name. Backmux masks configured secrets before recording the conversation.
+Select the broker in Running or Ended and press p to play the recording.
 Keep Pointer selected in Save Export to include mouse playback.
 
 For HTML chapters, press a in Clip Selection to add a clip. In HTML
@@ -136,8 +152,9 @@ times. Use the exact record ID, seconds for FROM and TO, or two empty
 strings for the whole run. PATH is a Format 6 screen file. A blank NAME
 gives the chapter a number.
 
-On the CLI, HTML defaults to font size 14, speed 1, autoplay off, loop off, all controls
-visible, and CRT from export-crt (default on). Pass --speed, --font-size,
+CLI HTML exports default to font size 14, speed 1, autoplay off, loop off,
+all controls visible, and CRT from export-crt (on by default).
+Pass --speed, --font-size,
 --autoplay/--no-autoplay, --loop/--no-loop, or --controls to override. Valid
 --controls names and bit values are playback (1), scrub (2), speed (4),
 jog (8), font-size (16), time (32), and crt (64). Video needs FFmpeg with

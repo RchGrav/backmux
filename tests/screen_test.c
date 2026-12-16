@@ -521,6 +521,19 @@ static void test_resize_reflow(void) {
     backmux_screen_free(s);
 }
 
+static void test_screen_dimension_bounds(void) {
+    struct backmux_screen *s = backmux_screen_new(2, 2);
+    int rows = 0, cols = 0;
+    backmux_screen_resize(s, 2000, 3000);
+    backmux_screen_size(s, &rows, &cols);
+    CHECK(rows == 1000 && cols == 1000, "screen dimensions are bounded: %dx%d", rows, cols);
+    struct backmux_snapshot snap;
+    CHECK(backmux_screen_snapshot(s, &snap) == 0, "bounded screen has a valid snapshot");
+    CHECK(snap.rows == 1000 && snap.cols == 1000, "snapshot dimensions are bounded");
+    backmux_snapshot_free(&snap);
+    backmux_screen_free(s);
+}
+
 static void test_utf8_boundaries(void) {
     uint32_t cp;
     CHECK(comp_utf8_next("\xf4\x8f\xbf\xbf", 4, &cp) == 4 && cp == 0x10ffff, "last Unicode scalar");
@@ -541,6 +554,7 @@ int main(void) {
     test_roundtrip_and_repaint();
     test_resize_and_text_ruler();
     test_resize_reflow();
+    test_screen_dimension_bounds();
     test_compositor_frames();
     test_compositor_cursor_visibility();
     test_line_editor();

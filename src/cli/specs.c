@@ -74,7 +74,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
     {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
     {"mcp", NULL, 0, -1, SPEC_OWN_HELP,
-     "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control [--policy system]] | --bridge <socket> | add <name> ... -- <cmd>... | ls | rm <name>"},
+     "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control [--policy system]] | add <name> ... -- <cmd>... | ls | rm <name>"},
     {"acp", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux acp --attach <id> | --serve [--name <name>] [options] [<command>...] | [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
     {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
@@ -127,13 +127,9 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "          default-agent ID, start shell|interface, wizard done|skipped,\n"
      "          export-crt on|off, fx on|off, fx-speed 20..500,\n"
      "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
-     "          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB"},
+     "          fx-tui on|off, fx-weather on|off, fx-location auto|off|LAT,LON, fx-bg #RRGGBB"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux secret set <name> | ls | rm <name> | get <name>"},
-    {"network", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux network ls | create <name> --allow <host>... [--from <network>] | inspect <name> | rm <name>"},
-    {"sandbox", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux sandbox setup | review <id> [<path>] | apply <id> <revision> | discard <id>"},
     /* cli/main.c parses shell launches; this row provides help. */
     {"shell", NULL, 0, -1, 0,
      "usage: backmux shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm]\n"

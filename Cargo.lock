@@ -167,6 +167,7 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tokio",
+ "unicode-width 0.2.0",
  "ureq",
  "zeroize",
 ]

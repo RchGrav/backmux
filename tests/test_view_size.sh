@@ -57,6 +57,77 @@ four_panes() {
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null
 }
 
+test_attach_here_bash() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" detach --size 120 30 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name initial /bin/bash --norc >/dev/null || return 1
+  wait_slots "11A:initial " || return 1
+  "$b" send term 'remember=preserved; printf "\033[2J\033[HREADY\n"' --enter || return 1
+  "$b" wait term --regex '^READY' --timeout 5000 >/dev/null || return 1
+  "$b" detach --name target -- sh -c 'echo TARGET-UP; exec cat' mark-target >/dev/null || return 1
+  pick_pane term mark-target h || return 1
+  wait_slots "11A:target " || return 1
+  "$b" send initial 'echo "VALUE-$remember"' --enter || return 1
+  "$b" wait initial --match VALUE-preserved --timeout 5000 >/dev/null || return 1
+  pick_pane term /bin/bash h || return 1
+  wait_slots "11A:initial " || return 1
+  "$b" wait term --match VALUE-preserved --timeout 5000 >/dev/null || return 1
+  pick_pane term mark-target '[' || return 1
+  wait_slots "11A:initial 11D:target " || return 1
+  pick_pane term /bin/bash h || return 1
+  wait_slots "11D:initial " || return 1
+  "$b" send target 'still-detached' --enter || return 1
+  "$b" wait target --match still-detached --timeout 5000 >/dev/null || return 1
+  "$b" end term initial target >/dev/null 2>&1 || true
+}
+
+test_attach_here_plain() {
+  local b="$BACKMUX_TEST_BIN" n
+  for n in original alternate; do
+    "$b" detach --name "$n" -- sh -c "echo $n-UP; exec cat" >/dev/null || return 1
+  done
+  start_term term original 100 24 || return 1
+  "$b" send term -k C-Space -k h || return 1
+  "$b" wait term --match 'Attach here' --timeout 5000 >/dev/null || return 1
+  "$b" send term -k Enter || return 1
+  "$b" wait term --match 'alternate-UP' --timeout 5000 >/dev/null || return 1
+  "$b" send term 'plain-input' --enter || return 1
+  "$b" wait alternate --match 'plain-input' --timeout 5000 >/dev/null || return 1
+  "$b" end term original alternate >/dev/null 2>&1 || true
+}
+
+test_attach_here() {
+  local b="$BACKMUX_TEST_BIN" n
+  for n in first second third; do
+    "$b" detach --name "$n" -- sh -c "echo $n-UP; exec cat" "mark-$n" >/dev/null || return 1
+  done
+  start_term term first 120 30 || return 1
+  add_pane term mark-second w1B || return 1
+  wait_slots "11A:first 11B:second " || return 1
+  "$b" send term -k C-Space -k h || return 1
+  "$b" wait term --match 'Attach here' --timeout 5000 >/dev/null || return 1
+  out_has 'Record Manager.*Attach here' "$b" peek term || return 1
+  out_has 'Running.*Ended.*Saved.*Layouts.*Remotes' "$b" peek term || return 1
+  out_has 'Name.*Command.*State' "$b" peek term || return 1
+  out_has 'mark-third' "$b" peek term || { "$b" peek term >&2; return 1; }
+  "$b" send term -k Escape || return 1
+  wait_gone term 'Attach here' && wait_slots "11A:first 11B:second " || return 1
+  "$b" send term -k C-Space -k h -k Enter || return 1
+  wait_slots "11A:first 11B:third " || return 1
+  "$b" send term 'third-focused' --enter || return 1
+  "$b" wait third --match 'third-focused' --timeout 5000 >/dev/null || return 1
+  "$b" send second 'still-alive' --enter || return 1
+  "$b" send term -k C-Space -k h -k Enter || return 1
+  wait_slots "11A:first 11B:second " || return 1
+  "$b" wait term --match 'still-alive' --timeout 5000 >/dev/null || return 1
+  "$b" send term -k C-Space -k h || return 1
+  "$b" wait term --match 'Attach here' --timeout 5000 >/dev/null || return 1
+  "$b" end third >/dev/null || return 1
+  "$b" send term -k Enter || return 1
+  "$b" wait term --match 'no longer available' --timeout 5000 >/dev/null || return 1
+  wait_slots "11A:first 11B:second " || return 1
+  "$b" end term first second third >/dev/null 2>&1 || true
+}
+
 # Until the active pane's name bar says ZOOM (1), or no name bar does (0).
 wait_zoom() {
   local i
@@ -479,6 +550,9 @@ register_view_size_tests() {
   run_test "Windows 1 and 5 keep their controls on their own name bars" test_motion_controls
   run_test "the Window Panel's keys: the cursor, a label typed, cut and paste, Esc, Shift+arrows, Enter" test_windows_panel_keys
   run_test "the Window Panel's cursor marks its subquad without covering a process's name" test_windows_panel_cursor_keeps_names
+  run_test "attach here swaps a detached terminal into the active slot and back" test_attach_here
+  run_test "attach here can replace a single plain attachment" test_attach_here_plain
+  run_test "attach here replaces Bash and brings an already mapped session into the current slot" test_attach_here_bash
   run_test "the view's size: the zoom bar's width and height, capped by the terminal" test_view_size_capped
   run_test "the zoom bar sets width and height, the size box shows them; Ctrl-Space z zooms the active pane; a change of size ends zoom" test_zoom_bar_and_z
   run_test "Four shells in one pane retain equal splits as the window grows from 2x2 to 6x6" test_view_four_equal

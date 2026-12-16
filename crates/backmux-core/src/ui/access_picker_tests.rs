@@ -30,14 +30,14 @@ fn picker(home: &Path) -> AccessPicker {
 fn builtin_roles_come_first_in_order() {
     let home = scratch_home();
     let names: Vec<String> = load_roles(&home).into_iter().map(|r| r.name).collect();
-    assert_eq!(names, ["default", "open-network", "system"]);
+    assert_eq!(names, ["default", "ask", "system"]);
     let _ = std::fs::remove_dir_all(&home);
 }
 
 #[test]
 fn a_policy_file_is_listed_after_the_builtin_roles() {
     let home = scratch_home();
-    policy(&home, "review.txt", "sandbox on\npermission edit deny\n");
+    policy(&home, "review.txt", "skip_permissions off\npermission edit deny\n");
     let roles = load_roles(&home);
     let review = roles.iter().find(|r| r.name == "review").expect("review role");
     assert!(review.cannot.iter().any(|c| c.contains("edit")), "{:?}", review.cannot);
@@ -118,13 +118,13 @@ fn the_screen_fits_80_columns_and_help_lists_limits() {
     let mut p = picker(&home);
     let lines = p.render_lines(80);
     let text: String = lines.iter().map(|l| l.to_string() + "\n").collect();
-    for want in ["Agent access for Claude Code", "default", "open-network", "system", "? Role details"] {
+    for want in ["Agent access for Claude Code", "default", "ask", "system", "? Role details"] {
         assert!(text.contains(want), "missing {want}: {text}");
     }
     assert!(lines.iter().all(|l| l.width() <= 80));
     p.handle_key(KeyCode::Char('?'), &home);
     let help: String = p.render_lines(80).iter().map(|l| l.to_string() + "\n").collect();
-    assert!(help.contains("cannot: reach sites that are not on the allow list"), "{help}");
+    assert!(help.contains("cannot: manage Backmux policies"), "{help}");
     let _ = std::fs::remove_dir_all(&home);
 }
 
@@ -132,16 +132,14 @@ fn the_screen_fits_80_columns_and_help_lists_limits() {
 fn the_role_shows_the_launch_policy_even_when_it_overrides_a_builtin() {
     let home = tempfile::tempdir().unwrap();
     policy(home.path(), "default.txt", "permission edit deny\n");
-    policy(home.path(), "system.txt", "sandbox on\nnetwork default\n");
+    policy(home.path(), "system.txt", "skip_permissions on\npermission default allow\n");
 
     let role = load_role(home.path(), "default").unwrap();
-    assert!(!role.sandboxed);
-    assert!(role.label.contains("No sandbox"), "{role:?}");
+    assert!(role.label.contains("custom policy"), "{role:?}");
     assert!(role.cannot.iter().any(|s| s.contains("edit")));
     let system = load_role(home.path(), "system").unwrap();
-    assert!(system.sandboxed);
-    assert!(system.label.contains("Sandbox"), "{system:?}");
+    assert!(system.label.contains("custom policy"), "{system:?}");
 
-    policy(home.path(), "default.txt", "sandbox unknown\n");
+    policy(home.path(), "default.txt", "permission edit maybe\n");
     assert!(load_role(home.path(), "default").is_err());
 }

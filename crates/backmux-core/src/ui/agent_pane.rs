@@ -44,7 +44,6 @@ pub(super) fn client_name(chat_name: Option<&str>) -> String {
 pub struct AgentPane {
     pub(super) local: super::local_actions::Client,
     pub(super) changes: super::changes::Changes,
-    pub(super) account_spawner: Option<crate::acp::server_sandbox::SandboxSpawnFn>,
     pub(crate) store: Option<PathBuf>,
     pub(crate) cwd: PathBuf,
     pub(crate) attached: Option<(Session, Connection)>,
@@ -74,10 +73,6 @@ pub struct AgentPane {
     pub(crate) pending_first_run_save: Option<PendingFirstRunSave>,
     pub(crate) pending_save_rx: Option<Receiver<TranscriptEntry>>,
     pub(crate) transcript_view: TranscriptView,
-    /// Policy switch queued to restart the broker once the current turn finishes.
-    pub(crate) pending_policy_restart: Option<String>,
-    pub(crate) last_command: Vec<String>,
-    pub(crate) explicit_no_sandbox: bool,
     pub(crate) wake: Option<WakeSender>,
 }
 
@@ -110,10 +105,6 @@ impl AgentPane {
             pending_first_run_save: None,
             pending_save_rx: None,
             transcript_view: TranscriptView::default(),
-            pending_policy_restart: None,
-            last_command: Vec::new(),
-            explicit_no_sandbox: false,
-            account_spawner: None,
             wake: None,
         }
     }
@@ -210,8 +201,6 @@ impl AgentPane {
                         entries.push(TranscriptEntry::Notice(note));
                     }
                     self.owned_broker = started.then(|| target.broker_id.clone());
-                    self.last_command.clear();
-                    self.explicit_no_sandbox = false;
                     if let Some(store) = self.store.clone() {
                         entries.extend(self.connect_target(&store, target));
                     }
@@ -247,7 +236,7 @@ impl AgentPane {
                                 "Installed {agent_id} into {}.",
                                 install_dir.display()
                             ))];
-                            v.extend(self.launch_broker(&agent_id, &[], None, false));
+                            v.extend(self.launch_broker(&agent_id, &[], None));
                             v
                         }
                         Ok(InstallOutcome::NeedsConfirm(_)) => {
@@ -364,13 +353,6 @@ impl AgentPane {
         if !ended {
             let on_join = self.apply_on_join_actions();
             out.extend(self.apply(on_join));
-            if self.pending_policy_restart.is_some()
-                && !self.attached.as_ref().is_some_and(|(s, _)| s.is_turn_running())
-            {
-                if let Some(pol) = self.pending_policy_restart.take() {
-                    out.extend(self.restart_with_policy(&pol));
-                }
-            }
         }
         out.extend(extra_notices);
         if ended {
@@ -544,18 +526,12 @@ impl AgentPane {
         } else if self.pending.is_some() {
             status.session = SessionState::Connecting;
             status.agent = None;
-            status.sandboxed = None;
             return;
         }
         match self.attached.as_mut() {
             Some((session, _)) => {
                 status.session = session.state();
                 status.agent = Some(session.agent_status());
-                status.sandboxed = if status.session == SessionState::Connecting {
-                    None
-                } else {
-                    session.sandboxed
-                };
                 if let Some(commands) = session.take_commands() {
                     menu.set_harness_commands(commands);
                 }
@@ -563,10 +539,9 @@ impl AgentPane {
             None if status.agent.is_some() || status.session != SessionState::IdleNoAgent => {
                 status.session = SessionState::IdleNoAgent;
                 status.agent = None;
-                status.sandboxed = None;
                 menu.set_harness_commands(Vec::new());
             }
-            None => status.sandboxed = None,
+            None => {}
         }
     }
 }

@@ -1,6 +1,6 @@
 //! C ABI entry points for the ACP stdio broker and harness registry (`bm_acp_*`).
 
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_char, c_int};
 use std::path::PathBuf;
 
 use crate::acp::broker::{run_stdio_broker, AcpBrokerConfig};
@@ -10,7 +10,6 @@ use crate::acp::policy::{load_policy, BrokerPolicy};
 use crate::acp::server::AcpServerConfig;
 use crate::acp::server_spawn::run_with_credentials;
 use crate::acp::sock::{broker_socket_path, run_stdio_to_socket};
-use crate::ffi_policy::{wrap_c_sandbox_spawner, BmAcpSandboxSpawnFn};
 use crate::ffi_util::{
     clear_error, cstr_to_str, ffi_catch_status, ffi_catch_val, opt_cstr, status_of, write_error,
     BM_ERR_INVALID_ARG, BM_ERR_IO, BM_OK,
@@ -180,9 +179,6 @@ pub struct bm_acp_serve_cfg_t {
     pub role: *const c_char,
     pub vault_path: *const c_char,
     pub policy: *const c_char,
-    pub sandbox_mode: c_int,
-    pub sandbox_spawn: Option<BmAcpSandboxSpawnFn>,
-    pub sandbox_ctx: *mut c_void,
     pub command: *const *const c_char,
     pub command_argc: usize,
     pub refs: *const *const c_char,
@@ -295,14 +291,6 @@ pub unsafe extern "C" fn bm_acp_serve(
             }
             None => BrokerPolicy::Ask,
         };
-        let sandbox = match cfg_ref.sandbox_mode {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        };
-        let sandbox_spawn = cfg_ref
-            .sandbox_spawn
-            .map(|f| wrap_c_sandbox_spawner(f, cfg_ref.sandbox_ctx));
 
         if cfg_ref.command_argc > 0 && cfg_ref.command.is_null() {
             write_error(err, err_cap, "invalid argument: command is null");
@@ -340,9 +328,6 @@ pub unsafe extern "C" fn bm_acp_serve(
             role,
             command,
             policy,
-            sandbox,
-            sandbox_policy_name: policy_name,
-            sandbox_spawn,
         };
 
         let mut refs = Vec::new();

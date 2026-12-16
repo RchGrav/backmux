@@ -9,6 +9,9 @@ pub(super) struct Surface {
     low: f32,
     high: f32,
     flow: f32,
+    potential: f32,
+    rotating: bool,
+    initial: f32,
 }
 
 impl Pool {
@@ -22,6 +25,36 @@ impl Pool {
         // can receive or donate a row without touching deeper cavities.
         for (x, s) in self.surface.iter_mut().enumerate() {
             s.y = h;
+            s.rotating = self.vortex.contains(x);
+            s.potential = 0.;
+            if s.rotating {
+                // Follow the connected stack from below. The center can
+                // contain air, or reach the floor while the wall stays deep.
+                let mut height = 0.;
+                for y in (0..h).rev() {
+                    let i = y * w + x;
+                    if solid[i / 2] != 0 || (y + 1 < h && self.depth[i] == 0.) {
+                        break;
+                    }
+                    s.y = y;
+                    height += self.depth[i];
+                }
+                if s.y == h {
+                    continue;
+                }
+                s.initial = height;
+                s.height = height;
+                s.low = (height - 2. * FULL).max(0.);
+                s.high = height + FULL - self.depth[s.y * w + x];
+                for y in (s.y.saturating_sub(2)..s.y).rev() {
+                    if solid[(y * w + x) / 2] != 0 || self.depth[y * w + x] > 0. {
+                        break;
+                    }
+                    s.high += FULL;
+                }
+                s.potential = self.vortex.potential(x);
+                continue;
+            }
             for y in self.first..h - 1 {
                 let i = y * w + x;
                 let amount = self.depth[i];
@@ -47,14 +80,15 @@ impl Pool {
             for x in 0..w - 1 {
                 let b = self.surface[x + 1];
                 let a = &mut self.surface[x];
-                if a.y == h || b.y == h || a.y.abs_diff(b.y) > 1 {
+                if a.y == h || b.y == h || (a.y.abs_diff(b.y) > 1 && !(a.rotating && b.rotating)) {
                     a.flow = 0.;
                     continue;
                 }
                 let min = (a.height - a.high).max(b.low - b.height);
                 let max = (a.height - a.low).min(b.high - b.height);
-                a.flow = (0.982 * a.flow + 0.38 * (a.height - b.height))
-                    .clamp(0.5 * min.min(0.), 0.5 * max.max(0.));
+                let pressure = (a.height - b.height) + (a.potential - b.potential);
+                a.flow =
+                    (0.982 * a.flow + 0.38 * pressure).clamp(0.5 * min.min(0.), 0.5 * max.max(0.));
             }
             let mut left = 0.;
             for s in &mut self.surface {
@@ -67,6 +101,34 @@ impl Pool {
                 continue;
             }
             let i = s.y * w + x;
+            if s.rotating {
+                // Transfer only the net flux through the surface. Leave
+                // the air moving up from the floor undisturbed.
+                let mut delta = s.height - s.initial;
+                if delta > 0. {
+                    for y in (0..=s.y).rev() {
+                        let dst = &mut self.depth[y * w + x];
+                        let add = delta.min(FULL - *dst);
+                        *dst += add;
+                        self.first = self.first.min(y);
+                        delta -= add;
+                        if delta <= 0. {
+                            break;
+                        }
+                    }
+                } else {
+                    for y in s.y..h {
+                        let src = &mut self.depth[y * w + x];
+                        let take = (-delta).min(*src);
+                        *src -= take;
+                        delta += take;
+                        if delta >= 0. {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
             let amount = s.height - (h - 1 - s.y) as f32 * FULL;
             self.depth[i + w] = (FULL + amount).clamp(0., FULL);
             self.depth[i] = amount.clamp(0., FULL);

@@ -55,7 +55,7 @@ impl Host {
         cols: u32,
         rows: u32,
     ) -> Result<(ViewLease, RecordingView), Reply> {
-        if !self.config.allows("manager") || self.config.caller_sandbox.sandboxed {
+        if !self.config.allows("manager") {
             return Err(failure(
                 "access_denied",
                 "Opening a view requires local Record Manager access.",

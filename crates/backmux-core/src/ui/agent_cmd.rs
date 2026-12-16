@@ -28,14 +28,13 @@ pub enum AgentPlan {
         harness: String,
         command: Vec<String>,
         policy: Option<String>,
-        no_sandbox: bool,
     },
     /// Attach to the broker that this ID or name names.
     Attach { target: String },
 }
 
 pub const AGENT_USAGE: &str =
-    "Usage: /agent [list | default [<id>|none] | [--policy <name>] [--no-sandbox] <harness> [-- <command> [<args>...]] | <id>]";
+    "Usage: /agent [list | default [<id>|none] | [--policy <name>] <harness> [-- <command> [<args>...]] | <id>]";
 
 /// Chooses what `/agent ARGS` does. `running` holds the IDs of the brokers
 /// that run; `registry_ids` holds the IDs known to the ACP registry.
@@ -53,15 +52,11 @@ pub fn plan(
         return Err(AGENT_USAGE.to_string());
     }
     let mut policy: Option<String> = None;
-    let mut no_sandbox = false;
     let mut words: Vec<&String> = Vec::new();
     let mut idx = 0;
     while idx < raw_words.len() {
         let w = &raw_words[idx];
-        if w == "--no-sandbox" {
-            no_sandbox = true;
-            idx += 1;
-        } else if w == "--policy" {
+        if w == "--policy" {
             let Some(val) = raw_words.get(idx + 1).filter(|s| !s.is_empty()) else {
                 return Err(AGENT_USAGE.to_string());
             };
@@ -80,7 +75,6 @@ pub fn plan(
     }
     if split.is_none()
         && policy.is_none()
-        && !no_sandbox
         && words.first().map(|s| s.as_str()) == Some("default")
     {
         return match words.len() {
@@ -93,7 +87,7 @@ pub fn plan(
         return Err(AGENT_USAGE.to_string());
     }
     let Some(name) = words.first() else {
-        if split.is_some() || policy.is_some() || no_sandbox {
+        if split.is_some() || policy.is_some() {
             return Err(AGENT_USAGE.to_string());
         }
         return match running {
@@ -103,7 +97,6 @@ pub fn plan(
     };
     if split.is_none()
         && policy.is_none()
-        && !no_sandbox
         && matches!(name.as_str(), "list" | "ls" | "pick")
     {
         return Ok(AgentPlan::Picker);
@@ -111,7 +104,6 @@ pub fn plan(
     let known_registry = registry_ids.iter().any(|id| id.eq_ignore_ascii_case(name));
     if split.is_some()
         || policy.is_some()
-        || no_sandbox
         || find_harness(name).is_some()
         || known_registry
     {
@@ -122,7 +114,6 @@ pub fn plan(
             harness: (*name).clone(),
             command,
             policy,
-            no_sandbox,
         });
     }
     Ok(AgentPlan::Attach { target: (*name).clone() })
@@ -137,18 +128,11 @@ pub fn first_installed_harness(home: &Path) -> Option<&'static str> {
         .map(|h| h.name)
 }
 
-/// Resolves `(policy_name, sandbox_mode)` for an interface-initiated agent
-/// launch (`/agent` or `default-agent`): defaults to `default` policy (using
-/// its `sandbox` and network settings) unless `--no-sandbox` or an explicit
-/// `--policy` was requested.
-pub(crate) fn resolve_launch_policy_and_sandbox(
-    explicit_policy: Option<&str>,
-    no_sandbox: bool,
-) -> (Option<String>, Option<bool>) {
-    if no_sandbox {
-        return (explicit_policy.map(str::to_string), Some(false));
-    }
-    (Some(explicit_policy.unwrap_or("default").to_string()), None)
+/// Resolves the policy name for an interface-initiated agent launch (`/agent`
+/// or `default-agent`): defaults to `default` unless an explicit `--policy` was
+/// requested.
+pub(crate) fn resolve_launch_policy(explicit_policy: Option<&str>) -> Option<String> {
+    Some(explicit_policy.unwrap_or("default").to_string())
 }
 
 /// Reads the record of `target` with `backmux inspect`; fails when it is

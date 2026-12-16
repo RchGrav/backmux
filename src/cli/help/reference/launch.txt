@@ -66,29 +66,11 @@ PROGRAM SETTINGS
                    set a fixed delay for an active restart policy; 0 means
                    no delay. Default: 1 s, doubling to 30 s; reset after
                    a run lasting at least 10 s.
-  --sandbox        run the program in a default-deny pivot_root sandbox
-                   with a private per-launch HOME and stripped env; for
-                   known CLI harnesses, adds skip-permission flags even
-                   without --policy unless a conflicting approval flag is
-                   present or a policy sets skip_permissions off
-  --policy NAME    load ~/.config/backmux/policies/NAME.txt (default is built
-                   in when absent), merge sandbox options (CLI scalars win,
-                   lists extend), and when sandboxed add harness
-                   skip-permission flags unless skip_permissions off or a
-                   conflict flag is already present (re-evaluated fresh on
-                   each relaunch)
-  -v, --volume HOST:PATH[:ro]
-                   with --sandbox, bind-mount HOST at PATH (:ro read-only)
-  --read-only      with --sandbox, keep filesystem and private HOME read-only
-                   except cwd, /tmp, writable -v, --tmpfs, and harness state
-  --tmpfs PATH     with --sandbox, mount a private writable tmpfs at PATH
-  --network MODE   with --sandbox, select network policy: default (built-in
-                   allow list), none, host, or a named network. CONNECT
-                   enforces port 443 and TLS SNI matching (no TLS MITM;
-                   in-TLS domain fronting remains possible).
-  -p, --publish [HOSTIP:]HOSTPORT:PORT
-                   with --sandbox, forward HOSTIP:HOSTPORT (default 127.0.0.1)
-                   to PORT inside the sandbox
+  --policy NAME    load ~/.config/backmux/policies/NAME.txt (default, ask, and
+                   system are built in when absent) and add harness
+                   skip-permission flags unless skip_permissions is off or a
+                   conflicting approval flag is already present (re-evaluated
+                   fresh on each relaunch)
 
 ATTACHMENT AND LOGS
   Ctrl-Space ]     detach the active pane; its process keeps running
@@ -117,60 +99,19 @@ COMPATIBILITY
   --console        start a detached terminal process (equivalent to -dt).
                    The console command is a separate alias for attach.
 
-Backmux launches host programs with the invoker's privileges by default.
-Pass --sandbox to isolate the program inside a default-deny root filesystem
-(Linux pivot_root) with -v, --read-only, --tmpfs, --network, and -p: only
-read-only system directories, minimal /dev with a private /dev/pts, private
-/tmp and /var/tmp, the working directory (or git worktree), read-only host
-toolchains, and the matched harness's state are mounted. Host /home, /mnt,
-/media, /srv, and /run are absent; dangerous cwd (/, or store/config/vault
-paths) and dangerous -v sources (/, host HOME, or store/config/vault ancestors)
-are refused. When cwd is host HOME, Backmux mounts host HOME directly while
-masking Backmux's store, config, and vault plus host credential paths (~/.ssh,
-~/.aws, ~/.gnupg, ~/.netrc, ~/.git-credentials, ~/.docker/config.json).
-
-Under --sandbox, HOME is an empty per-launch disk directory that Backmux
-deletes on exit. Build and package caches (~/.npm, ~/.cache, ~/.cargo) write
-there and do not persist between launches; pass
--v ~/.cargo/registry:~/.cargo/registry to share a cache. Host ~/.gitconfig
-and ~/.config/git/config are mounted read-only when present as regular files
-(review them if they store tokens in insteadOf or http.extraHeader). For
-claude, codex, and agy, --sandbox mounts the harness config folder
-read-write (~/.claude or CLAUDE_CONFIG_DIR, ~/.codex or CODEX_HOME,
-~/.gemini/antigravity-cli) so credential locks and atomic token updates
-coordinate with host runs. Every existing entry outside the harness write
-allow-list (and read-only placeholders for absent config paths) stays
-read-only, while script, daemon, control, and cache folders use private
-tmpfs and ~/.claude.json is seeded in private HOME. Limit: a sandboxed
-agent can still write claude projects/*/memory, codex memories databases,
-new files at the top of those folders, and the working directory's own
-.claude/ or AGENTS.md, and the person's own agents read them later.
-
-When cwd is not host HOME, host credentials (~/.ssh, ~/.aws, ~/.netrc), ~/bin,
-and sibling repositories stay hidden by default while ~/.local/bin (read-only)
-and toolchain data dirs (~/.local/share/uv, pipx, mise, pnpm) remain usable via
-read-only or ephemeral tmpfs overlays. Pass -v HOST:TARGET[:ro] to expose
-needed directories (for example -v ~/bin:~/bin:ro or a sibling repo) and
---secret ENV=NAME to inject vault credentials. Container images,
--P/--publish-all, --privileged, and capability flags remain refused.
-Programs normally start in the current working
+Backmux launches host programs directly with the invoker's privileges. Pass
+--secret ENV=NAME to inject vault credentials without writing secret values to
+process records. Container images and container-only flags (-v/--volume,
+-p/--publish, -P/--publish-all, --mount, --privileged, --cap-add, --cap-drop)
+are refused. Programs normally start in the current working
 directory; launches under sudo start in /. Use a shell or program option to
 change directories when needed.
 
 POLICY FILES
 Policy files live in ~/.config/backmux/policies/<name>.txt (mode 0600 in a
 0700 directory; symlinks and group/world-writable files or directories are
-refused). Format: plain-text "key value" lines with # comments; unknown keys,
-duplicate scalar/permission keys, and unknown exclude_section names fail
-closed. Supported keys:
-  sandbox on|off
-  network <name>
-  read_only on|off
-  volume HOST:PATH[:ro]          (repeatable)
-  tmpfs PATH                     (repeatable)
-  port [HOSTIP:]HOSTPORT:PORT    (repeatable)
-  exclude_section <section>      (repeatable; removes hosts from the default
-                                  network allow-list only)
+refused). Format: plain-text "key value" lines with # comments; unknown keys
+and duplicate scalar/permission keys fail closed. Supported keys:
   skip_permissions on|off
   permission <kind> allow|ask|deny
     (kinds: read, edit, delete, move, search, execute, think, fetch, other,

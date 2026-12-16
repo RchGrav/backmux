@@ -121,7 +121,7 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
     bool armed = watch_inventory(&inventory, store);
     bool ready = false;
     if (path) ready = mux_manager_open_player(m, path, run);
-    else { mux_manager_open(m); ready = m->manager != NULL; }
+    else { mux_manager_open(m, NULL); ready = m->manager != NULL; }
     if (ready && line) ready = recording_player_line(m->manager->player, line);
     int rc = ready && m->comp ? panel_loop(m, &inventory, armed) : -1;
     backmux_event_watch_close(&inventory);

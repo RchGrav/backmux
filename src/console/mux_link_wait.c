@@ -15,6 +15,8 @@ struct mux_link_waits {
     struct attach_wait {
         struct pane *p;
         bool pull;
+        int slot;
+        char original[ID_STR_LEN];
         int64_t until, noticed;
     } w[WAITS];
     int n;
@@ -27,12 +29,14 @@ static void say_connecting(struct mux *m, struct attach_wait *w) {
     w->noticed = m->now;
 }
 
-bool mux_link_wait(struct mux *m, struct pane *p, bool pull) {
+bool mux_link_wait(struct mux *m, struct pane *p, bool pull, struct pane *replace) {
     if (!m->link_waits && !(m->link_waits = calloc(1, sizeof(*m->link_waits)))) return false;
     struct mux_link_waits *ws = m->link_waits;
     if (ws->n == WAITS) return false;
     struct attach_wait *w = &ws->w[ws->n++];
-    *w = (struct attach_wait){p, pull, m->now + WAIT_MS, 0};
+    *w = (struct attach_wait){.p = p, .pull = pull, .until = m->now + WAIT_MS,
+                              .slot = replace ? mux_base_slot(m, replace) : -1};
+    if (replace) snprintf(w->original, sizeof(w->original), "%s", replace->id);
     say_connecting(m, w);
     return true;
 }
@@ -46,6 +50,14 @@ struct pane *mux_link_waiting(const struct mux *m, const char *id) {
 /* Another attach may have filled the original free home while the
  * stream connected. Never displace an existing process on completion. */
 static void take(struct mux *m, const struct attach_wait *w) {
+    if (w->slot >= 0) {
+        struct pane *old = m->base[w->slot];
+        if (!old || old != m->active || strcmp(old->id, w->original) || mux_pane_for_record(m, w->p->id)) {
+            mux_notice(m, "The pane changed while connecting.");
+            mux_pane_free(w->p);
+        } else if (mux_replace_pane(m, old, w->p) < 0) mux_pane_free(w->p);
+        return;
+    }
     if (mux_pane_total(m) >= MUX_MAX_PANES) {
         mux_notice(m, MUX_PANES_FULL);
         mux_pane_free(w->p);

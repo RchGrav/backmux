@@ -74,7 +74,8 @@ bool mux_fx_on_osc(struct mux *m, const unsigned char *s, size_t n) {
     memcpy(f->term_bg, rgb, 3);
     f->term_known = true;
     /* effects already running take them too: the attach effect starts before the answer comes */
-    for (int i = 0; i < MUX_FX_SLOTS; i++) mux_fx_give_colors(f, f->panes[i].fx);
+    for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_give_colors(f, f->panes[i].fx);
+    mux_fx_give_colors(f, f->world->fx);
     mux_fx_give_colors(f, f->screen.fx);
     m->dirty = true;
     return true;

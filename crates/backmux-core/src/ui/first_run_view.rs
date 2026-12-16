@@ -12,7 +12,7 @@ use super::first_run::{
 use super::format_ui::sanitize_agent_text;
 use super::input_wrap::{char_display_width, display_width};
 use super::selection::Selection;
-use crate::acp::probe::{sandbox_unavailable_hint, DiscoveredHarness, SignInState};
+use crate::acp::probe::{DiscoveredHarness, SignInState};
 
 /// Renders wrapped lines fitting within `width` columns.
 pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Selection {
@@ -56,10 +56,7 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Selection {
                     let st = match h.sign_in {
                         SignInState::SignedIn | SignInState::NotRequired => green,
                         SignInState::NotChecked | SignInState::SessionReady | SignInState::NeedsAdapter | SignInState::SignedOut { .. } => yellow,
-                        SignInState::TimedOut
-                        | SignInState::Unknown(_)
-                        | SignInState::SandboxUnavailable { .. }
-                        | SignInState::SandboxFailed(_) => dim,
+                        SignInState::TimedOut | SignInState::Unknown(_) => dim,
                     };
                     (sanitize_agent_text(&h.display_name), Some((format!("({tag})"), st)))
                 })
@@ -130,14 +127,14 @@ pub fn render_first_run_lines(fr: &FirstRun, width: u16) -> Selection {
             push_wrapped(&mut panel.lines, &format!("How should {name} run by default?"), "", max_w, bold);
             push_wrapped(
                 &mut panel.lines,
-                "The policy sets file and network access when the agent starts.",
+                "The policy sets tool permissions when the agent starts.",
                 "",
                 max_w,
                 dim,
             );
             let rows: Vec<_> = roles.iter().enumerate().map(|(i, result)| match result {
                 Ok(role) => {
-                    let color = if role.sandboxed { green } else { yellow };
+                    let color = if role.name == "default" { green } else { yellow };
                     (role.name.clone(), Some((sanitize_agent_text(&role.label), color)))
                 }
                 Err(_) => {
@@ -212,17 +209,6 @@ fn harness_status_tag(h: &DiscoveredHarness) -> String {
             Some(cmd) => format!("installed, signed out · {}", sanitize_agent_text(cmd)),
             None => "installed, signed out".into(),
         },
-        SignInState::SandboxUnavailable { reason, setup_cmd } => {
-            sanitize_agent_text(&sandbox_unavailable_hint(reason, setup_cmd))
-        }
-        SignInState::SandboxFailed(reason) => {
-            let clean = sanitize_agent_text(reason).trim().to_string();
-            if clean.is_empty() {
-                "sandbox failed".into()
-            } else {
-                format!("sandbox failed: {clean}")
-            }
-        }
         SignInState::TimedOut => "did not answer in time".into(),
         SignInState::Unknown(reason) => {
             let clean = sanitize_agent_text(reason).trim().to_string();

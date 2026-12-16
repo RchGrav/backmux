@@ -1,6 +1,5 @@
 usage: backmux mcp [--session <id>] [--expose <csv>] [--broker]
        backmux mcp [--session <id>] --control [--policy system]
-       backmux mcp --bridge <socket>
        backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]...
                        [--desc <text>] -- <cmd> [<args>...]
        backmux mcp ls
@@ -19,7 +18,7 @@ only the selected upstream servers.
 
 Only give --control to a trusted client. It can run programs as your
 account, use vault credentials and change process records and panes.
-Add --policy system to manage sandbox policies and networks. This requires
+Add --policy system to manage permission policies. This requires
 the built-in system policy. A file named system.txt overrides that policy.
 The system policy does not grant root privileges. In access.self, mcp_euid
 identifies the server's effective user. The control field reports access
@@ -80,10 +79,6 @@ An operator session also offers backmux_view. In the interface, /view on
 shares all visible panes and overlays, including secrets, with that broker.
 The agent can move the pointer, click, scroll and drag. Use /view off or
 Ctrl-Space V to revoke access. See backmux help send for coordinates.
-
-With --bridge <socket>, backmux mcp relays stdio JSON-RPC over a host-side
-MCP bridge Unix socket (injected automatically inside sandboxed ACP brokers
-so the agent reaches MCP tools while the host store and vault stay hidden).
 
 Manage upstream servers
 

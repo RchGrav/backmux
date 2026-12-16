@@ -113,3 +113,18 @@ struct fx_rgb fx_hue(float h) {
     }
     return (struct fx_rgb){fx_clamp8(r * 255.0f), fx_clamp8(g * 255.0f), fx_clamp8(b * 255.0f)};
 }
+
+/* Both skies use the same drifting deck and faster, warped foreground. */
+struct fx_cloud fx_cloud_sample(struct fx_cloud_row *row, int px, int py, float depth,
+                                float cov, float drift, float z) {
+    const uint32_t seed = 0xc10du;
+    float thin = 0.25f * (1.0f - cov);
+    float bx = ((float)px - drift * 0.25f) * 0.09f, nx = ((float)px - drift * 0.5f) * 0.14f;
+    float back = fx_smoothstep(0.3f + 0.3f * depth + thin, 0.6f + 0.3f * depth + thin,
+                               fx_fbm3_run(&row->far_run, seed, bx, (float)py * 0.09f, z, 3));
+    float warp = fx_fbm3_run(&row->warp_run, seed + 7u, nx * 0.5f, (float)py * 0.07f, z, 2) - 0.5f;
+    float near = fx_smoothstep(0.45f + 0.35f * depth + thin, 0.65f + 0.35f * depth + thin,
+                               fx_fbm3_run(&row->near_run, seed + 1u, nx + warp * 1.5f, (float)py * 0.14f + warp * 0.5f,
+                                           z * 1.3f, 3));
+    return (struct fx_cloud){back * cov, near * cov};
+}

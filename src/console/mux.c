@@ -8,7 +8,7 @@
 #include "mux_links.h"
 #include "mux_fx.h"
 
-bool g_bar = true;  /* prefix f: the bar along the bottom */
+bool g_bar = true;  /* prefix b: the bar along the bottom */
 bool g_info = true; /* prefix i, or Info on the bar: every pane's name bar and stats */
 bool g_slide = true; /* pane slides and movements; config slide off or Bar Slide turns them off */
 int g_motion_percent = 100;
@@ -39,10 +39,9 @@ static void drop_ended(struct mux *m) {
             bool detached = detaching(m, p);
             if (!detached && mux_play_on(m, p)) continue;
             if (detached && mux_pane_here(m) == 1) {
-                /* the last pane let go: the terminal is left, and says so */
+                /* the last pane let go: leave the terminal cleanly */
                 mux_fx_on_last_detach(m);
                 backmux_console_note_detached(NULL);
-                backmux_console_note_detached(p->name);
             } else if (detached) {
                 mux_fx_on_pane_detach(m, p);
             } else {
@@ -443,7 +442,7 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
             struct mux_fx_pre_feed pre;
             mux_fx_before_feed(m, p, buf, (size_t)k, &pre);
             backmux_screen_feed(p->scr, buf, (size_t)k);
-            mux_fx_after_feed(m, p, (size_t)k, &pre);
+            mux_fx_after_feed(m, p, &pre);
             mux_pane_sync_scan(p, buf, (size_t)k, m->now);
             backmux_screen_discard_output(p->scr); /* its broker answers queries */
             (void)backmux_screen_take_bells(p->scr);
@@ -469,14 +468,11 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
 }
 
 static void detach_all(struct mux *m) {
-    /* Detach: every pane lets go; every process keeps running. Which ones
-     * is said once the terminal is the person's again. */
+    /* Detach: every pane lets go; every process keeps running. */
     backmux_console_note_detached(NULL);
     for (int i = 0; i < MUX_SLOTS; i++)
-        if (m->base[i] && m->base[i]->rfd >= 0) { /* a pane of another terminal's zone was not shown here */
+        if (m->base[i] && m->base[i]->rfd >= 0) /* a pane of another terminal's zone was not shown here */
             (void)mux_pane_frame(m->base[i], CONSOLE_FRAME_DETACH, NULL, 0);
-            backmux_console_note_detached(m->base[i]->name);
-        }
 }
 
 void bm_console_close(struct bm_console *console, int result) {

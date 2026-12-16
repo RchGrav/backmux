@@ -120,7 +120,7 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     if (argc >= 1 && !strcmp(argv[0], "ls")) return cmd_mcp_ls(argc);
     if (argc >= 1 && !strcmp(argv[0], "rm")) return cmd_mcp_rm(argc, argv);
 
-    const char *session_id = NULL, *expose_csv = NULL, *bridge_sock = NULL;
+    const char *session_id = NULL, *expose_csv = NULL;
     bool broker = false, control = false, admin = false;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--policy") && i + 1 < argc && !strcmp(argv[i + 1], "system")) {
@@ -130,10 +130,6 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
             control = broker = true;
         } else if (!strcmp(argv[i], "--broker")) {
             broker = true;
-        } else if (!strcmp(argv[i], "--bridge") && i + 1 < argc) {
-            bridge_sock = argv[++i];
-        } else if (!strncmp(argv[i], "--bridge=", 9)) {
-            bridge_sock = argv[i] + 9;
         } else if (!strcmp(argv[i], "--session") && i + 1 < argc) {
             session_id = argv[++i];
             broker = true;
@@ -154,18 +150,6 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     if ((admin && !control) || (control && expose_csv)) {
         fputs(mcp_usage, stderr);
         return BACKMUX_EXIT_USAGE;
-    }
-    if (bridge_sock) {
-        if (!bridge_sock[0] || broker) {
-            fputs(mcp_usage, stderr);
-            return BACKMUX_EXIT_USAGE;
-        }
-        char err[256] = {0};
-        if (bm_mcp_run_bridge(bridge_sock, err, sizeof(err)) != BM_OK) {
-            fprintf(stderr, "backmux: %s\n", err[0] ? err : "MCP bridge failed");
-            return 1;
-        }
-        return 0;
     }
     if (!broker) {
         fputs(mcp_usage, stderr);

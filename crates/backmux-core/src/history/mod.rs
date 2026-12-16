@@ -91,7 +91,6 @@ pub(crate) struct Catalog<'a> {
     pub sessions: Vec<Session>,
     pub warnings: Vec<String>,
     cancel: &'a Arc<CancelPipe>,
-    pub sandboxed: bool,
 }
 
 pub(crate) fn short(text: &str, len: usize) -> String {
@@ -106,7 +105,6 @@ impl<'a> Catalog<'a> {
         store: &Path,
         cwd: &Path,
         cancel: &'a Arc<CancelPipe>,
-        sandboxed: bool,
     ) -> Result<Self, String> {
         let home = registry::resolve_home_dir()?;
         let cwd = cwd
@@ -131,7 +129,6 @@ impl<'a> Catalog<'a> {
             sessions: vec![],
             warnings: vec![],
             cancel,
-            sandboxed,
         })
     }
 

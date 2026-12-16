@@ -51,7 +51,7 @@ int mux_open_request(struct mux *m, const char *id, const char *from, bool local
         snprintf(why, wn, "%s", kind == PK_ENDED ? "it has ended" : "it has no terminal to show");
         return kind == PK_ENDED ? -2 : -1;
     }
-    bool ok = linked ? mux_links_attach(m, lm, id, ln, false) : mux_launch_pick(m, &pick, kind);
+    bool ok = linked ? mux_links_attach(m, lm, id, ln, false, NULL) : mux_launch_pick(m, &pick, kind, NULL);
     struct pane *np = ok ? mux_pane_for_record(m, id) : NULL;
     if (!np && ok && linked) np = mux_link_waiting(m, id); /* on the map once its stream is up */
     if (!np) {

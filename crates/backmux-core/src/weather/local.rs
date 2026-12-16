@@ -1,0 +1,246 @@
+//! Local daylight runs on wall time. Only the background worker contacts NWS.
+use super::location::{coordinates, discover, Point};
+use super::nws::{fetch, Air, Grid, Report};
+use std::{
+    ffi::{c_char, CStr},
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Sky {
+    pub arc: f32, // sunrise 0, noon 0.5, sunset 1
+    pub daylight: f32,
+    pub cloud: f32,
+    pub wind: f32,
+    pub rain: f32,
+    pub latitude: f32,
+    pub sidereal: f32,
+    pub snow: u8,
+    pub thunder: u8,
+    pub source: u8,
+    pub air: Air,
+}
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            arc: 0.5,
+            daylight: 1.,
+            cloud: 0.,
+            wind: 0.,
+            rain: 0.,
+            latitude: 0.,
+            sidereal: 0.,
+            snow: 0,
+            thunder: 0,
+            source: 0,
+            air: Air::Normal,
+        }
+    }
+}
+#[derive(Default)]
+struct Cache {
+    setting: String,
+    point: Option<Point>,
+    locate_after: Option<Instant>,
+    report: Option<Report>,
+    next: Option<Instant>,
+    busy: bool,
+    grid: Grid,
+}
+static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+
+impl Cache {
+    fn location(&self, lookup: impl FnOnce() -> Option<Point>) -> (Option<Point>, Option<Instant>) {
+        if !matches!(self.setting.as_str(), "" | "auto") {
+            return (coordinates(&self.setting), None);
+        }
+        if self.locate_after.is_some_and(|t| t > Instant::now()) {
+            return (self.point, self.locate_after);
+        }
+        let found = lookup();
+        // Recheck on long-running consoles so moving networks changes the sky.
+        let ttl = if found.is_some() { 3600 } else { 300 };
+        (
+            found.or(self.point),
+            Some(Instant::now() + Duration::from_secs(ttl)),
+        )
+    }
+}
+
+fn reading(setting: &str, now: i64) -> (Option<Point>, Option<Report>, u8) {
+    let cache = CACHE.get_or_init(Default::default);
+    let Ok(mut c) = cache.lock() else {
+        return (None, None, 2);
+    };
+    if c.setting != setting {
+        *c = Cache {
+            setting: setting.to_owned(),
+            point: coordinates(setting),
+            ..Default::default()
+        }
+    }
+    if !c.busy && c.next.is_none_or(|n| Instant::now() >= n) {
+        c.busy = true;
+        let mut work = Cache {
+            setting: c.setting.clone(),
+            point: c.point,
+            locate_after: c.locate_after,
+            grid: c.grid.clone(),
+            ..Default::default()
+        };
+        let result = std::thread::Builder::new()
+            .name("backmux-weather".into())
+            .spawn(move || {
+                let (point, locate_after) = work.location(discover);
+                if work.point != point {
+                    work.grid = Grid::default()
+                }
+                let report = point.and_then(|(lat, lon)| {
+                    let token = if work.setting.is_empty() || work.setting == "auto" {
+                        format!("{lat:.2},{lon:.2}")
+                    } else {
+                        format!("{lat:.4},{lon:.4}")
+                    };
+                    fetch(&token, &mut work.grid, now)
+                });
+                if let Ok(mut c) = cache.lock() {
+                    if c.setting != work.setting {
+                        return;
+                    }
+                    c.busy = false;
+                    if c.point != point {
+                        c.report = None
+                    }
+                    c.point = point;
+                    c.locate_after = locate_after;
+                    c.grid = work.grid;
+                    let delay = report.map_or(300, |r| (r.expires - now).clamp(60, 600) as u64);
+                    c.next = Some(Instant::now() + Duration::from_secs(delay));
+                    if report.is_some() {
+                        c.report = report
+                    }
+                }
+            });
+        if result.is_err() {
+            c.busy = false;
+            c.next = Some(Instant::now() + Duration::from_secs(300))
+        }
+    }
+    match c.report.filter(|r| r.expires > now) {
+        Some(r) => (c.point, Some(r), if r.forecast { 4 } else { 3 }),
+        None if c.report.is_some() => (c.point, c.report, 5),
+        None => (c.point, c.report, if c.busy { 1 } else { 2 }),
+    }
+}
+
+#[test]
+fn overrides_and_cache_bypass_ip_lookup() {
+    let mut c = Cache::default();
+    let (point, until) = c.location(|| Some((1., 2.)));
+    c.point = point;
+    c.locate_after = until;
+    assert_eq!(c.location(|| panic!()).0, Some((1., 2.)));
+    c.setting = "40,-75".into();
+    assert_eq!(c.location(|| panic!()).0, Some((40., -75.)));
+    c.setting = "off".into();
+    assert_eq!(c.location(|| panic!()).0, None);
+}
+
+// NOAA Solar Calculation Details, fractional year and apparent horizon.
+// Use UTC plus longitude so daylight follows the location even over SSH.
+fn solar(lat: f64, lon: f64, day: i32, minute: f64) -> (f32, f32) {
+    let g = std::f64::consts::TAU / 365. * (day as f64 + minute / 1440. - 0.5);
+    let eq = 229.18
+        * (0.000075 + 0.001868 * g.cos()
+            - 0.032077 * g.sin()
+            - 0.014615 * (2. * g).cos()
+            - 0.040849 * (2. * g).sin());
+    let dec = 0.006918 - 0.399912 * g.cos() + 0.070257 * g.sin() - 0.006758 * (2. * g).cos()
+        + 0.000907 * (2. * g).sin()
+        - 0.002697 * (3. * g).cos()
+        + 0.00148 * (3. * g).sin();
+    let lat = lat.to_radians();
+    let hour = (minute + eq + 4. * lon).rem_euclid(1440.) - 720.;
+    let horizon = (90.833_f64.to_radians().cos() - lat.sin() * dec.sin()) / (lat.cos() * dec.cos());
+    if horizon >= 1. {
+        return (0., 0.);
+    }
+    let half = 4. * horizon.clamp(-1., 1.).acos().to_degrees();
+    let light = if horizon <= -1. {
+        1.
+    } else {
+        ((half - hour.abs() + 20.) / 40.).clamp(0., 1.)
+    };
+    (
+        (0.5 + hour / (2. * half)).clamp(0., 1.) as f32,
+        light as f32,
+    )
+}
+
+// Mean sidereal angle in radians, UTC approximates UT1 at terminal resolution.
+// https://aa.usno.navy.mil/faq/GAST
+fn sidereal(now: i64, longitude: f64) -> f32 {
+    let days = (now as f64 - 946728000.) / 86400.;
+    (280.46061837 + 360.98564736629 * days + longitude)
+        .rem_euclid(360.)
+        .to_radians() as f32
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_local_sky(location: *const c_char) -> Sky {
+    let now = libc::time(std::ptr::null_mut());
+    let mut tm: libc::tm = std::mem::zeroed();
+    let point = CStr::from_ptr(location).to_str().unwrap_or_default();
+    let (coords, report, source) = if point == "off" {
+        (None, None, 0)
+    } else {
+        reading(point, now as i64)
+    };
+    let Some((lat, lon)) = coords else {
+        libc::localtime_r(&now, &mut tm);
+        let m = (tm.tm_hour * 60 + tm.tm_min) as f32 + tm.tm_sec as f32 / 60.;
+        return Sky {
+            arc: ((m - 360.) / 720.).clamp(0., 1.),
+            daylight: ((380. - (m - 720.).abs()) / 40.).clamp(0., 1.),
+            sidereal: sidereal(now as i64, tm.tm_gmtoff as f64 / 240.),
+            source,
+            ..Sky::default()
+        };
+    };
+    libc::gmtime_r(&now, &mut tm);
+    let (arc, daylight) = solar(
+        lat,
+        lon,
+        tm.tm_yday,
+        (tm.tm_hour * 60 + tm.tm_min) as f64 + tm.tm_sec as f64 / 60.,
+    );
+
+    let r = report.unwrap_or_default();
+    Sky {
+        arc,
+        daylight,
+        cloud: r.cloud,
+        wind: r.wind,
+        rain: r.rain,
+        latitude: lat.to_radians() as f32,
+        sidereal: sidereal(now as i64, lon),
+        snow: r.snow as u8,
+        thunder: r.thunder as u8,
+        air: r.air,
+        source,
+    }
+}
+
+#[test]
+fn daylight_follows_longitude_and_season() {
+    let at = |hour| solar(40., -75., 171, hour * 60.);
+    assert_eq!(at(5.).1, 0.);
+    assert!(at(10.).0 < 0.1 && at(10.).1 > 0.);
+    assert!((at(17.).0 - 0.5).abs() < 0.01);
+    assert!(at(23.).0 > 0.8);
+    assert_eq!(solar(40., -75., 355, 600.).1, 0.);
+    assert_eq!(solar(80., 0., 171, 0.).1, 1.);
+    assert_eq!(solar(80., 0., 355, 720.).1, 0.);
+}

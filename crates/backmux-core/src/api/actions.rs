@@ -1,10 +1,22 @@
-use super::{
-    bridge_guard::parse_started_id,
-    native::{Output, Runner},
-};
+use super::native::{Output, Runner};
 use serde_json::{json, Value};
 
 pub(super) use super::reply::Reply;
+
+fn parse_started_id(text: &str) -> Option<String> {
+    for raw in text.lines() {
+        let s = raw.trim();
+        if s.len() == 12 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(s.to_ascii_lowercase());
+        }
+        for tok in s.split(|c: char| !c.is_ascii_hexdigit()) {
+            if tok.len() == 12 {
+                return Some(tok.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
 
 pub(super) fn strings(a: &Value) -> Vec<String> {
     a.as_array()
@@ -53,7 +65,7 @@ impl Runner<'_> {
         let field = |k: &str| x[k].as_str().unwrap_or_default().to_owned();
         let mut args = vec![];
         let mut input = None;
-        if a["group"] == "sandbox" {
+        if name.starts_with("policy.") {
             return self.administrative(name, x);
         }
         if a["group"] == "tui" {
@@ -121,7 +133,6 @@ impl Runner<'_> {
                     "mcp_euid":unsafe { libc::geteuid() },
                     "control":cfg.control,
                     "operator":cfg.caller_sandbox.operator,
-                    "sandboxed":cfg.caller_sandbox.sandboxed,
                     "launch_policy":if cfg.sandbox_admin {
                         Some("system")
                     } else {
@@ -290,7 +301,7 @@ impl Runner<'_> {
                 args.push(field("target"));
                 args.extend(strings(&x["argv"]));
             }
-            "agent.start" => return self.broker_action(x, None),
+            "agent.start" => return self.broker_action(x),
             "agent.install" => return self.install_remote(&field("machine"), &field("harness")),
             "agent.auth" => {
                 args.extend([

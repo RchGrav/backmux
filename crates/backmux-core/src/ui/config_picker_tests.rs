@@ -42,40 +42,32 @@ fn all_options_drills_in_and_esc_returns() {
     assert_eq!(p.handle_key(KeyCode::Esc), PickerChoice::Close);
 }
 
-fn policy_item(name: &str, any: bool, all: bool, sandbox_off: bool) -> PolicyPickerItem {
+fn policy_item(name: &str, any: bool, all: bool, builtin: bool) -> PolicyPickerItem {
     PolicyPickerItem {
         name: name.into(),
         allows_any: any,
         allows_all: all,
-        sandbox_off,
-        builtin: false,
+        builtin,
     }
 }
 
 #[test]
-fn permissions_picker_is_honest_when_unsandboxed() {
+fn permissions_picker_lists_builtin_and_custom_policies() {
     let mut p = ConfigPicker::permissions(
         &PolicyChoice::Ask,
-        Some(false),
         vec![
-            policy_item("default", true, true, false),
+            policy_item("default", true, true, true),
             policy_item("strict", true, false, false),
             policy_item("system", true, true, true),
         ],
     );
     let rendered: Vec<String> = p.lines(10, 120).iter().map(ToString::to_string).collect();
     let joined = rendered.join("\n");
-    assert!(
-        !joined.contains("Default sandbox"),
-        "must not imply sandbox on unsandboxed agent: {joined}"
-    );
-    assert!(joined.contains("this agent is not sandboxed"), "{joined}");
-    assert!(joined.contains("Not sandboxed: all allow rules ask instead"), "{joined}");
-    assert!(joined.contains("Not sandboxed: allow rules ask instead"), "{joined}");
-    assert!(
-        joined.contains("Not sandboxed, as this policy sets: every tool call allowed"),
-        "a sandbox-off policy keeps allow: {joined}"
-    );
+    assert!(joined.contains("Show permission requests"), "{joined}");
+    assert!(joined.contains("Allow every tool call"), "{joined}");
+    assert!(joined.contains("Default policy: auto-approve tool calls"), "{joined}");
+    assert!(joined.contains("Policy ~/.config/backmux/policies/strict.txt"), "{joined}");
+    assert!(joined.contains("Built-in policy: system administration"), "{joined}");
     assert_eq!(p.handle_key(KeyCode::Down), PickerChoice::Stay);
     assert_eq!(p.handle_key(KeyCode::Enter), PickerChoice::SetPolicy(PolicyChoice::AllowAll));
     assert_eq!(p.handle_key(KeyCode::Down), PickerChoice::Stay);
@@ -119,11 +111,4 @@ fn long_option_names_align_detail_column_dynamically() {
     assert_eq!(char_col(&narrow[1], "opus"), char_col(&narrow[2], "gemini-pro"));
     assert_eq!(char_col(&narrow[2], "gemini-pro"), char_col(&narrow[3], "gemini-2.5"));
     assert!(narrow[3].contains('…'), "expected ellipsis on narrow width: {}", narrow[3]);
-}
-
-#[test]
-fn missing_sandbox_metadata_is_unknown() {
-    let picker = ConfigPicker::permissions(&PolicyChoice::Ask, None, vec![]);
-    let lines: Vec<_> = picker.lines(10, 120).iter().map(ToString::to_string).collect();
-    assert!(lines.join(" ").contains("Sandbox status unknown"));
 }

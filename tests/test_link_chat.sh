@@ -107,7 +107,7 @@ link_acp_steps() {
   local harness="$TEST_ROOT/there/review.py"
   cp "$(dirname "${BASH_SOURCE[0]}")/fake_acp_agent.py" "$harness" || return 1
   actor_chown "$harness"
-  link_there acp --serve --no-sandbox --name reviewer -- python3 "$harness" >/dev/null || return 1
+  link_there acp --serve --name reviewer -- python3 "$harness" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 32 --name desk -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait desk --match 'Keyboard shortcuts' --timeout 5000 >/dev/null || return 1

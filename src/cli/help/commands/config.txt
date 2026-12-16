@@ -10,7 +10,8 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           export-autoplay on|off, export-loop on|off,
           export-controls 0..127, fx on|off, fx-speed 20..500,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
-          fx-tui on|off, fx-weather on|off, fx-bg #RRGGBB
+          fx-tui on|off, fx-weather on|off,
+          fx-location auto|off|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
 
@@ -121,6 +122,13 @@ with status 1 and describes the default.
     127): playback=1, scrub=2, speed=4, jog=8, font-size=16, time=32,
     crt=64.
 
+  Zone settings
+    Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui or
+    fx-weather with zone1- through zone9- to override the shared setting.
+    For example, backmux config set zone3-fx-weather off turns off
+    automatic weather in zone 3. The menu saves changes for this zone.
+    Use backmux config unset zone3-fx-weather to restore the shared value.
+
   fx on|off
     Whether special console visual effects are enabled (off when unset).
     Ctrl-Space e opens the Effects menu to toggle fx, its triggers, active
@@ -134,7 +142,8 @@ with status 1 and describes the default.
     The logarithmic slider has its midpoint at 100%.
     Changes apply immediately and persist for future terminals.
     The setting affects pane and view movement, zoom, chat movement,
-    the agent pointer and visual effects.
+    the agent pointer and visual effects. Higher speeds make water
+    collect and drain faster in Weather.
 
   fx-attach on|off
     Whether every pane attach plays crt-on for a local process and decrypt
@@ -149,17 +158,28 @@ with status 1 and describes the default.
 
   fx-tui on|off
     Whether burn runs when a full-screen program starts and melt when one
-    ends while fx is on (on when unset). With fx-weather on, the pane's
-    ground decides: burn only on bone-dry ground, melt only on damp.
+    ends while fx is on (on when unset).
 
   fx-weather on|off
-    Whether each pane has weather while fx is on (on when unset). A pane's
-    output is its moisture and its CPU load its heat: steady output fills
-    a cloud that rains for 5 to 15 minutes, heat adds lightning, rain
-    leaves puddles that ripple under typing, and the ground dries over an
-    hour or two. Wind carries rain to a quieter neighbor. The Effects menu
-    shows the active pane's weather. Between storms, panes without
-    puddles can briefly show sun, snow or a flock of birds.
+    Show one sky across the console while fx is on. Weather defaults
+    to on. The Effects menu shows the light and weather conditions.
+
+  fx-location auto|off|LAT,LON
+    With effects and Weather on, auto estimates the console host's
+    location from its public IP address. This is the default.
+    Backmux requests coordinates from ipwho.is and tries IPinfo if
+    that fails. A VPN or remote host can change the estimate.
+    Backmux keeps the result in memory and refreshes it about hourly.
+
+    To override the estimate, set latitude and longitude in degrees.
+    Use a negative longitude for west. This skips IP lookup.
+    Backmux sends coordinates to the U.S. National Weather Service
+    for observations and hourly forecasts. Outside its coverage,
+    the coordinates still determine sunrise and sunset.
+
+    Set fx-location off to disable network requests. Without coordinates,
+    the system clock sets sunrise at 6 a.m. and sunset at 6 p.m.
+    Start a new console after changing this setting.
 
   fx-bg #RRGGBB
     The terminal's background color, for effects that fade into it. When

@@ -1,5 +1,5 @@
-//! Unit tests for first-run setup rendering, wrapping, sandbox failure rows,
-//! sign-in command resolution, and header sanitization.
+//! Unit tests for first-run setup rendering, wrapping, sign-in command
+//! resolution, and header sanitization.
 
 use std::path::{Path, PathBuf};
 
@@ -9,9 +9,7 @@ use crate::ui::first_run::{
     FirstRun, FirstRunAction, FirstRunChoice, FirstRunScreen, SKIP_SIGN_IN_LABEL,
 };
 use crate::ui::first_run_flow::{format_login_header, resolve_login_command};
-use crate::acp::probe::{
-    sandbox_unavailable_hint_for, AuthMethodInfo, DiscoveredHarness, DiscoveryReport, SignInState,
-};
+use crate::acp::probe::{AuthMethodInfo, DiscoveredHarness, DiscoveryReport, SignInState};
 
 fn mk_harness(
     id: &str,
@@ -57,7 +55,6 @@ fn signed_in_advances_to_ask_start_with_prefix_and_shows_signed_out_login_cmd() 
         ],
         registry_entries: vec![],
         allow_local_archive: false,
-        sandbox_error: None,
     };
     let mut fr = FirstRun::from_report(report).with_prefix_label("Ctrl-A".into());
     let text: String = fr
@@ -114,7 +111,6 @@ fn narrow_39col_split_wraps_all_setup_lines_without_clipping() {
         harnesses: vec![],
         registry_entries: vec![],
         allow_local_archive: false,
-        sandbox_error: None,
     };
     let fr = FirstRun::from_report(report);
     let lines = fr.render_lines(39);
@@ -170,7 +166,6 @@ fn sign_in_screen_shows_login_command_and_all_unresponsive_harnesses() {
         ],
         registry_entries: vec![],
         allow_local_archive: false,
-        sandbox_error: None,
     };
     let fr = FirstRun::from_report(report);
     let text: String = fr
@@ -250,110 +245,11 @@ fn terminal_auth_method_preserves_full_interpreter_adapter_argv() {
 }
 
 #[test]
-fn sandbox_unavailable_and_failed_rows_cannot_start_and_root_uses_own_user_message() {
-    assert_eq!(
-        sandbox_unavailable_hint_for(
-            "userns blocked",
-            "sudo /usr/bin/backmux sandbox setup",
-            false
-        ),
-        "sandbox unavailable — run sudo /usr/bin/backmux sandbox setup"
-    );
-    assert_eq!(
-        sandbox_unavailable_hint_for("userns blocked", "sudo /usr/bin/backmux sandbox setup", true),
-        "the sandbox does not run as root; start Backmux as your own user"
-    );
-    assert_eq!(
-        sandbox_unavailable_hint_for(
-            "cannot be used as root",
-            "sudo /usr/bin/backmux sandbox setup",
-            false
-        ),
-        "the sandbox does not run as root; start Backmux as your own user"
-    );
-
-    let report = DiscoveryReport {
-        harnesses: vec![
-            mk_harness(
-                "antigravity-acp",
-                "agy",
-                "Google Antigravity",
-                SignInState::SandboxUnavailable {
-                    reason: "userns blocked".into(),
-                    setup_cmd: "sudo /usr/bin/backmux sandbox setup".into(),
-                },
-                None,
-            ),
-            mk_harness(
-                "claude-acp",
-                "claude",
-                "Claude Code",
-                SignInState::SandboxUnavailable {
-                    reason: "--sandbox cannot be used as root".into(),
-                    setup_cmd: "sudo /usr/bin/backmux sandbox setup".into(),
-                },
-                None,
-            ),
-            mk_harness(
-                "codex-acp",
-                "codex",
-                "Codex",
-                SignInState::SandboxFailed(
-                    "sandbox volume host path '/no/such': No such file".into(),
-                ),
-                None,
-            ),
-        ],
-        registry_entries: vec![],
-        allow_local_archive: false,
-        sandbox_error: None,
-    };
-    let mut fr = FirstRun::from_report(report);
-    let text: String = fr
-        .render_lines(140)
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
-    if unsafe { libc::geteuid() } != 0 {
-        assert!(text.contains("sudo /usr/bin/backmux sandbox setup"), "{text}");
-    }
-    assert!(
-        text.contains("the sandbox does not run as root; start Backmux as your own user"),
-        "{text}"
-    );
-    assert!(
-        text.contains("sandbox failed: sandbox volume host path '/no/such'"),
-        "{text}"
-    );
-    assert_eq!(fr.handle_key(KeyCode::Enter), FirstRunAction::Stay);
-    assert!(matches!(fr.screen(), FirstRunScreen::QuickStart { .. }));
-    if unsafe { libc::geteuid() } != 0 {
-        assert!(fr.error().is_some_and(|e| e.contains("sandbox setup")));
-    }
-    // Selecting root row shows the root message and stays on QuickStart.
-    fr.handle_key(KeyCode::Down);
-    assert_eq!(fr.handle_key(KeyCode::Enter), FirstRunAction::Stay);
-    assert!(matches!(fr.screen(), FirstRunScreen::QuickStart { .. }));
-    assert!(fr
-        .error()
-        .is_some_and(|e| e.contains("start Backmux as your own user")));
-    // Selecting SandboxFailed row shows the real sandbox failure and refuses Enter.
-    fr.handle_key(KeyCode::Down);
-    assert_eq!(fr.handle_key(KeyCode::Enter), FirstRunAction::Stay);
-    assert!(matches!(fr.screen(), FirstRunScreen::QuickStart { .. }));
-    assert!(fr
-        .error()
-        .is_some_and(|e| e.contains("sandbox volume host path")));
-}
-
-#[test]
 fn going_back_restores_both_the_policy_and_the_agent_selection() {
     let mut fr = FirstRun::from_report(DiscoveryReport {
         harnesses: vec![],
         registry_entries: vec![],
         allow_local_archive: false,
-        sandbox_error: None,
     });
     for key in [KeyCode::Down, KeyCode::Down, KeyCode::Enter, KeyCode::Down, KeyCode::Enter] {
         assert_eq!(fr.handle_key(key), FirstRunAction::Stay);

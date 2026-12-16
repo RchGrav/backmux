@@ -9,21 +9,19 @@ fn words(s: &str) -> Vec<String> {
 
 #[test]
 fn plans_start_attach_picker_and_default() {
-    let start = |h: &str, c: &str, p: Option<&str>, ns: bool| {
+    let start = |h: &str, c: &str, p: Option<&str>| {
         Ok(AgentPlan::Start {
             harness: h.into(),
             command: words(c),
             policy: p.map(String::from),
-            no_sandbox: ns,
         })
     };
     let reg = vec!["my-agent".to_string()];
-    assert_eq!(plan(&words("claude"), &[], &reg), start("claude", "", None, false));
-    assert_eq!(plan(&words("my-agent"), &[], &reg), start("my-agent", "", None, false));
-    assert_eq!(plan(&words("--policy strict claude"), &[], &reg), start("claude", "", Some("strict"), false));
-    assert_eq!(plan(&words("--no-sandbox claude"), &[], &reg), start("claude", "", None, true));
-    assert_eq!(plan(&words("fake --policy=default -- python3 f.py"), &[], &reg), start("fake", "python3 f.py", Some("default"), false));
-    assert_eq!(plan(&words("fake -- python3 f.py"), &[], &reg), start("fake", "python3 f.py", None, false));
+    assert_eq!(plan(&words("claude"), &[], &reg), start("claude", "", None));
+    assert_eq!(plan(&words("my-agent"), &[], &reg), start("my-agent", "", None));
+    assert_eq!(plan(&words("--policy strict claude"), &[], &reg), start("claude", "", Some("strict")));
+    assert_eq!(plan(&words("fake --policy=default -- python3 f.py"), &[], &reg), start("fake", "python3 f.py", Some("default")));
+    assert_eq!(plan(&words("fake -- python3 f.py"), &[], &reg), start("fake", "python3 f.py", None));
     assert_eq!(plan(&words("ab12"), &[], &reg), Ok(AgentPlan::Attach { target: "ab12".into() }));
     assert_eq!(plan(&[], &["x1".into()], &reg), Ok(AgentPlan::Attach { target: "x1".into() }));
     assert_eq!(plan(&[], &[], &reg), Ok(AgentPlan::Picker));

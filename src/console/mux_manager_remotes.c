@@ -167,7 +167,7 @@ bool mux_manager_remote_key(struct mux *m, const unsigned char *key, size_t len)
                  args[1], name);
     } else if (key[0] == 'd' && !removing) {
         g->removing = true;
-        snprintf(g->status, sizeof(g->status), "Press d again to remove %s; its processes there keep running.", name);
+        snprintf(g->status, sizeof(g->status), "Press d or Delete again to remove %s. Its processes keep running.", name);
     } else if (key[0] == 'd') {
         if (mux_machine_edit(m, BM_MACHINE_REMOVE, name, 0, NULL)) snprintf(g->status, sizeof(g->status), "Removed %s.", name);
         mux_manager_reread(m);

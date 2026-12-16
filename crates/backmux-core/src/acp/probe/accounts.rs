@@ -1,5 +1,5 @@
 //! Read-only account discovery for a single registry entry.
-use super::{probe_timeout, run_probe, CancelPipe, ProbeSandbox, SignInState};
+use super::{probe_timeout, run_probe, CancelPipe, SignInState};
 use crate::acp::{
     discover::{is_package_runner_argv, open_store_vault},
     harnesses::find_harness,
@@ -17,7 +17,6 @@ pub enum AccountState {
     NotRequired,
     Unsupported,
     NeedsAdapter,
-    SandboxUnavailable,
     TimedOut,
     Cancelled,
     Failed,
@@ -74,7 +73,7 @@ pub fn agent_accounts(
     entry: &AgentEntry,
     store: &Path,
     cwd: &Path,
-    sandbox: &ProbeSandbox,
+    home: &Path,
     cancel: &CancelPipe,
 ) -> AccountReport {
     let mut report = AccountReport::default();
@@ -87,10 +86,7 @@ pub fn agent_accounts(
     };
     let mut argv = argv.clone();
     if is_package_runner_argv(&argv) {
-        let cache = sandbox
-            .home
-            .join(".cache/backmux/eval")
-            .join(&entry.agent.id);
+        let cache = home.join(".cache/backmux/eval").join(&entry.agent.id);
         if *source != InstallSource::ApprovedPackage
             || resolve_package(&entry.agent.id, &cache, &cache, &mut argv).is_err()
             || is_package_runner_argv(&argv)
@@ -115,7 +111,6 @@ pub fn agent_accounts(
         cwd,
         probe_timeout(),
         cancel,
-        Some(sandbox),
         Some(&mut report),
     );
     report.state = match state {
@@ -131,9 +126,6 @@ pub fn agent_accounts(
         SignInState::NotChecked if report.supported == Some(false) => AccountState::Unsupported,
         SignInState::NotChecked => AccountState::Unknown,
         SignInState::TimedOut => AccountState::TimedOut,
-        SignInState::SandboxUnavailable { .. } | SignInState::SandboxFailed(_) => {
-            AccountState::SandboxUnavailable
-        }
         _ => AccountState::Failed,
     };
     for label in report
@@ -164,13 +156,6 @@ mod tests {
     fn provider_discovery_checks_only_advertised_status_and_never_opens_a_session() {
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path();
-        let sandbox = ProbeSandbox {
-            home: cwd.into(),
-            sandbox_mode: Some(false),
-            policy_name: None,
-            spawner: None,
-            setup_cmd: String::new(),
-        };
         let mut vault = Vault::open(cwd.join("vault")).unwrap();
         vault.set("test", "private-test-token").unwrap();
         let script = r#"
@@ -216,7 +201,7 @@ for line in sys.stdin:
                 },
             };
             std::fs::write(cwd.join("calls"), "").unwrap();
-            let r = agent_accounts(&entry, cwd, cwd, &sandbox, &CancelPipe::new().unwrap());
+            let r = agent_accounts(&entry, cwd, cwd, cwd, &CancelPipe::new().unwrap());
             assert_eq!(r.state, expected, "{mode}");
             assert_eq!(r.methods, ["Browser"]);
             assert!(!json!(r).to_string().contains("private-"));

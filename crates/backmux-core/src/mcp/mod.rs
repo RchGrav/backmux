@@ -5,8 +5,6 @@
 //! five-tool discovery interface or scoped `--expose` passthrough, and masks all
 //! secret values in outputs.
 
-pub mod bridge;
-mod bridge_bin;
 pub mod discovery;
 mod local;
 pub mod msg_tool;
@@ -24,8 +22,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::acp::protocol::{JsonRpcRequest, JsonRpcResponse};
-use crate::api::{self, native, PendingRead};
-use crate::mcp::bridge::CallerSandboxPolicy;
+use crate::api::{self, native, CallerSandboxPolicy, PendingRead};
 use crate::mcp::discovery::{
     tools_for, exposed_tools, handle_describe, handle_exposed_call,
     render_catalog, text_result,
@@ -51,7 +48,7 @@ pub struct McpServerConfig {
     pub control: bool,
     pub sandbox_admin: bool,
     pub store_dir: PathBuf,
-    /// Host-enforced sandbox/policy constraints when serving a sandboxed broker over the bridge.
+    /// Host-enforced caller scope and policy constraints.
     pub caller_sandbox: CallerSandboxPolicy,
 }
 

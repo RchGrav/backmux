@@ -37,7 +37,7 @@ bool mux_fx_capture_rect(struct mux *m, bool scoped, int r0, int c0, int rows, i
     struct comp_want want;
     struct backmux_snapshot full;
     mux_compose_panes(m, &want);
-    if (!scoped && mux_bar_on(m)) mux_draw_bar(m);
+    if (!scoped && mux_bar_on(m)) mux_draw_bar(m, true);
     if (comp_take_frame(m->comp, &full) != 0) return false;
     if (!scoped) {
         *out = full;
@@ -54,15 +54,25 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
                        const struct backmux_snapshot *frame) {
     struct mux_fx *f = m->fx;
     if (!s->fx) return;
-    if (s->stop_at_ms > 0 && m->now >= s->stop_at_ms) {
-        s->stop_at_ms = 0;
-        fx_stop(s->fx, mux_fx_virt_now(s, m->now));
-    }
     struct backmux_snapshot sub_live = {0}, out;
     const struct backmux_snapshot full_live = *frame;
     int r0 = 0, c0 = 0, rows = full_live.rows, cols = full_live.cols;
+    bool world = s == f->world;
+    struct bm_divider lines[MUX_VIEW_CELLS];
     if (scoped) {
-        if (s->fixed_rect) {
+        if (world) {
+            rows = m->arows;
+            struct bm_sky sky = f->sky;
+            if (s->role == MUX_FX_PANE) sky.thunder = 1;
+            size_t count = 0;
+            for (int i = 0; !m->zoom && i < m->ndiv && count < MUX_VIEW_CELLS; i++) {
+                const struct mux_divider *d = &m->div[i];
+                lines[count++] = (struct bm_divider){d->at, d->from, d->to, d->across};
+            }
+            fx_world(s->fx, m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL,
+                     s->role == MUX_FX_WEATHER);
+            fx_set_sky(s->fx, sky, lines, count);
+        } else if (s->fixed_rect) {
             r0 = s->rect_row, c0 = s->rect_col, rows = s->rect_rows, cols = s->rect_cols;
         } else {
             struct pane *p = find_pane_by_id(m, s->pane_id);
@@ -113,6 +123,11 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         free(sub_live.cells);
         return;
     }
+    /* Keep pane names, controls and split handles legible above the water. */
+    if (world && m->borders.w == cols && m->borders.h == rows && m->borders.cell) {
+        for (size_t i = 0; i < (size_t)rows * cols; i++)
+            if (m->borders.cell[i]) out.cells[i] = live->cells[i];
+    }
     if (!fx_cursor_shown(s->fx)) want->cursor_visible = false;
     if (scoped) comp_blit(m->comp, &out, r0, c0, out.rows, out.cols);
     else comp_begin(m->comp, &out);
@@ -149,12 +164,22 @@ static bool take_or_clear(struct mux *m, struct mux_fx_slot *slots, int n, bool 
 }
 
 void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
-    if (!m || !m->fx || mux_sliding(m)) return;
-    bool any = false;
-    for (int i = 0; i < MUX_FX_SLOTS && !any; i++) any = m->fx->panes[i].fx != NULL;
+    if (!m || !m->fx) return;
+    bool slide = mux_sliding(m);
+    if (slide && !m->fx->world->fx) return;
+    bool any = m->fx->world->fx != NULL;
+    for (int i = 0; i < MUX_FX_TOTAL && !any; i++) any = m->fx->panes[i].fx != NULL;
     struct backmux_snapshot frame;
-    if (!any || !take_or_clear(m, m->fx->panes, MUX_FX_SLOTS, true, &frame)) return;
-    for (int i = 0; i < MUX_FX_SLOTS; i++)
+    if (!any || !take_or_clear(m, m->fx->panes, MUX_FX_TOTAL, true, &frame)) return;
+    if (m->fx->world->fx) {
+        apply_slot(m, m->fx->world, true, want, &frame);
+        free(frame.cells);
+        if (slide) return;
+        bool overlay = false;
+        for (int i = 0; i < MUX_FX_TOTAL; i++) overlay |= m->fx->panes[i].fx != NULL;
+        if (!overlay || !take_or_clear(m, m->fx->panes, MUX_FX_TOTAL, true, &frame)) return;
+    }
+    for (int i = 0; i < MUX_FX_TOTAL; i++)
         if (m->fx->panes[i].fx) apply_slot(m, &m->fx->panes[i], true, want, &frame);
     free(frame.cells);
 }

@@ -11,6 +11,7 @@
 //!    *after* `mux_fx` overlays. Strictly transient (session-only): never enabled by
 //!    default and never persisted across relaunches.
 
+mod archive;
 use std::ffi::CStr;
 use std::fs;
 use std::io::Write;
@@ -127,6 +128,8 @@ pub struct CompositorCapture {
     prev_cursor: (u16, u16, u8),
     prev_title: String,
     file_rec: Option<FileRecorder>,
+    index: Option<archive::Archive>,
+    managed: bool,
     host: StreamHost,
     listener: Option<UnixListener>,
     clients: Vec<ClientConn>,
@@ -188,11 +191,12 @@ impl CompositorCapture {
     pub fn open(store_base: &Path, home: Option<&CStr>, rows: u16, cols: u16) -> Self {
         let pid = std::process::id();
         let mode = resolve_initial_mode(home);
-        let rec_path = std::env::var("BACKMUX_COMPOSITOR_REC_PATH")
+        let custom_path = std::env::var("BACKMUX_COMPOSITOR_REC_PATH")
             .ok()
             .filter(|s| !s.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| store_base.join(format!("compositor-{pid}.th5")));
+            .map(PathBuf::from);
+        let managed = custom_path.is_none();
+        let rec_path = custom_path.unwrap_or_default();
 
         let custom_sock = SESSION_STREAM_PATH
             .lock()
@@ -221,6 +225,8 @@ impl CompositorCapture {
             prev_cursor: (0, 0, 0),
             prev_title: String::new(),
             file_rec: None,
+            index: None,
+            managed,
             host: StreamHost::new(mode.capabilities(), "backmux-compositor"),
             listener: None,
             clients: Vec::new(),
@@ -260,13 +266,22 @@ impl CompositorCapture {
         self.prev_cells.clear();
         self.host = StreamHost::new(next.capabilities(), "backmux-compositor");
         if self.file_rec.is_none() {
+            let now = self.now_ns();
+            if self.managed && !self.rec_path.exists() {
+                self.rec_path = archive::allocate(&self.store_base, now).map_err(|e| e.to_string())?;
+            }
             if let Some(parent) = self.rec_path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            let now = self.now_ns();
             let fr = FileRecorder::append(&self.rec_path, rows, cols, now, 3)
                 .map_err(|e| format!("open {}: {e:?}", self.rec_path.display()))?;
             self.last_ns = self.last_ns.max(fr.run_start_ns());
+            if self.managed {
+                self.index = Some(archive::Archive::open(&self.rec_path, fr.run_start_ns(), rows, cols)?);
+                // Compatibility for tools following the old per-process filename.
+                let alias = self.store_base.join(format!("compositor-{}.th5", std::process::id()));
+                let _ = std::os::unix::fs::symlink(&self.rec_path, alias);
+            }
             self.file_rec = Some(fr);
             let _ = fs::write(
                 self.store_base.join("compositor-latest.path"),
@@ -292,6 +307,7 @@ impl CompositorCapture {
         if let Some(fr) = self.file_rec.take() {
             let _ = fr.finish(now);
         }
+        if let Some(index) = self.index.take() { index.finish(now); }
         let end_pkt = encode_packet(&StreamPacket::End { end_ns: now, exit_code: 0 }, None).ok();
         for cli in &mut self.clients {
             if let Some(ref bytes) = end_pkt {
@@ -352,6 +368,7 @@ impl CompositorCapture {
         }
 
         let now = self.now_ns();
+        if let Some(index) = &mut self.index { index.publish(now); }
         let rec = fr.recorder();
         rec.begin_change();
         if resized {

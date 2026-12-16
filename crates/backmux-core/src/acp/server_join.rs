@@ -72,7 +72,6 @@ impl BrokerState {
             "builtinSystem": matches!(&self.policy, crate::acp::policy::BrokerPolicy::Named(p) if p.builtin_system),
             "policyMode": self.policy.mode_str(),
             "policyName": self.policy.policy_name(),
-            "sandboxed": self.sandboxed,
         });
         set_result_backmux_meta(&mut result, meta);
         self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));
@@ -173,7 +172,6 @@ impl BrokerState {
             "gateway": self.gateway.as_ref().map(|g| g.snapshot()),
             "policyMode": self.policy.mode_str(),
             "policyName": self.policy.policy_name(),
-            "sandboxed": self.sandboxed,
         });
         set_result_backmux_meta(&mut result, meta);
         self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, result));

@@ -1,4 +1,4 @@
-//! Named permission and sandbox policies (`~/.config/backmux/policies/<name>.txt`).
+//! Named permission policies (`~/.config/backmux/policies/<name>.txt`).
 //!
 //! Plain-text `key value` format with `#` comments. Fails closed on unknown
 //! keys, unknown tool kinds, invalid values, or symlinks (`O_NOFOLLOW`).
@@ -101,18 +101,11 @@ impl PermissionDecision {
     }
 }
 
-/// Parsed permission and sandbox policy specification.
+/// Parsed permission policy specification.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicySpec {
     pub(crate) builtin_system: bool,
     pub name: String,
-    pub sandbox: Option<bool>,
-    pub network: Option<String>,
-    pub read_only: Option<bool>,
-    pub volumes: Vec<String>,
-    pub tmpfs: Vec<String>,
-    pub ports: Vec<String>,
-    pub exclude_sections: Vec<String>,
     pub skip_permissions: Option<bool>,
     pub default_permission: PermissionDecision,
     pub permissions: [Option<PermissionDecision>; 9],
@@ -137,38 +130,6 @@ impl PolicySpec {
             .iter()
             .all(|&k| self.permission_for(k) == PermissionDecision::Allow)
     }
-}
-
-/// A named policy's decision for `kind`. An `allow` becomes `ask` when the
-/// agent runs outside a sandbox that the policy did not turn off, for example
-/// after `--no-sandbox` or with no `sandbox` setting. A policy with
-/// `sandbox off`, such as the built-in `system` role, keeps its `allow`: the
-/// person chose that access. `deny` rules always deny.
-pub(crate) fn named_decision(spec: &PolicySpec, kind: ToolKind, sandboxed: bool) -> PermissionDecision {
-    let d = spec.permission_for(kind);
-    if !sandboxed && d == PermissionDecision::Allow && spec.sandbox != Some(false) {
-        PermissionDecision::Ask
-    } else {
-        d
-    }
-}
-
-/// Single source of truth for whether a local ACP broker runs sandboxed:
-/// remote `--host` launches never use the local sandbox, an explicit
-/// `--sandbox`/`--no-sandbox` overrides the policy, and an unset `sandbox`
-/// setting in a policy defaults to off (must be explicitly `sandbox on`).
-pub fn policy_wants_local_sandbox(
-    has_host: bool,
-    explicit_sandbox: Option<bool>,
-    policy_sandbox: Option<bool>,
-) -> bool {
-    if has_host {
-        return false;
-    }
-    if let Some(explicit) = explicit_sandbox {
-        return explicit;
-    }
-    policy_sandbox == Some(true)
 }
 
 /// Active permission policy held by an ACP broker server.
@@ -208,10 +169,8 @@ impl BrokerPolicy {
 
 /// Text written to `~/.config/backmux/policies/default.txt` on first run.
 pub const DEFAULT_POLICY_TEXT: &str = "\
-# Backmux default permission and sandbox policy.
+# Backmux default permission policy.
 # Edit this file to change defaults for `--policy default`.
-sandbox on
-network default
 skip_permissions on
 permission read allow
 permission edit allow
@@ -229,13 +188,6 @@ pub fn default_policy() -> PolicySpec {
     PolicySpec {
         builtin_system: false,
         name: "default".to_string(),
-        sandbox: Some(true),
-        network: Some("default".to_string()),
-        read_only: None,
-        volumes: Vec::new(),
-        tmpfs: Vec::new(),
-        ports: Vec::new(),
-        exclude_sections: Vec::new(),
         skip_permissions: Some(true),
         default_permission: PermissionDecision::Allow,
         permissions: [Some(PermissionDecision::Allow); 9],
@@ -279,29 +231,8 @@ fn strip_comment(raw: &str) -> &str {
     trimmed.trim_end_matches([' ', '\t', '\r'])
 }
 
-/// Compiled default sandbox allow-list used to validate `exclude_section` names.
-const DEFAULT_ALLOW_TXT: &str = include_str!("../../../../data/sandbox/default-allow.txt");
-
-/// Returns true if `section` is a named `[section]` in `data/sandbox/default-allow.txt`.
-pub fn is_known_default_allow_section(section: &str) -> bool {
-    if section.is_empty() {
-        return false;
-    }
-    for raw in DEFAULT_ALLOW_TXT.lines() {
-        let trimmed = raw.trim();
-        if let Some(rest) = trimmed.strip_prefix('[') {
-            if let Some(name) = rest.strip_suffix(']') {
-                if name.trim() == section {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 /// Parses policy text, failing closed on any unknown key, kind, duplicate key,
-/// unknown `exclude_section`, or invalid value.
+/// or invalid value.
 pub fn parse_policy_text(name: &str, text: &str) -> Result<PolicySpec, String> {
     if !validate_policy_name(name) {
         return Err(format!("invalid policy name '{name}'"));
@@ -309,13 +240,6 @@ pub fn parse_policy_text(name: &str, text: &str) -> Result<PolicySpec, String> {
     let mut spec = PolicySpec {
         builtin_system: false,
         name: name.to_string(),
-        sandbox: None,
-        network: None,
-        read_only: None,
-        volumes: Vec::new(),
-        tmpfs: Vec::new(),
-        ports: Vec::new(),
-        exclude_sections: Vec::new(),
         skip_permissions: None,
         default_permission: PermissionDecision::Ask,
         permissions: [None; 9],
@@ -331,87 +255,12 @@ pub fn parse_policy_text(name: &str, text: &str) -> Result<PolicySpec, String> {
         let mut parts = line.split_whitespace();
         let key = parts.next().unwrap_or("");
         match key {
-            "sandbox" => {
-                if spec.sandbox.is_some() {
-                    return Err(format!("line {lineno}: duplicate 'sandbox' key"));
-                }
-                let val = single_arg(parts, lineno, key)?;
-                spec.sandbox = Some(parse_on_off(val, lineno, key)?);
-            }
-            "read_only" => {
-                if spec.read_only.is_some() {
-                    return Err(format!("line {lineno}: duplicate 'read_only' key"));
-                }
-                let val = single_arg(parts, lineno, key)?;
-                spec.read_only = Some(parse_on_off(val, lineno, key)?);
-            }
             "skip_permissions" => {
                 if spec.skip_permissions.is_some() {
                     return Err(format!("line {lineno}: duplicate 'skip_permissions' key"));
                 }
                 let val = single_arg(parts, lineno, key)?;
                 spec.skip_permissions = Some(parse_on_off(val, lineno, key)?);
-            }
-            "network" => {
-                if spec.network.is_some() {
-                    return Err(format!("line {lineno}: duplicate 'network' key"));
-                }
-                let val = single_arg(parts, lineno, key)?;
-                if !validate_policy_name(val) {
-                    return Err(format!("line {lineno}: invalid network name '{val}'"));
-                }
-                spec.network = Some(val.to_string());
-            }
-            "volume" => {
-                let val = single_arg(parts, lineno, key)?;
-                if !val.contains(':') {
-                    return Err(format!(
-                        "line {lineno}: invalid volume '{val}' (expected HOST:PATH[:ro])"
-                    ));
-                }
-                spec.volumes.push(val.to_string());
-            }
-            "tmpfs" => {
-                let val = single_arg(parts, lineno, key)?;
-                if !val.starts_with('/') {
-                    return Err(format!(
-                        "line {lineno}: invalid tmpfs path '{val}' (must be absolute)"
-                    ));
-                }
-                spec.tmpfs.push(val.to_string());
-            }
-            "port" => {
-                let val = single_arg(parts, lineno, key)?;
-                let segs: Vec<&str> = val.split(':').collect();
-                let valid = match segs.as_slice() {
-                    [hp, sp] => hp.parse::<u16>().is_ok_and(|p| p > 0) && sp.parse::<u16>().is_ok_and(|p| p > 0),
-                    [ip, hp, sp] => {
-                        ip.parse::<std::net::IpAddr>().is_ok()
-                            && hp.parse::<u16>().is_ok_and(|p| p > 0)
-                            && sp.parse::<u16>().is_ok_and(|p| p > 0)
-                    }
-                    _ => false,
-                };
-                if !valid {
-                    return Err(format!(
-                        "line {lineno}: invalid port '{val}' (expected [HOSTIP:]HOSTPORT:PORT)"
-                    ));
-                }
-                spec.ports.push(val.to_string());
-            }
-            "exclude_section" => {
-                let val = single_arg(parts, lineno, key)?;
-                if val.len() >= 64
-                    || val.bytes().any(|c| c <= 0x20 || c >= 0x7f || c == b'[' || c == b']')
-                {
-                    return Err(format!("line {lineno}: invalid section name '{val}'"));
-                }
-                if !is_known_default_allow_section(val) {
-                    return Err(format!(
-                        "line {lineno}: unknown default allow-list section '{val}'"
-                    ));
-                }
-                spec.exclude_sections.push(val.to_string());
             }
             "permission" => {
                 let kind_str = parts
@@ -421,7 +270,9 @@ pub fn parse_policy_text(name: &str, text: &str) -> Result<PolicySpec, String> {
                     .next()
                     .ok_or_else(|| format!("line {lineno}: 'permission {kind_str}' requires allow|ask|deny"))?;
                 if parts.next().is_some() {
-                    return Err(format!("line {lineno}: unexpected extra token after 'permission {kind_str} {dec_str}'"));
+                    return Err(format!(
+                        "line {lineno}: unexpected extra token after 'permission {kind_str} {dec_str}'"
+                    ));
                 }
                 let decision = PermissionDecision::parse(dec_str).ok_or_else(|| {
                     format!(

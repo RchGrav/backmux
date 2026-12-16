@@ -34,8 +34,8 @@ impl Runner<'_> {
             let flag = cancel.clone();
             op.on_cancel(move || flag.cancel());
         }
-        let mut history = Catalog::open(&self.config.store_dir, &cwd, &cancel, scope.sandboxed)
-            .map_err(|s| err(&s))?;
+        let mut history =
+            Catalog::open(&self.config.store_dir, &cwd, &cancel).map_err(|s| err(&s))?;
         let id = x["session"].as_str();
         history.scan(&self.config.store_dir, x["harness"].as_str(), id);
         let offset = x["offset"].as_u64().unwrap_or(0) as usize;

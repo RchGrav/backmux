@@ -1806,12 +1806,10 @@ void backmux_run_console_broker(int parent_pipe,
      * was selected (our listener is a FIFO); the socket broker is untouched. */
     if (b.fifo_writer >= 0) backmux_supervisor_lock_log(log_path);
 
-    char sb_err[512] = {0};
     struct backmux_term_spawn spawn = {
         .prepare_child = backmux_prepare_shell, .context = &(struct backmux_shell_child){&b.secret_masker,
             options && !options->program && !options->pipe && backmux_argv_is_hosting_shell(argc, argv)},
         .argv = argv, .exec_path = exec_path, .rows = init_rows, .cols = init_cols,
-        .sandbox = options ? options->sandbox : NULL, .sandbox_err = sb_err, .sandbox_err_cap = sizeof(sb_err),
     };
     int master = -1;
     b.log_start = lseek(b.logfd, 0, SEEK_END);
@@ -1823,13 +1821,13 @@ void backmux_run_console_broker(int parent_pipe,
         int in_w = -1, out_r = -1, err_r = -1;
         b.split_output = options->split_output;
         if (backmux_term_pipe_spawn(&spawn, &in_w, &out_r, b.split_output ? &err_r : NULL, &b.target) != 0)
-            broker_fail_msg(&b, errno, sb_err);
+            broker_fail_errno(&b, errno);
         int fl = fcntl(in_w, F_GETFL);
         if (fl >= 0) (void)fcntl(in_w, F_SETFL, fl | O_NONBLOCK);
         b.ep = (struct program_endpoint){.in_fd = in_w, .out_fd = out_r, .err_fd = err_r};
     } else {
         b.shell_exec = backmux_shell_exec_prepare(argc, argv, run_id);
-        if (backmux_term_pty_spawn(&spawn, &master, &b.target) != 0) broker_fail_msg(&b, errno, sb_err);
+        if (backmux_term_pty_spawn(&spawn, &master, &b.target) != 0) broker_fail_errno(&b, errno);
         b.ep = (struct program_endpoint){.in_fd = master, .out_fd = master, .err_fd = -1, .pty = true};
         if ((!options || !options->chat) && set_fd_nonblocking(master) != 0) broker_fail_errno(&b, errno);
     }

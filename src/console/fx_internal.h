@@ -67,6 +67,14 @@ struct fx {
     void *st;                         /* the effect's state, ops->state_size bytes */
     /* What the host asks of the effects the weather drives (fx.h): kept
      * across fx_start, so the host may set them before or after. */
+    struct bm_sky sky;
+    struct bm_scene *stars;
+    struct fx *background;
+    const uint8_t *borders;
+    bool world, weather;
+    struct bm_outlet outlet;
+    const struct bm_divider *lines;
+    size_t line_count;
     float level;                      /* fx_set_level, 0 to 1; 1 until set */
     float wind;                       /* fx_set_wind, -1 to 1 */
     bool wind_set, strikes_driven;    /* fx_set_wind and fx_strike were called */
@@ -170,6 +178,16 @@ struct fx_noise_run {
     } octave[FX_RUN_OCTAVES];
 };
 float fx_fbm3_run(struct fx_noise_run *run, uint32_t seed, float x, float y, float z, int octaves);
+
+struct fx_cloud_row { struct fx_noise_run far_run, near_run, warp_run; };
+struct fx_cloud { float back, front; };
+static inline float fx_cloud_cover(struct fx_cloud layer) {
+    return layer.back * 0.65f + layer.front * (1 - layer.back * 0.65f);
+}
+const struct bm_sky_cell *fx_stars(struct fx *f);
+void fx_star(const struct fx *f, struct backmux_snapshot *out, int y, int x, const struct bm_sky_cell *p, float opacity);
+struct fx_cloud fx_cloud_sample(struct fx_cloud_row *row, int px, int py, float depth,
+                                float cov, float drift, float z);
 
 static inline struct fx_rgb fx_lerp(struct fx_rgb a, struct fx_rgb b, float t) {
     t = fx_clamp01(t);

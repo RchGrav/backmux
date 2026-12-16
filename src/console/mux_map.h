@@ -134,6 +134,7 @@ bool mux_move_pane(struct mux *m, char dir);
 int mux_pull_slot(struct mux *m);
 int mux_pull_place(struct mux *m, struct pane *p, int slot);
 int mux_take_place(struct mux *m, struct pane *np, struct pane *known);
+int mux_replace_pane(struct mux *m, struct pane *old, struct pane *next);
 /* mux_end.c: ending a pane's process (the prefix then k, its name bar's x). */
 bool mux_pane_idle_shell(struct mux *m, struct pane *p);
 void mux_pane_let_go(struct mux *m, struct pane *p);    /* it leaves; its process runs on */

@@ -143,7 +143,7 @@ has "$screen" '^idle · watching' "status line"
 # 7. Preview protocol patches and metadata survive a clear and reopening.
 mkdir "$TMP/preview"
 cd "$TMP/preview"
-"$BM" acp --serve --no-sandbox --name preview -- python3 "$ROOT/tests/fake_acp_v2.py" >/dev/null
+"$BM" acp --serve --name preview -- python3 "$ROOT/tests/fake_acp_v2.py" >/dev/null
 "$BM" detach --name ui-preview --size 92 24 -- "$BM" interface -r preview >/dev/null
 expect ui-preview 'idle · controller'
 "$BM" send ui-preview changes --enter

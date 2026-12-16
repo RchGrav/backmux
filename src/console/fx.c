@@ -37,12 +37,26 @@ struct fx *fx_new(enum fx_kind kind, uint32_t seed) {
     /* The colors backmux's exports use (screen.h, src/screen/render.c). */
     f->theme_fg = (struct fx_rgb){0xd8, 0xda, 0xdf};
     f->theme_bg = (struct fx_rgb){BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
+    f->sky = (struct bm_sky){.arc = 0.5f, .daylight = 1};
     f->level = 1.0f;
     return f;
 }
 
+void fx_world(struct fx *f, const uint8_t *borders, bool weather) {
+    f->world = true;
+    f->weather = weather;
+    f->borders = borders;
+}
+
 void fx_set_level(struct fx *f, float level) {
     f->level = fx_clamp01(level);
+}
+
+void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines, size_t count) {
+    f->sky = sky;
+    f->lines = lines;
+    f->line_count = count;
+    if (f->ops == &fx_storm_ops) f->strikes_driven = !sky.thunder;
 }
 
 void fx_set_wind(struct fx *f, float wind) {
@@ -86,6 +100,11 @@ void fx_set_phase(struct fx *f, enum fx_phase phase) {
     f->phase = phase;
     if (phase != FX_OFF) return;
     if (f->begun && f->ops->release) f->ops->release(f);
+    fx_free(f->background);
+    f->background = NULL;
+    f->outlet = (struct bm_outlet){0};
+    bm_scene_free(f->stars);
+    f->stars = NULL;
     free(f->st);
     f->st = NULL;
     f->begun = false;
@@ -148,6 +167,27 @@ static void advance(struct fx *f, const struct backmux_snapshot *in, int64_t now
     }
 }
 
+/* After rain, keep the pool and change only the sky behind it. The
+ * physics still reads the original frame, so stars never dam the water. */
+static void weather_background(struct fx *f, const struct backmux_snapshot *in,
+                               struct backmux_snapshot *out, int64_t now) {
+    if (!f->background) {
+        f->background = fx_new(FX_SUN, f->rng);
+        if (!f->background) return;
+        fx_start(f->background, now);
+    }
+    struct fx *bg = f->background;
+    bg->theme_known = f->theme_known;
+    bg->theme_fg = f->theme_fg;
+    bg->theme_bg = f->theme_bg;
+    fx_set_sky(bg, f->sky, NULL, 0);
+    struct backmux_snapshot sky;
+    if (fx_draw(bg, in, NULL, &sky, now) == 0) {
+        free(out->cells);
+        *out = sky;
+    }
+}
+
 int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
             struct backmux_snapshot *out, int64_t now) {
     memset(out, 0, sizeof(*out));
@@ -178,6 +218,12 @@ int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmu
     }
     advance(f, in, now);
     if (f->phase == FX_OFF) return 0;
+    if (f->ops == &fx_storm_ops && f->weather) {
+        weather_background(f, in, out, now);
+    } else if (f->sky.daylight < 1 && (f->ops == &fx_storm_ops || f->ops == &fx_snow_ops)) {
+        for (size_t i = 0; i < n; i++)
+            fx_tint(f, &cells[i], (struct fx_rgb){20, 35, 77}, 0, 0.36f * (1 - f->sky.daylight));
+    }
     if (f->ops->paint) f->ops->paint(f, in, under, out);
     fx_repair_wide(out);
     return 0;

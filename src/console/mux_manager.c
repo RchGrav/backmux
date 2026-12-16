@@ -116,6 +116,7 @@ static void follow_row(struct mux *m, const struct backmux_session_item *items, 
 
 void mux_manager_refresh(struct mux *m, const char *selected) {
     struct mux_manager *manager = m->manager;
+    if (manager->removing) return;
     struct backmux_session_item *items;
     size_t count;
     for (int s = 0; s < MUX_SLOTS; s++)
@@ -253,7 +254,8 @@ void mux_manager_look(struct mux *m) {
         return;
     }
     if (!manager || manager->playback_only || manager->player || manager->export_step || manager->editing || manager->naming) return;
-    if (m->now - manager->kinds_at < MANAGER_KINDS_MS) return;
+    /* Keep the chosen row stable until Enter rechecks its broker. */
+    if ((manager->attach_here && manager->tab == TAB_RUNNING) || m->now - manager->kinds_at < MANAGER_KINDS_MS) return;
     mux_manager_refresh(m, NULL);
 }
 
@@ -261,11 +263,34 @@ void mux_manager_reread(struct mux *m) {
     mux_manager_refresh(m, NULL);
 }
 
-void mux_manager_open(struct mux *m) {
+void mux_manager_open(struct mux *m, const struct pane *here) {
     mux_manager_close(m);
     m->manager = calloc(1, sizeof(*m->manager));
     if (!m->manager) {
         m->fl = FL_NONE;
+        return;
+    }
+    if (here) {
+        struct mux_manager *g = m->manager;
+        g->attach_here = true;
+        g->here_slot = mux_base_slot(m, here);
+        snprintf(g->here_id, sizeof(g->here_id), "%s", here->id);
+        mux_pane_where(m, here, g->here_place, sizeof(g->here_place));
+        mux_manager_refresh(m, NULL);
+        const char *self = getenv("BACKMUX_ID");
+        size_t best = g->count;
+        for (size_t i = 0; i < g->count; i++) {
+            const char *id = g->items[i].id;
+            if ((self && !strcmp(self, id)) || (g->items[i].machine[0] && g->kinds[i] != PK_TTY)) continue;
+            struct pane *known = mux_pane_for_record(m, id);
+            if (known == here) continue;
+            if (best == g->count) best = i;
+            if (!known && g->kinds[i] == PK_TTY) { best = i; break; }
+        }
+        if (best < g->count) {
+            g->selected = best;
+            mux_manager_selected(m);
+        }
         return;
     }
     m->manager->follow = true; /* on the tab that holds the active pane's row */
@@ -390,14 +415,14 @@ static bool local_record(const struct mux *m, const char *id) {
 /* A running process as a pane: a terminal is attached (or its pane
  * selected), a process without a terminal opens in a viewer pane. False,
  * with the status saying why, when it cannot be shown. */
-static bool open_running(struct mux *m, const char *id, int kind) {
+static bool open_running(struct mux *m, const char *id, int kind, struct pane *replace) {
     struct mux_manager *manager = m->manager;
     const char *here = getenv("BACKMUX_ID");
     struct pick pick;
     char machine[ALIAS_MAX_LEN + 1], name[ALIAS_MAX_LEN + 1];
     if (mux_links_find(m, id, machine, sizeof(machine), name, sizeof(name)) &&
         !local_record(m, id)) { /* a linked machine's */
-        if (mux_links_attach(m, machine, id, name, true)) return true;
+        if (mux_links_attach(m, machine, id, name, true, replace)) return true;
         snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
         return false;
     }
@@ -407,10 +432,11 @@ static bool open_running(struct mux *m, const char *id, int kind) {
         return false;
     }
     if (mux_record_pick(m, id, &pick) != kind) {
-        snprintf(manager->status, sizeof(manager->status), "The process has ended. Press Enter to launch it.");
+        snprintf(manager->status, sizeof(manager->status), "%s", replace ? "That session is no longer available." :
+                 "The process has ended. Press Enter to launch it.");
         return false;
     }
-    if (mux_launch_pick(m, &pick, kind)) return true;
+    if (mux_launch_pick(m, &pick, kind, replace)) return true;
     snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
     return false;
 }
@@ -430,7 +456,7 @@ static bool launch_one(struct mux *m, const char *id, bool *paned, bool *copy) {
     const char *now = started;
     *copy = strcmp(now, id) != 0;
     struct pick pick;
-    *paned = !m->panel && mux_record_pick(m, now, &pick) == PK_TTY && mux_launch_pick(m, &pick, PK_TTY);
+    *paned = !m->panel && mux_record_pick(m, now, &pick) == PK_TTY && mux_launch_pick(m, &pick, PK_TTY, NULL);
     return true;
 }
 
@@ -468,7 +494,7 @@ static void enter_tagged(struct mux *m) {
     bool any_pane = false;
     for (size_t i = 0; i < n; i++) {
         bool paned = false, copy;
-        bool ok = kinds[i] == PK_ENDED ? launch_one(m, ids[i], &paned, &copy) : (paned = open_running(m, ids[i], kinds[i]));
+        bool ok = kinds[i] == PK_ENDED ? launch_one(m, ids[i], &paned, &copy) : (paned = open_running(m, ids[i], kinds[i], NULL));
         if (!ok) failed++;
         else if (kinds[i] == PK_ENDED) launched++;
         else opened++;
@@ -489,13 +515,21 @@ void mux_manager_enter(struct mux *m) {
     struct mux_manager *manager = m->manager;
     const struct backmux_session_item *item = &manager->items[manager->selected];
     int kind = manager->kinds[manager->selected];
-    if (mux_manager_tagged(manager, item->id) && mux_manager_tag_count(manager) > 1) enter_tagged(m);
+    if (manager->attach_here && manager->tab == TAB_RUNNING) {
+        struct pane *old = m->active;
+        if (!old || !old->visible || manager->here_slot < 0 || m->base[manager->here_slot] != old ||
+            strcmp(old->id, manager->here_id))
+            snprintf(manager->status, sizeof(manager->status), "The original pane changed. Select it again.");
+        else if (item->machine[0] && kind != PK_TTY)
+            snprintf(manager->status, sizeof(manager->status), "This remote process has no terminal.");
+        else if (open_running(m, item->id, kind, old)) close_for_pane(m);
+    } else if (mux_manager_tagged(manager, item->id) && mux_manager_tag_count(manager) > 1) enter_tagged(m);
     else if (item->machine[0] && kind != PK_TTY) /* launched and played on that machine (section 8, rule 7) */
         snprintf(manager->status, sizeof(manager->status), kind == PK_ENDED ? "It ended on %s: launch it there. p plays its recording." :
                  "It runs on %s with no terminal: backmux logs %s@%s shows its output.", item->machine, item->name, item->machine);
     else if (!mux_manager_enter_opens(m)) mux_manager_play(m);
     else if (kind == PK_ENDED) mux_manager_launch(m);
-    else if (open_running(m, item->id, kind)) close_for_pane(m);
+    else if (open_running(m, item->id, kind, NULL)) close_for_pane(m);
     else mux_manager_refresh(m, item->id);
 }
 

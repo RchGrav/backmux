@@ -140,9 +140,6 @@ impl Runner<'_> {
             .lookup(source, target, |dir| source.sampler(dir, target))
             .map_err(super::query_error)?;
         let process = record.observed;
-        if self.config.caller_sandbox.sandboxed {
-            self.authorize_process("top", process.id.id())?;
-        }
         let mut table = sampler.tree().map_err(TreeFailure::reply)?;
         if let Some(mask) = self.masker {
             for row in &mut table.rows {

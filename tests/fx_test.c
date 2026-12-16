@@ -1,6 +1,5 @@
 /* tests/fx_test.c - unit tests for console visual effects. */
 #include "fx.h"
-#include "mux_fx_sky.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -152,6 +151,8 @@ static void test_ripple(void) {
     assert(fx_due_in(f, now) == -1);
 
     for (int row = 0; row < in.rows; row++) {
+        for (int col = 0; col < in.cols - 2; col++)
+            in.cells[(size_t)row * in.cols + col].ch = 'A' + (uint32_t)((row + col) % 26);
         size_t edge = (size_t)(row + 1) * in.cols - 1;
         in.cells[edge - 1].ch = 0x4e2d;
         in.cells[edge - 1].width = 2;
@@ -162,11 +163,18 @@ static void test_ripple(void) {
     fx_key(f, 12, 40);
     assert(fx_due_in(f, now) >= 0);
 
+    bool shaded = false;
     for (int i = 0; i < 30; i++) {
         now += FX_STEP_MS;
         assert(fx_draw(f, &in, NULL, &out, now) == 0);
+        for (size_t k = 0; k < (size_t)in.rows * in.cols; k++) {
+            assert(out.cells[k].ch == in.cells[k].ch);
+            assert(out.cells[k].width == in.cells[k].width);
+            if (!(out.cells[k].flags & BACKMUX_CELL_BG_DEFAULT)) shaded = true;
+        }
         free(out.cells);
     }
+    assert(shaded);
     fx_stop(f, now);
     int steps = 0;
     while (fx_phase(f) != FX_OFF && steps < 1200) {
@@ -524,37 +532,40 @@ static void test_wet_resize_between_steps(void) {
     fx_free(f);
 }
 
-static void test_calm_weather(void) {
-    struct sky s = {.rng = 12};
-    struct sky_pane *p = &s.p[0];
-    p->used = p->shown = true;
-    sky_tick(&s, 1);
-    assert(p->event == SKY_CLEAR && p->event_left > 60);
-    sky_tick(&s, p->event_left + 1);
-    assert(p->event != SKY_CLEAR);
-    unsigned events = 0;
-    for (int k = 0; k < 32; k++) {
-        p->event = SKY_CLEAR;
-        p->event_left = 0.5f;
-        sky_tick(&s, 1);
-        events |= 1u << p->event;
+static void test_clouds_across_stars(void) {
+    struct backmux_snapshot in = make_snap(50, 180, ' '), frames[2];
+    in.cells[3].ch = 'X';
+    for (int cloud = 0; cloud <= 1; cloud++) {
+        struct fx *f = fx_new(FX_SUN, 42);
+        fx_set_sky(f, (struct bm_sky){.cloud = cloud, .latitude = 0.68f}, NULL, 0);
+        fx_start(f, 1000);
+        for (int step = 0; step <= 60; step++) {
+            assert(fx_draw(f, &in, NULL, &frames[cloud], 1000 + step * FX_STEP_MS) == 0);
+            if (step < 60) free(frames[cloud].cells);
+        }
+        fx_free(f);
     }
-    assert(events == ((1u << SKY_SNOW) | (1u << SKY_FLOCK) | (1u << SKY_SUN)));
-    p->puddle = 1;
-    sky_tick(&s, 1);
-    assert(p->event == SKY_CLEAR);
-    p->puddle = 0;
-    p->shown = false;
-    sky_tick(&s, 300);
-    assert(p->event == SKY_CLEAR && p->event_left == 0);
+    int hidden = 0, visible = 0;
+    for (int i = 0; i < 50 * 180; i++) {
+        struct backmux_cell *a = &frames[0].cells[i], *b = &frames[1].cells[i];
+        if (i >= 20 * 180) assert(memcmp(a, b, sizeof(*a)) == 0);
+        if (a->ch >= 0x2800 && i < 20 * 180) {
+            if (b->ch == ' ') hidden++;
+            else if (b->ch == a->ch) visible++;
+        }
+    }
+    assert(hidden && visible && frames[1].cells[3].ch == 'X');
+    free(frames[0].cells);
+    free(frames[1].cells);
+    free(in.cells);
 }
 
 void test_storm_water(void);
 
 int main(void) {
+    test_clouds_across_stars();
     test_storm_water();
     test_wet_resize_between_steps();
-    test_calm_weather();
     test_splash_source();
     test_storm_bands();
     test_glyph_pixels();

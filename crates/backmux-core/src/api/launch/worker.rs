@@ -21,13 +21,13 @@ impl Runner<'_> {
                 (name, verb, false)
             }
             Plan::Create(_) => (CREATE, "create", false),
-            Plan::Launch { plan, isolation } => {
+            Plan::Launch { plan, policy } => {
                 let verb = match plan.mode {
                     LaunchMode::Pty => "detach",
                     LaunchMode::Pipe | LaunchMode::Job => "run",
                     LaunchMode::Service => "server",
                 };
-                (ACTION, verb, isolation.is_some())
+                (ACTION, verb, policy.is_some())
             }
         };
         let denied = || {
@@ -79,7 +79,7 @@ impl Runner<'_> {
         let store = source.store_id(&cfg.store_dir).map_err(|_| unavailable())?;
         let request = Request {
             store,
-            allow_system: cfg.system_processes && !cfg.caller_sandbox.sandboxed,
+            allow_system: cfg.system_processes,
             plan,
         };
         request.validate()?;

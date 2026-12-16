@@ -1,6 +1,6 @@
 # Search a recording
 
-Press **f** during local playback to search the recording. In a live pane, press **Ctrl-Space F** with the default prefix.
+Press **f** during local playback to search the recording. In a live pane, press **Ctrl-Space f** with the default prefix.
 In an exported HTML player, click **Find** or focus the terminal and press **f**.
 
 ## Find an occurrence

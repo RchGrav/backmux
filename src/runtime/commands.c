@@ -85,12 +85,16 @@ static bool exit_stamped(const struct backmux_store *store, const struct backmux
  * stamped process has ended even when something it started lives on in its
  * process group (a background child on pipes keeps the group alive, and no
  * SIGHUP clears it). */
-static enum run_state program_state(const struct backmux_store *store, const struct backmux_run_record *wanted) {
+static enum run_state program_state(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                                    bool *record_missing) {
     struct backmux_run_record r;
     char path[BACKMUX_PATH_MAX], boot[128];
+    if (record_missing) *record_missing = false;
     if (backmux_load_record_by_id(store->record_dir, wanted->id, &r, path, sizeof(path)) != 0) {
         int code;
-        return backmux_removed_execution(store, wanted->id, wanted->execution_id, &code, NULL) ? STATE_EXITED : STATE_UNKNOWN;
+        if (backmux_removed_execution(store, wanted->id, wanted->execution_id, &code, NULL)) return STATE_EXITED;
+        if (record_missing) *record_missing = errno == ENOENT;
+        return STATE_UNKNOWN;
     }
     enum run_state st = r.has_exit_code || !backmux_same_execution(&r, wanted) ? STATE_EXITED : backmux_eval_state(&r, backmux_boot_id_or_null(boot));
     backmux_free_run_record(&r);
@@ -102,20 +106,33 @@ static bool program_ended(enum run_state st) {
 }
 
 static bool looks_ended(const struct backmux_store *store, const struct backmux_run_record *wanted, void *state) {
-    return program_ended(*(enum run_state *)state = program_state(store, wanted));
+    return program_ended(*(enum run_state *)state = program_state(store, wanted, NULL));
 }
 
 static enum run_state after_attach(const struct backmux_invocation *inv, const struct backmux_store *store,
                                   const struct backmux_run_record *r, const char *label, bool unseen,
                                   bool *console_closed) {
+    bool missing = false;
+    if (backmux_console_exited_tui()) {
+        if (console_closed) *console_closed = false;
+        /* Leaving the TUI returns quietly to the invoking shell. Detaches and
+         * record deletions happened inside the TUI and need no CLI exit note. */
+        if (backmux_console_was_detached(NULL)) return STATE_RUNNING;
+        enum run_state state = program_state(store, r, &missing);
+        if (program_ended(state)) {
+            watch_record(store, r, 3000, exit_stamped, NULL);
+            return state;
+        }
+        return STATE_RUNNING;
+    }
     struct stat st;
-    enum run_state state = program_state(store, r);
+    enum run_state state = program_state(store, r, &missing);
     /* The broker removes the console's endpoint as soon as no more output
      * can come: the program ended, or closed its terminal and runs on. */
     bool closed = unseen || program_ended(state) || (lstat(r->console_sock, &st) != 0 && errno == ENOENT);
     /* A console that closed under a running program is most often a program
      * on its way out: give it up to 1 s to be gone before saying it runs on. */
-    if (!program_ended(state) && closed) watch_record(store, r, 1000, looks_ended, &state);
+    if (!program_ended(state) && !missing && closed) watch_record(store, r, 1000, looks_ended, &state);
     if (program_ended(state)) watch_record(store, r, 3000, exit_stamped, NULL);
     /* The terminal stays as the attach left it: the screen from before the
      * attach, or inline, what the program wrote. The program's saved last
@@ -131,7 +148,9 @@ static enum run_state after_attach(const struct backmux_invocation *inv, const s
         const char *names = "";
         (void)backmux_console_was_detached(&names);
         backmux_sig_note(inv, "backmux: detached %s\n", names[0] ? names : label);
-    } else if (state == STATE_UNKNOWN && closed)
+    } else if (state == STATE_UNKNOWN && closed && missing)
+        backmux_sig_note(inv, "backmux: %s was removed\n", label);
+    else if (state == STATE_UNKNOWN && closed)
         backmux_sig_note(inv, "backmux: cannot reach %s's console; its process state is unknown - see 'backmux logs %s'\n",
                       label, label);
     else if (state == STATE_UNKNOWN)

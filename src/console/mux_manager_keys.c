@@ -190,7 +190,31 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
         (void)mux_manager_remote_key(m, key, len);
         return;
     }
+    if (len == 4 && !memcmp(key, "\x1b[3~", 4)) {
+        key = (const unsigned char *)"d";
+        len = 1;
+    }
+    if (len == 1 && key[0] == 'd') {
+        if (manager->count && manager->tab < TAB_LAYOUTS) {
+            mux_manager_delete(m);
+            return;
+        }
+    } else if (manager->removing) {
+        manager->removing = false;
+        manager->status[0] = 0;
+    }
     if (len == 1 && (key[0] == 'q' || key[0] == 3)) { m->fl = FL_NONE; return; }
+    if (len == 1 && key[0] == 'R' && m->comp_cap) {
+        char msg[sizeof(manager->status)] = "";
+        int before = bm_comp_capture_mode(m->comp_cap);
+        int mode = bm_comp_capture_cycle(m->comp_cap, m->trows, m->tcols, msg, sizeof(msg));
+        mux_manager_refresh(m, NULL);
+        snprintf(manager->status, sizeof(manager->status), "%s", mode == before ? msg :
+                 mode == 2 ? "Recording the screen with effects. Press R to stop." :
+                 mode == 1 ? "Recording the screen without effects. Press R to include effects." :
+                             "Recording stopped. Find compositor recordings under Ended.");
+        return;
+    }
     if (mux_manager_tab_key(m, key, len)) return;
     if (len == 1 && key[0] == '/') {
         manager->filtering = true;
@@ -208,7 +232,7 @@ void mux_manager_key(struct mux *m, const unsigned char *key, size_t len) {
     }
     const struct backmux_session_item *item = &manager->items[manager->selected];
     if (mux_manager_grid_key(m, key, len)) return;
-    if (mux_manager_layout_key(m, key, len) || len != 1) return; /* a layout's keys take Delete too */
+    if (mux_manager_layout_key(m, key, len) || len != 1) return;
     if (key[0] == '\r' || key[0] == '\n') {
         mux_manager_enter(m);
     } else if (key[0] == 'p' || key[0] == ',') {
@@ -249,6 +273,10 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
         recording_player_find(manager->player, row, col);
         m->dirty = true;
         return;
+    }
+    if (manager->removing && !release && !(b & 32)) {
+        manager->removing = false;
+        manager->status[0] = 0;
     }
     bool busy = manager->player || manager->editing || manager->naming || manager->renaming;
     if ((b & 64) != 0) { /* the wheel steps through the rows, as Up and Down do */

@@ -104,7 +104,6 @@ bool mux_manager_layout_key(struct mux *m, const unsigned char *key, size_t len)
         }
         return true;
     }
-    if (len == 4 && !memcmp(key, "\x1b[3~", 4)) key = (const unsigned char *)"d", len = 1; /* Delete, as d */
     if (len != 1) return false;
     if (key[0] == 'n') {
         manager->removing = false;

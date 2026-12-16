@@ -28,9 +28,6 @@ impl Runner<'_> {
             .lookup(source, target, |dir| source.sampler(dir, target))
             .map_err(super::query_error)?;
         let process = record.observed;
-        if self.config.caller_sandbox.sandboxed {
-            self.authorize_process("stats", process.id.id())?;
-        }
         sampler.begin();
         if process.state == ProcessState::Running {
             // CPU use is a delta over the CLI's single-frame sampling interval.

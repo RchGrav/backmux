@@ -273,13 +273,9 @@ enum shim_oauth_decision remote_auth_approve_start(void *vctx, const char *url, 
 enum shim_oauth_decision remote_auth_approve_poll(struct remote_auth_approval *ctx, char *err, size_t err_n);
 void remote_auth_approve_cancel(struct remote_auth_approval *ctx);
 
-/* Durable ACP broker serve, sandbox launch, and record launch (remote_acp_serve.c, remote_acp_sandbox.c). */
-int remote_acp_sandbox_spawn(void *vctx, const char *id, const char *cwd, const char *policy_name,
-                             const char *mcp_bridge_dir,
-                             const char *const *argv, size_t argc,
-                             const char *const *env_pairs, size_t env_count,
-                             bm_acp_sandbox_child_t *out, char *err, size_t err_cap);
+/* Durable ACP broker serve and record launch (remote_acp_serve.c). */
 int remote_acp_run_broker(const struct backmux_store *store, const char *host, const char *cwd,
                           const char *agent, const char *session_id, const char *role, bool use_vault, int argc, char **argv);
 #define ACP_MAX_SECRET_REFS 64
+#define ACP_MAX_ADD_DIRS 32
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv);

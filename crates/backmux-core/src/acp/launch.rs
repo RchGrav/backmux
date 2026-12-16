@@ -9,7 +9,6 @@ pub struct OperatorBroker<'a> {
     pub harness: &'a str,
     pub command: &'a [String],
     pub policy: Option<&'a str>,
-    pub sandbox: Option<bool>,
     pub session_name: Option<&'a str>,
     pub add_dirs: &'a [String],
 }
@@ -33,7 +32,6 @@ pub fn start_broker(
                     ..Default::default()
                 },
                 policy: request.policy.filter(|s| !s.is_empty()).map(str::to_owned),
-                sandbox: request.sandbox,
                 dirs: request
                     .add_dirs
                     .iter()

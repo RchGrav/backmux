@@ -111,12 +111,60 @@ test_manager_prefix_leaves() {
   "$BACKMUX_TEST_BIN" send mgrx -k C-Space -k x || return 1
   "$BACKMUX_TEST_BIN" wait mgrx --exit --timeout 5000 >/dev/null || { echo "Ctrl-Space x over the Record Manager did not leave" >&2; "$BACKMUX_TEST_BIN" peek mgrx >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek mgrx 2>/dev/null | grep -q 'PAUSED'; then echo "Ctrl-Space x opened playback" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" peek mgrx 2>/dev/null | grep -q '^backmux: detached mgrsh' || { echo "leaving did not name the shell" >&2; "$BACKMUX_TEST_BIN" peek mgrx >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek mgrx 2>/dev/null | grep -q '^backmux: detached'; then echo "leaving the TUI printed a CLI detach notice" >&2; "$BACKMUX_TEST_BIN" peek mgrx >&2; return 1; fi
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' mgrsh)" = running ] || { echo "the shell did not keep running" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill mgrsh >/dev/null 2>&1 || true
 }
 
+test_manager_delete() {
+  local n
+  for n in zapone zaptwo zapthree zapfour zapfive; do
+    "$BACKMUX_TEST_BIN" detach --name "$n" -- sh -c 'echo HELLO; exec cat' >/dev/null || return 1
+    "$BACKMUX_TEST_BIN" wait "$n" --match HELLO --timeout 5000 || return 1
+  done
+  "$BACKMUX_TEST_BIN" manager protect zaptwo session || return 1
+  "$BACKMUX_TEST_BIN" manager protect zapthree log || return 1
+  "$BACKMUX_TEST_BIN" manager protect zapfour recording || return 1
+  "$BACKMUX_TEST_BIN" save zapfive || return 1
+  "$BACKMUX_TEST_BIN" detach --size 100 22 --name grid -- "$BACKMUX_TEST_REAL_BIN" manager >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait grid --match 'Record Manager' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send grid / zap -k Enter -k C-a -k Delete || return 1
+  "$BACKMUX_TEST_BIN" wait grid --match 'Del again' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send grid -k Escape || return 1
+  "$BACKMUX_TEST_BIN" wait grid --match '5 tagged' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" send grid -k Delete -k Delete || return 1
+  "$BACKMUX_TEST_BIN" wait grid --match 'Deleted 1. Skipped 4. Failed 0.' --timeout 8000 || return 1
+  ! "$BACKMUX_TEST_BIN" manager show zapone >/dev/null 2>&1 || return 1
+  for n in zaptwo zapthree zapfour zapfive; do
+    [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' "$n")" = running ] || return 1
+  done
+  "$BACKMUX_TEST_BIN" send grid -k Right -k Space -k Delete -k Delete || return 1
+  "$BACKMUX_TEST_BIN" wait grid --match 'Deleted 1. Skipped 3. Failed 0.' --timeout 8000 || return 1
+  ! "$BACKMUX_TEST_BIN" manager show zapfive >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" rm -f grid zaptwo zapthree zapfour >/dev/null || return 1
+}
+
+test_manager_delete_own_shell_exits_quietly() {
+  "$BACKMUX_TEST_BIN" detach --size 120 30 --name delhost -- sh -c '"$1" shell --name delself /bin/sh; echo "EXIT=$?"' _ "$BACKMUX_TEST_REAL_BIN" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait delhost --match 'Records' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek delhost >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send delhost -k C-Space -k r || return 1
+  "$BACKMUX_TEST_BIN" wait delhost --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek delhost >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send delhost / delself -k Enter -k Delete -k Delete || return 1
+  "$BACKMUX_TEST_BIN" wait delhost --match 'Deleted 1. Skipped 0. Failed 0.' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek delhost >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send delhost -k q || return 1
+  "$BACKMUX_TEST_BIN" wait delhost --match 'EXIT=0' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek delhost >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" peek delhost 2>/dev/null | grep -Eq 'cannot reach|process state is unknown|backmux: detached'; then
+    echo "erasing own shell in Record Manager printed a post-exit CLI notice" >&2
+    "$BACKMUX_TEST_BIN" peek delhost >&2
+    return 1
+  fi
+  ! "$BACKMUX_TEST_BIN" manager show delself >/dev/null 2>&1 || return 1
+  "$BACKMUX_TEST_BIN" rm -f delhost >/dev/null 2>&1 || true
+}
+
 register_manager_grid_tests() {
+  run_test "Delete skips protected rows until their boxes are cleared" test_manager_delete
+  run_test "Delete of the terminal's own shell in Record Manager exits quietly" test_manager_delete_own_shell_exits_quietly
   run_test "the Record Manager's grid: filter, tag all, toggle tagged rows, tag a range" test_manager_grid_tags_and_toggles
   run_test "the Record Manager's tabs: Running, Ended, Saved, Layouts and Remotes; Tab, Shift-Tab and a click switch them" test_manager_tabs
   run_test "the Record Manager: Ctrl-Space x leaves the terminal and opens no playback" test_manager_prefix_leaves

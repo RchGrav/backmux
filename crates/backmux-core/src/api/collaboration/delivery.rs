@@ -248,7 +248,7 @@ impl Runner<'_> {
             )
         })?;
         let wire = source
-            .message_wire(&route, self.config.caller_sandbox.sandboxed, text)
+            .message_wire(&route, false, text)
             .map_err(|_| failure("message_encode", "Cannot encode the console message."))?;
         let wake = Notification::new()
             .map_err(|_| failure("unavailable", "Cannot create a delivery notification."))?;

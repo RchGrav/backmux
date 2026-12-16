@@ -186,7 +186,7 @@ grep -q "unknown role 'bogus'" "$TMP/bad_role.err" ||
 PROMPT_LOG="$TMP/prompts.jsonl"
 "$BM" detach --name ui-a --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-a failed"
 expect ui-a 'idle · no agent'
-"$BM" send ui-a "/agent fake --no-sandbox -- python3 $FAKE --log $PROMPT_LOG" --enter || fail "send /agent failed"
+"$BM" send ui-a "/agent fake -- python3 $FAKE --log $PROMPT_LOG" --enter || fail "send /agent failed"
 expect ui-a 'idle · controller'
 
 "$BM" send ui-a 'Hello operator' --enter || fail "send turn 1 failed"
@@ -223,7 +223,7 @@ PY
 
 # 6. First prompt arriving via `backmux msg` also receives the operator primer once.
 MSG_LOG="$TMP/msg_prompts.jsonl"
-MSG_BROKER_ID="$("$BM" acp --serve --no-sandbox --role operator --name msgop -- python3 "$FAKE" --log "$MSG_LOG")" ||
+MSG_BROKER_ID="$("$BM" acp --serve --role operator --name msgop -- python3 "$FAKE" --log "$MSG_LOG")" ||
   fail "failed to start msgop operator broker"
 "$BM" msg msgop "First via msg" >/dev/null || fail "first backmux msg failed"
 wait_file_lines "$MSG_LOG" 1 8

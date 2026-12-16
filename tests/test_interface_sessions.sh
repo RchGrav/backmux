@@ -3,7 +3,7 @@
 # at both 80x24 and 120x40: fresh launch, -c/-r//resume//continue picker &
 # restart, positional query, -n//rename + OSC 0 + .acp.name 0600, /exit broker
 # ownership, Ctrl-C 3-state, Ctrl-D 2-state, /new & /reset, --model,
-# --permission-mode, --add-dir (Linux + macOS sandbox), and -p/--print.
+# --permission-mode, --add-dir, and -p/--print.
 set -euo pipefail
 . "$(dirname "$0")/as_test_user.sh"
 
@@ -120,7 +120,7 @@ PY
   # Permission request in -p mode under an `ask` policy must refuse, print to stderr, and exit nonzero.
   mkdir -p "$HOME/.config/backmux/policies"
   chmod 700 "$HOME/.config/backmux/policies"
-  printf 'sandbox on\nnetwork none\npermission execute ask\n' >"$HOME/.config/backmux/policies/default.txt"
+  printf 'skip_permissions off\npermission execute ask\n' >"$HOME/.config/backmux/policies/default.txt"
   chmod 600 "$HOME/.config/backmux/policies/default.txt"
   if "$BM" interface -p "tools" </dev/null 2>"$TMP/p_perm.err"; then
     fail "-p exited 0 despite refused permission request"
@@ -131,8 +131,7 @@ PY
 )
 [ "$(count_services)" -eq 0 ] || fail "-p leaked a running broker: $("$BM" list)"
 
-# 3. Verify --add-dir is writable inside the sandbox AND the store canary stays hidden.
-printf 'TOP_SECRET_STORE_CANARY\n' >"$XDG_STATE_HOME/backmux/canary.txt"
+# 3. Verify --add-dir is passed and writable from the session.
 mkdir -p "$TMP/bin_adddir"
 cat >"$TMP/bin_adddir/agy" <<'EOF'
 #!/usr/bin/env python3
@@ -147,26 +146,20 @@ for line in sys.stdin:
     elif m == "session/new":
         print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"sessionId":"s1"}}), flush=True)
     elif m == "session/prompt":
-        spec = msg["params"]["prompt"][-1]["text"].split("WRITE:", 1)[-1].strip()
-        extra_dir, canary = spec.split("|", 1)
+        extra_dir = msg["params"]["prompt"][-1]["text"].split("WRITE:", 1)[-1].strip()
         with open(os.path.join(extra_dir, "ok.txt"), "w") as f:
-            f.write("sandbox-add-dir-ok\n")
-        try:
-            open(canary).read()
-            txt = "CANARY_LEAKED"
-        except OSError:
-            txt = "WROTE_OK_CANARY_HIDDEN"
-        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":txt}}}}), flush=True)
+            f.write("add-dir-ok\n")
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"WROTE_OK"}}}}), flush=True)
         print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"stopReason":"end_turn"}}), flush=True)
 EOF
 chmod +x "$TMP/bin_adddir/agy"
 (
   cd "$WORK"
-  out_ad="$(PATH="$TMP/bin_adddir:$PATH" "$BM" interface -p --add-dir "$EXTRA" "WRITE:$EXTRA|$XDG_STATE_HOME/backmux/canary.txt" </dev/null 2>"$TMP/ad_p.err")" \
+  out_ad="$(PATH="$TMP/bin_adddir:$PATH" "$BM" interface -p --add-dir "$EXTRA" "WRITE:$EXTRA" </dev/null 2>"$TMP/ad_p.err")" \
     || fail "interface -p --add-dir failed: $(cat "$TMP/ad_p.err")"
-  grep -q 'WROTE_OK_CANARY_HIDDEN' <<<"$out_ad" || fail "unexpected --add-dir/sandbox reply: $out_ad"
+  grep -q 'WROTE_OK' <<<"$out_ad" || fail "unexpected --add-dir reply: $out_ad"
 )
-grep -q 'sandbox-add-dir-ok' "$EXTRA/ok.txt" || fail "--add-dir file was not written inside sandbox"
+grep -q 'add-dir-ok' "$EXTRA/ok.txt" || fail "--add-dir file was not written"
 
 # Run interactive matrix at both 80x24 and 120x40.
 run_matrix() {

@@ -2,12 +2,12 @@
 #ifndef BACKMUX_CONSOLE_MUX_FX_H
 #define BACKMUX_CONSOLE_MUX_FX_H
 
-/* console/mux_fx.h - console visual effects, living weather ecosystem,
+/* console/mux_fx.h - console visual effects, local weather,
  * prefix + p animation speed slider, and prefix + e Effects menu. */
 
 #include "backmux/types.h"
 #include "fx.h"
-#include "mux_fx_sky.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -17,6 +17,8 @@ struct pane;
 struct comp_want;
 
 #define MUX_FX_SLOTS 8
+#define MUX_FX_PREVIEW_SLOT MUX_FX_SLOTS
+#define MUX_FX_TOTAL (MUX_FX_SLOTS + 1)
 
 enum mux_fx_role {
     MUX_FX_NONE,
@@ -38,7 +40,6 @@ struct mux_fx_slot {
     int rect_row, rect_col, rect_rows, rect_cols;
     int64_t real_anchor;
     int64_t virt_anchor;
-    int64_t stop_at_ms; /* > 0: auto-stop storm at this real timestamp */
     struct backmux_snapshot snap_from;
 };
 
@@ -46,6 +47,11 @@ struct mux_fx_pre_feed {
     bool has_snap;
     bool alt_before;
     struct backmux_snapshot snap;
+};
+
+struct mux_fx_zone {
+    struct mux_fx_slot world;
+    struct mux_fx_slot panes[MUX_FX_TOTAL];
 };
 
 struct mux_fx {
@@ -57,19 +63,18 @@ struct mux_fx {
     bool fx_tui;     /* fx-tui: on|off (default on when fx is on) */
     bool fx_weather; /* fx-weather: on|off (default on when fx is on) */
 
-    /* Active effects: up to MUX_FX_SLOTS concurrent pane effects + 1 full-screen slot. */
-    struct mux_fx_slot panes[MUX_FX_SLOTS];
+    int zone;
+    struct mux_fx_zone zones[MUX_ZONES];
+    struct mux_fx_slot *panes, *world; /* borrowed from the active zone */
     struct mux_fx_slot screen;
 
     /* Visual hold flags (never delay end/kill delivery). */
     bool detach_ready;
     bool close_hold;
 
-    /* The weather (mux_fx_weather.c): one sky entry a pane, by its id. */
-    struct sky sky;
-    char sky_id[SKY_PANES][ID_STR_LEN];
-    uint64_t sky_bytes[SKY_PANES]; /* the pane's output since the last tick */
-    int64_t sky_at;                /* the last tick; 0 while the weather is off */
+    char location[48];
+    struct bm_sky sky;
+    int64_t sky_at;
 
     /* The terminal's default colors (mux_fx_colors.c): from its answer to
      * OSC 10 and 11, or fx-bg; until then a guess. */
@@ -117,7 +122,7 @@ void mux_fx_skip_on_input(struct mux *m);
  * (mux_fx_weather.c). mux_fx_weather_due is when the next tick is due, or
  * -1 while the weather is off. */
 void mux_fx_before_feed(struct mux *m, struct pane *p, const char *buf, size_t len, struct mux_fx_pre_feed *pre);
-void mux_fx_after_feed(struct mux *m, struct pane *p, size_t len, struct mux_fx_pre_feed *pre);
+void mux_fx_after_feed(struct mux *m, struct pane *p, struct mux_fx_pre_feed *pre);
 void mux_fx_weather_tick(struct mux *m);
 int64_t mux_fx_weather_due(const struct mux *m);
 
@@ -140,7 +145,8 @@ void mux_fx_set_speed(struct mux *m, int percent, bool save);
 void mux_fx_start_pane_effect(struct mux *m, int kind);
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind);
 void mux_fx_stop_all(struct mux *m);
-void mux_fx_save_key(const char *key, const char *val);
+void mux_fx_save_key(struct mux *m, const char *key, const char *val);
+void mux_fx_sync_zone(struct mux *m);
 int mux_fx_active_pane_kind(const struct mux *m);
 
 /* Effects menu (prefix + e) and speed slider (prefix + p) in mux_fx_menu.c. */

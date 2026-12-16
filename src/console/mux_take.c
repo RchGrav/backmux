@@ -59,6 +59,20 @@ static int place_on_screen(const struct mux *m) {
     return -1;
 }
 
+/* Attach here keeps the destination. A mapped session brings its existing
+ * connection with it and leaves its previous slot free. */
+int mux_replace_pane(struct mux *m, struct pane *old, struct pane *next) {
+    int slot = mux_base_slot(m, old);
+    if (slot < 0 || old != m->active || !old->visible || next->ended) {
+        mux_notice(m, "The pane changed. Select it again.");
+        return -1;
+    }
+    if (old == next) return 0;
+    mux_base_remove(m, next);
+    mux_pane_let_go(m, old);
+    return mux_add_pane_at(m, next, slot);
+}
+
 int mux_take_place(struct mux *m, struct pane *np, struct pane *known) {
     if (known) {
         if (!known->visible) return mux_pull_place(m, known, mux_pull_slot(m));

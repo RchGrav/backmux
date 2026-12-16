@@ -31,7 +31,6 @@ use crate::acp::probe::{DiscoveredHarness, SignInState};
 use crate::acp::registry::{
     detect_registry_agents, load_registry_env_cancellable, resolve_home_dir, Platform,
 };
-use crate::acp::server_sandbox::SandboxSpawnFn;
 
 const START_KEY: &str = "start";
 
@@ -41,7 +40,6 @@ pub struct SetupState {
     pub first_run: Option<FirstRun>,
     pub wizard: Option<Wizard>,
     prefix_label: String,
-    sandbox_spawn: Option<SandboxSpawnFn>,
     pending_discovery: Option<PendingDiscovery>,
     pub(super) pending_reprobe: Option<PendingReprobe>,
     pending_registry: Option<(Receiver<Vec<WizardAgent>>, Arc<AtomicBool>)>,
@@ -73,7 +71,6 @@ impl SetupState {
         cwd: &Path,
         store_dir: Option<&Path>,
         prefix_label: String,
-        sandbox_spawn: Option<SandboxSpawnFn>,
         wake: Option<WakeSender>,
         resuming: bool,
     ) -> Self {
@@ -84,7 +81,6 @@ impl SetupState {
         };
         let mut state = Self::default();
         state.prefix_label = prefix.clone();
-        state.sandbox_spawn = sandbox_spawn.clone();
         state.wake = wake.clone();
         if resuming || settings.wizard.is_some()
             || settings.agents_off
@@ -98,7 +94,6 @@ impl SetupState {
         match spawn_discovery(
             cwd.to_path_buf(),
             store_dir.map(Path::to_path_buf),
-            sandbox_spawn,
             wake,
         ) {
             Ok(pending) => {
@@ -177,7 +172,6 @@ impl SetupState {
             previous_screen.clone(),
             argv,
             cwd,
-            self.sandbox_spawn.clone(),
             self.wake.clone(),
         ) {
             Ok(pending) => {

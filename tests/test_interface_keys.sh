@@ -264,13 +264,19 @@ expect host 'Ctrl-D'
 # A broker can see the terminal only while the user shares it.
 "$BM" send host '/view on' -k Enter
 expect host 'can see all panes'
-if [ "$(uname -s)" = Linux ]; then
-  bridge="$(find "$HOME" -name mcp.sock -print -quit)"
-  [ -S "$bridge" ] || fail "no operator MCP bridge"
-  request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backmux_view","arguments":{"mouse":"drag,59,20,46,20"}}}'
-  printf '%s\n' "$request" | "$BM" mcp --bridge "$bridge" >"$TMP/response"
-  "$BM" peek --mux >"$TMP/frame"
-  python3 - "$TMP/response" "$TMP/frame" <<'PY'
+mcp_cmd() {
+  rm -f "$TMP/response"
+  "$BM" send host "mcp-call $TMP/response $1" -k Enter
+  for _ in $(seq 1 80); do
+    [ -s "$TMP/response" ] && return 0
+    sleep 0.1
+  done
+  fail "mcp-call timed out waiting for $TMP/response: $("$BM" peek host)"
+}
+request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backmux_view","arguments":{"mouse":"drag,59,20,46,20"}}}'
+mcp_cmd "$request"
+"$BM" peek --mux >"$TMP/frame"
+python3 - "$TMP/response" "$TMP/frame" <<'PY'
 import base64, json, sys
 reply = json.load(open(sys.argv[1]))
 assert "result" in reply, reply.get("error")
@@ -280,25 +286,20 @@ assert base64.b64decode(image["data"], validate=True).startswith(b"\x89PNG\r\n\x
 row = open(sys.argv[2]).read().splitlines()[20]
 assert row[46] == "┃", row
 PY
-  "$BM" send host -k C-Space V
-  expect host 'Terminal access off'
-  printf '%s\n' "$request" | "$BM" mcp --bridge "$bridge" >"$TMP/response"
-  grep -q '/view on' "$TMP/response" || fail "revoked bridge still has access"
-  "$BM" send host '/view off' -k Enter
-  expect host '> /view off'
-  delegate='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"backmux_delegate","arguments":{"agent":"reviewer","message":"check-one","harness":"agy"}}}'
-  printf '%s\n' "$delegate" | "$BM" mcp --bridge "$bridge" >"$TMP/response"
-  grep -q 'Opened an interface pane' "$TMP/response" || fail "delegate: $(cat "$TMP/response")"
-  expect host 'check-one'
-  expect host 'Fake reply to [msg'
-  "$BM" send host '/exit' -k Enter
-  "$BM" wait host --idle 250 --timeout 3000 >/dev/null
-  "$BM" list | grep -Eq 'Running +reviewer$' || fail "closing a delegated pane stopped its broker"
-else
-  "$BM" send host '/view off' -k Enter
-  expect host '> /view off'
-  "$BM" send host '/exit' -k Enter
-fi
+"$BM" send host -k C-Space V
+expect host 'Terminal access off'
+mcp_cmd "$request"
+grep -q '/view on' "$TMP/response" || fail "revoked session still has access: $(cat "$TMP/response")"
+"$BM" send host '/view off' -k Enter
+expect host '> /view off'
+delegate='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"backmux_delegate","arguments":{"agent":"reviewer","message":"check-one","harness":"agy"}}}'
+mcp_cmd "$delegate"
+grep -q 'Opened an interface pane' "$TMP/response" || fail "delegate: $(cat "$TMP/response")"
+expect host 'check-one'
+expect host 'Fake reply to [msg'
+"$BM" send host '/exit' -k Enter
+"$BM" wait host --idle 250 --timeout 3000 >/dev/null
+"$BM" list | grep -Eq 'Running +reviewer$' || fail "closing a delegated pane stopped its broker"
 
 run_matrix 80 24
 run_matrix 120 40

@@ -29,20 +29,6 @@ Backmux ID and retains the program's exit status.
                      the Backmux process that restarts the program ends or
                      the 32-pipe limit closes their pipe.
   --detach-keys KEYS Set the terminal detach sequence.
-  --sandbox          Run the program in a sandbox (hides store/config/vault).
-                     For known CLI harnesses, adds skip-permission flags even
-                     without --policy unless a conflicting flag is present or
-                     a policy sets skip_permissions off.
   --policy NAME      Apply policy NAME from ~/.config/backmux/policies/
-                     (merges sandbox defaults; CLI flags override scalars).
-  -v, --volume HOST:PATH[:ro]
-                     With --sandbox, bind-mount HOST at PATH (:ro read-only).
-  --read-only        With --sandbox, keep filesystem and private HOME
-                     read-only except cwd, /tmp, writable -v, --tmpfs, and
-                     harness state.
-  --tmpfs PATH       With --sandbox, mount a private writable tmpfs at PATH.
-  --network MODE     With --sandbox, set network policy: default (built-in
-                     allow list), none, host, or a named network.
-  -p, --publish [HOSTIP:]HOSTPORT:PORT
-                     With --sandbox, forward HOSTIP:HOSTPORT (default
-                     127.0.0.1) to PORT inside the sandbox.
+                     (adds skip-permission flags for known CLI harnesses unless
+                     skip_permissions is off or a conflicting flag is present).

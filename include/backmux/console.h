@@ -57,7 +57,6 @@ struct backmux_console_options {
     /* Typed into the program once it runs (NULL: nothing): how recall
      * rebuilds a shell's workload inside the shell. */
     const char *initial_input;
-    const struct backmux_sandbox_cfg *sandbox;
     /* Write-time secret masker for --secret launches (owned by broker once started),
      * plus the ENV=NAME specs so the broker unsets them from its own environ after spawn. */
     struct bm_masker *secret_masker;
@@ -136,7 +135,7 @@ int backmux_console_exchange(const char *path, const char *request, size_t len, 
                              size_t *reply_len, struct backmux_control *control);
 
 /* Whether backmux's fallback is selected: BACKMUX_CONSOLE_TRANSPORT=fifo, or Unix
- * sockets are denied (some sandboxes refuse them). Only then do processes carry
+ * sockets are denied. Only then do processes carry
  * the cross-shell machinery (supervisor lock, -d control FIFO); otherwise the
  * original broker and blocking waiter run untouched. */
 bool backmux_console_fallback_selected(void);
@@ -242,9 +241,11 @@ bool backmux_console_was_refused(pid_t *by);
 /* Whether it found no console to connect to: the process's output had already
  * ended. Returns 3 and prints nothing then, as above. */
 bool backmux_console_was_gone(void);
-/* The person detached; names are the panes let go ("" for the process alone). */
+/* The person detached; names is the handed-back pane name ("" for the process alone). */
 bool backmux_console_was_detached(const char **names);
 void backmux_console_note_detached(const char *name);
+/* Whether the last attach left directly from the compositor TUI. */
+bool backmux_console_exited_tui(void);
 /* Whether the last attach received anything from the broker. */
 bool backmux_console_heard_output(void);
 

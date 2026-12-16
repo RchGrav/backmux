@@ -209,17 +209,12 @@ fn permissions_are_live_and_paths_are_never_request_arguments() {
     let mut h = Host::open(Config {
         session_id: ID.into(),
         caller_sandbox: CallerSandboxPolicy {
-            sandboxed: true,
             live_policy: Some(policy.clone()),
             ..Default::default()
         },
         ..config(dir.path())
     })
     .unwrap();
-    assert_eq!(
-        search(&mut h, "open", json!({"target":"abcdefabcdef"}))["error"]["code"],
-        "access_denied"
-    );
     let id = search(&mut h, "open", json!({"target":ID}))["data"]["id"].clone();
     let pending = h
         .prepare_read(

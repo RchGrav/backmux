@@ -7,7 +7,6 @@
 #include "backmux/platform.h"
 #include "backmux/remote.h"
 #include "backmux/runtime.h"
-#include "backmux/sandbox.h"
 #include "remote_internal.h"
 #include "backmux_core.h"
 
@@ -42,7 +41,7 @@
 
 static const char usage[] =
     "usage: backmux acp --attach <id>\n"
-    "       backmux acp --serve [--name <name>] [--agent <harness>] [--policy <name>] [--sandbox|--no-sandbox] [--stage] [--host <name>] [--cwd <dir>] [--vault] [--system-prompt <text>] [--secret ENV=NAME]... [--] [<command> [<args>...]]\n"
+    "       backmux acp --serve [--name <name>] [--agent <harness>] [--policy <name>] [--host <name>] [--cwd <dir>] [--vault] [--system-prompt <text>] [--secret ENV=NAME]... [--] [<command> [<args>...]]\n"
     "       backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]\n"
     "       backmux acp [--agent <harness>] [--session <id>] [--host <name>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]\n";
 
@@ -209,14 +208,13 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
     }
     const char *host = NULL, *cwd = NULL, *agent = NULL, *session_id = NULL, *attach_id = NULL, *name = NULL, *policy = NULL, *role = NULL;
     const char *system_prompt = NULL;
-    const char *add_dirs[BACKMUX_SANDBOX_MAX_MOUNTS];
+    const char *add_dirs[ACP_MAX_ADD_DIRS];
     int add_dir_count = 0;
     const char *refs[ACP_MAX_SECRET_REFS];
     int ref_count = 0;
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
-    bool use_vault = false, serve = false, stage = false;
-    int sandbox_mode = -1;
+    bool use_vault = false, serve = false;
     int at = 0;
     for (; at < argc && argv[at][0] == '-'; at++) {
         if (!strcmp(argv[at], "-h") || !strcmp(argv[at], "--help")) return BACKMUX_RC_SHOW_HELP;
@@ -240,13 +238,9 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             refs[ref_count++] = argv[at];
             continue;
         }
-        if (!strcmp(argv[at], "--stage")) { stage = true; continue; }
-        if (!strcmp(argv[at], "--vault") || !strcmp(argv[at], "--serve") ||
-            !strcmp(argv[at], "--sandbox") || !strcmp(argv[at], "--no-sandbox")) {
+        if (!strcmp(argv[at], "--vault") || !strcmp(argv[at], "--serve")) {
             if (!strcmp(argv[at], "--vault")) use_vault = true;
-            else if (!strcmp(argv[at], "--serve")) serve = true;
-            else if (!strcmp(argv[at], "--sandbox")) sandbox_mode = 1;
-            else sandbox_mode = 0;
+            else serve = true;
             continue;
         }
         if (!strncmp(argv[at], "--policy=", 9)) {
@@ -270,7 +264,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             return BACKMUX_EXIT_USAGE;
         }
         if (!strcmp(argv[at], "--add-dir") && at + 1 < argc) {
-            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+            if (add_dir_count >= ACP_MAX_ADD_DIRS) {
                 fprintf(stderr, "backmux: error: too many --add-dir entries\n");
                 return BACKMUX_EXIT_USAGE;
             }
@@ -278,7 +272,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             continue;
         }
         if (!strncmp(argv[at], "--add-dir=", 10)) {
-            if (add_dir_count >= BACKMUX_SANDBOX_MAX_MOUNTS) {
+            if (add_dir_count >= ACP_MAX_ADD_DIRS) {
                 fprintf(stderr, "backmux: error: too many --add-dir entries\n");
                 return BACKMUX_EXIT_USAGE;
             }
@@ -320,13 +314,13 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
         }
         const struct bm_broker_request request = {
             .name = name, .host = host, .cwd = cwd, .agent = agent, .policy = policy, .role = role,
-            .system_prompt = system_prompt, .sandbox_mode = sandbox_mode, .vault = use_vault, .stage = stage,
+            .system_prompt = system_prompt, .vault = use_vault,
             .refs = refs, .ref_count = ref_count, .dirs = add_dirs, .dir_count = add_dir_count,
             .argc = argc - at, .argv = argv + at,
         };
         return backmux_prepare_broker(inv, store, &request, start, NULL);
     }
-    if (stage || system_prompt || ref_count || name || policy || sandbox_mode != -1 || add_dir_count > 0) {
+    if (system_prompt || ref_count || name || policy || add_dir_count > 0) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }

@@ -129,6 +129,44 @@ void mux_manager_toggle(struct mux *m) {
     mux_manager_refresh(m, keep);
 }
 
+/* Only visible tagged rows participate, as for a cell toggle. The grid
+ * stays fixed between presses. The runtime checks protection again. */
+void mux_manager_delete(struct mux *m) {
+    struct mux_manager *g = m->manager;
+    bool confirm = g->removing;
+    g->removing = false;
+    bool all = mux_manager_tagged(g, g->items[g->selected].id);
+    size_t eligible = 0, skipped = 0, failed = 0, deleted = 0;
+    for (size_t i = 0; i < g->count; i++) {
+        const struct backmux_session_item *item = &g->items[i];
+        if (i != g->selected && !(all && mux_manager_tagged(g, item->id))) continue;
+        bool live = running(g->kinds[i]);
+        if (item->machine[0] || item->saved || (live && item->protected) ||
+            (item->log && item->log_protected) || (item->recording && item->recording_protected)) {
+            skipped++;
+            continue;
+        }
+        eligible++;
+        if (!confirm) continue;
+        int rc = bm_grid_delete(m->store, backmux_console_home(), item->id, item->has_record, live);
+        if (rc < 0) failed++;
+        else if (rc > 0) skipped++;
+        else {
+            deleted++;
+            mux_manager_tag(g, item->id, false);
+        }
+    }
+    if (!eligible) {
+        snprintf(g->status, sizeof(g->status), "Skipped %zu protected or linked rows.", skipped);
+    } else if (!confirm) {
+        g->removing = true;
+        snprintf(g->status, sizeof(g->status), "Del again to kill and erase %zu. Skipping %zu.", eligible, skipped);
+    } else {
+        snprintf(g->status, sizeof(g->status), "Deleted %zu. Skipped %zu. Failed %zu.", deleted, skipped, failed);
+        mux_manager_refresh(m, NULL);
+    }
+}
+
 bool mux_manager_grid_key(struct mux *m, const unsigned char *key, size_t len) {
     struct mux_manager *g = m->manager;
     if (!g->count) return false;

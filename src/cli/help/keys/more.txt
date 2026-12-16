@@ -17,13 +17,18 @@ SELECT AND MOVE WITH THE PREFIX
   Zoom follows the selected process or shell.
 
 SHELLS AND ZONES
+  Ctrl-Space h      Select a running session in Record Manager.
+                    Enter brings it to this pane and detaches the
+                    current process, which keeps running. Esc cancels.
+  Ctrl-Space b      Hide or show the bottom bar
+  Ctrl-Space f      Search the active pane's recording
+  Ctrl-Space V      Revoke the agent's screen and pointer access
   Ctrl-Space Enter  Open a shell in the first free subquad (A, D, B, C).
                     If the pane is full, try the next pane. If the zone
                     is full, try the next available zone.
   Ctrl-Space /      Open the interface in the same placement order.
   Ctrl-Space v      Send Ctrl-V to the active program. Programs with
                     image paste support read their own clipboard.
-  Ctrl-Space V      Stop sharing the terminal with the operator agent
   Ctrl-Space t      Open or close Terminal zones: arrows and 1-9 go
                     to a zone
   Ctrl-Space w      Open or close the Window Panel
@@ -33,10 +38,10 @@ SHELLS AND ZONES
                     Alt-3 and Alt-4 use a main process and two neighbors.
                     Alt-5 tiles four processes.
   Ctrl-Space =      Switch between equal and custom splits
-  Ctrl-Space z      Zoom: the active process alone, and back
-  Ctrl-Space Z      Open or close the zoom bar: Left and Right change the
-                    window width, Up and Down its height, 1 to 6 subquads;
-                    Esc closes it; drag its title bar to move it
+  Ctrl-Space z      Zoom the active pane or restore the previous view
+  Ctrl-Space Z      Open the zoom bar to show more or fewer panes.
+                    Left and Right change the width. Up and Down change
+                    the height. Press Esc to close the bar.
 
 THE RECORD MANAGER (Ctrl-Space r)
   Up/Down         Select a row
@@ -46,6 +51,9 @@ THE RECORD MANAGER (Ctrl-Space r)
                   and Recordings (kept), Keep Running
   Space           On the name: tag the row. On a cell: toggle it; on a
                   tagged row, toggle it on every tagged row
+  d, Delete       Press twice to kill and erase the row or tagged rows.
+                  Skip linked rows and rows with checked protections.
+                  Esc cancels deletion.
   Shift-Up/Down   Tag the rows from the last row tagged
   Ctrl-A          Tag every row shown; press again to untag them
   /               Filter the rows by name; @<machine> shows a linked
@@ -99,7 +107,7 @@ THE RECORD MANAGER (Ctrl-Space r)
   l  c            Link or unlink it; check what it runs
   o               Next color: blue, orange, purple, teal, red, green,
                   pink, brown
-  d               Remove it from the list; press d twice
+  d, Delete       Press twice to remove the machine from the list
   r               Rename it
 
 EDITOR PAGE (e in the Record Manager)

@@ -2,33 +2,29 @@
 //! for the durable headless ACP broker server (`backmux acp _serve`).
 
 use std::fmt;
-use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufReader, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Sender};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use crate::acp::agent_writer::AgentStdinWrite;
-use crate::acp::broker::{resolve_target, AcpBrokerConfig};
+use crate::acp::broker::{resolve_target, validate_remote_env, write_remote_env_preamble, AcpBrokerConfig};
 use crate::acp::client::AcpError;
 use crate::acp::event_log::EventLog;
+use crate::acp::harnesses::find_harness;
 use crate::acp::operator::{format_operator_location, validate_role};
+use crate::acp::pid_wait::wait_child_status;
 use crate::acp::policy::BrokerPolicy;
-use crate::acp::server::{run_broker_on_streams, BrokerEvent, BrokerStreamOptions};
+use crate::acp::server::BrokerStreamOptions;
 use crate::acp::server_client::MAX_CLIENT_QUEUE_BYTES;
-use crate::acp::server_sandbox::{
-    reject_pending_clients, spawn_agent_process, want_local_sandbox, SandboxSpawnFn,
-};
 use crate::acp::sock::{
     bind_unix_socket, broker_event_log_path, broker_socket_path, lock_broker,
 };
-use crate::acp::transport::resolve_backmux_bin;
-use crate::mcp::bridge::{CallerSandboxPolicy, McpBridgeHandle};
-#[cfg(not(target_os = "macos"))]
-use crate::mcp::bridge::SANDBOX_MCP_BRIDGE_SOCK;
-use crate::mcp::registry::McpRegistry;
+use crate::acp::transport::build_ssh_env_command;
 use crate::vault::mask::{MaskStream, SecretMasker};
 use crate::vault::Vault;
 
@@ -44,13 +40,6 @@ pub struct AcpServerConfig {
     pub role: Option<String>,
     pub command: Vec<String>,
     pub policy: BrokerPolicy,
-    /// `Some(true)` forces `--sandbox`, `Some(false)` forces `--no-sandbox`,
-    /// `None` follows `policy`'s `sandbox` setting.
-    pub sandbox: Option<bool>,
-    /// Policy name passed to the C sandbox launcher so sandbox options apply.
-    pub sandbox_policy_name: Option<String>,
-    /// Optional C sandbox child launcher callback (populated by `ffi_acp`).
-    pub sandbox_spawn: Option<SandboxSpawnFn>,
 }
 
 impl fmt::Debug for AcpServerConfig {
@@ -63,23 +52,154 @@ impl fmt::Debug for AcpServerConfig {
             .field("harness", &self.harness)
             .field("command", &self.command)
             .field("policy", &self.policy)
-            .field("sandbox", &self.sandbox)
-            .field("sandbox_policy_name", &self.sandbox_policy_name)
-            .field("has_sandbox_spawn", &self.sandbox_spawn.is_some())
             .finish()
     }
 }
 
+struct AgentProcess(Child);
+
+impl AgentProcess {
+    #[cfg(unix)]
+    fn terminate(&self) {
+        let pid = self.0.id() as libc::pid_t;
+        if pid > 0 {
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn terminate(&self) {}
+
+    fn wait_status(&mut self, timeout: Duration) -> (Option<i32>, Option<i32>) {
+        wait_child_status(&mut self.0, timeout)
+    }
+}
+
+/// Delivers a startup refusal cleanly to any client already queued on
+/// `listener`, shuts down the write half, and drains pending client input for
+/// a short bounded window so closing the socket never sends `ECONNRESET`.
+pub(crate) fn reject_pending_clients(listener: &UnixListener, error: &AcpError) {
+    let (code, message) = error.startup_error();
+    let _ = listener.set_nonblocking(true);
+    for _ in 0..16 {
+        let Ok((mut stream, _)) = listener.accept() else {
+            break;
+        };
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(150)));
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(150)));
+        let mut req_buf = [0u8; 4096];
+        let mut req_id = serde_json::json!(1);
+        if let Ok(n) = stream.read(&mut req_buf) {
+            if let Ok(text) = std::str::from_utf8(&req_buf[..n]) {
+                if let Some(first) = text.lines().next() {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(first) {
+                        if let Some(id) = val.get("id") {
+                            req_id = id.clone();
+                        }
+                    }
+                }
+            }
+        }
+        let line = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": { "code": code, "message": message }
+        })
+        .to_string();
+        let _ = stream.write_all(line.as_bytes());
+        let _ = stream.write_all(b"\n");
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Write);
+        let deadline = Instant::now() + Duration::from_millis(150);
+        let mut sink = [0u8; 1024];
+        while Instant::now() < deadline {
+            match stream.read(&mut sink) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+    }
+}
+
+fn spawn_agent_process(
+    config: &AcpServerConfig,
+    argv: &[String],
+    env_pairs: &[(String, String)],
+) -> Result<(AgentProcess, std::process::ChildStdin, Box<dyn Read + Send>, Box<dyn Read + Send>), AcpError> {
+    let mut cmd = if let Some(host) = &config.host {
+        validate_remote_env(env_pairs)?;
+        let remote_harness = if config.command.is_empty() {
+            config
+                .harness
+                .as_deref()
+                .map(|h| find_harness(h).map_or(h, |s| s.name))
+        } else {
+            None
+        };
+        build_ssh_env_command(
+            host,
+            argv,
+            config.cwd.as_deref(),
+            env_pairs.len(),
+            remote_harness,
+        )?
+    } else {
+        let mut local = Command::new(&argv[0]);
+        local.args(&argv[1..]);
+        if let Some(dir) = &config.cwd {
+            local.current_dir(dir);
+        }
+        for (k, v) in env_pairs {
+            local.env(k, v);
+        }
+        local
+    };
+
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| AcpError::Io(format!("failed to spawn ACP target: {e}")))?;
+
+    let mut agent_stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| AcpError::Io("agent stdin unavailable".to_string()))?;
+    if config.host.is_some() && !env_pairs.is_empty() {
+        write_remote_env_preamble(&mut agent_stdin, env_pairs)?;
+    }
+    let agent_stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| AcpError::Io("agent stdout unavailable".to_string()))?;
+    let agent_stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| AcpError::Io("agent stderr unavailable".to_string()))?;
+
+    Ok((
+        AgentProcess(child),
+        agent_stdin,
+        Box::new(agent_stdout),
+        Box::new(agent_stderr),
+    ))
+}
+
 /// Takes the broker lock, binds `<store_dir>/console/<id>.acp.sock`, opens
-/// the masked `0600` event log, spawns a harness child (sandboxed locally when
-/// enabled, falling back safely to unsandboxed + `Ask` if the sandbox cannot
-/// start, or over `--host`), and serves clients until the harness exits.
+/// the masked `0600` event log, spawns the harness child (locally or over
+/// `--host`), and serves clients until the harness exits.
 pub fn run_acp_server(config: &AcpServerConfig, vault: Option<&Vault>) -> Result<Option<i32>, AcpError> {
     run_with_credentials(config, vault, &[], None)
 }
 
 pub(crate) fn run_with_credentials(
-    config: &AcpServerConfig, vault: Option<&Vault>, refs: &[&str],
+    config: &AcpServerConfig,
+    vault: Option<&Vault>,
+    refs: &[&str],
     system_prompt: Option<String>,
 ) -> Result<Option<i32>, AcpError> {
     validate_role(config.role.as_deref())?;
@@ -96,34 +216,56 @@ pub(crate) fn run_with_credentials(
         command: config.command.clone(),
     };
     let route = if config.command.first().is_some_and(|a| a == "@backmux-route") {
-        if config.host.is_some() || config.command.len()!=2 || !refs.is_empty() {
-            return Err(AcpError::Protocol("Routed sessions require a local harness without secret overrides.".into()));
+        if config.host.is_some() || config.command.len() != 2 || !refs.is_empty() {
+            return Err(AcpError::Protocol(
+                "Routed sessions require a local harness without secret overrides.".into(),
+            ));
         }
-        Some(serde_json::from_str::<crate::bmux::gateway::Route>(&config.command[1])
-            .map_err(|_| AcpError::Protocol("Invalid model route.".into()))?)
-    } else { None };
+        Some(
+            serde_json::from_str::<crate::bmux::gateway::Route>(&config.command[1])
+                .map_err(|_| AcpError::Protocol("Invalid model route.".into()))?,
+        )
+    } else {
+        None
+    };
     let (mut argv, mut env_pairs) = if route.is_some() {
         let home = crate::acp::registry::resolve_home_dir().map_err(AcpError::Protocol)?;
-        crate::acp::registry::resolve_installed_agent(config.harness.as_deref().unwrap_or(""), &std::env::var("PATH").unwrap_or_default(), &home)
-            .ok_or_else(|| AcpError::Protocol("Install the selected ACP adapter first.".into()))?
-    } else { resolve_target(&broker_cfg, vault)? };
+        crate::acp::registry::resolve_installed_agent(
+            config.harness.as_deref().unwrap_or(""),
+            &std::env::var("PATH").unwrap_or_default(),
+            &home,
+        )
+        .ok_or_else(|| AcpError::Protocol("Install the selected ACP adapter first.".into()))?
+    } else {
+        resolve_target(&broker_cfg, vault)?
+    };
     for mapping in refs {
-        let (key, name) = mapping.split_once('=')
+        let (key, name) = mapping
+            .split_once('=')
             .ok_or_else(|| AcpError::Protocol("Use ENV=NAME for a credential.".into()))?;
-        if key.is_empty() || key.starts_with("BACKMUX_") || !key.bytes().enumerate().all(|(i,b)| {
-            b == b'_' || b.is_ascii_alphabetic() || i > 0 && b.is_ascii_digit()
-        }) {
+        if key.is_empty()
+            || key.starts_with("BACKMUX_")
+            || !key.bytes().enumerate().all(|(i, b)| {
+                b == b'_' || b.is_ascii_alphabetic() || i > 0 && b.is_ascii_digit()
+            })
+        {
             return Err(AcpError::Protocol("Invalid harness environment variable.".into()));
         }
-        let value = vault.and_then(|v| v.get(name))
+        let value = vault
+            .and_then(|v| v.get(name))
             .ok_or_else(|| AcpError::Protocol(format!("No vault credential for {key}.")))?;
         env_pairs.retain(|(var, _)| var != key);
         env_pairs.push((key.to_owned(), value.to_owned()));
     }
-    if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) { env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string())); }
+    if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) {
+        env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string()));
+    }
     let masker = match vault {
         Some(v) => Arc::new(v.masker().map_err(|e| AcpError::Protocol(e.to_string()))?),
-        None => Arc::new(SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).map_err(|e| AcpError::Protocol(e.to_string()))?),
+        None => Arc::new(
+            SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>())
+                .map_err(|e| AcpError::Protocol(e.to_string()))?,
+        ),
     };
     let _lock = lock_broker(&sock_path, &config.id)?;
     let listener = bind_unix_socket(&sock_path)?;
@@ -132,70 +274,34 @@ pub(crate) fn run_with_credentials(
         let _ = std::fs::remove_file(&sock_path);
         e
     };
-    let event_log = EventLog::open_latest_segment(&log_path, Arc::clone(&masker)).map_err(remove_sock)?;
+    let event_log =
+        EventLog::open_latest_segment(&log_path, Arc::clone(&masker)).map_err(remove_sock)?;
     let effective_cwd = match (&config.cwd, &config.host) {
         (Some(dir), _) => dir.clone(),
         (None, Some(host)) => super::transport::remote_directory(host).map_err(remove_sock)?,
-        _ => std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "/".to_string()),
+        _ => std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "/".to_string()),
     };
 
     let shared_policy = Arc::new(Mutex::new(config.policy.clone()));
-    let mut mcp_bridge = if want_local_sandbox(config) && config.sandbox_spawn.is_some() {
-        let bin = resolve_backmux_bin(config.backmux_bin.as_deref(), None)
-            .unwrap_or_else(|| "backmux".to_string());
-        let vp = config.store_dir.join("vault");
-        let vault_path = vp.exists().then_some(vp);
-        let launch_policy_name = config.sandbox_policy_name.clone().or_else(|| match &config.policy {
-            BrokerPolicy::Named(spec) => Some(spec.name.clone()),
-            _ => None,
-        });
-        let caller_sandbox = CallerSandboxPolicy {
-            sandboxed: true,
-            operator: crate::acp::operator::is_operator_role(config.role.as_deref()),
-            launch_policy_name,
-            live_policy: Some(Arc::clone(&shared_policy)),
-            cwd: Some(PathBuf::from(&effective_cwd)),
-            delegated_ids: Default::default(),
-        };
-        Some(
-            McpBridgeHandle::start(
+    let gateway = route
+        .as_ref()
+        .map(|route| {
+            crate::bmux::gateway::harness::attach(
                 &config.store_dir,
                 &config.id,
-                bin,
-                McpRegistry::default_path(),
-                vault_path,
-                caller_sandbox,
+                config.harness.as_deref().unwrap_or(""),
+                config.backmux_bin.as_deref(),
+                route.clone(),
+                &mut argv,
+                &mut env_pairs,
             )
-            .map_err(|e| remove_sock(AcpError::Io(format!("failed to start MCP bridge: {e}"))))?,
-        )
-    } else {
-        None
-    };
-    let bridge_dir_str = mcp_bridge
-        .as_ref()
-        .map(|b| b.host_dir().to_string_lossy().into_owned());
-
-    let gateway = route.as_ref().map(|route| crate::bmux::gateway::harness::attach(
-        &config.store_dir, &config.id, config.harness.as_deref().unwrap_or(""),
-        config.backmux_bin.as_deref(), bridge_dir_str.as_deref(), route.clone(), &mut argv, &mut env_pairs,
-    )).transpose().map_err(|e|remove_sock(AcpError::Protocol(e)))?;
-    let spawned =
-        spawn_agent_process(config, &argv, &env_pairs, bridge_dir_str.as_deref()).map_err(remove_sock)?;
-    *shared_policy.lock().unwrap_or_else(|e| e.into_inner()) = spawned.effective_policy.clone();
-    if !spawned.sandboxed {
-        mcp_bridge = None;
-    }
-    #[cfg(target_os = "macos")]
-    let mcp_bridge_sock = mcp_bridge
-        .as_ref()
-        .map(|b| b.sock_path().to_string_lossy().into_owned());
-    #[cfg(not(target_os = "macos"))]
-    let mcp_bridge_sock = mcp_bridge
-        .as_ref()
-        .map(|_| SANDBOX_MCP_BRIDGE_SOCK.to_string());
-    let agent_stdin = spawned.stdin;
-    let agent_stdout = spawned.stdout;
-    let agent_stderr = spawned.stderr;
+        })
+        .transpose()
+        .map_err(|e| remove_sock(AcpError::Protocol(e)))?;
+    let (process, agent_stdin, agent_stdout, agent_stderr) =
+        spawn_agent_process(config, &argv, &env_pairs).map_err(remove_sock)?;
 
     let stderr_masker = Arc::clone(&masker);
     let stderr_tail = Arc::new(Mutex::new(String::new()));
@@ -243,7 +349,7 @@ pub(crate) fn run_with_credentials(
 
     let exit_slot = Arc::new(Mutex::new((None, None)));
     let exit_slot_cb = Arc::clone(&exit_slot);
-    let proc_slot = Arc::new(Mutex::new(Some(spawned.process)));
+    let proc_slot = Arc::new(Mutex::new(Some(process)));
     let proc_cb = Arc::clone(&proc_slot);
     let proc_hs = Arc::clone(&proc_slot);
     let exit_hs = Arc::clone(&exit_slot);
@@ -259,7 +365,14 @@ pub(crate) fn run_with_credentials(
     #[cfg(not(unix))]
     let sig_ready_tx = None;
 
-    let op_loc = format_operator_location(config.host.as_deref(), if config.host.is_some() { config.cwd.as_deref() } else { Some(&effective_cwd) });
+    let op_loc = format_operator_location(
+        config.host.as_deref(),
+        if config.host.is_some() {
+            config.cwd.as_deref()
+        } else {
+            Some(&effective_cwd)
+        },
+    );
     let opts = BrokerStreamOptions {
         backmux_bin: config.backmux_bin.clone(),
         host: config.host.clone(),
@@ -282,14 +395,10 @@ pub(crate) fn run_with_credentials(
             *exit_slot_cb.lock().unwrap_or_else(|e| e.into_inner()) = status;
             status
         })),
-        policy: spawned.effective_policy,
+        policy: config.policy.clone(),
         home_dir,
-        sandboxed: spawned.sandboxed,
-        mcp_bridge_sock,
         shared_policy: Some(shared_policy),
         on_handshake_failed: Some(Box::new(move || {
-            // Terminate & reap the agent first with a short bound so a harness
-            // that keeps stderr open cannot hang broker shutdown.
             if let Some(p) = proc_hs.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 p.terminate();
                 let st = p.wait_status(Duration::from_millis(500));
@@ -318,7 +427,6 @@ pub(crate) fn run_with_credentials(
     );
     #[cfg(unix)]
     drop(sig_guard);
-    drop(mcp_bridge);
 
     let mut remaining = proc_slot.lock().unwrap_or_else(|e| e.into_inner());
     let (code, sig) = {
@@ -340,197 +448,23 @@ pub(crate) fn run_with_credentials(
     Ok(code.or_else(|| sig.map(|s| 128 + s)))
 }
 
-/// Handle for a background broker started by `spawn_broker_on_streams`.
-pub struct BrokerHandle {
-    pub shutdown_tx: Sender<BrokerEvent>,
-    pub socket_path: PathBuf,
-    pub event_log_path: PathBuf,
-    join_handle: JoinHandle<Result<(), AcpError>>,
-}
-
-impl BrokerHandle {
-    pub fn shutdown_and_join(self) -> Result<(), AcpError> {
-        let _ = self.shutdown_tx.send(BrokerEvent::Shutdown);
-        self.join_handle
-            .join()
-            .map_err(|_| AcpError::Protocol("ACP broker thread panicked".to_string()))?
+#[cfg(test)]
+#[test]
+fn queued_clients_receive_the_original_startup_error() {
+    use std::os::unix::net::UnixStream;
+    let tmp = tempfile::tempdir().unwrap();
+    let socket = tmp.path().join("broker");
+    let listener = UnixListener::bind(&socket).unwrap();
+    for (err, expected) in [
+        (AcpError::Protocol("Cannot open the gateway.".into()), -32603),
+        (AcpError::Rpc { code: -32000, message: "Authentication required".into() }, -32000),
+    ] {
+        let mut client = UnixStream::connect(&socket).unwrap();
+        client.write_all(b"{\"id\":42}\n").unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        reject_pending_clients(&listener, &err);
+        let reply: serde_json::Value = serde_json::from_reader(client).unwrap();
+        assert_eq!(reply["id"], 42);
+        assert_eq!(reply["error"]["code"], expected);
     }
-
-    pub fn join(self) -> Result<(), AcpError> {
-        self.join_handle
-            .join()
-            .map_err(|_| AcpError::Protocol("ACP broker thread panicked".to_string()))?
-    }
-}
-
-/// Spawns `run_broker_on_streams` on a background thread. When `early_accept` is
-/// false, waits until the initial agent handshake completes; when true, returns
-/// as soon as the socket accept loop is running (before `initialize` finishes).
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_broker_on_streams_ex<R, W>(
-    agent_in: R,
-    agent_out: W,
-    socket_path: PathBuf,
-    event_log_path: PathBuf,
-    masker: Arc<SecretMasker>,
-    backmux_bin: Option<String>,
-    broker_id: String,
-    cwd: String,
-    early_accept: bool,
-) -> Result<BrokerHandle, AcpError>
-where
-    R: BufRead + Send + 'static,
-    W: AgentStdinWrite,
-{
-    let home_dir = crate::acp::registry::resolve_home_dir().unwrap_or_default();
-    spawn_broker_on_streams_inner(
-        agent_in,
-        agent_out,
-        socket_path,
-        event_log_path,
-        masker,
-        backmux_bin,
-        broker_id,
-        cwd,
-        early_accept,
-        BrokerPolicy::Ask,
-        home_dir,
-        false,
-    )
-}
-
-/// Like `spawn_broker_on_streams`, with an explicit `BrokerPolicy`, `home_dir`,
-/// and `sandboxed` flag (for broker policy unit tests).
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_broker_on_streams_with_policy<R, W>(
-    agent_in: R,
-    agent_out: W,
-    socket_path: PathBuf,
-    event_log_path: PathBuf,
-    masker: Arc<SecretMasker>,
-    backmux_bin: Option<String>,
-    broker_id: String,
-    cwd: String,
-    policy: BrokerPolicy,
-    home_dir: PathBuf,
-    sandboxed: bool,
-) -> Result<BrokerHandle, AcpError>
-where
-    R: BufRead + Send + 'static,
-    W: AgentStdinWrite,
-{
-    spawn_broker_on_streams_inner(
-        agent_in,
-        agent_out,
-        socket_path,
-        event_log_path,
-        masker,
-        backmux_bin,
-        broker_id,
-        cwd,
-        false,
-        policy,
-        home_dir,
-        sandboxed,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_broker_on_streams_inner<R, W>(
-    agent_in: R,
-    agent_out: W,
-    socket_path: PathBuf,
-    event_log_path: PathBuf,
-    masker: Arc<SecretMasker>,
-    backmux_bin: Option<String>,
-    broker_id: String,
-    cwd: String,
-    early_accept: bool,
-    policy: BrokerPolicy,
-    home_dir: PathBuf,
-    sandboxed: bool,
-) -> Result<BrokerHandle, AcpError>
-where
-    R: BufRead + Send + 'static,
-    W: AgentStdinWrite,
-{
-    let lock = lock_broker(&socket_path, &broker_id)?;
-    let listener = bind_unix_socket(&socket_path)?;
-    let event_log = match EventLog::open_latest_segment(&event_log_path, Arc::clone(&masker)) {
-        Ok(log) => log,
-        Err(e) => {
-            let _ = fs::remove_file(&socket_path);
-            return Err(e);
-        }
-    };
-    let (ready_tx, ready_rx) = mpsc::channel();
-    let sp = socket_path.clone();
-    let store_dir = socket_path
-        .parent()
-        .and_then(|p| p.parent())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."));
-    let opts = BrokerStreamOptions {
-        backmux_bin,
-        host: None,
-        store_dir,
-        broker_id,
-        cwd: cwd.clone(),
-        role: None,
-        operator_location: format_operator_location(None, Some(&cwd)),
-        system_prompt: None,
-        max_client_queue_bytes: MAX_CLIENT_QUEUE_BYTES,
-        ready_tx: Some(ready_tx),
-        notify_ready_before_handshake: early_accept,
-        on_agent_eof: None,
-        policy,
-        home_dir,
-        sandboxed,
-        mcp_bridge_sock: None,
-        shared_policy: None,
-        on_handshake_failed: None,
-    };
-    let join_handle = thread::spawn(move || {
-        let _lock = lock;
-        run_broker_on_streams(agent_in, agent_out, listener, sp, event_log, masker, opts)
-    });
-    let shutdown_tx = ready_rx.recv().map_err(|_| {
-        AcpError::Protocol("ACP broker exited before completing initial handshake".to_string())
-    })?;
-    Ok(BrokerHandle {
-        shutdown_tx,
-        socket_path,
-        event_log_path,
-        join_handle,
-    })
-}
-
-/// Spawns `run_broker_on_streams` on a background thread and waits until the
-/// initial agent handshake completes and the broker is accepting clients.
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_broker_on_streams<R, W>(
-    agent_in: R,
-    agent_out: W,
-    socket_path: PathBuf,
-    event_log_path: PathBuf,
-    masker: Arc<SecretMasker>,
-    backmux_bin: Option<String>,
-    broker_id: String,
-    cwd: String,
-) -> Result<BrokerHandle, AcpError>
-where
-    R: BufRead + Send + 'static,
-    W: AgentStdinWrite,
-{
-    spawn_broker_on_streams_ex(
-        agent_in,
-        agent_out,
-        socket_path,
-        event_log_path,
-        masker,
-        backmux_bin,
-        broker_id,
-        cwd,
-        false,
-    )
 }

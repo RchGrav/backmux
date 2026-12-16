@@ -34,7 +34,7 @@ impl Config {
         if verb.is_empty() || BASIC.contains(&verb) {
             return true;
         }
-        if matches!(verb, "sandbox" | "network") {
+        if verb == "policy" {
             return self.admin();
         }
         if self.caller_sandbox.operator
@@ -46,7 +46,6 @@ impl Config {
             return true;
         }
         self.control
-            && !self.caller_sandbox.sandboxed
             && self.verbs.iter().any(|v| v == verb)
             && !matches!(
                 verb,
@@ -127,15 +126,9 @@ impl Config {
                     a.split('=').next().unwrap(),
                     "--secret"
                         | "--policy"
-                        | "--sandbox"
-                        | "--no-sandbox"
-                        | "--network"
-                        | "--net"
                         | "-p"
                         | "-v"
                         | "--volume"
-                        | "--tmpfs"
-                        | "--read-only"
                         | "--publish"
                         | "--dangerously-skip-permissions"
                         | "--permission-mode"
@@ -146,12 +139,7 @@ impl Config {
                 ));
             }
         }
-        super::bridge_guard::check_bridge_call_scope(
-            &self.backmux_bin,
-            args,
-            &self.session_id,
-            &self.caller_sandbox,
-        )
+        Ok(())
     }
 
     pub(super) fn action(&self, name: &str) -> Result<&'static Value, Error> {
@@ -167,6 +155,9 @@ impl Config {
             return Err(invalid("Selecting a machine requires a control session."));
         }
         super::validation::verify(name, &action["inputSchema"], args)?;
+        if name == "agent.start" && args.get("policy").is_some() && !self.admin() {
+            return Err(invalid("Selecting a policy requires system administration."));
+        }
         if matches!(name, "message.send" | "agent.delegate") {
             self.validate_delivery(name, args)?;
         }
@@ -267,7 +258,13 @@ impl Config {
                 .unwrap()
                 .remove("machine");
         }
-        if a["name"] == "agent.delegate" && (!self.control || self.caller_sandbox.sandboxed) {
+        if a["name"] == "agent.start" && !self.admin() {
+            schema["properties"]
+                .as_object_mut()
+                .unwrap()
+                .remove("policy");
+        }
+        if a["name"] == "agent.delegate" && !self.control {
             let properties = schema["properties"].as_object_mut().unwrap();
             properties.remove("cwd");
             properties.remove("host");

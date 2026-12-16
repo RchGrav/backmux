@@ -137,8 +137,6 @@ pub struct StatusState {
     pub agents_off: bool,
     /// Active non-interactive permission policy (`skipping permissions` or `policy: <name>`).
     pub policy: Option<StatusPolicy>,
-    /// Whether the attached agent is running inside a sandbox.
-    pub sandboxed: Option<bool>,
     /// Transient exit confirmation hint (e.g. "Press Ctrl-C again to exit").
     pub exit_hint: Option<String>,
     pub api_status: Option<String>,
@@ -151,7 +149,6 @@ impl Default for StatusState {
             agent: None,
             agents_off: false,
             policy: None,
-            sandboxed: None,
             exit_hint: None,
             api_status: None,
         }
@@ -198,7 +195,7 @@ impl StatusState {
         }
     }
 
-    /// Formats the left-side session state label, including policy and sandbox badges.
+    /// Formats the left-side session state label, including policy badges.
     pub fn left_text(&self) -> String {
         self.left_line(usize::MAX).to_string()
     }
@@ -213,13 +210,6 @@ impl StatusState {
         if self.agents_off {
             return Line::styled(truncate_width(&base, width), dim);
         }
-        let sandbox = self.sandboxed.map(|on| {
-            if on {
-                Span::styled("sandboxed", Style::new().fg(Color::Green))
-            } else {
-                Span::styled("not sandboxed", Style::new().fg(Color::Yellow))
-            }
-        });
         let mut policy = match &self.policy {
             Some(StatusPolicy::AllowAll) => Some(Span::styled("skipping permissions", warn)),
             Some(StatusPolicy::Named(name)) => Some(Span::styled(
@@ -228,17 +218,15 @@ impl StatusState {
             )),
             None => None,
         };
-        let reserve = sandbox.as_ref().map_or(0, |s| s.width() + 3);
         if let Some(p) = &policy {
-            let desired = display_width(&base) + p.width() + 3 + reserve;
+            let desired = display_width(&base) + p.width() + 3;
             if desired > width && matches!(self.policy, Some(StatusPolicy::Named(_))) {
                 policy = None;
             } else if desired > width {
                 policy = Some(Span::styled("allow-all", warn));
             }
         }
-        let badges = [policy, sandbox];
-        let reserved: usize = badges.iter().flatten().map(|s| s.width() + 3).sum();
+        let reserved = policy.as_ref().map_or(0, |s| s.width() + 3);
         if display_width(&base) + reserved > width && reserved + 4 <= width {
             if let Some((state, _)) = base.split_once(" · ") {
                 base = state.to_string();
@@ -246,7 +234,7 @@ impl StatusState {
             base = truncate_width(&base, width - reserved);
         }
         let mut line = Line::styled(truncate_width(&base, width), dim);
-        for badge in badges.into_iter().flatten() {
+        if let Some(badge) = policy {
             if line.width() + 3 + badge.width() <= width {
                 line.push_span(Span::styled(" · ", dim));
                 line.push_span(badge);
@@ -282,7 +270,7 @@ pub fn render_status_line(frame: &mut Frame<'_>, area: Rect, status: &StatusStat
     let mut line = status.left_line(width);
     if let Some(agent) = &status.agent {
         // When the default policy consumes the last few columns, prefer the
-        // provider or remote host. Keep the role and sandbox state intact.
+        // provider or remote host. Keep the role intact.
         let identity = agent.provider.as_deref().or(agent.machine.as_deref());
         if let Some(identity) = identity.filter(|_| {
             status.exit_hint.is_none() && status.api_status.is_none()
@@ -341,13 +329,12 @@ mod tests {
             }),
             agents_off: false,
             policy: Some(StatusPolicy::AllowAll),
-            sandboxed: Some(false),
             exit_hint: None,
             api_status: None,
         };
         assert_eq!(
             s.left_text(),
-            "idle · controller · skipping permissions · not sandboxed"
+            "idle · controller · skipping permissions"
         );
         assert_eq!(
             s.right_text(),
@@ -367,34 +354,38 @@ mod tests {
             }),
             agents_off: false,
             policy: Some(StatusPolicy::Named("strict".into())),
-            sandboxed: Some(true),
             exit_hint: None,
             api_status: None,
         };
         assert_eq!(
             named.left_text(),
-            "running · watching · policy: strict · sandboxed"
+            "running · watching · policy: strict"
         );
         assert_eq!(named.right_text(), "codex · thinking: low");
         assert_eq!(
-            named.left_line(34).to_string(),
-            "running · watching · sandboxed"
+            named.left_line(22).to_string(),
+            "running · watching"
         );
         assert_eq!(
-            s.left_line(40).to_string(),
-            "idle · allow-all · not sandboxed"
+            s.left_line(24).to_string(),
+            "idle · allow-all"
         );
     }
 
     #[test]
-    fn compact_status_preserves_background_work_and_access() {
-        let status=StatusState {
-            session:SessionState::Background{controlling:true,count:1},
-            sandboxed:Some(false),..Default::default()
+    fn compact_status_preserves_background_work_and_policy() {
+        let status = StatusState {
+            session: SessionState::Background { controlling: true, count: 1 },
+            policy: Some(StatusPolicy::AllowAll),
+            ..Default::default()
         };
-        for w in [34,48,80] {
-            let text=status.left_line(w).to_string();
-            assert!(text.contains("1 in background")&&text.contains("not sandboxed"), "{text}");
+        for w in [30, 48, 80] {
+            let text = status.left_line(w).to_string();
+            assert!(
+                text.contains("1 in background")
+                    && (text.contains("allow-all") || text.contains("skipping permissions")),
+                "{text}"
+            );
         }
     }
 

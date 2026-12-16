@@ -272,7 +272,7 @@ impl Runner<'_> {
     }
 
     pub(super) fn system_allowed(&self) -> bool {
-        self.config.system_processes && !self.config.caller_sandbox.sandboxed
+        self.config.system_processes
     }
 
     fn lookup<T>(
@@ -359,9 +359,6 @@ impl Runner<'_> {
         let (mut record, system) = self
             .lookup_scoped(source, target, |dir| source.read(dir, target))
             .map_err(error)?;
-        if self.config.caller_sandbox.sandboxed && target != record.observed.id.id() {
-            self.authorize_process(verb, record.observed.id.id())?;
-        }
         if let (Some(masker), Some(name)) = (self.masker, &mut record.observed.name) {
             *name = masker.mask_str(name);
         }
@@ -399,9 +396,6 @@ impl Runner<'_> {
                 }
                 Err(e) => return Err(query_error(e)),
             };
-        if self.config.caller_sandbox.sandboxed {
-            self.authorize_process("ports", record.observed.id.id())?;
-        }
         if let Some(mask) = self.masker {
             for port in &mut ports {
                 *port = mask.mask_str(port);
@@ -422,17 +416,6 @@ impl Runner<'_> {
             return Ok(None);
         };
         self.config.check(&["list".into()]).map_err(denied)?;
-        let caller = &self.config.caller_sandbox;
-        let allowed = (caller.sandboxed && !caller.operator)
-            .then(|| {
-                super::bridge_guard::allowed_ids(
-                    &self.config.backmux_bin,
-                    &self.config.session_id,
-                    caller,
-                )
-            })
-            .transpose()
-            .map_err(denied)?;
         let user_only = !self.system_allowed() && unsafe { libc::geteuid() } == 0;
         let scope = match x["store"].as_str() {
             Some("system" | "both") if user_only => {
@@ -454,7 +437,7 @@ impl Runner<'_> {
                 scope,
                 x["all"] == true,
                 x["name"].as_str(),
-                allowed.as_deref(),
+                None,
             )
             .map_err(error)?;
         let mut data = serde_json::json!({"records":records});
@@ -485,9 +468,8 @@ impl Runner<'_> {
             return Ok(None);
         };
         self.authorize_process(verb, target)?;
-        let view = match (verb, self.config.caller_sandbox.sandboxed) {
-            ("inspect", true) => ProcessView::InspectMasked,
-            ("inspect", false) => ProcessView::Inspect,
+        let view = match verb {
+            "inspect" => ProcessView::Inspect,
             _ => ProcessView::Info,
         };
         let (observed, mut data) = self
@@ -495,9 +477,6 @@ impl Runner<'_> {
                 source.details_with_identity(dir, target, view)
             })
             .map_err(query_error)?;
-        if self.config.caller_sandbox.sandboxed {
-            self.authorize_process(verb, data["id"].as_str().unwrap_or(""))?;
-        }
         if let Some(mask) = self.masker {
             mask_json_value(&mut data, mask);
         }
