@@ -22,7 +22,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::acp::protocol::{JsonRpcRequest, JsonRpcResponse};
-use crate::api::{self, native, CallerSandboxPolicy, PendingRead};
+use crate::api::{self, native, CallerScope, PendingRead};
 use crate::mcp::discovery::{
     tools_for, exposed_tools, handle_describe, handle_exposed_call,
     render_catalog, text_result,
@@ -46,10 +46,9 @@ pub struct McpServerConfig {
     pub backmux_bin: String,
     pub verbs: Vec<String>,
     pub control: bool,
-    pub sandbox_admin: bool,
     pub store_dir: PathBuf,
-    /// Host-enforced caller scope and policy constraints.
-    pub caller_sandbox: CallerSandboxPolicy,
+    /// Host-supplied caller context.
+    pub caller: CallerScope,
 }
 
 impl Default for McpServerConfig {
@@ -61,10 +60,9 @@ impl Default for McpServerConfig {
             expose: Vec::new(),
             verbs: Vec::new(),
             store_dir: Default::default(),
-            control: false,
-            sandbox_admin: false,
+            control: true,
             backmux_bin: "backmux".to_string(),
-            caller_sandbox: CallerSandboxPolicy::default(),
+            caller: CallerScope::default(),
         }
     }
 }
@@ -96,8 +94,7 @@ impl McpServer {
             backmux_bin: config.backmux_bin,
             verbs: config.verbs,
             control: config.control,
-            sandbox_admin: config.sandbox_admin,
-            caller_sandbox: config.caller_sandbox,
+            caller: config.caller,
         })?;
         Ok(Self {
             host,
@@ -217,10 +214,12 @@ impl McpServer {
         let p = req.params.as_ref()?;
         let call = &p["arguments"];
         let args = &call["arguments"];
+        let target_is_backmux = call["target"] == "backmux"
+            || (call.get("target").is_none() && call.get("action").is_some());
         if !self.expose.is_empty()
             || req.method != "tools/call"
             || p["name"] != "backmux_call"
-            || call["target"] != "backmux"
+            || !target_is_backmux
             || !matches!(call["action"].as_str()?, "operation.read" | "recording.search.read")
             || call
                 .as_object()?
@@ -258,7 +257,7 @@ impl McpServer {
             "tools/list" => {
                 let tools_res = if self.expose.is_empty() {
                     let mut tools = tools_for(&self.host.config);
-                    if self.host.config.caller_sandbox.operator {
+                    if self.host.config.caller.operator {
                         tools.push(view::definition());
                     }
                     Ok(tools)
@@ -314,7 +313,10 @@ impl McpServer {
     }
 
     fn dispatch_tool_call(&mut self, name: &str, arguments: Value) -> Result<Value, McpError> {
-        if self.expose.is_empty() && name == "backmux_call" && arguments["target"] == "backmux" {
+        let local_target = arguments["target"] == "backmux"
+            || (arguments.get("target").is_none()
+                && (arguments.get("action").is_some() || arguments.get("args").is_some()));
+        if self.expose.is_empty() && name == "backmux_call" && local_target {
             return self.tool_call(name, arguments);
         }
         self.host.refresh_output()?;
@@ -339,7 +341,7 @@ impl McpServer {
             return Err(invalid("Tool arguments must be an object."));
         }
         match name {
-            "backmux_view" if self.host.config.caller_sandbox.operator => {
+            "backmux_view" if self.host.config.caller.operator => {
                 view::call(&self.host.config, &arguments)
             }
             "backmux_catalog" => {
@@ -371,16 +373,17 @@ impl McpServer {
                 let tag = arguments.get("tag").and_then(Value::as_str);
                 let mut text = render_catalog(&self.host.config.session_id, &self.pool, tag);
                 text.push_str(&format!("\n{}", local::index(&self.host.config)));
-                if self.host.config.caller_sandbox.operator {
+                if self.host.config.caller.operator {
                     text.push_str("\nTerminal PNG and pointer: backmux_view. The user enables access with /view on.");
                 }
                 Ok(text_result(&self.host.masker.mask_str(&text)))
             }
             "backmux_describe" => {
-                let target = arguments
-                    .get("target")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| McpError::InvalidArg("missing 'target'".to_string()))?;
+                let target = match arguments.get("target").and_then(Value::as_str) {
+                    Some(t) => t,
+                    None if arguments.get("action").is_some() => "backmux",
+                    None => return Err(McpError::InvalidArg("missing 'target'".to_string())),
+                };
                 if let Some(action) = arguments.get("action") {
                     if target != "backmux" {
                         return Err(invalid("Use action with target backmux."));
@@ -397,7 +400,7 @@ impl McpServer {
                             .to_string(),
                     ));
                 }
-                if target == "backmux_view" && self.host.config.caller_sandbox.operator {
+                if target == "backmux_view" && self.host.config.caller.operator {
                     return Ok(text_result(&view::definition().to_string()));
                 }
                 if target.starts_with("backmux_") {
@@ -416,10 +419,15 @@ impl McpServer {
                 )
             }
             "backmux_call" => {
-                let target = arguments
-                    .get("target")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| McpError::InvalidArg("missing 'target'".to_string()))?;
+                let target = match arguments.get("target") {
+                    Some(v) => v
+                        .as_str()
+                        .ok_or_else(|| McpError::InvalidArg("invalid 'target'".to_string()))?,
+                    None if arguments.get("action").is_some() || arguments.get("args").is_some() => {
+                        "backmux"
+                    }
+                    None => return Err(McpError::InvalidArg("missing 'target'".to_string())),
+                };
                 if arguments.get("action").is_some_and(|v| !v.is_string())
                     || arguments.get("background").is_some_and(|v| !v.is_boolean())
                     || arguments.get("arguments").is_some_and(|v| !v.is_object())

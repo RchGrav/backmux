@@ -1,7 +1,6 @@
 //! Open only recording files under the configured local store. The recording
 //! worker reads from its own descriptors, including the two live sidecars.
 use super::{failure, invalid, ActionResult};
-use crate::acp::policy::{PermissionDecision, ToolKind};
 use crate::api::{native::Runner, Config, ProcessRef, RunRef};
 use std::{
     ffi::CString,
@@ -34,19 +33,7 @@ pub(super) fn permitted(config: &Config, _id: &ProcessRef) -> ActionResult<()> {
     authorize(config)
 }
 
-pub(super) fn authorize(config: &Config) -> ActionResult<()> {
-    if let Some(policy) = &config.caller_sandbox.live_policy {
-        let p = policy.lock().unwrap_or_else(|e| e.into_inner());
-        if [ToolKind::Read, ToolKind::Search]
-            .iter()
-            .any(|k| p.evaluate(*k) != PermissionDecision::Allow)
-        {
-            return Err(failure(
-                "access_denied",
-                "The current policy does not allow reading and searching recordings.",
-            ));
-        }
-    }
+pub(super) fn authorize(_config: &Config) -> ActionResult<()> {
     Ok(())
 }
 

@@ -14,18 +14,11 @@ fn descriptions_match_validation_and_never_expose_launcher_internals() {
         let name = spec["name"].as_str().unwrap();
         assert_eq!(spec, config.describe_action(name).unwrap());
         assert!(spec.get("command").is_none());
-        assert!(spec["inputSchema"]["properties"].get("machine").is_none());
         assert!(config.validate(name, &spec["example"]).is_ok(), "{name}");
     }
     assert!(count > 0);
-    for name in [
-        "agent.history",
-        "bmux.providers.list",
-        "agent.attach",
-        "policy.apply",
-    ] {
-        assert!(config.describe_action(name).is_err());
-    }
+    assert!(config.describe_action("policy.apply").is_ok());
+    assert!(config.describe_action("bmux.providers.list").is_err());
     let mut host = Host::open(config).unwrap();
     assert!(host.call("bmux.credentials.list", json!({}), None).is_err());
 }
@@ -187,7 +180,11 @@ fn validation_identifies_the_field_without_returning_submitted_values() {
         assert!(message.contains(detail), "{name} {message}");
         assert!(!message.contains("sensitive"));
     }
-    let e = Config::default()
+    let restricted = Config {
+        control: false,
+        ..Config::default()
+    };
+    let e = restricted
         .validate("peek", &json!({"target":"x","machine":"sensitive"}))
         .unwrap_err();
     assert!(e.to_string().contains("control session"));
@@ -397,13 +394,13 @@ fn trusted_catalog_matches_its_examples_and_selected_commands_without_opening_a_
     }
     for name in [
         "cli.run",
-        "policy.apply",
         "bmux.sessions.start",
         "bmux.sessions.install",
     ] {
         assert!(!seen.contains(name));
         assert!(app.describe(name).is_err(), "{name}");
     }
+    assert!(seen.contains("policy.apply"));
     assert!(!store.exists());
 }
 

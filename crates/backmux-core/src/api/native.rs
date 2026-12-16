@@ -122,7 +122,7 @@ impl<'a> Runner<'a> {
     // Internal delegation builds its own arguments after checking the host policy.
     pub(crate) fn execute(&self, args: &[String], stdin: Option<&str>) -> Result<Output, Error> {
         let cfg = self.config;
-        let caller = &cfg.caller_sandbox;
+        let caller = &cfg.caller;
         let mut cmd = Command::new(&cfg.backmux_bin);
         let delivery = args[0] == "msg" && stdin.is_some();
         if let Some(text) = stdin.filter(|_| delivery) {

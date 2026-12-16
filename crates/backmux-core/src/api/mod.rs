@@ -50,7 +50,7 @@ use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
 pub use crate::bmux::journal::{HistoryCursor, HistoryPage, InferenceHistory};
 pub use application::Application;
-pub use caller::CallerSandboxPolicy;
+pub use caller::CallerScope;
 pub use catalog::{install_command_help, CommandHelp};
 pub use collaboration::delivery::{DeliveryStatus, MessageReceipt, MessageRoute};
 pub use collaboration::inbox::{InboxFailure, InboxMessage, InboxReceipt, InboxSink};
@@ -113,8 +113,7 @@ pub struct Config {
     pub backmux_bin: String,
     pub verbs: Vec<String>,
     pub control: bool,
-    pub sandbox_admin: bool,
-    pub caller_sandbox: CallerSandboxPolicy,
+    pub caller: CallerScope,
 }
 
 impl Default for Config {
@@ -127,9 +126,8 @@ impl Default for Config {
             upstream_registry: None,
             backmux_bin: "backmux".into(),
             verbs: vec![],
-            control: false,
-            sandbox_admin: false,
-            caller_sandbox: Default::default(),
+            control: true,
+            caller: Default::default(),
         }
     }
 }
@@ -182,11 +180,6 @@ pub struct Host {
 
 impl Host {
     pub fn open(config: Config) -> Result<Self, Error> {
-        if config.sandbox_admin && !config.system_selected() {
-            return Err(catalog::invalid(
-                "Policy administration requires the built-in system policy.",
-            ));
-        }
         let mut host = Self {
             config,
             vault: None,

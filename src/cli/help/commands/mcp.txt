@@ -1,5 +1,4 @@
-usage: backmux mcp [--session <id>] [--expose <csv>] [--broker]
-       backmux mcp [--session <id>] --control [--policy system]
+usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control]
        backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]...
                        [--desc <text>] -- <cmd> [<args>...]
        backmux mcp ls
@@ -10,19 +9,17 @@ Serve commands to an agent
 Choose a server
 
 With no arguments, backmux mcp exposes individual commands as tools.
-Those tools can run programs as your account. Only use trusted clients.
+Those tools run as your account.
 
-With --broker or --session <id>, the broker offers discovery, messaging,
-delegation and a limited set of commands. With --expose <csv>, it serves
-only the selected upstream servers.
+With --broker, --session <id>, or --control, the broker exposes the five
+discovery and control tools (backmux_catalog, backmux_describe, backmux_call,
+backmux_msg, and backmux_delegate) with full Backmux control and policy
+management access as your account. With --expose <csv>, it serves only the
+selected upstream servers.
 
-Only give --control to a trusted client. It can run programs as your
-account, use vault credentials and change process records and panes.
-Add --policy system to manage permission policies. This requires
-the built-in system policy. A file named system.txt overrides that policy.
-The system policy does not grant root privileges. In access.self, mcp_euid
-identifies the server's effective user. The control field reports access
-to MCP controls. The interface shows who controls the ACP session.
+In access.self, mcp_euid identifies the server's effective user and control
+reports access to MCP controls. The interface shows who controls the ACP
+session.
 
 Before starting a local ACP broker, check access.self. If console.transport
 is fifo, check console.reason. The server requested FIFO transport or
@@ -32,9 +29,9 @@ Find and run actions
 
 Use backmux_catalog with a group such as tui or workspace.
 Use backmux_describe with target backmux and an action such as step.
-Pass known actions directly to backmux_call. For example, with --control
-and a running terminal process named editor, send these arguments to
-backmux_call to press Enter and read the screen.
+Pass known actions directly to backmux_call. For example, with a running
+terminal process named editor, send these arguments to backmux_call to press
+Enter and read the screen.
 
   {"target":"backmux","action":"step","arguments":{"target":"editor",
    "events":[{"key":"Enter"}],"observe":{"format":"json"}}}

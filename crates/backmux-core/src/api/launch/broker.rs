@@ -1,7 +1,7 @@
 //! Launch a durable ACP broker. Publication identifies its process.
 //! Session initialization and transfer of control happen separately.
 use super::*;
-use crate::api::{CallerSandboxPolicy, Config};
+use crate::api::Config;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -50,11 +50,10 @@ impl BrokerLaunch {
         Ok(())
     }
 
-    pub(in crate::api) fn delegate(plan: BrokerPlan, caller: &CallerSandboxPolicy) -> Self {
+    pub(in crate::api) fn delegate(plan: BrokerPlan) -> Self {
         Self {
             plan,
             delegated: true,
-            policy: caller.delegate_policy_name(),
             ..Default::default()
         }
     }
@@ -121,7 +120,7 @@ impl Runner<'_> {
         launch: BrokerLaunch,
     ) -> Result<BrokerReceipt, Reply> {
         let mut cfg = self.config.clone();
-        cfg.caller_sandbox.cwd = Some(cwd.to_owned());
+        cfg.caller.cwd = Some(cwd.to_owned());
         cfg.system_processes = unsafe { libc::geteuid() } == 0;
         Runner {
             config: &cfg,

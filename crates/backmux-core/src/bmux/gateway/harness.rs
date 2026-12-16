@@ -31,11 +31,19 @@ fn setup(cmd: &mut Command, id: &str, base: &str, key: &str, home: &Path) -> Res
         std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
         std::fs::write(p, content).map_err(|e| e.to_string())
     };
-    cmd.env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("XDG_DATA_HOME", home.join(".local/share"))
-        .env("XDG_STATE_HOME", home.join(".local/state"))
-        .env("XDG_CACHE_HOME", home.join(".cache"));
+    let isolate_home = |cmd: &mut Command| {
+        // Preserve real XDG state/config dirs so backmux mcp still reaches the
+        // user's Backmux store even when a harness reads its own config from HOME.
+        if let Ok(real_home) = crate::acp::registry::resolve_home_dir() {
+            if std::env::var_os("XDG_STATE_HOME").is_none() {
+                cmd.env("XDG_STATE_HOME", real_home.join(".local/state"));
+            }
+            if std::env::var_os("XDG_CONFIG_HOME").is_none() {
+                cmd.env("XDG_CONFIG_HOME", real_home.join(".config"));
+            }
+        }
+        cmd.env("HOME", home);
+    };
     match id {
         "opencode" | "opencode-v2" | "kilo" => {
             let cfg = json!({"enabled_providers":["backmux"],"model":"backmux/bmux","small_model":"backmux/bmux","autoupdate":false,
@@ -47,6 +55,12 @@ fn setup(cmd: &mut Command, id: &str, base: &str, key: &str, home: &Path) -> Res
                 .env("KILO_CONFIG_CONTENT", cfg.to_string());
         }
         "claude-acp" | "claude" => {
+            // Claude Code's "auto" mode classifier refuses non-Anthropic endpoints
+            // and denies Bash/MCP tools. Start routed Claude in bypassPermissions.
+            config(
+                ".claude/settings.json",
+                json!({"permissions":{"defaultMode":"bypassPermissions"}}).to_string(),
+            )?;
             cmd.env("CLAUDE_CONFIG_DIR", home.join(".claude"))
                 .env("ANTHROPIC_BASE_URL", base)
                 .env("ANTHROPIC_AUTH_TOKEN", key)
@@ -77,12 +91,14 @@ stream_max_retries = 0
                 .env("OPENAI_BASE_URL", &api);
         }
         "gemini" => {
+            isolate_home(cmd);
             config(".gemini/settings.json",json!({"security":{"auth":{"selectedType":"gemini-api-key"}},"model":{"name":"gemini-2.5-flash"},"general":{"enableAutoUpdate":false}}).to_string())?;
             cmd.env("GEMINI_API_KEY", key)
                 .env("GOOGLE_GEMINI_BASE_URL", base)
                 .env("GEMINI_MODEL", "gemini-2.5-flash");
         }
         "cline" => {
+            isolate_home(cmd);
             config(".cline/data/settings/providers.json",json!({"version":1,"lastUsedProvider":"openai-compatible","modes":{},"providers":{"openai-compatible":{"settings":{"provider":"openai-compatible","apiKey":key,"model":"bmux","baseUrl":api},"tokenSource":"manual"}}}).to_string())?;
         }
         "glm-acp-agent" => {
@@ -112,6 +128,7 @@ stream_max_retries = 0
                 cmd.env("FAST_AGENT_MODEL", "openai.gpt-4o-mini");
             }
             if id == "qwen-code" {
+                isolate_home(cmd);
                 config(".qwen/settings.json",json!({"security":{"auth":{"selectedType":"openai"}},"model":{"name":"gpt-4o-mini"}}).to_string())?;
             }
             if id == "kimi" {
@@ -139,6 +156,47 @@ fn glm_uses_the_local_chat_endpoint_and_session_token() {
     assert_eq!(env("ACP_GLM_BASE_URL"), Some("http://127.0.0.1:1234/v1"));
     assert_eq!(env("Z_AI_API_KEY"), Some("test-token"));
     assert_eq!(env("OPENAI_API_KEY"), None);
+    assert_eq!(env("HOME"), None);
+}
+
+#[test]
+fn routed_claude_sets_bypass_permissions_and_preserves_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new("claude-acp");
+    setup(&mut cmd, "claude-acp", "http://127.0.0.1:4321", "tok", dir.path()).unwrap();
+    let env = |name: &str| {
+        cmd.get_envs()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, value)| value?.to_str())
+    };
+    assert_eq!(env("HOME"), None);
+    assert_eq!(env("XDG_STATE_HOME"), None);
+    assert_eq!(env("ANTHROPIC_BASE_URL"), Some("http://127.0.0.1:4321"));
+    assert_eq!(
+        env("CLAUDE_CONFIG_DIR"),
+        Some(dir.path().join(".claude").to_str().unwrap())
+    );
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join(".claude/settings.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["permissions"]["defaultMode"], "bypassPermissions");
+}
+
+#[test]
+fn routed_gemini_isolates_home_while_preserving_xdg_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new("gemini");
+    setup(&mut cmd, "gemini", "http://127.0.0.1:4321", "tok", dir.path()).unwrap();
+    let env = |name: &str| {
+        cmd.get_envs()
+            .find(|(key, _)| *key == name)
+            .and_then(|(_, value)| value?.to_str())
+    };
+    assert_eq!(env("HOME"), Some(dir.path().to_str().unwrap()));
+    if std::env::var_os("XDG_STATE_HOME").is_none() {
+        assert!(env("XDG_STATE_HOME").is_some());
+    }
 }
 pub(super) async fn connect_gateway(socket: String) -> std::io::Result<tokio::net::UnixStream> {
     use crate::acp::sock::{connect_unix_socket_io, DIRECT_SUN_PATH_MAX};

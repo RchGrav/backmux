@@ -39,7 +39,7 @@ impl Runner<'_> {
         let failed = || {
             Reply::fail(
                 "peer_unavailable",
-                "Select a registered machine with --control.",
+                "Select a registered machine.",
                 "peer",
             )
         };
@@ -56,7 +56,7 @@ impl Runner<'_> {
             Err(6) => return Ok(None),
             Err(_) => return Err(failed()),
         };
-        if let Some(dir) = &self.config.caller_sandbox.cwd {
+        if let Some(dir) = &self.config.caller.cwd {
             command.current_dir(dir);
         }
         command.env("BACKMUX_SESSION_ID", &self.config.session_id);

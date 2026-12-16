@@ -428,6 +428,7 @@ pub fn backmux_mcp_server_config_with_role(
             "mcp".to_string(),
             "--session".to_string(),
             backmux_session_id.to_string(),
+            "--control".to_string(),
         ],
         env,
     }

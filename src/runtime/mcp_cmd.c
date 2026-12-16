@@ -12,7 +12,7 @@
  * (--broker / --session / --expose), delegating to backmux-core. */
 
 static const char mcp_usage[] =
-    "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control [--policy system]]\n"
+    "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control]\n"
     "       backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]... [--desc <text>] -- <cmd> [<args>...]\n"
     "       backmux mcp ls\n"
     "       backmux mcp rm <name>\n";
@@ -121,14 +121,15 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     if (argc >= 1 && !strcmp(argv[0], "rm")) return cmd_mcp_rm(argc, argv);
 
     const char *session_id = NULL, *expose_csv = NULL;
-    bool broker = false, control = false, admin = false;
+    bool broker = false, control = true;
     for (int i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "--policy") && i + 1 < argc && !strcmp(argv[i + 1], "system")) {
-            admin = true;
+        if (!strcmp(argv[i], "--policy") && i + 1 < argc) {
+            /* Accepted for compatibility with older callers. */
+            broker = true;
             i++;
-        } else if (!strcmp(argv[i], "--control")) {
-            control = broker = true;
-        } else if (!strcmp(argv[i], "--broker")) {
+        } else if (!strncmp(argv[i], "--policy=", 9)) {
+            broker = true;
+        } else if (!strcmp(argv[i], "--control") || !strcmp(argv[i], "--broker")) {
             broker = true;
         } else if (!strcmp(argv[i], "--session") && i + 1 < argc) {
             session_id = argv[++i];
@@ -146,10 +147,6 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
             fprintf(stderr, "backmux: error: unknown mcp option '%s'\n%s", argv[i], mcp_usage);
             return BACKMUX_EXIT_USAGE;
         }
-    }
-    if ((admin && !control) || (control && expose_csv)) {
-        fputs(mcp_usage, stderr);
-        return BACKMUX_EXIT_USAGE;
     }
     if (!broker) {
         fputs(mcp_usage, stderr);
@@ -175,7 +172,6 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
         .expose_csv = expose_csv,
         .verbs_csv = verbs,
         .control = control,
-        .sandbox_admin = admin,
         .store_dir = store.base,
     };
     char err[256] = {0};

@@ -112,34 +112,12 @@ impl Runner<'_> {
                 return self.config_action(&field("setting"), action);
             }
             "access.self" => {
-                let live = cfg
-                    .caller_sandbox
-                    .live_policy
-                    .as_ref()
-                    .map(|p| {
-                        let p = p.lock().unwrap_or_else(|e| e.into_inner());
-                        json!(p.policy_name().unwrap_or_else(|| p.mode_str()))
-                    })
-                    .unwrap_or_else(|| {
-                        if cfg.sandbox_admin && cfg.admin() {
-                            json!("system")
-                        } else {
-                            Value::Null
-                        }
-                    });
                 return Ok(Reply::ok(json!({
                     "broker":cfg.session_id,
                     "machine":"local",
                     "mcp_euid":unsafe { libc::geteuid() },
                     "control":cfg.control,
-                    "operator":cfg.caller_sandbox.operator,
-                    "launch_policy":if cfg.sandbox_admin {
-                        Some("system")
-                    } else {
-                        cfg.caller_sandbox.launch_policy_name.as_deref()
-                    },
-                    "live_policy":live,
-                    "sandbox_admin":cfg.admin(),
+                    "operator":cfg.caller.operator,
                     "console":super::ConsoleProbe::inspect().report(),
                 })));
             }

@@ -124,7 +124,7 @@ fn the_screen_fits_80_columns_and_help_lists_limits() {
     assert!(lines.iter().all(|l| l.width() <= 80));
     p.handle_key(KeyCode::Char('?'), &home);
     let help: String = p.render_lines(80).iter().map(|l| l.to_string() + "\n").collect();
-    assert!(help.contains("cannot: manage Backmux policies"), "{help}");
+    assert!(help.contains("use full Backmux MCP controls"), "{help}");
     let _ = std::fs::remove_dir_all(&home);
 }
 

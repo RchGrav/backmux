@@ -21,10 +21,9 @@ pub const BUILTIN_ROLES: [RoleSummary; 3] = [
         label: "Auto-approve tools · runs as your user",
         can: &[
             "read and change files, run commands, and reach sites as your user",
-            "work without permission prompts",
+            "use full Backmux MCP controls and work without permission prompts",
         ],
         cannot: &[
-            "manage Backmux policies",
             "do what your user account cannot (it gets no root rights of its own)",
         ],
     },
@@ -37,7 +36,6 @@ pub const BUILTIN_ROLES: [RoleSummary; 3] = [
         ],
         cannot: &[
             "run unapproved tool calls without an attached controller",
-            "manage Backmux policies",
         ],
     },
     RoleSummary {
@@ -45,8 +43,7 @@ pub const BUILTIN_ROLES: [RoleSummary; 3] = [
         label: "System administration · full access as your user",
         can: &[
             "read and change any file you can, run any program, reach any site",
-            "manage Backmux policies through control MCP",
-            "work without permission prompts",
+            "use full Backmux MCP controls and work without permission prompts",
         ],
         cannot: &["do what your user account cannot (it gets no root rights of its own)"],
     },

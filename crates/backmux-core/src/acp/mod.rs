@@ -259,7 +259,7 @@ mod tests {
         let mcp = captured_mcp.lock().unwrap().clone();
         assert_eq!(mcp[0]["name"], "backmux");
         assert_eq!(mcp[0]["command"], "backmux");
-        assert_eq!(mcp[0]["args"], json!(["mcp", "--session", "bm-pane-7"]));
+        assert_eq!(mcp[0]["args"], json!(["mcp", "--session", "bm-pane-7", "--control"]));
 
         client.set_permission_policy(PermissionPolicy::Auto);
         let mut updates = Vec::new();

@@ -383,7 +383,7 @@ static const struct config_setting settings[] = {
     {"autokey", parse_autokey_value, "autokey is unset: backmux connect adds this machine's key"},
     {"agent-features", parse_agent_features_value, "agent-features is unset: the interface shows its agent commands"},
     {"default-agent", parse_default_agent_value, "default-agent is unset: backmux interface starts idle with no agent"},
-    {"default-policy", parse_default_policy_value, "default-policy is unset: backmux interface shows the access screen before starting"},
+    {"default-policy", parse_default_policy_value, "default-policy is unset: backmux interface starts agents with the default policy"},
     {"editor", parse_editor_value, "editor is unset: Edit uses VISUAL, EDITOR, or the first editor found on PATH"},
     {"start", parse_start_value, "start is unset: bare backmux opens the shell"},
     {"wizard", parse_wizard_value, "wizard is unset: backmux interface runs first-run setup (unless agent-features is off)"},

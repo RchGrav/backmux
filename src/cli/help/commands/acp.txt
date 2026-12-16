@@ -45,12 +45,9 @@ and output to an agent harness or to a running ACP broker.
 
 With --host alone, backmux acp forwards JSON-RPC lines to <command> on the
 remote machine and clears clientCapabilities. With --agent, --session, or
---vault, backmux acp injects Backmux's MCP (Model Context Protocol) server and
-masks vault secrets on standard output and standard error.
-
-A local broker launched with the built-in system policy passes
---control --policy system to its MCP server. See backmux help mcp for access
-details.
+--vault, backmux acp injects Backmux's MCP (Model Context Protocol) server with
+standard control access and masks vault secrets on standard output and standard
+error. See backmux help mcp for access details.
 
 With --serve, backmux acp starts the broker as a server record and prints the
 record ID. The broker runs the harness named by --agent, or <command> when

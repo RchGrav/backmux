@@ -4,22 +4,19 @@ Backmux offers a session broker with five tools. A client can call a known actio
 
 ## Choose access
 
-**Only give trusted clients the direct server or `--control`.** Both can execute programs as your account. A program can exercise your operating system permissions, including access to files and credentials.
+The MCP server and broker run as your account with full Backmux control access by default.
 
 | Start command | Access |
 | --- | --- |
-| `backmux mcp --broker` | Discover tasks, inspect processes, wait, resize, exchange messages, delegate and use registered upstream servers. |
-| `backmux mcp --session ID` | Use the broker with a specified sender ID. |
-| `backmux mcp --control` | Also launch and stop programs, send input, change panes and layouts, control ACP sessions and use registered machines. |
-| `backmux mcp --control --policy system` | Also administer policies, sandbox settings and networks with the built-in system policy. |
+| `backmux mcp --broker` | Full Backmux MCP broker: discover tasks, launch and stop programs, send input, change panes and layouts, manage policies, control ACP sessions, use registered machines, exchange messages, delegate, and use registered upstream servers. |
+| `backmux mcp --session ID` | Same full MCP broker with a specified sender ID. |
+| `backmux mcp --control` | Compatibility alias for the full MCP broker. |
 | `backmux mcp --expose NAME` | Expose selected upstream servers directly. Separate multiple names with commas. |
 | `backmux mcp` | Use individual command tools with `argv`, optional `stdin` and `timeout_ms`. |
 
-The host bridge for a sandboxed harness retains its existing record, inbox, file and machine restrictions. It does not receive `--control`. The operator role alone grants neither program control nor administration.
+ACP brokers inject `backmux mcp --session ID --control` automatically so every started agent has standard MCP control access.
 
-A local, unsandboxed ACP broker launched under the built-in system policy offers its harness the administrative MCP command. The injected server checks the live broker policy again for administration. Temporary `allow_all` answers do not qualify. A user policy file named `system.txt` overrides the built-in policy and disables administration.
-
-Use `access.self` to check the current connection. The permissions apply to Backmux operations. Use operating system isolation to constrain programs launched by a client.
+Use `access.self` to check the current connection. The permissions apply to Backmux operations as your account.
 
 ## Set agent instructions
 
@@ -124,8 +121,7 @@ Check `done` and `failed` before saving a search.
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
 | `messages` | Send a message, delegate a task, read a process’s message history or follow an outside sender’s inbox. |
 | `settings` | Read and change settings or register upstream MCP commands. Restart the broker to reload the upstream registry. |
-| `access` | Inspect the connection or list vault names and masked keys. |
-| `sandbox` | Manage policy overrides and networks. Use `policy.apply` as the ACP controller to change live permission answers. Filesystem changes require a new launch. |
+| `access` | Inspect the connection, manage permission policies, or list vault names and masked keys. |
 | `operations` | Read updates and results or request cancellation. |
 | `cli` | Discover permitted command names from the running CLI. |
 
@@ -599,8 +595,7 @@ See [credential masking](secrets.md) for the differences between live output and
 
 ## Limits
 
-- Administrative actions use the local host. Remote administration requires a separately authorized broker there.
-- `sandbox.inspect` reports recorded settings and leaves unverified isolation unknown. A successful launch alone cannot verify operating system isolation.
+- Policy actions operate on the local host.
 - Operations and ACP controller connections expire when the MCP transport closes. ACP broker records and event logs have their own lifetimes.
 - Local log search reads stdout followed by stderr. Each line and the combined text of a page can use up to 8 MiB.
   Keep the same retained output when reusing line IDs or cursors. They count masked UTF-8 bytes, including line endings.

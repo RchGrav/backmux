@@ -298,18 +298,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     } else if cfg.resume_picker {
         agent.open_resume_picker()
     } else if !settings.agents_off && !setup.is_first_run_active() {
-        // A pane opened with the prefix starts at the prompt. Ask for access
-        // when the first prompt needs an agent, before sending anything.
-        if std::env::var_os("BACKMUX_PREFIX_KEY").is_some()
-            && settings.default_policy.is_none() && !cfg.skip_permissions
-            && agent.initial_query.is_none() && settings.default_agent.is_some()
-        {
-            vec![TranscriptEntry::Notice(
-                "Type a prompt to choose agent access, or enter a Backmux command.".into(),
-            )]
-        } else {
-            settings.default_agent.as_deref().map(|id| agent.start_or_ask_access(id)).unwrap_or_default()
-        }
+        settings.default_agent.as_deref().map(|id| agent.start_or_ask_access(id)).unwrap_or_default()
     } else {
         Vec::new()
     };

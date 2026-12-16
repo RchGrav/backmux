@@ -10,7 +10,7 @@ use crate::{
 };
 use client::Session;
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::collections::HashMap;
 
 type Result<T> = std::result::Result<T, Reply>;
 pub(super) type Sessions = HashMap<String, Session>;
@@ -132,8 +132,8 @@ impl Host {
         let sid = client.session();
         let result = match name {
             "policy.apply" => {
-                if !self.config.admin() {
-                    return Err(failed("Policy administration is unavailable."));
+                if !self.config.control {
+                    return Err(failed("Policy management requires a control session."));
                 }
                 client.call(
                     "_backmux/set_policy",
@@ -205,12 +205,4 @@ impl Host {
             json!({"broker":id,"session":current,"result":result}),
         ))
     }
-}
-
-pub(super) fn system_active(store: &Path, id: &str) -> bool {
-    let Ok(path) = sock::broker_socket_path(store, id) else {
-        return false;
-    };
-    Session::connect(&path, Arc::default(), true)
-        .is_ok_and(|s| s.init["_meta"]["backmux"]["builtinSystem"] == true)
 }

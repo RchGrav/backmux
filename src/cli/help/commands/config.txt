@@ -67,15 +67,14 @@ with status 1 and describes the default.
 
   default-agent <id>
     ACP registry agent ID started or attached when backmux interface
-    starts an agent. With agent-features on and no saved policy,
-    Ctrl-Space / waits for the first prompt before asking for access.
-    Accepts lowercase letters, digits, and hyphens (1-64 characters),
-    or an empty string to clear. Set in first-run setup, /wizard, or with
-    /agent default <id>.
+    starts an agent. Accepts lowercase letters, digits, and hyphens
+    (1-64 characters), or an empty string to clear. Set in first-run
+    setup, /wizard, or with /agent default <id>.
 
   default-policy <name>
-    Apply this policy to future interface launches without asking for
-    access. Use backmux config unset default-policy to ask again.
+    Policy applied to interface agent launches when --policy is not
+    passed (defaults to "default" when unset). Use backmux config unset
+    default-policy to return to "default".
 
   editor <cmd>
     Default terminal editor opened in a pane when pressing e (Edit) in

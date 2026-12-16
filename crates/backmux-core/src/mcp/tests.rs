@@ -73,10 +73,9 @@ done
             expose: Vec::new(),
             verbs: Vec::new(),
             store_dir: Default::default(),
-            control: false,
-            sandbox_admin: false,
+            control: true,
             backmux_bin: "backmux".to_string(),
-            caller_sandbox: Default::default(),
+            caller: Default::default(),
         };
         let mut server = McpServer::open(cfg).unwrap();
 

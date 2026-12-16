@@ -2,7 +2,6 @@
 //! a filesystem path, executable or registry override from an MCP request.
 use super::{native::Runner, reply::Reply};
 use crate::{
-    acp::policy::{PermissionDecision, ToolKind},
     history::{snippet, Catalog},
     vault::mask::mask_json_value,
 };
@@ -12,19 +11,9 @@ use crate::acp::probe::CancelPipe;
 impl Runner<'_> {
     pub(super) fn history(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
         let err = |s: &str| Reply::fail("history_unavailable", s, "history");
-        let scope = &self.config.caller_sandbox;
-        let permitted = || {
-            scope.live_policy.as_ref().is_none_or(|p| {
-                let policy = p.lock().unwrap_or_else(|e| e.into_inner());
-                [ToolKind::Read, ToolKind::Search]
-                    .iter()
-                    .all(|k| policy.evaluate(*k) == PermissionDecision::Allow)
-            })
-        };
-        if !permitted() {
-            return Err(err("The current policy does not allow project history."));
-        }
-        let cwd = scope
+        let cwd = self
+            .config
+            .caller
             .cwd
             .clone()
             .or_else(|| std::env::current_dir().ok())
@@ -128,9 +117,6 @@ impl Runner<'_> {
         };
         if cancel.is_cancelled() {
             return Err(err("History request cancelled."));
-        }
-        if !permitted() {
-            return Err(err("Project history access changed."));
         }
         data["warnings"] = json!(history.warnings.into_iter().take(20).collect::<Vec<_>>());
         if let Some(masker) = self.masker {

@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 use crate::acp::transport::resolve_backmux_bin;
-use crate::api::{native::Runner, CallerSandboxPolicy, Config, Reply, DEFAULT_CALL_TIMEOUT};
+use crate::api::{native::Runner, CallerScope, Config, Reply, DEFAULT_CALL_TIMEOUT};
 use crate::mcp::registry::McpError;
 use crate::vault::mask::SecretMasker;
 
@@ -60,14 +60,14 @@ pub(super) fn invoke(
     backmux_bin: &str,
     session_id: &str,
     masker: &SecretMasker,
-    caller_sandbox: &CallerSandboxPolicy,
+    caller: &CallerScope,
     timeout: Duration,
 ) -> Result<Value, McpError> {
     let config = Config {
         session_id: session_id.to_owned(),
         backmux_bin: resolve_backmux_bin(Some(backmux_bin), None)
             .unwrap_or_else(|| backmux_bin.to_owned()),
-        caller_sandbox: caller_sandbox.clone(),
+        caller: caller.clone(),
         ..Default::default()
     };
     let mut runner = Runner::new(&config, Some(masker));
@@ -81,7 +81,7 @@ pub fn handle_msg(
     backmux_bin: &str,
     session_id: &str,
     masker: &SecretMasker,
-    caller_sandbox: &CallerSandboxPolicy,
+    caller: &CallerScope,
 ) -> Result<Value, McpError> {
     invoke(
         "message.send",
@@ -89,7 +89,7 @@ pub fn handle_msg(
         backmux_bin,
         session_id,
         masker,
-        caller_sandbox,
+        caller,
         DEFAULT_CALL_TIMEOUT,
     )
 }
@@ -121,7 +121,7 @@ mod tests {
     #[test]
     fn rejects_from_and_as_and_enforces_session_identity() {
         let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
-        let none = CallerSandboxPolicy::default();
+        let none = CallerScope::default();
         assert!(matches!(
             handle_msg(
                 &json!({"target": "bob", "text": "hi", "from": "spoof"}),
@@ -227,7 +227,7 @@ exit 1
     #[test]
     fn timeout_returns_promptly_when_grandchild_holds_pipes() {
         let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
-        let none = CallerSandboxPolicy::default();
+        let none = CallerScope::default();
         let hang_bin =
             make_mock_backmux("grandchild-hang", "echo abc123\nsleep 45 &\nexec sleep 100");
         let t0 = std::time::Instant::now();

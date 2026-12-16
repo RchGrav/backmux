@@ -22,7 +22,6 @@ pub struct bm_mcp_server_cfg_t {
     pub expose_csv: *const c_char,
     pub verbs_csv: *const c_char,
     pub control: c_int,
-    pub sandbox_admin: c_int,
     pub store_dir: *const c_char,
 }
 
@@ -115,16 +114,12 @@ pub unsafe extern "C" fn bm_mcp_run_server(
                 _ => PathBuf::new(),
             },
             control: cfg_ref.control != 0,
-            sandbox_admin: cfg_ref.sandbox_admin != 0,
             session_id,
             registry_path,
             vault_path,
             expose,
             backmux_bin,
-            caller_sandbox: crate::api::CallerSandboxPolicy {
-                launch_policy_name: (cfg_ref.sandbox_admin != 0
-                    && std::env::var_os("BACKMUX_MCP_BOUND").is_some())
-                .then(|| "system".to_string()),
+            caller: crate::api::CallerScope {
                 operator: std::env::var("BACKMUX_ROLE").as_deref() == Ok("operator"),
                 ..Default::default()
             },

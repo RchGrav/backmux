@@ -8,7 +8,7 @@
 
 use serde_json::{json, Value};
 
-use crate::api::CallerSandboxPolicy;
+use crate::api::CallerScope;
 use crate::mcp::msg_tool;
 use crate::mcp::registry::McpError;
 use crate::mcp::upstream::{UpstreamPool, DEFAULT_CALL_TIMEOUT};
@@ -33,7 +33,7 @@ pub(super) fn tools_for(config: &crate::api::Config) -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "group":{"type":"string"}, "machine":{"type":"string","description":"Registered machine name with --control."},
+                    "group":{"type":"string"}, "machine":{"type":"string","description":"Registered machine name."},
                     "tag": { "type": "string", "description": "Optional tag filter for MCP servers." }
                 }
             }
@@ -45,30 +45,23 @@ pub(super) fn tools_for(config: &crate::api::Config) -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "action":{"type":"string"},
-                    "target": { "type": "string", "description": "Task name, server name, or '<server>/<tool>'." }
-                },
-                "required": ["target"]
+                    "target": { "type": "string", "description": "Task name, server name, '<server>/<tool>', or 'backmux' (default when action is given)." }
+                }
             }
         }),
         json!({
             "name": "backmux_call",
-            "description": "Run a Backmux action with arguments, a native command with args or a server/tool with arguments.",
+            "description": "Run a Backmux action with arguments, a native command with args or an upstream '<server>/<tool>' with arguments. target defaults to 'backmux' when action or args is given.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "target": { "type": "string", "description": "'backmux' or '<server>/<tool>'." },
+                    "target": { "type": "string", "description": "'backmux' (default when action or args is given) or '<server>/<tool>'." },
                     "action":{"type":"string"},
                     "background":{"type":"boolean","description":"Run a command or prompt as a connection-local operation."},
-                    "args": { "type": "array", "items": { "type": "string" }, "description": "CLI args when target is 'backmux'." },
+                    "args": { "type": "array", "items": { "type": "string" }, "description": "CLI args for Backmux." },
                     "arguments": { "type": "object", "description": "Arguments for a typed action or an upstream tool." }
                 },
-                "required": ["target"],
-                "additionalProperties": false,
-                "oneOf": [
-                    {"properties":{"target":{"const":"backmux"}},"required":["action"],"not":{"required":["args"]}},
-                    {"properties":{"target":{"const":"backmux"}},"required":["args"],"not":{"anyOf":[{"required":["action"]},{"required":["arguments"]}]}},
-                    {"properties":{"target":{"pattern":"^[^/]+/.+$"}},"not":{"anyOf":[{"required":["args"]},{"required":["action"]},{"required":["background"]}]}}
-                ]
+                "additionalProperties": false
             }
         }),
         msg_tool::definition(config, "backmux_msg", "message.send"),
@@ -181,7 +174,7 @@ pub fn handle_delegate(
     backmux_bin: &str,
     session_id: &str,
     masker: &SecretMasker,
-    caller_sandbox: &CallerSandboxPolicy,
+    caller: &CallerScope,
 ) -> Result<Value, McpError> {
     let mut args = json!({"agent":agent,"message":message});
     if let Some(h) = harness {
@@ -193,7 +186,7 @@ pub fn handle_delegate(
         backmux_bin,
         session_id,
         masker,
-        caller_sandbox,
+        caller,
         DEFAULT_CALL_TIMEOUT,
     )
 }
@@ -229,10 +222,10 @@ fn describe_backmux_task(task: &str) -> Option<&'static str> {
     match task {
         "look" | "peek" => Some(r#"Inspect a terminal with backmux_call target=backmux args=["peek","<name>","--json"]."#),
         "assist" => Some("Use peek for a process screen. For a shared terminal, use backmux_view when available."),
-        "test" => Some("With --control, use process.launch with mode pty, a name and argv. Wait for output with wait."),
+        "test" => Some("Use process.launch with mode pty, a name and argv. Wait for output with wait."),
         "backmux_msg" => Some("Use backmux_msg with target and text. Target :user sends a message to the user's chat."),
         "backmux_delegate" => Some("Use backmux_delegate with agent and message. Supply harness to start a new process."),
-        "drive" | "send" => Some("With --control, use step with target and events. Add when.match for expected output and observe.format for the screen. Check delivery before repeating input."),
+        "drive" | "send" => Some("Use step with target and events. Add when.match for expected output and observe.format for the screen. Check delivery before repeating input."),
         "list" | "ps" => Some(r#"List processes with backmux_call target=backmux args=["list"] or ["ps"]."#),
         "wait" => Some(r#"Use backmux_call target=backmux args=["wait","<name>","--match","<text>","--timeout","5000"]."#),
         "info" | "inspect" | "ports" | "stats" | "resize" | "help" =>

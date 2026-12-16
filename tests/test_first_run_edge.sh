@@ -239,8 +239,6 @@ HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
   -e "PATH=$h5/bin:/usr/bin:/bin" -e USER=paneuser \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach edge-pane-a failed"
-expect "$h5" edge-pane-a 'Agent access'
-send_case "$h5" edge-pane-a -k Enter
 expect "$h5" edge-pane-a '· ready'
 
 # Start Pane B with `-c` so it attaches to Pane A's running broker as watching.
@@ -299,8 +297,6 @@ HOME="$h6" XDG_STATE_HOME="$h6/.local/state" XDG_CONFIG_HOME="$h6/.config" \
   -e "PATH=$h6/bin:/usr/bin:/bin" -e USER=authuser \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach edge-autherr failed"
-expect "$h6" edge-autherr 'Agent access'
-send_case "$h6" edge-autherr -k Enter
 expect "$h6" edge-autherr 'Authentication required (-32000)'
 expect "$h6" edge-autherr "Run 'agy login' to sign in."
 s6="$(peek_case "$h6" edge-autherr)"
