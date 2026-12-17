@@ -1,3 +1,38 @@
+# Branches and clean worktrees
+
+**Commit each task locally and leave its worktree clean before handing it off.**
+Preserve other people's work throughout the task.
+
+- Reserve `main` for releases.
+- Use `dev` for integrated, verified changes. Local commits on `dev` may be ahead of `origin/dev`.
+- Use a separate `feature/<topic>` branch for each independent task, including fixes, experiments and cleanup.
+
+## Before editing
+
+1. Run `git status --short --branch --untracked-files=all` and `git worktree list`.
+   Check the branch, staged changes, unstaged changes and untracked files.
+2. Resume the task's existing branch if one exists. Otherwise, run `git switch -c feature/<topic> dev` from a clean worktree.
+   For concurrent work, use a separate worktree for each branch.
+3. Leave unrelated changes in place. If the current worktree contains other work, use a separate clean worktree.
+   Never discard, stash, hide or commit someone else's changes to obtain a clean status.
+4. Before editing `crates/libth`, read its `AGENTS.md` and check its Git status separately.
+   Create or resume a matching feature branch there, starting new work from the commit recorded by Backmux.
+   Never commit on a detached HEAD.
+
+## Before handing off
+
+1. Run the relevant checks. Review the diff and stage only the task's files or hunks.
+   Keep credentials, local harness state, caches and generated recordings out of commits.
+2. Review `git diff --cached` and run `git diff --cached --check`. Commit related changes together with a descriptive message.
+   If libth changed, commit it first. Then commit the updated submodule reference in Backmux.
+3. Integrate verified work into `dev` when the task includes integration. Otherwise, leave the commits on the feature branch.
+   Push or publish only with the user's authorization.
+4. Follow the build and installation requirements below for changes to Backmux.
+5. After all checks, run `git status --porcelain=v1 --untracked-files=all --ignore-submodules=none` in each worktree you changed.
+   A clean worktree produces no output. Resolve any remaining task changes before reporting completion.
+6. Report the branch, commit IDs, checks and final worktree status.
+   If unrelated changes remain, identify them and report the worktree as dirty.
+
 # Install the build
 
 The user tests development builds through `~/.local/bin/backmux`.
