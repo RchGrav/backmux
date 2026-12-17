@@ -1,5 +1,5 @@
 use super::ok;
-use backmux_core::api::{ProcessScope, ProcessSummary};
+use backmux::api::{ProcessScope, ProcessSummary};
 use libc::{c_char, c_int, c_void};
 use std::{
     collections::HashSet,

@@ -1,6 +1,6 @@
 //! Copy each borrowed row before the native reader advances its buffer.
 use super::*;
-use backmux_core::api::{InboxFailure, InboxMessage, InboxSink};
+use backmux::api::{InboxFailure, InboxMessage, InboxSink};
 
 type Emit = unsafe extern "C" fn(
     *mut c_void,

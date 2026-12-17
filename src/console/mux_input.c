@@ -43,7 +43,7 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     int button = b & 3;
     bool press = !motion && !release && !wheel;
     if (m->copying.pane && (motion || release) && mux_copy_mouse(m, NULL, b, row, col, release)) return;
-    if (press) m->copying.pane = NULL;
+    if (press) mux_copy_cancel(m);
     /* a press ends the arrows selecting panes, as any key but an arrow does:
      * after a click, the arrows are the program's again */
     if (press && m->mode == MODE_NAV) m->mode = MODE_NONE, m->dirty = true;
@@ -208,9 +208,12 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
 /* One key, not the prefix's: whoever has the keyboard gets it. */
 static void key_in(struct mux *m, const unsigned char *k, size_t n) {
     if (m->copying.pane) {
-        m->copying.pane = NULL;
-        m->dirty = true;
-        if (n == 1 && k[0] == 27) return;
+        bool focus_report = n == 3 && k[0] == 0x1b && k[1] == '[' && (k[2] == 'I' || k[2] == 'O');
+        if (!focus_report) {
+            mux_copy_cancel(m);
+            m->dirty = true;
+            if (n == 1 && k[0] == 27) return;
+        }
     }
     if (m->prompt != PROMPT_NONE) {
         mux_prompt_key(m, k, n);

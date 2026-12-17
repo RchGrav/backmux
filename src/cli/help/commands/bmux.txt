@@ -20,6 +20,19 @@ The session methods also accept their shared action names. If the result
 includes next, use next.action and next.arguments for the next page.
 In the interface, use /bmux next when the result offers another page.
 
+Search project history
+  backmux bmux history.list
+  backmux bmux history.search '{"source":"recording","query":"failed"}'
+  backmux bmux history.read '{"session":"codex:example","limit":10}'
+
+The default search reads local recordings and saved conversations.
+To query installed adapters, set source to acp or all. Both can start
+adapters. A session ID starting with acp: can reopen an adapter.
+
+Pass a match's occurrence to recording.reconstruct for the recorded
+screen. If the match includes message, use it as the history.read
+offset with the same session. Use /bmux next in the interface.
+
 Check a saved machine
   backmux bmux remote.list
   backmux bmux remote.check '{"machine":"lab"}'

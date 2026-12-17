@@ -1,6 +1,7 @@
 //! Render compiled help for the current reader or for action discovery.
 //! Only a narrow terminal needs additional line breaks.
 mod layout;
+mod search;
 
 #[derive(Default)]
 struct Reader {
@@ -110,7 +111,7 @@ impl Reader {
 
 #[cfg(not(test))]
 mod platform {
-    use super::Reader;
+    use super::{search::Index, Reader};
     use libc::c_char;
     use std::{
         ffi::{CStr, CString},
@@ -135,6 +136,36 @@ mod platform {
 
     extern "C" {
         fn backmux_help_lines(name: *const c_char) -> *const *const c_char;
+    }
+
+    #[repr(C)]
+    struct Page {
+        name: *const c_char,
+        lines: *const *const c_char,
+    }
+
+    // The CLI lends the compiled, null-terminated table and the query for
+    // this call. Search descriptions without expanding any reader variables.
+    #[no_mangle]
+    unsafe extern "C" fn bm_search_help(
+        mut pages: *const Page,
+        query: *const c_char,
+        agent: bool,
+        tasks_only: bool,
+    ) -> bool {
+        if pages.is_null() || query.is_null() {
+            return false;
+        }
+        let query = CStr::from_ptr(query).to_string_lossy();
+        let mut index = Index::default();
+        while !(*pages).name.is_null() {
+            let name = CStr::from_ptr((*pages).name).to_string_lossy();
+            let text = render((*pages).lines, Reader::default(), 0);
+            index.add(&name, &text);
+            pages = pages.add(1);
+        }
+        let result = index.search(&query, agent, tasks_only);
+        !result.is_empty() && io::stdout().lock().write_all(result.as_bytes()).is_ok()
     }
 
     // The compiled page is immutable, ends with a null pointer and remains valid until exit.

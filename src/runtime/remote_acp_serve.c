@@ -11,7 +11,7 @@
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
 #include "remote_internal.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 #include <sys/stat.h>
 #ifdef __linux__
@@ -410,6 +410,13 @@ int backmux_prepare_broker(const struct backmux_invocation *inv, const struct ba
     if (backmux_console_fallback_selected()) {
         fputs("backmux: error: sockets are unavailable, so no ACP broker can start\n", stderr);
         return 1;
+    }
+    if (q->argc == 0 && q->agent) {
+        char aerr[256] = {0};
+        if (bm_acp_validate_agent(q->agent, host, aerr, sizeof(aerr)) != BM_OK) {
+            fprintf(stderr, "backmux: error: %s\n", aerr[0] ? aerr : "invalid --agent");
+            return 1;
+        }
     }
     char resolved_dirs[ACP_MAX_ADD_DIRS][PATH_MAX];
     for (int i = 0; i < add_dir_count; i++) {

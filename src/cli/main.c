@@ -3,7 +3,7 @@
  * Commands with specialized arguments also parse them in runtime/. */
 #include "backmux/config.h"
 #include "backmux/app.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include "backmux/types.h"
 #include "backmux/cli.h"
 #include "backmux/runtime.h"
@@ -303,6 +303,8 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_workspace_request(&user_store, cmd_argv[1], cmd_argv[2]);
     } else if (!strcmp(canon, "mcp") && cmd_argc == 2 && !strcmp(cmd_argv[0], "_peer")) {
         rc = backmux_mcp_peer(cmd_argv[1]);
+    } else if (!strcmp(canon, "acp") && cmd_argc >= 1 && !strcmp(cmd_argv[0], "test")) {
+        rc = bm_cli_operation("acp", cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "remote") || !strcmp(canon, "mcp") || !strcmp(canon, "acp") || !strcmp(canon, "connect") || !strcmp(canon, "interface")) {
         /* Root's brokers are system-managed processes, so their sockets and queues are in the system store. */
         const struct backmux_store *acp_store = inv.euid_root && !inv.have_sudo_user ? &system_store : &user_store;
@@ -428,6 +430,8 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_cmd_signal_action(&inv, &user_store, &system_store, "stop", cmd_argc, cmd_argv, BACKMUX_SIG_END, true, false, oo.print_cmd);
     } else if (!strcmp(canon, "kill") || !strcmp(canon, "stop") || !strcmp(canon, "start") || !strcmp(canon, "restart")) {
         rc = backmux_cmd_docker_lifecycle(&inv, &user_store, &system_store, canon, cmd_argc, cmd_argv, oo.print_cmd);
+    } else if (!strcmp(canon, "provider") || !strcmp(canon, "models") || !strcmp(canon, "bmux")) {
+        rc = bm_cli_operation(canon, cmd_argc, cmd_argv);
     } else {
         backmux_usage();
         rc = 1;

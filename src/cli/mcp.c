@@ -14,7 +14,7 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/help_text.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>

@@ -1,26 +1,26 @@
-/* Render the storm's water after the sky. The depth field excludes solid
- * cells. The cover field includes text below the surface. */
+/* Render the storm's water, Beer-Lambert underwater depth attenuation,
+ * plunge foam, parabolic waterfalls, rising bubbles, aquatic inhabitants,
+ * post-rain rainbows, and the seven-cell bottom drain indicator. */
 #include "fx_internal.h"
 #include "backmux_weather.h"
 #include <math.h>
 
-static const struct fx_rgb DEEP = {22, 55, 89}, CREST = {82, 184, 213}, WHITE = {216, 228, 255};
+static const struct fx_rgb SHALLOW = {30, 84, 124}, DEEP = {22, 55, 89}, ABYSS = {13, 35, 63},
+                           CREST = {86, 192, 222}, FOAM = {218, 238, 255}, WHITE = {216, 228, 255},
+                           MINNOW = {184, 222, 235}, FOWL = {228, 204, 158}, ICE = {206, 242, 255};
 
-/* Follow a parcel down an exposed wall. Each lane advances by exactly
- * the volume that crossed its lip. The same parcel passes through the bar. */
 static int tracer(const struct bm_outlet *d, int lane) {
     return ((int)d->travel[lane] + 5 * lane) % 16;
 }
 
-/* Continue each half-column into the bar. A steady jet has a solid
- * interior. Only its water-air boundaries catch the crest light. */
 void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH]) {
     static const uint8_t dots[2][4] = {{1, 2, 4, 64}, {8, 16, 32, 128}};
     const struct bm_outlet *d = &f->outlet;
+    bool open = d->left > 0 || (f->drain_mode != BM_DRAIN_MANUAL && d->flow > 0.01f);
     for (int col = 0; col < BM_DRAIN_WIDTH; col++) {
         struct backmux_cell *c = &cells[col];
         *c = (struct backmux_cell){.ch = FX_DRAIN_LABEL[col], .width = 1};
-        if (!d->left) {
+        if (!open) {
             c->attrs = BACKMUX_ATTR_BOLD;
             fx_set_bg(c, DEEP);
             fx_set_fg(c, CREST);
@@ -40,69 +40,181 @@ void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH
         float fill = fx_clamp01(total / (8.f * 128.f));
         c->ch = bits ? 0x2800 + bits : ' ';
         fx_set_bg(c, fx_lerp(f->theme_bg, DEEP, fill));
-        fx_set_fg(c, fx_lerp(DEEP, CREST, fill * 0.65f));
+        fx_set_fg(c, fx_lerp(DEEP, CREST, fill * 0.72f));
     }
 }
 
-void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill) {
+static struct fx_rgb depth_color(uint8_t sub_dots, float caustic, float foam) {
+    /* Beer-Lambert optical attenuation from sunlit teal shallows to deep ocean blue. */
+    struct fx_rgb body = sub_dots < 12
+                             ? fx_lerp(SHALLOW, DEEP, sub_dots / 12.0f)
+                             : fx_lerp(DEEP, ABYSS, fx_clamp01((sub_dots - 12) / 56.0f));
+    if (caustic > 0.005f) body = fx_lerp(body, CREST, fx_clamp01(caustic));
+    if (foam > 0.01f) body = fx_lerp(body, FOAM, fx_clamp01(foam * 0.42f));
+    return body;
+}
+
+static void submerge_at(const struct fx *f, struct backmux_cell *cell, struct fx_rgb water_bg, float fill) {
     if (fill < FX_LIGHT_MIN) return;
-    if (fill >= 1 && !(cell->attrs & BACKMUX_ATTR_REVERSE)) fx_set_bg(cell, DEEP);
-    else fx_tint(f, cell, DEEP, 0, fill);
+    if (fill >= 1.0f && !(cell->attrs & BACKMUX_ATTR_REVERSE)) fx_set_bg(cell, water_bg);
+    else fx_tint(f, cell, water_bg, 0, fill);
     if (!fx_has_text(cell)) return;
-    // Keep dark text readable as its original background disappears.
     struct fx_rgb fg = fx_fg_of(f, cell);
-    if (2 * fg.r + 5 * fg.g + fg.b < 900) fx_tint(f, cell, WHITE, fill * 0.64f, 0);
+    if (2 * fg.r + 5 * fg.g + fg.b < 920) fx_tint(f, cell, WHITE, fill * 0.66f, 0);
+}
+
+void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill) {
+    submerge_at(f, cell, DEEP, fill);
+}
+
+static struct fx_rgb wfx_color(uint8_t kind) {
+    switch (kind) {
+    case BM_WFX_BUBBLE: return FOAM;
+    case BM_WFX_FISH:   return MINNOW;
+    case BM_WFX_FOWL:   return FOWL;
+    case BM_WFX_ICE:    return ICE;
+    default:            return CREST;
+    }
 }
 
 void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
                     struct backmux_snapshot *out, const float *glow, float flash, float fade) {
     if (!water->cover || fade <= 0) return;
-    // Braille bits below the waterline, indexed by depth in each half-cell.
     static const uint8_t wet[2][5] = {{0, 64, 68, 70, 71}, {0, 128, 160, 176, 184}};
     int pw = (f->cols + 1) / 2;
+
     for (int y = 0; y < f->rows; y++) {
         for (int c = 0; c < f->cols; c++) {
             size_t i = (size_t)y * f->cols + c;
-            if (!water->cover[i]) continue;
-            fx_submerge(f, &out->cells[i], fade * water->cover[i] / 255.0f);
-            bool under = y && water->cover[i - f->cols] > 32;
+            uint8_t cov = water->cover[i];
+
+            /* Render airborne waterfall arcs and paddling waterfowl even in cells above `cover`. */
+            if (!cov) {
+                if (water->fx_dots && water->fx_dots[i] && !fx_has_text(&out->cells[i])) {
+                    dots->bits[i] |= water->fx_dots[i];
+                    float lv = fade * (0.45f + 0.55f * (water->fx_tone[i] / 255.0f));
+                    if (lv >= dots->level[i]) {
+                        dots->level[i] = lv;
+                        dots->color[i] = wfx_color(water->fx_kind[i]);
+                    }
+                }
+                continue;
+            }
+
+            uint8_t sub = water->sub_depth ? water->sub_depth[i] : 12;
+            float foam = water->foam ? water->foam[i] / 255.0f : 0.0f;
             const float *depth = &water->depth[2 * i];
-            /* A falling sample travels one row per step. Trace its path
-             * down from the ledge until it meets the pool or a glyph. */
-            if (f->line_count && y + 1 < f->rows && water->cover[i + f->cols] < 128 &&
+            float slope = fabsf(depth[0] - depth[1]);
+            if (c > 0 && c + 1 < f->cols)
+                slope = fx_max(slope, 0.5f * fabsf(water->depth[2 * i + 2] - water->depth[2 * i - 1]));
+
+            /* Subtle subsurface caustic shimmer near the top three submerged rows. */
+            float caustic = 0.0f;
+            if (sub > 0 && sub < 18) {
+                float wave = sinf((float)c * 0.55f + f->t * 4.2f + (float)y * 0.9f);
+                caustic = (1.0f - sub / 18.0f) * (0.045f + 0.045f * wave) * f->sky.daylight;
+            }
+
+            struct fx_rgb wbg = depth_color(sub, caustic, foam);
+            bool has_text = fx_has_text(&out->cells[i]);
+            bool under = y && water->cover[i - f->cols] > 32;
+            float fill = fade * (cov / 255.0f);
+
+            /* Keep dry air above a thin text-free waterline less muddy while filling wet dots. */
+            if (cov < 220 && !under && !has_text) fill *= 0.62f;
+            submerge_at(f, &out->cells[i], wbg, fill);
+
+            /* Draw continuous waterfall streaks anywhere water falls across open air. */
+            if (y + 1 < f->rows && water->cover[i + f->cols] < 128 &&
                 !fx_has_text(&out->cells[i + f->cols])) {
                 for (int half = 0; half < 2; half++) {
                     if (depth[half] < 0.08f) continue;
                     int x = 2 * c + half;
-                    float k = fx_clamp01(depth[half]) * fade;
-                    fx_dot_line(dots, x, 4 * y, x, 4 * y + 3, CREST, 0.8f * k);
+                    float k = fx_clamp01(depth[half] * 0.85f) * fade;
+                    fx_dot_line(dots, (float)x, (float)(4 * y), (float)x, (float)(4 * y + 3), CREST, 0.82f * k);
                 }
             }
-            if (water->cover[i] == 255) {
+
+            if (cov == 255) {
                 dots->bits[i] = 0;
-                if ((under && !f->outlet.head) || depth[0] + depth[1] == 0) continue;
+                dots->level[i] = 0;
+            } else {
+                int a = fx_round(depth[0]), b = fx_round(depth[1]);
+                dots->bits[i] &= (uint8_t)~(wet[0][a] | wet[1][b]);
+                if (!dots->bits[i]) dots->level[i] = 0;
             }
-            int a = fx_round(depth[0]), b = fx_round(depth[1]);
-            dots->bits[i] &= ~(wet[0][a] | wet[1][b]);
-            if (!dots->bits[i]) dots->level[i] = 0;
-            const struct bm_outlet *d = &f->outlet;
-            if (under && d->head > 0 && c >= d->left && c < d->left + BM_DRAIN_WIDTH) {
-                for (int half = 0; half < 2; half++) {
-                    int lane = 2 * (c - d->left) + half;
-                    int inward = lane < BM_DRAIN_WIDTH ? 1 : -1;
-                    if (!d->stream[0][lane] || water->depth[2 * i + half + inward] >= 0.5f) continue;
-                    int dy = (tracer(d, lane) + 4 * (f->rows - y)) % 16;
-                    if (dy < 4 && dy >= 4 - depth[half])
-                        fx_dot(dots, c * 2 + half, y * 4 + dy, CREST, fade * d->stream[0][lane] / 255.f);
+
+            /* Composite Rust-simulated underwater bubbles, schooling fish, waterfowl, & stream dots. */
+            if (water->fx_dots && water->fx_dots[i] && !has_text &&
+                !(out->cells[i].attrs & BACKMUX_ATTR_REVERSE)) {
+                dots->bits[i] |= water->fx_dots[i];
+                float lv = fade * (0.48f + 0.52f * (water->fx_tone[i] / 255.0f));
+                if (lv >= dots->level[i]) {
+                    dots->level[i] = lv;
+                    dots->color[i] = wfx_color(water->fx_kind[i]);
                 }
             }
-            if (under || !(a || b)) continue;
+
+            if (cov == 255 && ((under && !f->outlet.head) || depth[0] + depth[1] == 0)) continue;
+            if (under) continue;
+
+            int a = fx_round(depth[0]), b = fx_round(depth[1]);
+            if (!(a || b)) continue;
+
             float shine = flash * glow[(size_t)y * pw + c / 2];
-            if (shine > 0) fx_light(f, &out->cells[i], WHITE, 0, shine * fade * 0.32f);
-            struct fx_rgb tint = fx_lerp(CREST, WHITE, shine);
-            float light = (0.52f + 0.15f * fx_clamp01(fabsf(depth[0] - depth[1])) + shine * 0.28f) * fade;
-            if (a) fx_dot(dots, c * 2, y * 4 + 4 - a, tint, light);
-            if (b) fx_dot(dots, c * 2 + 1, y * 4 + 4 - b, tint, light);
+            float whitecap = fx_clamp01(foam * 1.15f + (slope > 1.1f ? (slope - 1.1f) * 0.35f : 0.0f));
+            if (shine > 0 || whitecap > 0.15f)
+                fx_light(f, &out->cells[i], WHITE, 0, (shine * 0.32f + whitecap * 0.22f) * fade);
+
+            struct fx_rgb tint = fx_lerp(CREST, FOAM, fx_clamp01(shine + whitecap * 0.85f));
+            float light = (0.54f + 0.18f * fx_clamp01(slope) + shine * 0.28f + whitecap * 0.22f) * fade;
+            if (a) fx_dot(dots, (float)(c * 2), (float)(y * 4 + 4 - a), tint, light);
+            if (b) fx_dot(dots, (float)(c * 2 + 1), (float)(y * 4 + 4 - b), tint, light);
+            /* Fill sub-crest body dot in text-free surface cells so waves look solid, not hollow lines. */
+            if (!has_text && a >= 2) fx_dot(dots, (float)(c * 2), (float)(y * 4 + 5 - a), CREST, light * 0.65f);
+            if (!has_text && b >= 2) fx_dot(dots, (float)(c * 2 + 1), (float)(y * 4 + 5 - b), CREST, light * 0.65f);
+        }
+    }
+}
+
+/* Faint translucent spectral rainbow arching across the sky when sunlight
+ * breaks through during a light sun-shower or over wet post-storm ground. */
+void fx_rainbow_paint(const struct fx *f, struct backmux_snapshot *out, bool has_water,
+                      float rain_rate, float fade) {
+    if (!has_water || f->rows < 8 || f->cols < 20 || fade <= 0.0f) return;
+    if (f->sky.daylight < 0.48f || f->sky.cloud > 0.80f || rain_rate > 0.30f) return;
+    float sun_clear = (1.0f - f->sky.cloud) * f->sky.daylight * (1.0f - rain_rate * 2.2f);
+    float strength = fx_clamp01(sun_clear * 0.34f) * fade;
+    if (strength < FX_LIGHT_MIN) return;
+
+    /* Anti-solar point lies opposite the sun's horizontal azimuth. */
+    float cx = (0.5f - 0.36f * cosf(f->sky.arc * FX_PI)) * (float)f->cols;
+    float cy = (float)f->rows * 0.92f;
+    float radius = fminf((float)f->cols * 0.44f, (float)f->rows * FX_ASPECT * 0.78f);
+    float band_w = fmaxf(2.2f, radius * 0.095f);
+
+    static const struct fx_rgb spectrum[7] = {
+        {148, 82, 225}, {75, 118, 240}, {62, 198, 232},
+        {86, 218, 128}, {238, 224, 92}, {246, 152, 72}, {238, 86, 86}
+    };
+
+    int max_r = (int)(f->rows * 0.78f);
+    for (int r = 0; r < max_r; r++) {
+        float dy = ((float)r + 0.5f - cy) * FX_ASPECT;
+        float horizon_fade = 1.0f - fx_smoothstep((float)max_r * 0.65f, (float)max_r, (float)r);
+        for (int c = 0; c < f->cols; c++) {
+            struct backmux_cell *cell = fx_at(out, r, c);
+            if (!cell || (cell->attrs & BACKMUX_ATTR_REVERSE)) continue;
+            if (!f->theme_known && (cell->flags & BACKMUX_CELL_BG_DEFAULT)) continue;
+            float dx = (float)c + 0.5f - cx;
+            float dist = hypotf(dx, dy);
+            float u = (dist - (radius - band_w * 0.5f)) / band_w;
+            if (u <= 0.0f || u >= 1.0f) continue;
+            float bell = sinf(u * FX_PI);
+            float pos = u * 6.0f;
+            int idx = (int)pos < 6 ? (int)pos : 5;
+            struct fx_rgb hue = fx_lerp(spectrum[idx], spectrum[idx + 1], pos - (float)idx);
+            fx_tint(f, cell, hue, 0.0f, strength * bell * horizon_fade * 0.42f);
         }
     }
 }

@@ -222,10 +222,13 @@ impl Session {
                 probe,
             );
             #[cfg(not(test))]
-            if self.result == WAIT && ready > 0 && extra > 0 && !cap_ptr.is_null() {
-                if (*cap_ptr).dispatch_poll(&self.fds[count..count + extra], self.console.as_ptr()) == 1 {
-                    self.result = DETACH;
-                }
+            if self.result == WAIT
+                && ready > 0
+                && extra > 0
+                && !cap_ptr.is_null()
+                && (*cap_ptr).dispatch_poll(&self.fds[count..count + extra], self.console.as_ptr()) == 1
+            {
+                self.result = DETACH;
             }
         }
         match self.result {

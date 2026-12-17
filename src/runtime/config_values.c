@@ -16,14 +16,16 @@ const char backmux_config_usage[] =
     "       backmux config unset <setting>\n"
     "settings: detach-size COLS ROWS, chat-name NAME, agents NAME...,\n"
     "          slide on|off, autokey on|off, agent-features on|off,\n"
-    "          default-agent ID, default-policy NAME, editor CMD,\n"
+    "          default-agent ID|profile:NAME, default-policy NAME, editor CMD,\n"
     "          start shell|interface,\n"
     "          wizard done|skipped, export-crt on|off, export-dest DIR,\n"
     "          export-speed N, export-font-size fit|8..128,\n"
     "          export-autoplay on|off, export-loop on|off,\n"
     "          export-controls 0..127, fx on|off, fx-speed 20..500,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
-    "          fx-tui on|off, fx-weather on|off, fx-location auto|off|LAT,LON, fx-bg #RRGGBB,\n"
+    "          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,\n"
+    "          fx-drain manual|overflow|open, fx-life on|off,\n"
+    "          fx-location auto|off|LAT,LON, fx-bg #RRGGBB,\n"
     "          record-compositor on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
@@ -123,7 +125,7 @@ static int parse_autokey_value(int argc, char **argv, char *out, size_t n, FILE 
 }
 
 /* One of two words, for the settings below that the interface's first-run
- * wizard writes (crates/backmux-core/src/ui/setup.rs). */
+ * wizard writes (crates/backmux/src/ui/setup.rs). */
 static int parse_one_of(const char *name, const char *a, const char *b, int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     if (argc != 1 || (strcmp(argv[0], a) && strcmp(argv[0], b))) {
         fprintf(diagnostics, "backmux: error: %s is %s or %s\n", name, a, b);
@@ -275,6 +277,28 @@ static int parse_fx_weather_value(int argc, char **argv, char *out, size_t n, FI
     return parse_one_of("fx-weather", "on", "off", argc, argv, out, n, diagnostics);
 }
 
+static int parse_fx_flow_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1 || (strcmp(argv[0], "zone") && strcmp(argv[0], "pane") && strcmp(argv[0], "porous"))) {
+        fprintf(diagnostics, "backmux: error: fx-flow is zone, pane or porous\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
+static int parse_fx_drain_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1 || (strcmp(argv[0], "manual") && strcmp(argv[0], "overflow") && strcmp(argv[0], "open"))) {
+        fprintf(diagnostics, "backmux: error: fx-drain is manual, overflow or open\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
+static int parse_fx_life_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    return parse_one_of("fx-life", "on", "off", argc, argv, out, n, diagnostics);
+}
+
 /* The terminal's background as #RRGGBB, saved as given with the #. */
 static int parse_fx_bg_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     const char *v = argc == 1 ? argv[0] : "";
@@ -287,17 +311,24 @@ static int parse_fx_bg_value(int argc, char **argv, char *out, size_t n, FILE *d
     return 0;
 }
 
-/* Default ACP registry agent ID for backmux interface startup; empty clears it. */
+/* A profile name can also be a registry ID. The prefix selects the profile. */
 static int parse_default_agent_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     if (argc != 1) {
-        fprintf(diagnostics, "backmux: error: default-agent requires a registry ID (lowercase letters, digits, hyphens; max 64 chars) or empty string\n");
+        fprintf(diagnostics, "backmux: error: default-agent requires a registry ID, profile:NAME or an empty string\n");
         return -1;
     }
     if (argv[0][0] == '\0') {
         out[0] = '\0';
         return 0;
     }
-    if (!backmux_valid_agent_id(argv[0])) {
+    if (!strncmp(argv[0], "profile:", 8)) {
+        const char *name = argv[0] + 8;
+        size_t len = strlen(name);
+        if (!len || len > 64 || strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != len) {
+            fprintf(diagnostics, "backmux: error: use profile:NAME with 1 to 64 letters, digits, hyphens, underscores or periods\n");
+            return -1;
+        }
+    } else if (!backmux_valid_agent_id(argv[0])) {
         fprintf(diagnostics, "backmux: error: default-agent must match [a-z0-9][a-z0-9-]* (1-64 characters)\n");
         return -1;
     }
@@ -401,6 +432,9 @@ static const struct config_setting settings[] = {
     {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
     {"fx-tui", parse_fx_tui_value, "fx-tui is unset: burn and melt on full-screen program start/end run when fx is on"},
     {"fx-weather", parse_fx_weather_value, "fx-weather is unset: weather runs when fx is on"},
+    {"fx-flow", parse_fx_flow_value, "fx-flow is unset: rainwater flows across panes in the zone (zone)"},
+    {"fx-drain", parse_fx_drain_value, "fx-drain is unset: water drains manually when DRAIN is opened (manual)"},
+    {"fx-life", parse_fx_life_value, "fx-life is unset: natural wildlife inhabitants appear when conditions fit"},
     {"fx-location", parse_location, "fx-location is unset: Weather estimates the location from the public IP address"},
     {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
     {"record-compositor", parse_record_compositor_value, "record-compositor is unset: full-GUI compositor capture (without effects overlay) is off"},
@@ -410,7 +444,8 @@ const struct config_setting *backmux_config_setting(const char *name) {
     if (!strncmp(name, "zone", 4) && name[4] >= '1' && name[4] <= '9' && name[5] == '-') {
         name += 6;
         if (strcmp(name, "slide") && strcmp(name, "fx") && strcmp(name, "fx-speed") &&
-            strcmp(name, "fx-weather") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
+            strcmp(name, "fx-weather") && strcmp(name, "fx-flow") && strcmp(name, "fx-drain") &&
+            strcmp(name, "fx-life") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
             strcmp(name, "fx-kill") && strcmp(name, "fx-tui")) return NULL;
     }
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++)

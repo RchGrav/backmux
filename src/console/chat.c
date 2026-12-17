@@ -1044,7 +1044,7 @@ static void chat_mouse(struct chat *c, int b, int x, int y, bool release) {
      * wherever the pointer wanders in between. */
     if (c->grab == GRAB_APP) {
         pass_pointer(c, b, x, y, release, ev, button, row, col, mods);
-        if (ev == BACKMUX_MOUSE_RELEASE) c->grab = GRAB_NONE;
+        if (release) c->grab = GRAB_NONE;
         return;
     }
     if (c->grab != GRAB_NONE) {

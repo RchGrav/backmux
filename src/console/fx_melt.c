@@ -95,6 +95,12 @@ static void melt_paint(struct fx *f, const struct backmux_snapshot *in, const st
                         if (q > 0.62f && q < 0.9f && length > 7) continue;
                         fx_dot(&s->drops, x, bottom - j, color, 0.85f - q * 0.63f);
                     }
+                    /* Surface-tension pendant bead at the leading liquid tip. */
+                    if (length > 2.5f) {
+                        struct fx_rgb bead = fx_lerp(color, (struct fx_rgb){210, 240, 255}, 0.42f);
+                        fx_dot(&s->drops, x, bottom, bead, 0.96f);
+                        if (length > 8.0f) fx_dot(&s->drops, x + (x > 0 ? -1 : 1), bottom - 1, color, 0.52f);
+                    }
                 }
             } else {
                 *d = below ? below[(size_t)r * f->cols + c] : fx_blank();

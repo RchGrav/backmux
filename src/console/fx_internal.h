@@ -75,6 +75,8 @@ struct fx {
     struct bm_outlet outlet;
     const struct bm_divider *lines;
     size_t line_count;
+    int flow_mode, drain_mode;
+    bool life_on;
     float level;                      /* fx_set_level, 0 to 1; 1 until set */
     float wind;                       /* fx_set_wind, -1 to 1 */
     bool wind_set, strikes_driven;    /* fx_set_wind and fx_strike were called */
@@ -82,7 +84,8 @@ struct fx {
 };
 
 extern const struct fx_ops fx_ripple_ops, fx_storm_ops, fx_burn_ops, fx_vortex_ops, fx_crt_on_ops, fx_crt_off_ops,
-    fx_decrypt_ops, fx_melt_ops, fx_aurora_ops, fx_snow_ops, fx_sand_ops, fx_sun_ops, fx_flock_ops, fx_dust_ops;
+    fx_decrypt_ops, fx_melt_ops, fx_aurora_ops, fx_snow_ops, fx_sand_ops, fx_sun_ops, fx_flock_ops, fx_dust_ops,
+    fx_fog_ops, fx_breeze_ops;
 
 /* The effect moves itself to another phase, for example storm to FX_OFF
  * when the last raindrop has fallen. FX_OFF frees the effect's state. */
@@ -369,13 +372,14 @@ struct ripple {
 
 void fx_rings_free(struct ripple *s);
 void fx_rings_key(struct ripple *s, const struct fx *f, int row, int col, float level);
-void fx_rings_step(struct ripple *s, float level);
+void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level);
 void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct backmux_snapshot *in,
                     struct backmux_snapshot *out, const uint8_t *cover, float fade);
 struct bm_water;
 void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill);
 void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
                     struct backmux_snapshot *out, const float *glow, float flash, float fade);
+void fx_rainbow_paint(const struct fx *f, struct backmux_snapshot *out, bool has_water, float rain_rate, float fade);
 
 int fx_dots_init(struct fx_dots *d, int rows, int cols);
 void fx_dots_free(struct fx_dots *d);

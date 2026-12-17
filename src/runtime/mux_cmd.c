@@ -37,7 +37,7 @@ void backmux_remember_agent(const struct backmux_invocation *inv, int argc, char
         return;
     }
     backmux_agents_set_extra(list);
-    if (backmux_agent_name(word, NULL, 0)) return; /* an agent already: known by name, or listed */
+    if (backmux_agent_input_name(word)) return; /* an agent already: known by name, or listed */
     char next[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(next, sizeof(next), "%s%s%s", list, list[0] ? " " : "", word) ||
         backmux_settings_put(home, "agents", next) != 0) {

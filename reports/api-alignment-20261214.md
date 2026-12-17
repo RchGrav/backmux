@@ -12,9 +12,25 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Project history update, December 17
+
+Use the [scripting design](../docs/scripting.md) and [current paths](../docs/internal-api.md#project-history-and-scripting).
+The local client now exposes the broker's four history actions and `recording.reconstruct`.
+The project picker and search action use the existing libth worker across recorded runs.
+Local discovery no longer needs to start an adapter. Select `acp` or `all` to include adapter replay.
+The recording format and exporter remain unchanged.
+
+Run `tests/test_project_history.sh` against the selected binary for cross-client search and reconstruction.
+The Rust history tests cover adapter replay and overlapping native session IDs.
+The interface tests cover the picker and paging. Embedded scripting, task attribution and private child output remain open.
+
+The installed Linux build passed the 5,202-line recording test and the simulated ACP replay test.
+A local check found the same phrase in one broker transcript and two interface recordings.
+Reconstruction returned one logical match and two screen matches. The live harness continued running throughout the check.
+
 ### Command paths at the checkpoint
 
-Paths below are relative to `crates/backmux-core/src/`. This inventory comes from source inspection. It does not measure subprocess counts.
+Paths below are relative to `crates/backmux/src/` (renamed from `crates/backmux-core/src/`). This inventory comes from source inspection. It does not measure subprocess counts.
 
 | Operations | Where to investigate |
 | --- | --- |
@@ -470,3 +486,15 @@ Both Linux binaries built. The 82 focused Rust tests, sandbox policy suite and s
 ### Next goal
 
 Continue shared API alignment before Monty. Reuse the stage service for a permission-aware review interface and structured operations. Keep namespace changes in isolated workers. Test APFS and Seatbelt on macOS with a real adapter. Exercise large repositories, linked worktrees, interrupted publication, recovery when the source changes, and filesystem metadata. The current manifest hashes the tree, skips Git metadata and requires an unchanged source. Apply replaces files individually. It does not provide project-wide rollback. Changes and the agent permissions panel still need integration. Keep the separate recording worktree independent.
+
+## Engineering review and repair checkpoint, December 16
+
+The CLI dispatcher in `src/cli/main.c` now routes `provider`, `models`, `bmux`, and `acp test` through `bm_cli_operation` before usage rejection. `backmux_prepare_broker` validates `--agent` synchronously through `bm_acp_validate_agent` and `registry_detect::validate_local_agent_launch` before daemonizing `acp --serve`. `run_rust_acp_connect` resolves targets by name and prefix with `backmux_resolve_quiet`.
+
+`Runner::recording_archive` resolves retained recording names in process through `ProcessSource::inventory` before falling back to `manager --json show`. `Runner::pane_action` and the `actions.rs` fallback omit the undocumented `mode` field to match `actions.json`. `AgentsPanel` loads provider catalogs asynchronously through an event-driven wake pipe, and `backmux interface --profile` honors `profile.cwd` and unique session names.
+
+The interactive interface and print mode gate `initial_query` dispatch on requested model, permission mode, and profile settings. `ErrorContext` in `session_errors.rs` separates live request failures and routed authentication errors from startup adapter crashes.
+
+`backmux_proc_for_each_child` scans `/proc/<pid>/task/*/children` on Linux with child PID deduplication. `acp/records.rs` and `acp/connection/record.rs` verify `boot_id`, `pid_ns`, and `proc_starttime_ticks` before marking a record running, and `purge.c` cleans orphaned `.acp.sock` and `.acp.lock` files.
+
+`mux_copy_blit`, `mux_fx_apply_pane`, and `mux.c` freeze the active pane at mouse-down and pause effects while selecting. `holder.c` restricts its 250 ms loopback port scan to `SHIM_OAUTH_PORT` requests from `remote_agent.c`, while `oauth/tunnel.rs` and `acp/registry_net.rs` wait on `CancelPipe`, `poll`, `pidfd_open`, and `kqueue`. `help/search.rs` and `src/cli/specs.c` expand compound key terms and domain aliases for task discovery.

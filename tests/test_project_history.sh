@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Search the same project recording through the broker and the local client.
+set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/bm-history.XXXXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp" TEST_ROOT="$tmp" BACKMUX_ACTOR_HOME="$tmp"
+export XDG_STATE_HOME="$tmp/.local/state" XDG_CONFIG_HOME="$tmp/.config"
+export BACKMUX_ACP_REGISTRY_FILE="$tmp/registry.json"
+unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT BACKMUX_STORE
+printf '{"version":"test","agents":[{"id":"codex-acp"}]}\n' > "$BACKMUX_ACP_REGISTRY_FILE"
+python3 "$root/tests/project_history.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"

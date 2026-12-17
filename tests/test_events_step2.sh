@@ -145,6 +145,7 @@ def test_idle_holder_and_relay():
     h_proc.stdin.close()
     h_proc.stdout.close()
     h_proc.wait(timeout=5)
+    c_proc, conn_holder_pid = spawn_shim(os.path.join(test_root, "conn_home"), "deadbeef0003", 1003, ["/bin/sleep", "30"])
 
     relay_fifo = os.path.join(test_root, "work", "relay_ready.fifo")
     os.mkfifo(relay_fifo)
@@ -185,16 +186,21 @@ while sys.stdin.buffer.read(4096): pass
     cmdline = open(f"/proc/{relay_pid}/cmdline", "rb").read()
     assert b"remote\x00relay\x00" in cmdline, cmdline
 
-    wait_sleeping([holder_pid, relay_pid])
+    wait_sleeping([holder_pid, conn_holder_pid, relay_pid])
     holder_0, _ = read_vcs_all(holder_pid)
+    conn_0, _ = read_vcs_all(conn_holder_pid)
     relay_0, _ = read_vcs_all(relay_pid)
 
     time.sleep(10.0)
 
     holder_d = read_vcs_all(holder_pid)[0] - holder_0
+    conn_d = read_vcs_all(conn_holder_pid)[0] - conn_0
     relay_d = read_vcs_all(relay_pid)[0] - relay_0
-    print(f"  INFO: 10s idle voluntary_ctxt_switches: holder={holder_d}, shim_relay={relay_d}")
-    assert holder_d == 0 and relay_d == 0, f"holder={holder_d} shim_relay={relay_d}"
+    c_proc.stdin.close()
+    c_proc.stdout.close()
+    c_proc.wait(timeout=5)
+    print(f"  INFO: 10s idle voluntary_ctxt_switches: holder={holder_d}, connected_holder={conn_d}, shim_relay={relay_d}")
+    assert holder_d == 0 and conn_d == 0 and relay_d == 0, f"holder={holder_d} conn={conn_d} shim_relay={relay_d}"
 
 def test_holder_drain():
     ready_fifo = os.path.join(test_root, "work", "drain_ready.fifo")

@@ -4,7 +4,7 @@
 #include "backmux/access.h"
 #include "backmux/platform.h"
 #include "backmux/runtime_internal.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 /* runtime/child_env.c - the environment a launched program starts with:
  * the recipe's overrides on the launcher's environment (or on a clean base),
@@ -127,7 +127,7 @@ static int apply_child_identity(void) {
 #define CHILD_SECRETS_MAX 64
 static struct {
     char key[256];
-    char *value; /* owned by backmux-core; freed via bm_secret_free */
+    char *value; /* owned by crate `backmux`; freed via bm_secret_free */
 } g_child_secrets[CHILD_SECRETS_MAX];
 static int g_child_secret_count;
 

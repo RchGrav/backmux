@@ -4,7 +4,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::io::AsRawFd;
 
-use backmux_core::th::rec::stream::{
+use backmux::th::rec::stream::{
     decode_packet, encode_packet, InputEvent, MouseLink, StreamPacket, Subscriber,
 };
 use libc::{c_int, c_void, pollfd, POLLERR, POLLHUP, POLLIN, POLLOUT};
@@ -131,7 +131,7 @@ impl CompositorCapture {
                                 _ => {}
                             }
                         }
-                        Err(backmux_core::th::Error::Eof) => break,
+                        Err(backmux::th::Error::Eof) => break,
                         Err(_) => {
                             cli.closed = true;
                             break;

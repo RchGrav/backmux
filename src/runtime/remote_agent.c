@@ -9,7 +9,7 @@
 #include "backmux/platform.h"
 #include "remote_internal.h"
 #include "shim_relay.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 /* runtime/remote_agent.c - backmux remote agent-install and agent-auth.
  * agent-install probes and deploys an ACP harness in user space over the
@@ -294,7 +294,8 @@ int remote_agent_auth(const struct backmux_store *store, const char *home, const
     struct auth_log_state log;
     memset(&log, 0, sizeof(log));
 
-    if (send_hello(&link, session, proc_id, cmd_argc, cmd_argv) != 0) {
+    if (send_hello(&link, session, proc_id, cmd_argc, cmd_argv) != 0 ||
+        remote_link_send(&link, SHIM_OAUTH_PORT, 0, NULL, 0, NULL, 0) != 0) {
         fprintf(stderr, "backmux: error: %s: failed to send shim hello\n", host);
         shim_oauth_destroy(&oauth);
         remote_link_free(&link);

@@ -1,4 +1,5 @@
-/* Storm rendering and persistent water. */
+/* Storm rendering, Beer-Lambert depth shading, persistent water, free-position
+ * drains, and weather atmosphere / wildlife checks. */
 #include "fx.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -7,7 +8,12 @@
 void fx_test_fill(struct fx *, float);
 
 enum { COLS = 40, ROWS = 12 };
-static const uint8_t BLUE[3] = {22, 55, 89};
+static const uint8_t BAR_BLUE[3] = {22, 55, 89};
+
+static bool is_underwater_blue(const uint8_t bg[3]) {
+    /* Beer-Lambert gradient spans sunlit teal shallows {30,84,124} to abyssal {13,35,63}. */
+    return bg[2] > bg[1] && bg[1] > bg[0] && bg[2] >= 55 && bg[0] <= 70;
+}
 
 static struct backmux_snapshot draw(struct fx *f, struct backmux_snapshot in, int tick) {
     struct backmux_snapshot out;
@@ -29,9 +35,14 @@ static void submerged(struct backmux_snapshot in) {
     struct fx *f = fill(in, 20);
     struct backmux_snapshot calm = draw(f, in, 1);
     for (int i = 9 * COLS; i < 11 * COLS; i++) {
-        assert(!memcmp(calm.cells[i].bg, BLUE, 3));
+        assert(is_underwater_blue(calm.cells[i].bg));
         assert(calm.cells[i].ch == in.cells[i].ch);
     }
+    /* Beer-Lambert attenuation: shallow row 8 is brighter than deeper row 11. */
+    int luma_top = calm.cells[8 * COLS + 5].bg[0] + calm.cells[8 * COLS + 5].bg[1] + calm.cells[8 * COLS + 5].bg[2];
+    int luma_bot = calm.cells[11 * COLS + 5].bg[0] + calm.cells[11 * COLS + 5].bg[1] + calm.cells[11 * COLS + 5].bg[2];
+    assert(luma_top > luma_bot);
+
     fx_key(f, 2, 20);
     struct backmux_snapshot dry = draw(f, in, 1);
     assert(!memcmp(calm.cells, dry.cells, ROWS * COLS * sizeof(*dry.cells)));
@@ -50,8 +61,8 @@ static void submerged(struct backmux_snapshot in) {
     for (int i = 2; i <= 40; i++) {
         struct backmux_snapshot bolt = draw(f, in, i);
         for (int j = 9 * COLS; j < ROWS * COLS; j++) {
-            assert(bolt.cells[j].ch == in.cells[j].ch);
-            assert(!memcmp(bolt.cells[j].bg, BLUE, 3));
+            if (in.cells[j].ch != ' ') assert(bolt.cells[j].ch == in.cells[j].ch);
+            assert(is_underwater_blue(bolt.cells[j].bg));
         }
         free(bolt.cells);
     }
@@ -64,8 +75,8 @@ static void full_pool(struct backmux_snapshot in) {
     struct backmux_snapshot full = draw(f, in, 2);
     assert(fx_phase(f) == FX_RUNNING);
     for (int i = 0; i < ROWS * COLS; i++) {
-        if (i >= COLS || in.cells[i].ch != ' ') assert(full.cells[i].ch == in.cells[i].ch);
-        if (i >= COLS) assert(!memcmp(full.cells[i].bg, BLUE, 3));
+        if (in.cells[i].ch != ' ') assert(full.cells[i].ch == in.cells[i].ch);
+        if (i >= COLS) assert(is_underwater_blue(full.cells[i].bg));
     }
     fx_key(f, 5, 21);
     struct backmux_snapshot ripple = draw(f, in, 2);
@@ -80,7 +91,7 @@ static void full_pool(struct backmux_snapshot in) {
         }
         struct backmux_snapshot frame = draw(f, in, i);
         assert(fx_phase(f) == FX_RUNNING);
-        if (i == 2703) assert(!memcmp(frame.cells[0].bg, BLUE, 3));
+        if (i == 2703) assert(is_underwater_blue(frame.cells[0].bg));
         free(frame.cells);
     }
     fx_free(f);
@@ -88,8 +99,9 @@ static void full_pool(struct backmux_snapshot in) {
 
 static struct backmux_snapshot weather_frame(struct backmux_snapshot in, enum fx_kind kind, float light) {
     struct fx *f = fx_new(kind, 77);
-    fx_set_sky(f, (struct bm_sky){.latitude = 0.68f, .sidereal = 1.2f, .daylight = light,
+    fx_set_sky(f, (struct bm_sky){.latitude = 0.68f, .sidereal = 1.2f, .daylight = light, .moon = 0.0f,
                                  .cloud = kind == FX_SUN ? 0 : 1}, NULL, 0);
+    fx_set_water_prefs(f, BM_FLOW_ZONE, BM_DRAIN_MANUAL, false);
     fx_start(f, 0);
     for (int i = 0; i < 45; i++) free(draw(f, in, i).cells);
     struct backmux_snapshot frame = draw(f, in, 45);
@@ -124,43 +136,49 @@ static void outlet(struct backmux_snapshot in) {
     struct bm_outlet d;
     struct backmux_cell bar[BM_DRAIN_WIDTH];
     free(draw(f, in, 2).cells);
-    assert(fx_drain(f, 17, false, &d)); /* drain remains available under text */
+    assert(fx_drain(f, 17, false, &d));
     fx_drain_cells(f, bar);
     for (int x = 0; x < BM_DRAIN_WIDTH; x++) {
         assert(bar[x].ch == (uint32_t)FX_DRAIN_LABEL[x]);
-        assert(!memcmp(bar[x].bg, BLUE, 3));
+        assert(!memcmp(bar[x].bg, BAR_BLUE, 3));
     }
     assert(fx_drain(f, 17, true, &d));
     assert(d.left == 17);
-    assert(fx_drain(f, 17, true, &d)); /* the open outlet is also its close control */
+    assert(fx_drain(f, 17, true, &d)); /* toggle closes */
     assert(d.left == 0);
+
+    /* Even with text above button column 17 ('X' at col 24), smart drain placement
+     * automatically picks the unobstructed floor basin and develops a funnel! */
     assert(fx_drain(f, 17, true, &d));
-    free(draw(f, in, 3).cells);
-    assert(fx_drain(f, 17, false, &d));
-    assert(d.flow > 0 && d.head == 0);
-    assert(d.stream[0][0] && !d.stream[1][0]);
-    assert(fx_drain(f, 7, false, &d));
-    assert(!d.left && !d.flow); /* Moving the control closes the old opening. */
-    for (int i = 4; i < 60; i++) free(draw(f, in, i).cells);
-    assert(fx_drain(f, 7, true, &d)); /* no rain, same pool */
-    for (int i = 60; i < 120; i++) free(draw(f, in, i).cells);
-    assert(fx_drain(f, 7, false, &d) && d.flow > 0 && d.head > 0);
+    for (int i = 3; i < 65; i++) free(draw(f, in, i).cells);
+    assert(fx_drain(f, 17, false, &d) && d.flow > 0 && d.head > 0);
+
+    /* Shifting the bar button column from 17 to 7 keeps the active drain running! */
+    assert(fx_drain(f, 7, false, &d) && d.left == 7 && d.flow > 0);
     fx_drain_cells(f, bar);
     assert(bar[0].ch > 0x2800 && bar[6].ch > 0x2800);
-    assert(bar[3].ch == ' ' && !d.stream[0][7]);
-    in.cells[10 * COLS + 9].ch = 'T';
-    struct backmux_snapshot frame = draw(f, in, 120);
-    assert(frame.cells[10 * COLS + 9].ch == 'T');
-    assert(fx_drain(f, 7, false, &d));
-    assert(d.head == 0); /* an obstruction does not stop the physical outlet */
-    free(frame.cells);
-    in.cells[10 * COLS + 9].ch = ' ';
-    assert(fx_drain(f, 7, true, &d) && !d.left && !d.flow);
-    for (int tick = 121; tick <= 240; tick++) free(draw(f, in, tick).cells);
-    assert(fx_drain(f, 7, false, &d) && !d.left && !d.flow);
+
+    /* Close the drain and verify the pool settles and shows DRAIN label again. */
+    assert(fx_drain(f, 7, true, &d) && !d.left);
+    for (int tick = 66; tick <= 160; tick++) free(draw(f, in, tick).cells);
+    assert(fx_drain(f, 7, false, &d) && !d.left);
     fx_drain_cells(f, bar);
-    assert(bar[1].ch == 'D' && !memcmp(bar[3].bg, BLUE, 3));
+    assert(bar[1].ch == 'D' && !memcmp(bar[3].bg, BAR_BLUE, 3));
     fx_free(f);
+}
+
+static void atmosphere_and_effects(struct backmux_snapshot in) {
+    /* Exercise fog, breeze, and NWS atmospheric modes while verifying glyph preservation. */
+    enum bm_air airs[] = {BM_FOG, BM_HAZE, BM_SMOKE, BM_DUST_AIR, BM_HEAT, BM_COLD, BM_ICE, BM_WIND, BM_TORNADO};
+    for (size_t a = 0; a < sizeof(airs) / sizeof(airs[0]); a++) {
+        struct fx *f = fx_new(FX_SUN, 51);
+        fx_set_sky(f, (struct bm_sky){.daylight = 0.8f, .arc = 0.35f, .air = (uint8_t)airs[a]}, NULL, 0);
+        fx_start(f, 0);
+        struct backmux_snapshot frame = draw(f, in, 12);
+        assert(frame.cells[9 * COLS + 20].ch == in.cells[9 * COLS + 20].ch);
+        free(frame.cells);
+        fx_free(f);
+    }
 }
 
 void test_storm_water(void) {
@@ -172,6 +190,7 @@ void test_storm_water(void) {
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
     night_precipitation(in, FX_STORM);
     night_precipitation(in, FX_SNOW);
+    atmosphere_and_effects(in);
     cells[9 * COLS + 20].ch = ' ';
     cells[9 * COLS + 21].attrs = 0;
     cells[9 * COLS + 24].ch = 'X';

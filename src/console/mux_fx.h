@@ -62,6 +62,9 @@ struct mux_fx {
     bool fx_kill;    /* fx-kill: on|off (default on when fx is on) */
     bool fx_tui;     /* fx-tui: on|off (default on when fx is on) */
     bool fx_weather; /* fx-weather: on|off (default on when fx is on) */
+    bool fx_life;    /* fx-life: on|off (default on) */
+    int fx_flow;     /* fx-flow: BM_FLOW_ZONE|BM_FLOW_PANE|BM_FLOW_POROUS */
+    int fx_drain;    /* fx-drain: BM_DRAIN_MANUAL|BM_DRAIN_OVERFLOW|BM_DRAIN_OPEN */
 
     int zone;
     struct mux_fx_zone zones[MUX_ZONES];
@@ -142,6 +145,11 @@ struct mux_fx_slot *mux_fx_slot_alloc(struct mux_fx *f, const char *pane_id);
 bool mux_fx_slot_start(struct mux *m, struct mux_fx_slot *s, enum fx_kind kind, enum mux_fx_role role);
 int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now);
 void mux_fx_set_speed(struct mux *m, int percent, bool save);
+void mux_fx_set_flow(struct mux *m, int flow_mode, bool save);
+void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save);
+bool mux_fx_has_storm(const struct mux *m);
+bool mux_fx_drain(struct mux *m, int left, bool toggle);
+void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]);
 void mux_fx_start_pane_effect(struct mux *m, int kind);
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind);
 void mux_fx_stop_all(struct mux *m);

@@ -1,0 +1,10 @@
+Terminal keyboard shortcuts
+In an attached terminal, press Ctrl-Space, release it, then press ? for help.
+  backmux help prefix          Keys after Ctrl-Space
+  backmux help scrollback      Select and copy text
+  backmux help playback        Play and search a recording
+  backmux help windows         Move and resize windows
+  backmux help mouse           Select, drag and resize
+  backmux help zones           Switch terminal zones
+  backmux help interface-keys  Edit input in the agent interface
+  backmux help --full keys     Read the complete key reference

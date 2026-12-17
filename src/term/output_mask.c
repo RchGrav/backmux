@@ -3,7 +3,7 @@
 #include "backmux/config.h"
 #include "backmux/core.h"
 #include "backmux/output.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include "output_internal.h"
 
 #define LIVE_QUEUE_MAX (256u * 1024u)

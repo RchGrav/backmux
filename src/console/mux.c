@@ -324,8 +324,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     mux_chat_look(m);
     mux_links_follow(m);
     if (!m->first_run_hint && m->cfg_watch.watch_fd >= 0) backmux_event_watch_close(&m->cfg_watch);
-    if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m))) mux_refresh_stats(m);
-    mux_fx_weather_tick(m);
+    if (mux_decorated(m) && (mux_bar_on(m) || mux_info_on(m)) && !mux_selecting(m)) mux_refresh_stats(m);
+    if (!mux_selecting(m)) mux_fx_weather_tick(m);
     int hold = mux_sync_wait(m); /* a program is part-way through a frame: draw it whole */
     mux_share_sync(m);
     if (wait->requested_zone) {
@@ -428,7 +428,7 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         chat_tick(m->chat, m->now);
         if (chat_wants_frame(m->chat)) m->dirty = true;
     }
-    if (!ready) m->dirty = true;
+    if (!ready && !mux_selecting(m)) m->dirty = true;
     for (size_t i = 0; i < wait->pane_count; i++) {
         const struct bm_pane_io *io = &panes[i];
         struct pane *p = m->base[io->slot];
@@ -493,6 +493,7 @@ void bm_console_close(struct bm_console *console, int result) {
     }
     mux_export_forget(m);
     mux_slide_stop(m);
+    mux_copy_cancel(m);
     mux_scroll_leave(m);
     mux_link_wait_drop(m);
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);

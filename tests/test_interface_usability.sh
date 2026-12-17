@@ -151,7 +151,7 @@ PY
   expect "$pane" 'idle · controller'
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
   snap "$pane" "${tag}_u6_quiet_start"
-  grep -q 'fake · ready' "$SNAP_FILE" || fail "($tag) U6 missing quiet ready line:\n$(cat "$SNAP_FILE")"
+  grep -q 'fake · direct .*ready' "$SNAP_FILE" || fail "($tag) U6 missing quiet ready line:\n$(cat "$SNAP_FILE")"
   grep -q 'Starting fake as agent' "$SNAP_FILE" && fail "($tag) U6 noisy Starting line:\n$(cat "$SNAP_FILE")"
   grep -q 'Attached to fake (agent' "$SNAP_FILE" && fail "($tag) U6 noisy Attached line:\n$(cat "$SNAP_FILE")"
 
@@ -268,8 +268,11 @@ PY
   "$BM" detach --name "$watch" --size "$cols" "$rows" -- "$BM" interface >/dev/null \
     || fail "detach $watch failed"
   expect "$watch" 'idle · no agent'
-  "$BM" send "$watch" '/agent' --enter || fail "send /agent to $watch failed"
-  expect "$watch" 'idle · watching' 10000
+  local broker_id
+  broker_id="$("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { print $1; exit }')"
+  [ -n "$broker_id" ] || fail "fake broker missing for $watch"
+  "$BM" send "$watch" "/agent $broker_id" --enter || fail "send /agent to $watch failed"
+  expect "$watch" 'idle · read-only' 10000
   "$BM" wait "$watch" --idle 400 --timeout 4000 >/dev/null || true
   snap "$watch" "${tag}_2b_watch_long"
   grep -q 'That is everything.' "$SNAP_FILE" \

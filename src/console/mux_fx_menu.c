@@ -14,17 +14,20 @@ enum fx_menu_row {
     FX_ROW_TUI,
     FX_ROW_WEATHER,
     FX_ROW_PANE,
+    FX_ROW_FLOW,
+    FX_ROW_DRAIN,
+    FX_ROW_LIFE,
     FX_ROW_PREVIEW,
     FX_ROW_SPEED,
     FX_ROW_SKY, /* weather across the console: shown, not chosen */
     FX_ROW_COUNT,
 };
 
-static const int pane_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
+static const int pane_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
+static const int flow_opts[] = {BM_FLOW_ZONE, BM_FLOW_PANE, BM_FLOW_POROUS};
+static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN};
 static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF, FX_DUST};
 
-/* Equal distances multiply speed by equal factors. Keep the saved
- * percentage independent of the number of columns in the menu. */
 #define SPEED_RANGE ((double)BACKMUX_FX_MAX_PERCENT / BACKMUX_FX_MIN_PERCENT)
 
 static int speed_at(int pos, int end) {
@@ -38,7 +41,6 @@ static int speed_position(int percent, int end) {
 }
 
 static int next_speed(int percent, int dir) {
-    /* Retain the full-width slider's precision in compact terminals. */
     const int end = 26;
     int pos = speed_position(percent, end);
     if ((speed_at(pos, end) - percent) * dir <= 0) pos += dir;
@@ -63,9 +65,26 @@ static const char *kind_label(int kind) {
     return name ? name : "Off";
 }
 
+static const char *flow_label(int mode, bool compact) {
+    switch (mode) {
+    case BM_FLOW_PANE:   return compact ? "Pane" : "Per pane";
+    case BM_FLOW_POROUS: return compact ? "Porous" : "Through text";
+    default:             return compact ? "Zone" : "Across panes";
+    }
+}
+
+static const char *drain_label(int mode, bool compact) {
+    switch (mode) {
+    case BM_DRAIN_OVERFLOW: return compact ? "Auto" : "Auto-level";
+    case BM_DRAIN_OPEN:     return "Open";
+    default:                return "Manual";
+    }
+}
+
 static const char *row_label(int row, int width) {
     static const char *const compact[] = {
-        "Effects", "Attach", "Detach", "End", "Program", "Weather", "Pane", "Preview", "Speed", "Here"
+        "Effects", "Attach", "Detach", "End", "Program", "Weather",
+        "Pane", "Flow", "Drain", "Life", "Preview", "Speed", "Here"
     };
     if (row == FX_ROW_PREVIEW && width < 8) return "Play";
     if (width < 19) return compact[row];
@@ -76,10 +95,13 @@ static const char *row_label(int row, int width) {
     case FX_ROW_KILL:    return "Kill effect";
     case FX_ROW_TUI:     return "Full-screen switch";
     case FX_ROW_WEATHER: return "Weather";
+    case FX_ROW_PANE:    return "Active pane";
+    case FX_ROW_FLOW:    return "Water flow";
+    case FX_ROW_DRAIN:   return "Drain";
+    case FX_ROW_LIFE:    return "Inhabitants";
+    case FX_ROW_PREVIEW: return "Preview";
     case FX_ROW_SPEED:   return "Animation speed";
     case FX_ROW_SKY:     return "Weather here";
-    case FX_ROW_PANE:    return "Active pane";
-    case FX_ROW_PREVIEW: return "Preview";
     default:             return "";
     }
 }
@@ -106,6 +128,7 @@ static void sky_value(const struct mux *m, const struct mux_fx *f, char *buf, si
 }
 
 static void row_value(const struct mux *m, const struct mux_fx *f, int row, char *buf, size_t n) {
+    bool narrow = m->tcols < 36;
     switch (row) {
     case FX_ROW_ENABLED: snprintf(buf, n, "%s", f->fx_enabled ? "On" : "Off"); break;
     case FX_ROW_ATTACH:  snprintf(buf, n, "%s", f->fx_attach ? "On" : "Off"); break;
@@ -113,9 +136,12 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_KILL:    snprintf(buf, n, "%s", f->fx_kill ? "On" : "Off"); break;
     case FX_ROW_TUI:     snprintf(buf, n, "%s", f->fx_tui ? "On" : "Off"); break;
     case FX_ROW_WEATHER: snprintf(buf, n, "%s", f->fx_weather ? "On" : "Off"); break;
+    case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
+    case FX_ROW_FLOW:    snprintf(buf, n, "%s", flow_label(f->fx_flow, narrow)); break;
+    case FX_ROW_DRAIN:   snprintf(buf, n, "%s", drain_label(f->fx_drain, narrow)); break;
+    case FX_ROW_LIFE:    snprintf(buf, n, "%s", f->fx_life ? "On" : "Off"); break;
     case FX_ROW_SPEED:   snprintf(buf, n, "%3d%%", g_motion_percent); break;
     case FX_ROW_SKY:     sky_value(m, f, buf, n); break;
-    case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
     case FX_ROW_PREVIEW: {
         const char *format = m->tcols < 32 ? "<%s>" : m->tcols < 48 ? "< %s >" : "< %s > (Enter)";
         snprintf(buf, n, format, fx_kind_name(selected_preview(f)));
@@ -141,7 +167,6 @@ struct menu_layout {
     int x, y, w, h, extra, label, preview, rows, first, speed_x, speed_end;
 };
 
-/* A single input batch can open the menu and click it before the next frame. */
 static struct menu_layout menu_layout(const struct mux *m) {
     int w = 56;
     int extra = m->arows >= FX_ROW_COUNT + 6 && m->tcols >= 54 ? 2 : 0;
@@ -155,7 +180,6 @@ static struct menu_layout menu_layout(const struct mux *m) {
     int preview_w = w < 32 ? inner_w - 14 : label_w;
     int max_rows = h - 4 - extra;
     int first = m->fx->menu_sel < max_rows ? 0 : m->fx->menu_sel - max_rows + 1;
-    /* Keep a center cell for 100% even in a narrow terminal. */
     int end = (inner_w - label_w - 6) & ~1;
     return (struct menu_layout){x, y, w, h, extra, label_w, preview_w, max_rows, first, x + 2 + label_w + 5, end};
 }
@@ -174,7 +198,10 @@ void mux_fx_menu_draw(struct mux *m) {
         "Play vortex when ending or killing a process.",
         "Use burn and melt for full-screen programs.",
         "Weather covers all panes in this zone.",
-        "Off  ripple  storm  snow  sand  sun  flock",
+        "Off  ripple  storm  fog  breeze  snow  sand  sun  flock",
+        "Flow across panes, contain per pane, or seep through text.",
+        "Manual DRAIN button, automatic low level, or open.",
+        "Show fish, birds, bats and fireflies when conditions fit.",
         "Left/Right selects an effect. Enter plays it.",
         "Drag or use Left/Right. 20% to 500%, center 100%.",
     };
@@ -194,12 +221,24 @@ void mux_fx_menu_draw(struct mux *m) {
         else if (f->menu_sel == FX_ROW_PANE) {
             switch (mux_fx_active_pane_kind(m)) {
             case FX_RIPPLE: hint = "Type in the pane to make ripples."; break;
-            case FX_STORM: hint = "Storm covers all panes. Move a split for waves."; break;
-            case FX_SNOW: hint = "Snow settles on text and reversed spaces."; break;
-            case FX_SAND: hint = "Sand slides down slopes and through gaps."; break;
-            case FX_SUN: hint = "Gulls glide through the sunbeams."; break;
-            case FX_FLOCK: hint = "Arrowheads turn and regroup with nearby birds."; break;
+            case FX_STORM:
+                hint = f->fx_flow == BM_FLOW_PANE
+                           ? "Storm stays contained inside the active pane."
+                           : "Storm spans all panes. Move a split for waves.";
+                break;
+            case FX_FOG:    hint = "Valley mist drifts near the ground and over text."; break;
+            case FX_BREEZE: hint = "Leaves ride gusts and rest briefly on ledges."; break;
+            case FX_SNOW:   hint = "Snow settles on text and reversed spaces."; break;
+            case FX_SAND:   hint = "Sand slides down slopes and through gaps."; break;
+            case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
+            case FX_FLOCK:  hint = "Arrowheads turn and regroup with nearby birds."; break;
             }
+        } else if (f->menu_sel == FX_ROW_FLOW) {
+            hint = f->fx_flow == BM_FLOW_PANE
+                       ? "Pane borders hold water inside each pane separately."
+                       : f->fx_flow == BM_FLOW_POROUS
+                             ? "Water cascades across panes and seeps through text."
+                             : "Water cascades across splits and pools on ledges.";
         } else if (f->menu_sel == FX_ROW_PREVIEW && selected_preview(f) == FX_DUST)
             hint = "Enter scatters the letters and brings them back.";
         mux_put(m, y + h - 2, x + 2, inner_w, hint, &ST_KEY);
@@ -208,7 +247,7 @@ void mux_fx_menu_draw(struct mux *m) {
         int ry = y + 2 + i - box.first;
         bool sel = i == f->menu_sel;
         const struct comp_style *lst = sel ? &ST_SEL : &ST_BOX;
-        const struct comp_style *vst = sel ? &ST_SEL : (i < FX_ROW_SKY && (i >= FX_ROW_PANE || f->fx_enabled) ? &ST_KEY : &ST_BOX_DIM);
+        const struct comp_style *vst = sel ? &ST_SEL : (i < FX_ROW_SKY && (i >= FX_ROW_PREVIEW || f->fx_enabled) ? &ST_KEY : &ST_BOX_DIM);
         char val[48];
         row_value(m, f, i, val, sizeof(val));
         if (sel) comp_fill(m->comp, ry, x + 2, inner_w, &ST_SEL);
@@ -260,10 +299,24 @@ static void change_row(struct mux *m, int dir, bool activate) {
         mux_fx_save_key(m, "fx-weather", f->fx_weather ? "on" : "off");
         break;
     case FX_ROW_PANE: {
-        int next = cycle_int(mux_fx_active_pane_kind(m), pane_opts, sizeof(pane_opts)/sizeof(pane_opts[0]), dir);
+        int next = cycle_int(mux_fx_active_pane_kind(m), pane_opts, sizeof(pane_opts) / sizeof(pane_opts[0]), dir);
         mux_fx_start_pane_effect(m, next);
         break;
     }
+    case FX_ROW_FLOW: {
+        int next = cycle_int(f->fx_flow, flow_opts, sizeof(flow_opts) / sizeof(flow_opts[0]), dir);
+        mux_fx_set_flow(m, next, true);
+        break;
+    }
+    case FX_ROW_DRAIN: {
+        int next = cycle_int(f->fx_drain, drain_opts, sizeof(drain_opts) / sizeof(drain_opts[0]), dir);
+        mux_fx_set_drain_mode(m, next, true);
+        break;
+    }
+    case FX_ROW_LIFE:
+        f->fx_life = !f->fx_life;
+        mux_fx_save_key(m, "fx-life", f->fx_life ? "on" : "off");
+        break;
     case FX_ROW_SPEED:
         if (activate) m->fl = FL_NONE;
         else mux_fx_set_speed(m, next_speed(g_motion_percent, dir), true);
@@ -337,7 +390,7 @@ void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release
         row_value(m, f, item, value, sizeof(value));
         int pos = col - (box.x + 2 + box.preview);
         if (pos == 0 || pos == (int)strcspn(value, ">")) change_row(m, pos ? 1 : -1, false);
-        else f->preview_pressed = true; /* Start on release so it cannot skip the preview. */
+        else f->preview_pressed = true;
     } else change_row(m, 1, true);
 }
 

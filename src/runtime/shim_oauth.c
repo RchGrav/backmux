@@ -2,14 +2,14 @@
 #include "backmux/link.h"
 #include "backmux/platform.h"
 #include "shim_relay.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include <pthread.h>
 
 /* runtime/shim_oauth.c - scans remote terminal output (SHIM_REC_OUTPUT) for
  * valid https:// OAuth loopback URLs and bridges SHIM_TCP_* frames to
- * backmux-core's local OAuth loopback relay (bm_oauth_relay_*).
+ * crate `backmux`'s local OAuth loopback relay (bm_oauth_relay_*).
  *
- * Background threads in backmux-core invoke on_open/on_data/on_close; this
+ * Background threads in crate `backmux` invoke on_open/on_data/on_close; this
  * module marshals those events through a bounded mutex-protected queue and
  * non-blocking pipe wakeup back onto shim_relay.c's single-threaded poll() loop. */
 

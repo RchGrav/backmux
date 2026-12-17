@@ -1,6 +1,6 @@
 //! A workspace request runs on the compositor thread. The console retains
 //! the pane objects and applies the same operations as keyboard input.
-use backmux_core::api::{LayoutEntry, TerminalSelection};
+use backmux::api::{LayoutEntry, TerminalSelection};
 use libc::{c_char, c_void};
 use serde_json::{json, Value};
 use std::ffi::{CStr, CString};
@@ -150,12 +150,12 @@ unsafe fn process(m: *mut c_void, handle: &str, req: Value) -> Result<Response, 
     let name = req["action"].as_str().ok_or("Missing action.")?;
     let a = &req["arguments"];
     if name == "pane.attach" {
-        let attachment = serde_json::from_value::<backmux_core::api::PaneAttachment>(a.clone())
+        let attachment = serde_json::from_value::<backmux::api::PaneAttachment>(a.clone())
             .map_err(|_| "Invalid pane attachment.")?;
         if attachment.target.id() != a["target"] || attachment.terminal != handle {
             return Err("Invalid process or terminal handle.".into());
         }
-    } else if !backmux_core::api::valid_workspace_request(name, a) {
+    } else if !backmux::api::valid_workspace_request(name, a) {
         return Err("Invalid workspace request.".into());
     }
     if a.get("terminal").is_some_and(|t| t != handle) {

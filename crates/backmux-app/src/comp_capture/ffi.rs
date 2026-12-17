@@ -138,7 +138,7 @@ pub unsafe extern "C" fn bm_comp_capture_frame(
     } else {
         CStr::from_ptr(title).to_str().unwrap_or("")
     };
-    c.on_frame(with_fx, r, cl, cell_slice, (crow, ccol), flags, title_str);
+    c.on_frame(with_fx, (r, cl), cell_slice, (crow, ccol), flags, title_str);
 }
 
 #[no_mangle]

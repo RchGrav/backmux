@@ -72,7 +72,7 @@ void mux_fx_after_feed(struct mux *m, struct pane *p, struct mux_fx_pre_feed *pr
 
 int64_t mux_fx_weather_due(const struct mux *m) {
     const struct mux_fx *f = m ? m->fx : NULL;
-    if (!f || !f->fx_enabled || !f->fx_weather) return -1;
+    if (!f || !f->fx_enabled || !f->fx_weather || mux_selecting(m)) return -1;
     if (!f->sky_at) return 0;
     int64_t d = f->sky_at + SKY_TICK_MS - m->now;
     return d < 0 ? 0 : d;

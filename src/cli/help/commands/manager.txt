@@ -56,7 +56,7 @@ unsave before purge to refresh layout copies.
 
 During local playback, press f to search the recording. Right-click a
 scrolling region to filter its history. Press Enter to seek to a match.
-Press f to return to the results. See backmux help keys for controls.
+Press f to return to the results. See backmux help keyboard for controls.
 
 For example, use backmux manager runs editor to list captured runs. Use
 backmux manager export editor archive editor.thst to copy the recording.

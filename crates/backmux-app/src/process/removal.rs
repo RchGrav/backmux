@@ -1,5 +1,5 @@
 use super::*;
-use backmux_core::api::{ProcessRef, Removal, RemovedRecord};
+use backmux::api::{ProcessRef, Removal, RemovedRecord};
 
 #[repr(C)]
 struct ResultFields {
@@ -91,7 +91,7 @@ pub(super) fn remove(
     })
 }
 
-use backmux_core::api::PurgeCounts;
+use backmux::api::PurgeCounts;
 
 unsafe extern "C" {
     fn bm_process_purge(

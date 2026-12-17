@@ -161,6 +161,8 @@ for line in sys.stdin:
         else:
             sid = params["sessionId"]
             if params.get("replayFrom"):
+                if "--history" in sys.argv:
+                    update("agent_message", messageId="1", content=[text("Replayed output")])
                 update("replay_complete")
         state("idle")
         send(id=rid, result=dict(sessionId=sid, configOptions=options))

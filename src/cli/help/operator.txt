@@ -1,4 +1,4 @@
-backmux operator help - user-facing operator agent overview
+backmux operator help
 [inside]
 Your Agent ID: {name} ({name_raw})
 Direct parent: {parent}
@@ -6,34 +6,8 @@ Report back: backmux msg {parent_raw} "..."
 Last message from {last_from} at {last_at}
 Reply: backmux msg {last_from_raw} "..."
 [all]
-
-Window Panel and recovery
-  open      Open a command or record in a pane   backmux open [--name N] CMD
-            Reopen a running or ended record     backmux open <target>
-  ps -a     List running and ended records       backmux ps -a
-  swap      Swap or move processes and shells   backmux swap 1A,2B
-  layout    Save or load a zone layout           backmux layout load dev
-  guide     Window Panel and subquads            backmux help panes
-
-Launch, agents, and secrets
-  run       Run a managed host program           backmux run -d --name a CMD
-  detach    Start a detached terminal process    backmux detach --name s sh
-  acp       Run or serve an ACP agent broker     backmux help acp
-  secret    Manage encrypted vault secrets       backmux help secret
-  guide     Launch modes and options             backmux help launch
-
-Inspect and drive live terminals, logs, and recordings
-  peek      Read a process's live screen         backmux peek <t> --json
-  send      Send text, keys, or mouse input      backmux send <t> -k Enter
-  logs      Read recorded output                 backmux logs <t> --tail 30
-  wait      Wait for text, idle, or exit         backmux wait <t> --exit
-  manager   Manage records and recordings        backmux manager list
-  guide     Agent workflows and TUI driving      backmux help agents
-
-Messaging and remote machines
-  msg       Message a pane, agent, or person     backmux msg <t> "..."
-  remote    Add, list, or link remote machines   backmux help remote
-  guide     Messaging, inboxes, and replies      backmux help messaging
-
-  backmux help all          List all commands and help topics
-  backmux help <topic>      Read any command or guide in full
+  backmux open -- <program>   Open a program in a visible pane
+  backmux help panes          Arrange panes
+  backmux help messaging      Reach another process
+  backmux help agents         Find an agent task
+  backmux help <words>        Search command descriptions

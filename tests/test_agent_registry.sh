@@ -218,7 +218,7 @@ orig_broker="$("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { prin
   -e "PATH=$TMP/fakebin:/usr/bin:/bin" \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_FILE" \
   -- "$BM" interface -r "$orig_broker" >/dev/null) || fail "detach ui-watch failed"
-expect ui-watch 'This pane is watching'
+expect ui-watch 'read-only pane'
 expect ui-watch 'Fake reply to hello installed agent.'
 "$BM" send ui-watch '/exit' --enter || fail "exit ui-watch failed"
 "$BM" wait ui-watch --exit --timeout 5000 >/dev/null || fail "ui-watch did not exit"

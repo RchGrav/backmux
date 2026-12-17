@@ -356,6 +356,9 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'd':
         mux_changes_toggle(m);
         return 0;
+    case 'A':
+        mux_agents_toggle(m);
+        return 0;
     case 'a':
         mux_approval_authorize_newest(m);
         return 0;

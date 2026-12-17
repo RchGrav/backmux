@@ -1,5 +1,5 @@
 //! Local saved layout edits shared by the CLI, Record Manager and host.
-use backmux_core::api::{LayoutEdit, LayoutFailure, LayoutReceipt};
+use backmux::api::{LayoutEdit, LayoutFailure, LayoutReceipt};
 use libc::{c_char, c_int};
 use std::{
     ffi::{CStr, CString},

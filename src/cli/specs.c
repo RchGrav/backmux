@@ -9,6 +9,8 @@
 #include <stddef.h>
 #include "backmux/types.h"
 #include "backmux/cli.h"
+#include "backmux/app.h"
+#include <strings.h>
 #include "backmux/runtime.h"
 #include "backmux/core.h"
 #include "backmux/help_text.h"
@@ -72,16 +74,16 @@ static const struct backmux_cli_command_spec command_specs[] = {
       "       backmux layout default <name> <1-9|off> | rm <name> | rename <name> <new-name>"},
     {"manager", NULL, 0, -1, SPEC_JSON, "usage: backmux manager [<operation> [<arguments>...]]"},
     {"connect", NULL, 1, -1, SPEC_OWN_HELP, "usage: backmux connect [<user>@]<address> [-u <user>] [-k] [-p <password>]"},
-    {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | link <name> | unlink <name>"},
+    {"remote", NULL, 1, -1, 0, "usage: backmux remote add <name> -- <command>... | ls | rm <name> | check <name> | link <name> | unlink <name> | color <name> [<color>] | rename <name> <new-name> | agent-install <name> <harness> | agent-auth <name> <harness> [-- <command>...]"},
     {"mcp", NULL, 0, -1, SPEC_OWN_HELP,
      "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control] | add <name> ... -- <cmd>... | ls | rm <name>"},
     {"acp", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux acp --attach <id> | --serve [--name <name>] [options] [<command>...] | [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
     {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
     {"models", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux models [--provider <id>] [options]"},
-    {"bmux", NULL, 0, 2, SPEC_OWN_HELP, "usage: backmux bmux [<operation> [<json>]]"},
+    {"bmux", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux bmux [<operation> [<json>]]"},
     {"interface", NULL, 0, -1, SPEC_OWN_HELP,
-     "usage: backmux interface [-c | -r [<target>]] [-n <name>] [--model <model>] [--permission-mode <mode>] [--add-dir <dir>]... [--dangerously-skip-permissions] [-p [--output-format text|json]] [<query>]"},
+     "usage: backmux interface [--profile <name>] [-c | -r [<target>]] [-n <name>] [--model <model>] [--permission-mode <mode>] [--add-dir <dir>]... [--dangerously-skip-permissions] [-p [--output-format text|json]] [<query>]"},
     {"ps", NULL, 0, -1, SPEC_OWN_HELP | SPEC_PS_DOCKER,
      "usage: backmux ps [OPTIONS]"},
     {"end", NULL, 1, -1, SPEC_PRINT | SPEC_STRICT, usage_end},
@@ -124,10 +126,17 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "       backmux config unset <setting>\n"
      "settings: detach-size COLS ROWS, chat-name NAME, agents NAME...,\n"
      "          slide on|off, autokey on|off, agent-features on|off,\n"
-     "          default-agent ID, start shell|interface, wizard done|skipped,\n"
-     "          export-crt on|off, fx on|off, fx-speed 20..500,\n"
-     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
-     "          fx-tui on|off, fx-weather on|off, fx-location auto|off|LAT,LON, fx-bg #RRGGBB"},
+     "          default-agent ID|profile:NAME, default-policy NAME, editor CMD,\n"
+     "          start shell|interface, wizard done|skipped,\n"
+     "          export-crt on|off, export-dest DIR, export-speed N,\n"
+     "          export-font-size fit|8..128, export-autoplay on|off,\n"
+     "          export-loop on|off, export-controls 0..127,\n"
+     "          fx on|off, fx-speed 20..500, fx-attach on|off,\n"
+     "          fx-detach on|off, fx-kill on|off, fx-tui on|off,\n"
+     "          fx-weather on|off, fx-flow zone|pane|porous,\n"
+     "          fx-drain manual|overflow|open, fx-life on|off,\n"
+     "          fx-location auto|off|LAT,LON, fx-bg #RRGGBB,\n"
+     "          record-compositor on|off"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux secret set <name> | ls | rm <name> | get <name>"},
     /* cli/main.c parses shell launches; this row provides help. */
@@ -144,7 +153,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"rm", NULL, 0, -1, SPEC_FORCE | SPEC_STRICT | SPEC_PS_DOCKER, usage_rm},
     {"save", NULL, 1, 1, SPEC_STRICT, "usage: backmux save <target>"},
     {"rename", NULL, 2, 2, SPEC_STRICT, "usage: backmux rename <target> <name>"},
-    {"help", NULL, 0, 2, 0, "usage: backmux help [--full] [topic]"},
+    {"help", NULL, 0, -1, 0, "usage: backmux help [--full] [topic | search words...]"},
 };
 
 static const struct backmux_cli_command_spec *find_public_command_spec(const char *s) {
@@ -250,15 +259,48 @@ int backmux_cli_collect_owned_args(const char *command, int argc, char **argv,
     return 0;
 }
 
-/* Retained topic aliases resolve to the current canonical help page. */
+/* Retained and intuitive topic aliases resolve to the canonical help page. */
 static const char *const help_renamed[][2] = {
     {"users", "share"},
     {"comms", "messaging"},
     {"services", "service"},
+    {"key", "keys"},
+    {"api", "keys"},
+    {"apikey", "keys"},
+    {"api-key", "keys"},
+    {"api-keys", "keys"},
+    {"vault", "keys"},
+    {"secrets", "secret"},
+    {"token", "keys"},
+    {"credentials", "keys"},
+    {"providers", "provider"},
+    {"venice", "connection"},
+    {"openrouter", "connection"},
+    {"proxy", "provider"},
+    {"endpoint", "provider"},
+    {"auth", "connection"},
+    {"authentication", "connection"},
+    {"sandbox", "launch"},
+    {"policy", "launch"},
+    {"policies", "launch"},
+    {"agent", "agents"},
+    {"shortcuts", "keyboard"},
+    {"hotkeys", "keyboard"},
+    {"harness", "harnesses"},
+    {"copy", "scrollback"},
+    {"paste", "scrollback"},
+    {"select", "scrollback"},
+    {"clipboard", "scrollback"},
 };
 
-/* The default page depends on the reader. Help all lists commands and
- * topics for every reader. Command aliases share their canonical page. */
+static int search_help(const char *query, const struct backmux_help_view *view, bool tasks_only) {
+    if (bm_search_help(backmux_help_pages, query, view->agent || view->operator_role, tasks_only))
+        return 0;
+    fputs(tasks_only ? "No matching task. Run backmux help agents for the task menu.\n"
+                     : "No matching topic. Try backmux help search <words> or backmux help.\n", stderr);
+    return BACKMUX_EXIT_USAGE;
+}
+
 int backmux_show_help_for(const char *topic, bool full) {
     struct backmux_help_view view;
     backmux_help_reader_view(&view, full);
@@ -273,18 +315,27 @@ int backmux_show_help_for(const char *topic, bool full) {
         topic = "agents";
     }
     for (size_t i = 0; i < sizeof(help_renamed) / sizeof(help_renamed[0]); i++)
-        if (!strcmp(topic, help_renamed[i][0])) topic = help_renamed[i][1];
-    if (!strcmp(topic, "all")) topic = "index";
-    if (!strcmp(topic, "agents")) topic = "tasks/index";
-    if (!strcmp(topic, "index") || !strcmp(topic, "tasks/index") || !strcmp(topic, "operator"))
+        if (!strcasecmp(topic, help_renamed[i][0])) {
+            topic = help_renamed[i][1];
+            if (full && !strcmp(topic, "keys")) topic = "secret";
+            break;
+        }
+    if (!strcasecmp(topic, "all") || !strcasecmp(topic, "index"))
+        return backmux_help_print_view(full ? "index" : "topics", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
+    if (!strcasecmp(topic, "agents")) topic = "tasks/index";
+    if (!strcmp(topic, "tasks/index") || !strcmp(topic, "operator"))
         return backmux_help_print_view(topic, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
-    if (!strcmp(topic, "keys")) { /* the keys pages, one source with the Ctrl-Space ? panel */
-        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more"};
-        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]) && (i == 0 || view.full || !view.agent); i++)
+    if (!strcasecmp(topic, "keys") && !full)
+        return backmux_help_print_view("menus/keys", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
+    if (!strcmp(topic, "zones")) topic = "terminal";
+    if (!strcmp(topic, "interface-keys")) topic = "interface-keyboard";
+    if (!strcasecmp(topic, "keys") || (full && !strcmp(topic, "keyboard"))) { /* the keys pages, one source with the Ctrl-Space ? panel */
+        static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more", "keys/mouse", "keys/interface-keyboard"};
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
             if (backmux_help_print_view(keys[i], &view) != 0) return BACKMUX_EXIT_USAGE;
         return 0;
     }
-    static const char *const sections[] = {"guides/", "reference/", "extra/", "tasks/"};
+    static const char *const sections[] = {"guides/", "reference/", "extra/", "tasks/", "menus/", "keys/"};
     char name[96];
     for (size_t i = 0; i < sizeof(sections) / sizeof(sections[0]); i++)
         if (backmux_checked_snprintf(name, sizeof(name), "%s%s", sections[i], topic) == 0 &&
@@ -294,30 +345,42 @@ int backmux_show_help_for(const char *topic, bool full) {
     if (spec && backmux_checked_snprintf(name, sizeof(name), "commands/%s", spec->canon ? spec->canon : spec->name) == 0 &&
         backmux_help_print_view(name, &view) == 0)
         return 0;
-    fprintf(stderr, "backmux: unknown help topic '%s'. Run backmux help all to list topics.\n", topic);
-    return BACKMUX_EXIT_USAGE;
+    return search_help(topic, &view, false);
 }
 
 int backmux_show_help(const char *topic) {
     return backmux_show_help_for(topic, false);
 }
 
-/* backmux help [--full] [topic]. --full: the whole page, not the reader's
- * part of it (for writing docs, for tests, for a reader in another
- * situation). -h and --help after help are help's overview, as before. */
+/* Forward the query as data. Searching never executes a suggested command. */
 int backmux_help_command(int argc, char **argv) {
-    bool full = false;
-    const char *topic = NULL;
+    bool full = false, search = false, tasks = false;
+    char query[256] = "";
     for (int i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "--full")) full = true;
-        else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) continue;
-        else if (!topic) topic = argv[i];
+        const char *arg = argv[i];
+        if (!strcmp(arg, "--full")) full = true;
+        else if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) continue;
+        else if (!*query && !search && (!strcmp(arg, "search") || !strcmp(arg, "--search"))) search = true;
+        else if (!*query && !search && !tasks && (!strcmp(arg, "agent") || !strcmp(arg, "agents"))) tasks = true;
         else {
-            fprintf(stderr, "usage: backmux help [--full] [topic]\n");
-            return BACKMUX_EXIT_USAGE;
+            size_t used = strlen(query);
+            if (backmux_checked_snprintf(query + used, sizeof(query) - used, "%s%s", used ? " " : "", arg) != 0) {
+                fputs("Use a shorter help search (up to 255 bytes).\n", stderr);
+                return BACKMUX_EXIT_USAGE;
+            }
         }
     }
-    return backmux_show_help_for(topic, full);
+    if (!*query) return backmux_show_help_for(tasks ? "agents" : search ? "help" : NULL, full);
+    bool phrase = strpbrk(query, " \t") != NULL;
+    if (!search && !phrase) {
+        char task[96];
+        if (!tasks || (backmux_checked_snprintf(task, sizeof(task), "tasks/%s", query) == 0 &&
+                       backmux_help_exists(task)))
+            return backmux_show_help_for(query, full);
+    }
+    struct backmux_help_view view;
+    backmux_help_reader_view(&view, false);
+    return search_help(query, &view, tasks);
 }
 
 size_t backmux_cli_verb_names(const char **out, size_t max) {

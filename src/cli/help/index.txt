@@ -1,5 +1,4 @@
 backmux help all - Command and topic index
-
 COMMANDS  backmux help <command>
 
 LAUNCH                                    WATCH
@@ -41,7 +40,9 @@ HELP
 GUIDES  backmux help <guide>
   install    Install or update Backmux
   panes      Window Panel, zones, panes and subquads
-  keys       Every key in an attached terminal
+  keys       Save an API key for a provider
+  keyboard   Find terminal shortcuts by task
+  harnesses  Find agent names and connection options
   tui        Inspect and control a terminal app
   share      Work with an agent on an app
   messaging  Send messages from outside backmux

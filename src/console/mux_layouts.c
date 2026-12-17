@@ -228,7 +228,7 @@ static void let_go(struct mux *m, int slot) {
     struct pane *p = m->base[slot];
     m->base[slot] = NULL;
     if (p->rfd >= 0) (void)mux_pane_frame(p, CONSOLE_FRAME_DETACH, NULL, 0);
-    if (m->copying.pane == p) m->copying.pane = NULL;
+    if (m->copying.pane == p) mux_copy_cancel(m);
     if (m->pn.drag.pane == p) m->pn.drag.on = false, m->pn.drag.pane = NULL;
     mux_pane_forget(m, p);
     mux_pane_free(p);

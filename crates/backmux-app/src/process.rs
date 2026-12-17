@@ -1,6 +1,6 @@
 //! Copy native observations before releasing the record. The descriptor
 //! supplied to a watch belongs to the operation that requested it.
-use backmux_core::api::{
+use backmux::api::{
     Completion, ExecutionId, ExecutionRef, ProcessObservation, ProcessRecord, ProcessSource,
     ProcessState, ProcessView, ProcessWatch, RecordFailure, StoreRef,
 };
@@ -171,11 +171,11 @@ impl ProcessSource for Processes {
     fn list(
         &self,
         dir: &Path,
-        scope: backmux_core::api::ProcessScope,
+        scope: backmux::api::ProcessScope,
         all: bool,
         name: Option<&str>,
         allowed: Option<&[String]>,
-    ) -> io::Result<Vec<backmux_core::api::ProcessSummary>> {
+    ) -> io::Result<Vec<backmux::api::ProcessSummary>> {
         list::read(dir, scope, all, name, allowed)
     }
 
@@ -251,27 +251,27 @@ impl ProcessSource for Processes {
         &self,
         dir: &Path,
         system: bool,
-        action: backmux_core::api::RecordEdit<'_>,
+        action: backmux::api::RecordEdit<'_>,
         target: &str,
         admit: &dyn Fn() -> bool,
-    ) -> Result<backmux_core::api::EditedRecord, RecordFailure> {
+    ) -> Result<backmux::api::EditedRecord, RecordFailure> {
         edit::edit(dir, system, action, target, admit)
     }
     fn purge(
         &self,
         dir: &Path,
         admit: &dyn Fn() -> bool,
-    ) -> Result<(backmux_core::api::PurgeCounts, i32, String), RecordFailure> {
+    ) -> Result<(backmux::api::PurgeCounts, i32, String), RecordFailure> {
         removal::purge(dir, admit)
     }
     fn remove(
         &self,
         dir: &Path,
         system: bool,
-        action: backmux_core::api::Removal,
+        action: backmux::api::Removal,
         target: &str,
         admit: &dyn Fn() -> bool,
-    ) -> Result<backmux_core::api::RemovedRecord, RecordFailure> {
+    ) -> Result<backmux::api::RemovedRecord, RecordFailure> {
         removal::remove(dir, system, action, target, admit)
     }
     fn message_route(
@@ -279,15 +279,15 @@ impl ProcessSource for Processes {
         dir: &Path,
         session: Option<&str>,
         target: &str,
-    ) -> io::Result<backmux_core::api::MessageRoute> {
+    ) -> io::Result<backmux::api::MessageRoute> {
         delivery::prepare(dir, session, target)
     }
     fn read_inbox(
         &self,
         dir: &Path,
         cancel: Option<BorrowedFd<'_>>,
-        sink: &mut backmux_core::api::InboxSink<'_>,
-    ) -> Result<(), backmux_core::api::InboxFailure> {
+        sink: &mut backmux::api::InboxSink<'_>,
+    ) -> Result<(), backmux::api::InboxFailure> {
         inbox::read(dir, cancel, sink)
     }
     fn message_inbox(&self, dir: &Path, name: &str, from: &str, text: &str) -> io::Result<()> {
@@ -295,7 +295,7 @@ impl ProcessSource for Processes {
     }
     fn message_wire(
         &self,
-        route: &backmux_core::api::MessageRoute,
+        route: &backmux::api::MessageRoute,
         safe: bool,
         text: &str,
     ) -> io::Result<Vec<u8>> {
@@ -308,7 +308,7 @@ impl ProcessSource for Processes {
         user_dir: &Path,
         target: &ProcessObservation,
         id: Option<&str>,
-        sink: &mut backmux_core::api::MessageSink<'_>,
+        sink: &mut backmux::api::MessageSink<'_>,
     ) -> io::Result<()> {
         messages::read(dir, user_dir, target, id, sink)
     }
@@ -317,7 +317,7 @@ impl ProcessSource for Processes {
         &self,
         dir: &Path,
         target: &ProcessObservation,
-    ) -> io::Result<Box<dyn backmux_core::api::terminal::Endpoint>> {
+    ) -> io::Result<Box<dyn backmux::api::terminal::Endpoint>> {
         let (snapshot, record) = open(dir, target.id.id(), ProcessView::Observe, observation)?;
         let current = record.observed;
         if !current.console
@@ -337,7 +337,7 @@ impl ProcessSource for Processes {
         &self,
         dir: &Path,
         target: &str,
-    ) -> io::Result<(ProcessRecord, Box<dyn backmux_core::api::ResourceSampler>)> {
+    ) -> io::Result<(ProcessRecord, Box<dyn backmux::api::ResourceSampler>)> {
         let (snapshot, record) = open(dir, target, ProcessView::Observe, observation)?;
         Ok((record, Box::new(snapshot)))
     }
@@ -398,7 +398,7 @@ impl ProcessSource for Processes {
 fn observation(f: &Fields) -> io::Result<ProcessRecord> {
     let copy = |p| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
     let store = StoreRef::try_from(copy(f.store)).map_err(invalid)?;
-    let id = backmux_core::api::ProcessRef::try_from(copy(f.id)).map_err(invalid)?;
+    let id = backmux::api::ProcessRef::try_from(copy(f.id)).map_err(invalid)?;
     let name = copy(f.name);
     let key = copy(f.execution);
     let execution = if key.is_empty() {

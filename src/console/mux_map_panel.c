@@ -61,8 +61,9 @@ static void put_centered(struct mux *m, int y, int tx0, int tx1, const char *t, 
 /* Use a header when the name fits below it. Otherwise fill the clipped
  * label area with the program color, including the padding. */
 static void pane_box(struct mux *m, const struct pane *p, int ty0, int ty1, int tx0, int tx1) {
-    struct comp_style agent = mux_agent_style(p->agent, true);
-    const char *runs = p->agent[0] ? p->agent : p->program;
+    const char *harness = mux_pane_harness(p);
+    struct comp_style agent = mux_agent_style(harness, true);
+    const char *runs = *harness ? harness : p->program;
     int h = ty1 - ty0;
     bool top = runs[0] && (h >= 3 || (h == 2 && mux_text_cols(p->name) <= tx1 - tx0));
     const struct comp_style *st = top ? &ST_BOX : &agent;
@@ -141,7 +142,7 @@ static void draw_homes(struct mux *m, int zx, int zy) {
             if (!p) continue;
             int y0 = qy * (QH + 1) + 1, x0 = qx * (QW + 1) + 1;
             if (p == m->pn.drag.pane) {
-                struct comp_style st = {0, mux_agent_style(p->agent, true).bg, 236};
+                struct comp_style st = {0, mux_agent_style(mux_pane_harness(p), true).bg, 236};
                 quad_block(m, qx, qy, 0x2591, &st);
             } else
                 pane_box(m, p, y0, y0 + QH, x0, x0 + QW);
@@ -243,7 +244,7 @@ void mux_windows_panel_draw(struct mux *m) {
     struct pane *cut = mux_windows_panel_cut(m);
     int cs = mux_base_slot(m, cut);
     if (cut && !dragging && mux_slot_rank(cs) / 36 == mux_view_zone(m)) {
-        struct comp_style st = {0, mux_agent_style(cut->agent, true).bg, 236};
+        struct comp_style st = {0, mux_agent_style(mux_pane_harness(cut), true).bg, 236};
         quad_block(m, cs % MUX_MAP - zx, cs / MUX_MAP - zy, 0x2592, &st);
     }
     draw_lines(m, &l, true);

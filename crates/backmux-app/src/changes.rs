@@ -5,7 +5,8 @@
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 
-use backmux_core::changes_inbox::{ChangesInbox, InboxAction};
+use backmux::agents_panel::AgentsPanel;
+use backmux::changes_inbox::InboxAction;
 use libc::{c_char, c_int};
 
 const BM_CHANGES_NONE: c_int = 0;
@@ -59,7 +60,7 @@ impl Default for BmChangesOutcome {
 }
 
 pub struct BmChanges {
-    inbox: ChangesInbox,
+    inbox: AgentsPanel,
     title_buf: CString,
     span_texts: Vec<CString>,
     spans: Vec<BmChangesSpan>,
@@ -126,7 +127,7 @@ pub unsafe extern "C" fn bm_changes_open(store_base: *const c_char) -> *mut BmCh
         return std::ptr::null_mut();
     };
     let boxed = Box::new(BmChanges {
-        inbox: ChangesInbox::new(PathBuf::from(store)),
+        inbox: AgentsPanel::new(PathBuf::from(store)),
         title_buf: CString::default(),
         span_texts: Vec::new(),
         spans: Vec::new(),
@@ -199,13 +200,33 @@ pub unsafe extern "C" fn bm_changes_toggle(
             .ok()
             .filter(|s| !s.is_empty())
     };
-    (*changes).inbox.toggle(broker);
+    (*changes).inbox.toggle(broker, false);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_changes_toggle_tab(
+    changes: *mut BmChanges,
+    active_broker: *const c_char,
+    open_agents: c_int,
+) {
+    if changes.is_null() {
+        return;
+    }
+    let broker = if active_broker.is_null() {
+        None
+    } else {
+        CStr::from_ptr(active_broker)
+            .to_str()
+            .ok()
+            .filter(|s| !s.is_empty())
+    };
+    (*changes).inbox.toggle(broker, open_agents != 0);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn bm_changes_hide(changes: *mut BmChanges) {
     if !changes.is_null() {
-        (*changes).inbox.close();
+        (*changes).inbox.hide();
     }
 }
 

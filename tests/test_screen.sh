@@ -134,6 +134,15 @@ test_chat_agents_only_and_assist() {
   "$BACKMUX_TEST_BIN" config set agents "${agents% }" >/dev/null || return 1
   fake_harness gemini || return 1
   fake_harness mybot || return 1
+  # Only the child runs the registry program. The shell's command and name
+  # reveal neither the executable nor the registry ID.
+  fake_harness childbot || return 1
+  mkdir -p "$HOME/.cache/backmux" || return 1
+  printf '%s\n' '{"agents":[{"id":"registrybot","distribution":{"npx":{"package":"@demo/childbot@1.0.0"}}}]}' \
+    >"$HOME/.cache/backmux/acp-registry.json" || return 1
+  actor_chown "$HOME/.cache/backmux"
+  "$BACKMUX_TEST_BIN" detach --name childapp -- sh -c '"$1"; :' sh "$TEST_ROOT/bin/childbot" >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait childapp --match childbot-UP --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name g1 -- "$TEST_ROOT/bin/gemini" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" --agent -dt --name b1 -- "$TEST_ROOT/bin/mybot" >"$TEST_ROOT/agent.out" 2>"$TEST_ROOT/agent.err" || return 1
   grep -q 'mybot is an agent from now on' "$TEST_ROOT/agent.err" || { cat "$TEST_ROOT/agent.err" >&2; return 1; }
@@ -144,6 +153,7 @@ test_chat_agents_only_and_assist() {
   "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --regex 'b1 +mybot' --timeout 5000 >/dev/null || { echo "the --agent harness is not listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has 'g1  gemini' "$BACKMUX_TEST_BIN" peek term || { echo "a known harness is not listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has 'childapp  registrybot' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek term | grep -q 'plainapp\|  term '; then echo "a program that is no agent is listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
   me=$("$BACKMUX_TEST_BIN" peek term | grep -o '[a-z0-9_-]* chat -> ' | head -1 | cut -d' ' -f1)
   "$BACKMUX_TEST_BIN" send term --text g1 -k Enter || return 1
@@ -169,7 +179,7 @@ test_chat_agents_only_and_assist() {
   if "$BACKMUX_TEST_BIN" peek term | grep -q 'g1'; then echo "a deleted agent shows in chat" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'chat ->' || return 1
-  "$BACKMUX_TEST_BIN" end b1 plainapp term >/dev/null 2>&1 || true
+  "$BACKMUX_TEST_BIN" end b1 childapp plainapp term >/dev/null 2>&1 || true
 }
 
 # The bar's counters open the Record Manager at the first entry of their

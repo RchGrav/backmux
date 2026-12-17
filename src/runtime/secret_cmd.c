@@ -2,18 +2,26 @@
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/runtime.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 /* runtime/secret_cmd.c - backmux secret set|ls|rm|get (docs/secrets.md).
  * Values are read from a masked terminal prompt or stdin, never from argv. */
 
 #define SECRET_MAX_BYTES 65536
 
+#define PROVIDER_KEY_HELP \
+    "Type one of these commands exactly as shown.\n" \
+    "  backmux secret set openrouter\n" \
+    "  backmux secret set venice\n" \
+    "Paste the API key only at the masked prompt.\n"
+
 static const char secret_usage[] =
     "usage: backmux secret set <name>\n"
     "       backmux secret ls\n"
     "       backmux secret rm <name>\n"
-    "       backmux secret get <name>\n";
+    "       backmux secret get <name>\n\n"
+    "The name is a label. Use backmux provider list to find each provider's credential.\n"
+    PROVIDER_KEY_HELP;
 
 static void zero_mem(void *p, size_t n) {
     volatile unsigned char *v = p;
@@ -172,12 +180,24 @@ static int cmd_set(const char *path, int argc, char **argv) {
         fprintf(stderr, "%s", secret_usage);
         return BACKMUX_EXIT_USAGE;
     }
+    char err[256] = {0};
+    if (bm_vault_validate_name(argv[1], err, sizeof(err)) != BM_OK) {
+        fprintf(stderr, "backmux: %s\n" PROVIDER_KEY_HELP, err);
+        return BACKMUX_EXIT_USAGE;
+    }
     char *val = NULL;
     bool interactive = isatty(STDIN_FILENO);
+    if (interactive && !strcmp(argv[1], "key"))
+        fputs("This saves a secret named 'key'. For OpenRouter or Venice, press Ctrl-C first.\n"
+              PROVIDER_KEY_HELP, stderr);
     int rrc = interactive ? read_secret_tty(argv[1], &val) : read_secret_stdin(&val);
     if (rrc != 0 || !val) return 1;
+    if (interactive && !val[0]) {
+        free(val);
+        fputs("backmux: No value entered. Nothing was saved.\n", stderr);
+        return 1;
+    }
 
-    char err[256] = {0};
     bm_vault_t *v = bm_vault_open(path, err, sizeof(err));
     if (!v) {
         zero_mem(val, strlen(val));
@@ -225,7 +245,15 @@ static int cmd_ls(const char *path, int argc) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to list secrets");
         return 1;
     }
-    for (size_t i = 0; i < count; i++) puts(names[i]);
+    bool hidden = false;
+    for (size_t i = 0; i < count; i++) {
+        if (bm_vault_validate_name(names[i], NULL, 0) == BM_OK)
+            puts(names[i]);
+        else
+            hidden = true;
+    }
+    if (hidden)
+        fputs("backmux: A secret name was hidden. Revoke any API key used as a name.\n", stderr);
     bm_vault_list_free(names, count);
     return 0;
 }

@@ -1,6 +1,6 @@
 //! The Record Manager resolves a twelve-digit media ID and uses .thst for
 //! run boundaries. The actual frames stay in the original libth .th5 stream.
-use backmux_core::th::{
+use backmux::th::{
     gop::TRANSPORT_PTY,
     io::FileStorage,
     state::State,

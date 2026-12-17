@@ -67,12 +67,12 @@ static int color(const struct mux *m, int slot, int to, struct bm_zone_window w)
         const struct pane *preview = m->pn.drag.pane;
         if (!preview) preview = m->base[mux_rank_slot(m->pn.drag.win * 4 + mux_slot_rank(slot) % 4)];
         if (preview && (!m->pn.drag.pane || slot == to)) {
-            if (((m->now - m->pn.hover_start) / FLASH_MS) % 2 == 0) return mux_agent_style(preview->agent, true).bg;
+            if (((m->now - m->pn.hover_start) / FLASH_MS) % 2 == 0) return mux_agent_style(mux_pane_harness(preview), true).bg;
             return seen ? Q_FREE_SEEN : Q_FREE;
         }
     }
     if (slot == mux_panel_selection(m) && !m->pn.drag.on) return ST_SEL.bg;
-    if (p) return mux_agent_style(p->agent, true).bg;
+    if (p) return mux_agent_style(mux_pane_harness(p), true).bg;
     return seen ? Q_FREE_SEEN : Q_FREE;
 }
 

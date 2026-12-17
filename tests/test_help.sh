@@ -57,13 +57,16 @@ def person(path):
     return "".join(l + "\n" for l in keep).encode()
 
 overview = help_output("help")
-assert len(overview.splitlines()) <= 50, "the overview should remain a short entry point"
+assert len(overview.splitlines()) <= 26, "the overview should remain a short entry point"
 assert overview.split(b"\n", 1)[1] == person(pages / "overview.txt")
 for args in [("-h",), ("--help",), ("help", "-h"), ("help", "--help")]:
     assert help_output(*args) == overview, args
 
 # help all is the index, never every page again
-index = help_output("help", "all")
+short_index = help_output("help", "all")
+assert short_index == (pages / "topics.txt").read_bytes()
+assert len(short_index.splitlines()) <= 14
+index = help_output("help", "--full", "all")
 assert index == (pages / "index.txt").read_bytes(), "help all is the command index"
 assert len(index.splitlines()) <= 60, "the index stays short"
 for section in ("guides", "reference", "extra", "commands", "tasks"):
@@ -77,7 +80,8 @@ for section in ("guides", "reference", "extra", "commands", "tasks"):
             # the index names every guide
             assert re.search(rb"(?m)^\s+" + path.stem.encode() + rb"\s", index), (path, "undiscoverable guide")
         if section == "tasks" and path.stem != "index":
-            assert re.search(rb"(?m)^\s+" + path.stem.encode() + rb"\s", help_output("help", "agents")), (path, "task not indexed")
+            assert path.stem.encode() in help_output("help", "agents").split(), (path, "task not indexed")
+            assert help_output("help", "agents", path.stem) == rendered, path
 
 commands = re.findall(r'^\s+\{"([a-z][a-z0-9_-]*)", (NULL|"[a-z][a-z0-9_-]*"),', specs, re.M)
 assert commands, "no command specs found"
@@ -86,6 +90,7 @@ assert commands, "no command specs found"
 assert "manual" not in {name for name, _ in commands}, "manual is back"
 for name, alias in commands:
     canonical = name if alias == "NULL" else alias.strip('"')
+    assert canonical.encode() in short_index.split(), (canonical, "not in compact index")
     page = pages / "commands" / (canonical + ".txt")
     assert page.is_file(), (name, "missing command page")
     expected = person(page)
@@ -98,11 +103,40 @@ for name, alias in commands:
         for flag in ("-h", "--help"):
             assert help_output(name, flag) == expected, (name, flag)
 
-# help keys is the keys pages in order; the Ctrl-Space ? panel reads the
+# The complete reference and the Ctrl-Space ? panel read the
 # same pages, and every key there is one the prefix code handles.
-order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more"]
+order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more", "mouse", "interface-keyboard"]
 assert help_output("help", "--full", "keys") == b"".join(whole(pages / "keys" / (n + ".txt")) for n in order)
-assert help_output("help", "keys") == b"".join(person(pages / "keys" / (n + ".txt")) for n in order)
+keys = help_output("help", "keys")
+assert keys == person(pages / "menus/keys.txt") and len(keys.splitlines()) <= 8
+assert b"backmux secret set openrouter" in keys and b"backmux secret set venice" in keys
+assert b"backmux help keyboard" in keys and b"RECORD MANAGER" not in keys
+assert b"--profile <name>" in help_output("help", "interface")
+assert len(help_output("help", "keyboard").splitlines()) <= 12
+for topic in ["prefix", "scrollback", "playback", "windows", "zones"]:
+    source = "terminal" if topic == "zones" else topic
+    assert help_output("help", topic) == person(pages / "keys" / (source + ".txt"))
+assert help_output("help", "interface-keys") == (pages / "keys/interface-keyboard.txt").read_bytes()
+for query in ("key", "vault", "api", "apikey", "API-KEY"):
+    assert help_output("help", query) == keys
+for provider in ("openrouter", "venice"):
+    card = help_output("help", provider)
+    first = help_output("help", "search", provider).splitlines()[0]
+    assert b"help connection" in first and b"OpenRouter or Venice" in first, first
+    assert len(card.splitlines()) <= 12
+    assert b"backmux secret set " + provider.encode() in card and b"Connection" in card
+    assert b"marked Provider" in card and b"Direct + Proxy" not in card
+assert b".context" in help_output("help", "interface")
+for query, match in [(("search", "encrypted"), b"secret"), (("openruter",), b"connection"),
+                     (("copy", "text"), b"scrollback"), (("find", "agents"), b"harnesses"),
+                     (("save api key",), b"keys"), (("secreet",), b"secret"),
+                     (("agents", "read", "terminal"), b"look")]:
+    results = help_output("help", *query)
+    assert 1 <= len(results.splitlines()) <= 4, query
+    assert b"backmux help " + match + b" " in results, (query, results)
+miss = subprocess.run([binary, "help", "zzzzzzzzzzz"], env=ENV, capture_output=True)
+assert miss.returncode and not miss.stdout and b"help search" in miss.stderr
+assert len(miss.stderr.splitlines()) == 1
 mux = Path("src/console/mux_keys.c").read_text()
 handled_raw = re.findall(r"case '(\\?.)':", mux.split("int mux_command(", 1)[1].split("\n}\n", 1)[0])
 unescape = {"\\r": "\r", "\\n": "\n", "\\\\": "\\"}

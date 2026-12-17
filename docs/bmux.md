@@ -11,7 +11,7 @@ Open another interface with Ctrl-Space / to use the installed build.
 ## Check the native account
 
 Select an agent and press **p** to open Providers. Backmux asks the installed adapter for its sign-in state if it advertises ACP `auth/status`.
-The check uses the configured discovery sandbox. It does not install packages, start a session or submit a prompt.
+The check uses read-only ACP discovery. It does not install packages, start a session or submit a prompt.
 An adapter can contact its service during the check. Press **r** to check again or **Esc** to return to Agents.
 
 Select **Native** and press **Enter** to start with the harness configuration. A saved provider route stays saved for later use.
@@ -159,9 +159,8 @@ The API currently has no general job scheduler. See [MCP operations](mcp.md) for
 ## Gateway lifecycle
 
 The Rust ACP broker owns a Unix listener for each routed session.
-A relay inside the sandbox exposes a loopback address and a random session credential.
+A local relay exposes a loopback address and a random session credential.
 The broker reads the upstream key from the vault. Route records store vault names.
-The C sandbox adapter mounts the selected package cache and Node executable read-only when required.
 
 The gateway replaces the model ID and forwards Chat Completions.
 It forwards Responses and Messages when configured. Otherwise it converts requests to Chat Completions.
@@ -172,4 +171,4 @@ The gateway rejects translated Responses requests that reference a previous resp
 Provider definitions, model catalogs, preferences, route records, usage and compatibility results live under the state directory in `inference/`.
 Catalog requests reuse entries for 24 hours. A failed refresh retains the preceding catalog for the same base URL.
 Closing a broker drops its listener. A saved route record does not restart an agent.
-Registry evaluation requires Linux, bubblewrap and the adapter runtimes. See [compatibility results](acp-compatibility.md).
+Registry evaluation requires Linux, Bubblewrap (`bwrap`) and the adapter runtimes. See [compatibility results](acp-compatibility.md).

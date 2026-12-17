@@ -1,5 +1,5 @@
 //! Keep the launch identity until a disposable view attaches or its link closes.
-use backmux_core::api::{
+use backmux::api::{
     launch::{LaunchMode, LaunchPlan, Termination, TerminationTarget},
     Config, ExecutionRef, Host, RecordEdit,
 };
@@ -195,7 +195,7 @@ unsafe extern "C" fn bm_pane_launch_record(
     error: *mut c_char,
     size: usize,
 ) -> c_int {
-    use backmux_core::api::launch::RecordAction;
+    use backmux::api::launch::RecordAction;
     diagnostic(error, size, "");
     if directory.is_null() || target.is_null() || started.is_null() {
         return -1;

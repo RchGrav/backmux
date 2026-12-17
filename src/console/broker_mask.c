@@ -5,7 +5,7 @@
 #include "backmux/output.h"
 #include "backmux/core.h"
 #include "backmux/screen.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 static void log_failed(struct backmux_log_capture *capture) {
     if (capture->failed) return;

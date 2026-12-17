@@ -1,5 +1,5 @@
 use super::*;
-use backmux_core::api::{
+use backmux::api::{
     ProcessRef, RecordSource, RecordSummary, RetentionChange, RetentionItem, RetentionUpdate,
 };
 
@@ -119,8 +119,8 @@ impl RecordSource for Processes {
         system: bool,
         target: &str,
         source: Option<&str>,
-    ) -> Result<backmux_core::api::launch::RecordSelection, RecordFailure> {
-        use backmux_core::api::launch::RecordSelection;
+    ) -> Result<backmux::api::launch::RecordSelection, RecordFailure> {
+        use backmux::api::launch::RecordSelection;
         let dir =
             CString::new(dir.as_os_str().as_bytes()).map_err(|_| RecordFailure::AccessDenied)?;
         let target = CString::new(target).map_err(|_| RecordFailure::InvalidTarget)?;
@@ -251,7 +251,7 @@ unsafe extern "C" fn bm_grid_change(
     size: usize,
 ) -> c_int {
     use crate::pane_launch::{bm_pane_edit, diagnostic};
-    use backmux_core::api::{Config, Host};
+    use backmux::api::{Config, Host};
 
     if directory.is_null() || process.is_null() {
         return -1;

@@ -7,8 +7,9 @@
 #include "backmux/platform.h"
 #include "backmux/remote.h"
 #include "backmux/runtime.h"
+#include "backmux/runtime_internal.h"
 #include "remote_internal.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 #include <sys/wait.h>
 
@@ -175,14 +176,31 @@ static int no_machine(const struct backmux_store *store, const char *host) {
     return 6;
 }
 
-static int run_rust_acp_connect(const struct backmux_store *store, const char *target) {
+static int run_rust_acp_connect(const struct backmux_invocation *inv,
+                                const struct backmux_store *store,
+                                const char *target) {
     if (!store || !store->base[0] || !target || !*target) {
         fputs(usage, stderr);
         return BACKMUX_EXIT_USAGE;
     }
     char resolved[ID_STR_LEN] = "";
     const char *broker_id = target;
-    if (store->record_dir[0]) {
+    if (inv && store->record_dir[0]) {
+        struct backmux_resolved_target *targets = NULL;
+        int count = 0;
+        int rc = backmux_resolve_quiet(inv, store, NULL, "console", target, &targets, &count);
+        if (rc == 0 && count == 1) {
+            backmux_checked_snprintf(resolved, sizeof(resolved), "%s", targets[0].id);
+            broker_id = resolved;
+            free(targets);
+        } else {
+            free(targets);
+            if (rc == 6) {
+                fprintf(stderr, "backmux: error: ambiguous ACP broker target '%s'\n", target);
+                return 1;
+            }
+        }
+    } else if (store->record_dir[0]) {
         int r = backmux_resolve_record_id(store->record_dir, target, resolved, sizeof(resolved));
         if (r == 0) {
             broker_id = resolved;
@@ -333,7 +351,7 @@ int backmux_cmd_acp_action(const struct backmux_invocation *inv, const struct ba
             fputs("backmux: error: sockets are unavailable, so no ACP broker runs to attach to\n", stderr);
             return 1;
         }
-        return run_rust_acp_connect(store, attach_id);
+        return run_rust_acp_connect(inv, store, attach_id);
     }
     if (agent || session_id || role || use_vault || (!host && at < argc)) {
         if (!agent && at >= argc) {

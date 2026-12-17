@@ -1,0 +1,309 @@
+//! Renders the floating ACP changes window body into styled row spans for the
+//! Backmux compositor (`src/console/mux_changes.c`).
+
+use super::ui::{
+    CellRole, ChangesInbox, FileMode, InboxSpan, InboxView, RenderedInbox,
+};
+
+fn sp(role: CellRole, text: impl Into<String>) -> InboxSpan {
+    InboxSpan {
+        role,
+        text: text.into(),
+    }
+}
+
+impl ChangesInbox {
+    pub fn render(&mut self, body_rows: usize, body_cols: usize) -> RenderedInbox {
+        let rows_cap = body_rows.max(3);
+        let cols_cap = body_cols.max(32);
+        let filter_shown =
+            self.filter_editing || !self.filter_query.is_empty() || !self.exclusions.is_empty();
+        let vp = Self::viewport_rows(rows_cap, &self.view, filter_shown);
+        self.clamp_selection(vp);
+
+        match self.view.clone() {
+            InboxView::Agents => self.render_agents(rows_cap, cols_cap, vp),
+            InboxView::Files { broker_id } => {
+                self.render_files(&broker_id, rows_cap, cols_cap, vp)
+            }
+            InboxView::File {
+                broker_id,
+                path,
+                mode,
+            } => self.render_file(&broker_id, &path, mode, rows_cap, cols_cap, vp, filter_shown),
+        }
+    }
+
+    fn render_agents(&self, rows_cap: usize, _cols_cap: usize, vp: usize) -> RenderedInbox {
+        let total_files: usize = self.agents.iter().map(|a| a.files.len()).sum();
+        let title = format!(
+            "ACP Changes · {} agent{} · {} file{}",
+            self.agents.len(),
+            if self.agents.len() == 1 { "" } else { "s" },
+            total_files,
+            if total_files == 1 { "" } else { "s" }
+        );
+        let mut rows: Vec<Vec<InboxSpan>> = Vec::with_capacity(rows_cap);
+        rows.push(vec![sp(
+            CellRole::Dim,
+            "  Agent                     Harness    Files   Changes       State",
+        )]);
+
+        if self.agents.is_empty() {
+            rows.push(vec![sp(
+                CellRole::Dim,
+                "  No ACP agent file changes recorded in this store yet.",
+            )]);
+        } else {
+            for idx in self.scroll..(self.scroll + vp).min(self.agents.len()) {
+                let ag = &self.agents[idx];
+                let sel = idx == self.selected;
+                let unread = self.seen_rev.get(&ag.broker_id).copied() != Some(ag.revision);
+                let base = if sel { CellRole::Selected } else { CellRole::Normal };
+                let mark = if sel { "▸" } else if unread { "●" } else { " " };
+                let mark_role = if sel {
+                    CellRole::Selected
+                } else if unread {
+                    CellRole::Unread
+                } else {
+                    CellRole::Normal
+                };
+                let state = if ag.running { "running" } else { "ended" };
+                rows.push(vec![
+                    sp(mark_role, format!(" {mark} ")),
+                    sp(base, format!("{:<24.24}  ", ag.title)),
+                    sp(if sel { CellRole::Selected } else { CellRole::Accent }, format!("{:<9.9}  ", ag.harness)),
+                    sp(base, format!("{:>4}    ", ag.files.len())),
+                    sp(if sel { CellRole::SelStatAdd } else { CellRole::StatAdd }, format!("+{:<5}", ag.added)),
+                    sp(if sel { CellRole::SelStatDel } else { CellRole::StatDel }, format!("-{:<6} ", ag.removed)),
+                    sp(if sel { CellRole::Selected } else { CellRole::Dim }, state),
+                ]);
+            }
+        }
+        while rows.len() + 1 < rows_cap {
+            rows.push(Vec::new());
+        }
+        rows.push(footer(&[
+            ("Enter", "Open agent"),
+            ("↑↓", "Select"),
+            ("Esc", "Close"),
+        ]));
+        RenderedInbox { title, rows }
+    }
+
+    fn render_files(
+        &self,
+        broker_id: &str,
+        rows_cap: usize,
+        _cols_cap: usize,
+        vp: usize,
+    ) -> RenderedInbox {
+        let Some(ag) = self.agents.iter().find(|a| a.broker_id == broker_id) else {
+            return self.render_agents(rows_cap, _cols_cap, vp);
+        };
+        let title = format!(
+            "ACP Changes · {} ({}) · {} file{}",
+            ag.title,
+            ag.harness,
+            ag.files.len(),
+            if ag.files.len() == 1 { "" } else { "s" }
+        );
+        let mut rows: Vec<Vec<InboxSpan>> = Vec::with_capacity(rows_cap);
+        rows.push(vec![
+            sp(CellRole::FooterKey, " ‹ Inbox "),
+            sp(CellRole::Dim, format!(" │ {} ", ag.cwd.display())),
+        ]);
+        rows.push(vec![sp(
+            CellRole::Dim,
+            "  Edited File                                       Added   Removed   Status",
+        )]);
+
+        for idx in self.scroll..(self.scroll + vp).min(ag.files.len()) {
+            let f = &ag.files[idx];
+            let sel = idx == self.selected;
+            let base = if sel { CellRole::Selected } else { CellRole::Normal };
+            let status = if f.report.is_some() {
+                f.operation
+            } else if !f.on_disk {
+                "missing"
+            } else if f.diff.added == 0 && f.diff.removed == 0 {
+                "reverted"
+            } else if f.old.is_none() {
+                "new file"
+            } else if f.live_after != f.recorded_new {
+                "edited on disk"
+            } else {
+                "modified"
+            };
+            rows.push(vec![
+                sp(base, if sel { " ▸ " } else { "   " }),
+                sp(base, format!("{:<47.47}  ", f.display_path)),
+                sp(
+                    if sel { CellRole::SelStatAdd } else { CellRole::StatAdd },
+                    if f.has_counts() { format!("+{:<6} ", f.diff.added) } else { "—       ".to_owned() },
+                ),
+                sp(
+                    if sel { CellRole::SelStatDel } else { CellRole::StatDel },
+                    if f.has_counts() { format!("-{:<8} ", f.diff.removed) } else { "—         ".to_owned() },
+                ),
+                sp(if sel { CellRole::Selected } else { CellRole::Dim }, status),
+            ]);
+        }
+        while rows.len() + 1 < rows_cap {
+            rows.push(Vec::new());
+        }
+        rows.push(footer(&[
+            ("Enter", "Review file"),
+            ("e", "Edit in pane"),
+            ("Bksp", "All agents"),
+            ("Esc", "Close"),
+        ]));
+        RenderedInbox { title, rows }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_file(
+        &self,
+        broker_id: &str,
+        path: &str,
+        mode: FileMode,
+        rows_cap: usize,
+        _cols_cap: usize,
+        vp: usize,
+        filter_shown: bool,
+    ) -> RenderedInbox {
+        let Some(ag) = self.agents.iter().find(|a| a.broker_id == broker_id) else {
+            return self.render_agents(rows_cap, _cols_cap, vp);
+        };
+        let Some(file) = ag.files.iter().find(|f| f.display_path == path) else {
+            return self.render_files(broker_id, rows_cap, _cols_cap, vp);
+        };
+        let title = if file.has_counts() {
+            format!("{} · {} (+{} -{})", ag.title, file.display_path, file.diff.added, file.diff.removed)
+        } else {
+            format!("{} · {} · {}", ag.title, file.display_path, file.operation)
+        };
+        let mut rows: Vec<Vec<InboxSpan>> = Vec::with_capacity(rows_cap);
+
+        let tab = |active: bool, label: &str| {
+            sp(
+                if active {
+                    CellRole::TabActive
+                } else {
+                    CellRole::TabIdle
+                },
+                label,
+            )
+        };
+        rows.push(vec![
+            sp(CellRole::FooterKey, " ‹ Files "),
+            sp(CellRole::Dim, "│ "),
+            tab(mode == FileMode::Diff, " d Diff "),
+            sp(CellRole::Normal, " "),
+            tab(mode == FileMode::Before, " b Before "),
+            sp(CellRole::Normal, " "),
+            tab(mode == FileMode::After, " a After "),
+            sp(CellRole::Normal, " "),
+            tab(filter_shown, " / Filter "),
+            sp(CellRole::Normal, " "),
+            sp(CellRole::TabIdle, " e Edit "),
+        ]);
+
+        if filter_shown {
+            let cursor = if self.filter_editing { "▌" } else { "" };
+            let sim_note = if self.exclusions.is_empty() {
+                String::new()
+            } else {
+                format!(" · {} similar pattern(s) hidden (c Clear)", self.exclusions.len())
+            };
+            rows.push(vec![
+                sp(CellRole::Accent, " Filter: "),
+                sp(CellRole::Normal, format!("{}{}", self.filter_query, cursor)),
+                sp(CellRole::Dim, sim_note),
+            ]);
+        }
+
+        let vis = self.visible_file_rows(file, mode);
+        rows.push(vec![sp(
+            CellRole::Dim,
+            format!(
+                " {} · {} line(s) shown{}",
+                file.abs_path.display(),
+                vis.len(),
+                if file.live_after != file.recorded_new {
+                    " · live disk updated"
+                } else {
+                    ""
+                }
+            ),
+        )]);
+
+        if vis.is_empty() {
+            rows.push(vec![sp(
+                CellRole::Dim,
+                if file.report.is_some() && mode != FileMode::Diff {
+                    "  The agent did not supply full file text."
+                } else if !file.has_counts() {
+                    "  The agent reported the operation without a usable text patch."
+                } else if mode == FileMode::Before && file.old.is_none() {
+                    "  New file (Before was empty)."
+                } else if !self.filter_query.is_empty() || !self.exclusions.is_empty() {
+                    "  No lines match the active filter. Press c to clear."
+                } else {
+                    "  No differences vs Before baseline (live file matches Before)."
+                },
+            )]);
+        } else {
+            for (idx, r) in vis
+                .iter()
+                .enumerate()
+                .take((self.scroll + vp).min(vis.len()))
+                .skip(self.scroll)
+            {
+                let sel = idx == self.selected;
+                let role = if sel {
+                    match r.role {
+                        CellRole::Added => CellRole::SelAdded,
+                        CellRole::Removed => CellRole::SelRemoved,
+                        _ => CellRole::Selected,
+                    }
+                } else {
+                    r.role
+                };
+                rows.push(vec![sp(role, r.display.clone())]);
+            }
+        }
+
+        while rows.len() + 1 < rows_cap {
+            rows.push(Vec::new());
+        }
+        if self.filter_editing {
+            rows.push(footer(&[
+                ("Enter", "Apply filter"),
+                ("Esc", "Clear filter"),
+            ]));
+        } else {
+            rows.push(footer(&[
+                ("d/b/a", "Diff/Before/After"),
+                ("/", "Filter"),
+                ("Space", "Hide similar"),
+                ("c", "Clear filter"),
+                ("e", "Edit in pane"),
+                ("Bksp", "Files"),
+            ]));
+        }
+        RenderedInbox { title, rows }
+    }
+}
+
+fn footer(items: &[(&str, &str)]) -> Vec<InboxSpan> {
+    let mut spans = vec![sp(CellRole::Normal, " ")];
+    for (idx, (k, desc)) in items.iter().enumerate() {
+        if idx > 0 {
+            spans.push(sp(CellRole::Dim, "  "));
+        }
+        spans.push(sp(CellRole::FooterKey, *k));
+        spans.push(sp(CellRole::Dim, format!(" {desc}")));
+    }
+    spans
+}

@@ -122,7 +122,7 @@ the sign-in routing (design, section 9.7, item 8).
 
 ## 5. Code layout
 
-1. Rust, in `crates/backmux-core/src/ui/`, one concern per file and none
+1. Rust, in `crates/backmux/src/ui/`, one concern per file and none
    over 500 lines: the screen model, the transcript, the input, the status
    line, the diff panel, the command menu, the permission box, the wizard,
    Markdown, and the connection to the broker.
@@ -135,7 +135,7 @@ the sign-in routing (design, section 9.7, item 8).
    including `mipsel` and `riscv64` musl. If it does not, the screen code
    is written on `crossterm` alone.
 4. The interface speaks ACP to the broker's socket (design, section 4.5)
-   with the client in `crates/backmux-core/src/acp/client.rs`, extended to
+   with the client in `crates/backmux/src/acp/client.rs`, extended to
    parse every session update of v1 and v2.
 
 ## 6. Branches, in order

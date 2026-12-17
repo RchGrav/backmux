@@ -25,7 +25,7 @@ The direct server and the MCP broker begin their startup instructions with this 
 > You are an agent operating within Backmux. Prefer Backmux MCP tools for tasks they support, falling back to your harness's native tools when necessary.
 
 Launch arguments can expose custom instructions. Omit secrets.
-Set `system_prompt` on `agent.start` or in the agent launch arguments for `sandbox.launch`.
+Set `system_prompt` on `agent.start` to pass custom instructions.
 For example, use `{"harness":"codex","system_prompt":"Review changes."}`.
 The command line equivalent is `backmux acp --serve --agent codex --system-prompt "Review changes."`.
 
@@ -36,14 +36,12 @@ If the harness lacks support, the broker warns on standard error and omits custo
 
 ## Start and attach to a broker
 
-Set `stage` to true with an absolute local project root in `cwd` to [review edits before applying them](internal-api.md#stage-a-local-agent-project).
 `agent.start` returns `data.broker`, `data.execution`, `data.pid`, `data.system_store` and `data.records_exit`.
 The receipt confirms publication of the broker process. Harness initialization can still fail.
 Pass `data.broker` to `process.observe` as `target` to check the process.
 Pass it to `agent.attach` as `broker` to take control and obtain the harness session ID.
 Attaching can transfer control from another client.
 
-`sandbox.launch` with `kind=agent` returns the same receipt.
 When `agent.delegate` starts a broker, check the broker and pane results even if message delivery fails.
 
 ## Discover and call actions
@@ -83,13 +81,8 @@ For upstream tools, use `{"target":"server/tool","arguments":{}}`. An upstream t
 
 ### Reuse a result
 
-Some action descriptions include `resultLinks`. Each link names a related action and maps its input arguments to fields in a reply.
-For example, the link from `process.observe` to `wait` maps `target` to `data.execution`.
-Pass the whole execution reference. Skip a link if a source field is missing or null.
-For a path such as `data.layouts[].name`, choose one array entry.
-Copy each `optionalArguments` binding when its source is present. This preserves the owning machine across related actions.
-Skip links with `scope` set to `local` when the source names a remote machine.
-Use the same machine and store. Check the action's prerequisites before calling it.
+Each `resultLinks` entry maps reply fields to arguments for a related action. For example, pass the entire `data.execution` from `process.observe` as the `target` of `wait`.
+For `data.layouts[].name`, choose one array entry. Skip the link if any required field is missing or null. Copy available `optionalArguments` to preserve the owner. Skip `local` links for remote sources. Use the same machine and store. Check the action's prerequisites before calling it.
 
 | Lifetime | When the value is usable |
 | --- | --- |
@@ -97,6 +90,7 @@ Use the same machine and store. Check the action's prerequisites before calling 
 | `search` | On the same host until the search or host closes. Use the latest cursor after an edit. |
 | `execution` | Across connections while the store retains evidence for that execution. |
 | `process` | While the process record exists in the same store. A later start can replace its execution. |
+| `history` | In the same project while the source remains accessible. An `acp:` session ID can reopen its adapter. |
 | `recording` | Across connections while the referenced recording remains available. |
 | `session` | While the broker's recorded session segment remains available. |
 | `terminal` | Until the selected compositor exits. |
@@ -105,8 +99,7 @@ Use the same machine and store. Check the action's prerequisites before calling 
 | `setting` | The name selects the user's current saved default. A later change can replace or clear the value. |
 | `layout` | A name selects the current saved layout. Renaming or replacing the layout can change the result. |
 
-Links describe possible calls. For pagination, prefer the reply's `next` instructions.
-Check `done` and `failed` before saving a search.
+For pagination, follow the reply's `next` instructions. Check `done` and `failed` before saving a search.
 
 ## Choose a task
 
@@ -119,6 +112,7 @@ Check `done` and `failed` before saving a search.
 | `records` | Inspect records and runs, protect retained data, export files, search logs or read a frame with `recording.peek`. |
 | `agents` | Start an ACP broker, attach as controller, inspect options, prompt, steer, cancel, review events or changes, and release control. |
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
+| `history` | [Search project history](scripting.md#search-project-history) with `history.search`. Use `history.read` for messages or `recording.reconstruct` for occurrences. |
 | `messages` | Send a message, delegate a task, read a process’s message history or follow an outside sender’s inbox. |
 | `settings` | Read and change settings or register upstream MCP commands. Restart the broker to reload the upstream registry. |
 | `access` | Inspect the connection, manage permission policies, or list vault names and masked keys. |
@@ -148,8 +142,7 @@ Omit `from` and `as`.
 
 Omit `harness` to send the task to an existing recipient.
 Specifying a harness starts a separate broker and requests an interface pane.
-With an unrestricted control session, `host` and `cwd` select the machine and working directory for the launch.
-The sandbox bridge inherits its broker’s working directory and sandbox policy.
+With control access, `host` and `cwd` select the machine and working directory for the launch.
 
 A typed reply reports `data.broker` and `data.pane` when it can identify the new broker.
 For direct local placement, `data.pane.pane_process` identifies the interface process.
@@ -164,7 +157,7 @@ A compact delegation that starts a broker puts the pane report first.
 | Delivery status | Meaning |
 | --- | --- |
 | `sent` | The destination accepted the message. The recipient may still need to act on it. |
-| `inbox` | A named inbox received the message, or the sandbox bridge saved it for a non-harness pane without typing into its terminal. |
+| `inbox` | A named inbox received the message. |
 | `unknown` | The recipient did not confirm delivery. Check the error and message history before sending again. |
 | `queued` | Check `position` and `reason` when present. A linked machine can hold a message for up to one hour. |
 

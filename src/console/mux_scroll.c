@@ -1,24 +1,8 @@
-/* Reflow recorded lines at the pane width. For a screen span, reconstruct
- * displaced rows from the spatial recording within the active region.
- *
- * How it is entered: the prefix then PgUp, or Shift-PgUp alone, a page up;
- * or the wheel over the active pane when its program has not asked for the
- * mouse (with Shift, even when it has). Why Shift-PgUp needs no prefix:
- * terminals have long kept Shift-PgUp for their own scrollback, so programs
- * do not bind it, and a pane that is locked still gets it.
- *
- * In it: PgUp and PgDn a page, the arrows and the wheel a few rows, Home the
- * first line. Scrolling down past the newest line, End, Esc or q is the live
- * pane again; any other key is too, and goes on to the program, as typing in
- * a terminal's scrollback does.
- *
- * The bar: an overlay on the pane's right column, drawn over the text and
- * taking no column from it. Only its thumb is drawn, so it covers a few
- * cells and not the whole column. The thumb is the screen's share of the
- * scrollback, placed in eighths of a row. It shows while scrolling and
- * hides SCROLL_BAR_MS after. The scrollback's length is counted in lines,
- * not rows: rows would mean laying out every line at this width to draw a
- * bar. */
+/* Reflow recorded lines at pane width, or reconstruct spatial history.
+ * Enter: prefix then PgUp, Shift-PgUp, or wheel (Shift if mouse captured).
+ * Navigate: PgUp/PgDn, arrows, wheel, Home; End/Esc/q or scroll past end
+ * returns to live pane (any other key returns and forwards to program).
+ * Bar: partial-row thumb on right column, hidden SCROLL_BAR_MS after scroll. */
 #include "mux_th.h"
 #include "backmux/recording.h"
 #include "th_rec.h"
@@ -42,8 +26,8 @@ struct mux_scroll {
     uint64_t end_line, end_glyph; /* the same when the newest line ends at the bottom */
     int cols, rows;               /* the size they are for */
     struct mux_copy_point anchor, cursor;
-    int select_row, select_col;
-    bool dragging, dragging_thumb, ready;
+    int select_row, select_col, sp_row, sp_col;
+    bool dragging, dragging_thumb, ready, sp_sel;
     int64_t shown_ms;             /* when the bar was last shown */
     /* What frame was laid out for. The reader sees new text only in
      * refresh(), so until then the same place gives the same frame, and
@@ -108,9 +92,8 @@ static bool refresh(struct mux_scroll *s) {
             if (!s->moves.play) return false;
             uint64_t count = 0;
             if (th_play_scrollback_count(s->moves.play, &count) == TH_OK) {
-                if (!s->spatial || count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) {
-                    s->drawn = false;
-                }
+                if (s->spatial && s->spatial_up > 0 && count > s->spatial_max) s->spatial_up += count - s->spatial_max;
+                if (!s->spatial || count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) s->drawn = false;
                 s->spatial = true;
                 s->spatial_max = count;
                 if (s->spatial_up > s->spatial_max) s->spatial_up = s->spatial_max;
@@ -301,6 +284,9 @@ void mux_scroll_enter(struct mux *m, int rows_up) {
 }
 
 bool mux_scroll_on(const struct mux *m, const struct pane *p) { return m->scroll && m->scroll->pane == p; }
+bool mux_scroll_dragging(const struct mux *m) {
+    return m && m->scroll && (m->scroll->dragging || m->scroll->dragging_thumb);
+}
 
 static bool seq_is(const unsigned char *k, size_t n, const char *a) { return n == strlen(a) && memcmp(k, a, n) == 0; }
 
@@ -371,7 +357,24 @@ bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release) {
         if (release && (s->spatial ? s->spatial_up == 0 : at_end(s))) mux_scroll_leave(m);
         return true;
     }
-    if (s->spatial) return inside;
+    if (s->spatial) {
+        if (!s->dragging && (!inside || (b & 35) != 0 || release)) return inside;
+        int r = row - p->row, c = col - p->col;
+        r = r < 0 ? 0 : r >= p->rows ? p->rows - 1 : r;
+        c = c < 0 ? 0 : c >= p->cols ? p->cols - 1 : c;
+        if (!s->dragging) s->sp_row = r, s->sp_col = c, s->dragging = true, s->sp_sel = true;
+        s->select_row = r;
+        s->select_col = c;
+        if (release) {
+            s->dragging = false;
+            if (s->sp_sel && (s->sp_row != s->select_row || s->sp_col != s->select_col) && s->frame.cells)
+                (void)mux_copy_snapshot(m, &s->frame, s->sp_row, s->sp_col, s->select_row, s->select_col);
+            s->sp_sel = false;
+        }
+        s->drawn = false;
+        m->dirty = true;
+        return true;
+    }
     if (!s->dragging && (!inside || (b & 35) != 0 || release)) return inside;
     if (position_selection(s, row - p->row, col - p->col) && !s->dragging) {
         s->anchor = s->cursor;
@@ -407,8 +410,11 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         if (s->anchor.line) s->anchor.line = 0;
         else if (position_selection(s, 0, 0)) s->anchor = s->cursor;
         m->dirty = true;
-    } else if (n == 1 && (k[0] == 'y' || k[0] == '\r') && s->anchor.line) {
-        if (mux_copy_selection(m, s->r, s->anchor, s->cursor)) s->anchor.line = 0;
+    } else if (n == 1 && (k[0] == 'y' || k[0] == '\r' || k[0] == 0x03) && (s->anchor.line || s->sp_sel)) {
+        if (s->anchor.line && mux_copy_selection(m, s->r, s->anchor, s->cursor)) s->anchor.line = 0;
+        else if (s->sp_sel && s->frame.cells && mux_copy_snapshot(m, &s->frame, s->sp_row, s->sp_col, s->select_row, s->select_col)) s->sp_sel = false;
+        s->drawn = false;
+        m->dirty = true;
     } else if (s->anchor.line && arrow) {
         int row = s->select_row + (arrow == 'B') - (arrow == 'A');
         int col = s->select_col + (arrow == 'C') - (arrow == 'D');
@@ -432,7 +438,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         }
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
-    } else if ((n == 1 && (k[0] == 0x1b || k[0] == 'q')) || seq_is(k, n, "\x1b[F") || seq_is(k, n, "\x1bOF") || seq_is(k, n, "\x1b[4~")) {
+    } else if ((n == 1 && (k[0] == 0x1b || k[0] == 'q' || k[0] == 0x03)) || seq_is(k, n, "\x1b[F") || seq_is(k, n, "\x1bOF") || seq_is(k, n, "\x1b[4~")) {
         mux_scroll_leave(m);
     } else {
         mux_scroll_leave(m);
@@ -550,6 +556,7 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
             if (th_play_scrollback_view(s->moves.play, s->spatial_up, (uint32_t)s->rows, (uint32_t)s->cols, s->view) != TH_OK ||
                 !backmux_recording_snapshot(s->view, &s->frame))
                 return false;
+            if (s->sp_sel) mux_copy_highlight_range(&s->frame, s->sp_row, s->sp_col, s->select_row, s->select_col);
             s->drawn_spatial_up = s->spatial_up;
             s->drawn = true;
         }

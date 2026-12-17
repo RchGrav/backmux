@@ -1,7 +1,7 @@
 //! Adapt the native terminal encoders and the Record Manager to the
 //! application API. The recording reader and credential projection live
-//! in backmux-core. The encoders never open the recording.
-use backmux_core::api::{Config, ProcessRef, RecordedRuns, RenderFormat, ScreenHandle};
+//! in `backmux`. The encoders never open the recording.
+use backmux::api::{Config, ProcessRef, RecordedRuns, RenderFormat, ScreenHandle};
 use libc::{c_char, c_int, c_void};
 use std::{
     ffi::{CStr, OsStr},

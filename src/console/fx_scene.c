@@ -1,4 +1,5 @@
-/* Adapt pane masks and the Rust weather simulation to compositor cells. */
+/* Adapt pane masks and the Rust weather, atmosphere, and wildlife simulation
+ * to compositor cells without obscuring terminal text. */
 #include "fx_internal.h"
 #include "backmux_weather.h"
 #include <stdlib.h>
@@ -17,8 +18,11 @@ struct scene {
 static int scene_begin(struct fx *f, const struct backmux_snapshot *in) {
     (void)in;
     struct scene *s = f->st;
-    s->kind = f->ops == &fx_snow_ops ? BM_SNOW : f->ops == &fx_sand_ops ? BM_SAND :
-              f->ops == &fx_sun_ops ? BM_SUN : BM_FLOCK;
+    s->kind = f->ops == &fx_snow_ops ? BM_SNOW :
+              f->ops == &fx_sand_ops ? BM_SAND :
+              f->ops == &fx_sun_ops ? BM_SUN :
+              f->ops == &fx_fog_ops ? BM_FOG_SCENE :
+              f->ops == &fx_breeze_ops ? BM_BREEZE_SCENE : BM_FLOCK;
     s->sim = bm_scene_create(s->kind, fx_rand(f));
     return 0;
 }
@@ -27,6 +31,11 @@ static void scene_release(struct fx *f) {
     struct scene *s = f->st;
     bm_scene_free(s->sim);
     free(s->mask);
+}
+
+static void scene_key(struct fx *f, int row, int col) {
+    struct scene *s = f->st;
+    if (s && s->sim) bm_scene_disturb(s->sim, row, col);
 }
 
 static void scene_step(struct fx *f, const struct backmux_snapshot *in) {
@@ -45,8 +54,42 @@ const struct bm_sky_cell *fx_stars(struct fx *f) {
 void fx_star(const struct fx *f, struct backmux_snapshot *out, int y, int x, const struct bm_sky_cell *p, float opacity) {
     struct backmux_cell *c = fx_at(out, y, x);
     if (fx_has_text(c) || c->width != 1 || (c->attrs & BACKMUX_ATTR_REVERSE)) return;
-    struct fx_rgb fg = fx_lerp((struct fx_rgb){45,74,130}, (struct fx_rgb){169,244,255}, p->tone / 255.0f);
+    struct fx_rgb fg = p->kind == BM_CELL_MOON
+                           ? fx_lerp((struct fx_rgb){168, 178, 202}, (struct fx_rgb){252, 248, 226}, p->tone / 255.0f)
+                           : p->kind == BM_CELL_METEOR
+                                 ? fx_lerp((struct fx_rgb){120, 210, 255}, (struct fx_rgb){255, 255, 255}, p->tone / 255.0f)
+                                 : fx_lerp((struct fx_rgb){45, 74, 130}, (struct fx_rgb){169, 244, 255}, p->tone / 255.0f);
     fx_glyph(out, y, x, 0x2800u + p->dots, fx_lerp(fx_bg_of(f, c), fg, opacity), NULL);
+}
+
+static struct fx_rgb tint_palette(uint8_t tint, struct fx_rgb sky_default, float daylight) {
+    switch (tint) {
+    case BM_TINT_TWILIGHT: return (struct fx_rgb){244, 118, 76};
+    case BM_TINT_FOG:      return fx_lerp((struct fx_rgb){84, 98, 118}, (struct fx_rgb){176, 190, 206}, daylight);
+    case BM_TINT_HAZE:     return fx_lerp((struct fx_rgb){92, 82, 68}, (struct fx_rgb){198, 174, 132}, daylight);
+    case BM_TINT_SMOKE:    return fx_lerp((struct fx_rgb){74, 58, 48}, (struct fx_rgb){152, 116, 86}, daylight);
+    case BM_TINT_HEAT:     return (struct fx_rgb){248, 166, 74};
+    case BM_TINT_FROST:    return (struct fx_rgb){162, 218, 255};
+    case BM_TINT_TORNADO:  return fx_lerp((struct fx_rgb){28, 44, 38}, (struct fx_rgb){68, 96, 82}, daylight);
+    default:               return sky_default;
+    }
+}
+
+static struct fx_rgb cell_kind_color(uint8_t kind, uint8_t tone, const struct fx_rgb default_ramp[2]) {
+    float t = tone / 255.0f;
+    switch (kind) {
+    case BM_CELL_MOON:      return fx_lerp((struct fx_rgb){174, 184, 208}, (struct fx_rgb){254, 250, 228}, t);
+    case BM_CELL_METEOR:    return fx_lerp((struct fx_rgb){125, 215, 255}, (struct fx_rgb){255, 255, 255}, t);
+    case BM_CELL_FIREFLY:   return fx_lerp((struct fx_rgb){124, 196, 48}, (struct fx_rgb){228, 255, 112}, t);
+    case BM_CELL_BAT:       return fx_lerp((struct fx_rgb){92, 84, 128}, (struct fx_rgb){154, 146, 192}, t);
+    case BM_CELL_SPARROW:   return fx_lerp((struct fx_rgb){136, 96, 66}, (struct fx_rgb){228, 186, 138}, t);
+    case BM_CELL_LEAF:      return fx_lerp((struct fx_rgb){168, 92, 42}, (struct fx_rgb){238, 192, 84}, t);
+    case BM_CELL_FROST:     return fx_lerp((struct fx_rgb){135, 196, 238}, (struct fx_rgb){232, 250, 255}, t);
+    case BM_CELL_MIST:      return fx_lerp((struct fx_rgb){124, 142, 164}, (struct fx_rgb){204, 218, 232}, t);
+    case BM_CELL_DUST_MOTE: return fx_lerp((struct fx_rgb){132, 102, 68}, (struct fx_rgb){218, 178, 118}, t);
+    case BM_CELL_FUNNEL:    return fx_lerp((struct fx_rgb){84, 98, 94}, (struct fx_rgb){176, 192, 186}, t);
+    default:                return fx_lerp(default_ramp[0], default_ramp[1], t);
+    }
 }
 
 static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
@@ -74,34 +117,45 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
             }
         }
         bm_scene_set_sky(s->sim, f->sky);
+        bm_scene_set_life(s->sim, f->life_on);
         s->cells = bm_scene_advance(s->sim, f->rows, f->cols, s->mask, s->steps);
         s->steps = 0;
     }
     if (!s->cells) return;
     static const struct fx_rgb colors[][2] = {
-        [BM_SNOW] = {{53,87,136},{222,246,255}}, [BM_SAND] = {{103,49,26},{255,210,114}},
-        [BM_FLOCK] = {{106,85,187},{132,255,240}}, [BM_SUN] = {{120,72,38},{255,231,147}},
+        [BM_SNOW] = {{53, 87, 136}, {222, 246, 255}},
+        [BM_SAND] = {{103, 49, 26}, {255, 210, 114}},
+        [BM_FLOCK] = {{106, 85, 187}, {132, 255, 240}},
+        [BM_SUN] = {{120, 72, 38}, {255, 231, 147}},
+        [BM_FOG_SCENE] = {{116, 134, 156}, {206, 220, 234}},
+        [BM_BREEZE_SCENE] = {{152, 98, 46}, {236, 198, 96}},
     };
     float noon = 1 - fabsf(2 * f->sky.arc - 1);
-    struct fx_rgb warm = fx_lerp((struct fx_rgb){255,119,63}, colors[BM_SUN][1], noon);
-    struct fx_rgb day = fx_lerp(warm, (struct fx_rgb){148,168,194}, f->sky.cloud);
-    struct fx_rgb sky = fx_lerp((struct fx_rgb){47,78,161}, day, f->sky.daylight);
-    struct fx_rgb cloud = fx_lerp((struct fx_rgb){145,169,206}, (struct fx_rgb){205,217,227}, f->sky.daylight);
+    struct fx_rgb warm = fx_lerp((struct fx_rgb){255, 119, 63}, colors[BM_SUN][1], noon);
+    struct fx_rgb day = fx_lerp(warm, (struct fx_rgb){148, 168, 194}, f->sky.cloud);
+    struct fx_rgb sky = fx_lerp((struct fx_rgb){47, 78, 161}, day, f->sky.daylight);
+    struct fx_rgb cloud = fx_lerp((struct fx_rgb){145, 169, 206}, (struct fx_rgb){205, 217, 227}, f->sky.daylight);
     const struct bm_sky_cell *stars = s->kind == BM_SNOW ? fx_stars(f) : NULL;
     float height = (s->kind == BM_SUN || s->kind == BM_SNOW) && !f->sky.rain && f->sky.cloud > 0 ? f->rows * 0.4f : 0;
     float drift = f->t * (fabsf(f->sky.wind) < 0.05f ? 0.3f : 5 * f->sky.wind);
+
     for (int y = 0; y < f->rows; y++) {
         struct fx_cloud_row row = {0};
         float cover = 0;
         for (int x = 0; x < f->cols; x++) {
-            size_t i = (size_t)y*f->cols+x;
+            size_t i = (size_t)y * f->cols + x;
             struct backmux_cell *c = &out->cells[i];
             const struct bm_sky_cell *p = &s->cells[i];
             if (p->light && !(c->attrs & BACKMUX_ATTR_REVERSE)) {
+                struct fx_rgb bg_hue = tint_palette(p->tint, sky, f->sky.daylight);
+                float scale = p->tint == BM_TINT_FOG ? 0.00125f : 0.0017f;
                 float light = p->light * s->opacity;
                 if (!f->theme_known && (c->flags & BACKMUX_CELL_BG_DEFAULT))
-                    fx_set_bg(c, fx_lerp(f->theme_bg, sky, light / 550));
-                else fx_tint(f, c, sky, 0, light * 0.0017f);
+                    fx_set_bg(c, fx_lerp(f->theme_bg, bg_hue, light * scale));
+                else fx_tint(f, c, bg_hue, 0, light * scale);
+            }
+            if (p->kind == BM_CELL_FIREFLY && p->dots && !(c->attrs & BACKMUX_ATTR_REVERSE) && f->theme_known) {
+                fx_light(f, c, (struct fx_rgb){176, 240, 76}, 0, (p->tone / 255.0f) * 0.09f * s->opacity);
             }
             if (y < height && !(x & 1)) {
                 struct fx_cloud layer = fx_cloud_sample(&row, x / 2, y, (y + 0.5f) / height,
@@ -115,27 +169,28 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
                 fx_glyph(out, y, x, 0x2800u + p->flakes, colors[BM_SNOW][1], NULL);
                 continue;
             }
-            if (cover > 0.35f && s->kind == BM_SUN) continue;
+            if (cover > 0.35f && s->kind == BM_SUN && p->kind <= BM_CELL_METEOR) continue;
             if (!p->dots && stars && stars[i].dots && cover <= 0.35f)
                 fx_star(f, out, y, x, &stars[i], s->opacity);
-            if (p->dots && s->kind == BM_SUN && f->sky.daylight < 0.5f) {
+            if (p->dots && s->kind == BM_SUN && f->sky.daylight < 0.5f && p->kind <= BM_CELL_METEOR) {
                 fx_star(f, out, y, x, p, s->opacity);
                 continue;
             }
             if (!p->dots || fx_has_text(c) || c->width != 1 || (c->attrs & BACKMUX_ATTR_REVERSE)) continue;
-            const struct fx_rgb *ramp = colors[s->kind];
-            struct fx_rgb fg = fx_lerp(ramp[0], ramp[1], p->tone / 255.0f);
+            struct fx_rgb fg = cell_kind_color(p->kind, p->tone, colors[s->kind]);
             fx_glyph(out, y, x, 0x2800u + p->dots, fx_lerp(fx_bg_of(f, c), fg, s->opacity), NULL);
         }
     }
 }
 
 #define SCENE(label) { .name = label, .state_size = sizeof(struct scene), .cursor_shown = true, \
-    .begin = scene_begin, .step = scene_step, .paint = scene_paint, .release = scene_release }
+    .begin = scene_begin, .key = scene_key, .step = scene_step, .paint = scene_paint, .release = scene_release }
 const struct fx_ops fx_snow_ops = SCENE("snow");
 const struct fx_ops fx_sand_ops = SCENE("sand");
 const struct fx_ops fx_sun_ops = SCENE("sun");
 const struct fx_ops fx_flock_ops = SCENE("flock");
+const struct fx_ops fx_fog_ops = SCENE("fog");
+const struct fx_ops fx_breeze_ops = SCENE("breeze");
 
 struct dust { struct bm_dust *sim; };
 
@@ -149,14 +204,14 @@ static int dust_begin(struct fx *f, const struct backmux_snapshot *in) {
             const struct backmux_cell *c = &in->cells[i];
             if (!c->width || (!fx_has_text(c) && !(c->attrs & (BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_UNDERLINE | BACKMUX_ATTR_STRIKE)))) continue;
             uint8_t ink[2][16];
-            backmux_glyph_pixels(c, ink);
+            backmux_glyph_pixels(&c[0], ink);
             struct fx_rgb fg = fx_raw_fg(f, c);
             src[i].span = c->width == 2 && x + 1 < f->cols ? 2 : 1;
             for (int k = 0; k < src[i].span; k++) {
-                memcpy(src[i+k].bits, ink[k], 16);
-                src[i+k].rgb[0] = fg.r;
-                src[i+k].rgb[1] = fg.g;
-                src[i+k].rgb[2] = fg.b;
+                memcpy(src[i + k].bits, ink[k], 16);
+                src[i + k].rgb[0] = fg.r;
+                src[i + k].rgb[1] = fg.g;
+                src[i + k].rgb[2] = fg.b;
             }
         }
     }
@@ -187,7 +242,7 @@ static void dust_paint(struct fx *f, const struct backmux_snapshot *in, const st
             if (!p->dots || fx_has_text(c) || c->width != 1 || (c->attrs & BACKMUX_ATTR_REVERSE)) continue;
             struct fx_rgb ink = {p->rgb[0], p->rgb[1], p->rgb[2]};
             float k = p->tone / 255.0f;
-            struct fx_rgb tint = fx_lerp((struct fx_rgb){112,80,211}, ink, k);
+            struct fx_rgb tint = fx_lerp((struct fx_rgb){112, 80, 211}, ink, k);
             fx_glyph(out, y, x, 0x2800u + p->dots, fx_lerp(fx_bg_of(f, c), tint, k), NULL);
         }
     }

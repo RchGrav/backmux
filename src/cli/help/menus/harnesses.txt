@@ -1,0 +1,8 @@
+Find agents and harness names
+  backmux bmux bmux.agents.list '{}'   List harness IDs and availability
+  backmux provider list                Show provider IDs and vault labels
+  backmux help keys                    Save a provider API key
+Agents marked Provider can use a key saved for Venice or OpenRouter.
+Agents marked Agent only use their own sign-in or API key.
+[person inside]
+In an attached terminal, press Ctrl-Space, then A. Choose New, then Harness.

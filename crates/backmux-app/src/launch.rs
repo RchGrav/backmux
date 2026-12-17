@@ -1,6 +1,6 @@
 //! Single-use native launch adapter. No other host threads or service
 //! descriptors are present when the launcher changes process-wide state.
-use backmux_core::api::{
+use backmux::api::{
     launch::{
         CreateReceipt, LaunchMode, LaunchPlan, LaunchReceipt, Plan, Request, StartReceipt,
         MAX_REQUEST, WORKER,
@@ -189,7 +189,7 @@ fn invoke(request: Request) -> Option<c_int> {
                     &mut inactive,
                 )
             };
-            let result = backmux_core::api::launch::TerminationResult {
+            let result = backmux::api::launch::TerminationResult {
                 request,
                 inactive,
                 status,

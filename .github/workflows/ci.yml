@@ -24,7 +24,7 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces for sandbox tests
+      - name: Check user namespaces
         run: bash .github/scripts/test_namespaces.sh
       - name: Build static and dynamic with strict warnings, then run regression suite
         run: |
@@ -44,7 +44,7 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces for sandbox tests
+      - name: Check user namespaces
         run: bash .github/scripts/test_namespaces.sh
       - name: Run the suite as a non-root user that sudo-elevates per test (skips are failures)
         run: bash scripts/test_root.sh
@@ -59,7 +59,7 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces for sandbox tests
+      - name: Check user namespaces
         run: bash .github/scripts/test_namespaces.sh
       - name: Build and run the suite as root (it acts as a throwaway user per test)
         run: |
@@ -122,7 +122,7 @@ jobs:
           submodules: true
       - name: Install the TUIs the screen tests drive
         run: bash .github/scripts/ubuntu_packages.sh tmux whiptail vim-tiny micro
-      - name: Check user namespaces for sandbox tests
+      - name: Check user namespaces
         run: bash .github/scripts/test_namespaces.sh
       - name: Run tests with ASan/UBSan to catch memory and UB regressions
         run: |

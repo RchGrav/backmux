@@ -24,7 +24,7 @@ BM="$(CDPATH= cd -- "$(dirname -- "$BM")" && pwd)/$(basename -- "$BM")"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/backmux-first-run-test.XXXXXX")"
 WORK="$TEST_ROOT/work"
 mkdir -p "$WORK"
-# Copy fake_acp_agent.py inside $WORK so sandboxed brokers can execute it.
+# Copy fake_acp_agent.py inside $WORK so brokers run it from the project tree.
 cp "$ROOT/tests/fake_acp_agent.py" "$WORK/.fake_acp_agent.py"
 FAKE="$WORK/.fake_acp_agent.py"
 unset BACKMUX_ID BACKMUX_NAME

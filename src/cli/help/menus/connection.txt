@@ -1,0 +1,12 @@
+Set up OpenRouter or Venice in a shell
+  backmux secret set openrouter
+  backmux secret set venice
+Run one command. Paste the API key at the masked prompt. Press Enter to save.
+
+In an attached Backmux terminal
+1. Press Ctrl-Space, then A. Choose New or Edit.
+2. Open Harness. Choose an agent marked Provider.
+3. Select Connection. Press Right to choose OpenRouter or Venice.
+4. If the key is missing, press k. Paste the key and press Enter.
+5. Choose a model. Press s to save or select Save & Launch.
+Agents marked Agent only use their own sign-in or API key.

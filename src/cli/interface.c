@@ -6,7 +6,7 @@
 #include "backmux/platform.h"
 #include "backmux/console.h"
 #include "backmux/runtime.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -17,8 +17,8 @@
 #include <unistd.h>
 
 static const char interface_usage[] =
-    "usage: backmux interface [-c | -r [<target>]] [-n <name>] [--model <model>]\n"
-    "                         [--permission-mode <mode>] [--add-dir <dir>]...\n"
+    "usage: backmux interface [--profile <name>] [-c | -r [<target>]] [-n <name>]\n"
+    "                         [--model <model>] [--permission-mode <mode>] [--add-dir <dir>]...\n"
     "                         [--dangerously-skip-permissions]\n"
     "                         [-p [--output-format text|json]] [<query>]\n";
 
@@ -72,6 +72,7 @@ int backmux_cli_interface(const char *version, const struct backmux_store *store
     bool print_mode = false;
     const char *resume_target = NULL;
     const char *session_name = NULL;
+    const char *profile = NULL;
     const char *initial_query = NULL;
     const char *model = NULL;
     const char *permission_mode = NULL;
@@ -136,6 +137,10 @@ int backmux_cli_interface(const char *version, const struct backmux_store *store
             if (opt_matches(arg, "-n") || opt_matches(arg, "--name")) {
                 const char *flag = opt_matches(arg, "-n") ? "-n" : "--name";
                 if (!take_opt_val(arg, flag, &i, argc, argv, &session_name)) return BACKMUX_EXIT_USAGE;
+                continue;
+            }
+            if (opt_matches(arg, "--profile")) {
+                if (!take_opt_val(arg, "--profile", &i, argc, argv, &profile)) return BACKMUX_EXIT_USAGE;
                 continue;
             }
             if (opt_matches(arg, "--model")) {
@@ -224,6 +229,7 @@ int backmux_cli_interface(const char *version, const struct backmux_store *store
         .add_dir_count = add_dir_count,
         .print_mode = print_mode ? 1 : 0,
         .output_format = output_format,
+        .profile = profile,
     };
     char err[512] = {0};
     int rc = bm_interface_run(&cfg, err, sizeof(err));

@@ -24,6 +24,8 @@ static const struct fx_ops *const kinds[FX_KINDS] = {
     [FX_SUN] = &fx_sun_ops,
     [FX_FLOCK] = &fx_flock_ops,
     [FX_DUST] = &fx_dust_ops,
+    [FX_FOG] = &fx_fog_ops,
+    [FX_BREEZE] = &fx_breeze_ops,
 };
 
 struct fx *fx_new(enum fx_kind kind, uint32_t seed) {
@@ -37,8 +39,9 @@ struct fx *fx_new(enum fx_kind kind, uint32_t seed) {
     /* The colors backmux's exports use (screen.h, src/screen/render.c). */
     f->theme_fg = (struct fx_rgb){0xd8, 0xda, 0xdf};
     f->theme_bg = (struct fx_rgb){BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
-    f->sky = (struct bm_sky){.arc = 0.5f, .daylight = 1};
+    f->sky = (struct bm_sky){.arc = 0.5f, .daylight = 1, .moon = 0.5f};
     f->level = 1.0f;
+    f->life_on = true;
     return f;
 }
 
@@ -57,6 +60,13 @@ void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines,
     f->lines = lines;
     f->line_count = count;
     if (f->ops == &fx_storm_ops) f->strikes_driven = !sky.thunder;
+}
+
+void fx_set_water_prefs(struct fx *f, int flow_mode, int drain_mode, bool life) {
+    if (!f) return;
+    f->flow_mode = flow_mode;
+    f->drain_mode = drain_mode;
+    f->life_on = life;
 }
 
 void fx_set_wind(struct fx *f, float wind) {
@@ -131,6 +141,8 @@ void fx_stop(struct fx *f, int64_t now) {
 
 void fx_key(struct fx *f, int row, int col) {
     if (f->phase == FX_RUNNING && f->begun && f->ops->key) f->ops->key(f, row, col);
+    if (f->background && f->background->phase == FX_RUNNING && f->background->begun && f->background->ops->key)
+        f->background->ops->key(f->background, row, col);
 }
 
 enum fx_phase fx_phase(const struct fx *f) {
@@ -180,6 +192,7 @@ static void weather_background(struct fx *f, const struct backmux_snapshot *in,
     bg->theme_known = f->theme_known;
     bg->theme_fg = f->theme_fg;
     bg->theme_bg = f->theme_bg;
+    bg->life_on = f->life_on;
     fx_set_sky(bg, f->sky, NULL, 0);
     struct backmux_snapshot sky;
     if (fx_draw(bg, in, NULL, &sky, now) == 0) {

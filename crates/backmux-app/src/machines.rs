@@ -1,5 +1,5 @@
 //! Copy registry entries and diagnostics before the native call returns.
-use backmux_core::api::{
+use backmux::api::{
     CachedProbe, Machine, MachineAction, MachineProbe, MachineReceipt, MachineRename,
 };
 use libc::{c_char, c_int, c_uint, c_void};
@@ -224,7 +224,7 @@ unsafe extern "C" fn bm_machine_login_script(
     let Ok(name) = CStr::from_ptr(harness).to_str() else {
         return false;
     };
-    let Some(script) = backmux_core::acp::harnesses::remote_login_script(name) else {
+    let Some(script) = backmux::acp::harnesses::remote_login_script(name) else {
         return false;
     };
     if script.len() >= cap {

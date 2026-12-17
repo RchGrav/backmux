@@ -9,6 +9,14 @@
 
 struct backmux_store;
 struct backmux_help_view;
+struct backmux_help_page;
+
+/* Borrow the optional home, configured names and argv for this call. The caller
+ * owns out (n bytes), which may be NULL for a predicate. Only built-in and
+ * explicitly configured programs qualify for automatic message input. */
+enum bm_agent_mode { BM_AGENT_LABEL, BM_AGENT_INPUT, BM_AGENT_PROGRAM };
+bool bm_agent_match(const char *home, const char *extra, const char *const *argv, int argc,
+                    int mode, char *out, size_t n);
 
 /* On success the caller owns *buf and releases it with bm_bytes_free(*buf, *len).
  * A missing registry returns NULL and zero bytes. The error buffer is borrowed. */
@@ -131,6 +139,10 @@ void bm_launch_published(void *context, const struct bm_launch_publication *publ
 
 /* Borrow the null-terminated page and optional reader variables for this call. */
 void bm_print_help(const char *const *lines, const struct backmux_help_view *view);
+/* Borrows the sentinel-terminated page table and NUL-terminated query for
+ * this call. Returns true if the search printed at least one match. */
+bool bm_search_help(const struct backmux_help_page *pages, const char *query,
+                    bool agent, bool tasks_only);
 struct th_state;
 /* The renderer borrows the masked screen for one call. On success the
  * caller owns *bytes and releases it with free() after reading *len bytes. */
@@ -552,6 +564,7 @@ int bm_changes_watch_fd(const struct bm_changes *changes);
 bool bm_changes_on_watch_ready(struct bm_changes *changes);
 struct bm_changes_bar bm_changes_bar(const struct bm_changes *changes);
 void bm_changes_toggle(struct bm_changes *changes, const char *active_broker);
+void bm_changes_toggle_tab(struct bm_changes *changes, const char *active_broker, int open_agents);
 void bm_changes_hide(struct bm_changes *changes);
 struct bm_changes_outcome bm_changes_key(struct bm_changes *changes, const unsigned char *key, size_t len,
                                          int body_rows, const char *home);
@@ -575,3 +588,6 @@ void bm_comp_capture_mouse(struct bm_comp_capture *cap, int sgr_b, int x1, int y
 struct bm_comp_capture *bm_console_capture(struct bm_console *console);
 int bm_console_inject_input(struct bm_console *console, const unsigned char *bytes, size_t len);
 void bm_console_inject_resize(struct bm_console *console, int rows, int cols);
+
+/* Run a Rust-owned CLI command (provider, models, bmux, or acp test). */
+int bm_cli_operation(const char *verb, int argc, char *const *argv);

@@ -3,7 +3,7 @@
  * filtering, and directory watching via struct bm_changes (include/backmux/app.h). */
 #include "mux.h"
 
-/* Diff and UI cell roles matching crates/backmux-core/src/changes_inbox/ui.rs. */
+/* Diff and UI cell roles matching crates/backmux/src/changes_inbox/ui.rs. */
 static const struct comp_style ST_CHG_ADD      = {0, 157, 22};
 static const struct comp_style ST_CHG_DEL      = {0, 217, 52};
 static const struct comp_style ST_CHG_HUNK     = {BACKMUX_ATTR_BOLD, 117, 236};
@@ -68,19 +68,21 @@ void mux_changes_hide(struct mux *m) {
     m->dirty = true;
 }
 
-void mux_changes_toggle(struct mux *m) {
+static void open_panel_tab(struct mux *m, bool open_agents) {
     if (!m || !m->changes) return;
-    if (mux_changes_open(m)) {
-        mux_changes_hide(m);
-        return;
-    }
     for (int s = 0; s < MUX_SLOTS; s++)
         if (m->base[s]) mux_pane_identify(m, m->base[s]);
     const char *active_broker = (m->active && m->active->broker[0]) ? m->active->broker : NULL;
     m->fl = FL_NONE;
     m->help = false;
     if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
-    bm_changes_toggle(m->changes, active_broker);
+    bm_changes_toggle_tab(m->changes, active_broker, open_agents ? 1 : 0);
+    if (!bm_changes_bar(m->changes).open) {
+        m->changes_win.open = false;
+        m->changes_win.grab = FW_NONE;
+        m->dirty = true;
+        return;
+    }
     int w = 80, h = 22;
     desired_box_size(m, &w, &h);
     int x = (m->tcols - w) / 2;
@@ -90,6 +92,14 @@ void mux_changes_toggle(struct mux *m) {
     float_open(&m->changes_win, x, y, w, h);
     float_fit(&m->changes_win, w, h, m->arows, m->tcols);
     m->dirty = true;
+}
+
+void mux_changes_toggle(struct mux *m) {
+    open_panel_tab(m, false);
+}
+
+void mux_agents_toggle(struct mux *m) {
+    open_panel_tab(m, true);
 }
 
 static void launch_editor_pane(struct mux *m, const struct bm_changes_outcome *out) {
@@ -129,12 +139,15 @@ static void launch_editor_pane(struct mux *m, const struct bm_changes_outcome *o
     }
     free(args);
     if (rc != 0 || !id[0]) {
-        mux_notice(m, "Cannot open editor: %s", err[0] ? err : "launch failed");
+        mux_notice(m, "Cannot open pane: %s", err[0] ? err : "launch failed");
         return;
     }
-    const char *label = (out->name && out->name[0]) ? out->name : "editor";
+    const char *label = (out->name && out->name[0]) ? out->name : "agent";
     struct pane *np = mux_open_id(m, id, label);
     if (!np) return;
+    if (argc >= 2 && out->argv[1] && !strcmp(out->argv[1], "interface")) {
+        np->interface = true;
+    }
     if (mux_take_place(m, np, NULL) != 0) {
         mux_pane_free(np);
         return;
@@ -199,7 +212,7 @@ void mux_changes_draw(struct mux *m, struct comp_want *want) {
     int body_rows = f->h > 1 ? f->h - 1 : 1;
     struct bm_changes_frame frame = bm_changes_render(m->changes, body_rows, f->w);
 
-    float_draw_title(f, m->comp, frame.title ? frame.title : "ACP Changes", true);
+    float_draw_title(f, m->comp, frame.title ? frame.title : "Agents", true);
     for (int r = 0; r < body_rows; r++) {
         comp_fill(m->comp, f->y + 1 + r, f->x, f->w, &ST_BOX);
     }

@@ -5,6 +5,18 @@ Keep command syntax, MCP framing and interactive drawing in their adapters.
 A call through the shared interface can still start a command.
 The sections below identify those cases and the evidence needed to replace them.
 
+## Project history and scripting
+
+The [scripting design](scripting.md) defines history operations and the proposed Monty bindings.
+The local client and MCP broker share the schemas in `api/actions.json` and result links in `api/catalog/links.rs`.
+The paths below start under `crates/backmux/src/`.
+
+- `history/mod.rs` resolves sources in the caller's project. Opening history reads local data by default.
+- `api/history.rs` dispatches searches. `api/recording/history.rs` runs the recording player's worker for each indexed run.
+- `history/pages.rs` reads logical lines by offset. `recording.reconstruct` resolves historical versions and screen rows.
+- `acp/identity.rs` shares cached harness recognition between recording discovery and the live console adapter.
+- `ui/project_history.rs` selects sources. `ui/local_actions/history.rs` presents pages and retains the current query.
+
 ## Agent and conversation identity
 
 Use the broker process record to identify the managed agent. Use a `RunRef` when the caller needs a specific execution.
@@ -28,7 +40,7 @@ and [roadmap](architecture/H-Roadmap.md)
 describe the research baseline at `a9ad0ec`.
 Its inventory counted 107 of 120 MCP actions using a native command on their ordinary local path.
 That ratio describes the earlier tree.
-The catalog at `9462429` lists 132 actions.
+The catalog at `5286c44f` lists 124 actions after removing `sandbox.*` and `network.*` actions in v0.6.4–v0.6.6.
 A method count alone cannot measure process launches.
 
 | Roadmap stage | Implemented and exercised | Work still open |
@@ -46,14 +58,11 @@ A method count alone cannot measure process launches.
 Local `process.list` reads typed rows from the native list collector. It preserves CLI ordering and public record redaction.
 Without a name, the default view shows live processes. Set `all` to include ended records.
 A name selects exact matches across states, including the literal name `all`.
-For sandboxed non-operator callers, the collector checks each ID against the broker and its delegated records before observing the process.
-The filter belongs to one call. An empty set permits no rows.
-The bridge checks full lowercase record IDs directly. Names and prefixes still use the command adapter to resolve the record.
 
 `process.inspect` returns one process record in `data.record`.
 The local adapter refreshes live terminal state before reading the record and uses the same record renderer and prior-boot reconciliation as `backmux inspect`.
-Agent broker lookup and `sandbox.inspect` share the local `process.info` reader. `sandbox.inspect` reports the launch request. Its `actual` field remains null.
-Sandboxed callers receive masked environment values in both the initial launch and the current configuration.
+Agent broker lookup shares the local `process.info` reader.
+When `BACKMUX_MASK_ENV=1` or environment masking is requested, callers receive masked environment values in both the initial launch and the current configuration.
 The adapter selects masking per call.
 
 For existing clients, `data.stdout` contains a JSON array with that record.
@@ -71,7 +80,7 @@ Process links can resolve a newer launch. Use the execution link to wait for the
 
 ## Local process logs
 
-[`Host::read_logs`](../crates/backmux-core/src/api/logs/read.rs) returns a masked snapshot of retained output.
+[`Host::read_logs`](../crates/backmux/src/api/logs/read.rs) returns a masked snapshot of retained output.
 `logs.read` and `logs.search` share process resolution and the native decoder.
 The host checks the selected store and execution against the opened log before accepting a background read.
 The snapshot owns the file descriptors and fixes both byte ranges for repeat visits.
@@ -91,7 +100,7 @@ Reverse links without a saved command and hosts without native bindings retain t
 
 ## Registered machine actions
 
-The [peer service](../crates/backmux-core/src/api/peer.rs) and discovery links share the same rule for the `machine` field.
+The [peer service](../crates/backmux/src/api/peer.rs) and discovery links share the same rule for the `machine` field.
 In the remote group it identifies a registration managed by the local host. Elsewhere it selects the owner that runs the action.
 Remote dispatch requires an unrestricted control caller. The host resolves the saved command before accepting a background operation.
 The owner resolves the process when the request arrives. The caller retains the operation handle and owns the transport process group.
@@ -107,10 +116,10 @@ An explicit remote machine selection requires a saved command.
 Qualified log and message reads can use the reverse link when there is no saved command.
 The host closes a single-request connection after the reply.
 
-A background wait or log follow keeps one [owner connection](../crates/backmux-core/src/api/peer/stream.rs) until completion, cancellation or transport loss.
+A background wait or log follow keeps one [owner connection](../crates/backmux/src/api/peer/stream.rs) until completion, cancellation or transport loss.
 The local host returns its own operation ID. Only the connection to the owner uses the owner's ID and cursor.
 Each event read blocks for up to 570 seconds. The transport allows 600 seconds for the reply.
-The [stdio client](../crates/backmux-core/src/mcp/stdio.rs) checks the cancellation descriptor while reading or writing.
+The [stdio client](../crates/backmux/src/mcp/stdio.rs) checks the cancellation descriptor while reading or writing.
 The host stops its transport process group when the operation ends. The managed job runs independently.
 
 The owner opens the log and reports its identity before the calling host publishes log text.
@@ -218,7 +227,7 @@ Hosts without the native list adapter still return only the command result.
 
 ## Saved layout changes
 
-[`Host::edit_layout`](../crates/backmux-core/src/api/layout.rs) accepts a name and a `LayoutEdit`.
+[`Host::edit_layout`](../crates/backmux/src/api/layout.rs) accepts a name and a `LayoutEdit`.
 The [application editor](../crates/backmux-app/src/layout.rs) also handles native CLI and Record Manager changes.
 `Rename` refuses an existing destination. `Remove` deletes the saved file and leaves running panes in place.
 `Default(Some(zone))` assigns a startup zone from 1 to 9. `Default(None)` clears the assignment even after file removal.
@@ -279,17 +288,17 @@ A pending blocking operation read can outlive its host.
 If the host closes during the read, the final snapshot includes `data.host_closed` and omits `next`.
 The worker may still be finishing. The caller cannot resume that operation ID on a new host.
 
-- [Application](../crates/backmux-core/src/api/application.rs) exposes the bmux methods and access to a host.
-- [Host](../crates/backmux-core/src/api/mod.rs) owns action state. The [dispatcher](../crates/backmux-core/src/api/dispatch.rs) routes requests and subscriptions.
-- The [process service](../crates/backmux-core/src/api/process.rs) copies the observation before the [native adapter](../crates/backmux-app/src/process.rs) releases its handle.
+- [Application](../crates/backmux/src/api/application.rs) exposes the bmux methods and access to a host.
+- [Host](../crates/backmux/src/api/mod.rs) owns action state. The [dispatcher](../crates/backmux/src/api/dispatch.rs) routes requests and subscriptions.
+- The [process service](../crates/backmux/src/api/process.rs) copies the observation before the [native adapter](../crates/backmux-app/src/process.rs) releases its handle.
 - The [application header](../include/backmux/app.h) specifies borrowing and destruction for the C interfaces.
 - The [MCP guide](mcp.md) describes the wire format, access modes and connection limits.
 
-The [launch service](../crates/backmux-core/src/api/launch.rs) accepts owned plans through `Host::create` and `Host::launch`.
+The [launch service](../crates/backmux/src/api/launch.rs) accepts owned plans through `Host::create` and `Host::launch`.
 `Host::create` returns a store and process ID after the native creator commits the record and any required public index.
 Creation runs in the isolated worker because directory selection and invocation setup affect the process.
 The CLI prints the ID. The worker copies it directly from the committed record through the publication callback.
-The process actions `process.launch` and `sandbox.launch` with `kind=process` share that service.
+`process.launch` uses that service directly.
 A [worker](../crates/backmux-app/src/launch.rs) receives the plan on a pipe.
 It isolates descriptor setup, signal handling, privilege changes and native launch failures from the host.
 The [adapter](../src/cli/launch_adapter.c) borrows the options and calls the same native start function as both CLI grammars.
@@ -298,14 +307,14 @@ For detached launches, the callback runs before the launcher releases the exit w
 For foreground recall, the launcher releases the exit writer first so cancelling the reader cannot interrupt that step.
 The host reads the receipt directly from the worker.
 
-[`Host::start` and `Host::restart`](../crates/backmux-core/src/api/launch/retained.rs) resolve a local name, prefix or ID before dispatch.
+[`Host::start` and `Host::restart`](../crates/backmux/src/api/launch/retained.rs) resolve a local name, prefix or ID before dispatch.
 The worker checks the store identity before passing the full process ID to the native lifecycle handler.
 A start on a running process returns the current execution with `already_running=true`.
 A restart returns the replacement execution. A subsequent wait can use either saved reference when exit tracking is available.
 The MCP actions retain the command output fields. Targets containing `@` still use the command adapter.
 
 `Host::recall` uses the same local resolution and restores the saved launch mode.
-The [worker](../crates/backmux-core/src/api/launch/worker.rs) reads a bounded receipt before capturing program output.
+The [worker](../crates/backmux/src/api/launch/worker.rs) reads a bounded receipt before capturing program output.
 The host verifies the store and process IDs before publishing the execution reference.
 A foreground `RecallResult` includes the command status even when the program fails.
 After the worker exits, a broker, waiter or restart supervisor can continue running.
@@ -315,7 +324,7 @@ Embedded hosts default to their selected personal store.
 
 ### Execution-specific termination
 
-[`Host::terminate`](../crates/backmux-core/src/api/launch/termination.rs) accepts a `Termination` action and a `TerminationTarget`.
+[`Host::terminate`](../crates/backmux/src/api/launch/termination.rs) accepts a `Termination` action and a `TerminationTarget`.
 A process name or ID selects the current execution. An `ExecutionRef` requires the same store, process and launch.
 The host checks access and resolves the record. The isolated worker verifies the store and calls the native lifecycle handler directly.
 The worker captures native diagnostics separately from its structured result. A missing acknowledgement returns `termination_unknown`.
@@ -335,7 +344,7 @@ A view started by the compatibility CLI still uses its process ID for cleanup.
 
 ### Process names and retention
 
-[`Host::edit_process`](../crates/backmux-core/src/api/record_edit.rs) accepts `RecordEdit::Save`, `RecordEdit::Rename(name)` or `RecordEdit::Setting(change)` with a local process target.
+[`Host::edit_process`](../crates/backmux/src/api/record_edit.rs) accepts `RecordEdit::Save`, `RecordEdit::Rename(name)` or `RecordEdit::Setting(change)` with a local process target.
 These edits follow the persistent process across restarts. The receipt links to `process.observe` by process ID.
 The [native handler](../src/runtime/record_edit.c) reads the record and its arguments under the store lock.
 It returns the saved flag and name from that update. `changed` refers to the requested field.
@@ -344,7 +353,7 @@ The public index and saved layout copies have separate write outcomes.
 Local pane prompts and layout saves use the same host service for personal records.
 Linked panes, system stores, replaced executables and inputs outside UTF-8 retain the command path.
 The action dispatcher also retains a command path for linked targets and hosts without a local adapter.
-Record edits and removal share [typed failures](../crates/backmux-core/src/api/record_failure.rs).
+Record edits and removal share [typed failures](../crates/backmux/src/api/record_failure.rs).
 The native adapter translates operation-specific integer statuses before returning to the host.
 
 ### Retained launch settings
@@ -361,7 +370,7 @@ the operation after target selection. A later cancellation request leaves the fi
 
 ### Launch from the Record Manager
 
-[`Host::launch_record`](../crates/backmux-core/src/api/launch/record.rs) takes a `RecordAction`, target,
+[`Host::launch_record`](../crates/backmux/src/api/launch/record.rs) takes a `RecordAction`, target,
 optional source for home directory inheritance and optional caller directory for `Launch`.
 The [selector](../src/runtime/manager.c) resolves the recipe and source in the same store before admission.
 The worker verifies the store and calls the native Record Manager handler. Both the retained and copy paths
@@ -375,7 +384,7 @@ available before submission for executable replacement, byte paths and system st
 
 ### Record Manager inventory and retention
 
-[`Host::list_records` and `Host::show_record`](../crates/backmux-core/src/api/retention.rs) use the Record Manager inventory.
+[`Host::list_records` and `Host::show_record`](../crates/backmux/src/api/retention.rs) use the Record Manager inventory.
 A row with `has_record=false` can still identify a log or recording. Use its ID with `record.show`.
 `Host::change_retention` takes a `RetentionChange` and target. The local grid supplies full IDs
 so tagged changes can skip repeated inventory scans. The CLI and application adapter share the
@@ -384,7 +393,7 @@ The receipt reports the previous setting and any secondary write failures.
 
 ### Personal store cleanup
 
-[`Host::purge_processes`](../crates/backmux-core/src/api/purge.rs) and local `process.purge` run the [native purge](../src/runtime/purge.c) without starting another Backmux process.
+[`Host::purge_processes`](../crates/backmux/src/api/purge.rs) and local `process.purge` run the [native purge](../src/runtime/purge.c) without starting another Backmux process.
 The host checks access and selects the personal store. The CLI also supports the system store, lost processes and `purge all`.
 The operation admits the sweep before reconciliation. After admission, cancellation leaves the final receipt available.
 The sweep checks the current execution, saved state and pending messages under the store lock before removing an eligible record.
@@ -402,7 +411,7 @@ A `purge_failed` reply retains the receipt in `data`.
 
 ### Named process removal
 
-[`Host::remove_process`](../crates/backmux-core/src/api/removal.rs) takes a `Removal` action and a local name or ID.
+[`Host::remove_process`](../crates/backmux/src/api/removal.rs) takes a `Removal` action and a local name or ID.
 `Delete` uses native resolution. `Remove` uses Docker name and ID matching.
 The host checks the caller's access. The application adapter selects the record and asks the operation to admit removal.
 The [native handler](../src/runtime/remove.c) shares the CLI's store lock and execution check.
@@ -417,7 +426,7 @@ These counts cover readable matching layouts. They do not account for unreadable
 
 ### Broker launch and attachment
 
-[`Host::start_broker`](../crates/backmux-core/src/api/launch/broker.rs) accepts a `BrokerPlan` and returns a `BrokerReceipt`.
+[`Host::start_broker`](../crates/backmux/src/api/launch/broker.rs) accepts a `BrokerPlan` and returns a `BrokerReceipt`.
 The receipt identifies the broker process and its execution. Attach separately to obtain the harness session ID.
 The native interface, routed connections, MCP and delegation share the isolated worker.
 The host supplies the operator role, administrative settings or inherited delegation policy independently of public launch arguments.
@@ -436,14 +445,12 @@ Saved connection reports include `broker` and the legacy `session` alias for the
 
 ### Message delivery
 
-[`Host::send_message`](../crates/backmux-core/src/api/collaboration/delivery.rs) returns a typed receipt for local recipients.
+[`Host::send_message`](../crates/backmux/src/api/collaboration/delivery.rs) returns a typed receipt for local recipients.
 The host supplies the sender claim. Native routines verify it against the running process and resolve inbox names.
 A first send from outside a managed process can create a reply inbox.
 
 The CLI and API use the same ACP client, console request encoder and inbox writer.
 The API checks the console execution before submitting a message.
-The broker chooses whether a sandboxed sender can type into the destination or must use its inbox.
-An invalid acknowledgement returns `delivery_unknown`. Inspect the recipient’s history before repeating a send.
 Linked delivery still uses the command adapter.
 
 The `delivering` event marks admission. Cancellation before admission prevents submission.
@@ -452,7 +459,7 @@ The queue and inbox writers use blocking file locks. A stalled lock holder can d
 
 ### Outside sender replies
 
-[`Host::read_inbox`](../crates/backmux-core/src/api/collaboration/inbox.rs) lists retained replies for the calling harness.
+[`Host::read_inbox`](../crates/backmux/src/api/collaboration/inbox.rs) lists retained replies for the calling harness.
 A local send receipt identifies the outside sender’s `reply_inbox` when available.
 The CLI and the native host resolve the sender in the calling process.
 Hosts without the native adapter still use the command path.
@@ -466,7 +473,7 @@ A failed position update can cause duplicate delivery. The inbox provides no dur
 
 ### Received messages
 
-[`Host::received_messages`](../crates/backmux-core/src/api/collaboration/received.rs) accepts a local process target and an optional delivery ID.
+[`Host::received_messages`](../crates/backmux/src/api/collaboration/received.rs) accepts a local process target and an optional delivery ID.
 The host resolves the process and checks read access against its canonical ID.
 The native adapter verifies the store and process ID before reading.
 Messages belong to the process record and can span several executions.
@@ -480,7 +487,7 @@ Registered machine reads use the owner’s message history through `Host::call`.
 
 ### Terminal transactions
 
-The [terminal service](../crates/backmux-core/src/api/terminal.rs) accepts typed input, conditions and capture options.
+The [terminal service](../crates/backmux/src/api/terminal.rs) accepts typed input, conditions and capture options.
 `Host::step` returns delivery evidence independently of the wait and capture results.
 The [native endpoint](../crates/backmux-app/src/process/terminal.rs) checks the stored execution and broker after connecting.
 The endpoint sends no input on a mismatch.
@@ -494,7 +501,7 @@ The direct route never retries a submitted transaction through a command.
 
 ### Pane placement
 
-[`Host::open_pane`](../crates/backmux-core/src/api/pane.rs) accepts a terminal handle and a `PanePlan`.
+[`Host::open_pane`](../crates/backmux/src/api/pane.rs) accepts a terminal handle and a `PanePlan`.
 Omit the handle to use the current terminal selection.
 The service checks the terminal before launching a program through the isolated worker.
 The compositor checks the terminal handle and stored execution ID before opening the pane.
@@ -513,7 +520,7 @@ These decisions precede submission to the worker.
 If placement fails after launch, check the execution in the error reply before retrying.
 A cancelled request can leave a running process.
 
-The [workspace client](../crates/backmux-core/src/api/workspace.rs) uses the compositor request handler directly for local views and changes.
+The [workspace client](../crates/backmux/src/api/workspace.rs) uses the compositor request handler directly for local views and changes.
 The compositor still owns each pane.
 The selected terminal checks the complete handle before applying a request.
 The client can withdraw a request before the compositor claims it.
@@ -542,42 +549,6 @@ A client that cannot confirm input delivery must inspect the terminal before dec
 These are design constraints for future consumers.
 This checkpoint does not start a web server or embed an interpreter.
 
-## Stage a local agent project
+## Removed features
 
-Set `BrokerPlan.stage` and supply one absolute project root in `cwd`.
-The CLI accepts `acp --serve --stage --cwd <path>`. MCP accepts `stage: true`
-on `agent.start`. The process receipt identifies the broker. Check the
-broker log if the harness fails during workspace setup.
-
-`api::stage::Stage` stores the original path, file hashes and modes under
-`history/<broker-id>/<path-hash>` in the personal store. The broker keeps a
-lease for its lifetime. Restarting that record reopens the stage if the
-source still matches. A second broker has its own stage.
-
-Linux mounts OverlayFS inside the sandbox. Review reads the merged tree
-through a separate mount namespace. macOS uses a private working directory
-with per-file clones on the same volume. The sandbox denies writes to the
-original project. Project staging does not cover external services,
-other brokers or changes outside that directory.
-
-Stop the broker before review. Leave the original project unchanged from
-launch through review. Linux requires stable lower files while mounted.
-The project lock coordinates staged brokers. Other editors can still write.
-
-1. Run `backmux sandbox review <id>` with the broker process ID.
-2. Run `backmux sandbox review <id> <relative-path>` for text before and after the edit.
-3. Run `backmux sandbox apply <id> <revision>` with the reviewed revision.
-   To drop the stage instead, run `backmux sandbox discard <id>`.
-
-The review lists creations, modifications and deletions. Text previews
-accept UTF-8 files up to 64 KiB per side. The manifest excludes Git
-metadata. Apply checks the revision and the source before writing.
-It copies changed files out of the private view before unmounting on Linux.
-A successful apply removes the stage. Check `cleanup_error` for a failure
-during removal.
-
-Apply replaces files individually. An error can leave a partially updated
-project. Inspect the project before retrying. Changes to symbolic links,
-existing hard-linked files, directory modes and file types require manual
-handling. The manifest does not track ownership, ACLs or extended attributes.
-Use a separate backup for projects that depend on those attributes.
+Backmux removed its built-in agent sandbox and local project staging (`sandbox.*`, `network.*`, `api::stage::Stage`, `--stage`, and `backmux sandbox review|apply|discard`) in v0.6.4–v0.6.6. Permission policies govern ACP tool-call approval (`allow`, `ask`, `deny`) without providing filesystem or network isolation.

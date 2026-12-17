@@ -262,6 +262,9 @@ const char *backmux_console_home(void);
 void backmux_console_set_slide(bool on);
 /* Whether a program name is a harness's; out gets the harness's name. */
 bool backmux_agent_name(const char *word, char *out, size_t n);
+/* A registry match alone never authorizes automatic message input. */
+bool backmux_agent_input_name(const char *word);
+bool backmux_agent_accepts_input(int pty_fd, pid_t root_pid);
 bool backmux_agent_of_argv(char *const *argv, int argc, char *out, size_t n);
 /* The name --agent records for a command: its program's, or its script's
  * when an interpreter runs it. */

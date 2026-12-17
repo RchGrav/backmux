@@ -6,7 +6,7 @@
 #include "backmux/access.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 #include <errno.h>
 #include <stdarg.h>

@@ -4,7 +4,7 @@
 #include "backmux/output.h"
 #include "backmux/platform.h"
 #include "backmux/term.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include "output_internal.h"
 
 static void close_fd(int *fd) {

@@ -103,8 +103,9 @@ static void draw_jump(struct mux *m) {
         const struct comp_style *st = k == m->pick_sel ? &ST_SEL : &ST_BOX;
         char line[ALIAS_MAX_LEN + 128], at[16];
         mux_pane_where(m, p, at, sizeof(at));
+        const char *harness = mux_pane_harness(p);
         snprintf(line, sizeof(line), " %-9s %-*s %-10s", at, w - 26 > 4 ? w - 26 : 4, p->name,
-                 p->agent[0] ? p->agent : p->program);
+                 *harness ? harness : p->program);
         comp_fill(m->comp, y + 2 + k, x + 1, w - 2, st);
         mux_put(m, y + 2 + k, x + 1, w - 2, line, st);
         k++;
@@ -172,7 +173,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
     bool has_hv = mux_info_on(m) && marks_window(m, p) && mux_window_hv_matters(m, win);
     p->box_col = bx;
     p->box_w = bw;
-    struct comp_style title = mux_agent_style(p->agent, true);
+    struct comp_style title = mux_agent_style(mux_pane_harness(p), true);
     const struct comp_style *nst = editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT) : &title;
     if (bw >= 4) {
         /* A label below the active pane can meet a heavy arm on only one side. */
@@ -237,7 +238,7 @@ static void draw_empty(struct mux *m) {
 static void draw_content(struct mux *m, struct pane *p) {
     struct backmux_snapshot snap;
     /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
-    if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p))) return;
+    if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) return;
     if (backmux_screen_snapshot(p->scr, &snap) == 0) {
         mux_copy_highlight(m, p, &snap);
         comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);

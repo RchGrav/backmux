@@ -94,6 +94,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         return;
     }
     const struct backmux_snapshot *live = scoped ? &sub_live : &full_live;
+    fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain, f->fx_life);
     int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);
     const struct backmux_snapshot *in = live, *under = NULL;
@@ -164,7 +165,7 @@ static bool take_or_clear(struct mux *m, struct mux_fx_slot *slots, int n, bool 
 }
 
 void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
-    if (!m || !m->fx) return;
+    if (!m || !m->fx || mux_selecting(m)) return;
     bool slide = mux_sliding(m);
     if (slide && !m->fx->world->fx) return;
     bool any = m->fx->world->fx != NULL;

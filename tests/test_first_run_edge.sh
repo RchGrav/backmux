@@ -28,7 +28,7 @@ BM="$(CDPATH= cd -- "$(dirname -- "$BM")" && pwd)/$(basename -- "$BM")"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/backmux-first-run-edge.XXXXXX")"
 WORK="$TEST_ROOT/work"
 mkdir -p "$WORK"
-# Copy fake_acp_agent.py inside $WORK so sandboxed brokers can execute it.
+# Copy fake_acp_agent.py inside $WORK so brokers run it from the project tree.
 cp "$ROOT/tests/fake_acp_agent.py" "$WORK/.fake_acp_agent.py"
 FAKE="$WORK/.fake_acp_agent.py"
 unset BACKMUX_ID BACKMUX_NAME
@@ -247,8 +247,8 @@ expect "$h5" edge-pane-a '· ready'
   -e "PATH=$h5/bin:/usr/bin:/bin" -e USER=paneuser \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface -c >/dev/null) || fail "detach edge-pane-b failed"
-expect "$h5" edge-pane-b 'This pane is watching'
-expect "$h5" edge-pane-b 'idle · watching'
+expect "$h5" edge-pane-b 'read-only pane'
+expect "$h5" edge-pane-b 'idle · read-only'
 
 send_case "$h5" edge-pane-b 'keep this prompt' --enter
 expect "$h5" edge-pane-b 'nothing was sent. Press Ctrl-T to take control.'

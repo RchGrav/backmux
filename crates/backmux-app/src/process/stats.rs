@@ -1,5 +1,5 @@
 use super::Snapshot;
-use backmux_core::api::{ResourceSample, ResourceSampler};
+use backmux::api::{ResourceSample, ResourceSampler};
 use libc::{c_char, c_void};
 use std::ffi::CStr;
 
@@ -21,7 +21,7 @@ extern "C" {
 impl ResourceSampler for Snapshot {
     fn tree(
         self: Box<Self>,
-    ) -> Result<backmux_core::api::ProcessRows, backmux_core::api::TreeFailure> {
+    ) -> Result<backmux::api::ProcessRows, backmux::api::TreeFailure> {
         unsafe { super::tree::tree(self.0) }
     }
 

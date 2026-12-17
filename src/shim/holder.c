@@ -36,6 +36,7 @@ struct holder {
     uint64_t input; /* input bytes taken, in all (SHIM_INPUT_ACK) */
     bool live;      /* the relay said hello on this connection */
     uint64_t sent; /* the next log byte for the relay */
+    bool oauth_watch;
     uint16_t oauth_port;
     int64_t oauth_scan_ms;
     char *inq;     /* typed input the terminal has not taken yet */
@@ -96,6 +97,7 @@ static void drop_client(struct holder *h) {
     close(h->client);
     h->client = -1;
     h->live = false;
+    h->oauth_watch = false;
     h->oauth_port = 0;
 }
 
@@ -202,6 +204,10 @@ static void frame(struct holder *h, const struct remote_frame *f) {
         if (f->len >= 4 && !h->exited && h->pid > 0) (void)kill(-h->pid, (int)remote_get_u32(p));
         break;
     case SHIM_PING: (void)remote_link_send(&h->link, SHIM_PONG, 0, NULL, 0, NULL, 0); break;
+    case SHIM_OAUTH_PORT:
+        h->oauth_watch = true;
+        h->oauth_scan_ms = 0;
+        break;
     case SHIM_TCP_OPEN:
     case SHIM_TCP_DATA:
     case SHIM_TCP_CLOSE: shim_tunnel_frame(&h->tunnel, &h->link, f); break;
@@ -382,7 +388,7 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
             th5_spool_collect(&h->th5, &h->log, false);
         }
         if (h->exited && !h->finished) cap_timeout(&timeout, h->exited_ms + DRAIN_MS - mono_ms());
-        if (h->client >= 0 && h->live && !h->exited && h->pid > 0) {
+        if (h->oauth_watch && h->client >= 0 && h->live && !h->exited && h->pid > 0) {
             int64_t now = mono_ms();
             if (now - h->oauth_scan_ms >= 250) {
                 h->oauth_scan_ms = now;
@@ -394,7 +400,7 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
                         h->oauth_port = p;
                 }
             }
-            /* Table 6 tracks restricting this 250 ms listening-port scan to active sign-in. */
+            /* Linux /proc/net/tcp gives no fd event when a login child binds a loopback port; poll only during active sign-in (SHIM_OAUTH_PORT). */
             cap_timeout(&timeout, h->oauth_scan_ms + 250 - now);
         }
         /* Sent now, so the poll below waits on the connection only when it

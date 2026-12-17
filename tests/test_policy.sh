@@ -291,7 +291,7 @@ expect ui-live 'Permissions: ask.'
 
 "$BM" send ui-live '/model sonnet' --enter
 expect ui-live 'Model: sonnet'
-expect ui-live 'fake · sonnet'
+expect ui-live 'fake · direct · sonnet'
 
 "$BM" send ui-live '/options effort low' --enter
 expect ui-live 'Thinking: low'

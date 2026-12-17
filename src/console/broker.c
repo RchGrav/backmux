@@ -1034,7 +1034,7 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
         msg_done(m, id, "delivered");
         return;
     }
-    if (m->safe && !backmux_agent_in_foreground(b->ep.pty ? b->ep.in_fd : -1, b->target, NULL, 0)) {
+    if (m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target)) {
         record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
         msg_done(m, id, "inbox");
         return;

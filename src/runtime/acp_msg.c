@@ -5,7 +5,7 @@
 #include "backmux/store.h"
 #include "backmux/runtime.h"
 #include "backmux/runtime_internal.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include "process_adapter.h"
 #include "backmux/remote.h"
 

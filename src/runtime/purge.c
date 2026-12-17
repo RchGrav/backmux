@@ -408,7 +408,7 @@ static int cmd_prune_store_all(const struct backmux_store *store, int lost, stru
         return 4;
     }
     sweep_orphaned_artifacts(store, store->log_dir, transient, stats);
-    sweep_orphaned_artifacts(store, store->console_dir, (const char *const[]){".sock", NULL}, stats);
+    sweep_orphaned_artifacts(store, store->console_dir, (const char *const[]){".sock", ".acp.sock", ".acp.lock", NULL}, stats);
     sweep_orphaned_artifacts(store, store->public_dir, (const char *const[]){".json", NULL}, stats);
     if (stats->artifact_failures)
         fprintf(diagnostics, "backmux: error: orphan cleanup reported %d failure%s\n",

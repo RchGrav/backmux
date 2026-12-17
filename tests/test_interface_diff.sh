@@ -107,7 +107,7 @@ screen="$("$BM" peek ui-wide)"
 grep -q 'Diff · ' <<<"$screen" && fail "panel still shown after Esc: $screen"
 [ "$(grep -c '^────' <<<"$screen")" -eq 2 ] || fail "expected two input rules: $screen"
 has "$screen" '^> *$' "empty input line"
-has "$screen" '^idle · controller .*fake · opus' "status line"
+has "$screen" '^idle · controller .*fake · direct · opus' "status line"
 
 # 6. At 80x24 a watching pane replays the session; the list is above the diff.
 "$BM" detach --name ui-narrow --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-narrow failed"
@@ -121,8 +121,10 @@ expect ui-narrow 'idle · no agent'
 expect ui-narrow '▸ fake'
 "$BM" send ui-narrow -k Escape
 "$BM" wait ui-narrow --idle 200 --timeout 3000 >/dev/null
-"$BM" send ui-narrow '/agent' --enter || fail "send /agent to ui-narrow failed"
-expect ui-narrow 'idle · watching'
+broker_id="$("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { print $1; exit }')"
+[ -n "$broker_id" ] || fail "fake broker missing for ui-narrow"
+"$BM" send ui-narrow "/agent $broker_id" --enter || fail "send /agent to ui-narrow failed"
+expect ui-narrow 'idle · read-only'
 expect ui-narrow 'Edited two files.'
 "$BM" send ui-narrow -k C-g || fail "send C-g to ui-narrow failed"
 expect ui-narrow 'Diff · 2 files · +6 −2'
@@ -138,7 +140,7 @@ expect ui-narrow '▸ notes.md'
 screen="$("$BM" peek ui-narrow)"
 grep -q 'Diff · ' <<<"$screen" && fail "panel still shown after Ctrl-G: $screen"
 [ "$(grep -c '^────' <<<"$screen")" -eq 2 ] || fail "expected two input rules: $screen"
-has "$screen" '^idle · watching' "status line"
+has "$screen" '^idle · read-only' "status line"
 
 # 7. Preview protocol patches and metadata survive a clear and reopening.
 mkdir "$TMP/preview"

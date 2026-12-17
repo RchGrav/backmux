@@ -1,5 +1,5 @@
 use super::*;
-use backmux_core::api::{MessageContent, MessageSink, MessageStatus, ReceivedMessage};
+use backmux::api::{MessageContent, MessageSink, MessageStatus, ReceivedMessage};
 
 #[repr(C)]
 struct Row {

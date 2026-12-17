@@ -1,0 +1,31 @@
+MOUSE
+  Click a pane            Select the pane
+  Drag in a pane          Copy text; hold Alt or Shift if the app uses mouse
+  Ctrl-click a link       Open the web address or link in the browser
+  Drag a divider          Resize the panes on each side, in this view;
+                          it stays, and a layout saves it
+  Press a divider twice   Even out its two sides
+  Click a bar item        Act on the item; Records and the counters open
+                          the Record Manager
+  Click [|] or [-]        Switch the pane between columns (V) and rows
+                          (H)
+  Click [x]               Close an idle shell. For running programs,
+                          press Enter to terminate or Esc to cancel.
+  Click the size box      Open or close the zoom bar
+  Click the left map      Open or close the Window Panel
+  Click a subquad         Select it. Enter moves the window there.
+  Drag ███ at top center  Move the window
+  Drag ██ at a corner     Resize the window
+  Right-click a process   Open its menu for Zoom, Info, Edit, Save,
+  in the Window Panel     Detach or Kill (SIGKILL at once)
+  Click the right map     Toggle Terminal zones. Click a zone to switch.
+                          Confirm a swap if another terminal uses it.
+  Drag into the zones     Release over a pane to use the flashing home.
+                          The window stays in the current zone.
+  Drag a panel title bar  Move the panel; its x closes it
+  Right-click chat name   Type a new chat name; Enter renames you at once
+  Drag chat's title bar   Move chat; its lower-right corner resizes it
+  Click while help shows  Close help. A click on a bar item also acts on
+                          the item; a click on ? only closes help
+
+See backmux help panes for window and pane layout.

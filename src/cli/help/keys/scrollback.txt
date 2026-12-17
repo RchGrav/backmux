@@ -1,8 +1,8 @@
-Scrollback
+Scrollback - Select and copy text
   Esc End q     Return to the live pane
   v             Toggle selection
   Arrows        Extend the selection
-  y Enter       Copy selected text to the system clipboard
+  y Enter ^C    Copy selected text to the system clipboard
   Wheel       Scroll three rows
   PgUp PgDn   Scroll by a page
   Up Down     Scroll by a row

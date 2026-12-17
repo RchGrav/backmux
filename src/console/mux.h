@@ -66,6 +66,7 @@ struct pane {
     char program[64];
     char view_name[ALIAS_MAX_LEN + 1]; /* process name when the title shows its broker */
     char broker[ID_STR_LEN]; /* ACP broker shown by a backmux interface pane; "" none */
+    char broker_harness[AGENT_NAME_MAX]; /* Display only. Chat still addresses the broker separately. */
     bool interface;
     uint64_t cpu_prev;
     int64_t cpu_at;
@@ -76,6 +77,10 @@ struct pane {
     int order;    /* its place in the base's reading order (a stable sort by name) */
     int saved;    /* its home in the layout last saved or loaded, -1 none: where it goes back to */
 };
+
+static inline const char *mux_pane_harness(const struct pane *p) {
+    return p->broker_harness[0] ? p->broker_harness : p->agent;
+}
 
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
@@ -157,7 +162,7 @@ struct mux {
     int nlay;
     struct pane *active;   /* the pane keys go to */
     struct mux_play *play; /* a pane showing its recording (mux_play.c); NULL when every pane is live */
-    struct { struct pane *pane; int row, col, end_row, end_col; } copying;
+    struct { struct pane *pane; int row, col, end_row, end_col; struct backmux_snapshot snap; uint8_t *wraps; } copying;
     struct mux_scroll *scroll; /* a pane showing its scrollback (mux_scroll.c); NULL when none is */
     /* the pane being moved a place at a time, and the pane it last pushed
      * off its saved home: that one goes back when the mover moves on */
@@ -386,13 +391,21 @@ void mux_scroll_leave(struct mux *m);
 bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release);
 bool mux_copy_before(struct mux_copy_point a, struct mux_copy_point b);
 bool mux_copy_selection(struct mux *m, th_reader *reader, struct mux_copy_point a, struct mux_copy_point b);
+void mux_copy_cancel(struct mux *m);
+bool mux_copy_blit(struct mux *m, const struct pane *p);
 bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release);
 void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmux_snapshot *snap);
+void mux_copy_highlight_range(struct backmux_snapshot *snap, int r0, int c0, int r1, int c1);
+bool mux_copy_snapshot(struct mux *m, const struct backmux_snapshot *snap, int r0, int c0, int r1, int c1);
 void mux_pane_take_clipboard(struct mux *m, struct pane *p);
 bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up);
 bool mux_scroll_blit(struct mux *m, const struct pane *p);
 bool mux_scroll_on(const struct mux *m, const struct pane *p);
+bool mux_scroll_dragging(const struct mux *m);
+static inline bool mux_selecting(const struct mux *m) {
+    return m && (m->copying.pane != NULL || mux_scroll_dragging(m));
+}
 int64_t mux_scroll_due(struct mux *m);
 int mux_pane_frame(struct pane *p, unsigned char type, const void *payload, uint16_t len);
 bool mux_pane_writing(const struct pane *p);
@@ -516,6 +529,7 @@ void mux_advertise(struct mux *m);
 bool mux_changes_open(const struct mux *m);
 void mux_changes_hide(struct mux *m);
 void mux_changes_toggle(struct mux *m);
+void mux_agents_toggle(struct mux *m);
 void mux_changes_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_changes_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_changes_draw(struct mux *m, struct comp_want *want);

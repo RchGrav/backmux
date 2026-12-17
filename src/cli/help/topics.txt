@@ -1,0 +1,12 @@
+Use backmux help <topic> or backmux help search <words>.
+Launch       shell call detach server run create start restart launch
+Manage       list ps info inspect top stats ports rename save recall
+Control      attach peek send wait exec open resize swap layout panes
+Output       logs tail manager playback scrollback windows zones
+Stop         end stop kill rm delete purge
+Agents       agents harnesses interface acp mcp bmux models provider secret
+Messages     msg inbox monitor messaging share
+Settings     config set unset remote connect system targets
+Guides       keys keyboard aliases examples install tui service scripting
+More         features help operator interface-keys prefix mouse
+Use backmux help --full all for command descriptions.

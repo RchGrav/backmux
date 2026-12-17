@@ -1,0 +1,438 @@
+//! Ambient pane effects and weather scenes. Positions use the 2 by 4 Braille lattice.
+use std::slice;
+
+mod air;
+mod boids;
+mod catalog;
+mod daylight;
+mod wildlife;
+use super::local::Sky;
+
+const SNOW: i32 = 0;
+const SAND: i32 = 1;
+const FLOCK: i32 = 2;
+const SUN: i32 = 3;
+const FOG: i32 = 4;
+const BREEZE: i32 = 5;
+pub(super) const DOT: [u8; 8] = [1, 8, 2, 16, 4, 32, 64, 128];
+
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(C)]
+struct Cell {
+    dots: u8,
+    tone: u8,
+    light: u8,
+    flakes: u8,
+    kind: u8,
+    tint: u8,
+}
+
+struct Scene {
+    kind: i32,
+    seed: u32,
+    tick: u32,
+    sky: Sky,
+    w: usize,
+    h: usize,
+    cells: Vec<Cell>,
+    grains: Vec<u8>,
+    birds: Vec<boids::Boid>,
+    leaves: Vec<air::Leaf>,
+    life: bool,
+    disturb_tick: u32,
+    disturb_x: i32,
+    disturb_y: i32,
+}
+
+pub(super) fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846ca68b);
+    x ^ (x >> 16)
+}
+
+impl Scene {
+    fn random(&mut self) -> usize {
+        self.seed = self.seed.wrapping_add(0x9e3779b9);
+        hash(self.seed) as usize
+    }
+
+    fn dot(&mut self, x: i32, y: i32, tone: u8) {
+        self.dot_kind(x, y, tone, 0);
+    }
+
+    fn dot_kind(&mut self, x: i32, y: i32, tone: u8, kind: u8) {
+        if x < 0 || y < 0 {
+            return;
+        }
+        let (x, y) = (x as usize, y as usize);
+        if x >= self.w || y >= self.h {
+            return;
+        }
+        let c = &mut self.cells[(y / 4) * (self.w / 2) + x / 2];
+        c.dots |= DOT[(y % 4) * 2 + x % 2];
+        if tone >= c.tone || kind > c.kind {
+            c.tone = c.tone.max(tone);
+            if kind != 0 {
+                c.kind = kind;
+            }
+        }
+    }
+
+    fn size(&mut self, w: usize, h: usize) {
+        self.cells.resize(w * h / 8, Cell::default());
+        if self.kind == SNOW || self.kind == SAND || !self.grains.is_empty() {
+            let mut next = vec![0; w * h];
+            for x in 0..self.w.min(w) {
+                let mut ceiling = h;
+                for y in (0..self.h).rev() {
+                    let tone = self.grains[y * self.w + x];
+                    if tone != 0 {
+                        ceiling = y.min(ceiling - 1);
+                        next[ceiling * w + x] = tone;
+                        if ceiling == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+            self.grains = next;
+        }
+        if self.kind == FLOCK {
+            self.resize_flock(w, h);
+        }
+        if self.kind == BREEZE {
+            self.leaves.clear();
+        }
+        self.w = w;
+        self.h = h;
+    }
+
+    fn advance(&mut self, mask: &[u8], steps: u32) {
+        self.cells.fill(Cell::default());
+        for k in 0..steps {
+            self.tick = self.tick.wrapping_add(1);
+            let draw = k + 1 == steps;
+            match self.kind {
+                SNOW | SAND => self.granular(mask, draw),
+                FLOCK => self.fly(draw),
+                FOG => {
+                    if draw {
+                        let t = self.tick as f32 * 0.016;
+                        self.draw_fog(mask, 1.0);
+                        self.draw_wildlife(mask, t);
+                    }
+                }
+                BREEZE => {
+                    self.step_breeze(mask, draw, 1.0);
+                    if draw {
+                        let t = self.tick as f32 * 0.016;
+                        self.draw_wildlife(mask, t);
+                    }
+                }
+                SUN => {
+                    if draw {
+                        self.sun(mask);
+                    }
+                    if self.sky.snow != 0 || !self.grains.is_empty() {
+                        if self.grains.is_empty() {
+                            self.grains.resize(self.w * self.h, 0);
+                        }
+                        self.granular(mask, draw);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn granular(&mut self, mask: &[u8], draw: bool) {
+        let (w, h) = (self.w, self.h);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let sand = self.kind == SAND;
+        let time = self.tick as f32 * 0.016;
+        let gust = (time * 0.87).sin() + 0.6 * (time * 1.73).cos() + self.sky.wind * 1.8;
+        let amount = if self.kind == SUN && self.sky.snow == 0 {
+            0
+        } else if self.sky.air == super::nws::Air::Blizzard {
+            (w / 24).clamp(4, 30)
+        } else if sand {
+            (w / 18).clamp(1, 32)
+        } else {
+            (w / 100).clamp(1, 10)
+        };
+        let origin = (0.5 + 0.38 * (time * 0.62).sin()) * w as f32;
+        for _ in 0..amount {
+            let x = if sand {
+                (origin as usize + self.random() % 9).min(w - 1)
+            } else {
+                self.random() % w
+            };
+            self.grains[x] = 100 + (self.random() % 150) as u8;
+        }
+        let wall = |i: usize| !mask.is_empty() && mask[i / w / 4 * (w / 2) + i % w / 2] != 0;
+        for y in (0..h).rev() {
+            for x in 0..w {
+                let i = y * w + x;
+                let tone = self.grains[i];
+                if tone == 0 {
+                    continue;
+                }
+                let random = self.random();
+                let mut j = i;
+                let blocked = wall(i);
+                if blocked {
+                    self.grains[i] = 0;
+                    j = i - y % 4 * w;
+                    if j < w || wall(j - w) || self.grains[j - w] != 0 {
+                        continue;
+                    }
+                    self.grains[j - w] = tone;
+                    continue;
+                }
+                let falling = y + 1 < h && !wall(i + w) && self.grains[i + w] == 0;
+                if falling && (sand || (random & 255) < tone as usize / 2) {
+                    j = i + w;
+                    let wind_push = if sand { 45 } else { 115 };
+                    if (random >> 8 & 255) < wind_push {
+                        let right = (random >> 16 & 255) as f32 + gust * 85. > 128.;
+                        let side = if right && x + 1 < w {
+                            j + 1
+                        } else if !right && x > 0 {
+                            j - 1
+                        } else {
+                            j
+                        };
+                        if !wall(side) && self.grains[side] == 0 {
+                            j = side;
+                        }
+                    }
+                } else if !falling && y + 1 < h && (sand || random & 31 == 0) {
+                    for right in [random & 32 == 0, random & 32 != 0] {
+                        if (right && x + 1 == w) || (!right && x == 0) {
+                            continue;
+                        }
+                        let side = if right { i + 1 } else { i - 1 };
+                        if !wall(side)
+                            && !wall(side + w)
+                            && self.grains[side] == 0
+                            && self.grains[side + w] == 0
+                        {
+                            j = side + w;
+                            break;
+                        }
+                    }
+                    // Wind-driven dune saltation: gusts hop exposed crest grains downwind!
+                    if sand && j == i && y > 1 && self.grains[i - w] == 0 && (random & 63) == 0 {
+                        let right = gust >= 0.;
+                        if (right && x + 1 < w) || (!right && x > 0) {
+                            let hop = if right { i - w + 1 } else { i - w - 1 };
+                            if !wall(hop) && self.grains[hop] == 0 {
+                                j = hop;
+                            }
+                        }
+                    }
+                }
+                if j != i {
+                    self.grains[i] = 0;
+                    self.grains[j] = tone;
+                }
+                if !falling && random.is_multiple_of(if sand { 1100 } else { 3200 }) {
+                    self.grains[j] = 0;
+                    continue;
+                }
+                if !draw {
+                    continue;
+                }
+                if self.kind == SUN {
+                    let (x, y) = (j % w, j / w);
+                    self.cells[y / 4 * (w / 2) + x / 2].flakes |= DOT[y % 4 * 2 + x % 2];
+                    continue;
+                }
+                self.dot((j % w) as i32, (j / w) as i32, tone);
+                if !sand && falling && tone > 243 && y > 0 {
+                    self.dot(x as i32 - 1, y as i32, tone);
+                    self.dot(x as i32 + 1, y as i32, tone);
+                    self.dot(x as i32, y as i32 - 1, tone);
+                }
+            }
+        }
+    }
+
+    fn sun(&mut self, mask: &[u8]) {
+        let t = self.tick as f32 * 0.016;
+        self.sky_light(t);
+        self.draw_atmosphere(mask);
+        self.draw_wildlife(mask, t);
+    }
+}
+
+#[no_mangle]
+extern "C" fn bm_scene_stars(
+    s: &mut Scene,
+    sky: Sky,
+    rows: u16,
+    cols: u16,
+    time: f32,
+) -> *const Cell {
+    s.sky = sky;
+    s.size(cols as usize * 2, rows as usize * 4);
+    s.cells.fill(Cell::default());
+    s.stars(time);
+    s.cells.as_ptr()
+}
+
+#[no_mangle]
+extern "C" fn bm_scene_set_sky(s: &mut Scene, sky: Sky) {
+    s.sky = sky;
+}
+
+#[no_mangle]
+extern "C" fn bm_scene_set_life(s: &mut Scene, enabled: bool) {
+    s.life = enabled;
+}
+
+#[no_mangle]
+extern "C" fn bm_scene_disturb(s: &mut Scene, row: i32, col: i32) {
+    s.disturb_tick = s.tick.max(1);
+    s.disturb_x = col * 2 + 1;
+    s.disturb_y = row * 4 + 2;
+}
+
+#[no_mangle]
+extern "C" fn bm_scene_create(kind: i32, seed: u32) -> *mut Scene {
+    Box::into_raw(Box::new(Scene {
+        kind,
+        seed,
+        w: 0,
+        h: 0,
+        tick: 0,
+        sky: Sky::default(),
+        cells: vec![],
+        grains: vec![],
+        birds: vec![],
+        leaves: vec![],
+        life: true,
+        disturb_tick: 0,
+        disturb_x: 0,
+        disturb_y: 0,
+    }))
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_scene_free(scene: *mut Scene) {
+    if !scene.is_null() {
+        drop(Box::from_raw(scene));
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_scene_advance(
+    s: &mut Scene,
+    rows: i32,
+    cols: i32,
+    mask: *const u8,
+    steps: u32,
+) -> *const Cell {
+    let (w, h) = (cols as usize * 2, rows as usize * 4);
+    if (s.w, s.h) != (w, h) {
+        s.size(w, h);
+    }
+    let mask_slice = if mask.is_null() {
+        &[]
+    } else {
+        slice::from_raw_parts(mask, w * h / 8)
+    };
+    s.advance(mask_slice, steps);
+    s.cells.as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fast_frames_match_separate_steps() {
+        for kind in [SNOW, SAND, SUN, FLOCK, FOG, BREEZE] {
+            let mut a = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
+            let mut b = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
+            for (w, h) in [(84, 72), (48, 84), (100, 52)] {
+                let mut wall = vec![0; w * h / 8];
+                wall[w..w + 10].fill(1);
+                a.size(w, h);
+                b.size(w, h);
+                for _ in 0..20 {
+                    a.advance(&wall, 4);
+                    for _ in 0..4 {
+                        b.advance(&wall, 1);
+                    }
+                    assert_eq!(a.cells, b.cells);
+                    assert_eq!(a.grains, b.grains);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sun_draws_moving_gulls_without_running_the_flock() {
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 42)) };
+        s.size(200, 120);
+        s.advance(&[], 1);
+        let gulls = |s: &Scene| {
+            s.cells
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.tone > 0 && c.tone < 255)
+                .map(|(i, c)| (i, c.dots))
+                .collect::<Vec<_>>()
+        };
+        assert!(s.cells.iter().any(|c| c.light > 0));
+        assert!(s.cells.iter().all(|c| c.tone < 255));
+        let before = gulls(&s);
+        assert!(!before.is_empty());
+        s.advance(&[], 60);
+        assert!(s.birds.is_empty());
+        assert_ne!(before, gulls(&s));
+    }
+
+    #[test]
+    fn lowering_the_floor_releases_the_pile() {
+        for kind in [SNOW, SAND] {
+            let mut s = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
+            s.size(32, 24);
+            s.grains[23 * 32..].fill(240);
+            s.size(32, 144);
+            assert!(s.grains[24 * 32..].iter().all(|&v| v == 0));
+            s.advance(&[0; 576], 8);
+            assert!(s.grains[24 * 32..32 * 32].contains(&240));
+            assert!(s.grains[32 * 32..].iter().all(|&v| v == 0));
+            s.size(32, 24);
+            assert!(s.grains[23 * 32..].contains(&240));
+        }
+    }
+
+    #[test]
+    fn grains_stop_at_a_ledge_and_fall_when_it_scrolls_away() {
+        for kind in [SNOW, SAND] {
+            let mut s = unsafe { Box::from_raw(bm_scene_create(kind, 42)) };
+            s.size(32, 24);
+            let mut mask = [0; 96];
+            mask[48..64].fill(1);
+            for _ in 0..160 {
+                s.advance(&mask, 1);
+            }
+            assert!(s.grains[11 * 32..12 * 32].iter().any(|&g| g > 0));
+            assert!(s.grains[12 * 32..].iter().all(|&g| g == 0));
+            mask.fill(0);
+            for _ in 0..160 {
+                s.advance(&mask, 1);
+            }
+            assert!(s.grains[23 * 32..].iter().any(|&g| g > 0));
+            s.size(16, 16);
+            assert!(s.grains[15 * 16..].iter().any(|&g| g > 0));
+        }
+    }
+}

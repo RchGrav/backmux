@@ -11,7 +11,7 @@ Backmux runs terminal apps, agent harnesses, and background services as managed 
 ## At a glance
 
 - **Process first:** The terminal arranges panes without owning processes. Close the terminal, and every process keeps running.
-- **Always-on recording:** Every terminal records its screen in `libth` format 5 (`.th5`), with instant forward and reverse playback and self-contained HTML or MP4 export.
+- **Always-on recording:** Every terminal records its screen in `libth` Format 6 (`.th5` container; readers support both Format 5 and Format 6), with multi-region scrollback, compact mouse trajectories, instant forward and reverse playback, and self-contained HTML or MP4 export.
 - **Playwright for the terminal:** People, scripts, and agents drive full-screen programs with `send`, `wait`, and `peek` (text, JSON, or PNG snapshots with coordinate rulers).
 - **Remote processes without remote install:** `backmux connect` and `--host` run programs on Linux or macOS machines through an embedded shim that survives disconnects.
 - **Secrets vault and agent brokers:** Store keys in a per-user encrypted vault, inject them with `--secret ENV=NAME`, mask values in output, and bridge agents with built-in Model Context Protocol (MCP) and Agent Client Protocol (ACP) servers.
@@ -101,7 +101,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 
 | Feature | Details |
 | --- | --- |
-| Move-stream format 5 (`.th5`) | `libth` records terminal writes, cursor moves, scrolls, resizes, and colors in program order on a 16 beats/s grid with 15 s keyframes and 4 min chunks. Idle terminals write nothing. |
+| Move-stream Format 6 (`.th5`) | `libth` records terminal writes, cursor moves, multi-region scrolls, resizes, colors, and compact mouse trajectories in program order on a 16 beats/s grid with 15 s keyframes and 4 min chunks (reading Format 5 archives as well). Idle terminals write nothing. |
 | Instant forward and reverse playback | Scrub forward or backward in the terminal (`Ctrl-Space ,`) from `0.001x` to `256x` with optional big-clock overlay (`/`). |
 | Self-contained HTML export | Exports a single offline HTML file with a player, font-size reflow, trimmed range export, and Agent split-screen scrollback mode for AI coding harnesses. |
 | MP4 export | Encodes video at 16 frames per second through FFmpeg with `libx264`. |
@@ -144,6 +144,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Launch and monitor agents | `backmux help agents` | [Agent workflows](src/cli/help/tasks/index.txt) |
 | Exchange messages across harnesses | `backmux help messaging` | [Messaging](src/cli/help/guides/messaging.txt) |
 | Run a background service or job | `backmux help service` | [Background processes](src/cli/help/guides/service.txt) |
+| Search project history from a script | `backmux help bmux` | [Scripting and agent orchestration](docs/scripting.md) |
 | Play or export a recording | `backmux help manager` | [Record Manager](src/cli/help/commands/manager.txt) |
 | Run and link remote machines | `backmux help remote` | [Remote machines](docs/remote.md) |
 | Manage encrypted secrets | `backmux help secret` | [Secrets](docs/secrets.md) |

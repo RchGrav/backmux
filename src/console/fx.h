@@ -27,6 +27,7 @@
  *   storm    drifting clouds, lightning and rain that collects on text.
  *   snow and sand settle on text and fall through gaps.
  *   sun and flock animate birds over a live pane.
+ *   fog and breeze drift valley mist, wind eddies and leaves across a pane.
  *   disintegrate scatters a captured frame into Braille dots.
  *
  * A transition (crt-off, melt, burn, vortex) ends in FX_COVERED: the frame
@@ -43,7 +44,7 @@
 #define FX_STEP_MS 16
 
 enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA,
-               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_KINDS };
+               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_FOG, FX_BREEZE, FX_KINDS };
 
 enum fx_phase {
     FX_OFF,     /* not running: fx_draw copies the frame unchanged */
@@ -99,6 +100,9 @@ void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH
 void fx_set_level(struct fx *f, float level);
 /* Borrow the divider array through the next draw only. */
 void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines, size_t count);
+/* Configure water flow containment (BM_FLOW_*), drain policy (BM_DRAIN_*),
+ * and natural wildlife inhabitants across weather and ambient scenes. */
+void fx_set_water_prefs(struct fx *f, int flow_mode, int drain_mode, bool life);
 /* Storm's wind, -1 (to the left) to 1 (to the right). Until it is set the
  * storm's wind gusts by itself. */
 void fx_set_wind(struct fx *f, float wind);

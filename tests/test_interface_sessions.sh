@@ -230,7 +230,7 @@ run_matrix() {
 
   # 8. Ctrl-D 2-state: forward-delete with text, double-press in one send within 800ms exits.
   (cd "$wdir" && "$BM" detach --name "${tag}-d" --size "$cols" "$rows" -- "$BM" interface -r "${tag}-renamed" >/dev/null)
-  expect "${tag}-d" 'This pane is watching'
+  expect "${tag}-d" 'read-only pane'
   "$BM" send "${tag}-d" --text "ab" -k Left -k C-d
   expect "${tag}-d" '> a'
   if "$BM" peek "${tag}-d" | grep -q '> ab'; then

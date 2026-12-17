@@ -10,10 +10,10 @@ import termios
 bm = os.path.abspath(sys.argv[1])
 
 
-def check_prompt(cancel):
+def check_prompt(cancel, name="mask-test", empty=False):
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
-    process = subprocess.Popen([bm, "secret", "set", "mask-test"],
+    process = subprocess.Popen([bm, "secret", "set", name],
                                stdin=slave, stdout=slave, stderr=slave)
 
     def expect(data):
@@ -24,7 +24,13 @@ def check_prompt(cancel):
         assert received == data, "Unexpected output from masked prompt"
 
     try:
-        expect(b"Enter value for mask-test: ")
+        expect(f"Enter value for {name}: ".encode())
+        if empty:
+            os.write(master, b"\r")
+            expect(b"\r\nbackmux: No value entered. Nothing was saved.\r\n")
+            assert process.wait(timeout=4) != 0
+            assert termios.tcgetattr(slave) == before
+            return
         os.write(master, b"abc")
         expect(b"***")
         os.write(master, b"\x15")
@@ -59,3 +65,17 @@ with tempfile.TemporaryDirectory() as root:
     assert not saved.stdout and not saved.stderr
     check_prompt(True)
     assert subprocess.check_output([bm, "secret", "get", "mask-test"]) == b"original-value"
+
+    # A key pasted as a label must never reach the prompt or a diagnostic.
+    mistaken = "sk-or-v1-" + "0" * 64
+    for label in [mistaken, "invalid name", "bad\x1b[2J"]:
+        result = subprocess.run([bm, "secret", "set", label], input=b"", capture_output=True)
+        assert result.returncode != 0
+        assert label.encode() not in result.stdout + result.stderr
+        assert b"backmux secret set openrouter" in result.stderr
+    assert subprocess.check_output([bm, "secret", "ls"]) == b"mask-test\n"
+    check_prompt(False, "openrouter", empty=True)
+    assert subprocess.check_output([bm, "secret", "ls"]) == b"mask-test\n"
+    check_prompt(False, "openrouter")
+    check_prompt(False, "openrouter", empty=True)
+    assert subprocess.check_output([bm, "secret", "get", "openrouter"]) == b"paste-test-123"

@@ -115,8 +115,8 @@ TH_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libth.a
 # so a change in a nested module reaches Cargo before the final link.
 rust_sources = $(wildcard $(1)/*.rs) $(foreach dir,$(wildcard $(1)/*/),$(call rust_sources,$(patsubst %/,%,$(dir))))
 TH_SRCS := crates/libth/build.rs $(call rust_sources,crates/libth/src) $(wildcard crates/libth/web/*) crates/libth/Cargo.toml Cargo.toml Cargo.lock
-CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux_core.a
-CORE_SRCS := crates/backmux-core/src/api/actions.json crates/backmux-core/src/acp/deploy/install.sh $(call rust_sources,crates/backmux-core/src) crates/backmux-core/Cargo.toml $(TH_SRCS)
+CORE_LIB := $(TH_TARGET_DIR)/$(if $(TH_TARGET),$(TH_TARGET)/)release/libbackmux.a
+CORE_SRCS := crates/backmux/build.rs src/cli/help/keys/interface-keyboard.txt crates/backmux/src/api/actions.json crates/backmux/src/acp/deploy/install.sh $(call rust_sources,crates/backmux/src) crates/backmux/Cargo.toml $(TH_SRCS)
 APP_LIB := $(dir $(CORE_LIB))libbackmux_app.a
 APP_SRCS := $(call rust_sources,crates/backmux-app/src) crates/backmux-app/Cargo.toml $(CORE_SRCS)
 # Discard unreferenced sections from the Rust static libraries.
@@ -128,7 +128,7 @@ TH_SYSLIBS ?= -lpthread -ldl -lm -Wl,--gc-sections
 endif
 TH_LIBS := $(TH_LIB) $(TH_SYSLIBS) $(TH_EXTRA_LIBS)
 
-INCLUDES := -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include -Icrates/backmux-core/include
+INCLUDES := -Iinclude -Ithird_party/libvterm/include -Icrates/libth/include -Icrates/backmux/include
 ALL_CPPFLAGS := $(CPPFLAGS) $(EXTRA_CPPFLAGS) $(INCLUDES) $(VERSION_CPPFLAG)
 TEST_CPPFLAGS := -DBACKMUX_TESTING -DBACKMUX_BOOT_ID_PATH='"/tmp/backmux_test_boot_id"'
 # Each object records the headers it read ($(OBJ)/x.d), so editing a header
@@ -177,7 +177,7 @@ endef
 
 $(eval $(call cargo_archive,TH,libth))
 $(eval $(call cargo_archive,APP,backmux-app))
-$(eval $(call cargo_archive,CORE,backmux-core))
+$(eval $(call cargo_archive,CORE,backmux))
 
 $(OBJ)/vterm/%.o: third_party/libvterm/src/%.c Makefile
 	@mkdir -p $(dir $@)
@@ -257,7 +257,7 @@ install: backmux
 	install -d "$(DESTDIR)$(BINDIR)"
 	install -m 0755 backmux "$(DESTDIR)$(BINDIR)/backmux"
 	install -d "$(DESTDIR)$(PREFIX)/share/licenses/backmux"
-	install -m 0644 crates/backmux-core/src/weather/scene/stars.LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/backmux/"
+	install -m 0644 crates/backmux/src/weather/scene/stars.LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/backmux/"
 
 $(TEST_OBJ)/%.o: src/%.c Makefile
 	@mkdir -p $(dir $@)
@@ -282,7 +282,7 @@ $(STREAM_PROBE): $(TH_SRCS) crates/libth/examples/stream_probe.rs
 	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example stream_probe
 
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
-	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux-core
+	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh
@@ -295,6 +295,8 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_sessions.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_agents_panel.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_project_history.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_access.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_keys.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_operator_context.sh
@@ -346,7 +348,7 @@ folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c sr
 
 FX_SRCS := $(wildcard src/console/fx*.c)
 FX_SCREEN := $(TEST_OBJ)/screen/render.o $(TEST_OBJ)/screen/render_png.o $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SCREEN_TEST_SRCS)) $(VTERM_OBJS)
-fx-test: tests/fx_test.c tests/fx_water_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux-core/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
+fx-test: tests/fx_test.c tests/fx_water_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c tests/fx_water_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
 	@./fx-test
 

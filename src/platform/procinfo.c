@@ -208,16 +208,50 @@ int backmux_proc_for_each_child(pid_t pid, int (*cb)(pid_t child, void *ctx), vo
         if (kids[i] > 0 && cb(kids[i], ctx) != 0) return 0;
     return got < 0 ? -1 : 0;
 #else
-    char path[96], buf[4096];
-    snprintf(path, sizeof(path), "/proc/%ld/task/%ld/children", (long)pid, (long)pid);
-    if (read_small_file(path, buf, sizeof(buf)) < 0) return errno == ENODATA ? 0 : -1;
-    for (char *p = buf; *p;) {
-        char *end = NULL;
-        long c = strtol(p, &end, 10);
-        if (end == p) break;
-        if (c > 0 && cb((pid_t)c, ctx) != 0) return 0;
-        p = end;
+    char task_dir[96], path[512], buf[4096];
+    snprintf(task_dir, sizeof(task_dir), "/proc/%ld/task", (long)pid);
+    DIR *d = opendir(task_dir);
+    if (!d) return -1;
+    pid_t *seen = NULL;
+    size_t nseen = 0, cap = 0;
+    const struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        int pn = snprintf(path, sizeof(path), "/proc/%ld/task/%s/children", (long)pid, e->d_name);
+        if (pn < 0 || (size_t)pn >= sizeof(path) || read_small_file(path, buf, sizeof(buf)) < 0) continue;
+        for (char *p = buf; *p;) {
+            char *end = NULL;
+            long c = strtol(p, &end, 10);
+            if (end == p) break;
+            p = end;
+            if (c <= 0) continue;
+            pid_t child = (pid_t)c;
+            bool dup = false;
+            for (size_t i = 0; i < nseen; i++) {
+                if (seen[i] == child) { dup = true; break; }
+            }
+            if (dup) continue;
+            if (nseen == cap) {
+                size_t next_cap = cap ? cap * 2 : 16;
+                pid_t *grown = realloc(seen, next_cap * sizeof(*seen));
+                if (!grown) {
+                    free(seen);
+                    closedir(d);
+                    return -1;
+                }
+                seen = grown;
+                cap = next_cap;
+            }
+            seen[nseen++] = child;
+            if (cb(child, ctx) != 0) {
+                free(seen);
+                closedir(d);
+                return 0;
+            }
+        }
     }
+    free(seen);
+    closedir(d);
     return 0;
 #endif
 }

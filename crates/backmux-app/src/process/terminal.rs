@@ -1,7 +1,7 @@
 //! The console client borrows a native process observation. The renderer
 //! returns an owned buffer. No borrowed pointer escapes this adapter.
 use super::{invalid, ok, Snapshot};
-use backmux_core::api::terminal::{
+use backmux::api::terminal::{
     Capture, Condition, Cursor, Endpoint, ExchangeError, Format, Frame, Limit, Point, SavedMatch,
 };
 use libc::{c_char, c_int, c_void};
@@ -144,10 +144,10 @@ impl Endpoint for Snapshot {
         &self,
         wire: Option<&[u8]>,
         request: &Capture,
-        masker: &Arc<backmux_core::vault::mask::SecretMasker>,
+        masker: &Arc<backmux::vault::mask::SecretMasker>,
         limit: Limit<'_>,
     ) -> io::Result<Frame> {
-        let mut mask = backmux_core::ffi_mask::bm_masker_t::shared(masker);
+        let mut mask = backmux::ffi_mask::bm_masker_t::shared(masker);
         let options = Options {
             masker: mask
                 .as_mut()

@@ -33,7 +33,11 @@ tokens, and gives them to the programs that use them.
 
 ## 3. Commands
 
-1. `backmux secret set NAME` shows one asterisk per character typed or
+1. Use a label for `NAME`. Run `backmux secret set openrouter` for OpenRouter
+   or `backmux secret set venice` for Venice. Paste the key at the prompt.
+   An empty answer at the prompt leaves the vault unchanged. Backmux
+   rejects labels that match known API key patterns.
+   `backmux secret set NAME` shows one asterisk per character typed or
    pasted at the terminal. Backspace deletes a character. Ctrl-U clears the
    input. Press Enter to save or Ctrl-C to cancel. After a successful save,
    the terminal shows the character count and the masked value. The last
@@ -41,7 +45,8 @@ tokens, and gives them to the programs that use them.
    Piped input produces no preview. The value is never taken
    from the command line, where it would be kept in the shell's history and
    shown in the process list.
-2. `backmux secret ls` lists the names. It never shows a value.
+2. `backmux secret ls` lists names and hides older labels that match
+   known API key patterns. It never shows a value.
 3. `backmux secret rm NAME` deletes a secret.
 4. `backmux secret get NAME` writes the value, and nothing else, to
    standard output. It is for tools that ask a helper program for a key

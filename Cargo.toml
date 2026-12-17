@@ -2,7 +2,7 @@
 # crates/libth is a git submodule: libth's own repository,
 # https://github.com/RchGrav/libth.
 [workspace]
-members = ["crates/backmux-app", "crates/libth", "crates/backmux-core"]
+members = ["crates/backmux-app", "crates/libth", "crates/backmux"]
 exclude = ["third_party/crossterm"]
 resolver = "2"
 

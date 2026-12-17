@@ -74,7 +74,7 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 "$BM" send ui-a "/agent fake -- python3 $FAKE" --enter || fail "send /agent failed"
 expect ui-a 'idle · controller'
-expect ui-a 'fake · opus · thinking: high'
+expect ui-a 'fake · direct · opus · thinking: high'
 "$BM" list | grep -q 'Service.*Running' || fail "the broker is not a running server record: $("$BM" list)"
 
 # 3. A prompt: the reply, the folded reasoning, and the status line.
@@ -114,9 +114,11 @@ if [ "$(uname -s)" = Linux ]; then
   cp "$BM" "$TMP/new"
   mv "$TMP/new" "$ui"
 fi
-"$BM" send ui-b '/agent' --enter || fail "send /agent to ui-b failed"
-expect ui-b 'This pane is watching'
-expect ui-b 'idle · watching'
+broker_id="$("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { print $1; exit }')"
+[ -n "$broker_id" ] || fail "fake broker missing for ui-b"
+"$BM" send ui-b "/agent $broker_id" --enter || fail "send /agent to ui-b failed"
+expect ui-b 'read-only pane'
+expect ui-b 'idle · read-only'
 screen="$("$BM" peek ui-b)"
 asked="$(grep -n '> What is two plus two?' <<<"$screen" | head -1 | cut -d: -f1)"
 replied="$(grep -n 'Fake reply to What is two plus two?.' <<<"$screen" | head -1 | cut -d: -f1)"
@@ -124,17 +126,17 @@ replied="$(grep -n 'Fake reply to What is two plus two?.' <<<"$screen" | head -1
   fail "replay lacks the prompt above the reply: $screen"
 # The controller's slow turn shows as running in the watching pane.
 "$BM" send ui-a 'slow question' --enter || fail "send slow prompt failed"
-expect ui-b 'running · watching'
+expect ui-b 'running · read-only'
 expect ui-b '> slow question'
 expect ui-b 'Fake reply to slow question.'
-expect ui-b 'idle · watching'
+expect ui-b 'idle · read-only'
 "$BM" send ui-b 'from the watcher' --enter || fail "send text to ui-b failed"
 expect ui-b 'nothing was sent. Press Ctrl-T to take control'
 "$BM" send ui-b -k C-t || fail "send C-t failed"
 expect ui-b 'This pane controls the session'
 expect ui-b 'idle · controller'
 expect ui-a "Control moved to tester's interface"
-expect ui-a 'idle · watching'
+expect ui-a 'idle · read-only'
 
 # The native API client keeps its broker attachment across slash commands.
 # Cancellation releases the client for the next turn.
@@ -176,10 +178,22 @@ expect ui-api 'Cursor 1:1'
 expect ui-api 'Next page · /bmux next'
 "$BM" send ui-api '/bmux next' --enter
 expect ui-api 'Cursor 1:2'
+"$BM" send ui-api "/bmux history.read '{\"session\":\"backmux:$api_id:1\",\"limit\":1}'" --enter
+expect ui-api '0 · user'
+"$BM" send ui-api '/bmux next' --enter
+expect ui-api '1 · user'
+"$BM" send ui-api '/bmux next' --enter
+expect ui-api '2 · assistant'
 "$BM" send ui-api '/bmux bmux.usage.summary' --enter
 expect ui-api '"known_usd"'
 "$BM" send ui-api '/bmux next' --enter
 expect ui-api 'No next page.'
+"$BM" send ui-api '/history work' --enter
+expect ui-api 'Project history'
+expect ui-api 'Enter Read'
+"$BM" send ui-api -k Enter
+expect ui-api 'history.search'
+expect ui-api 'offset'
 "$BM" send ui-api '/quit' --enter
 "$BM" wait ui-api --exit --timeout 5000 >/dev/null
 "$BM" end "$api_id"

@@ -1,5 +1,5 @@
 //! Copy the native configuration result while the caller still owns the buffers.
-use backmux_core::api::{SettingAction, SettingOutcome, SettingReceipt};
+use backmux::api::{SettingAction, SettingOutcome, SettingReceipt};
 use libc::{c_char, c_int, c_void};
 use std::{
     ffi::{CStr, CString},

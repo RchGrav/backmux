@@ -4,7 +4,8 @@ it. Its tasks: backmux help.
 
 The whole page: backmux help --full interface
 [person]
-usage: backmux interface [-c | -r [<target>]] [-n <name>] [--model <model>]
+usage: backmux interface [--profile <name>] [-c | -r [<target>]] [-n <name>]
+                         [--model <model>]
                          [--permission-mode <mode>] [--add-dir <dir>]...
                          [--dangerously-skip-permissions]
                          [-p [--output-format text|json]] [<query>]
@@ -21,6 +22,8 @@ latest output. Typing returns to the prompt and keeps your draft.
 The -c and -r options skip first-run setup for this invocation.
 
 Options:
+  --profile <name>        Start an agent with its saved connection settings.
+                          Press Ctrl-Space A in a pane to create a profile.
   -c, --continue          Continue the most recent session in this folder
   -r, --resume [<target>] Resume a session by name or ID, or open the picker
   -n, --name <name>       Name a new session (shown in /resume and window
@@ -100,9 +103,25 @@ Agent, configuration, and process selectors
   Press ? for connection controls. Esc clears a filter or closes the list.
   In the resume selector, typing filters the sessions.
 
+Agents panel
+  Press Ctrl-Space A to open Agents. Click a row to select it.
+  Press e on a running agent to copy its launch settings into a profile.
+  Press s to save without launching. Esc cancels the edit.
+  Profiles store the harness, connection, working folder and launch policy.
+  Custom commands and extra launch arguments stay with the session.
+
+  Press g on a saved profile to make it the global agent. Press g again
+  to clear the selection. On a running agent, g opens the profile editor.
+  Save the profile to apply the Global setting. The previous global agent
+  stays running. A registry default also appears here for editing.
+
+  With agent features on, a new interface starts the global agent unless
+  you specify a profile or resume a session. After setup, an interface
+  with no global agent starts idle.
+
 Agent policies
-  With a default agent set, backmux interface starts it immediately using
-  default-policy (or "default" when unset). Enter /agent <id> to switch
+  A saved launch policy takes precedence over default-policy. Without
+  either setting, Backmux uses "default". Enter /agent <id> to switch
   agents, /agent --policy <name> <id> to launch with a specific policy, or
   /policy to change permissions on a running agent.
   default                 Auto-approve tool calls, runs as your user
@@ -142,7 +161,9 @@ Commands:
   /help cli [topic]       Show command-line help
   /agent [--policy <name>] [<harness>|list|default|<id>]
                           Browse, install, set default, start, or attach agent
-  /history [<phrase>]     Search or read project messages across harnesses
+  /history [<phrase>]     Search local conversations and recordings
+                          Enter reads recent entries or matching results.
+                          Use /bmux next when another page is available.
   /resume [<name|id>]     Resume an earlier session in this folder (alias:
                           /continue)
   /rename [<name>]        Show or change the current session name
@@ -150,7 +171,7 @@ Commands:
   /models [options]       List models from a provider catalog
   /provider [list|add]    List or configure model providers
   /bmux [operation|next]  Run a local API operation or read the next page
-  /context                Show the agent's context usage and session cost
+  .context                Show the connection, model and reported usage
   /mode [<name|value>]    Show or switch the session mode
   /options [<opt> [<val>]]
                           Browse or change session config options
@@ -227,8 +248,10 @@ interface starts it. backmux help config describes the agent-features,
 default-agent, start, and wizard settings.
 
 Agent connections
-  Open /agent list. Select an agent with the arrow keys. Enter uses its
-  own settings. Press c to review a saved model or Tab to browse models.
+  Open /agent. Select an agent with the arrow keys.
+  Enter uses the agent's own sign-in or API key.
+  To select Venice or OpenRouter, press p. Choose a provider and press Enter.
+  Press c on an agent to review a saved choice or open the model list.
   Press / to search and Enter to apply. Press t to filter for tool support,
   s to sort by input price or r to refresh. Enter selects the model.
 
@@ -241,11 +264,8 @@ Agent connections
 
   Press v for compatibility results, u for usage or ? for controls.
 
-Agents: While attached, /agent opens the agent selector. Esc closes it.
-When detached, /agent attaches to the single live broker for this folder or
-opens the selector when none or several exist. The selector groups agents into
-Installed, Available to install, and Unsupported. Run /agent list to open the
-selector at any time. Selecting an available agent or a CLI without a cached
+Esc closes the selector. It groups agents into Installed, Available to
+install, and Unsupported. Selecting an available agent or a CLI without a cached
 adapter installs the adapter into ~/.cache/backmux/agents/<id>/<version>/ and
 starts its ACP (Agent Client Protocol) broker. Backmux prompts once when no
 SHA-256 digest is listed and refuses any mismatched digest.
@@ -335,13 +355,13 @@ allow-all detaches. In
 --dangerously-skip-permissions is set.
 
 Use /model, /mode and /options to pick an agent setting or supply a value.
-Shift-Tab cycles modes. In a routed session, /model leaves the provider
-model unchanged. Use /agent list to choose a different provider model.
+Shift-Tab cycles modes. If you chose a provider, /model changes only the
+agent setting. Use /agent to choose a different provider model.
 
 The status line shows the percentage of the context window in use when
-the agent reports both token counts and space permits. Use .context for
-the counts and the agent's estimated cost. For gateway usage, open
-/agent list and press u.
+the agent reports both token counts and space permits. Use .context to check
+the active provider, model and usage. An agent can supply its own /context
+command. For usage history, open /agent and press u.
 
 Commands with / and .: both menus match command names by prefix only, with
 exact matches first. When an agent is attached, bare / lists agent commands
@@ -365,7 +385,7 @@ Use /provider to find a provider ID. Use /models --provider <id> for up to
 Use /bmux to list local API operations. Some operations can spend provider
 credit. The interface keeps one API client until you exit. Attaching through
 /bmux can transfer control away from the visible agent session.
-Use /bmux next when a session list or event summary offers another page.
+Use /bmux next when a result offers another page.
 Use /help bmux for examples and cancellation controls.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached and

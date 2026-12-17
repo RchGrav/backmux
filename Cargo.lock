@@ -132,17 +132,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "backmux-app"
-version = "0.1.0"
-dependencies = [
- "backmux-core",
- "libc",
- "serde_json",
- "unicode-width 0.2.0",
-]
-
-[[package]]
-name = "backmux-core"
+name = "backmux"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
@@ -170,6 +160,16 @@ dependencies = [
  "unicode-width 0.2.0",
  "ureq",
  "zeroize",
+]
+
+[[package]]
+name = "backmux-app"
+version = "0.1.0"
+dependencies = [
+ "backmux",
+ "libc",
+ "serde_json",
+ "unicode-width 0.2.0",
 ]
 
 [[package]]

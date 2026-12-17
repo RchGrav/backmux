@@ -3,7 +3,7 @@
  * share: the transport (remote_connect.c) and what a machine is
  * (remote_probe.c). */
 #include "backmux/remote.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 struct backmux_remote;
 struct backmux_event_watch;

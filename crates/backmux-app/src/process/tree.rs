@@ -1,4 +1,4 @@
-use backmux_core::api::{ProcessRow, ProcessRows, TreeFailure};
+use backmux::api::{ProcessRow, ProcessRows, TreeFailure};
 use libc::{c_char, c_int, c_void};
 use std::{
     ffi::{CStr, OsStr},

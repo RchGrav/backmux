@@ -1,7 +1,7 @@
 //! Backmux executable. The platform linker supplies the startup code.
 //! Exporting the C ABI entry preserves argv bytes, signal dispositions and
 //! closed descriptors until Backmux handles them.
-extern crate backmux_core;
+extern crate backmux;
 
 mod changes;
 #[cfg(not(test))]
@@ -10,6 +10,7 @@ mod compositor;
 mod execution;
 mod fill;
 mod help;
+mod identity;
 #[cfg(not(test))]
 mod launch;
 #[cfg(not(test))]
@@ -32,7 +33,7 @@ mod zones;
 
 #[no_mangle]
 pub extern "C" fn bm_console_use_fifo() -> bool {
-    backmux_core::api::ConsoleProbe::inspect().uses_fifo()
+    backmux::api::ConsoleProbe::inspect().uses_fifo()
 }
 
 fn password_prompt(question: &[u8]) -> bool {
@@ -49,6 +50,37 @@ mod entry {
     extern "C" {
         fn backmux_cli_main(argc: c_int, argv: *mut *mut c_char) -> c_int;
         fn backmux_show_help(topic: *const c_char) -> c_int;
+    }
+
+    const RC_SHOW_HELP: c_int = 1000;
+
+    #[no_mangle]
+    pub unsafe extern "C" fn bm_cli_operation(
+        verb: *const c_char,
+        argc: c_int,
+        argv: *const *mut c_char,
+    ) -> c_int {
+        if verb.is_null() || (argc > 0 && argv.is_null()) {
+            return 1;
+        }
+        let verb_bytes = CStr::from_ptr(verb).to_bytes();
+        let mut args = Vec::with_capacity(1 + argc.max(0) as usize);
+        args.push(String::from_utf8_lossy(verb_bytes).into_owned());
+        for i in 0..argc.max(0) as usize {
+            let ptr = *argv.add(i);
+            if !ptr.is_null() {
+                args.push(CStr::from_ptr(ptr).to_string_lossy().into_owned());
+            }
+        }
+        if verb_bytes != b"_bmux_relay"
+            && args[1..].iter().any(|a| a == "-h" || a == "--help")
+        {
+            return RC_SHOW_HELP;
+        }
+        backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
+            eprintln!("backmux: {e}");
+            1
+        })
     }
 
     unsafe fn askpass(path: *const c_char, question: *const c_char) -> c_int {
@@ -93,24 +125,24 @@ mod entry {
             }
         }
         if argc == 1
-            && CStr::from_ptr(*argv).to_bytes() == backmux_core::api::launch::WORKER.as_bytes()
+            && CStr::from_ptr(*argv).to_bytes() == backmux::api::launch::WORKER.as_bytes()
         {
             return super::launch::worker();
         }
-        let _ = backmux_core::api::launch::install_worker(super::launch::start);
-        let _ = backmux_core::api::install_command_help(super::help::command);
-        let _ = backmux_core::api::install_process_source(&super::process::Processes);
-        let _ = backmux_core::api::install_peer_resolver(super::machines::peer);
-        let _ = backmux_core::api::install_transport_resolver(super::machines::transport);
-        let _ = backmux_core::api::install_machine_service(super::machines::apply);
-        let _ = backmux_core::api::install_settings_service(super::settings::apply);
-        let _ = backmux_core::api::install_layout_editor(super::layout::edit);
-        let _ = backmux_core::api::install_layout_list(super::workspace::list_layouts);
-        let _ = backmux_core::api::install_layout_reader(super::workspace::read_layout);
-        let _ = backmux_core::api::install_linked_holder(super::workspace::linked_holder);
-        let _ = backmux_core::api::install_workspace_exchange(super::workspace::exchange);
-        let _ = backmux_core::api::install_log_reader(super::log_reader::open);
-        let _ = backmux_core::api::install_renderer(super::recordings::render);
+        let _ = backmux::api::launch::install_worker(super::launch::start);
+        let _ = backmux::api::install_command_help(super::help::command);
+        let _ = backmux::api::install_process_source(&super::process::Processes);
+        let _ = backmux::api::install_peer_resolver(super::machines::peer);
+        let _ = backmux::api::install_transport_resolver(super::machines::transport);
+        let _ = backmux::api::install_machine_service(super::machines::apply);
+        let _ = backmux::api::install_settings_service(super::settings::apply);
+        let _ = backmux::api::install_layout_editor(super::layout::edit);
+        let _ = backmux::api::install_layout_list(super::workspace::list_layouts);
+        let _ = backmux::api::install_layout_reader(super::workspace::read_layout);
+        let _ = backmux::api::install_linked_holder(super::workspace::linked_holder);
+        let _ = backmux::api::install_workspace_exchange(super::workspace::exchange);
+        let _ = backmux::api::install_log_reader(super::log_reader::open);
+        let _ = backmux::api::install_renderer(super::recordings::render);
         if argc >= 2 {
             let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();
             if matches!(arg(1), b"provider" | b"models" | b"bmux" | b"_bmux_relay")
@@ -124,7 +156,7 @@ mod entry {
                 let args: Vec<_> = (1..argc as usize)
                     .map(|i| String::from_utf8_lossy(arg(i)).into_owned())
                     .collect();
-                return backmux_core::bmux::operations::cli(&args).unwrap_or_else(|e| {
+                return backmux::bmux::operations::cli(&args).unwrap_or_else(|e| {
                     eprintln!("backmux: {e}");
                     1
                 });

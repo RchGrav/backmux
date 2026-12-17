@@ -16,7 +16,7 @@ The remote machine needs outbound access to that address.
 5. Verify a round trip over the independent connection before reporting that SSH can close.
 6. If any check fails, keep SSH open. Explain which step failed and allow the operator to continue over SSH.
 
-The current [agent launcher](../crates/backmux-core/src/acp/server_spawn.rs) uses pipes for the agent connection.
+The current [agent launcher](../crates/backmux/src/acp/server_spawn.rs) uses pipes for the agent connection.
 The remote broker must own those pipes and the terminal independently of the SSH client.
 An SSH tunnel that closes with the client cannot provide the independent connection.
 

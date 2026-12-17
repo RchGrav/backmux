@@ -9,7 +9,7 @@
 #include "backmux/runtime_internal.h"
 #include "backmux/store.h"
 #include "backmux/remote.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include "launch_dispatch.h"
 #include "launch_values.h"
 

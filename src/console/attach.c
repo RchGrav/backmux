@@ -613,7 +613,7 @@ static int attach_once(const char *sock_path) {
                     term->owned;
     if (mux_keys) {
         static const unsigned char cmds[] = {'c', '?', 'n', ';', '\r', '\n', '/', ',', 'f', 'h', 'r', '[', 'x', 'w', 't', 'T', 'e', 'p', 'k',
-                                             's', 'S', 'v'};
+                                             's', 'S', 'v', 'A', 'd'};
         _Static_assert(sizeof(cmds) <= sizeof(detach.commands), "Plain attach must recognize every registered key");
         backmux_term_detach_set_commands(&detach, cmds, sizeof(cmds));
     }

@@ -4,19 +4,26 @@ usage: backmux provider [list]
 
 Configure model providers
 
-List the built-in providers and saved endpoints. The list shows vault names.
-To store a key, run backmux secret set <name>.
+Run the command for your provider. Paste the API key at the masked prompt.
+  backmux secret set venice
+  backmux secret set openrouter
+Backmux uses the same saved key for agents that share a provider.
+Agent settings use the agent's own sign-in or API key.
 
-Add or replace a provider
+Find harness names and provider labels:
+  Ctrl-Space A -> New -> Harness  Choose an agent marked Provider
+  backmux help connection         Connect an agent to OpenRouter or Venice
+  backmux provider list           Show providers and their vault key labels
+  backmux bmux bmux.agents.list   Print registered agent IDs as JSON
+
+Add or replace a custom provider:
   Choose an ID with letters, digits, hyphens or underscores.
   Backmux reserves venice, openrouter and offline.
   Supply the API base URL, including any version prefix.
   Use HTTPS or loopback HTTP. Omit credentials, queries and fragments.
   Use --secret with a vault name when the endpoint needs a key.
+  Default protocol is Chat Completions; pass --responses or --messages if used.
 
-Backmux uses Chat Completions by default. Use --responses or --messages
-when the provider accepts that protocol directly.
-
-Example
+Example:
   backmux provider add local --base-url http://127.0.0.1:11434/v1
   backmux models --provider local --refresh

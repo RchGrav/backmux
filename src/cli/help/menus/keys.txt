@@ -1,0 +1,7 @@
+Save an API key
+  backmux secret set openrouter
+  backmux secret set venice
+Type one command exactly as shown. Paste the key only at the masked prompt.
+  backmux help connection    Choose a provider for an agent
+  backmux provider list     Show the vault label for each provider
+  backmux help keyboard     Find keyboard shortcuts by task

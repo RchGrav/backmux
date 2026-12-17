@@ -3,7 +3,7 @@
 #include "backmux/core.h"
 #include "backmux/console.h"
 #include "backmux/runtime_internal.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 /* runtime/secret_mask.c - masks active vault secret values as [secret:NAME]
  * in user-facing command output such as `backmux peek` and `backmux logs`

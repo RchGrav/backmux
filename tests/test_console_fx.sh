@@ -47,6 +47,27 @@ if "$BM" config set fx-detach crt-off >/dev/null 2>&1; then fail "fx-detach acce
 if "$BM" config set fx-kill vortex >/dev/null 2>&1; then fail "fx-kill accepted invalid value"; fi
 if "$BM" config set fx-tui burn >/dev/null 2>&1; then fail "fx-tui accepted invalid value"; fi
 if "$BM" config set fx-weather storm >/dev/null 2>&1; then fail "fx-weather accepted invalid value"; fi
+if "$BM" config set fx-flow river >/dev/null 2>&1; then fail "fx-flow accepted invalid value"; fi
+if "$BM" config set fx-drain siphon >/dev/null 2>&1; then fail "fx-drain accepted invalid value"; fi
+if "$BM" config set fx-life fish >/dev/null 2>&1; then fail "fx-life accepted invalid value"; fi
+
+for flow in zone pane porous; do
+  "$BM" config set fx-flow "$flow" >/dev/null || fail "fx-flow rejected $flow"
+  [ "$("$BM" config get fx-flow)" = "$flow" ] || fail "fx-flow readback $flow"
+done
+"$BM" config unset fx-flow >/dev/null
+
+for drain in manual overflow open; do
+  "$BM" config set fx-drain "$drain" >/dev/null || fail "fx-drain rejected $drain"
+  [ "$("$BM" config get fx-drain)" = "$drain" ] || fail "fx-drain readback $drain"
+done
+"$BM" config unset fx-drain >/dev/null
+
+for life in off on; do
+  "$BM" config set fx-life "$life" >/dev/null || fail "fx-life rejected $life"
+  [ "$("$BM" config get fx-life)" = "$life" ] || fail "fx-life readback $life"
+done
+"$BM" config unset fx-life >/dev/null
 
 for point in 91,0 30,181 30 nan,42; do
   if "$BM" config set fx-location "$point" >/dev/null 2>&1; then fail "Accepted $point"; fi
@@ -71,25 +92,25 @@ grep -qx 'fx-speed 10' "$HOME/.config/backmux/config" || fail "Reading the speed
 
 # 2. Test the slider independently of the Slide setting.
 "$BM" detach --name fxhost --size 100 30 -- "$BM" shell /bin/sh >/dev/null || fail "launch fxhost failed"
-"$BM" wait fxhost --match 'Records' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
+"$BM" wait fxhost --regex 'Records|Info' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
 
 for value in 0 9 10 19 501 -1 25.5; do
   if "$BM" config set fx-speed "$value" >/dev/null 2>&1; then fail "fx-speed accepted $value"; fi
 done
-"$BM" send fxhost -k C-Space p --mouse click,75,16
+"$BM" send fxhost -k C-Space p --mouse click,75,18
 "$BM" wait fxhost --regex 'Animation speed +500%' --timeout 5000 >/dev/null || fail "Click during menu opening"
-"$BM" send fxhost --mouse click,62,16
+"$BM" send fxhost --mouse click,62,18
 "$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Missing speed slider"
-"$BM" send fxhost --mouse click,75,16 -k Right
+"$BM" send fxhost --mouse click,75,18 -k Right
 "$BM" wait fxhost --match '500% ━━━━━━━━━━━━━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Maximum speed"
 [ "$("$BM" config get zone1-fx-speed)" = 500 ] || fail "Maximum speed did not persist"
-"$BM" send fxhost --mouse press,62,16 --mouse release,62,16
+"$BM" send fxhost --mouse press,62,18 --mouse release,62,18
 "$BM" wait fxhost --regex 'Animation speed +100%' --timeout 5000 >/dev/null || fail "Logarithmic midpoint"
 "$BM" send fxhost -k Right
 "$BM" wait fxhost --match '113% ━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Step above the midpoint"
 "$BM" send fxhost -k Left
 "$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Midpoint knob"
-"$BM" send fxhost --mouse press,75,16 --mouse drag,49,16 --mouse release,49,16
+"$BM" send fxhost --mouse press,75,18 --mouse drag,49,18 --mouse release,49,18
 "$BM" wait fxhost --regex 'Animation speed +20%' --timeout 5000 >/dev/null || fail "Speed slider drag"
 [ "$("$BM" config get zone1-fx-speed)" = 20 ] || fail "Speed drag did not persist"
 "$BM" send fxhost --keys 'Left Right Right Right'
@@ -123,21 +144,48 @@ if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wr
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
 "$BM" wait fxhost --since "$seq" --regex 'Active pane[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Active pane did not switch to ripple"; }
-for effect in storm snow sand sun flock Off ripple; do
+for effect in storm fog breeze snow sand sun flock Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
   "$BM" wait fxhost --since "$seq" --regex "Active pane[[:space:]]+$effect" --timeout 5000 >/dev/null ||
     fail "Active pane did not switch to $effect"
 done
+seq="$("$BM" send fxhost --seq --keys "Down Right")"
+"$BM" wait fxhost --since "$seq" --regex 'Water flow[[:space:]]+Per pane' --timeout 5000 >/dev/null || fail "Water flow Per pane"
+[ "$("$BM" config get zone1-fx-flow)" = "pane" ] || fail "zone1-fx-flow pane not saved"
+seq="$("$BM" send fxhost --seq -k Right)"
+"$BM" wait fxhost --since "$seq" --regex 'Water flow[[:space:]]+Through text' --timeout 5000 >/dev/null || fail "Water flow Through text"
+[ "$("$BM" config get zone1-fx-flow)" = "porous" ] || fail "zone1-fx-flow porous not saved"
+seq="$("$BM" send fxhost --seq -k Right)"
+"$BM" wait fxhost --since "$seq" --regex 'Water flow[[:space:]]+Across panes' --timeout 5000 >/dev/null || fail "Water flow Across panes"
+[ "$("$BM" config get zone1-fx-flow)" = "zone" ] || fail "zone1-fx-flow zone not saved"
+
+seq="$("$BM" send fxhost --seq --keys "Down Right")"
+"$BM" wait fxhost --since "$seq" --regex 'Drain[[:space:]]+Auto-level' --timeout 5000 >/dev/null || fail "Drain Auto-level"
+[ "$("$BM" config get zone1-fx-drain)" = "overflow" ] || fail "zone1-fx-drain overflow not saved"
+seq="$("$BM" send fxhost --seq -k Right)"
+"$BM" wait fxhost --since "$seq" --regex 'Drain[[:space:]]+Open' --timeout 5000 >/dev/null || fail "Drain Open"
+[ "$("$BM" config get zone1-fx-drain)" = "open" ] || fail "zone1-fx-drain open not saved"
+seq="$("$BM" send fxhost --seq -k Right)"
+"$BM" wait fxhost --since "$seq" --regex 'Drain[[:space:]]+Manual' --timeout 5000 >/dev/null || fail "Drain Manual"
+[ "$("$BM" config get zone1-fx-drain)" = "manual" ] || fail "zone1-fx-drain manual not saved"
+
+seq="$("$BM" send fxhost --seq --keys "Down Space")"
+"$BM" wait fxhost --since "$seq" --regex 'Inhabitants[[:space:]]+Off' --timeout 5000 >/dev/null || fail "Inhabitants Off"
+[ "$("$BM" config get zone1-fx-life)" = "off" ] || fail "zone1-fx-life off not saved"
+seq="$("$BM" send fxhost --seq -k Space)"
+"$BM" wait fxhost --since "$seq" --regex 'Inhabitants[[:space:]]+On' --timeout 5000 >/dev/null || fail "Inhabitants On"
+[ "$("$BM" config get zone1-fx-life)" = "on" ] || fail "zone1-fx-life on not saved"
+
 seq="$("$BM" send fxhost --seq --keys "Down Left")"
 "$BM" wait fxhost --since "$seq" --match disintegrate --timeout 5000 >/dev/null || fail "missing disintegrate preview"
 # At 29%, Aurora runs for about four seconds. A second preview can
 # start immediately from the same row. Escape returns to the menu.
 seq=$("$BM" send fxhost --keys "Right Enter" --seq)
-"$BM" wait fxhost --since "$seq" --match Records --timeout 2000 >/dev/null || fail "Preview did not hide the menu"
+"$BM" wait fxhost --since "$seq" --regex 'Records|Info' --timeout 2000 >/dev/null || fail "Preview did not hide the menu"
 if "$BM" peek fxhost | grep -q "Special effects"; then fail "Menu covered the preview"; fi
 "$BM" wait fxhost --regex 'Active pane +ripple' --timeout 6500 >/dev/null || fail "Preview lost ripple or the menu"
 seq=$("$BM" send fxhost --keys "Left Enter" --seq)
-"$BM" wait fxhost --since "$seq" --match Records --timeout 2000 >/dev/null || fail "Second preview did not start"
+"$BM" wait fxhost --since "$seq" --regex 'Records|Info' --timeout 2000 >/dev/null || fail "Second preview did not start"
 "$BM" send fxhost -k Escape
 "$BM" wait fxhost --match disintegrate --timeout 3000 >/dev/null || fail "Lost preview selection"
 "$BM" peek fxhost | grep -Eq 'Active pane +ripple' || fail "Interrupted preview lost ripple"
@@ -194,6 +242,20 @@ seq=$("$BM" send drainhost --seq --mouse "click,$left,29")
 if "$BM" peek drainhost | grep -q DRAIN; then fail "Drain stayed closed"; fi
 seq=$("$BM" send drainhost --seq --mouse "click,$((left + 6)),29")
 "$BM" wait drainhost --since "$seq" --match DRAIN --timeout 4000 || fail "Drain did not close"
+# Switch Water flow to Per pane across split panes and confirm DRAIN remains operational.
+before_split=$("$BM" ps -q | sort)
+seq=$("$BM" send drainhost --seq -k C-Space -k Enter)
+"$BM" wait drainhost --since "$seq" --match '1D' --timeout 8000 || fail "Split pane for per-pane storm did not open"
+split_pane=$(comm -13 <(printf '%s\n' "$before_split") <("$BM" ps -q | sort))
+"$BM" send drainhost -k C-Space e
+"$BM" wait drainhost --match 'Special effects' --timeout 5000
+"$BM" send drainhost --keys 'Down Down Down Down Down Down Down Right'
+"$BM" wait drainhost --regex 'Water flow +Per pane' --timeout 5000 || fail "Per pane mode did not activate"
+"$BM" send drainhost -k Escape
+"$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain in Per pane mode"
+if [ -n "$split_pane" ]; then
+  "$BM" end "$split_pane" >/dev/null || fail "end split_pane failed"
+fi
 "$BM" send drainhost --text exit -k Enter
 "$BM" wait drainhost --exit --timeout 8000 >/dev/null
 
@@ -205,7 +267,7 @@ seq=$("$BM" send drainhost --seq --mouse "click,$((left + 6)),29")
 
 "$BM" detach --name outer --size 100 30 -- /bin/sh >/dev/null || fail "launch outer shell failed"
 "$BM" send outer --text "$BM shell --name nested /bin/sh" -k Enter >/dev/null || fail "start nested backmux shell failed"
-"$BM" wait outer --match 'Records' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "nested backmux shell did not start"; }
+"$BM" wait outer --regex 'Records|Info' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "nested backmux shell did not start"; }
 
 "$BM" send outer --text "printf '%s_%s\n' ATTACH KEYOK" -k Enter >/dev/null || fail "send key during attach failed"
 "$BM" wait outer --match 'ATTACH_KEYOK' --timeout 5000 >/dev/null || { "$BM" peek outer >&2; fail "key was dropped during attach effect"; }

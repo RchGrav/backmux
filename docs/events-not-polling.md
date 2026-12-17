@@ -21,8 +21,8 @@ found each as described:
 - `src/runtime/inbox.c:231-232`
 - `src/console/broker.c:1480-1483`
 - `src/sandbox/sandbox_linux_net.c:392`
-- `crates/backmux-core/src/ui/mod.rs:75`
-- `crates/backmux-core/src/oauth/tunnel.rs:22`
+- `crates/backmux/src/ui/mod.rs:75`
+- `crates/backmux/src/oauth/tunnel.rs:22`
 
 The other entries are unverified. Each step below checks its entries in the
 code before it changes them.
@@ -61,7 +61,7 @@ Each step is one branch. Each branch adds two kinds of test:
    any of these, with an exact deadline: a descriptor becomes readable, a
    process exits, a file or folder changes, or another thread wakes the
    wait. Linux uses pidfd and inotify; macOS uses kqueue (`EVFILT_PROC`,
-   `EVFILT_VNODE`). Rust gets the same helpers in `crates/backmux-core`.
+   `EVFILT_VNODE`). Rust gets the same helpers in `crates/backmux`.
    Reason: about forty places need the same few waits. One tested helper
    per language keeps them correct, including the order "set up the watch,
    then check the state".
@@ -95,7 +95,7 @@ slices in `src/runtime/linked_held.c`, `src/runtime/shim_relay.c`,
 (mislisted below as `src/viewer/tty.c`), and `src/runtime/remote_connect.c`
 now wait for the exact remaining deadline or an event. Dedicated wakeup
 and idle tests in `tests/test_events_step2.sh`, `tests/shim_oauth_test.c`,
-and `crates/backmux-core` cover the sandbox net bridge, sandbox proxy,
+and `crates/backmux` cover the sandbox net bridge, sandbox proxy,
 `holder.c`, and `shim_relay.c`; the remaining fixed-slice edits in
 `linked_held.c`, `remote_agent.c`, `remote_signin.c`, `remote_connect.c`,
 and `src/term/tty.c` are covered by code review and existing functional
@@ -134,8 +134,8 @@ Still open:
 | Place | Now | Change |
 | --- | --- | --- |
 | `src/sandbox/sandbox_linux_net.c:392` | `poll()` wakes every 250 ms; the signal pipe is already `pfds[0]` | Wait with no timeout. |
-| `crates/backmux-core/src/sandbox/relay.rs:234` | Wakes every 1 s to reach the 5-minute idle limit | Wait for the exact time left. |
-| `crates/backmux-core/src/sandbox/relay.rs:17,104`, `body.rs:22,345` | Each connection wakes every 250 ms to check the allow list | A pipe wakes the connections when the allow list changes. |
+| `crates/backmux/src/sandbox/relay.rs:234` | Wakes every 1 s to reach the 5-minute idle limit | Wait for the exact time left. |
+| `crates/backmux/src/sandbox/relay.rs:17,104`, `body.rs:22,345` | Each connection wakes every 250 ms to check the allow list | A pipe wakes the connections when the allow list changes. |
 | `src/runtime/shim_relay.c:415-422` | Waits at most 1 s even when nothing is due | Wait until the next ping, silence or sign-in deadline. |
 | `src/shim/holder.c:390` | 1 s base timeout; 50 ms limit while draining | No timeout when idle; the exact time left while draining. |
 | `src/link/linked_held.c:150`, `src/runtime/shim_relay.c:234-242`, `src/runtime/remote_agent.c:207-210`, `src/runtime/remote_signin.c:41-53`, `src/viewer/tty.c:135-140`, `src/runtime/remote_connect.c:96-97` | Fixed time slices | The exact time left. |
@@ -152,9 +152,9 @@ Still open:
 | `src/runtime/shell_exec.c:105,127,267` | Walks `/proc` every 500 ms. Proposed: keep the socket open and wait for hang-up. |
 | `src/console/mux.c` export and chat helpers, `src/console/chat.c:1498` | `pread` with `WNOHANG`; a 1 s wait. |
 | `src/runtime/linked_machines.c:432-435` | Sleeps 200 ms between reconnect attempts. |
-| `crates/backmux-core/src/mcp/discovery.rs:336-358` | `try_wait` every 20 ms. |
-| `crates/backmux-core/src/acp/broker.rs:353-371`, `server_spawn.rs:37-67` | `try_wait` every 20 ms at shutdown. |
-| `crates/backmux-core/src/acp/registry_net.rs:160-182` | `try_wait` every 50 ms during a download, with a cancel flag. |
+| `crates/backmux/src/mcp/discovery.rs:336-358` | `try_wait` every 20 ms. |
+| `crates/backmux/src/acp/broker.rs:353-371`, `server_spawn.rs:37-67` | `try_wait` every 20 ms at shutdown. |
+| `crates/backmux/src/acp/registry_net.rs:160-182` | `try_wait` every 50 ms during a download, with a cancel flag. |
 
 ### Table 4: record and file changes
 
@@ -171,7 +171,7 @@ Still open:
 | `src/runtime/remote_cmd.c:97-118`, `src/link/linked_rename.c:51-55` | 50 to 100 ms checks. |
 | `src/console/bus.c:307-308,408-414`, `src/console/mux_share.c:314` | 100 ms and 50 ms checks of `bus/`. |
 | `src/viewer/tty.c:76-78`, `src/viewer/term.c:109` | Follows a recording every 250 ms. |
-| `crates/backmux-core/src/acp/connection/watch.rs` | Implemented. Broker connections wait for socket creation, process exit, cancellation or a deadline. |
+| `crates/backmux/src/acp/connection/watch.rs` | Implemented. Broker connections wait for socket creation, process exit, cancellation or a deadline. |
 
 ### Table 5: requests between terminals, and approvals
 
@@ -188,8 +188,8 @@ Still open:
 | --- | --- |
 | `src/console/broker.c:1480-1483` | Every broker wakes each second. |
 | `src/console/mux.c:268-284,298-310`, `src/console/manager_terminal.c:33` | The terminal wakes every 250 ms or 1 s. The link wait wakes every 20 ms. The FIFO probe also runs on Linux. |
-| `crates/backmux-core/src/ui/mod.rs:75,188` | `backmux interface` wakes every 40 ms to read its message channel. Proposed: a reader thread feeds the channel, and the main loop waits on it. |
-| `crates/backmux-core/src/oauth/tunnel.rs:22,300-328` | The sign-in tunnel accepts connections by checking every 20 ms. |
+| `crates/backmux/src/ui/mod.rs:75,188` | `backmux interface` wakes every 40 ms to read its message channel. Proposed: a reader thread feeds the channel, and the main loop waits on it. |
+| `crates/backmux/src/oauth/tunnel.rs:22,300-328` | The sign-in tunnel accepts connections by checking every 20 ms. |
 | `src/shim/holder.c:354-372` | Every remote process scans for new listening ports every 250 ms. The audit found no event for a new listening port. Proposed: scan only while a sign-in is in progress. |
 
 ### Table 7: tests and scripts
@@ -200,7 +200,7 @@ Still open:
 | `tests/test_backmux.sh:550-595,5647,5815-5947` | Shared wait helpers that check every 50 to 200 ms. |
 | `tests/test_bus.sh`, `test_map.sh`, `test_remote.sh`, `test_layouts.sh`, `test_view_size.sh`, `test_presets.sh`, `test_link.sh`, `test_sandbox_proxy.sh` | Each suite has its own wait helpers that check every 50 to 200 ms. |
 | `tests/test_record.sh:164` (`sleep 4`), `tests/test_chat_name.sh` (`sleep 1`), and others | Fixed sleeps. |
-| `crates/backmux-core/src/acp/mod.rs:84` and the server, agent connection and sandbox unit tests | Checks every 2 ms or more. |
+| `crates/backmux/src/acp/mod.rs:84` and the server, agent connection and sandbox unit tests | Checks every 2 ms or more. |
 | `scripts/recorder_battery.py:177-181`, `scripts/recorder_workloads.py:48-49,91-92` | A flag file checked every 5 to 10 ms. Proposed: a FIFO or a socket pair. |
 
 The tests that fail only under load (branch `fix-test-load-flakes`) may

@@ -37,6 +37,8 @@ static void test_names(void) {
         [FX_SUN] = "sun",
         [FX_FLOCK] = "flock",
         [FX_DUST] = "disintegrate",
+        [FX_FOG] = "fog",
+        [FX_BREEZE] = "breeze",
     };
     for (int k = 0; k < FX_KINDS; k++) {
         const char *name = fx_kind_name((enum fx_kind)k);
@@ -347,7 +349,7 @@ static void test_resize_behavior(void) {
     }
 
     /* Non-per-cell effects follow the new size without failing. */
-    enum fx_kind flex[] = {FX_RIPPLE, FX_STORM, FX_VORTEX, FX_DECRYPT, FX_SAND, FX_SUN, FX_SNOW, FX_FLOCK};
+    enum fx_kind flex[] = {FX_RIPPLE, FX_STORM, FX_VORTEX, FX_DECRYPT, FX_SAND, FX_SUN, FX_SNOW, FX_FLOCK, FX_FOG, FX_BREEZE};
     for (size_t i = 0; i < sizeof(flex) / sizeof(flex[0]); i++) {
         struct fx *f = fx_new(flex[i], 13);
         assert(f != NULL);

@@ -9,8 +9,9 @@
  * the least useful go altogether - so what is left is always whole. */
 struct bar_item {
     char full[176], brief[48];
-    int rank;  /* higher stays longer */
-    int group; /* 0 left, 1 middle, 2 right */
+    int rank;       /* higher stays longer before dropping */
+    int brief_rank; /* higher stays in full form longer before shortening */
+    int group;      /* 0 left, 1 middle, 2 right */
     const struct comp_style *st;
     enum bar_act act;
     bool use_brief, gone;
@@ -27,17 +28,13 @@ static int bar_width(const struct bar_item *it, int n) {
     return w;
 }
 
-static struct fx *world_fx(struct mux *m) {
-    return m->fx ? m->fx->world->fx : NULL;
-}
-
 static void draw_bar(struct mux *m, bool try_drain) {
     int row = m->trows - 1;
     comp_fill(m->comp, row, 0, m->tcols, &ST_BAR);
     struct bar_item it[MUX_BAR_ITEMS];
     int n = 0;
-#define ITEM(g, r, s, a) (memset(&it[n], 0, sizeof(it[n])), it[n].group = (g), it[n].rank = (r), it[n].st = (s), \
-                          it[n].act = (a), &it[n++])
+#define ITEM(g, r, s, a) (memset(&it[n], 0, sizeof(it[n])), it[n].group = (g), it[n].rank = (r), it[n].brief_rank = (r), \
+                          it[n].st = (s), it[n].act = (a), &it[n++])
     struct bar_item *b;
     /* far left: the view's size, " 2x2 " (a click opens the zoom bar);
      * green while the active pane is zoomed. Why always there: the bar
@@ -62,6 +59,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         bool open = chat_visible(m->chat);
         int unread = open ? 0 : chat_unread(m->chat);
         b = ITEM(0, 10, open ? &ST_BTN_CHAT : unread ? &ST_BTN_UNREAD : &ST_BTN_OFF, BA_CHAT);
+        b->brief_rank = 5;
         if (unread) {
             snprintf(b->full, sizeof(b->full), " %s \xe2\x97\x8f%d ", m->me, unread);
             snprintf(b->brief, sizeof(b->brief), " %.8s \xe2\x97\x8f%d ", m->me, unread);
@@ -72,22 +70,21 @@ static void draw_bar(struct mux *m, bool try_drain) {
     }
     if (m->changes) {
         struct bm_changes_bar cb = bm_changes_bar(m->changes);
-        if (cb.total_files > 0 || cb.open || (m->active && m->active->interface)) {
-            const struct comp_style *cst = cb.open ? &ST_BTN_ON : cb.unread_agents ? &ST_BTN_UNREAD : &ST_BTN_OFF;
-            b = ITEM(0, 9, cst, BA_CHANGES);
-            if (cb.unread_agents > 0) {
-                snprintf(b->full, sizeof(b->full), " Changes \xe2\x97\x8f%zu ", cb.total_files);
-                snprintf(b->brief, sizeof(b->brief), " \xce\x94\xe2\x97\x8f%zu ", cb.total_files);
-            } else if (cb.total_files > 0) {
-                snprintf(b->full, sizeof(b->full), " Changes %zu ", cb.total_files);
-                snprintf(b->brief, sizeof(b->brief), " \xce\x94%zu ", cb.total_files);
-            } else {
-                snprintf(b->full, sizeof(b->full), " Changes ");
-                snprintf(b->brief, sizeof(b->brief), " \xce\x94 ");
-            }
+        const struct comp_style *cst = cb.open ? &ST_BTN_ON : cb.unread_agents ? &ST_BTN_UNREAD : &ST_BTN_OFF;
+        b = ITEM(0, 9, cst, BA_CHANGES);
+        if (cb.unread_agents > 0) {
+            snprintf(b->full, sizeof(b->full), " Agents \xe2\x97\x8f%zu ", cb.total_files);
+            snprintf(b->brief, sizeof(b->brief), " A\xe2\x97\x8f%zu ", cb.total_files);
+        } else if (cb.total_agents > 0) {
+            snprintf(b->full, sizeof(b->full), " Agents %zu ", cb.total_agents);
+            snprintf(b->brief, sizeof(b->brief), " A%zu ", cb.total_agents);
+        } else {
+            snprintf(b->full, sizeof(b->full), " Agents ");
+            snprintf(b->brief, sizeof(b->brief), " A ");
         }
     }
     b = ITEM(0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO);
+    b->brief_rank = 7;
     snprintf(b->full, sizeof(b->full), " Info ");
     if (!m->first_run_hint) snprintf(b->brief, sizeof(b->brief), " i ");
     /* Where the view is, pinned next to Info so changing windows or load
@@ -143,6 +140,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     }
     /* the Record Manager: highlighted while it is open */
     b = ITEM(2, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS);
+    b->brief_rank = 8;
     snprintf(b->full, sizeof(b->full), " Records ");
     if (!m->first_run_hint) snprintf(b->brief, sizeof(b->brief), " R ");
     /* right: the toggles that act on the focused pane, help, the machine */
@@ -170,6 +168,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     }
     if (!m->first_run_hint && m->sys_total) {
         b = ITEM(2, 5, &ST_BAR, BA_NONE);
+        b->brief_rank = 4;
         if (m->sys_cpu >= 0) snprintf(b->brief, sizeof(b->brief), "%3d%%", m->sys_cpu);
         else snprintf(b->brief, sizeof(b->brief), "  --");
         memcpy(b->full, "CPU ", 4);
@@ -180,6 +179,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         mux_human_bytes(m->mem_used, used, sizeof(used));
         mux_human_bytes(m->mem_total, total, sizeof(total));
         b = ITEM(2, 5, &ST_BAR, BA_NONE);
+        b->brief_rank = 4;
         snprintf(b->full, sizeof(b->full), "MEM %4s/%s", used, total);
         snprintf(b->brief, sizeof(b->brief), "%4s", used);
     }
@@ -193,7 +193,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     /* fit: short forms first, least useful first; then drop the least useful */
     for (int rank = 0; rank <= 12 && bar_width(it, n) > m->tcols; rank++)
         for (int i = 0; i < n && bar_width(it, n) > m->tcols; i++)
-            if (it[i].rank == rank && it[i].brief[0]) it[i].use_brief = true;
+            if (it[i].brief_rank == rank && it[i].brief[0]) it[i].use_brief = true;
     for (int rank = 0; rank <= 12 && bar_width(it, n) > m->tcols; rank++)
         for (int i = n - 1; i >= 0 && bar_width(it, n) > m->tcols; i--)
             if (it[i].rank == rank) it[i].gone = true;
@@ -210,7 +210,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         int left = 1;
         for (struct bar_item *a = it; a < drain; a++)
             if (!a->gone) left += 1 + mux_text_cols(a->use_brief ? a->brief : a->full);
-        if (!fx_drain(world_fx(m), left, false, NULL)) {
+        if (!mux_fx_drain(m, left, false)) {
             draw_bar(m, false);
             return;
         }
@@ -236,7 +236,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         int g = it[i].group, w = mux_text_cols(t);
         if (it[i].act == BA_DRAIN) {
             struct backmux_cell cells[BM_DRAIN_WIDTH];
-            fx_drain_cells(world_fx(m), cells);
+            mux_fx_drain_cells(m, cells);
             struct backmux_snapshot bar = {.rows = 1, .cols = BM_DRAIN_WIDTH, .cells = cells};
             comp_blit(m->comp, &bar, row, x[g], 1, w);
         } else mux_put(m, row, x[g], w, t, it[i].st);
@@ -247,7 +247,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
 }
 
 void mux_draw_bar(struct mux *m, bool effects) {
-    draw_bar(m, effects && m->fx && world_fx(m) && m->fx->world->kind == FX_STORM);
+    draw_bar(m, effects && mux_fx_has_storm(m));
 }
 
 /* A button on the bar: what its key does. */
@@ -258,7 +258,7 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
     switch (act) {
     case BA_DRAIN:
         for (int i = 0; i < m->nhits; i++)
-            if (m->hits[i].act == BA_DRAIN) fx_drain(world_fx(m), m->hits[i].x0, true, NULL);
+            if (m->hits[i].act == BA_DRAIN) mux_fx_drain(m, m->hits[i].x0, true);
         return;
     case BA_TTY: case BA_SCROLL: case BA_ENDED:
         m->fl = FL_NONE;
@@ -271,7 +271,7 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
         else mux_chat_key_pressed(m);
         return;
     case BA_CHANGES:
-        mux_changes_toggle(m);
+        mux_agents_toggle(m);
         return;
     case BA_STOP_VIEW: (void)mux_command(m, 'V'); return;
     case BA_INFO: (void)mux_command(m, 'i'); return;

@@ -1,5 +1,5 @@
 //! Borrow the native log decoder for a bounded visit to a local log.
-use backmux_core::api::{LogSink, LogSnapshot, ProcessRef};
+use backmux::api::{LogSink, LogSnapshot, ProcessRef};
 use libc::{c_char, c_int, c_void};
 use std::{
     any::Any,

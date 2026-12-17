@@ -1,5 +1,10 @@
 # ACP compatibility on Linux
 
+For results on Venice and OpenRouter, see the [16 December harness tests](acp-harnesses-20261216.md).
+The tables below describe the earlier build and its adapter settings.
+
+## 13 December 2026
+
 Backmux tested 47 locally installed registry entries on 2026-12-13.
 All 47 initialized ACP. Of these, 37 advertised listing and 43 advertised loading.
 A capability advertisement does not show that a session operation succeeded.

@@ -1,5 +1,5 @@
 use super::*;
-use backmux_core::api::{EditedRecord, LaunchSetting, ProcessRef, RecordEdit};
+use backmux::api::{EditedRecord, LaunchSetting, ProcessRef, RecordEdit};
 
 #[repr(C)]
 struct Fields {

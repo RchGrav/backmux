@@ -1,5 +1,5 @@
 //! The store borrows these helpers during launch and record replacement.
-use backmux_core::api::{Completion, ExecutionId};
+use backmux::api::{Completion, ExecutionId};
 use libc::{c_char, c_int};
 use std::ffi::CStr;
 

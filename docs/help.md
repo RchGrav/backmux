@@ -13,11 +13,14 @@ throughout, and apply the product-language rules in [AGENTS.md](../AGENTS.md).
 | Surface | Source | Rendering |
 | --- | --- | --- |
 | `backmux help`, `-h`, `--help` | [overview.txt](../src/cli/help/overview.txt) for a person; [operator.txt](../src/cli/help/operator.txt) for an operator agent (`BACKMUX_ROLE=operator`); [tasks/index.txt](../src/cli/help/tasks/index.txt) for a worker agent | `backmux_usage` in [runtime/commands.c](../src/runtime/commands.c) adds the version banner to the person's page; `backmux help operator` opens the operator page directly. |
-| `help all`: the index | [index.txt](../src/cli/help/index.txt) | `backmux_show_help_for` in [cli/specs.c](../src/cli/specs.c) lists commands and topics for every reader. |
+| Topic index | [topics.txt](../src/cli/help/topics.txt) and [index.txt](../src/cli/help/index.txt) | `help all` groups names by task. `help --full all` adds command descriptions. |
+| Search | [search.rs](../crates/backmux-app/src/help/search.rs) | `help search <words>` matches names, descriptions and page text. It returns up to four topics. `help agents <words>` limits the search to agent tasks. |
 | Agent tasks | [tasks/](../src/cli/help/tasks/) | `help agents` (the index) and `help assist`, `look`, `drive`, `reply`, `replies`, `test`, `serve`, `job`, `delegate`, `check`, `cleanup`. |
 | Task guides and command aliases | [guides/](../src/cli/help/guides/) | `help install`, `tui`, `share`, `messaging`, `service`, `panes`, and `aliases`. |
 | One command | [commands/](../src/cli/help/commands/) | `help COMMAND` or `COMMAND --help`; aliases share the canonical page. |
-| Keys: `help keys` and the Ctrl-Space ? panel | [keys/](../src/cli/help/keys/) | `help keys` prints the pages in order; [console/mux_help.c](../src/console/mux_help.c) draws the panel from `keys/prefix`, `keys/playback`, `keys/scrollback`, `keys/windows`, or `keys/terminal` (`?` in the Window Panel or Terminal zones), so the panel and the page cannot disagree. A line at the margin is a section; an indented line is a key, two or more spaces, then what it does. |
+| Provider keys | [menus/keys.txt](../src/cli/help/menus/keys.txt) | `help keys` gives the commands to save an OpenRouter or Venice key and links to keyboard help. |
+| Terminal keyboard shortcuts | [menus/keyboard.txt](../src/cli/help/menus/keyboard.txt) and [keys/](../src/cli/help/keys/) | `help keyboard` lists shortcuts by task. `help prefix`, `playback`, `scrollback`, `windows` and `zones` share text with [mux_help.c](../src/console/mux_help.c). `help --full keys` prints the combined reference. |
+| Interface keyboard shortcuts | [interface-keyboard.txt](../src/cli/help/keys/interface-keyboard.txt) | `help interface-keys`, the interface command `/help keys` and the `?` panel use this file. [build.rs](../crates/backmux/build.rs) generates the rows used by the panel. |
 | Additional examples and background | [extra/](../src/cli/help/extra/) | `help examples` and `help features`, listed by `help help`. |
 
 [scripts/gen_help.sh](../scripts/gen_help.sh) compiles the text pages into `gen/help_text.c` by default.
@@ -36,20 +39,15 @@ Adding a command requires its parser row, dispatch, canonical help page,
 and a line in `index.txt`. An alias is named on its canonical command's
 page, and the help test fails for one that is not.
 
-No command prints every page in one text. `backmux manual` did (49 KB:
-the reference pages, every command page, the alias tables and the
-examples) and was removed on 2026-11-28. Why: agents ran it by reflex for
-a task that one page covered, and the dump cost a smaller agent a large
-share of its context; no assigned task needs all of it. Nothing it
-printed is lost: every page is still `help PAGE`, `help all` lists them,
-command aliases are on their commands' pages, and topic aliases are on
-`help help`. A person who wants the long read has the same pages as
-plain text under [src/cli/help/](../src/cli/help/).
+Keep the topic index short. Link each topic to the relevant command, mode
+or task. Search ranks exact words above prefixes and close spellings.
+It displays the matching command and a short description. For example,
+`backmux help search copy text` includes the scrollback reference.
 
 ## Page shapes and notation
 
 - **Command pages:** the usage line(s), a blank line, then one purpose
-  line that is word for word the command's line in `help all`
+  line that is word for word the command's line in `help --full all`
   ([index.txt](../src/cli/help/index.txt)), then the details. Why: a reader
   always knows where to look, and the help test fails if the index and a
   page disagree.
@@ -78,7 +76,7 @@ Agents, and Process Management. Both agent views use these sections. The
 orchestration section tells an outside agent how to run an inbox monitor.
 The inside version explains direct delivery to the harness. A caller with no
 detected harness sees the regular overview and can open `backmux help agents`.
-Both views link to the complete command and topic index at `backmux help all`.
+Both views link to the compact topic index at `backmux help all`.
 
 [runtime/help_reader.c](../src/runtime/help_reader.c) works out the
 reader, reading only (help never makes an inbox, a record, or a directory):

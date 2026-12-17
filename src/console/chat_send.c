@@ -7,7 +7,7 @@
 #include "backmux/console_internal.h"
 #include "chat_send.h"
 #include "backmux/store.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 
 static void hex_into(char *out, const char *s, size_t n) {
     static const char hx[] = "0123456789abcdef";

@@ -2,7 +2,7 @@
 Keys are how a person works the panes; an agent drives processes with
 commands instead. Its tasks: backmux help.
 [person]
-backmux help keys - every key in an attached terminal
+Keyboard shortcuts in an attached terminal
 
 Press Ctrl-Space, release it, then the key: Ctrl-Space ] means that, and
 Ctrl-x means hold both. Ctrl-Space twice sends one Ctrl-Space to the

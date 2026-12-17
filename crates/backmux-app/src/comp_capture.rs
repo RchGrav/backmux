@@ -20,14 +20,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Mutex;
 
-use backmux_core::th::rec::mouse::MouseStep;
-use backmux_core::th::rec::recorder::CellIn;
-use backmux_core::th::rec::save::FileRecorder;
-use backmux_core::th::rec::stream::{
+use backmux::th::rec::mouse::MouseStep;
+use backmux::th::rec::recorder::CellIn;
+use backmux::th::rec::save::FileRecorder;
+use backmux::th::rec::stream::{
     encode_packet, MouseLink, StreamHost, StreamPacket, Subscriber, CAP_COMPOSITOR,
     CAP_COMPOSITOR_NO_FX, CAP_INPUT_KEYS, CAP_INPUT_MOUSE, CAP_RESIZE,
 };
-use backmux_core::th::SECOND_NS;
+use backmux::th::SECOND_NS;
 use libc::{c_char, c_int, c_void};
 
 const SESSION_UNSET: i32 = -1;
@@ -324,13 +324,13 @@ impl CompositorCapture {
     pub fn on_frame(
         &mut self,
         with_fx: bool,
-        rows: u16,
-        cols: u16,
+        size: (u16, u16),
         cells: &[BackmuxCell],
         cursor: (u16, u16),
         cursor_flags: u8,
         title: &str,
     ) {
+        let (rows, cols) = size;
         let want_fx = match self.mode {
             CaptureMode::Off => return,
             CaptureMode::GuiNoFx => false,

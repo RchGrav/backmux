@@ -1,5 +1,5 @@
 use super::*;
-use backmux_core::api::MessageRoute;
+use backmux::api::MessageRoute;
 
 #[repr(C)]
 struct Route {

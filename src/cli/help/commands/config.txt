@@ -3,14 +3,66 @@ usage: backmux config get <setting>
        backmux config unset <setting>
 settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           slide on|off, autokey on|off, agent-features on|off,
-          default-agent <id>, default-policy <name>, editor <cmd>,
+          default-agent <id>|profile:<name>, default-policy <name>,
+          editor <cmd>,
           start shell|interface,
           wizard done|skipped, export-crt on|off, export-dest <dir>,
           export-speed <n>, export-font-size fit|8..128,
           export-autoplay on|off, export-loop on|off,
           export-controls 0..127, fx on|off, fx-speed 20..500,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
-          fx-tui on|off, fx-weather on|off,
+          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
+          fx-drain manual|overflow|open, fx-life on|off,
+          fx-location auto|off|LAT,LON, fx-bg #RRGGBB
+
+Change your defaults
+
+Backmux stores your defaults in
+~/.config/backmux/config.
+If the setting is unset, config get exits
+with status 1 and describes the default.
+
+  detach-size <cols> <rows>
+    Set the default size for new detached
+    terminals. You can also pass the value
+    from config get as one argument, such
+    as "100 30".
+    Precedence: --size, detach-size, invoking terminal size, then 80 24.
+    Foreground launches ignore this setting. Existing processes retain
+    their size; use backmux resize to change it.
+
+  chat-name <name>
+    Your chat name, shared by your terminals. Setting it renames your chat
+    name at once in every open terminal (so does a right-click on it on
+    the bar); messages sent to the old name still arrive until the
+    terminal ends. A name that a process or another chat name has is
+    refused (exit 11). With no chat name yet, this is the name the first
+    one gets; if it is unset or taken then, Backmux generates a name.
+    If saving fails after a rename, the
+    active name stays changed. Run config
+    set chat-name again to save it.
+    Linked machines share one chat name: backmux remote link takes the
+    other machine's, and a rename on one machine is made on the machines
+    linked to it.
+
+  agents NAME...
+    Add terminal program names that Chat accepts for agent input.
+    Backmux also recognizes built-in harnesses. Cached registry entries
+    help identify programs. A registry match alone does not enable input.
+    Launching with --agent adds a name. Setting agents replaces the
+    additional names. ACP discovery uses its own registry.
+
+  slide on|off, autokey on|off, agent-features on|off,
+          default-agent <id>|profile:<name>, default-policy <name>,
+          editor <cmd>,
+          start shell|interface,
+          wizard done|skipped, export-crt on|off, export-dest <dir>,
+          export-speed <n>, export-font-size fit|8..128,
+          export-autoplay on|off, export-loop on|off,
+          export-controls 0..127, fx on|off, fx-speed 20..500,
+          fx-attach on|off, fx-detach on|off, fx-kill on|off,
+          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
+          fx-drain manual|overflow|open, fx-life on|off,
           fx-location auto|off|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
@@ -65,11 +117,14 @@ with status 1 and describes the default.
     and /acp, the status line says no agents, and plain text in the input
     gets a notice. The rest of Backmux is unchanged in this build.
 
-  default-agent <id>
-    ACP registry agent ID started or attached when backmux interface
-    starts an agent. Accepts lowercase letters, digits, and hyphens
-    (1-64 characters), or an empty string to clear. Set in first-run
-    setup, /wizard, or with /agent default <id>.
+  default-agent <id>|profile:<name>
+    Choose the global agent for new Backmux interfaces. Use a registry
+    ID or a saved agent profile, for example profile:reviewer.
+    Registry IDs accept lowercase letters, digits and hyphens. Profile
+    names also accept uppercase letters, underscores and periods.
+    Both allow 1 to 64 characters. Use backmux config unset default-agent
+    to clear the selection. Existing sessions keep running.
+    Press Ctrl-Space A to manage the global agent in the Agents panel.
 
   default-policy <name>
     Policy applied to interface agent launches when --policy is not
@@ -122,11 +177,12 @@ with status 1 and describes the default.
     crt=64.
 
   Zone settings
-    Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui or
-    fx-weather with zone1- through zone9- to override the shared setting.
-    For example, backmux config set zone3-fx-weather off turns off
-    automatic weather in zone 3. The menu saves changes for this zone.
-    Use backmux config unset zone3-fx-weather to restore the shared value.
+    Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui,
+    fx-weather, fx-flow, fx-drain or fx-life with zone1- through zone9-
+    to override the shared setting. For example, backmux config set
+    zone3-fx-weather off turns off automatic weather in zone 3. The menu
+    saves changes for this zone. Use backmux config unset
+    zone3-fx-weather to restore the shared value.
 
   fx on|off
     Whether special console visual effects are enabled (off when unset).
@@ -162,6 +218,25 @@ with status 1 and describes the default.
   fx-weather on|off
     Show one sky across the console while fx is on. Weather defaults
     to on. The Effects menu shows the light and weather conditions.
+
+  fx-flow zone|pane|porous
+    Set how storm water moves across panes and text. Set zone to let
+    water spill across panes and cascade down ledges. Backmux uses zone
+    when fx-flow is unset. Set pane to contain water inside each pane.
+    Set porous to let water seep slowly through submerged text lines.
+
+  fx-drain manual|overflow|open
+    Set how floor outlets drain standing water. Set manual to drain only
+    while DRAIN is open on the bottom bar. Backmux uses manual when
+    fx-drain is unset. Set overflow to drain automatically when water
+    rises past one third of the basin height. Set open to drain water
+    continuously.
+
+  fx-life on|off
+    Show wildlife inhabitants in weather and active-pane scenes while fx
+    is on. Backmux enables fx-life when the setting is unset. Fish and
+    ducks appear in calm water. Gulls, sparrows, bats or fireflies appear
+    when daylight and weather fit.
 
   fx-location auto|off|LAT,LON
     With effects and Weather on, auto estimates the console host's

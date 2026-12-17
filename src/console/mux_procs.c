@@ -182,6 +182,8 @@ static int count_cb(const char *id, const char *path, struct backmux_run_record 
 void mux_refresh_stats(struct mux *m) {
     if (m->now < m->next_stats) return;
     m->next_stats = m->now + MUX_STATS_MS;
+    int prev_tty = m->n_tty, prev_scroll = m->n_scroll, prev_ended = m->n_ended, prev_cpu = m->sys_cpu;
+    uint64_t prev_rec = m->recording_bytes, prev_mem = m->mem_used;
     m->n_tty = m->n_scroll = m->n_ended = 0;
     char boot[128];
     struct count_walk w = {.m = m, .boot_id = backmux_boot_id_or_null(boot)};
@@ -209,7 +211,9 @@ void mux_refresh_stats(struct mux *m) {
             mux_pane_identify(m, m->base[i]);
             mux_pane_load(m->base[i], m->now);
         }
-    m->dirty = true;
+    if (m->n_tty != prev_tty || m->n_scroll != prev_scroll || m->n_ended != prev_ended ||
+        m->sys_cpu != prev_cpu || m->recording_bytes != prev_rec || m->mem_used != prev_mem)
+        m->dirty = true;
 }
 
 /* A process as a pane, by its record's console - not placed yet. NULL

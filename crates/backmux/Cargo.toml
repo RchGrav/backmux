@@ -1,0 +1,40 @@
+[package]
+name = "backmux"
+version = "0.1.0"
+edition = "2021"
+description = "Backmux Rust library: application API, ACP and MCP brokers, encrypted secrets vault, secret masker, and interface."
+publish = false
+
+[lib]
+name = "backmux"
+# rlib for Rust callers and unit tests; staticlib for linking into the C binary.
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+aho-corasick = "1"
+base64 = "0.23"
+chacha20poly1305 = "0.10"
+crossterm = "0.28"
+hkdf = "0.12"
+libc = "0.2"
+rand = "0.8"
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shlex = "2"
+sha2 = "0.10"
+signal-hook = "0.3"
+zeroize = { version = "1.8", features = ["derive"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+axum = { version = "0.8", default-features = false, features = ["http1","tokio","json"] }
+tokio = {version="1", features=["rt-multi-thread","net","io-util","sync","time","macros"]}
+reqwest = {version="0.13",default-features=false,features=["rustls","stream","json"]}
+futures-util = "0.3"
+async-stream = "0.3"
+tempfile = "3"
+th = { package = "libth", path = "../libth" }
+unicode-width = "0.2"
+
+[target.'cfg(not(target_has_atomic = "64"))'.dependencies]
+portable-atomic = "1"

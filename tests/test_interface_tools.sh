@@ -63,8 +63,10 @@ expect ui-a 'idle · no agent'
 expect ui-a 'idle · controller'
 "$BM" detach --name ui-b --size 80 24 -- "$BM" interface >/dev/null || fail "detach ui-b failed"
 expect ui-b 'idle · no agent'
-"$BM" send ui-b '/agent' --enter || fail "send /agent to ui-b failed"
-expect ui-b 'idle · watching'
+broker_id="$("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { print $1; exit }')"
+[ -n "$broker_id" ] || fail "fake broker missing for ui-b"
+"$BM" send ui-b "/agent $broker_id" --enter || fail "send /agent to ui-b failed"
+expect ui-b 'idle · read-only'
 
 # 2. The turn: the completed read tool call, its folded output, the plan, and
 # the permission box with both options.
@@ -82,7 +84,7 @@ grep -q 'Alt+2  Reject' <<<"$screen" || fail "option 2 missing: $screen"
 grep -q 'waiting for you (1) · controller' <<<"$screen" || fail "status missing: $screen"
 
 # 3. The watching pane waits for the controller and shows no box.
-expect ui-b "waiting for tester's interface · watching"
+expect ui-b "waiting for tester's interface · read-only"
 "$BM" peek ui-b | grep -q 'Permission request' && fail "watching pane shows a box: $("$BM" peek ui-b)"
 
 # 4. Input keeps focus: plain 'x', '2', and Esc do NOT answer; Alt+2 rejects; the turn ends.
@@ -102,7 +104,7 @@ grep -q '☑ Remove the build folder' <<<"$screen" || fail "printed plan missing
 grep -q '^> x2' <<<"$screen" || fail "input text lost after permission answered: $screen"
 grep -q 'Permission request' <<<"$screen" && fail "box still open: $screen"
 expect ui-b "tester's interface answered a permission request: reject-once."
-expect ui-b 'idle · watching'
+expect ui-b 'idle · read-only'
 
 # 5. Ctrl-O opens the detailed transcript with both earlier and latest tool inputs/outputs.
 "$BM" send ui-a -k C-u || fail "send C-u failed"

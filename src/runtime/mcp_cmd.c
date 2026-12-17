@@ -4,12 +4,12 @@
 #include "backmux/store.h"
 #include "backmux/platform.h"
 #include "backmux/runtime.h"
-#include "backmux_core.h"
+#include "backmux_ffi.h"
 #include "backmux/app.h"
 #include <signal.h>
 
 /* runtime/mcp_cmd.c - backmux mcp add|ls|rm and Rust MCP broker mode
- * (--broker / --session / --expose), delegating to backmux-core. */
+ * (--broker / --session / --expose), delegating to crate `backmux`. */
 
 static const char mcp_usage[] =
     "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control]\n"
