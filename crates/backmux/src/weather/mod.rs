@@ -248,6 +248,7 @@ impl Pool {
         self.fall_speed.resize(w * h, 0.);
         self.clear_overlay();
         if self.drain_mode == DrainMode::Soil && self.first == h && self.parcels.is_empty() {
+            self.damp_spots(solid);
             self.soil(solid);
             self.draining = false;
             return;
@@ -460,7 +461,9 @@ impl Pool {
         }
 
         // 4. Advance airborne parabolic waterfall parcels.
+        let absorbed = self.ground.absorbed;
         self.advance_parcels(solid);
+        budget -= self.ground.absorbed - absorbed;
 
         // 5. Equalize 2D hydrostatic pressure across submerged channels (U-tubes)
         //    and refill underwater cavities under scrolled text.
@@ -470,6 +473,7 @@ impl Pool {
         self.level(solid);
 
         self.balance(solid, budget);
+        self.damp_spots(solid);
         if self.drain_mode == DrainMode::Soil {
             self.soil(solid);
         }

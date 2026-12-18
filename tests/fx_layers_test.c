@@ -132,6 +132,43 @@ static void reported_rainfall(void) {
     }
 }
 
+static void rainfall_on_dry_ground(void) {
+    enum { ROWS = 8, COLS = 24 };
+    struct backmux_cell cells[ROWS * COLS];
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells}, out;
+    for (int i = 0; i < ROWS * COLS; i++)
+        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .bg = {26,27,28}};
+    const char *settings[] = {"drizzle", "light", "moderate", "heavy", "torrent"};
+    double previous = 0;
+    for (int k = 0; k < 5; k++) {
+        struct fx *f = start(FX_STORM);
+        fx_set_rain(f, bm_rain_index(settings[k]));
+        int spots = 0;
+        for (int t = 0; t <= 1800; t += 3) {
+            assert(!fx_draw(f, &in, NULL, &out, t * FX_STEP_MS));
+            if (t == 900) {
+                // Compare accumulation before the smallest pane fills.
+                double water = fx_test_volume(f);
+                if (k >= 2) assert(water > previous + COLS * 4);
+                assert(fabs(fx_test_balance(f)) < 0.001);
+                previous = water;
+            }
+            if (k < 2 && t > 300) {
+                for (int i = (ROWS-1)*COLS; i < ROWS*COLS; i++) {
+                    assert(!memcmp(cells[i].bg, out.cells[i].bg, 3));
+                    spots += out.cells[i].ch > 0x2800;
+                }
+            }
+            free(out.cells);
+        }
+        double amount = fx_test_volume(f);
+        if (k < 2) assert(spots > 500 && amount < COLS);
+        if (k == 4) assert(amount > 0.98 * ROWS * COLS * 8);
+        if (k < 4) assert(fabs(fx_test_balance(f)) < 0.001);
+        fx_free(f);
+    }
+}
+
 static void rain_on_soil(void) {
     struct backmux_cell cells[W * H];
     struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out;
@@ -402,6 +439,7 @@ void test_effect_layers(void) {
     pan_behind_text();
     steady_drain_button();
     ocean_behind_prompt();
+    rainfall_on_dry_ground();
     rain_on_soil();
     reported_rainfall();
     drain_under_prompt_rules();

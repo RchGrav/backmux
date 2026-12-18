@@ -348,7 +348,8 @@ A west wind carries drops to the right.
 Click Effects (FX in a narrow console) on the bottom bar to open
 the Effects menu. Ctrl-Space e opens it from the keyboard.
 
-When rain stops, Manual keeps water in the console until you open DRAIN
+Drizzle and Light leave damp dots on a dry floor. Moderate and heavier
+rain can fill the console. Manual keeps standing water until you open DRAIN
 beside the two maps on the bottom bar. Click anywhere in that seven-column
 opening marked OPEN to keep the remaining water. Auto-level drains
 water above 28% of basin height (at least two rows). Open

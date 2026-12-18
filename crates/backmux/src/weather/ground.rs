@@ -17,7 +17,8 @@ struct Patch {
 #[derive(Default)]
 pub(super) struct Ground {
     patches: Vec<Patch>,
-    absorbed: f64,
+    pub(super) absorbed: f64,
+    damp: Vec<u8>,
     pub light: f32,
     pub rain: f32,
 }
@@ -33,6 +34,46 @@ fn seed(i: usize) -> u32 {
 }
 
 impl Pool {
+    fn light_rain(&self) -> bool {
+        self.ocean.is_none() && self.ground.rain > 0. && self.ground.rain <= super::rain::LIGHT
+    }
+
+    /// On a dry floor, drizzle leaves a damp spot. Only newly arrived
+    /// water can soak in here. A change in intensity cannot empty a pool.
+    pub(super) fn wet_floor(&mut self, row: usize, x: usize, amount: f32) -> bool {
+        if row + 1 != self.h || !self.light_rain() || self.depth[row * self.w + x] > 0.01 {
+            return false;
+        }
+        self.ground.damp.resize(self.w, 0);
+        let spot = &mut self.ground.damp[x];
+        *spot = spot.saturating_add((amount * 96.).ceil() as u8);
+        self.ground.absorbed += f64::from(amount);
+        true
+    }
+
+    pub(super) fn damp_spots(&mut self, solid: &[u8]) {
+        if !self.light_rain() {
+            self.ground.damp.clear();
+            return;
+        }
+        let base = (self.h - 1) * self.w;
+        for x in 0..self.w.min(self.ground.damp.len()) {
+            let wet = self.ground.damp[x];
+            if wet == 0 {
+                continue;
+            }
+            self.ground.damp[x] -= 1;
+            if solid[(base + x) / 2] == 0 && self.depth[base + x] < 0.1 {
+                self.plot_wfx(
+                    x as i32,
+                    (self.h * 4 - 1) as i32,
+                    super::waterfall::WFX_STREAM,
+                    wet.saturating_mul(2),
+                );
+            }
+        }
+    }
+
     pub(super) fn soil(&mut self, solid: &[u8]) {
         let base = (self.h - 1) * self.w;
         let soil = &mut self.ground;
@@ -142,6 +183,30 @@ mod tests {
             drain_mode: DrainMode::Soil,
             ..Pool::default()
         }
+    }
+
+    #[test]
+    fn drizzle_marks_dry_ground_and_cannot_remove_a_standing_pool() {
+        let mut p = Pool::default();
+        p.ground.rain = super::super::rain::DRIZZLE;
+        let mask = [0; 48];
+        p.step(24, 4, &mask);
+        p.rain_impact(3, 4, 1., 1.);
+        p.step(24, 4, &mask);
+        assert_ne!(p.fx_dots[38], 0);
+        assert_eq!(p.ground.absorbed, 1.);
+        assert_eq!(p.volume(), 0.);
+        for _ in 0..100 {
+            p.step(24, 4, &mask);
+        }
+        assert_eq!(p.fx_dots[38], 0);
+        for x in 0..24 {
+            p.add(3, x, 2.);
+        }
+        p.rain_impact(3, 4, 1., 1.);
+        p.step(24, 4, &mask);
+        assert_eq!(p.ground.absorbed, 1.);
+        assert!((p.volume() - 49.).abs() < 0.001);
     }
 
     #[test]

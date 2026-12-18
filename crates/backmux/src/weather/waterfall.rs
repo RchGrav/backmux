@@ -142,7 +142,9 @@ impl Pool {
                 }
             }
         }
-        self.impact(row, x, landed, speed);
+        if !self.wet_floor(row, x, landed) {
+            self.impact(row, x, landed, speed);
+        }
     }
 
     pub(super) fn spawn_parcel(&mut self, x: f32, y: f32, vx: f32, vy: f32, volume: f32) -> bool {
@@ -361,6 +363,9 @@ impl Pool {
         vy: f32,
     ) {
         let (w, h) = (self.w, self.h);
+        if self.wet_floor(iy, ix, volume) {
+            return;
+        }
         let incoming = volume;
         // Deposit volume upward from `(ix, iy)` first, then immediate neighbors if saturated.
         for y in (0..=iy.min(h - 1)).rev() {

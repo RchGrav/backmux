@@ -236,7 +236,8 @@ with status 1 and describes the default.
     and bars can drip. Set porous to start seepage immediately.
 
   fx-drain manual|overflow|open|soil
-    Set how floor outlets drain standing water. Set manual to drain only
+    Drizzle and Light leave damp spots on dry ground. Set how floor
+    outlets drain standing water. Set manual to drain only
     while DRAIN is open on the bottom bar. Backmux uses manual when
     fx-drain is unset. Set overflow to drain automatically when water
     rises above 28% of the basin height. Set open to drain water

@@ -86,7 +86,10 @@ Each droplet holds its share until it lands. Only settled water contributes to p
 The solver carries fractional depth through flow, seepage and resizing.
 It reconciles the samples against a double-precision volume each step and carries sub-sample roundoff forward.
 Water above the available capacity spills out, including after a resize.
-Manual retains water until you open DRAIN. Soil adds infiltration at the floor.
+On a dry floor, Drizzle and Light leave damp dots that fade as the ground
+absorbs the drops. Moderate, Heavy and Torrential build a pool. Manual holds
+standing water until you open DRAIN, even if you turn the rain down.
+Soil also absorbs standing water at the floor.
 Each half-column takes up to 0.018 dots per step when dry and 0.006 when saturated.
 Light rain averages 0.0044 dots per half-column per step. Torrential rain averages 0.022.
 The difference determines whether puddles shrink or grow. These are simulation units.
