@@ -147,6 +147,7 @@ impl Config {
                     link("operation.cancel", "operation", json!({"id":"data.id"}));
                 }
             }
+            "project.current" => link("history.list", "history", json!({})),
             "history.list" => {
                 for action in ["history.read", "history.context"] {
                     link(action, "history", json!({"session":"data.sessions[].id"}));

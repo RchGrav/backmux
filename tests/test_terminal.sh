@@ -526,6 +526,17 @@ PY
     "$b" send "view-$name" --text "$begin" || return 1
     "$b" send "view-$name" --text "Hi$end"$'\026' --enter || return 1
     "$b" wait "app-$name" --match "DATA ${text}16 END" --timeout 5000 || return 1
+    # The first paste must return the keyboard to the pane. Check that
+    # the next digit reaches the program instead of selecting a window.
+    local key digit=0
+    for key in Up w t Z m; do
+      digit=$((digit + 1))
+      "$b" send "view-$name" -k C-Space -k "$key" || return 1
+      "$b" send "view-$name" --text "$begin" || return 1
+      "$b" send "view-$name" --text "$end$digit" --enter || return 1
+      "$b" wait "app-$name" --match "DATA ${expected}3$digit END" --timeout 5000 ||
+        { "$b" peek "app-$name" --ruler >&2; return 1; }
+    done
     "$b" end "view-$name" "app-$name" >/dev/null 2>&1 || true
   done
 }

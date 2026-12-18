@@ -794,6 +794,8 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
     if (previous) r.initial = previous->initial;
     else backmux_record_initial_launch(&r, recipe_argc, recipe_argv, observed_cwd);
 
+    r.has_acp_broker = r.acp_broker = backmux_argv_is_acp_broker(recipe_argc, recipe_argv);
+    bm_project_scope(observed_cwd, r.acp_broker ? recipe_argc : 0, recipe_argv, r.project_scope, sizeof(r.project_scope));
     char record_path[BACKMUX_PATH_MAX] = {0};
 #ifdef BACKMUX_TESTING
     if (getenv("BACKMUX_TEST_FAIL_RECORD_WRITE")) {
@@ -812,10 +814,6 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             backmux_record_continue(&r, &cur);
             backmux_free_run_record(&cur);
         }
-    }
-    if (backmux_argv_is_acp_broker(recipe_argc, recipe_argv)) {
-        r.acp_broker = true;
-        r.has_acp_broker = true;
     }
     int write_rc = backmux_write_record_atomic(store->record_dir, &r, recipe_argc, recipe_argv,
                                             record_path, sizeof(record_path));

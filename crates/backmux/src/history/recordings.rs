@@ -55,6 +55,9 @@ impl Catalog<'_> {
                 else {
                     continue;
                 };
+                if !self.matches_record(Path::new(cwd), &rec) {
+                    continue;
+                }
                 let Some(media) = find_recording_media(store, id) else {
                     continue;
                 };

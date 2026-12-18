@@ -3,6 +3,93 @@
 Use the same operation names and structured arguments in local scripts, the native interface and the Model Context Protocol (MCP) broker.
 This document defines the scripting design. The history operations below work today. Embedded Python and task tracking remain proposals.
 
+## What a project should let people and agents do
+
+The design goal is a programmable workspace. A person, an agent or a saved script should be able to continue the same task.
+The following workflow describes the proposed behavior. The sections below distinguish available operations from proposed ones.
+
+1. Open the project from any linked worktree. Discover the available operations, participating agents, tasks and retained evidence.
+2. Select a task. Let two agents use the same profile with different persistent messaging names.
+   Give either agent a reusable skill for one step. The agent can continue with other work afterwards.
+3. Delegate a step to an existing agent or launch one explicitly. Record the recipient, delivery receipt and eventual outcome separately.
+4. Launch a test process. Bind the wait to that execution even if someone renames or recalls the process.
+   Let the human move the pane or attach another view without changing task ownership.
+5. Search the task from a different harness. Open a conversation excerpt, tool event or exact recorded screen with its original source.
+   Preserve the distinction between a broker event, the interface that displayed it and a child's own output.
+6. Resume a suspended script after the original worktree closes. Recheck access, recover the wait and report any missing evidence.
+   A restart must never send the same instruction twice.
+
+### Ownership and identity
+
+| Concern | Design |
+| --- | --- |
+| Portable project | Use `.backmux/project.toml` for identity. Proposed project resources include agent definitions, skills, task descriptions, scripts, policies and layouts. |
+| Local state | Keep credentials, private history, execution references, participation intervals and suspended interpreters in the owning store. Retain links to evidence under its existing retention rules. |
+| Related projects | Keep submodules and independent checkouts distinct. Allow explicit relationships for authorized searches across projects and machines. |
+| Agent | Give each participant a stable address independent of a pane, tab title, broker process, harness, model or conversation. A profile can launch several participants. |
+| Launch | Resolve the harness through the registry. Keep reusable launch options separate from the agent's identity. Require explicit selection for automatic startup. Discovering a project must never launch a harness or grant access. |
+| Context | Let a participant load selected evidence from another session into a new one. Keep the original session, provider route and authorship visible. Do not assume that another harness can resume private model state. |
+| Terminal | Keep the process record, execution, recording run and foreground workload distinct. Registry recognition is a hint. Identify a historical writer only when there is evidence for it. |
+| Authority | Bind the caller at the host. Treat stored prompts and tool output as evidence. Recheck permission for each action, including after a handoff. |
+
+The [application interface](internal-api.md) owns operations and their results.
+Expose the same named operations through the terminal interface, local client, MCP and native Monty bindings.
+The host should provide discovery, typed arguments, structured errors, event delivery, cancellation and recovery.
+Keep the broker, execution supervisor and recording reader responsible for their own state.
+A scripted operation should call the same Rust service as its interactive counterpart.
+
+### Delivery sequence
+
+1. Establish project identity and preserve the origin of shared history across worktrees.
+2. Add task selection and participation intervals to the caller context. Connect messages, delegated work, launches and recording positions.
+   Support project-wide search alongside task filters. Decide whether task selection is optional or required per project.
+3. Embed a read-only Monty client of the shared catalog. Exercise lookup, search, reconstruction and a recoverable execution wait.
+4. Extend scripting to controlled terminal transactions, delegation and launch after testing partial delivery and recovery.
+   Require explicit authorization to run any project script.
+5. Extend attribution to supervised child output where available. Keep coverage gaps explicit.
+   Coordinate any new recording interfaces with the libth maintainers.
+
+## Identify the current project
+
+Run `backmux bmux project.current` in a project directory.
+The operation takes no arguments. The host supplies the working directory.
+The result includes the project `id`, optional `name`, current checkout `root`, local history `scope`, `kind` and `manifest` path.
+
+A Git checkout works without configuration. To give the project a portable identity, commit a `.backmux/project.toml` file at its root.
+Choose an ID unique to your project. For example, a project called Example could use this definition.
+
+```toml
+id = "da018fdc-8d7f-4b61-ac53-ed51695e3fb8"
+name = "Example"
+```
+
+Use 1 to 128 ASCII letters, digits, periods, underscores or hyphens for `id`.
+The optional name accepts up to 160 UTF-8 bytes without control characters.
+Backmux reads a regular file of at most 64 KiB. Reading the definition starts no agents or scripts.
+
+Backmux uses the nearest ancestor with Git metadata or a project definition.
+A linked worktree without a definition can use the primary checkout's definition.
+Without a definition, `id` defaults to the local scope.
+Outside Git, a definition groups directories under its root. Otherwise each working directory has its own scope.
+
+### What shares history
+
+Linked Git worktrees in the same Backmux store share history through their common Git directory.
+Independent clones and submodules have separate local scopes, even with identical project IDs.
+Moving or replacing the common Git directory can change the scope.
+The scope controls project history discovery. Existing permissions for direct recording access still apply.
+
+| Source | How Backmux determines membership |
+| --- | --- |
+| New local process or broker | The process record stores the scope at launch. A broker can specify a different working directory. A retained record spanning different scopes stays out of project search. |
+| Older process record without a scope | Backmux checks the directory recorded for the process. A missing or reused path can lose or misattribute older evidence. |
+| Supported local harness history | On discovery, Backmux remembers the session's association in the local store under `projects/`. A later search still needs the original transcript or database. |
+| Adapter replay | The adapter chooses which sessions it reports for the requested directory. Backmux checks the returned paths against live project directories. |
+
+Search local harness history before removing a worktree. Backmux cannot recover a directory association it never observed.
+The local index stores hashes and scope associations. It also keeps matching Gemini directory paths because Gemini reports directory hashes.
+Deleting a source can leave its association in the index. The index contains no conversation text.
+
 ## Search project history
 
 Run these commands in the project directory. The default search reads local conversations and recordings without starting adapters.
@@ -14,7 +101,7 @@ backmux bmux history.search '{"query":"test failed","source":"recording"}'
 backmux bmux history.search '{"query":"migration","source":"conversation"}'
 ```
 
-Backmux matches the caller's working directory. Within a Git project it also accepts directories under the same project root.
+Backmux searches the [local project scope](#what-shares-history) of the caller.
 Use the full session ID returned by Backmux. A session ID selects a source within that project.
 
 | Source | What Backmux reads | Can start an adapter |
@@ -42,7 +129,7 @@ Check `data.warnings` for unavailable sources. A failed request or incomplete so
 | Need | Operation and result |
 | --- | --- |
 | Identify the source | `history.list` returns sessions ordered by update time. Use `data.sessions[].id`. |
-| Find a phrase | `history.search` returns `data.matches`. Each match includes the session ID, source, harness, role and snippet. |
+| Find a phrase | `history.search` returns `data.matches`. Each match includes the session ID, source, working directory, harness, role and snippet. |
 | Read nearby messages | Pass `session` and the zero-based `message` as `offset` to `history.read`. Decrease the offset for preceding context. |
 | Read recent messages | Pass `session` and an optional `limit` to `history.context`. |
 | See a recorded screen | Pass the complete `occurrence` object to `recording.reconstruct`. Use `data.lines` for the reconstructed text. |

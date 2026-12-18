@@ -171,6 +171,9 @@ void bm_log_close(struct bm_log_snapshot *snapshot);
  * borrowed for one call. On success begin and remember write one
  * NUL-terminated string, and exit writes one recorded status. A negative
  * code in remember means no exit status was available at replacement. */
+/* Borrow cwd and optional broker argv until return. The caller owns out,
+ * which receives a NUL-terminated local history scope on success. */
+bool bm_project_scope(const char *cwd, int argc, char *const *argv, char *out, size_t cap);
 bool bm_execution_begin(char *out, size_t cap);
 bool bm_execution_remember(const char *id, const char *prior, int code, int signal, char *out, size_t cap);
 bool bm_execution_exit(const char *id, const char *prior, int *code);
