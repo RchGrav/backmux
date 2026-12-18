@@ -16,6 +16,16 @@ if ! printf '%s\n' "$version" | awk -v minimum="$minimum" '
     END { exit !ok }
 '; then
     echo "backmux: Rust $minimum or newer is required. Found ${version:-no working rustc}." >&2
-    echo 'Install or update the stable toolchain (rustup update stable), then check rustc --version.' >&2
+    cat >&2 <<EOF
+The Monty packages in Cargo.lock require Rust $minimum.
+If you need rustup, install it from https://rustup.rs/ and reopen your terminal.
+In the Backmux directory, choose one command.
+
+Keep your current default and build with Rust $minimum.0 alongside it.
+  rustup toolchain install $minimum.0 --profile minimal --no-self-update && rustup run $minimum.0 make
+
+Or update stable for all projects that use it and build Backmux.
+  rustup update stable && rustup run stable make
+EOF
     exit 1
 fi

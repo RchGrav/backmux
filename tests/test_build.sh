@@ -44,6 +44,9 @@ test_build_rust_minimum() {
     return 1
   fi
   [[ "$output" == *'Rust 1.98 or newer'*'1.96.0'* ]] || return 1
+  [[ "$output" == *'https://rustup.rs/'* ]] || return 1
+  [[ "$output" == *'rustup toolchain install 1.98.0 --profile minimal --no-self-update && rustup run 1.98.0 make'* ]] || return 1
+  [[ "$output" == *'rustup update stable && rustup run stable make'* ]] || return 1
   MAKEFLAGS= RUSTC="$mock" MOCK_VERSION=1.98.0 make -s check-rust || return 1
   MAKEFLAGS= RUSTC="$mock" MOCK_VERSION=1.100.1 make -s check-rust
 }

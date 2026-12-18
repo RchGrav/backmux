@@ -187,8 +187,8 @@ The archive must hold the `backmux` executable at its root. The installer reject
 
 Install a C11 compiler, GNU Make, Bash, Git and **Rust 1.98 or newer**
 with Cargo. Check `rustc --version` before building. The locked Monty
-dependencies require 1.98. If you use rustup, run `rustup update stable`
-and check the version again in the checkout.
+dependencies require 1.98. If you need Rust, follow the [rustup installation
+instructions](https://rustup.rs/). Reopen your terminal after installation.
 
 Allow network access for the recursive clone and first build. Git fetches
 [libth](https://github.com/RchGrav/libth), the terminal history library,
@@ -208,6 +208,31 @@ These commands build the development branch. To build a release, replace
 run `git submodule update --init --recursive` before `make`.
 Run `make check-rust` to check the submodule manifest and compiler version
 without compiling.
+
+### If your Rust compiler is too old
+
+If you use rustup, choose one command below. Run it in the Backmux directory
+in place of `make`. Both commands build `./backmux`.
+
+**Keep your default compiler.** Install Rust 1.98.0 alongside it and use
+that version for this build.
+
+```sh
+rustup toolchain install 1.98.0 --profile minimal --no-self-update && rustup run 1.98.0 make
+```
+
+**Update stable.** This updates Rust for every project that uses the
+stable toolchain. The build uses stable even if the directory selects another version.
+
+```sh
+rustup update stable && rustup run stable make
+```
+
+For later builds, use `rustup run 1.98.0 make` or `rustup run stable make`
+if plain `make` still selects the older compiler. Use the same prefix for
+installation, for example `rustup run 1.98.0 make install PREFIX="$HOME/.local"`.
+
+### Install a local build
 
 Install the binary into your user directory with `make install PREFIX="$HOME/.local"`.
 Add `$HOME/.local/bin` to `PATH` if your shell cannot find `backmux`.
