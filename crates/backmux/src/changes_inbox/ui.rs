@@ -11,7 +11,7 @@ use super::model::{
     is_similar_excluded, resolve_editor_command, scan_store_changes, similar_profile, AgentChanges,
     LogCacheEntry, TrackedFile,
 };
-use super::watch::DirWatcher;
+use crate::events::DirWatcher;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]

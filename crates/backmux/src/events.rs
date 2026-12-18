@@ -1,5 +1,7 @@
 //! Readiness for in-process consumers. A byte means a source may have
 //! changed. Read the source's state after draining the notification.
+mod directory;
+pub(crate) use directory::DirWatcher;
 use std::{
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
@@ -79,11 +81,23 @@ impl Notification {
     /// Block on this notification or the nearest caller deadline.
     /// Readiness stays set until the caller drains the pipe.
     pub fn wait_until(&self, deadline: Option<std::time::Instant>) -> io::Result<()> {
-        let mut fd = libc::pollfd {
-            fd: self.as_fd().as_raw_fd(),
+        self.wait_with(None, deadline)
+    }
+
+    pub(crate) fn wait_with(
+        &self,
+        directory: Option<&DirWatcher>,
+        deadline: Option<std::time::Instant>,
+    ) -> io::Result<()> {
+        let mut fds = [
+            self.as_fd().as_raw_fd(),
+            directory.map_or(-1, DirWatcher::fd),
+        ]
+        .map(|fd| libc::pollfd {
+            fd,
             events: libc::POLLIN,
             revents: 0,
-        };
+        });
         loop {
             let timeout = if let Some(end) = deadline {
                 let remaining = end.saturating_duration_since(std::time::Instant::now());
@@ -97,9 +111,12 @@ impl Notification {
             } else {
                 -1
             };
-            // SAFETY: the descriptor is borrowed for this call.
-            let result = unsafe { libc::poll(&mut fd, 1, timeout) };
+            // Both sources remain borrowed while poll runs. A negative fd is ignored.
+            let result = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
             if result > 0 {
+                if fds[1].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+                    return Err(io::Error::other("Directory watch failed."));
+                }
                 return Ok(());
             }
             if result < 0 {

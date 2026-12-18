@@ -134,6 +134,30 @@ def agent_history(client):
         cli("end", broker)
 
 
+def activity(client):
+    task = local("task.create", title="Observe task activity")["task"]["id"]
+    cursor = local("task.activity", task=task)["events"][-1]["seq"]
+    request = dict(task=task, after=cursor, wait_ms=5000)
+    script = 'task.activity(task=inputs["task"], after=inputs["after"], wait_ms=5000)'
+    job = client.action("script.run", source=script, inputs=request, background=True,
+                        expect="accepted")["data"]["id"]
+    started = client.action("operation.read", id=job, cursor="1", wait_ms=5000)
+    assert "task.activity" in str(started), started
+    local("task.select", task=task)
+    result = client.follow(job)
+    assert result["status"] == "ok", result
+    selected, = result["data"]["value"]["events"]
+    assert selected["action"] == "task.select" and selected["seq"] > cursor, selected
+    request["after"] = selected["seq"]
+    pending = client.action("task.activity", background=True, expect="accepted", **request)
+    handle = pending["data"]["id"]
+    client.action("operation.cancel", id=handle)
+    assert client.follow(handle)["status"] == "cancelled"
+    assert not local("task.activity", task=task, after=selected["seq"], wait_ms=1)["events"]
+    local("task.leave", task=task)
+    assert local("task.activity", **request)["events"][0]["action"] == "task.leave"
+
+
 project = Path.home() / "tasks"
 project.mkdir()
 os.chdir(project)
@@ -143,6 +167,7 @@ try:
     selections(host)
     receipts(host)
     agent_history(host)
+    activity(host)
 finally:
     host.close()
 print("project task checks passed")

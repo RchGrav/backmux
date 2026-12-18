@@ -1,5 +1,6 @@
 //! The host supplies both project membership and the participant. Action
 //! arguments can name a task but can never assign work to another caller.
+mod activity;
 mod evidence;
 mod receipts;
 pub(super) use receipts::finish;
@@ -39,6 +40,13 @@ impl Runner<'_> {
 
     pub(super) fn task(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
         let path = self.task_path()?;
+        if name == "task.activity" {
+            let mut page = self.activity(&path, x["task"].as_str().unwrap(), x)?;
+            if let Some(mask) = self.masker {
+                mask_json_value(&mut page, mask);
+            }
+            return Ok(Reply::ok(page));
+        }
         let participant = self.participant()?;
         let actor = participant["id"].as_str().unwrap();
         if name == "task.link" {
@@ -54,12 +62,6 @@ impl Runner<'_> {
                 None => json!({"participant":participant,"task":null}),
             },
             "task.list" => db.page(None, x)?,
-            "task.activity" => {
-                let info = db.task(task)?;
-                let mut page = db.page(Some(task), x)?;
-                page["task"] = info;
-                page
-            }
             "task.create" | "task.select" | "task.leave" => db.transaction(|| {
                 let mut title = x["title"].as_str().unwrap_or_default().trim().to_owned();
                 if name == "task.create" {

@@ -60,6 +60,7 @@ impl Job {
                 | "history.list"
                 | "history.search"
                 | "wait"
+                | "task.activity"
                 | "script.run"
                 | "script.resume"
                 | "history.read"
