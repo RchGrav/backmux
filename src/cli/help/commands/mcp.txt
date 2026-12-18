@@ -59,6 +59,13 @@ the target of wait after reconnecting. Check data.records_exit before
 expecting an exit code. Set track_exit to true for a service that needs
 one. A background launch returns its receipt in data.result.
 
+Read process output
+
+For logs.read and logs.search, use a name or ID for all retained output.
+Pass the execution object as target for that launch alone. After recall,
+the old execution returns run_changed. Use cursor to continue a search.
+Set follow on logs.read for a live operation.
+
 Coordinate project tasks
 
 Use access.self to check your project and participant.

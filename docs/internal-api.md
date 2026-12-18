@@ -69,7 +69,7 @@ A method count alone cannot measure process launches.
 
 [The catalog test](../tests/project_catalog.py) checks the descriptions and result links of the running clients.
 On December 17 the unrestricted broker described all 143 registered actions. The local client exposed 59 of those actions including session aliases, plus 20 local services.
-An unmanaged caller saw 18 Monty reads. A managed process can also read its task inbox and received messages.
+An unmanaged caller saw 20 Monty reads including log reads and searches. A managed process can also read its task inbox and received messages.
 These counts measure discovery. The sections below identify which operations still use command adapters.
 
 ## Process inspection
@@ -103,6 +103,9 @@ Process links can resolve a newer launch. Use the execution link to wait for the
 `logs.read` and `logs.search` share process resolution and the native decoder.
 The host checks the selected store and execution against the opened log before accepting a background read.
 The snapshot owns the file descriptors and fixes both byte ranges for repeat visits.
+`Host::read_execution_logs` uses the same `ProcessTarget` and store resolution as termination. The existing `TerminationTarget` name remains available.
+The native log adapter uses `log_start` from the pinned record for execution targets. This applies to each search pass and live follow.
+A process target still reads all retained output. A selection cannot reconstruct a replaced execution's log range.
 Search cursors refer to masked output within a page request. A new request opens a new snapshot.
 
 For `logs.read` with `follow`, the reader watches the output index, process and record directory.

@@ -309,7 +309,10 @@ The operating system can reuse row PIDs after exit.
 Call `logs.read` with a local `target` to read the retained log.
 The result includes `process`, `store`, `execution` when available, `stdout`, `stderr` and `cli_status`.
 The fields `stdout_bytes` and `stderr_bytes` count UTF-8 bytes after masking.
-A process log can include earlier executions. Use `wait` with `data.execution` for the observed launch’s exit status.
+A name or process ID selects all retained output, which can include earlier executions.
+Pass the execution object from `process.observe` or `process.launch` as `target` to read or search only that launch.
+A different store returns `store_changed`. A replaced execution returns `run_changed`.
+Use `wait` with `data.execution` for the observed launch’s exit status.
 
 Set `follow` to `true` for retained and incoming output.
 For local logs, the accepted operation identifies the selected process and execution.
@@ -317,11 +320,11 @@ Read `stream` and `text` events with `operation.read`.
 The final counts cover published text. The final result omits repeated output by leaving `stdout` and `stderr` empty.
 Use `operation.cancel` to stop following. The process continues running.
 If the execution changes during a follow, `run_changed` identifies the original execution.
-A new follow starts at the beginning of the retained log.
+A new follow starts at the beginning of the selected range.
 
 A snapshot allows up to 8 MiB of masked text per stream. Follow events share the operation output limit.
 For larger logs, use `logs.search` with the same target, query and exclusions on each page.
-Pass the returned `cursor` to continue. Each page reads the log as it exists when the request starts.
+Pass the returned `cursor` to continue. Local searches also return it as `data.cursor` for scripts. Each page reads the log as it exists when the request starts.
 With `--control`, use `target@machine` or pass a separate `machine` to read or search a registered owner’s log.
 The reply includes `machine`. Use the same owner for the next page. An execution from another store cannot be waited on locally.
 With structured owner replies, snapshots allow 8 MiB per stream and search pages allow 8 MiB of combined line text after masking.

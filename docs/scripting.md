@@ -434,6 +434,27 @@ Backmux removes each submitted ID from the script catalog. After the last succes
 A restored script can repeat the read. It cannot submit another request, even through a function it saved earlier.
 Leave at least one of the 64 calls for the pending read. If the script skips a request or finishes before reaching that read, it returns its ordinary result without a checkpoint.
 
+### Read the output of one execution
+
+Use `logs.read` for separate `stdout` and `stderr` when the process uses pipes. Terminal output can combine both streams.
+Use `logs.search` to page through masked lines. Run this example with a local process named `build` that records its exit.
+
+```sh
+backmux bmux script.run - '{"allow":["process.observe","wait","logs.search"]}' <<'PY'
+job = process.observe(target="build")["execution"]
+result = wait(target=job, when={"timeout_ms": 30000})
+page = logs.search(target=job, query="error", limit=10)
+[result["exit_code"], page["lines"], page["cursor"], page["eof"]]
+PY
+```
+
+Reuse the target and filters with `cursor=page["cursor"]` for the next page.
+An execution target starts at the current launch's boundary. A process name or ID includes earlier retained output.
+After recall, a saved execution can still identify an exit. Log reads for a replaced execution return `run_changed`.
+Use [project history](#search-project-history) to find an earlier terminal recording when available.
+Each page opens a new snapshot. Offsets count masked UTF-8 bytes in standard output followed by standard error.
+For stable paging, wait for completion first. Keep each reply within the interpreter's 4 MiB limit.
+
 ### Access and limits
 
 The caller selects the script. Project discovery runs no scripts.
@@ -444,7 +465,7 @@ The parent checks the caller's permissions and validates each call against the s
 - `agent.list` reads running peers in the local store. `agent.harnesses` reads cached registry and installation metadata. Both can return information outside the project. Scripts need an explicit request grant to start a broker through delegation.
 - Managed processes can use `task.inbox` for project delegations and `message.received` for their own process history across executions. Message history can include other projects.
 - `project.current` and `history.list`, `history.search`, `history.read` and `history.context` use the caller's project. Scripts cannot start an ACP history adapter.
-- `process.list`, `process.observe`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
+- `process.list`, `process.observe`, `logs.read`, `logs.search`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
 - Scripts cannot select remote machines, request PNG output or call the operating system directly. A caller-approved launch can run a program with the caller’s permissions.
 - Each invocation uses an isolated interpreter in the Backmux executable. The host allows 64 application calls, 64 KiB of printed output and 4 MiB per interpreter message. The Monty execution limit is two seconds excluding time suspended in application calls. The worker also requests a five-second CPU limit and a 512 MiB address space limit.
 

@@ -53,6 +53,7 @@ bare-target reconnect-or-restart behavior.
 | **attach** | Connect the current terminal to a process console. A newer attach replaces the previous client. | `src/console/attach.c`, `src/console/broker.c` |
 | **detach** | Disconnect the terminal while leaving the process running. In pane controls it removes the active pane. The `detach` launch command starts a detached terminal process. Detach is the act; what the process becomes is a **background process**. |
 | **background process** | A process with no terminal attached to it: one detached, or started with `detach` or `server`. A server differs by never having a terminal at all, so describe `server` as "a program with no terminal", not as a background process. | `src/console/mux.c`, `src/console/attach.c`, `src/cli/main.c` |
+| **execution log** | The range of retained process output from the start of the selected execution. A log read can select the current execution or all retained output for the process. | `src/runtime/indexed_log.c`, `crates/backmux/src/api/logs/read.rs` |
 | **follow** | Read new output as it is appended to a log. | `src/runtime/observe.c`, `src/console/client.c` |
 | **end** | Hang up (SIGHUP) a process that has a terminal, or send SIGTERM to one that has none; wait up to five seconds, then send SIGKILL if the validated process group remains running. `stop` is `docker stop`: SIGTERM for every kind of process. | `src/runtime/signal.c`, `src/cli/specs.c` |
 | **kill** | Send a signal to the target process group. The default signal is SIGKILL. | `src/runtime/signal.c` |

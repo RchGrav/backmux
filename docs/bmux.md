@@ -102,7 +102,10 @@ For example, `agent.events` and `bmux.sessions.events` read the same log.
 The CLI returns complete events as JSON.
 For the next page, pass `next.action` and the JSON object in `next.arguments`.
 The interface summarizes each event and shows a cursor.
-Use `/bmux next` immediately after a session list or event page offers that command.
+Use `/bmux next` when a session, history, task or process log page offers that command.
+For example, `/bmux logs.search '{"target":"build","limit":10}'` shows retained output with line IDs.
+The next page keeps the resolved process ID across renames. To read only the current execution, pass the execution object as `target`.
+Use Esc to cancel a running log search.
 The native client keeps the page arguments until the next local API request.
 
 In Rust, `api::Application::new(store)` opens a trusted local application.

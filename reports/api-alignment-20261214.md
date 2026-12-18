@@ -12,6 +12,15 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Execution logs and exit recovery, December 17
+
+See [Read the output of one execution](../docs/scripting.md#read-the-output-of-one-execution).
+`tests/mcp_logs.py` compares both log ranges after recall. `tests/project_requests.py` resumes a Monty wait and pages the same execution's output twice.
+`tests/mcp_peer_reads.py` and `tests/mcp_peer_stream.py` use a second local store as the owner.
+The C adapter starts the existing reader at the record's output boundary. Rust resolves the target, validates identity and handles masked pages.
+`tests/mcp_execution.py` covers reused names with tied file times. New exit notes record publication time. Old notes still use file modification time.
+Use the execution object when two processes share a name.
+
 ### Resume after approved requests, December 17
 
 See [Authorize a launch and wait](../docs/scripting.md#authorize-a-launch-and-wait).
