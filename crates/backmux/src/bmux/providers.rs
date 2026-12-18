@@ -1,5 +1,5 @@
 //! Provider definitions contain vault references only. Catalogs never cache headers.
-use super::{Model, Provider};
+use super::{models_dev::Catalog, Model, Provider};
 use crate::vault::Vault;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,6 +50,8 @@ pub fn credentials(store: &Path) -> Result<Vec<(String, String)>> {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Endpoint {
+    #[serde(skip)]
+    pub(crate) catalog_variable: Option<String>,
     pub id: String,
     pub name: String,
     pub base: String,
@@ -70,6 +72,7 @@ pub fn valid(id: &str) -> bool {
 impl Endpoint {
     pub fn builtin(p: Provider) -> Self {
         Self {
+            catalog_variable: None,
             id: p.secret().into(),
             name: p.name().into(),
             base: p.base().into(),
@@ -128,13 +131,47 @@ impl Endpoint {
         if let Ok(ids) = super::saved::ids(&store.join("inference/providers")) {
             out.extend(ids.filter_map(|id| Self::custom(store, &id).ok()));
         }
+        let catalog = Catalog::read(store);
+        for ep in catalog.endpoints() {
+            if !out.iter().any(|old| old.id == ep.id) {
+                out.push(ep.match_saved(vault.as_ref()))
+            }
+        }
         out[2..].sort_by(|a, b| a.id.cmp(&b.id));
         out
     }
+    fn match_saved(mut self, vault: Option<&Vault>) -> Self {
+        if let (Some(vault), Some(var)) = (vault, &self.catalog_variable) {
+            if let Some(k) = crate::acp::provider_keys::by_name(var) {
+                if vault.get(var).is_none() && vault.get(k.legacy).is_some() {
+                    self.credential = Some(k.legacy.to_owned())
+                }
+            }
+        }
+        self
+    }
     pub fn get(store: &Path, id: &str) -> Result<Self> {
         match id {
-            "venice" => Ok(Self::builtin_for(Provider::Venice, Self::existing_vault(store).as_ref())),
-            "openrouter" => Ok(Self::builtin_for(Provider::OpenRouter, Self::existing_vault(store).as_ref())),
+            "venice" => Ok(Self::builtin_for(
+                Provider::Venice,
+                Self::existing_vault(store).as_ref(),
+            )),
+            "openrouter" => Ok(Self::builtin_for(
+                Provider::OpenRouter,
+                Self::existing_vault(store).as_ref(),
+            )),
+            _ if valid(id)
+                && !store
+                    .join("inference/providers")
+                    .join(format!("{id}.json"))
+                    .exists() =>
+            {
+                Catalog::read(store)
+                    .endpoints()
+                    .find(|e| e.id == id)
+                    .map(|ep| ep.match_saved(Self::existing_vault(store).as_ref()))
+                    .ok_or_else(|| format!("Unknown provider {id}."))
+            }
             _ => Self::custom(store, id),
         }
     }
@@ -142,8 +179,8 @@ impl Endpoint {
         if !valid(id) || matches!(id, "venice" | "openrouter" | "offline") {
             return Err("Invalid custom provider ID.".into());
         }
-        let path=store.join("inference/providers").join(format!("{id}.json"));
-        let endpoint:Self=super::saved::read(&path).map_err(|e| match e.kind() {
+        let path = store.join("inference/providers").join(format!("{id}.json"));
+        let endpoint: Self = super::saved::read(&path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => format!("Unknown provider {id}."),
             _ => format!("Cannot read the saved provider {id}."),
         })?;
@@ -153,9 +190,15 @@ impl Endpoint {
         endpoint.check()?;
         Ok(endpoint)
     }
-    pub(crate) fn accepts(&self,name:&str)->bool {
+    pub(crate) fn accepts(&self, name: &str) -> bool {
+        if let Some(var) = &self.catalog_variable {
+            return name == var
+                || crate::acp::provider_keys::by_name(name).is_some_and(|k| k.variable == var);
+        }
         match self.id.as_str() {
-            "openrouter" | "venice" => crate::acp::provider_keys::by_name(name).is_some_and(|k|k.provider == self.id),
+            "openrouter" | "venice" => {
+                crate::acp::provider_keys::by_name(name).is_some_and(|k| k.provider == self.id)
+            }
             _ => crate::acp::provider_keys::by_name(name).is_none(),
         }
     }
@@ -163,11 +206,21 @@ impl Endpoint {
         let Some(name) = self.credential.as_deref() else {
             return Ok(None);
         };
+        self.check_destination(store)?;
         let v = Vault::open(store.join("vault")).map_err(|_| "Cannot open the vault.")?;
-        if !self.accepts(name) {return Err("Choose a credential for this endpoint.".into())}
-        let value=v.get(name).filter(|s| !s.is_empty()).ok_or("Set the provider credential first.")?;
-        if let Some(key)=crate::acp::provider_keys::by_name(name) {
-            crate::acp::provider_keys::check_prefix(key,value)?;
+        if !self.accepts(name) {
+            return Err("Choose a credential for this endpoint.".into());
+        }
+        let value = v
+            .get(name)
+            .filter(|s| !s.is_empty())
+            .ok_or("Set the provider credential first.")?;
+        if let Some(key) = crate::acp::provider_keys::by_name(name) {
+            crate::acp::provider_keys::check_prefix(key, value)?;
+        } else if self.catalog_variable.is_some()
+            && crate::acp::provider_keys::prefix(value).is_some()
+        {
+            return Err("The key prefix suggests another provider.".into());
         }
         Ok(Some(zeroize::Zeroizing::new(value.to_owned())))
     }
@@ -200,6 +253,9 @@ impl Endpoint {
         Ok(rows)
     }
     pub fn cached(&self, store: &Path) -> Option<Vec<Model>> {
+        if self.catalog_variable.is_some() {
+            return Catalog::read(store).rows(self);
+        }
         let path = store
             .join("inference/catalogs")
             .join(format!("{}.json", self.id));
@@ -217,7 +273,12 @@ impl Endpoint {
             .filter(|rows| !rows.is_empty())
     }
     pub(crate) fn current(&self, store: &Path) -> bool {
-        let path = store.join("inference/catalogs").join(format!("{}.json", self.id));
+        if self.catalog_variable.is_some() {
+            return Catalog::current(store);
+        }
+        let path = store
+            .join("inference/catalogs")
+            .join(format!("{}.json", self.id));
         fs::metadata(path)
             .and_then(|m| m.modified())
             .ok()
@@ -227,6 +288,22 @@ impl Endpoint {
 
     pub fn catalog(&self, store: &Path, force: bool) -> Result<(Vec<Model>, Option<String>)> {
         self.check()?;
+        if self.catalog_variable.is_some() {
+            let warning = if force || !self.current(store) {
+                Catalog::refresh(
+                    store,
+                    force,
+                    &crate::acp::probe_io::CancelPipe::new_or_unarmed(),
+                )
+                .err()
+            } else {
+                None
+            };
+            let rows = self
+                .cached(store)
+                .ok_or("Provider changed. Reopen the provider list.")?;
+            return Ok((rows, warning));
+        }
         let path = store
             .join("inference/catalogs")
             .join(format!("{}.json", self.id));

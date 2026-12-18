@@ -72,12 +72,9 @@ impl Browser {
             }
         };
         let mut tabs = vec![Span::styled(" Agents ", active(self.agents()))];
-        for (i, p) in self.providers.iter().enumerate() {
-            tabs.push(Span::styled(
-                format!(" {} ", clean(&p.name)),
-                active(!self.agents() && i == self.provider),
-            ));
-        }
+        tabs.push(Span::styled(if self.agents() {" g Proxy providers ".into()} else {
+            format!(" {} · g Proxy providers ",clean(&self.providers[self.provider].name))
+        },active(!self.agents())));
         Line::from(tabs)
     }
     pub(super) fn search_line(&self, width: usize) -> Line<'static> {
@@ -122,25 +119,7 @@ impl Browser {
             if x < 8 {
                 return if self.agents() { vec![] } else { vec![Esc] };
             }
-            let mut edge = 8;
-            let Some(target) = self
-                .providers
-                .iter()
-                .position(|p| {
-                    edge += crate::ui::input_wrap::display_width(&clean(&p.name)) + 2;
-                    (x as usize) < edge
-                })
-                .map(|i| i + 1)
-            else {
-                return vec![];
-            };
-            if target <= self.providers.len() {
-                return vec![Char('P'), Home]
-                    .into_iter()
-                    .chain(std::iter::repeat_n(Down, target))
-                    .chain([Enter])
-                    .collect();
-            }
+            return vec![Char('g')];
         }
         let (top, start, end) = self.row.get();
         if y < top || y >= end || x >= self.list_width.get() {
@@ -203,9 +182,8 @@ impl Browser {
             Page::Agents => unreachable!("agent list has its own layout"),
             Page::Models => {
                 if height>=14 {
-                    if let Some(key)=self.providers.get(self.provider)
-                        .and_then(|p|crate::acp::provider_keys::by_name(&p.id)) {
-                        head.extend(description(key.description()).into_iter().take(2));
+                    if let Some(ep)=self.providers.get(self.provider) {
+                        head.extend(description(proxies::about(ep)).into_iter().take(2));
                     }
                 }
                 index = self.index;
@@ -258,18 +236,24 @@ impl Browser {
                     if self.tools { "on" } else { "all" },
                     if self.cheap { "By price" } else { "By ID" }
                 )));
-                foot.push(hint("Enter Select   / Search   p Providers   Esc Agents"))
+                foot.push(hint("Enter Select   / Search   g Proxy providers   Esc Agents"))
             }
             Page::Review => return self.review_lines(entry.copied(), width.into(), height),
             Page::Providers => {
                 let source=match &self.account {
                     Some(r) if r.discovered=>" · ACP discovery",
-                    Some(r) if !r.bindings.is_empty()=>" · Client settings",
+                    Some(r) if !r.bindings.is_empty()=>" · Verified settings (2026-12-18)",
                     _=>"",
                 };
                 let count=self.account.as_ref().filter(|r|!r.bindings.is_empty())
                     .map(|r|format!(" ({})",r.bindings.len())).unwrap_or_default();
-                head.push(title(&format!("Sign-in and providers · {}{source}{count}", clean(id))));
+                let proxies=self.proxy_indices();
+                if self.proxy_only {
+                    head.push(title(&format!("Proxy providers · {} · {} {}",clean(id),proxies.len(),if proxies.len()==1{"result"}else{"results"})));
+                    if self.pending.is_none() {head.push(hint(&self.catalog_summary));}
+                } else {
+                    head.push(title(&format!("Sign-in and providers · {}{source}{count}", clean(id))));
+                }
                 if self.filtering || !self.provider_filter.is_empty() {
                     head.push(hint(&format!("Find provider · {}", self.provider_filter)));
                 }
@@ -279,7 +263,8 @@ impl Browser {
                 for (i, (label, _)) in choices.iter().enumerate() {
                     body.push(mark_row(label.clone(), index == i));
                 }
-                for (i, p) in self.providers.iter().take(self.proxy_count()).enumerate() {
+                for (i, &pos) in proxies.iter().enumerate() {
+                    let p=&self.providers[pos];
                     let status=match p.credential.as_ref() {
                         Some(name) if self.keys.iter().any(|(k,_)|k==name && p.accepts(k) && !self.invalid_keys.contains(k))=>"Saved",
                         Some(_)=>"Missing key",
@@ -307,18 +292,22 @@ impl Browser {
                                 else { "Enter Review   t Check ACP   k Replace" }));
                         }
                         Some(_) => foot.push(hint("Enter Select   r Check again")),
-                        None if self.proxy_count()>0 => {
-                            if let Some(key)=self.providers.get(index-offset)
-                                .and_then(|p|crate::acp::provider_keys::by_name(&p.id)) {
-                                foot.extend(description(key.description()).into_iter().take(2));
-                            }
-                            if harness::verified_proxy(id) && index-offset<2 {
-                                foot.push(hint("Enter Show proxy models   k Add or replace key"));
-                            } else {foot.push(hint("Enter Show proxy models"))}
+                        None => {
+                            if let Some(&pos)=proxies.get(index.saturating_sub(offset)) {
+                                let p=&self.providers[pos];
+                                if height>=10 {foot.extend(description(proxies::about(p)).into_iter().take(2));}
+                                if let Some(var)=&p.catalog_variable {
+                                    foot.push(hint(&format!("Models.dev · {var} · {}", clean(&p.base))));
+                                }
+                                if harness::verified_proxy(id) && (p.catalog_variable.is_some() || pos<2) {
+                                    foot.push(hint("Enter Show proxy models   k Add or replace key"));
+                                } else {foot.push(hint("Enter Show proxy models"))}
+                            } else {foot.push(hint("Esc Clear search"))}
                         }
-                        None => foot.push(hint("Esc Clear search")),
                     }
-                    foot.push(hint("/ Find   i All keys   T Check saved   r Refresh   a Add endpoint   Esc Back"))
+                    foot.push(hint(if self.proxy_only {"/ Find   r Refresh   i All keys   a Add endpoint   p Sign-in   Esc Agents"}
+                        else if harness::verified_proxy(id) {"/ Find   g Proxy providers   i All keys   T Check saved   r Refresh   Esc"}
+                        else {"/ Find   i All keys   T Check saved   r Refresh   Esc Back"}))
                 }
             }
             Page::Inventory => {
@@ -430,7 +419,7 @@ impl Browser {
                         "Enter Start or install   p Sign-in and providers",
                     ),
                     ("", "c Review route   h Resume session"),
-                    ("Models", "Tab Next tab   p Providers   / Search"),
+                    ("Models", "g Proxy providers   p Sign-in   / Search"),
                     ("", "t Filter tools   s Sort by price   r Refresh"),
                     ("", "Enter Select model and review connection"),
                     ("Review", "k Change credential   b Set test budget"),

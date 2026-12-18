@@ -75,7 +75,7 @@ impl Browser {
         } else {
             ""
         };
-        let name=crate::acp::provider_keys::by_name(name).map_or("Custom key",|k|k.label);
+        let name=ep.catalog_variable.as_deref().unwrap_or_else(||crate::acp::provider_keys::by_name(name).map_or("Custom key",|k|k.label));
         let remaining = width.saturating_sub(display_width(name) + display_width(source) + 2);
         if remaining < 6 {
             return format!("{name}{source}");
@@ -131,6 +131,11 @@ impl Browser {
             } else {
                 "Provider charges apply".into()
             };
+            if let Some(ep)=self.providers.get(self.provider).filter(|ep|ep.catalog_variable.is_some()) {
+                for s in crate::ui::tool_view::wrap(&format!("Send {} to {}", ep.catalog_variable.as_deref().unwrap(), ep.base),width.saturating_sub(2)) {
+                    lines.push(warning(&s));
+                }
+            }
             lines.push(warning(&warning_text));
             vec![if width >= 23 {
                 "y Confirm   Esc Cancel"

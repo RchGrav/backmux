@@ -232,9 +232,18 @@ impl Model {
             .get(crate::acp::provider_keys::default_name(&vault, name))
             .filter(|k| !k.is_empty())
             .ok_or_else(missing)?;
+        if let Some(k)=crate::acp::provider_keys::by_name(name){
+            crate::acp::provider_keys::check_prefix(k,key)?;
+        }
         self.send_check(http(), self.provider.base(), key)
     }
 
+    pub(crate) fn check_endpoint(&self,store:&Path,ep:&super::providers::Endpoint)->Result<(),String>{
+        if self.provider_id!=ep.id {return Err("Select a model from this provider.".into())}
+        if self.provider!=Provider::Compatible {return self.check(store)}
+        let key=ep.key(store)?.ok_or("No provider key configured.")?;
+        self.send_check(http(),&ep.base,&key)
+    }
     fn send_check(&self, client: ureq::Agent, base: &str, key: &str) -> Result<(), String> {
         let request = json!({
             "model":self.id,

@@ -216,7 +216,7 @@ impl Browser {
                     "c Choose provider".into()
                 }
             } else {
-                "c Choose provider".into()
+                "g Proxy providers".into()
             };
             if h >= 7 {
                 let more = if w >= 99 {
@@ -234,9 +234,9 @@ impl Browser {
                 }
             }
             foot.push(hint(if w >= 74 {
-                "↑↓ Select   p Sign-in and keys   Tab Models   / Search   ? Help   Esc Close"
+                "p Sign-in   g Proxy providers   / Search   ? Help   Esc Close"
             } else if w >= 44 {
-                "p Sign-in   / Search   ? Help   Esc Close"
+                "p Sign-in   g Proxy   / Search   Esc Close"
             } else {
                 "p Sign-in   ? Help   Esc Close"
             }));

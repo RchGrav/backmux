@@ -102,8 +102,8 @@ impl Browser {
             }
             if let Some(name) = route.credential_for(&ep) {
                 if !ep.accepts(name) {return Err("Choose a compatible key with k.".into())}
-                if !self.keys.iter().any(|(key, _)| key == name) {
-                    return Err("Key missing. Press p to manage keys.".into());
+                if self.invalid_keys.contains(name) || !self.keys.iter().any(|(key, _)| key == name) {
+                    return Err("Key missing. Add it in Proxy providers.".into());
                 }
             }
             if action == 'l' && ep.current(&self.store) {
@@ -139,6 +139,12 @@ impl Browser {
         if !route.offline && !confirmed {
             self.confirm = Some(action);
             return PickerAction::Stay;
+        }
+        if !route.offline && confirmed {
+            if let Err(e)=self.providers[self.provider].approve_destination(&self.store){
+                self.note=e;
+                return PickerAction::Stay;
+            }
         }
         if matches!(action, 'o' | 'c') {
             return PickerAction::Routed(entry.agent.id.clone(), route);

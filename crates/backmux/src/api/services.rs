@@ -39,7 +39,7 @@ pub const BMUX_CATALOG: &[(&str, &str)] = &[
     ),
     (
         "bmux.providers.test",
-        "Check a built-in provider and model with a paid request. Requires confirmed.",
+        "Send a paid test to a provider. Confirm the base URL for Models.dev providers.",
     ),
     (
         "bmux.models.list",
@@ -347,7 +347,7 @@ fn definition(method: &str) -> (Value, Value, &'static str) {
             agent,
             "installation status",
         ),
-        "bmux.providers.list" => empty("providers"),
+        "bmux.providers.list" => (object(&[],json!({"refresh":{"type":"boolean"},"details":{"type":"boolean"}})),json!({}),"providers"),
         "bmux.providers.inspect" => (
             object(&["provider"], json!({"provider":identifier})),
             provider,
@@ -371,7 +371,7 @@ fn definition(method: &str) -> (Value, Value, &'static str) {
             object(
                 &["provider", "model", "confirmed"],
                 json!({
-                    "provider":{"type":"string","enum":["venice","openrouter"]},"model":model,"confirmed":confirmed
+                    "provider":text,"base":{"type":"string"},"model":model,"confirmed":confirmed
                 }),
             ),
             json!({"provider":"venice","model":"MODEL","confirmed":false}),

@@ -1,5 +1,6 @@
 //! Selection and event handling for the agent connection screen.
 mod accounts;
+mod proxies;
 mod signin;
 mod credentials;
 pub(crate) use signin::TerminalLogin;
@@ -47,6 +48,7 @@ enum Page {
 }
 enum Reply {
     Checked(Vec<credentials::Check>),
+    Providers(Vec<Endpoint>,String,Option<String>),
     Account(crate::acp::probe::AccountReport),
     Catalog(Result<(Vec<Model>, Option<String>), String>),
     Test(Value),
@@ -61,6 +63,8 @@ pub struct Browser {
     previous_index: usize,
     provider_filter: String,
     filtering: bool,
+    proxy_only: bool,
+    catalog_summary: String,
     account: Option<crate::acp::probe::AccountReport>,
     page: Page,
     store: PathBuf,
@@ -149,7 +153,7 @@ impl Browser {
         &self.search[usize::from(self.page == Page::Models)]
     }
     pub fn captures(&self, c: char) -> bool {
-        self.editing || !self.agents() || "/cvuh?pPm".contains(c)
+        self.editing || !self.agents() || "/cvuh?pPmg".contains(c)
     }
     fn rows(&self) -> Vec<&Model> {
         Model::matching(&self.models, &self.search[1], self.tools, self.cheap)
@@ -167,6 +171,7 @@ impl Browser {
     fn catalog(&mut self, force: bool, wake: Option<WakeSender>) {
         self.page = Page::Models;
         self.index = 0;
+        self.search[1].clear();
         let ep = self.providers[self.provider].clone();
         if !force && self.models.first().is_some_and(|m| m.provider_id == ep.id) {
             return;
@@ -186,6 +191,11 @@ impl Browser {
         match rx.try_recv() {
             Err(TryRecvError::Empty) => return false,
             Err(_) => self.note = "Request interrupted.".into(),
+            Ok(Reply::Providers(list,summary,note))=>{
+                self.catalog_summary=summary;
+                self.update_providers(list);
+                self.note=note.unwrap_or_default();
+            }
             Ok(Reply::Checked(result)) => self.checked_reply(result),
             Ok(Reply::Account(report)) => {
                 self.note.clear();
@@ -316,20 +326,17 @@ impl Browser {
         if matches!(k, Tab | BackTab | Right | Left)
             && matches!(self.page, Page::Agents | Page::Models)
         {
-            let n = self.providers.len() + 1;
-            let t = if self.agents() { 0 } else { self.provider + 1 };
-            let next = (t + if matches!(k, Tab | Right) { 1 } else { n - 1 }) % n;
-            if next == 0 {
-                self.page = Page::Agents
-            } else {
-                self.provider = next - 1;
-                self.catalog(false, wake)
-            }
+            if self.agents() {
+                if let Some(e)=entry {self.browse_proxies(e,false,wake)}
+            } else {self.page=Page::Agents}
             return Some(PickerAction::Stay);
         }
         match (self.page, k) {
             (_, Char('?')) => self.page = Page::Help,
+            (Page::Agents, Char('c')) if self.route.is_none() && entry.is_some()=>self.browse_proxies(entry?,false,wake),
+            (_, Char('g')) if entry.is_some()=>self.browse_proxies(entry?,false,wake),
             (_, Char('p' | 'P')) => {
+                self.proxy_only=false;
                 self.provider_filter.clear();
                 self.client = entry.map(|e|e.agent.id.clone()).unwrap_or_default();
                 self.page = Page::Providers;
@@ -349,6 +356,7 @@ impl Browser {
             (_, Char('h')) => return Some(PickerAction::Resume),
             (_, Char('u')) | (Page::Usage, Char('r')) => self.open_usage(),
             (Page::Usage, Up | Down | Home | End | PageUp | PageDown) => self.navigate_usage(k),
+            (Page::Agents, Char('m')) if entry.is_some()=>self.browse_proxies(entry?,false,wake),
             (_, Char('m')) => self.catalog(false, wake),
             (Page::Agents | Page::Matrix, Char('c')) | (Page::Matrix, Enter) => {
                 if entry.is_some() {
@@ -361,7 +369,7 @@ impl Browser {
                 let last = if self.page == Page::Models {
                     self.rows().len()
                 } else {
-                    self.proxy_count() + self.choices().len()
+                    self.proxy_indices().len() + self.choices().len()
                 }
                 .saturating_sub(1);
                 self.index = match k {
@@ -378,6 +386,7 @@ impl Browser {
                 self.fields = Default::default();
                 self.field = 0
             }
+            (Page::Providers, Char('r')) if self.proxy_only=>self.browse_proxies(entry?,true,wake),
             (Page::Providers, Char('r')) => self.check_account(entry?, wake),
             (Page::Providers, Char('T')) => self.check_saved(entry?,wake),
             (Page::Providers, Char('i')) => {
@@ -402,12 +411,11 @@ impl Browser {
                             self.edit_key(binding,name,saved,true);
                         }
                     }
-                    None if k==Char('k') && self.index-offset < self.proxy_count() => {
-                        self.proxy_editor(self.index-offset)
-                    }
-                    None if k==Enter && self.index-offset < self.proxy_count() => {
-                        self.provider = self.index-offset;
-                        self.catalog(false,wake)
+                    None => {
+                        if let Some(&i)=self.proxy_indices().get(self.index-offset) {
+                            if k==Char('k') {self.proxy_editor(i)}
+                            else if k==Enter {self.provider=i; self.catalog(false,wake)}
+                        }
                     }
                     _ => {}
                 }
@@ -447,6 +455,9 @@ impl Browser {
                 self.spawn(wake, move || {
                     Reply::Prepared(crate::bmux::package::prepare(&entry))
                 });
+            }
+            (Page::Review, Char('k')) if self.providers[self.provider].catalog_variable.is_some() => {
+                self.proxy_editor(self.provider)
             }
             (Page::Review, Char('k')) => self.change_key(),
             (Page::Review, Char('b')) => {
@@ -495,6 +506,7 @@ impl Browser {
             Enter if self.field == 2 => {
                 let [id, base, key] = self.fields.clone();
                 let ep = Endpoint {
+                    catalog_variable: None,
                     id: id.clone(),
                     name: id,
                     base,
@@ -512,7 +524,8 @@ impl Browser {
                             .position(|p| p.id == ep.id)
                             .unwrap_or(0);
                         self.provider = self.index;
-                        self.index += self.choices().len();
+                        self.provider_filter.clear();
+                        self.index=self.choices().len()+self.proxy_indices().iter().position(|i|*i==self.provider).unwrap_or(0);
                         self.page = Page::Providers;
                         self.note.clear()
                     }

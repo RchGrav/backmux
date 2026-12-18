@@ -230,7 +230,14 @@ impl Application {
                 Err("Review the operation and set confirmed to true.")
             }
         };
-        let endpoint = || Endpoint::get(store, field("provider")?);
+        let endpoint = || {
+            let id=field("provider")?;
+            Endpoint::get(store,id).or_else(|e|{
+                let cancel=crate::acp::probe_io::CancelPipe::new_or_unarmed();
+                crate::bmux::models_dev::Catalog::refresh(store,false,&cancel).map_err(|_|e)?;
+                Endpoint::get(store,id)
+            })
+        };
         let agent = || registry_entry(&args);
         let search = args["search"].as_str().unwrap_or("");
         Ok(match method {
@@ -281,7 +288,19 @@ impl Application {
                 crate::bmux::package::prepare(&agent()?)?;
                 json!({"prepared":true})
             }
-            "bmux.providers.list" => json!(Endpoint::list(store)),
+            "bmux.providers.list" => {
+                let cancel=crate::acp::probe_io::CancelPipe::new_or_unarmed();
+                use crate::bmux::models_dev::Catalog;
+                let result=Catalog::refresh(store,args["refresh"]==true,&cancel);
+                let list=Endpoint::list(store);
+                if args["details"]==true {
+                    json!({"source":"https://models.dev/api.json","summary":Catalog::read(store).summary(),
+                        "warning":result.err(),"providers":list.iter().map(|ep|json!({
+                            "endpoint":ep,"variable":ep.catalog_variable,"source":if ep.catalog_variable.is_some(){"models.dev"}
+                                else if matches!(ep.id.as_str(),"venice"|"openrouter"){"builtin"}else{"custom"}
+                        })).collect::<Vec<_>>()})
+                } else {json!(list)}
+            },
             "bmux.providers.inspect" => json!(endpoint()?),
             "bmux.providers.configure" => {
                 let ep: Endpoint = serde_json::from_value(args["endpoint"].clone())
@@ -302,8 +321,8 @@ impl Application {
                 }
                 if method.ends_with("test") {
                     confirmed()?;
-                    if !matches!(ep.id.as_str(), "venice" | "openrouter") {
-                        return Err("Use a compatibility test for custom endpoints.".into());
+                    if ep.catalog_variable.is_some() && args["base"]!=ep.base {
+                        return Err("Confirm the provider base URL from bmux.providers.inspect.".into());
                     }
                     field("model")?;
                 }
@@ -312,7 +331,8 @@ impl Application {
                     let id = field("model")?;
                     let m = rows.iter().find(|m| m.id == id).ok_or("Unknown model.")?;
                     if method.ends_with("test") {
-                        m.check(store)?;
+                        ep.approve_destination(store)?;
+                        m.check_endpoint(store,&ep)?;
                         json!({"reply":"OK"})
                     } else {
                         json!(m)

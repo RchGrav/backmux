@@ -126,6 +126,7 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
                     false,
                 )?;
                 let ep = Endpoint {
+                    catalog_variable: None,
                     id: id.clone(),
                     name: options.value("--name").unwrap_or(id),
                     base: options.value("--base-url").ok_or("Provide --base-url.")?,

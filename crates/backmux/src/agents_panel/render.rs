@@ -307,6 +307,7 @@ mod tests {
             }
         });
         Endpoint {
+            catalog_variable: None,
             id: "mockp".into(),
             name: "Mock Provider".into(),
             base: format!("http://{addr}/v1"),

@@ -21,7 +21,7 @@ pub(crate) fn advertised(init: &Value) -> bool {
         .any(|k| init[k].get("providers").is_some())
 }
 
-fn endpoint(key: Key) -> Option<(&'static str, &'static str)> {
+pub(crate) fn endpoint(key: Key) -> Option<(&'static str, &'static str)> {
     let url = match key.provider {
         "anthropic" => return Some(("anthropic", "https://api.anthropic.com")),
         "openai" => "https://api.openai.com/v1",

@@ -436,7 +436,7 @@ pub fn relay(args: &[String]) -> Result<i32> {
     cmd.args(rest);
     for (key, _) in std::env::vars_os() {
         let k = key.to_string_lossy();
-        if is_routed_llm_env_var(&k) {
+        if crate::acp::provider_setup::private_env(&k) {
             cmd.env_remove(key);
         }
     }

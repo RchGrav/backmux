@@ -107,6 +107,17 @@ pub(crate) fn by_name(name: &str) -> Option<Key> {
     })
 }
 
+/// A catalog may add new provider IDs, but may not reassign a known key.
+pub(crate) fn catalog_matches(provider: &str, var: &str) -> bool {
+    if let Some(k) = by_name(var) {
+        return k.provider == provider
+            || CATALOG.iter().any(|&(id, v, _)| id == provider && v == var);
+    }
+    var == format!("{}_API_KEY",provider.replace('-', "_").to_ascii_uppercase())
+        && !KEYS.iter().any(|k| k.provider == provider)
+        && !CATALOG.iter().any(|&(id, _, _)| id == provider)
+}
+
 pub(crate) fn direct(harness: &str) -> impl Iterator<Item = Key> + '_ {
     let client = match harness {
         "cline" => CLINE,

@@ -20,10 +20,14 @@ pub(super) enum Choice {
     Native,
     Key(Binding, String, bool),
     Prepare,
+    Browse,
 }
 
 impl Browser {
     pub(super) fn choices(&self) -> Vec<(String, Choice)> {
+        if self.proxy_only {
+            return vec![];
+        }
         let native = (format!("Native · {}", self.account_text()), Choice::Native);
         let Some(report) = &self.account else {
             return vec![native];
@@ -37,14 +41,19 @@ impl Browser {
         let mut rows = self.provider_rows(report);
         if !self.provider_filter.is_empty() {
             let q = self.provider_filter.to_ascii_lowercase();
-            rows.retain(|(_, c)| matches!(c, Choice::Key(b,_,_) if
+            rows.retain(|(_, c)| {
+                matches!(c, Choice::Key(b,_,_) if
                 [b.key.provider, b.key.label, b.key.variable, b.variable(&self.client)]
-                    .iter().any(|s| s.to_ascii_lowercase().contains(&q))));
+                    .iter().any(|s| s.to_ascii_lowercase().contains(&q)))
+            });
             return rows;
         }
         // Keep native sign-in and advertised methods in view even for
         // adapters with hundreds of providers.
-        let saved = rows.iter().take_while(|(_,choice)|matches!(choice,Choice::Key(_,_,true))).count();
+        let saved = rows
+            .iter()
+            .take_while(|(_, choice)| matches!(choice, Choice::Key(_, _, true)))
+            .count();
         let rest = rows.split_off(saved.max(1).min(rows.len()));
         rows.push(native);
         for (i, method) in report.choices.iter().enumerate() {
@@ -56,6 +65,9 @@ impl Browser {
             }
         }
 
+        if harness::verified_proxy(&self.client) {
+            rows.push(("Browse proxy providers · Models.dev".into(), Choice::Browse));
+        }
         rows.extend(rest);
         rows
     }
@@ -68,18 +80,23 @@ impl Browser {
     ) -> PickerAction {
         let id = entry.agent.id.clone();
         match choice {
+            Choice::Browse => self.browse_proxies(entry, false, wake),
             Choice::Prepare => {
                 let entry = entry.clone();
-                let (store,cwd)=(self.store.clone(),self.cwd.clone());
-                let cancel=CancelPipe::new_or_unarmed();
-                self.cancel=Some(cancel.clone());
+                let (store, cwd) = (self.store.clone(), self.cwd.clone());
+                let cancel = CancelPipe::new_or_unarmed();
+                self.cancel = Some(cancel.clone());
                 self.note = "Preparing adapter…".into();
                 self.spawn(wake, move || {
                     if let Err(err) = crate::bmux::package::prepare(&entry) {
                         return Reply::Prepared(Err(err));
                     }
-                    let Ok(home)=resolve_home_dir() else {return Reply::Prepared(Err("Cannot find the adapter.".into()))};
-                    Reply::Account(crate::acp::probe::agent_accounts(&entry,&store,&cwd,&home,&cancel))
+                    let Ok(home) = resolve_home_dir() else {
+                        return Reply::Prepared(Err("Cannot find the adapter.".into()));
+                    };
+                    Reply::Account(crate::acp::probe::agent_accounts(
+                        &entry, &store, &cwd, &home, &cancel,
+                    ))
                 });
             }
             Choice::Agent(i) => {

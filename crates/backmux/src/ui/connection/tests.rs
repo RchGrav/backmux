@@ -30,6 +30,7 @@ fn unverified_agent() -> AgentEntry {
 
 fn browser(store: &Path) -> Browser {
     let ep = Endpoint {
+        catalog_variable: None,
         id: "team".into(),
         name: "Team".into(),
         base: "http://127.0.0.1:8765/v1".into(),

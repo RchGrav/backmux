@@ -13,13 +13,17 @@ use crossterm::event::KeyCode::*;
 use std::os::unix::fs::MetadataExt;
 use zeroize::{Zeroize, Zeroizing};
 
+enum Target {
+    Direct(Binding),
+    Proxy(Endpoint),
+}
 pub(super) struct KeyForm {
-    binding: Binding,
+    target: Target,
+    back: Page,
     name: String,
     saved: bool,
     edit: bool,
     replace: bool,
-    proxy: bool,
     value: Zeroizing<String>,
 }
 
@@ -78,16 +82,6 @@ impl Browser {
         self.note.clear();
         true
     }
-    pub(super) fn proxy_count(&self) -> usize {
-        if !self.provider_filter.is_empty() || self.pending.is_some() {
-            return 0;
-        }
-        if self.account.is_none() || harness::verified_proxy(&self.client) {
-            self.providers.len()
-        } else {
-            0
-        }
-    }
     fn version(&self) -> Option<(u64, u64)> {
         std::fs::metadata(self.store.join("vault"))
             .ok()
@@ -119,7 +113,7 @@ impl Browser {
             for (name, preview) in self.keys.iter().filter(|(k, _)| key.matches(k)) {
                 saved = true;
                 let (rank, status) = match self.checked(b, name) {
-                    _ if self.invalid_keys.contains(name)=>(2,"Check key · Replace"),
+                    _ if self.invalid_keys.contains(name) => (2, "Check key · Replace"),
                     Some(true) => (0, "Ready · ACP"),
                     None => (1, "Saved"),
                     Some(false) => (2, "Check failed"),
@@ -145,33 +139,51 @@ impl Browser {
     pub(super) fn edit_key(&mut self, binding: Binding, name: String, saved: bool, replace: bool) {
         self.page = Page::Key;
         self.key_form = Some(KeyForm {
-            binding,
+            target: Target::Direct(binding),
+            back: Page::Providers,
             saved,
             edit: !saved || replace || self.invalid_keys.contains(&name),
             name,
             replace: false,
-            proxy: false,
             value: Zeroizing::new(String::with_capacity(4096)),
         });
     }
     pub(super) fn proxy_editor(&mut self, index: usize) {
         let ep = &self.providers[index];
-        if !harness::verified_proxy(&self.client)
-            || !matches!(ep.id.as_str(), "venice" | "openrouter")
-        {
+        if !harness::verified_proxy(&self.client) {
             return;
         }
-        let key = provider_keys::by_name(&ep.id).unwrap();
+        if ep.catalog_variable.is_none() && !matches!(ep.id.as_str(), "venice" | "openrouter") {
+            self.note = "Use the configured credential for this custom endpoint.".into();
+            return;
+        }
+        let Some(var) = ep
+            .catalog_variable
+            .as_deref()
+            .or_else(|| provider_keys::by_name(&ep.id).map(|k| k.variable))
+        else {
+            self.note = "Use the configured credential for this custom endpoint.".into();
+            return;
+        };
         let existing = ep
             .credential
             .as_ref()
             .filter(|name| self.keys.iter().any(|(n, _)| *name == n));
-        let name = existing.cloned().unwrap_or_else(|| key.variable.into());
-        self.edit_key(Binding { key, slot: None }, name, existing.is_some(), true);
-        self.key_form.as_mut().unwrap().proxy = true;
+        self.key_form = Some(KeyForm {
+            target: Target::Proxy(ep.clone()),
+            back: self.page,
+            name: existing.cloned().unwrap_or_else(|| var.into()),
+            saved: existing.is_some(),
+            edit: true,
+            replace: false,
+            value: Zeroizing::new(String::with_capacity(4096)),
+        });
+        self.page = Page::Key;
     }
     pub(super) fn proxy_form(&self) -> bool {
-        self.key_form.as_ref().is_some_and(|f| f.proxy)
+        self.key_form
+            .as_ref()
+            .is_some_and(|f| matches!(f.target, Target::Proxy(_)))
     }
     pub fn key_page(&self) -> bool {
         self.page == Page::Key
@@ -310,7 +322,7 @@ impl Browser {
     ) -> PickerAction {
         self.note.clear();
         if k == Esc {
-            self.page = Page::Providers;
+            self.page = self.key_form.as_ref().map_or(Page::Providers, |f| f.back);
             self.terminal = None;
             self.key_form = None;
         } else if self.page == Page::Terminal {
@@ -325,11 +337,15 @@ impl Browser {
                     Char('k') => f.edit = true,
                     Enter | Char('t') => {
                         let f = self.key_form.take().unwrap();
-                        self.check_key(entry, f.binding, f.name, wake)
+                        if let Target::Direct(b) = f.target {
+                            self.check_key(entry, b, f.name, wake)
+                        }
                     }
                     Char('y') => {
                         let f = self.key_form.take().unwrap();
-                        return self.start_key(&entry.agent.id, &f.binding, &f.name);
+                        if let Target::Direct(b) = f.target {
+                            return self.start_key(&entry.agent.id, &b, &f.name);
+                        }
                     }
                     _ => {}
                 }
@@ -338,8 +354,11 @@ impl Browser {
             } else if k == Enter || f.replace {
                 if f.value.len() < crate::vault::mask::MIN_SECRET_LEN {
                     self.note = "Enter at least eight characters.".into();
-                } else if let Err(e) = provider_keys::check_prefix(f.binding.key, &f.value) {
-                    self.note = e;
+                } else if provider_keys::by_name(&f.name).map_or_else(
+                    || provider_keys::prefix(&f.value).is_some(),
+                    |key| provider_keys::check_prefix(key, &f.value).is_err(),
+                ) {
+                    self.note = "The key prefix suggests another provider.".into();
                 } else if f.saved && !f.replace {
                     f.replace = true;
                 } else {
@@ -352,18 +371,23 @@ impl Browser {
                     }
                     let f = self.key_form.take().unwrap();
                     self.refresh_keys();
-                    self.providers = Endpoint::list(&self.store);
-                    if f.proxy {
-                        self.page = Page::Providers;
-                        self.index = self.choices().len()
-                            + self
-                                .providers
-                                .iter()
-                                .position(|e| e.id == f.binding.key.provider)
-                                .unwrap_or(0);
-                        self.note = "Key saved. Press Enter to choose a proxy model.".into();
-                    } else {
-                        self.check_key(entry, f.binding, f.name, wake);
+                    self.update_providers(Endpoint::list(&self.store));
+                    match f.target {
+                        Target::Direct(b) => self.check_key(entry, b, f.name, wake),
+                        Target::Proxy(ep) => {
+                            if f.back == Page::Review {
+                                self.page = Page::Review;
+                            } else {
+                                self.page = Page::Providers;
+                                self.index = self.choices().len()
+                                    + self
+                                        .proxy_indices()
+                                        .iter()
+                                        .position(|&i| self.providers[i].id == ep.id)
+                                        .unwrap_or(0);
+                            }
+                            self.note = "Key saved in the vault.".into();
+                        }
                     }
                 }
             } else {
@@ -381,25 +405,36 @@ impl Browser {
     }
     pub(super) fn key_lines(&self, id: &str) -> (Vec<String>, &'static str) {
         let f = self.key_form.as_ref().unwrap();
-        let b = &f.binding;
-        let mut lines = vec![
-            format!("Provider    {}", b.key.label),
-            b.key.description(),
-            format!("Vault       {}", f.name),
-        ];
-        if f.proxy {
-            lines.push(format!("Backmux proxy · {}", harness::method(id)));
-            lines.push("Backmux keeps the key out of the adapter environment.".into());
-        } else if b.slot.is_none() {
-            lines.push(format!("Variable    {}", b.variable(id)))
-        }
-        if !f.proxy {
-            lines.push(b.setting(id));
-        }
+        let mut lines = match &f.target {
+            Target::Direct(b) => {
+                let mut lines = vec![
+                    format!("Provider    {}", b.key.label),
+                    b.key.description(),
+                    format!("Vault       {}", f.name),
+                ];
+                if b.slot.is_none() {
+                    lines.push(format!("Variable    {}", b.variable(id)))
+                }
+                lines.push(b.setting(id));
+                lines
+            }
+            Target::Proxy(ep) => vec![
+                format!(
+                    "Provider    {}",
+                    crate::ui::format_ui::sanitize_agent_text(&ep.name)
+                ),
+                proxies::about(ep),
+                format!("URL         {}", ep.base),
+                format!("Vault       {}", f.name),
+                format!("Backmux proxy · {}", harness::method(id)),
+                "Only Backmux sends this key to the provider.".into(),
+            ],
+        };
+        let proxy = matches!(f.target, Target::Proxy(_));
         if let Some((_, p)) = self.keys.iter().find(|(n, _)| n == &f.name) {
             lines.push(format!("Saved       {}", mask(p)));
         }
-        if !f.proxy {
+        if !proxy {
             lines.push(format!(
                 "{} receives the key during the ACP check or start.",
                 crate::ui::format_ui::sanitize_agent_text(id)
@@ -408,7 +443,7 @@ impl Browser {
         let hint = if !f.edit {
             "Enter Check   y Start   k Replace   Esc Cancel"
         } else if f.replace {
-            if f.proxy {
+            if proxy {
                 "y Replace shared key   Esc Cancel"
             } else {
                 "y Replace shared key and check   Esc Cancel"
@@ -422,7 +457,7 @@ impl Browser {
             if f.saved {
                 "Enter Review replacement   Del Clear   Esc Cancel"
             } else {
-                if f.proxy {
+                if proxy {
                     "Enter Save key   Del Clear   Esc Cancel"
                 } else {
                     "Enter Save and check   Del Clear   Esc Cancel"
@@ -437,6 +472,18 @@ impl Browser {
             .enumerate()
             .map(|(i, (name, p))| {
                 let Some(key) = provider_keys::by_name(name) else {
+                    if let Some(ep) = self
+                        .providers
+                        .iter()
+                        .find(|ep| ep.catalog_variable.as_ref() == Some(name))
+                    {
+                        return format!(
+                            "{} · {} · Proxy · {}",
+                            crate::ui::format_ui::sanitize_agent_text(&ep.name),
+                            mask(p),
+                            name
+                        );
+                    }
                     return format!("Other key {} · {}", i + 1, mask(p));
                 };
                 let available = self
@@ -447,7 +494,9 @@ impl Browser {
                     "{} · {} · {} · {name}",
                     key.label,
                     mask(p),
-                    if self.invalid_keys.contains(name) { "Check key" } else if available {
+                    if self.invalid_keys.contains(name) {
+                        "Check key"
+                    } else if available {
                         "Compatible"
                     } else {
                         "No direct binding"
