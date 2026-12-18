@@ -21,7 +21,7 @@ pub(super) struct Parcel {
     pub vx: f32,
     pub vy: f32,
     pub volume: f32,
-    pub slots: [(u32, f32); 3],
+    age: u8,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -97,40 +97,9 @@ impl Pool {
         }
     }
 
-    /// Lift parked airborne parcel volumes back out of `self.depth` before the
-    /// Eulerian step so falling jets follow true parabolic trajectories while
-    /// `self.depth` retains exact total volume between steps.
-    pub(super) fn unpark_parcels(&mut self) {
-        let len = self.depth.len();
-        for p in &mut self.parcels {
-            let mut recovered = 0_f32;
-            for (idx, amt) in &mut p.slots {
-                if *amt > 0. && (*idx as usize) < len {
-                    let i = *idx as usize;
-                    let take = amt.min(self.depth[i]);
-                    self.depth[i] -= take;
-                    recovered += take;
-                }
-                *amt = 0.;
-            }
-            p.volume = recovered;
-        }
-        self.parcels.retain(|p| p.volume > 1e-4);
-    }
-
     pub(super) fn spawn_parcel(&mut self, x: f32, y: f32, vx: f32, vy: f32, volume: f32) -> bool {
         if volume <= 1e-4 {
             return false;
-        }
-        // Coalesce with a very close airborne parcel to keep particle count compact.
-        for p in self.parcels.iter_mut().rev().take(12) {
-            if (p.x - x).abs() < 0.85 && (p.y - y).abs() < 1.8 && p.volume + volume <= FULL {
-                let total = p.volume + volume;
-                p.vx = (p.vx * p.volume + vx * volume) / total;
-                p.vy = (p.vy * p.volume + vy * volume) / total;
-                p.volume = total;
-                return true;
-            }
         }
         if self.parcels.len() >= MAX_PARCELS {
             return false;
@@ -141,7 +110,7 @@ impl Pool {
             vx,
             vy,
             volume,
-            slots: [(0, 0.); 3],
+            age: 0,
         });
         true
     }
@@ -204,8 +173,16 @@ impl Pool {
             };
             let take = amt.min(2.4);
             let py = (y * 4) as f32 + (4. - amt * 0.5).clamp(0.5, 3.5);
-            if self.spawn_parcel(x as f32 + 0.5, py, vx, 1.15, take) {
-                self.depth[i] -= take;
+            // Divide a pour into droplets with different trajectories. Any
+            // water that cannot launch this step stays on the lip.
+            let count = (take / 0.45).ceil();
+            let share = take / count;
+            for k in 0..count as usize {
+                let spread = (k as f32 + 0.5) / count - 0.5;
+                if !self.spawn_parcel(x as f32 + 0.5, py, vx * (1. + spread), 1.15 - spread, share) {
+                    break;
+                }
+                self.depth[i] = (self.depth[i] - share).max(0.);
             }
         }
     }
@@ -303,12 +280,10 @@ impl Pool {
                 cur_y = ny;
             }
 
-            let tone = (135. + (p.volume * 55.).min(115.)) as u8;
-            if p.volume > 1. {
-                self.plot_wfx_line(x0, y0, cur_x, cur_y, WFX_STREAM, tone);
-            } else if p.volume >= 0.14 {
-                self.plot_wfx(cur_x.round() as i32, cur_y.round() as i32, WFX_STREAM, tone);
-            }
+            p.age = p.age.saturating_add(1);
+            let brightness = 68. + 125. * p.volume.min(1.) + 86. / f32::from(p.age);
+            let tone = if landed { 255 } else { brightness as u8 };
+            self.plot_wfx(cur_x as i32, cur_y as i32, WFX_STREAM, tone);
 
             if !landed {
                 p.x = cur_x;
@@ -329,6 +304,7 @@ impl Pool {
         vy: f32,
     ) {
         let (w, h) = (self.w, self.h);
+        let incoming = volume;
         // Deposit volume upward from `(ix, iy)` first, then immediate neighbors if saturated.
         for y in (0..=iy.min(h - 1)).rev() {
             let i = y * w + ix;
@@ -346,12 +322,12 @@ impl Pool {
             }
         }
         if volume > 1e-5 {
-            self.park_excess(solid, ix, iy, volume, &mut [(0, 0.); 3]);
+            self.spread_excess(solid, ix, iy, volume);
         }
 
         // Convert vertical plunge kinetic energy into outward crater-and-crown surface waves,
         // horizontal jet momentum, foam turbulence, and entrained underwater air bubbles!
-        let strength = (0.34 * vy * (0.35 + volume.min(FULL) * 0.45)).min(2.2);
+        let strength = (0.34 * vy * incoming.min(FULL).sqrt()).min(2.2);
         if ix > 0 {
             self.add_impulse(ix - 1, -strength + 0.35 * vx);
             let li = iy * w + ix - 1;
@@ -367,45 +343,15 @@ impl Pool {
             }
         }
         if vy > 1.35 {
-            self.add_foam(iy, ix, (0.14 * vy * volume.min(2.)).min(0.85));
+            self.add_foam(iy, ix, (0.19 * vy * incoming.min(2.)).min(0.85));
         }
-        if vy > 2.2 && iy + 1 < h && self.depth[(iy + 1) * w + ix] >= FULL - 0.2 {
+        if incoming > 0.12 && vy > 2.2 && iy + 1 < h && self.depth[(iy + 1) * w + ix] >= FULL - 0.2 {
             self.spawn_bubble(ix as f32 + 0.5 + vx * 0.2, ((iy + 1) * 4 + 2) as f32);
         }
     }
 
-    /// Park airborne parcels into `self.depth` at the end of `step()` so total
-    /// `self.depth` sum equals 100% of water volume at every step boundary.
-    pub(super) fn park_parcels(&mut self, solid: &[u8]) {
+    fn spread_excess(&mut self, solid: &[u8], ix: usize, iy: usize, mut volume: f32) {
         let (w, h) = (self.w, self.h);
-        if w == 0 || h == 0 {
-            self.parcels.clear();
-            return;
-        }
-        let mut kept = Vec::with_capacity(self.parcels.len());
-        for mut p in std::mem::take(&mut self.parcels) {
-            p.slots = [(0, 0.); 3];
-            let ix = (p.x as usize).min(w - 1);
-            let iy = ((p.y / 4.) as usize).min(h - 1);
-            let leftover = self.park_excess(solid, ix, iy, p.volume, &mut p.slots);
-            p.volume -= leftover;
-            if p.volume > 1e-4 {
-                kept.push(p);
-            }
-        }
-        self.parcels = kept;
-    }
-
-    fn park_excess(
-        &mut self,
-        solid: &[u8],
-        ix: usize,
-        iy: usize,
-        mut volume: f32,
-        slots: &mut [(u32, f32); 3],
-    ) -> f32 {
-        let (w, h) = (self.w, self.h);
-        let mut slot_k = 0;
         let candidates = [
             (ix, iy),
             (ix, iy.saturating_sub(1)),
@@ -426,33 +372,9 @@ impl Pool {
                 self.depth[i] += take;
                 self.first = self.first.min(cy);
                 volume -= take;
-                if slot_k < slots.len() {
-                    slots[slot_k] = (i as u32, take);
-                    slot_k += 1;
-                }
             }
         }
-        if volume > 1e-5 {
-            for i in (0..w * h).rev() {
-                if solid[i / 2] != 0 {
-                    continue;
-                }
-                let take = volume.min((FULL - self.depth[i]).max(0.));
-                if take > 0. {
-                    self.depth[i] += take;
-                    self.first = self.first.min(i / w);
-                    volume -= take;
-                    if slot_k < slots.len() {
-                        slots[slot_k] = (i as u32, take);
-                        slot_k += 1;
-                    }
-                    if volume <= 1e-5 {
-                        break;
-                    }
-                }
-            }
-        }
-        volume
+        // The volume balance places any remaining overflow in free space.
     }
 
     pub(super) fn spawn_bubble(&mut self, x: f32, y: f32) {

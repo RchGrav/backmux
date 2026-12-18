@@ -39,7 +39,7 @@ static void submerged(struct backmux_snapshot in) {
     struct backmux_snapshot calm = draw(f, in, 1);
     for (int i = 9 * COLS; i < 11 * COLS; i++) {
         assert(is_underwater_blue(calm.cells[i].bg));
-        assert(calm.cells[i].ch == (in.cells[i].ch == ' ' && !in.cells[i].attrs ? 0x2588 : in.cells[i].ch));
+        assert(calm.cells[i].ch == in.cells[i].ch);
     }
     /* Beer-Lambert attenuation: shallow row 8 is brighter than deeper row 11. */
     int luma_top = calm.cells[8 * COLS + 5].bg[0] + calm.cells[8 * COLS + 5].bg[1] + calm.cells[8 * COLS + 5].bg[2];

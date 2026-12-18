@@ -3,6 +3,10 @@
 use super::outlet::Outlet;
 use super::{Pool, FULL};
 
+fn stored(pool: &Pool) -> f32 {
+    pool.depth.iter().sum::<f32>() + pool.parcels.iter().map(|d| d.volume).sum::<f32>()
+}
+
 #[test]
 fn an_isolated_splash_spreads_symmetrically_and_settles() {
     let mut pool = Pool::default();
@@ -54,7 +58,7 @@ fn water_passes_through_a_single_space() {
     solid[45] = 0;
     for _ in 0..180 {
         pool.step(20, 8, &solid);
-        assert!((pool.depth.iter().sum::<f32>() - 40.).abs() < 0.02);
+        assert!((stored(&pool) - 40.).abs() < 0.02);
         assert!(pool.depth[80..100]
             .iter()
             .enumerate()
@@ -77,7 +81,7 @@ fn a_moving_wall_launches_a_wave_across_still_water() {
     for _ in 0..100 {
         pool.step(32, 3, &solid);
         wave |= pool.depth[64] > 1.25;
-        assert!((pool.depth.iter().sum::<f32>() - 40.).abs() < 0.02);
+        assert!((stored(&pool) - 40.).abs() < 0.02);
     }
     assert!(wave);
 }
@@ -146,12 +150,8 @@ fn parabolic_waterfall_arcs_outward_off_ledge_and_conserves_volume() {
     let mut arced_past_lip = false;
     for _ in 0..90 {
         p.step(w, h, &solid);
-        assert!((p.depth.iter().sum::<f32>() - initial).abs() < 0.05);
-        for y in 4..10 {
-            if p.depth[y * w + 22..y * w + 32].iter().any(|&d| d > 0.05) {
-                arced_past_lip = true;
-            }
-        }
+        assert!((stored(&p) - initial).abs() < 0.05);
+        arced_past_lip |= p.parcels.iter().any(|drop| drop.x > 22. && (16. ..40.).contains(&drop.y));
     }
     assert!(arced_past_lip, "waterfall should arc horizontally past the ledge lip");
 }
@@ -318,8 +318,8 @@ fn pressure_and_conservation() {
 }
 
 #[test]
-fn punctuation_and_rules_drip_through_stacked_glyphs_but_respect_pane_walls() {
-    for material in [3, 4] {
+fn standing_water_seeps_through_stacked_glyphs_but_respects_pane_walls() {
+    for material in [1, 3, 4] {
         let mut pool = Pool::default();
         let mut solid = [0; 60];
         solid[10..20].fill(material);
@@ -337,11 +337,11 @@ fn punctuation_and_rules_drip_through_stacked_glyphs_but_respect_pane_walls() {
             if tick == 60 {
                 assert_eq!(fallen, 0.);
             }
-            if tick == 150 {
+            if tick == if material == 1 { 300 } else { 150 } {
                 assert!(fallen > 0. && held > 0.);
             }
         }
-        assert!(pool.depth[..20].iter().all(|&d| d < 0.001));
+        assert!(pool.depth[..20].iter().all(|&d| d < 0.001), "material {material} held {:?}", &pool.depth[..20]);
     }
 }
 
@@ -415,9 +415,38 @@ fn letters_hold_a_bead_then_spill_onto_the_next_line() {
         spilled |= p.depth[5*w..6*w].iter().sum::<f32>() > 0.1;
     }
     assert!(spilled);
-    for _ in 0..600 {
+    assert!(p.depth[5 * w..6 * w].iter().sum::<f32>() > 0.1);
+    assert_eq!(p.depth[7 * w..].iter().sum::<f32>(), 0.);
+    for _ in 0..900 {
         p.step(w, h, &mask);
+        assert!((stored(&p) - 4.).abs() < 0.001);
     }
-    assert!((p.depth[5*w..6*w].iter().sum::<f32>() - 4.).abs() < 0.01);
-    assert_eq!(p.depth[7*w..].iter().sum::<f32>(), 0.);
+    assert_eq!(p.spilled, 0.);
+    assert!(p.depth[8 * w..].iter().sum::<f32>() > 3.99);
+}
+
+#[test]
+fn runoff_splits_in_flight_and_lands_once_after_resize() {
+    let mut pool = Pool::default();
+    let mut mask = [0; 32 * 16];
+    mask[3 * 32..3 * 32 + 8].fill(1);
+    pool.step(64, 16, &mask);
+    pool.add(2, 16, 2.4);
+    pool.detach_ledge_waterfalls(2, &mask);
+    assert!(pool.parcels.len() >= 5);
+    assert!(pool.parcels[0].vx < pool.parcels[1].vx);
+    mask.fill(0);
+    for step in 0..40 {
+        pool.step(if step < 4 { 64 } else { 54 }, 16, &mask);
+        pool.frame(&mask);
+        if step < 8 {
+            assert!(pool.cover.iter().all(|&v| v == 0));
+            assert!(pool.fx_dots.iter().any(|&v| v != 0));
+            assert!(pool.has_water());
+        }
+        assert!((stored(&pool) - 2.4).abs() < 0.001);
+    }
+    assert!(pool.parcels.is_empty());
+    assert!(pool.depth[15 * 54..].iter().sum::<f32>() > 2.399);
+    assert_eq!(pool.spilled, 0.);
 }

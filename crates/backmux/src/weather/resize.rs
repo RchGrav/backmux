@@ -22,6 +22,13 @@ impl Pool {
             auto_draining: self.auto_draining,
             ..Self::default()
         };
+        if w > 0 && h > 0 && self.w > 0 {
+            next.parcels = std::mem::take(&mut self.parcels);
+            for drop in &mut next.parcels {
+                drop.x *= w as f32 / self.w as f32;
+                drop.y = drop.y.min((h * 4) as f32 - 0.01);
+            }
+        }
         if w == 0 || h == 0 || self.first >= self.h {
             *self = next;
             return;

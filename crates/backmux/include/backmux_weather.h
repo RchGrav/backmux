@@ -62,6 +62,7 @@ struct bm_water {
     const uint8_t *fx_kind;
     const uint8_t *fx_tone;
 };
+double bm_pool_volume(const struct bm_pool *);
 bool bm_pool_has_water(const struct bm_pool *);
 struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet);
 struct bm_pool *bm_pool_create(void);

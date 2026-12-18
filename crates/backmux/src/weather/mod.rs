@@ -216,7 +216,6 @@ impl Pool {
         self.visited.resize(w * h, 0);
         self.fall_speed.resize(w * h, 0.);
         self.clear_overlay();
-        self.unpark_parcels();
 
         // 1. Displace any water trapped inside newly appeared obstacles locally.
         self.displace_obstacles(solid);
@@ -225,7 +224,7 @@ impl Pool {
         self.seep_porous(solid);
 
         // 3. Bottom-up gravity & thin-film ledge sweep.
-        let first = self.first.min(h);
+        let mut first = self.first.min(h);
         self.first = h;
         let mut overflow = 0_f32;
 
@@ -330,7 +329,14 @@ impl Pool {
 
                 let keep = amount.min(FULL);
                 self.depth[i] = keep;
-                overflow += amount - keep;
+                let extra = amount - keep;
+                if extra > 0. && y > 0 && solid[(i - w) / 2] == 0 {
+                    self.depth[i - w] += extra;
+                    first = first.min(y - 1);
+                    self.first = self.first.min(y - 1);
+                } else {
+                    overflow += extra;
+                }
                 wet |= keep > 0.;
             }
             if !wet {
@@ -388,7 +394,7 @@ impl Pool {
                     let from = i + usize::from(flow < 0.);
                     let to = i + usize::from(flow > 0.);
                     if solid[(from + w) / 2] == 1 && solid[(to + w) / 2] == 0 {
-                        let age = self.wet_steps[(h - 2 - y) * w + from - base];
+                        let age = self.wet_steps.get((h - 2 - y) * w + from - base).copied().unwrap_or(0);
                         if age < 64 {
                             let excess = (self.depth[from] - 1.).max(0.);
                             flow = flow.clamp(-excess, excess);
@@ -453,11 +459,9 @@ impl Pool {
         // 6. Advance dispersive shallow-water surface waves across all depths.
         self.level(solid);
 
-        // 7. Park remaining airborne parcel volumes into `self.depth` for conservation.
-        self.park_parcels(solid);
         self.balance(solid, budget);
 
-        // 8. Advance rising air bubbles and aquatic inhabitants.
+        // 7. Advance rising air bubbles and aquatic inhabitants.
         self.advance_bubbles(solid);
         self.advance_aquatic(solid);
 

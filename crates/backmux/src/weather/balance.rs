@@ -1,5 +1,5 @@
-//! Depth includes parked waterfall parcels between steps. Carry the difference
-//! between the double-precision budget and the stored samples into the next step.
+//! Liquid and airborne parcels have separate storage. Include both in the
+//! budget and carry sub-sample roundoff into the next step.
 use super::{Pool, FULL};
 
 impl Pool {
@@ -8,6 +8,7 @@ impl Pool {
             .iter()
             .map(|&d| f64::from(d))
             .sum::<f64>()
+            + self.parcels.iter().map(|p| f64::from(p.volume)).sum::<f64>()
             + self.remainder
     }
 
@@ -43,6 +44,11 @@ impl Pool {
         self.spilled += delta.max(0.);
         self.remainder = delta.min(0.);
     }
+}
+
+#[no_mangle]
+extern "C" fn bm_pool_volume(pool: &Pool) -> f64 {
+    pool.volume()
 }
 
 #[cfg(test)]
@@ -100,7 +106,7 @@ mod tests {
                 p.step(12, 4, &mask);
             }
             assert!((p.volume() - 24.).abs() < 1e-6);
-            p.depth[24..].iter().sum::<f32>()
+            p.depth[24..].iter().sum::<f32>() + p.parcels.iter().map(|p| p.volume).sum::<f32>()
         };
         assert!(through(3, false, 90) > 0.);
         assert_eq!(through(1, false, 90), 0.);

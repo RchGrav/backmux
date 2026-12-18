@@ -124,8 +124,6 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             if (cov < 220 && !under && !has_text) fill *= 0.62f;
             submerge_at(f, &out->cells[i], wbg, fill);
 
-            /* The solver draws each moving parcel along its path. Its parked
-             * volume alone does not imply a full-height falling stream. */
             if (cov == 255) {
                 dots->bits[i] = 0;
                 dots->level[i] = 0;
@@ -146,14 +144,9 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
                 }
             }
 
-            if (depth[0] == 4 && depth[1] == 4 && !has_text &&
-                !dots->bits[i] && out->cells[i].width == 1 && !(out->cells[i].attrs & BACKMUX_ATTR_REVERSE)) {
-                // Eight occupied dot positions form one solid body. Leave
-                // the separate aquatic overlay visible wherever it has ink.
-                fx_glyph(out, y, c, 0x2588, fx_bg_of(f, &out->cells[i]), NULL);
-                continue;
-            }
-            if (cov == 255 && ((under && !f->outlet.head) || depth[0] + depth[1] == 0)) continue;
+            /* Use the background alone for the submerged body. Full-block
+             * glyphs would also receive foreground lighting in later layers. */
+            if (cov == 255 && depth[0] + depth[1] == 0) continue;
             if (under) continue;
 
             int a = fx_round(depth[0]), b = fx_round(depth[1]);

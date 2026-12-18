@@ -155,7 +155,11 @@ impl Pool {
                     }
                 } else if s == 3 && head_above > 4.2 {
                     0.045 * (head_above - 4.2).min(6.)
-                } else if *age >= delay && (s != 1 || pressure > 0.) {
+                } else if s == 1 && pressure == 0. {
+                    // Only long-soaked letters release a pendant drop. Give
+                    // runoff time to find a gap first.
+                    if *age >= 220 && (self.tick as usize + 7 * x + y).is_multiple_of(6) { 0.18 } else { 0. }
+                } else if *age >= delay {
                     0.012 + 0.003 * head_above + 0.045 * pressure
                 } else {
                     0.
