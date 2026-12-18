@@ -127,11 +127,15 @@ impl Archive {
     pub fn reader(&self) -> ActionResult<Reader<FileStorage>> {
         self.archive()
             .and_then(|f| Reader::open(FileStorage::new(f)))
-            .map_err(|_| {
-                failure(
+            .map_err(|error| match error {
+                th::Error::Unsupported => failure(
+                    "unsupported_recording",
+                    "This version of Backmux cannot read the recording format.",
+                ),
+                _ => failure(
                     "recording_unavailable",
                     "The recording has no readable commit.",
-                )
+                ),
             })
     }
 

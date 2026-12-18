@@ -305,7 +305,9 @@ static int export_file(const struct backmux_store *store, const char *id, const 
             backmux_recording_close(&recording);
         }
     }
-    if (out && fclose(out) != 0) rc = -1;
+    int failed = errno;
+    if (out && fclose(out) != 0 && rc == 0) { rc = -1; failed = errno; }
+    if (rc != 0) errno = failed;
     if (rc == 0) rc = link(temporary, path);
     int error = errno;
     unlink(temporary);
@@ -536,12 +538,17 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             if (report) puts("100");
             return 0;
         }
+        int error = errno;
         free(pres_buf);
-        if (errno == EEXIST) {
+        if (error == EPROTONOSUPPORT) {
+            fputs("Export failed. Unsupported recording format.\n", stderr);
+            return 1;
+        }
+        if (error == EEXIST) {
             fputs("File exists. Choose another name.\n", stderr);
             return 1;
         }
-        fprintf(stderr, "Export failed: %s\n", strerror(errno));
+        fprintf(stderr, "Export failed: %s\n", strerror(error));
         return 1;
     } else if ((argc == 2 || argc == 3) && !strcmp(argv[0], "play")) {
         uint64_t run = 0;
@@ -563,6 +570,8 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
                         "       backmux manager export <target> video <path> [--crt|--no-crt] [<run> [<from-seconds> <to-seconds>]]\n");
         return BACKMUX_EXIT_USAGE;
     }
-    fprintf(stderr, "backmux: could not %s %s: %s\n", argv[0], argv[1], strerror(errno));
+    if (errno == EPROTONOSUPPORT) fputs("Unsupported recording format.\n", stderr);
+    else fprintf(stderr, "backmux: could not %s %s: %s\n",
+                 !strcmp(argv[0], "runs") ? "list runs for" : argv[0], argv[1], strerror(errno));
     return 1;
 }

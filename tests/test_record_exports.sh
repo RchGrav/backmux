@@ -143,8 +143,11 @@ for f in archive.parent.glob(archive.stem + '.th*'):
     (old / f.name).write_bytes(f.read_bytes())
 assert len(list(old.iterdir())) == 6
 PY
-  if "$b" manager export separate html "$TEST_ROOT/rejected.html" 1 >/dev/null 2>&1; then return 1; fi
-  if "$b" manager runs separate --json >/dev/null 2>&1; then return 1; fi
+  if "$b" manager export separate html "$TEST_ROOT/rejected.html" 1 2>"$TEST_ROOT/export-error"; then return 1; fi
+  grep -q 'Unsupported recording format' "$TEST_ROOT/export-error" || return 1
+  [ ! -e "$TEST_ROOT/rejected.html" ] || return 1
+  if "$b" manager runs separate --json 2>"$TEST_ROOT/runs-error"; then return 1; fi
+  grep -q 'Unsupported recording format' "$TEST_ROOT/runs-error" || return 1
   "$b" manager relaunch separate >/dev/null || return 1
   "$b" wait separate --match 'new screen' --timeout 5000 || return 1
   "$b" send separate --enter || return 1

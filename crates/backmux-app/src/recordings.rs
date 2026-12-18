@@ -93,6 +93,9 @@ unsafe extern "C" fn bm_recording_runs(dir: *const c_char, id: *const c_char, js
     let mut runs = match RecordedRuns::open(&config, process) {
         Ok(index) => index,
         Err(reply) if reply.body["error"]["code"] == "not_found" => return libc::ENOENT,
+        Err(reply) if reply.body["error"]["code"] == "unsupported_recording" => {
+            return libc::EPROTONOSUPPORT
+        }
         Err(_) => return libc::EINVAL,
     };
     list(&mut runs, json)

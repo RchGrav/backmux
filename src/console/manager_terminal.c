@@ -124,11 +124,13 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
     else { mux_manager_open(m, NULL); ready = m->manager != NULL; }
     if (ready && line) ready = recording_player_line(m->manager->player, line);
     int rc = ready && m->comp ? panel_loop(m, &inventory, armed) : -1;
+    int error = errno;
     backmux_event_watch_close(&inventory);
     mux_manager_close(m);
     mux_export_forget(m);
     comp_free(m->comp);
     free(m);
+    if (rc < 0) errno = error;
     return rc;
 }
 

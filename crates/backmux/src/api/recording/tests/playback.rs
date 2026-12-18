@@ -17,6 +17,23 @@ fn owner() -> (tempfile::TempDir, Host, RunRef) {
 }
 
 #[test]
+fn incompatible_archive_reports_its_format_without_mutation() {
+    let (dir, mut host, _) = owner();
+    let path = dir.path().join(format!("{ID}.thst"));
+    let mut bytes = fs::read(&path).unwrap();
+    bytes[8..10].copy_from_slice(&4u16.to_le_bytes());
+    fs::write(&path, &bytes).unwrap();
+    for (operation, args) in [
+        ("record.runs", json!({"target":ID})),
+        ("recording.peek", json!({"target":ID,"run":1,"at_ms":0})),
+    ] {
+        let result = host.call(operation, args, None).unwrap();
+        assert_eq!(result.body["error"]["code"], "unsupported_recording");
+    }
+    assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
 fn list_and_play_without_starting_a_command() {
     let (_dir, mut host, selected) = owner();
     let mut runs = RecordedRuns::open(&host.config, selected.process.clone()).unwrap();

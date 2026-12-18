@@ -395,8 +395,13 @@ void mux_manager_play(struct mux *m) {
                  "Could not connect to %s.", item->machine);
         return;
     }
-    if (recording_path(m, item, path, sizeof(path)))
+    if (recording_path(m, item, path, sizeof(path))) {
         manager->player = recording_player_open(path, 0, m->now);
+        if (!manager->player && errno == EPROTONOSUPPORT) {
+            snprintf(manager->status, sizeof(manager->status), "Unsupported recording format.");
+            return;
+        }
+    }
     if (!manager->player) snprintf(manager->status, sizeof(manager->status), "No playable recording for this row.");
 }
 

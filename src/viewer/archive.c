@@ -71,8 +71,16 @@ th_reader *viewer_open_archive_file(const char *path, int *fd) {
     struct stat st;
     th_reader *reader = NULL;
     th_io io = {.ctx = fd, .read_at = read_at, .size = archive_size, .append = read_only, .flush = noop, .sync = noop};
-    if (fstat(*fd, &st) == 0 && S_ISREG(st.st_mode) && th_reader_open(&reader, &io) == TH_OK) return reader;
+    int error = EINVAL;
+    if (fstat(*fd, &st) != 0) error = errno;
+    else if (S_ISREG(st.st_mode)) {
+        th_status status = th_reader_open(&reader, &io);
+        if (status == TH_OK) return reader;
+        if (status == TH_ERR_UNSUPPORTED) error = EPROTONOSUPPORT;
+        else if (status == TH_ERR_IO) error = EIO;
+    }
     close(*fd);
+    errno = error;
     *fd = -1;
     return NULL;
 }
