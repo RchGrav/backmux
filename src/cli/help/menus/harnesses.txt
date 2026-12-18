@@ -1,4 +1,6 @@
 Find agents and harness names
+  backmux bmux agent.list             List brokers and inferred peers
+  backmux bmux agent.harnesses        Check local delegation options
   backmux bmux bmux.agents.list '{}'   List harness IDs and availability
   backmux provider list                Show provider IDs and vault labels
   backmux help keys                    Save a provider API key

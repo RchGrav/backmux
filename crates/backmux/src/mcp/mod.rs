@@ -248,7 +248,7 @@ impl McpServer {
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": "backmux-mcp", "version": env!("CARGO_PKG_VERSION") },
                         "instructions": if self.expose.is_empty() {
-                            format!("{}\n\nUse backmux_catalog for groups and backmux_describe for an action example. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX.as_str())
+                            format!("{}\n\nUse backmux_catalog with query to find actions and backmux_describe for schemas and examples. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX.as_str())
                         } else {"Use tools/list to discover the selected upstream tools.".to_owned()}
                     }),
                 )
@@ -360,6 +360,9 @@ impl McpServer {
                                     .unwrap_or("Remote catalog unavailable."),
                             )
                         });
+                }
+                if arguments.get("query").is_some() {
+                    return Ok(text_result(&self.host.config.search_actions(&arguments)?));
                 }
                 if let Some(group) = arguments.get("group") {
                     return Ok(text_result(

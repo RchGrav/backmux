@@ -12,6 +12,21 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Agent discovery, December 17
+
+See [agent discovery](../docs/scripting.md#find-agents-and-harnesses) and `tests/project_peers.py`.
+`agent.list` and history now share recognition. Monty can list peers and inspect the cached registry with `agent.harnesses`.
+The tests run two instances of one terminal program and an unrelated interpreter, then delegate through an installed synthetic adapter.
+Additional registry IDs require local launch access. Remote harness support remains separate.
+
+### Operation discovery, December 17
+
+See [Find an operation](../docs/scripting.md#find-an-operation) and `tests/script_host.py`.
+Add local and script bindings in `api/actions.json`. Check the projected schema, result links and dispatch together.
+Local commands now include process details, terminal snapshots and captured output. The MCP broker still owns live log readers and PNG attachments.
+A broker session label does not narrow account controls. Test narrower command grants with an embedded host.
+The launch worker and direct application entry points still need a comparison against typed task receipts.
+
 ### Task handoffs, December 17
 
 See [Follow a delegation](../docs/scripting.md#follow-a-delegation). The sender and recipient use the same private project event log.

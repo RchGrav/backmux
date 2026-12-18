@@ -46,11 +46,7 @@ impl Config {
         }
         if name == "agent.delegate" {
             if let Some(harness) = x["harness"].as_str() {
-                if find_harness(harness).is_none() {
-                    return Err(invalid(
-                        "Unknown harness. Use agy, claude, codex, gemini or opencode.",
-                    ));
-                }
+                self.check_harness(harness, x.get("host").is_some())?;
             }
             for key in ["host", "cwd"] {
                 if let Some(value) = x[key].as_str() {
@@ -107,7 +103,7 @@ impl Runner<'_> {
         let (recipient, text) = fields(name);
         let target = x[recipient].as_str().unwrap().trim();
         let message = x[text].as_str().unwrap();
-        let Some(spec) = x["harness"].as_str().and_then(find_harness) else {
+        let Some(harness) = x["harness"].as_str() else {
             let delivery = self.send_message(target, message)?;
             return Ok(Reply::ok(json!({"delivery":delivery})));
         };
@@ -115,7 +111,7 @@ impl Runner<'_> {
         let caller = &self.config.caller;
         let plan = BrokerPlan {
             name: Some(target.to_owned()),
-            harness: Some(spec.name.to_string()),
+            harness: Some(find_harness(harness).map_or(harness, |spec| spec.name).to_owned()),
             host: x["host"].as_str().map(str::to_owned),
             cwd: x["cwd"].as_str().map(str::to_owned),
             ..Default::default()

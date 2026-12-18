@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::OnceLock};
 pub const BMUX_CATALOG: &[(&str, &str)] = &[
     (
         "bmux.help",
-        "List methods or describe one method and its arguments.",
+        "List or search methods, or describe one method and its arguments.",
     ),
     (
         "bmux.agents.list",
@@ -181,58 +181,22 @@ pub(crate) fn session_method(action: &str) -> Option<&'static str> {
         .copied()
 }
 
-// The remote verb also permits installation and authentication. Expose only
-// the named machine operations to the local command client.
-pub(super) const MACHINE_METHODS: &[&str] = &[
-    "remote.list",
-    "remote.check",
-    "remote.add",
-    "remote.color",
-    "remote.rename",
-    "remote.link",
-    "remote.unlink",
-    "remote.rm",
-];
-
-// These actions are stateless across calls. Interactive recording search
-// handles still require a persistent host.
-pub(super) const SHARED_METHODS: &[&str] = &[
-    "request.id",
-    "request.read",
-    "request.submit",
-    "task.create",
-    "task.current",
-    "task.select",
-    "task.leave",
-    "task.list",
-    "task.inbox",
-    "task.respond",
-    "message.received",
-    "task.activity",
-    "task.link",
-    "access.self",
-    "process.list",
-    "process.observe",
-    "wait",
-    "script.catalog",
-    "script.run",
-    "script.resume",
-    "script.discard",
-    "project.current",
-    "history.list",
-    "history.search",
-    "history.read",
-    "history.context",
-    "recording.reconstruct",
-];
+// A command verb can enable several unrelated actions, including installation.
+// Only explicitly marked actions can run through the local command client.
+pub(super) fn client_actions() -> impl Iterator<Item = &'static str> {
+    catalog::registry()
+        .iter()
+        .filter(|a| a["bmux"] == true)
+        .map(|a| a["name"].as_str().unwrap())
+}
 
 fn client_action(name: &str) -> bool {
-    MACHINE_METHODS.contains(&name) || SHARED_METHODS.contains(&name)
+    client_actions().any(|candidate| candidate == name)
 }
 
 pub(crate) fn client_method(name: &str) -> Option<&str> {
     let method = session_method(name).unwrap_or(name);
-    (method.starts_with("bmux.") || client_action(method)).then_some(method)
+    (BMUX_CATALOG.iter().any(|&(n, _)| n == method) || client_action(method)).then_some(method)
 }
 
 fn unknown() -> Error {
@@ -269,8 +233,46 @@ pub(super) fn verify(name: &str, args: &Value) -> Result<(), Error> {
 }
 
 pub(super) fn describe(config: &Config, name: &str) -> Result<Value, Error> {
+    let mut spec = definition_for(config, name)?;
+    if let Some(links) = spec["resultLinks"].as_array_mut() {
+        links.retain(|l| client_method(l["action"].as_str().unwrap()).is_some());
+        if links.is_empty() {
+            spec.as_object_mut().unwrap().remove("resultLinks");
+        }
+    }
+    Ok(spec)
+}
+
+pub(super) fn list(config: &Config, args: &Value) -> Value {
+    let query = catalog::Query::new(args);
+    let mut rows = Vec::new();
+    for &(name, description) in BMUX_CATALOG {
+        if let Ok(mut spec) = describe(config, name) {
+            // Session aliases have a short listing and a canonical description.
+            if name.starts_with("bmux.sessions.") && args.get("query").is_some() {
+                spec["description"] = json!(format!(
+                    "{} {description}",
+                    spec["description"].as_str().unwrap()
+                ));
+            }
+            if query.matches(&spec) {
+                rows.push(json!([name, description]));
+            }
+        }
+    }
+    for name in client_actions() {
+        if let Ok(spec) = describe(config, name) {
+            if query.matches(&spec) {
+                rows.push(json!([name, spec["description"]]));
+            }
+        }
+    }
+    Value::Array(rows)
+}
+
+fn definition_for(config: &Config, name: &str) -> Result<Value, Error> {
     if client_action(name) {
-        return config.describe_action(name);
+        return config.json_action(name);
     }
     let name = session_method(name).unwrap_or(name);
     if name.starts_with("bmux.sessions.") {
@@ -315,7 +317,14 @@ fn definition(method: &str) -> (Value, Value, &'static str) {
     let empty = |returns| (object(&[], json!({})), json!({}), returns);
     match method {
         "bmux.help" => (
-            object(&[], json!({"method":text})),
+            {
+                let mut schema = object(
+                    &[],
+                    json!({"method":text,"query":{"type":"string","minLength":1,"maxLength":256,"description":"Match all words in the group, name, description or input field names."}}),
+                );
+                schema["not"] = json!({"required":["method","query"]});
+                schema
+            },
             json!({"method":"bmux.sessions.changes"}),
             "catalog or method description",
         ),

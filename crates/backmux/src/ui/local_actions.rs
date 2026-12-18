@@ -341,6 +341,9 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
         }
         _ if method == "bmux.help" => {
             out.push(Entry::Heading("Local API operations".into()));
+            if value.as_array().is_some_and(Vec::is_empty) {
+                out.push(Entry::Plain("No available operations match this query.".into()));
+            }
             for row in value.as_array().into_iter().flatten() {
                 out.push(Entry::Plain(format!(
                     "{} · {}",

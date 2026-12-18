@@ -210,6 +210,10 @@ impl Config {
                 "recording",
                 json!({"bookmark":"data.bookmark"}),
             ),
+            "agent.list" => {
+                link("agent.status", "process", json!({"broker":"data.brokers[]"}));
+                link("process.observe", "process", json!({"target":"data.peers[].id"}));
+            }
             "agent.status" | "agent.history" | "agent.events" | "agent.changes" => {
                 let reference = if name == "agent.history" {
                     "data.sessions[]"

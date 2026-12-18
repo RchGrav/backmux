@@ -56,6 +56,11 @@ Send one JSON-RPC message per line over standard input. Start with `initialize`,
 3. Call `backmux_describe` with `{"target":"backmux","action":"step"}` for the event schema.
 4. Call `backmux_call` with the action and its arguments.
 
+Pass `{"query":"handoff wait_ms"}` to `backmux_catalog` to find `task.activity`.
+The search checks every word against available action names, groups, descriptions and input field names.
+Add `group` to narrow the results. Native commands require `group: "cli"` and match by name.
+Use `script.catalog` for the [operations available to Monty](scripting.md#find-an-operation).
+
 The following example requires `--control` and a running terminal process named `editor`. It sends one key, waits for quiet after new output and requests a PNG.
 
 ```json
@@ -140,6 +145,12 @@ Older terminals can return only the process ID.
 ## Exchange messages and delegate work
 
 Use the `messages` group for typed requests through `backmux_call`.
+Use [agent discovery](scripting.md#find-agents-and-harnesses) before delegating.
+Call `agent.list` for running peers and `agent.harnesses` for registry entries and installation status.
+For a new broker, pass a name from `builtins` or an ID from `local` as `harness`.
+Additional local IDs require permission to start a broker. Remote launches accept built-in harnesses only.
+Omit `harness` to send work to an existing process.
+
 The compact tools use the same arguments and the sender identity of this session.
 Omit `from` and `as`.
 

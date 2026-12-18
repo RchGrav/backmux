@@ -27,6 +27,8 @@ the system denied Unix sockets. An ACP broker requires Unix sockets.
 
 Find and run actions
 
+Use backmux_catalog with {"query":"handoff wait_ms"} to find task.activity.
+Each word must match the group, name, description or input fields.
 Use backmux_catalog with a group such as tui or workspace.
 Use backmux_describe with target backmux and an action such as step.
 Pass known actions directly to backmux_call. For example, with a running
@@ -98,6 +100,11 @@ start a harness. Use history.read with a session ID to read messages.
 Pass a match's occurrence to recording.reconstruct for the screen.
 
 Coordinate agents
+
+Use agent.list for running brokers and inferred terminal peers.
+Use agent.harnesses to read the cached registry. For agent.delegate,
+use a built-in name or an additional installed ID from local.
+Remote delegation requires a built-in harness.
 
 Launch arguments can expose custom instructions. Omit secrets.
 With --control, set system_prompt on agent.start to provide instructions

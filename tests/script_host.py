@@ -6,7 +6,7 @@ import os
 from mcp_driver import Client, cli
 
 
-def local(method, **args):
+def local(method, /, **args):
     result = json.loads(cli("bmux", method, json.dumps(args)))
     assert result["status"] == "ok", result
     return result["data"]
@@ -75,6 +75,20 @@ def discovery(client):
     assert "machine" not in actions["process.observe"]["inputSchema"]["properties"]
     source = actions["history.search"]["inputSchema"]["properties"]["source"]
     assert "acp" not in source["enum"]
+    query = "HandOff WAIT_ms"
+    assert [r[0] for r in json.loads(cli("bmux", "bmux.help", json.dumps({"query": query})))] == ["task.activity"]
+    assert client.tool("backmux_catalog", query=query).startswith("task.activity  ")
+    assert "task.activity" not in client.tool("backmux_catalog", query=query, group="history")
+    assert "task.activity" in client.tool("backmux_catalog", query=query, group="tasks")
+    assert local("script.catalog", query=query)["actions"] == [actions["task.activity"]]
+    assert local("script.catalog", query="machine")["actions"] == [
+        a for a in actions.values() if "machine" in a["description"].lower()]
+    assert not client.action("script.run", source='script.catalog(query="wait_ms")',
+                             allow=["script.catalog"])["data"]["value"]["actions"]
+    client.invalid(action="script.catalog", arguments={"method":"peek", "query":"peek"})
+    assert "bmux.sessions.inspect" in dict(json.loads(cli("bmux", "bmux.help", '{"query":"agent.status"}')))
+    assert "process.launch" in client.tool("backmux_catalog", query="process.launch")
+    assert "process.observe" in client.tool("backmux_catalog", query="process.observe machine")
     selected = ["script.catalog", "history.search"]
     catalog = client.action("script.run", source="script.catalog()", allow=selected)["data"]["value"]
     assert sorted(selected) == [a["name"] for a in catalog["actions"]]
@@ -97,21 +111,39 @@ def waiting(client):
     gate = Path.home() / "script-gate"
     os.mkfifo(gate)
     target = cli("server", "-w", "--name", "scriptwait", "--", "sh", "-c",
-                 'read x < "$1"; exit 37', "sh", str(gate))
-    ref = client.action("process.observe", target=target)["data"]["execution"]
-    assert local("process.observe", target=target)["execution"] == ref
-    source = 'wait(target=inputs["ref"], when={"timeout_ms": 15000})'
-    request = dict(source=source, inputs={"ref": ref})
-    job = client.action("script.run", **request, background=True, expect="accepted")["data"]["id"]
-    event = client.action("operation.read", id=job, cursor="1", wait_ms=5000)
-    assert event["data"]["state"] == "running" and "wait" in str(event), event
-    client.action("operation.cancel", id=job)
-    assert client.follow(job)["status"] == "cancelled"
-    assert client.action("process.observe", target=target)["data"]["state"] == "running"
-    saved = local("script.run", pause_before="wait", **request)
-    assert saved["pending"] == "wait"
-    gate.write_text("done\n")
+                 'echo sample_output; read x < "$1"; exit 37', "sh", str(gate))
+    try:
+        ref = client.action("process.observe", target=target)["data"]["execution"]
+        assert local("process.observe", target=target)["execution"] == ref
+        for method in ("process.info", "process.inspect", "process.stats", "process.ports"):
+            assert local(method, target=target)["execution"] == ref, method
+        source = 'wait(target=inputs["ref"], when={"timeout_ms": 15000})'
+        request = dict(source=source, inputs={"ref": ref})
+        job = client.action("script.run", **request, background=True, expect="accepted")["data"]["id"]
+        event = client.action("operation.read", id=job, cursor="1", wait_ms=5000)
+        assert event["data"]["state"] == "running" and "wait" in str(event), event
+        client.action("operation.cancel", id=job)
+        assert client.follow(job)["status"] == "cancelled"
+        assert client.action("process.observe", target=target)["data"]["state"] == "running"
+        saved = local("script.run", pause_before="wait", **request)
+        assert saved["pending"] == "wait"
+    finally:
+        gate.write_text("done\n")
     result = local("script.resume", checkpoint=saved["checkpoint"])["value"]
     assert local("script.discard", checkpoint=saved["checkpoint"]) == {"discarded": True}
     assert result["execution"] == ref and result["exit_code"] == 37, result
     assert local("wait", target=ref) == result
+    for method in ("logs.read", "logs.search"):
+        snapshot = local(method, target=target)
+        assert snapshot == client.action(method, target=target)["data"], snapshot
+        assert snapshot["execution"] == ref and "sample_output" in str(snapshot), snapshot
+
+    terminal = client.action("process.launch", mode="pty", argv=["cat"])["data"]
+    try:
+        for fmt in ("json", "text", "ruler"):
+            args = dict(target=terminal["target"], format=fmt)
+            frame = local("peek", **args)
+            broker = client.action("peek", **args)["data"]
+            assert frame["format"] == broker["format"] == fmt and frame["process"] == terminal["target"]
+    finally:
+        client.action("process.end", target=terminal["execution"])

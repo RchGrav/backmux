@@ -250,6 +250,10 @@ impl Host {
                 return Ok(reply);
             }
         }
+        if matches!(name, "agent.list" | "agent.harnesses") {
+            let runner = Runner::new(&self.config, Some(&self.masker));
+            return Ok(runner.typed(action, &args).unwrap_or_else(|r| r));
+        }
         if (action["group"] == "agents" && name != "agent.start") || name == "policy.apply" {
             return Ok(self
                 .agent_call(name, &args, background.unwrap_or(true))
