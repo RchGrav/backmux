@@ -433,7 +433,7 @@ fn runoff_splits_in_flight_and_lands_once_after_resize() {
     pool.step(64, 16, &mask);
     pool.add(2, 16, 2.4);
     pool.detach_ledge_waterfalls(2, &mask);
-    assert!(pool.parcels.len() >= 5);
+    assert_eq!(pool.parcels.len(), 2);
     assert!(pool.parcels[0].vx < pool.parcels[1].vx);
     mask.fill(0);
     for step in 0..40 {
@@ -449,4 +449,27 @@ fn runoff_splits_in_flight_and_lands_once_after_resize() {
     assert!(pool.parcels.is_empty());
     assert!(pool.depth[15 * 54..].iter().sum::<f32>() > 2.399);
     assert_eq!(pool.spilled, 0.);
+}
+
+#[test]
+fn one_drop_splashes_on_a_letter_without_painting_a_column() {
+    let mut p = Pool::default();
+    let mut mask = [0; 20 * 18];
+    mask[5 * 20 + 10] = 1;
+    p.step(40, 18, &mask);
+    p.rain_impact(4, 20, 1., 2.6);
+    assert_eq!(p.parcels.len(), 2);
+    assert!(p.depth[4 * 40 + 20] > 0.8);
+    let mut rose = false;
+    let mut fell = false;
+    for _ in 0..600 {
+        p.step(40, 18, &mask);
+        p.frame(&mask);
+        rose |= p.parcels.iter().any(|d| d.y < 17.);
+        fell |= p.parcels.iter().any(|d| d.y > 26.);
+        assert!((stored(&p) - 1.).abs() < 0.001);
+        assert!(p.fx_dots.iter().all(|v| v.count_ones() <= 2));
+    }
+    assert!(rose && fell);
+    assert!(p.depth[17 * 40..].iter().sum::<f32>() > 0.99);
 }

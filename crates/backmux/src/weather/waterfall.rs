@@ -97,6 +97,28 @@ impl Pool {
         }
     }
 
+    /// The crown takes a small fraction of the incident drop. Its two
+    /// droplets return through the ordinary collision path without splitting again.
+    pub(super) fn rain_impact(&mut self, row: usize, x: usize, volume: f32, speed: f32) {
+        if row >= self.h || x >= self.w || volume <= 0. {
+            return;
+        }
+        let surface = ((row + 1) * 4) as f32 - self.depth[row * self.w + x].min(FULL);
+        let mut landed = volume;
+        if speed > 1.25 && surface > 1. {
+            let share = volume * 0.08;
+            for sign in [-1., 1.] {
+                let spread = (self.next_rand() & 255) as f32 / 255.;
+                let vx = sign * speed * (0.14 + 0.16 * spread) + self.wind * 0.12;
+                let vy = -speed * (0.48 + 0.18 * (1. - spread));
+                if self.spawn_parcel(x as f32 + 0.5, surface - 0.6, vx, vy, share) {
+                    landed -= share;
+                }
+            }
+        }
+        self.impact(row, x, landed, speed);
+    }
+
     pub(super) fn spawn_parcel(&mut self, x: f32, y: f32, vx: f32, vy: f32, volume: f32) -> bool {
         if volume <= 1e-4 {
             return false;
@@ -175,7 +197,7 @@ impl Pool {
             let py = (y * 4) as f32 + (4. - amt * 0.5).clamp(0.5, 3.5);
             // Divide a pour into droplets with different trajectories. Any
             // water that cannot launch this step stays on the lip.
-            let count = (take / 0.45).ceil();
+            let count = (take / 1.2).ceil();
             let share = take / count;
             for k in 0..count as usize {
                 let spread = (k as f32 + 0.5) / count - 0.5;
@@ -196,10 +218,10 @@ impl Pool {
         let max_y = (h * 4) as f32 - 0.01;
         let wind = self.wind;
 
-        let mut remaining = Vec::with_capacity(self.parcels.len());
-        let parcels = std::mem::take(&mut self.parcels);
-
-        for mut p in parcels {
+        let mut parcels = std::mem::take(&mut self.parcels);
+        let mut live = 0;
+        for i in 0..parcels.len() {
+            let mut p = parcels[i];
             if p.volume <= 1e-4 {
                 continue;
             }
@@ -208,7 +230,7 @@ impl Pool {
             if p.vx.abs() > 0.01 || wind.abs() > 0.05 {
                 p.vx += 0.035 * (wind * 1.35 - p.vx);
             }
-            let steps = (p.vx.abs().max(p.vy).ceil() as usize).clamp(1, 6);
+            let steps = (p.vx.abs().max(p.vy.abs()).ceil() as usize).clamp(1, 6);
             let dx = p.vx / steps as f32;
             let dy = p.vy / steps as f32;
             let mut landed = false;
@@ -217,7 +239,10 @@ impl Pool {
 
             for _ in 0..steps {
                 let mut nx = cur_x + dx;
-                let ny = cur_y + dy;
+                let ny = (cur_y + dy).max(0.);
+                if ny == 0. {
+                    p.vy = 0.;
+                }
                 if nx < 0.05 {
                     nx = 0.05;
                     p.vx = -p.vx * 0.3;
@@ -265,7 +290,7 @@ impl Pool {
                 let supported = iy + 1 == h
                     || solid[(cell_i + w) / 2] != 0
                     || self.depth[cell_i + w] >= FULL - 0.15;
-                if supported && d > 0.05 {
+                if supported && dy > 0. && d > 0.05 {
                     let surface_y = (iy * 4) as f32 + (FULL - d.min(FULL));
                     if ny >= surface_y {
                         self.deposit_impact(solid, ix, iy, p.volume, p.vx, p.vy);
@@ -281,17 +306,19 @@ impl Pool {
             }
 
             p.age = p.age.saturating_add(1);
-            let brightness = 68. + 125. * p.volume.min(1.) + 86. / f32::from(p.age);
+            let brightness = 65. + 90. * p.volume.min(1.) + 150. / (1. + 0.22 * f32::from(p.age));
             let tone = if landed { 255 } else { brightness as u8 };
             self.plot_wfx(cur_x as i32, cur_y as i32, WFX_STREAM, tone);
 
             if !landed {
                 p.x = cur_x;
                 p.y = cur_y;
-                remaining.push(p);
+                parcels[live] = p;
+                live += 1;
             }
         }
-        self.parcels = remaining;
+        parcels.truncate(live);
+        self.parcels = parcels;
     }
 
     fn deposit_impact(
@@ -327,7 +354,7 @@ impl Pool {
 
         // Convert vertical plunge kinetic energy into outward crater-and-crown surface waves,
         // horizontal jet momentum, foam turbulence, and entrained underwater air bubbles!
-        let strength = (0.34 * vy * incoming.min(FULL).sqrt()).min(2.2);
+        let strength = (0.34 * vy.abs() * incoming.min(FULL).sqrt()).min(2.2);
         if ix > 0 {
             self.add_impulse(ix - 1, -strength + 0.35 * vx);
             let li = iy * w + ix - 1;

@@ -251,7 +251,7 @@ impl Pool {
 
                 // Accelerating free-fall through open air columns:
                 // Step 1 of unsupported fall moves 1 row; subsequent steps accelerate
-                // up to 2 rows/step while drawing continuous Braille waterfall streaks.
+                // up to two rows per step. Paint only the final position.
                 let mut v_fall = self.fall_speed[i];
                 self.fall_speed[i] = 0.;
                 if y + 1 < h && solid[(i + w) / 2] == 0 {
@@ -279,30 +279,6 @@ impl Pool {
                             let next_v = (v_fall + 0.45).min(2.4);
                             self.fall_speed[dst_i] = self.fall_speed[dst_i].max(next_v);
                             v_fall = next_v;
-                            // Plot falling stream for substantial pours, or a single droplet
-                            // for moderate drips; keep sub-pixel thin-film drainage invisible.
-                            if fall > 1.0
-                                && dst_y + 1 < h
-                                && solid[(dst_i + w) / 2] == 0
-                                && self.depth[dst_i + w] < 1.5
-                            {
-                                let fx = x as f32 + 0.5;
-                                self.plot_wfx_line(
-                                    fx,
-                                    (cur_y * 4) as f32,
-                                    fx,
-                                    (dst_y * 4 + 3) as f32,
-                                    waterfall::WFX_STREAM,
-                                    (140. + (fall * 30.).min(110.)) as u8,
-                                );
-                            } else if fall >= 0.14
-                                && dst_y + 1 < h
-                                && solid[(dst_i + w) / 2] == 0
-                                && self.depth[dst_i + w] < 1.0
-                            {
-                                let drop_y = dst_y * 4 + ((self.tick as usize + dst_y * 3 + x) & 3);
-                                self.plot_wfx(x as i32, drop_y as i32, waterfall::WFX_STREAM, 145);
-                            }
                             // Plunge wave kick when hitting a standing pool after accelerating!
                             if dst_y + 1 < h
                                 && self.depth[dst_i + w] >= FULL - 0.1
@@ -520,7 +496,7 @@ extern "C" fn bm_pool_add(pool: &mut Pool, row: i32, x: i32, volume: f32) {
 #[no_mangle]
 extern "C" fn bm_pool_impact(pool: &mut Pool, row: i32, x: i32, volume: f32, speed: f32) {
     if row >= 0 && x >= 0 {
-        pool.impact(row as usize, x as usize, volume, speed);
+        pool.rain_impact(row as usize, x as usize, volume, speed);
     }
 }
 

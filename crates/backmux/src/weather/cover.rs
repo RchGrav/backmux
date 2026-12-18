@@ -31,6 +31,20 @@ impl Pool {
         for (i, cell) in self.cover.iter_mut().enumerate() {
             let amount = self.depth[2 * i] + self.depth[2 * i + 1];
             *cell = (amount * (255. / (FULL * 2.)) + 0.5).clamp(0., 255.) as u8;
+            // Unsupported falling samples carry volume, but only the
+            // current position of each bead contributes ink.
+            if amount > 0. && i + cols < n && solid[i + cols] == 0
+                && self.depth[2 * (i + cols)] + self.depth[2 * (i + cols) + 1] < 0.2
+                && (i < cols || self.depth[2 * (i - cols)] + self.depth[2 * (i - cols) + 1] < 1.)
+            {
+                *cell = 0;
+                if amount >= 0.07 {
+                    let half = usize::from(self.depth[2 * i + 1] > self.depth[2 * i]);
+                    self.fx_dots[i] |= super::scene::DOT[4 + half];
+                    self.fx_kind[i] = super::waterfall::WFX_STREAM;
+                    self.fx_tone[i] = (85. + amount * 37.).min(215.) as u8;
+                }
+            }
             self.foam[i] = (self.foam_energy[i] * 255.).round().clamp(0., 255.) as u8;
             if solid[i] == 0 {
                 space += (FULL * 2. - amount).max(0.);

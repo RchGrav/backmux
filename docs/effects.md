@@ -6,7 +6,8 @@ One raindrop owns one Braille dot of water in every speed and brightness layer.
 Wind carries drops across the side edges. Each drop transfers its unit once on impact.
 The two distant rain layers fall behind text. Foreground rain can land on letters and splash.
 A moving drop leaves a short trail. The renderer never feeds its dots back into the solver.
-Splashes, stream trails, foam, lightning and bubbles show motion and light. They carry no additional water.
+A fast impact sends up two small droplets using part of the incoming water.
+Foam, lightning, bubbles and trails carry no additional water.
 
 Each terminal cell holds two samples of four dots each.
 Full cells use a solid background so bubbles and wildlife remain visible.

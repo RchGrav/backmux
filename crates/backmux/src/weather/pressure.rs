@@ -178,6 +178,17 @@ impl Pool {
                     continue;
                 }
                 let dst = dst_y * w + x;
+                // A slow leak builds a pendant drop before release. Stagger
+                // neighboring columns so a damp rule does not shed a sheet.
+                let rate = if rate < 0.08 && dst_y + 1 < h && self.depth[dst] < 0.15 {
+                    if !(self.tick as usize + x * 5 + y).is_multiple_of(8) {
+                        head_above = 0.;
+                        continue;
+                    }
+                    rate * 8.
+                } else {
+                    rate
+                };
                 let seep = self.depth[src].min(rate).min((FULL - self.depth[dst]).max(0.));
                 if seep > 0. {
                     self.depth[src] -= seep;
