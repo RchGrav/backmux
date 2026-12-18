@@ -149,7 +149,7 @@ for effect in storm fog breeze snow sand sun flock ocean Off ripple; do
   "$BM" wait fxhost --since "$seq" --regex "Screen effect[[:space:]]+$effect" --timeout 5000 >/dev/null ||
     fail "Screen effect did not switch to $effect"
 done
-"$BM" send fxhost -k Down
+"$BM" send fxhost --keys 'Left Down'
 for effect in ripple storm fog breeze snow sand sun flock ocean Off; do
   seq=$("$BM" send fxhost --seq -k Right)
   "$BM" wait fxhost --since "$seq" --regex "Active pane +$effect" --timeout 5000 >/dev/null ||
@@ -158,6 +158,15 @@ done
 seq=$("$BM" send fxhost --seq --keys 'Left f')
 "$BM" wait fxhost --since "$seq" --regex 'Screen effect +ocean' --timeout 5000 >/dev/null || fail "Expand Ocean"
 "$BM" peek fxhost | grep -Eq 'Active pane +Off' || fail "Duplicate local Ocean"
+# The same effect can move between scopes without drawing two copies.
+"$BM" send fxhost --keys 'Down Left'
+"$BM" wait fxhost --regex 'Active pane +flock' --timeout 5000 || fail "Duplicate pane Ocean"
+"$BM" send fxhost --keys 'Right f'
+"$BM" wait fxhost --regex 'Active pane +ocean' --timeout 5000 || fail "Move Ocean to one pane"
+"$BM" peek fxhost | grep -Eq 'Screen effect +Off' || fail "Screen Ocean still running"
+"$BM" send fxhost --keys 'Up Left'
+"$BM" wait fxhost --regex 'Screen effect +ocean' --timeout 5000 || fail "Restore shared Ocean"
+"$BM" peek fxhost | grep -Eq 'Active pane +Off' || fail "Local Ocean still running"
 seq=$("$BM" send fxhost --seq -k c)
 "$BM" wait fxhost --since "$seq" --match 'Arrows pan' --timeout 5000 >/dev/null || fail "Camera controls"
 seq=$("$BM" send fxhost --seq --keys 'Left Down Right Up a Right Right Down Down')

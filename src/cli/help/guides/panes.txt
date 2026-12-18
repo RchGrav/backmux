@@ -223,7 +223,9 @@ to select a row. Use Left and Right to change the setting.
   Screen effect Choose ripple, storm, fog, breeze, snow, sand, sun,
                 flock, ocean or Off.
   Active pane   Choose an effect for the focused pane. Press F to
-                move it to Screen effect.
+                move it to Screen effect. If Active pane is Off, F
+                moves the screen effect to this pane only.
+                Choosing a screen effect clears matching pane effects.
   Storm intensity
                 Choose Varying, Weather report, Drizzle, Light,
                 Moderate, Heavy or Torrential for manual storms.

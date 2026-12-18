@@ -147,8 +147,14 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
         snprintf(buf, n, "%s", !f->fx_weather ? "Off" : f->fx_enabled ? "On" :
                  m->tcols >= 50 ? "On (needs Special effects)" : "On (inactive)");
         break;
-    case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
-    case FX_ROW_SCENE:   snprintf(buf, n, "%s", kind_label(mux_fx_scene_kind(m))); break;
+    case FX_ROW_PANE:
+        snprintf(buf, n, "%s%s", kind_label(mux_fx_active_pane_kind(m)),
+                 !narrow && mux_fx_active_pane_kind(m) >= 0 ? " (this pane only)" : "");
+        break;
+    case FX_ROW_SCENE:
+        snprintf(buf, n, "%s%s", kind_label(mux_fx_scene_kind(m)),
+                 !narrow && mux_fx_scene_kind(m) >= 0 ? " (all panes)" : "");
+        break;
     case FX_ROW_RAIN: {
         const char *label = bm_rain_option(f->fx_rain).label;
         if (f->fx_rain == BM_RAIN_REPORT && narrow) label = "Report";
@@ -220,7 +226,7 @@ void mux_fx_menu_draw(struct mux *m) {
         "Play vortex when ending or killing a process.",
         "Use burn and melt for full-screen programs.",
         "Press w for local weather, alerts and location.",
-        "Off  ripple  storm  fog  breeze  snow  sand  sun  flock",
+        "Choose one effect for all panes in this zone.",
         "F moves this pane effect to the full screen.",
         "Sets rain for Storm. Weather follows reports.",
         "Choose pane boundaries or immediate seepage.",
@@ -260,6 +266,9 @@ void mux_fx_menu_draw(struct mux *m) {
             case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
             case FX_FLOCK:  hint = "Arrowheads turn and regroup with nearby birds."; break;
             }
+        } else if (f->menu_sel == FX_ROW_PANE && mux_fx_active_pane_kind(m) < 0) {
+            hint = mux_fx_scene_kind(m) < 0 ? "Choose an effect for this pane only."
+                                            : "F moves the screen effect to this pane only.";
         } else if (f->menu_sel == FX_ROW_RAIN && f->fx_rain == BM_RAIN_REPORT) {
             hint = f->sky.source == 3 || f->sky.source == 4
                 ? "Storm follows the report. Press w for details."
@@ -331,10 +340,13 @@ static void change_row(struct mux *m, int dir, bool activate) {
         }
         mux_fx_save_key(m, "fx-weather", f->fx_weather ? "on" : "off");
         break;
-    case FX_ROW_PANE:
-        mux_fx_start_pane_effect(m, cycle_int(mux_fx_active_pane_kind(m), scene_opts,
-                                               sizeof(scene_opts) / sizeof(scene_opts[0]), dir));
+    case FX_ROW_PANE: {
+        int n = sizeof(scene_opts) / sizeof(scene_opts[0]);
+        int next = cycle_int(mux_fx_active_pane_kind(m), scene_opts, n, dir);
+        if (next >= 0 && next == mux_fx_scene_kind(m)) next = cycle_int(next, scene_opts, n, dir);
+        mux_fx_start_pane_effect(m, next);
         break;
+    }
     case FX_ROW_SCENE: {
         int next = cycle_int(mux_fx_scene_kind(m), scene_opts, sizeof(scene_opts) / sizeof(scene_opts[0]), dir);
         mux_fx_start_scene(m, next);
@@ -473,9 +485,14 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
         int kind = mux_fx_active_pane_kind(m);
         if (kind >= 0) {
             mux_fx_start_scene(m, kind);
-            if (mux_fx_scene_kind(m) == kind) mux_fx_start_pane_effect(m, -1);
-        }
-        f->menu_sel = FX_ROW_SCENE;
+            f->menu_sel = FX_ROW_SCENE;
+        } else if (mux_fx_scene_kind(m) >= 0 && m->active && m->active->visible) {
+            kind = mux_fx_scene_kind(m);
+            mux_fx_start_scene(m, -1);
+            mux_fx_start_pane_effect(m, kind);
+            if (mux_fx_active_pane_kind(m) != kind) mux_fx_start_scene(m, kind);
+            else f->menu_sel = FX_ROW_PANE;
+        } else f->menu_sel = FX_ROW_SCENE;
         m->dirty = true;
         return;
     }

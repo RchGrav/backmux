@@ -307,6 +307,7 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
     struct mux_fx *f = m->fx;
     struct pane *p = m->active;
     if (!p || !p->visible || !f || !f->fx_enabled) return;
+    if (kind >= 0 && kind == mux_fx_scene_kind(m)) return;
     struct mux_fx_slot *s = mux_fx_slot_for_pane(f, p->id);
     if (kind < 0) {
         if (s && s->role == MUX_FX_PANE) mux_fx_slot_clear(s);
@@ -342,6 +343,12 @@ void mux_fx_start_scene(struct mux *m, int kind) {
             else mux_fx_slot_clear(world);
             f->sky_at = 0;
         }
+    }
+    /* One simulation per screen effect. A second Ocean would replace
+     * its part of the shared sea with a different water level. */
+    for (int i = 0; kind >= 0 && i < MUX_FX_SLOTS; i++) {
+        struct mux_fx_slot *s = &f->slots[i];
+        if (s->role == MUX_FX_PANE && (int)s->kind == kind) mux_fx_slot_clear(s);
     }
     m->dirty = true;
 }

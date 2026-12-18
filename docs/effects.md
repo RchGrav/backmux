@@ -4,7 +4,9 @@
 
 Click Effects (FX on a narrow bar) or press Ctrl-Space e.
 Screen effect covers the active zone. Active pane adds an independent effect in the focused pane.
-Press F in Effects to move the focused pane’s effect to Screen effect.
+Press F to move the focused pane’s effect to all panes. When Active pane is Off, F moves the screen effect into the focused pane.
+Choosing a screen effect clears matching copies in this zone. The pane selector skips the running screen effect.
+Different effects can still run together.
 Both rows offer ripple, storm, fog, breeze, snow, sand, sun, flock and ocean.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
