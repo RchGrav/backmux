@@ -148,7 +148,7 @@ directory that `backmux manager` was run from.
 
 Use `[` and `]` to switch runs in playback.
 
-Press `f` during playback or use **Ctrl-Space f** in a live pane to search.
+In playback, click Search or press `f`. In a live pane, press **Ctrl-Space f**.
 Right-click a scrolling region to search its history. Type a phrase with
 spaces. Case and common punctuation are ignored. Insert or a click hides
 similar rows. Delete or Ctrl-Z restores the last group. Backspace erases a
@@ -217,19 +217,26 @@ opposite key divides by 1.5 down to 0.001×, then pauses. Up pauses one
 progress bar column earlier and Down pauses one column later, as in clip
 selection. Press `h` in pane playback for controls.
 
-Playback has one bar, on the pane's last row. From the left: the Rewind,
-Play or Pause, and Forward buttons; the direction and speed, or `PAUSED`;
-the timecode; in the Record Manager, the run number when there are several;
-and the progress bar, which fills in eighths of a column. Rewind and
-Forward do what `,` and `.` do. Play starts forward playback at 1×. A
+Click Jog or press `j` to open the speed control. Drag left of center
+to rewind or right to play forward. The center pauses playback. The first
+position on either side plays at 0.001×. Each half uses a logarithmic scale
+with a tick at 1× and a limit of 1000×. Drag the ↔ handle to the left to
+make room for smaller speed changes. Press Esc to close Jog.
+
+The bottom row shows playback controls, the direction and speed or
+`PAUSED`, the timecode, the progress bar, Jog and Search. Record Manager
+also shows the run number when there are several runs. The progress bar
+fills in eighths of a column. Rewind and Forward do what `,` and `.` do.
+Play starts forward playback at 1×. A
 click on the timecode, or `t`, switches it between elapsed and remaining
 time. Press or drag on the progress bar to seek and pause. In pane
 playback, the progress bar ends where the recording ended when playback
 opened, and that end moves only when the playhead passes it. Seeking and
 the remaining time use the same end. Why: a pane that goes on printing
 makes its recording longer during playback, and a bar measured against the
-whole recording jumped back each time playback read the recording again. A narrow pane
-drops the run number, then the buttons, then the speed, then the timecode.
+whole recording jumped back each time playback read the recording again.
+Narrow panes omit some controls. The keyboard shortcuts still work.
+Jog needs at least 23 columns and four rows.
 Home pauses at the start of the recording, and End at its latest moment.
 Playing forward pauses when it reaches the latest moment, as does a drag
 to the right end of the progress bar; playback stays open until Enter,

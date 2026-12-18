@@ -5,6 +5,7 @@
 #include "backmux/timecode.h"
 #include "backmux/vcr.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define BUTTON_W 4     /* each of the three transport buttons */
@@ -75,6 +76,14 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
         put(comp, row, col + width + hint_w - 10, 10, "  Esc Live", &ST_CODE);
     }
 
+    if (!bar->range && width >= 44) {
+        hit->tools_w = 14;
+        width -= hit->tools_w;
+        hit->tools_x = col + width;
+        put(comp, row, hit->tools_x + 1, 5, " Jog ", &ST_BUTTON);
+        put(comp, row, hit->tools_x + 7, 7, "Search ", &ST_BUTTON);
+    }
+
     /* What fits, in the order it is given up: the run label, the buttons
      * (their keys still work), the speed, the timecode. The progress bar
      * takes what is left. */
@@ -82,11 +91,7 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
     int buttons_w = 3 * BUTTON_W + 1, speed_w = SPEED_W + 1;
     if (width < buttons_w + speed_w + time_w + run_w + BAR_MIN) run_w = 0;
     if (width < buttons_w + speed_w + time_w + BAR_MIN) buttons_w = 0;
-    if (width < speed_w + time_w + BAR_MIN) {
-        if (bar->pane) time_w = 0;
-        else speed_w = 0;
-    }
-    if (width < time_w + BAR_MIN) time_w = 0;
+    if (width < speed_w + time_w + BAR_MIN) time_w = 0;
     if (width < speed_w) speed_w = width;
 
     int x = col;
@@ -130,6 +135,10 @@ enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col) {
         int which = (col - hit->buttons_x) / BUTTON_W;
         return which == 0 ? PLAY_BAR_REWIND : which == 1 ? PLAY_BAR_TOGGLE : PLAY_BAR_FORWARD;
     }
+    if (hit->tools_w && col > hit->tools_x && col < hit->tools_x + hit->tools_w) {
+        int x = col - hit->tools_x;
+        return x < 6 ? PLAY_BAR_JOG : x == 6 ? PLAY_BAR_NONE : PLAY_BAR_SEARCH;
+    }
     if (hit->time_w && col >= hit->time_x && col < hit->time_x + hit->time_w) return PLAY_BAR_TIME;
     if (hit->bar_w > 0 && col >= hit->bar_x && col < hit->bar_x + hit->bar_w) return PLAY_BAR_SEEK;
     return PLAY_BAR_NONE;
@@ -153,4 +162,78 @@ void play_scrollbar(struct compositor *comp, int row, int col, int height, uint6
     if (size < 1) size = 1;
     int start = (int)lround((double)(height - size) * (double)(count - up) / (double)count);
     for (int i = 0; i < size; i++) comp_scroll_thumb(comp, row + start + i, col);
+}
+
+bool play_jog_key(struct play_jog *j, unsigned char key) {
+    if (key != 'j' && !(key == 27 && j->open)) return false;
+    *j = (struct play_jog){.open = !j->open, .width = j->width};
+    return true;
+}
+
+/* An odd number of columns gives the stop a unique position. Keep the
+ * right edge fixed while the left handle changes the resolution. */
+void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int col, int rows, int cols, const vcr_transport *t) {
+    if (!j->open) return;
+    if (rows < 4 || cols < 23) {
+        j->open = false;
+        return;
+    }
+    /* Each half has a real-time tick midway between the two limits. */
+    j->limit = (cols - 3) / 4 * 4 + 3;
+    if (!j->width) j->width = 51;
+    int width = j->width < j->limit ? j->width : j->limit;
+    j->right = col + cols - 1;
+    j->left = j->right + 1 - width;
+    j->top = bottom - 3;
+    int mid = j->left + width / 2, radius = width / 2;
+    int thumb = vcr_jog_position(t, radius);
+    for (int y = 0; y < 3; y++) comp_fill(comp, j->top + y, j->left, width, &ST_BAR);
+    put(comp, j->top, j->left, 3, " ↔ ", &ST_BUTTON);
+    put(comp, j->top, j->left + 3, width - 6, width >= 47 ? " Jog   Drag ↔ to resize   .001× to 1000×" : " Jog", &ST_CODE);
+    put(comp, j->top, j->right - 2, 3, "[x]", &ST_BUTTON);
+    int label = j->top + 2;
+    put(comp, label, j->left, 5, "1000×", &ST_REV);
+    put(comp, label, j->right - 4, 5, "1000×", &ST_FWD);
+    put(comp, label, mid - 2, 5, "Pause", &ST_STOP);
+    if (width >= 39) {
+        put(comp, label, mid - 10, 7, "Reverse", &ST_REV);
+        put(comp, label, mid + 4, 7, "Forward", &ST_FWD);
+    }
+    if (width >= 51) {
+        put(comp, label, mid - (radius + 1) / 2 - 1, 2, "1×", &ST_REV);
+        put(comp, label, mid + (radius + 1) / 2, 2, "1×", &ST_FWD);
+    }
+    for (int x = -radius; x <= radius; x++) {
+        const struct comp_style *st = x < 0 ? &ST_REV : x > 0 ? &ST_FWD : &ST_STOP;
+        bool mark = abs(x) == (radius + 1) / 2;
+        comp_put(comp, j->top + 1, mid + x, x == thumb ? 0x25c6 : x == 0 ? 0x2502 : mark ? 0x253c : 0x2500, st);
+    }
+}
+
+bool play_jog_mouse(struct play_jog *j, vcr_transport *t, int b, int row, int col, bool release) {
+    if (!j->open || !j->limit || (b & 64)) return false;
+    if (!j->resizing && !j->sliding) {
+        if (release || (b & 35) || row < j->top || row > j->top + 2 || col < j->left || col > j->right)
+            return false;
+        if (row == j->top) {
+            if (col >= j->right - 2) j->open = false;
+            else if (col < j->left + 3) {
+                j->resizing = true;
+                j->grip = col - j->left;
+            }
+            return true;
+        }
+        j->sliding = true;
+    }
+    if (j->resizing) {
+        int width = (j->right - col + j->grip) / 4 * 4 + 3;
+        j->width = width < 23 ? 23 : width > j->limit ? j->limit : width;
+    } else {
+        int radius = (j->right - j->left) / 2;
+        int offset = col - j->left - radius;
+        if (row == j->top + 2 && abs(offset) <= 2) offset = 0;
+        vcr_jog(t, offset, radius);
+    }
+    if (release) j->sliding = j->resizing = false;
+    return true;
 }

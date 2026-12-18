@@ -14,6 +14,7 @@
 
 struct recording_player {
     struct play_search search;
+    struct play_jog jog;
     char path[BACKMUX_PATH_MAX];
     struct backmux_recording recording;
     struct link_files *link; /* a linked machine's recording is read through it */
@@ -112,6 +113,7 @@ uint64_t recording_player_run(const struct recording_player *p) { return p->run;
 
 void recording_player_range_begin(struct recording_player *p) {
     vcr_stop(&p->transport);
+    p->jog = (struct play_jog){0};
     p->ranging = true;
     p->end_moving = false;
     p->resume = p->at;
@@ -177,6 +179,7 @@ int recording_player_search_fd(struct recording_player *p) {
 }
 
 void recording_player_find(struct recording_player *p, int row, int col) {
+    p->jog = (struct play_jog){0};
     play_search_open(&p->search, p->path, (th_scope){p->start, p->end, p->at, row, col});
 }
 
@@ -202,6 +205,7 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
         if (!p->search.open && p->search.landed) seek_search_hit(p);
         return true;
     }
+    if (!p->ranging && len == 1 && play_jog_key(&p->jog, key[0])) return true;
     if (!p->ranging && len == 1 && key[0] == 'f') {
         recording_player_find(p, -1, -1);
         return true;
@@ -238,6 +242,13 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
     return true;
 }
 
+bool recording_player_jog(struct recording_player *p, int b, int row, int col, bool release, int64_t now) {
+    if (!play_jog_mouse(&p->jog, &p->transport, b, row, col, release)) return false;
+    p->painted = now;
+    p->search.landed = false;
+    return true;
+}
+
 void recording_player_wheel(struct recording_player *p, int row, int col, bool up) {
     if (play_search_mouse(&p->search, up ? 64 : 65, row, col)) return;
     p->search.landed = false;
@@ -249,8 +260,10 @@ void recording_player_wheel(struct recording_player *p, int row, int col, bool u
 bool recording_player_press(struct recording_player *p, int row, int col, int64_t now) {
     if (play_search_mouse(&p->search, 0, row, col)) return false;
     p->search.landed = false;
-    if (row != p->hit.row) return false;
+    if (p->search.open || row != p->hit.row) return false;
     switch (play_bar_part_at(&p->hit, col)) {
+    case PLAY_BAR_JOG: play_jog_key(&p->jog, 'j'); break;
+    case PLAY_BAR_SEARCH: recording_player_find(p, -1, -1); break;
     case PLAY_BAR_REWIND: (void)recording_player_key(p, (const unsigned char *)",", 1, now); break;
     case PLAY_BAR_FORWARD: (void)recording_player_key(p, (const unsigned char *)".", 1, now); break;
     case PLAY_BAR_TOGGLE: (void)recording_player_key(p, (const unsigned char *)" ", 1, now); break;
@@ -308,6 +321,9 @@ int recording_player_draw(struct recording_player *p, struct compositor *comp, s
                            .run = p->run, .run_count = p->run_count, .range = p->ranging,
                            .from_ns = p->from - p->start, .to_ns = p->to - p->start};
     play_bar_draw(comp, rows - 1, 0, cols, &bar, &p->hit);
+    play_jog_draw(&p->jog, comp, rows - 1, 0, rows, cols, &p->transport);
+    if (p->jog.open && want->cursor_row >= rows - 4 && want->cursor_col >= p->jog.left)
+        want->cursor_visible = false;
     play_search_draw(&p->search, comp, 0, 0, rows, cols, p->at, p->end);
     if (p->search.open) want->cursor_visible = false;
     return 0;

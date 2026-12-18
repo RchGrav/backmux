@@ -1,14 +1,15 @@
 Playback
   Space       Pause, or play at 1x
   , .         Rewind / forward: 1/8x to 1000x
-  Left Right  Fine speed steps
+  Left Right  Adjust speed from 0.001x to 1000x
   Up Down     Pause one bar column earlier or later
   ?           Rewind at 8x
   Home        Pause at the start of the recording
   End         Pause at the end of the recording
   t           Toggle elapsed / remaining time
   /           Toggle large timecode
-  f           Search the recording or return to results
+  j or Jog    Drag for speed, center to pause, ↔ to resize, Esc to close
+  f or Search  Search the recording or return to results
   Right-click  Filter history in the selected region
   Search      Type a phrase. Insert or click hides similar rows.
               Delete or Ctrl-Z undo, Ctrl-R reset, Enter seek, Ctrl-C close

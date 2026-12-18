@@ -275,14 +275,14 @@ test_playback_of_a_pane() {
     echo "the large timecode stayed on screen" >&2
     return 1
   fi
-  # The 37-column progress bar follows the pointer off its row: half is 18 cells and a half cell.
+  # The 23-column progress bar follows the pointer off its row: half is 11 cells and a half cell.
   local col row track
   wait_mouse pbterm || return 1
   read -r col row < <(screen_pos pbterm PAUSED) && col=$((col + 22)) || return 1
-  "$BACKMUX_TEST_BIN" send pbterm --mouse "press,$col,$row" --mouse "drag,$((col + 18)),$((row - 2))" || return 1
-  track=" $(printf '█%.0s' $(seq 1 18))▌"
+  "$BACKMUX_TEST_BIN" send pbterm --mouse "press,$col,$row" --mouse "drag,$((col + 11)),$((row - 2))" || return 1
+  track=" $(printf '█%.0s' $(seq 1 11))▌"
   "$BACKMUX_TEST_BIN" wait pbterm --match "$track" --timeout 5000 >/dev/null || { echo "the progress bar is not at half" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send pbterm --mouse "release,$((col + 18)),$((row - 2))" || return 1
+  "$BACKMUX_TEST_BIN" send pbterm --mouse "release,$((col + 11)),$((row - 2))" || return 1
   out_has 'PAUSED' "$BACKMUX_TEST_BIN" peek pbterm || return 1
 
   "$BACKMUX_TEST_BIN" send pbterm -k Right && "$BACKMUX_TEST_BIN" wait pbterm --match '▶ .001×' --timeout 5000 >/dev/null || return 1
@@ -298,6 +298,13 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" send pbterm -k Escape && wait_gone pbterm 'PAUSED' || { echo "Esc did not leave playback at the live end" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait pbterm --regex '^LOOP-OVER$' --timeout 5000 >/dev/null || { echo "the live pane is not back" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
   ! out_has 'zzz' "$BACKMUX_TEST_BIN" peek pb || { echo "keys typed during playback reached the program" >&2; "$BACKMUX_TEST_BIN" peek pb >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' || return 1
+  check_playback_tools pbterm || return 1
+  "$BACKMUX_TEST_BIN" send pbterm -k Escape && wait_gone pbterm 'PAUSED' || return 1
+  "$BACKMUX_TEST_BIN" -dt --name manager-play --size 90 20 -- "$BACKMUX_TEST_REAL_BIN" manager play pb >/dev/null || return 1
+  check_playback_tools manager-play || return 1
+  "$BACKMUX_TEST_BIN" send manager-play -k Escape || return 1
+  "$BACKMUX_TEST_BIN" wait manager-play --exit --timeout 5000 >/dev/null || return 1
   # Rewind can be requested while the reader is still opening.
   "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' '?' && "$BACKMUX_TEST_BIN" wait pbterm --match '◀ 8.00×' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Escape || return 1

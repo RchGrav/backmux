@@ -417,6 +417,17 @@ static void test_pane_transport_rules(void) {
     EXPECT_TRUE("Comma plays in reverse at 1x from a stop", vcr_signed_rate(&t) == -1.0);
     for (int i = 0; i < 12; i++) vcr_shuttle(&t, -1);
     EXPECT_TRUE("The shuttle stops at 1000x", vcr_signed_rate(&t) == -1000.0);
+    for (int x = -25; x <= 25; x++) {
+        vcr_jog(&t, x, 25);
+        EXPECT_TRUE("Jog tracks the selected column", vcr_jog_position(&t, 25) == x);
+        if (!x) EXPECT_TRUE("Jog stops at the center", t.mode == VCR_PAUSED);
+        else {
+            double want = pow(10.0, (abs(x) - 13) / 4.0);
+            EXPECT_TRUE("Jog covers six decades each way", fabs(vcr_signed_rate(&t) - copysign(want, x)) < 1e-9);
+        }
+    }
+    vcr_jog(&t, 30, 25);
+    EXPECT_TRUE("Dragging past the end keeps the maximum", vcr_signed_rate(&t) == 1000.0);
 }
 
 /* Timecodes use 60 frames per second. The log viewer shows three significant digits for the rate. */

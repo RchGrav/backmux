@@ -57,3 +57,41 @@ test_playback_bar_keeps_its_end() {
   [ "$before" = "$after" ] || { printf 'the paused playback bar moved:\n%s\n%s\n' "$before" "$after" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end pgterm pg >/dev/null 2>&1 || true
 }
+
+# Both players use the same controls. Resolve the pointer positions from
+# the screen so a click targets the actual label in each layout.
+check_playback_tools() {
+  local term=$1 b=$BACKMUX_TEST_BIN x y left
+  "$b" wait "$term" --match 'Jog' --timeout 5000 >/dev/null || return 1
+  wait_mouse "$term" || return 1
+  read -r x y < <(screen_pos "$term" Jog) || return 1
+  "$b" send "$term" -k End --mouse "click,$x,$y" || return 1
+  "$b" wait "$term" --match 'Drag ↔' --timeout 5000 >/dev/null || return 1
+  read -r left y < <(screen_pos "$term" '↔  Jog') || return 1
+  "$b" send "$term" --mouse "press,$left,$y" --mouse "drag,8,$y" --mouse "release,8,$y" || return 1
+  "$b" wait "$term" --regex '^ {1,10}↔  Jog' --timeout 5000 >/dev/null || return 1
+  read -r x y < <(screen_pos "$term" 'Pause') || return 1
+  x=$((x+2))
+  y=$((y-1))
+  "$b" send "$term" --mouse "press,$((x-1)),$y" || return 1
+  "$b" wait "$term" --match '◀ .001×' --timeout 5000 >/dev/null || return 1
+  "$b" send "$term" --mouse "drag,$x,$y" || return 1
+  "$b" wait "$term" --match PAUSED --timeout 5000 >/dev/null || return 1
+  "$b" send "$term" -k Home --mouse "drag,$((x+1)),$y" --mouse "release,$((x+1)),$y" || return 1
+  "$b" wait "$term" --match '▶ .001×' --timeout 5000 >/dev/null || return 1
+  "$b" send "$term" -k End -k Escape || return 1
+  wait_gone "$term" 'Drag ↔' || return 1
+  read -r x y < <(screen_pos "$term" Search) || return 1
+  "$b" send "$term" --mouse "click,$x,$y" 'tick 4' || return 1
+  "$b" wait "$term" --match 'Find tick 4' --timeout 5000 >/dev/null || return 1
+  "$b" send "$term" -k Enter || return 1
+  "$b" wait "$term" --match PAUSED --timeout 5000 >/dev/null || return 1
+  out_has '^tick 4' "$b" peek "$term" || return 1
+  if [ "$term" = manager-play ]; then
+    "$b" resize "$term" 23 12 || return 1
+    "$b" send "$term" j || return 1
+    "$b" wait "$term" --match 'Pause' --timeout 5000 >/dev/null || return 1
+    out_has 'PAUSED' "$b" peek "$term" || return 1
+    "$b" send "$term" j || return 1
+  fi
+}

@@ -269,6 +269,10 @@ void mux_manager_mouse(struct mux *m, int b, int col, int row, bool release) {
         return;
     }
     if (manager->export_step && manager->export_step != EXPORT_RANGE) return;
+    if (manager->player && !manager->dragging && recording_player_jog(manager->player, b, row, col, release, m->now)) {
+        m->dirty = true;
+        return;
+    }
     if (manager->player && !manager->export_step && !release && (b & 99) == 2) {
         recording_player_find(manager->player, row, col);
         m->dirty = true;

@@ -4,9 +4,11 @@
  * Pane playback (mux_play.c) and the Record Manager's player
  * (recording_player.c) draw the same bar and read clicks on it the same way. */
 #include "overlay.h"
+#include "backmux/vcr.h"
 
 enum play_bar_part {
     PLAY_BAR_NONE, PLAY_BAR_REWIND, PLAY_BAR_TOGGLE, PLAY_BAR_FORWARD, PLAY_BAR_TIME, PLAY_BAR_SEEK,
+    PLAY_BAR_JOG, PLAY_BAR_SEARCH,
 };
 
 struct play_bar {
@@ -25,7 +27,7 @@ struct play_bar {
 
 /* Where the parts were drawn, for clicks. A part not drawn has width 0. */
 struct play_bar_hit {
-    int row, buttons_x, buttons_w, time_x, time_w, bar_x, bar_w;
+    int row, buttons_x, buttons_w, time_x, time_w, bar_x, bar_w, tools_x, tools_w;
 };
 
 uint64_t play_bar_block(const struct play_bar_hit *hit, uint64_t span);
@@ -36,3 +38,12 @@ enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col);
 /* The position in the recording, 0 to 1, for a column on or beside the
  * progress bar; a column past either end is that end. */
 double play_bar_fraction(const struct play_bar_hit *hit, int col);
+
+struct play_jog {
+    bool open, resizing, sliding;
+    int width, left, right, top, limit, grip;
+};
+
+void play_jog_draw(struct play_jog *j, struct compositor *comp, int bottom, int col, int rows, int cols, const vcr_transport *t);
+bool play_jog_mouse(struct play_jog *j, vcr_transport *t, int b, int row, int col, bool release);
+bool play_jog_key(struct play_jog *j, unsigned char key);

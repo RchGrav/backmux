@@ -14,6 +14,7 @@
 
 struct mux_play {
     struct play_search search;
+    struct play_jog jog;
     struct pane *pane; /* whose recording */
     struct mux_th_src src;
     th_reader *r;
@@ -165,6 +166,7 @@ void mux_play_cursor(const struct mux *m, const struct pane *p, struct comp_want
     int rows = content_rows(p);
     if (pl->search.open || pl->search.landed || !pl->have_frame || !cursor->visible || rows <= 0 || cursor->row >= (uint32_t)rows ||
         cursor->column >= (uint32_t)p->cols) return;
+    if (pl->jog.open && (int)cursor->row >= p->rows - 4 && (int)cursor->column + p->col >= pl->jog.left) return;
     if (pl->big_clock) {
         char text[16];
         int top = (p->rows - 1 - BACKMUX_BIG_ROWS) / 2;
@@ -232,6 +234,7 @@ static void find(struct mux *m, int row, int col) {
     char path[BACKMUX_PATH_MAX] = "";
     if (!p->src.link && backmux_checked_snprintf(path, sizeof(path), "%s/%s.thst", m->store->log_dir, p->pane->id) != 0)
         return;
+    p->jog = (struct play_jog){0};
     play_search_open(&p->search, path, (th_scope){p->first_ns, p->through_ns, p->at_ns, row, col});
     m->dirty = true;
 }
@@ -300,6 +303,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         find(m, -1, -1);
         return true;
     }
+    if (n == 1 && play_jog_key(&pl->jog, k[0])) return true;
     if (n == 1 && k[0] == '?') {
         if (pl->pending.deadline) pl->start_at_first = false;
         else if (pl->at_ns == pl->first_ns) jump_to(pl, pl->bar_end_ns);
@@ -380,6 +384,12 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
     bool inside = p->visible && row >= p->row && row < p->row + p->rows &&
                   col >= p->col && col < p->col + p->cols;
     if (pl->pending.deadline) return inside;
+    if (!pl->dragging && play_jog_mouse(&pl->jog, &pl->vcr, b, row, col, release)) {
+        pl->wall_ms = m->now;
+        pl->search.landed = false;
+        m->dirty = true;
+        return true;
+    }
     if (inside && !release && (b & 99) == 2 && row < pl->hit.row) {
         find(m, row - p->row, col - p->col);
         return true;
@@ -401,7 +411,13 @@ bool mux_play_mouse(struct mux *m, int b, int row, int col, bool release) {
         if (!inside) return false;
         if (release || (b & 35) != 0 || row != pl->hit.row) return true;
         m->dirty = true;
+        if (pl->search.open) return true;
         switch (play_bar_part_at(&pl->hit, col)) {
+        case PLAY_BAR_JOG:
+            return play_jog_key(&pl->jog, 'j');
+        case PLAY_BAR_SEARCH:
+            find(m, -1, -1);
+            return true;
         case PLAY_BAR_REWIND:
         case PLAY_BAR_FORWARD:
             return mux_play_key(m, (const unsigned char *)(play_bar_part_at(&pl->hit, col) == PLAY_BAR_REWIND ? "," : "."), 1);
@@ -514,6 +530,7 @@ bool mux_play_blit(struct mux *m, const struct pane *p) {
                            .done_ns = pl->at_ns - pl->first_ns, .total_ns = pl->bar_end_ns - pl->first_ns,
                            .remaining = pl->remaining};
     play_bar_draw(m->comp, p->row + p->rows - 1, p->col, p->cols, &bar, &pl->hit);
+    play_jog_draw(&pl->jog, m->comp, pl->hit.row, p->col, p->rows, p->cols, &pl->vcr);
     play_search_draw(&pl->search, m->comp, p->row, p->col, p->rows, p->cols, pl->at_ns, pl->through_ns);
     return true;
 }

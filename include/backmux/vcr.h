@@ -60,6 +60,24 @@ static inline void vcr_stop(vcr_transport *t) {
     t->v    = 0.0;
 }
 
+/* One cell on each side of the stop selects minimum speed. Equal
+ * distances along either half of the scale give equal speed ratios. */
+static inline void vcr_jog(vcr_transport *t, int offset, int radius) {
+    if (!offset || radius < 2) {
+        vcr_stop(t);
+        return;
+    }
+    double distance = fmin(fabs((double)offset), radius);
+    double fraction = (distance - 1) / (radius - 1);
+    *t = (vcr_transport){VCR_PLAYING, offset < 0 ? -1 : 1, VCR_VMIN * pow(VCR_PLAY_MAX / VCR_VMIN, fraction)};
+}
+
+static inline int vcr_jog_position(const vcr_transport *t, int radius) {
+    if (t->mode != VCR_PLAYING || radius < 2) return 0;
+    double fraction = log(t->v / VCR_VMIN) / log(VCR_PLAY_MAX / VCR_VMIN);
+    return t->dir * (1 + (int)lround(fraction * (radius - 1)));
+}
+
 static inline void vcr_scale_speed(vcr_transport *t, double factor) {
     if (t->mode == VCR_PLAYING) t->v = fmin(fmax(t->v * factor, VCR_VMIN), VCR_PLAY_MAX);
 }

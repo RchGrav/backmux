@@ -16,6 +16,7 @@ struct recording_player *recording_player_open_link(struct link_files *link, uin
 void recording_player_close(struct recording_player *player);
 bool recording_player_moving(const struct recording_player *player);
 bool recording_player_key(struct recording_player *player, const unsigned char *key, size_t len, int64_t now);
+bool recording_player_jog(struct recording_player *p, int b, int row, int col, bool release, int64_t now);
 void recording_player_wheel(struct recording_player *player, int row, int col, bool up);
 bool recording_player_press(struct recording_player *player, int row, int col, int64_t now);
 void recording_player_seek(struct recording_player *player, int col);
