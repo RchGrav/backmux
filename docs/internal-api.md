@@ -24,6 +24,7 @@ The paths below start under `crates/backmux/src/`.
 - `history/mod.rs` resolves sources in the caller's project. Opening history reads local data by default.
 - `api/history.rs` dispatches searches. `api/recording/history.rs` runs the recording player's worker for each indexed run.
 - `history/pages.rs` reads logical lines by offset. `recording.reconstruct` resolves historical versions and screen rows.
+- `api/agents/peers.rs` uses the same matcher as history. `api/agents/harnesses.rs` reads local adapter availability and checks additional registry IDs for delegation. See [agent discovery](scripting.md#find-agents-and-harnesses).
 - `acp/identity.rs` shares cached harness recognition between recording discovery and the live console adapter.
 - `ui/project_history.rs` selects sources. `ui/local_actions/history.rs` presents pages and retains the current query.
 

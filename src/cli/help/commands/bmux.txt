@@ -29,6 +29,13 @@ Use process.info, process.inspect, process.ports or process.stats for
 details. Use peek for a terminal screen and logs.read for a snapshot of
 captured output. For PNG images or live log readers, use the MCP broker.
 
+Find agents
+  backmux bmux agent.list
+  backmux bmux agent.harnesses '{"search":"codex"}'
+
+Use peers[].id to identify the process. Only brokers have ACP sessions.
+Use agent.harnesses to check installed adapters without starting one.
+
 Read saved sessions
   backmux bmux agent.history '{"broker":"reviewer"}'
   backmux bmux agent.events '{"broker":"reviewer","limit":10}'

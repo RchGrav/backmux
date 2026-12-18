@@ -67,6 +67,19 @@ Monty sees only the bindings enabled for that invocation. Include `script.catalo
 A result link shows how to reuse a value. The destination checks permissions when called.
 For example, local `peek` accepts text, ruler or JSON output. The MCP broker can also return a PNG attachment.
 
+## Find agents and harnesses
+
+Use `agent.list` to inspect running peers. Each entry in `peers` identifies a process.
+Use its `id` with `process.observe` to get the current execution. Two processes can use the same harness.
+Only the IDs in `brokers` identify running ACP brokers. A terminal peer marked `inferred` can be a foreground program inside a shell.
+Backmux recognizes program and package names using built-in rules, configured names and the cached registry.
+Recognition alone grants no permission to send input. A live shell can change its foreground program between reads.
+History checks recorded launch arguments. A recording cannot prove which child produced a particular line.
+
+Use `agent.harnesses` to inspect adapters without launching one. The optional `search` filters registry names and IDs.
+A built-in name is valid even if the adapter is missing. The `local` array lists additional installed IDs for local delegation.
+Pass a harness to `agent.delegate` only when requesting a new broker. Omit it when addressing an existing recipient.
+
 ## Identify the current project
 
 Run `backmux bmux project.current` in a project directory.
@@ -420,6 +433,7 @@ The optional `allow` array restricts the operations available for this invocatio
 When omitted, all available script reads are enabled. A script can inspect its own subset with `script.catalog()` if allowed.
 The parent checks the caller's permissions and validates each call against the script schema and the application schema.
 
+- `agent.list` reads running peers in the local store. `agent.harnesses` reads cached registry and installation metadata. Both can return information outside the project. Scripts need an explicit request grant to start a broker through delegation.
 - Managed processes can use `task.inbox` for project delegations and `message.received` for their own process history across executions. Message history can include other projects.
 - `project.current` and `history.list`, `history.search`, `history.read` and `history.context` use the caller's project. Scripts cannot start an ACP history adapter.
 - `process.list`, `process.observe`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.

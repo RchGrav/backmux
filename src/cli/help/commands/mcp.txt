@@ -101,6 +101,11 @@ Pass a match's occurrence to recording.reconstruct for the screen.
 
 Coordinate agents
 
+Use agent.list for running brokers and inferred terminal peers.
+Use agent.harnesses to read the cached registry. For agent.delegate,
+use a built-in name or an additional installed ID from local.
+Remote delegation requires a built-in harness.
+
 Launch arguments can expose custom instructions. Omit secrets.
 With --control, set system_prompt on agent.start to provide instructions
 after the Backmux preference. The harness must support ACP system prompts.

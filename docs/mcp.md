@@ -145,6 +145,12 @@ Older terminals can return only the process ID.
 ## Exchange messages and delegate work
 
 Use the `messages` group for typed requests through `backmux_call`.
+Use [agent discovery](scripting.md#find-agents-and-harnesses) before delegating.
+Call `agent.list` for running peers and `agent.harnesses` for registry entries and installation status.
+For a new broker, pass a name from `builtins` or an ID from `local` as `harness`.
+Additional local IDs require permission to start a broker. Remote launches accept built-in harnesses only.
+Omit `harness` to send work to an existing process.
+
 The compact tools use the same arguments and the sender identity of this session.
 Omit `from` and `as`.
 
