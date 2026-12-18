@@ -85,14 +85,32 @@ impl Catalog {
         }
         let names = specs.keys().cloned().collect::<Vec<String>>();
         for spec in specs.values_mut() {
-            if let Some(links) = spec["resultLinks"].as_array_mut() {
+            if let Some(links) = spec.get_mut("resultLinks").and_then(Value::as_array_mut) {
                 links.retain_mut(|link| {
                     link.as_object_mut().unwrap().remove("optionalArguments");
                     names.iter().any(|n| link["action"] == *n)
                 });
+                if links.is_empty() {
+                    spec.as_object_mut().unwrap().remove("resultLinks");
+                }
             }
         }
         Ok(Self(specs))
+    }
+
+    /// Remove spent grants from both dispatch and discovery. Once empty,
+    /// the remaining method set can be reopened as a read-only catalog.
+    pub fn spent(&mut self, id: &str) {
+        let spec = self.0.get_mut("request.submit").unwrap();
+        let ids = spec["inputSchema"]["properties"]["id"]["enum"]
+            .as_array_mut()
+            .unwrap();
+        ids.retain(|item| item != id);
+        if let Some(next) = ids.first().cloned() {
+            spec["example"]["id"] = next;
+        } else {
+            self.0.remove("request.submit");
+        }
     }
 
     pub fn methods(&self) -> Vec<String> {

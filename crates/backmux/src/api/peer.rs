@@ -139,7 +139,9 @@ impl super::Host {
                 Ok(wait) => wait.map(|w| w.wanted),
                 Err(r) => return Ok(Some(r)),
             }
-        } else if termination.is_some() && args["target"].is_object() {
+        } else if (termination.is_some() || matches!(name, "logs.read" | "logs.search"))
+            && args["target"].is_object()
+        {
             match serde_json::from_value::<super::ExecutionRef>(args["target"].clone()) {
                 Ok(reference) => Some(reference),
                 Err(_) => {
@@ -201,7 +203,7 @@ impl super::Host {
                     reply = Reply::fail(
                         "invalid_output",
                         "The owner did not confirm the requested execution.",
-                        "wait",
+                        &operation,
                     );
                 }
                 if reply.body["status"] != "ok" {

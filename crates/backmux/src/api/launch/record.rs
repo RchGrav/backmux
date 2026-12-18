@@ -48,7 +48,12 @@ impl Host {
         cwd: Option<&str>,
     ) -> Result<RecordLaunchReceipt, Reply> {
         self.refresh_mask()?;
-        Runner::new(&self.config, Some(&self.masker)).launch_record(action, target, source, cwd)
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        runner.native_launch(
+            action.route().0,
+            || runner.launch_record(action, target, source, cwd),
+            |r| Reply::ok(json!(r.start)),
+        )
     }
 }
 

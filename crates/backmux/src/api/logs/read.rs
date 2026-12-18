@@ -2,11 +2,11 @@
 //! descriptors even if the process changes its name during a follow.
 use super::{LogSnapshot, MaskStream, ProcessRef, Reply, Runner, SecretMasker, LIMIT, READER};
 use crate::{
-    api::{ExecutionRef, Host, StoreRef},
+    api::{ExecutionRef, Host, ProcessTarget, StoreRef},
     events::Notification,
 };
-use serde::Serialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::{io, os::fd::AsFd, sync::Arc};
 
 const ACTION: &str = "logs.read";
@@ -41,7 +41,7 @@ fn failure(e: io::Error, phase: &str) -> Reply {
     let (code, message, status) = match e.raw_os_error() {
         Some(libc::ESTALE) => (
             "run_changed",
-            "The execution changed. Read the process again before following its log.",
+            "The execution changed. Use process.observe to check the current execution.",
             11,
         ),
         Some(libc::ENOENT | libc::ENODATA) => ("no_log", "This process has no retained log.", 5),
@@ -63,11 +63,19 @@ fn failure(e: io::Error, phase: &str) -> Reply {
 
 impl Host {
     pub fn read_logs(&mut self, target: &str) -> Result<LogReceipt, Reply> {
+        self.read_log_target(&ProcessTarget::Process(target.into()))
+    }
+
+    pub fn read_execution_logs(&mut self, target: &ExecutionRef) -> Result<LogReceipt, Reply> {
+        self.read_log_target(&ProcessTarget::Execution(target.clone()))
+    }
+
+    pub fn read_log_target(&mut self, target: &ProcessTarget) -> Result<LogReceipt, Reply> {
         self.refresh_mask()?;
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         runner.stream_masker = Some(&self.masker);
         let bound = runner
-            .bind_log(target, ACTION)?
+            .bind_log_target(target, ACTION)?
             .ok_or_else(|| Reply::fail("unsupported", "Use a local log target.", ACTION))?;
         let result = bound.read(&runner, false);
         self.output_guard().check()?;
@@ -78,14 +86,41 @@ impl Host {
 impl Runner<'_> {
     pub(in crate::api) fn bind_log(
         &self,
-        target: &str,
+        target: &Value,
         phase: &str,
     ) -> Result<Option<BoundLog>, Reply> {
-        let (Some(source), Some(open)) = (self.local_processes(target), READER.get()) else {
-            return Ok(None);
+        let selected = ProcessTarget::deserialize(target).map_err(|_| {
+            Reply::fail(
+                "invalid_target",
+                "Use a process name, ID or execution reference.",
+                phase,
+            )
+        })?;
+        self.bind_log_target(&selected, phase)
+    }
+
+    fn bind_log_target(
+        &self,
+        target: &ProcessTarget,
+        phase: &str,
+    ) -> Result<Option<BoundLog>, Reply> {
+        let token = match target {
+            ProcessTarget::Process(token) => token,
+            ProcessTarget::Execution(wanted) => {
+                return self
+                    .execution_log(wanted, phase)
+                    .map(Some)
+                    .map_err(|mut error| {
+                        wanted.identify(&mut error);
+                        error
+                    });
+            }
         };
+        if self.local_processes(token).is_none() || READER.get().is_none() {
+            return Ok(None);
+        }
         let observed = self
-            .process(target, "logs")
+            .process(token, "logs")
             .map_err(|mut r| {
                 match r.body["error"]["code"].as_str() {
                     Some("not_found") => r.body["error"]["cli_status"] = json!(5),
@@ -95,6 +130,35 @@ impl Runner<'_> {
                 r
             })?
             .observed;
+        self.open_log(observed, phase).map(Some)
+    }
+
+    fn execution_log(&self, wanted: &ExecutionRef, phase: &str) -> Result<BoundLog, Reply> {
+        let (observed, _) = self.execution_record("logs", phase, wanted)?;
+        if observed.execution.as_ref() != Some(wanted) {
+            return Err(failure(io::Error::from_raw_os_error(libc::ESTALE), phase));
+        }
+        let mut bound = self.open_log(observed, phase)?;
+        bound
+            .snapshot
+            .select_execution()
+            .map_err(|e| failure(e, phase))?;
+        Ok(bound)
+    }
+
+    fn open_log(
+        &self,
+        observed: crate::api::ProcessObservation,
+        phase: &str,
+    ) -> Result<BoundLog, Reply> {
+        let (Some(source), Some(open)) = (self.local_processes(observed.id.id()), READER.get())
+        else {
+            return Err(Reply::fail(
+                "unsupported",
+                "Cannot open this execution log.",
+                phase,
+            ));
+        };
         let directory = self.process_directory(source, &observed.store)?;
         let Some(snapshot) = open(&directory, &observed.id).map_err(|e| failure(e, phase))? else {
             return Err(failure(io::Error::from_raw_os_error(libc::ENOENT), phase));
@@ -103,7 +167,7 @@ impl Runner<'_> {
         if snapshot.identity() != Some((observed.store.id(), execution)) {
             return Err(failure(io::Error::from_raw_os_error(libc::ESTALE), phase));
         }
-        Ok(Some(BoundLog {
+        Ok(BoundLog {
             snapshot,
             receipt: LogReceipt {
                 process: observed.id,
@@ -115,7 +179,7 @@ impl Runner<'_> {
                 stderr_bytes: 0,
                 cli_status: 0,
             },
-        }))
+        })
     }
 }
 

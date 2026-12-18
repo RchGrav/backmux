@@ -1,6 +1,7 @@
 //! Run with run.sh. This experiment only accepts synthetic input.
 mod address;
 mod color;
+mod console;
 mod glyphs;
 mod playback;
 mod redraw;
@@ -193,6 +194,7 @@ fn main() {
     address::run();
     check_cursor();
     spinner();
+    console::run();
     redraw::run();
     glyphs::run();
     color::run();

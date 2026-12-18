@@ -28,7 +28,12 @@ pub trait LogSnapshot: Send {
     fn identity(&self) -> Option<(&str, &str)> {
         None
     }
-    /// Start at the beginning. Return when the selected execution ends,
+    /// Limit subsequent visits and follows to the current execution.
+    /// A decoder without that boundary must refuse the selection.
+    fn select_execution(&mut self) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    /// Start at the beginning of the selected range. Return when the selected execution ends,
     /// the sink rejects a chunk or the borrowed cancellation fd is readable.
     fn follow(
         &mut self,
@@ -68,16 +73,18 @@ impl LogSnapshot for Captured {
 
 impl Runner<'_> {
     pub(super) fn search_logs(&self, x: &Value) -> Result<Reply, Reply> {
-        let token = x["target"].as_str().unwrap();
         let deadline = Instant::now() + self.timeout;
         let mut reply = if let (Some(masker), Some(mut bound)) =
-            (self.stream_masker, self.bind_log(token, ACTION)?)
+            (self.stream_masker, self.bind_log(&x["target"], ACTION)?)
         {
             let id = bound.receipt.process.id();
             let mut result = self.log_page(id, &mut *bound.snapshot, Some(masker), deadline, x)?;
             bound.receipt.identify(&mut result);
             result
         } else {
+            let token = x["target"].as_str().ok_or_else(|| {
+                Reply::fail("unsupported", "Cannot search this execution log.", ACTION)
+            })?;
             let id = self.resolve(token)?.0;
             let args = ["logs".into(), id.clone()];
             let out = self.command(&args, None, ACTION)?;
@@ -160,10 +167,11 @@ impl Runner<'_> {
             return Err(invalid("Invalid line offset."));
         }
         let mut reply = Reply::ok(json!({
-            "target":id,"eof":eof && !deferred,"lines":lines,
+            "target":id,"cursor":cursor.to_string(),"eof":eof && !deferred,"lines":lines,
             "filter":{"query":x["query"],"exclude":x["exclude"]}
         }));
-        reply.body["cursor"] = json!(cursor.to_string());
+        // Keep the envelope cursor for existing clients. Monty reads data directly.
+        reply.body["cursor"] = reply.body["data"]["cursor"].clone();
         Ok(reply)
     }
 

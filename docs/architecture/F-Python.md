@@ -1,6 +1,6 @@
 # F · Embedded Python and persistent scripting
 
-The [native Monty client](../scripting.md#run-a-monty-script) now supports caller-approved requests and explicit checkpoints for reads. See [request recovery](../scripting.md#recover-a-local-request). The investigation below predates that implementation. Reliable suspension across a mutating operation needs additional state outside the interpreter.
+The [native Monty client](../scripting.md#run-a-monty-script) now supports caller-approved requests and explicit checkpoints for reads. See [request recovery](../scripting.md#recover-a-local-request). The investigation below predates that implementation. After all approved requests succeed, `pause_after_requests` saves a pending read with no permission to submit. A disconnect before that point requires a check of the request journal.
 
 ## Earlier experiments
 

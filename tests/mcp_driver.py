@@ -69,8 +69,8 @@ class Client:
 
     def linked_action(self, source, reply, destination, lifetime, index=0, **options):
         spec = json.loads(self.tool("backmux_describe", target="backmux", action=source))
-        link = next(item for item in spec["resultLinks"] if item["action"] == destination)
-        assert link["lifetime"] == lifetime, link
+        link = next(item for item in spec["resultLinks"]
+                    if item["action"] == destination and item["lifetime"] == lifetime)
         if link.get("scope") == "local":
             assert "machine" not in reply["data"], link
         for key, path in link.get("optionalArguments", {}).items():

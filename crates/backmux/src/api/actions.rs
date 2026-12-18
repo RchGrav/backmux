@@ -61,6 +61,11 @@ impl Runner<'_> {
         if name == "agent.list" {
             return self.agent_list();
         }
+        if name == "logs.read" && x["follow"] != true {
+            if let Some(bound) = self.bind_log(&x["target"], name)? {
+                return bound.read(self, false).map(|data| Reply::ok(json!(data)));
+            }
+        }
         if name == "recording.reconstruct" {
             return self.reconstruct(x);
         }

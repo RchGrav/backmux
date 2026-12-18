@@ -12,6 +12,31 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Execution logs and exit recovery, December 17
+
+See [Read the output of one execution](../docs/scripting.md#read-the-output-of-one-execution).
+`tests/mcp_logs.py` compares both log ranges after recall. `tests/project_requests.py` resumes a Monty wait and pages the same execution's output twice.
+`tests/mcp_peer_reads.py` and `tests/mcp_peer_stream.py` use a second local store as the owner.
+The C adapter starts the existing reader at the record's output boundary. Rust resolves the target, validates identity and handles masked pages.
+`tests/mcp_execution.py` covers reused names with tied file times. New exit notes record publication time. Old notes still use file modification time.
+Use the execution object when two processes share a name.
+
+### Resume after approved requests, December 17
+
+See [Authorize a launch and wait](../docs/scripting.md#authorize-a-launch-and-wait).
+Use `pause_after_requests` to suspend a read after the last successful submission.
+The parent removes spent IDs and restores read permissions only. An interrupted submission still requires `request.read`.
+`tests/project_requests.py` checks two launches, a retained Python function and terminal input across repeated resumes.
+`tests/project_catalog.py` checks broker descriptions, local aliases and services, Monty reads and the destinations of result links.
+The local and Monty catalogs now omit absent links. Previously they could return a null value.
+
+### Launch attribution, December 17
+
+`tests/mcp_workspace.py` checks task changes during launch, cancellation after publication and a second view of a running process.
+`tests/project_peers.py` checks an offline provider connection and the print interface with a simulated ACP harness.
+The public Rust launch methods use the caller's selection. The interface resolves its account or managed process in the supplied project.
+A compositor without a verified participant or selected task cannot infer the original user's selection. Raw commands can bypass attribution.
+
 ### Agent discovery, December 17
 
 See [agent discovery](../docs/scripting.md#find-agents-and-harnesses) and `tests/project_peers.py`.

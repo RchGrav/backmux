@@ -188,6 +188,20 @@ expect ui-api '2 · assistant'
 expect ui-api '"known_usd"'
 "$BM" send ui-api '/bmux next' --enter
 expect ui-api 'No next page.'
+
+# Continue the same process log when another process takes its name.
+"$BM" run --name pages -- printf 'alpha\nbeta\n' >/dev/null
+"$BM" send ui-api "/bmux logs.search '{\"target\":\"pages\",\"limit\":1}'" --enter
+expect ui-api 'line-0 · alpha'
+"$BM" rename pages original-pages
+"$BM" run --name pages -- printf 'alpha\nother\n' >/dev/null
+"$BM" send ui-api '/bmux next' --enter
+expect ui-api 'line-6 · beta'
+"$BM" send ui-api "/bmux script.run '{\"source\":\"project.current()[\\\"name\\\"]\"}'" --enter
+expect ui-api '"project.current"'
+"$BM" send ui-api "/bmux bmux.help '{\"method\":\"logs.read\"}'" --enter
+expect ui-api 'Required · target · string or object'
+
 "$BM" send ui-api '/history work' --enter
 expect ui-api 'Project history'
 expect ui-api 'Enter Read'

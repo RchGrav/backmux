@@ -371,6 +371,35 @@ impl Runner<'_> {
             .map_err(denied)
     }
 
+    /// Resolve through the reference's store. The caller checks the
+    /// execution ID before using the current record for its operation.
+    pub(super) fn execution_record(
+        &self,
+        verb: &str,
+        phase: &str,
+        wanted: &ExecutionRef,
+    ) -> Result<(ProcessObservation, bool), Reply> {
+        self.authorize_process(verb, wanted.process.id())?;
+        let source = self
+            .local_processes(wanted.process.id())
+            .ok_or_else(|| Reply::fail("unavailable", "No local process source.", phase))?;
+        let (dir, system) = self.process_scope(source, &wanted.store)?;
+        if source.store_id(&dir).map_err(error)? != wanted.store {
+            let mut err = Reply::fail(
+                "store_changed",
+                "The execution belongs to a different process store.",
+                phase,
+            );
+            err.body["error"]["cli_status"] = serde_json::json!(5);
+            return Err(err);
+        }
+        let record = source
+            .read(&dir, wanted.process.id())
+            .map_err(error)?
+            .observed;
+        Ok((record, system))
+    }
+
     pub(super) fn process(&self, target: &str, verb: &str) -> Result<ProcessRecord, Reply> {
         self.scoped_process(target, verb).map(|(record, _)| record)
     }

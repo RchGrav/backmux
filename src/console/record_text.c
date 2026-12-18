@@ -55,14 +55,10 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
     return 0;
 }
 
-/* Before a change to glyphs [from, to): if it would overwrite or remove a
- * glyph written since the last version, that version is stored first, so
- * every state of the line is recorded, as a screen records every write: a
- * spinner's steps, and each redraw of a progress bar. Glyphs written in new
- * places stay one version. A cursor move alone is recorded where the
- * cursor rests after the read, as the screen recording does. */
-static void keep_written(struct text_rec *t, size_t from, size_t to) {
-    if (from >= t->written_hi || to <= t->written_lo) return;
+/* Each version holds one run of adjacent writes. A new run can start
+ * anywhere, including before a previous write that it leaves intact. */
+static void keep_written(struct text_rec *t) {
+    if (t->written_lo >= t->written_hi) return;
     /* In one read every version has the read's time: libth keeps this one
      * apart from the next instead of folding the two (th_keep_line). */
     if (flush_line(t, TH_ENDING_OPEN) != 0 || (t->line && th_keep_line(t->writer, t->line) != TH_OK)) t->failed = true;
@@ -87,6 +83,15 @@ static bool reserve(struct text_rec *t) {
     return true;
 }
 
+static bool same_color(th_color a, th_color b) {
+    return a.kind == b.kind && a.value == b.value;
+}
+
+static bool same_style(th_style a, th_style b) {
+    return a.flags == b.flags && a.underline == b.underline && a.hyperlink_id == b.hyperlink_id &&
+           same_color(a.fg, b.fg) && same_color(a.bg, b.bg) && same_color(a.underline_color, b.underline_color);
+}
+
 static void put(struct text_rec *t, uint32_t cp) {
     if (!logical(t)) return;
     int width = backmux_char_width(cp);
@@ -94,8 +99,20 @@ static void put(struct text_rec *t, uint32_t cp) {
         cp = 0xfffd;
         width = 1;
     }
+    struct text_glyph next = {.width = (uint8_t)width, .style = t->style};
+    next.len = (uint8_t)backmux_utf8_encode(cp, next.utf8, sizeof(next.utf8));
+    if (width > 0 && t->cursor < t->len) {
+        const struct text_glyph *old = &t->glyphs[t->cursor];
+        if (old->width == next.width && old->len == next.len && !memcmp(old->utf8, next.utf8, next.len) &&
+            same_style(old->style, next.style)) {
+            t->cursor++;
+            return;
+        }
+    }
+    if (t->cursor != t->written_hi) keep_written(t);
+    if (t->failed) return;
     if (width == 0 && t->cursor < t->len) {
-        keep_written(t, t->cursor, t->len); /* the glyphs after it move */
+        keep_written(t); /* the glyphs after it move */
         if (!reserve(t)) { t->failed = true; return; }
         memmove(&t->glyphs[t->cursor + 1], &t->glyphs[t->cursor], (t->len - t->cursor) * sizeof(*t->glyphs));
         t->len++;
@@ -103,14 +120,9 @@ static void put(struct text_rec *t, uint32_t cp) {
     } else if (t->cursor == t->len) {
         if (!reserve(t)) { t->failed = true; return; }
         t->len++;
-    } else {
-        keep_written(t, t->cursor, t->cursor + 1);
     }
-    struct text_glyph *g = &t->glyphs[t->cursor];
+    t->glyphs[t->cursor] = next;
     mark_written(t, t->cursor, t->cursor + 1);
-    g->len = (uint8_t)backmux_utf8_encode(cp, g->utf8, sizeof(g->utf8));
-    g->width = (uint8_t)width;
-    g->style = t->style;
     change_from(t, t->cursor++);
 }
 
@@ -239,7 +251,7 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
     case 'K':
         if (n > 0 && args[0] == 2) t->cursor = 0;
         if (!n || CSI_ARG_OR(args[0], 0) != 1) {
-            keep_written(t, t->cursor, t->len);
+            keep_written(t);
             change_from(t, t->cursor);
             t->len = t->cursor;
         }
@@ -256,7 +268,7 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
     case 'P': {
         size_t count = arg < t->len - t->cursor ? arg : t->len - t->cursor;
         if (count) {
-            keep_written(t, t->cursor, t->len); /* the glyphs after them move */
+            keep_written(t); /* the glyphs after them move */
             memmove(&t->glyphs[t->cursor], &t->glyphs[t->cursor + count], (t->len - t->cursor - count) * sizeof(*t->glyphs));
             t->len -= count;
             change_from(t, t->cursor);

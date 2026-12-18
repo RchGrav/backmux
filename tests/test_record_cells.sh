@@ -311,3 +311,71 @@ for (let i=0; i<=1024; i++) {
 require('assert').deepStrictEqual(seen,['a','ab','abc','abcx',...[...'|/-\\'.repeat(3)].map(c=>'abcx'+c)]);
 JS
 }
+
+test_logical_ordered_early_exit() {
+  command -v node >/dev/null || { skip "node is not installed"; return; }
+  local page="$(actor_dir)/lines.html"
+  # Ordinary stdout, one write, no terminal setup or positioning sequences.
+  "$BACKMUX_TEST_BIN" detach --size 32 6 --name lines -- python3 -c '
+import os
+os.write(1, b"abc\rXYZ\bQ\rT" + b"\rT"*32 + b"\n" + b"\r|\r/\r-\r\\"*3)
+' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait lines --exit --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" manager export lines html "$page" || return 1
+  node - "$page" "$LIBTH_WEB" <<'JS' || return 1
+const assert = require('assert');
+const page = require('./tests/html_page.js')(process.argv[2],process.argv[3]);
+assert(page.lines && page.lines.spans.length && page.lines.spans.every(s => s[2] === 0));
+const want = ['a','ab','abc','Xbc','XYc','XYZ','XYQ','TYQ',
+              ...[...'|/-\\'.repeat(3)].map(c => 'TYQ'+c)];
+for (const forward of [true,false]) {
+    const seen = [];
+    for (let j=0; j<=4096; j++) {
+        const i = forward ? j : 4096-j;
+        const {f,glyphs,lines} = page.show(page.head.from + (page.head.to-page.head.from)*i/4096, i<4096);
+        assert(lines);
+        const cell = pos => glyphs[f.s[f.active][0][pos]] || ' ';
+        const text = [0,1,2,f.cols].map(cell).join('').trimEnd();
+        if (text && text !== seen.at(-1)) seen.push(text);
+    }
+    assert.deepStrictEqual(seen, forward ? want : want.slice().reverse());
+}
+assert(page.lines.edits.length <= 18, 'identical overwrites generated extra versions');
+JS
+  "$BACKMUX_TEST_BIN" -dt --name line-view --size 80 10 -- "$BACKMUX_TEST_REAL_BIN" manager play lines >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait line-view --match PAUSED --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send line-view -k Home -k Right || return 1
+  "$BACKMUX_TEST_BIN" wait line-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send line-view ' ' || return 1
+  "$BACKMUX_TEST_BIN" wait line-view --match PAUSED --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" peek line-view | grep -q '^ab *$' || return 1
+  "$BACKMUX_TEST_BIN" send line-view q
+}
+
+# The application uses a temporary scroll region above the prompt, then
+# restores the margins. The terminal handles the wheel on the primary screen.
+test_terminal_owned_prompt_scrollback() {
+  local b="$BACKMUX_TEST_BIN"
+  cat >"$HOME/scroll-prompt.py" <<'PY'
+import os
+rows = os.get_terminal_size().lines
+output = "\033[2J\033[H\033[1;%dr" % (rows - 1)
+output += "\n".join("HISTORY%02d" % i for i in range(rows))
+output += "\033[r\033[%d;1HPROMPT-HERE" % rows
+os.write(1, output.encode())
+input()
+PY
+  "$b" -dt --size 80 18 --name promptview -- "$BACKMUX_TEST_REAL_BIN" shell --name promptapp bash --norc </dev/null >/dev/null || return 1
+  "$b" wait promptview --match promptapp --timeout 5000 || return 1
+  "$b" send promptapp 'python3 ~/scroll-prompt.py' --enter || return 1
+  "$b" wait promptview --regex '^PROMPT-HERE' --timeout 5000 || return 1
+  "$b" send promptview --mouse scroll-up,5,5 || return 1
+  "$b" wait promptview --regex '^HISTORY00' --timeout 5000 || { "$b" peek promptview; return 1; }
+  if out_has '^PROMPT-HERE' "$b" peek promptview; then
+    "$b" peek promptview
+    return 1
+  fi
+  "$b" send promptview --mouse scroll-down,5,5 || return 1
+  "$b" wait promptview --regex '^PROMPT-HERE' --timeout 5000 || return 1
+  "$b" end promptview promptapp >/dev/null 2>&1 || true
+}

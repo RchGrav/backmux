@@ -23,11 +23,17 @@ def peer_reads(client, env):
     assert data["stdout_bytes"] == 6 and data["stderr_bytes"] == 10, data
     assert data["execution"]["process"] == data["process"], data
     assert action("logs.read", target="samejob@box") == remote
+    assert action("logs.read", target=data["execution"], machine="box") == remote
+    for method in ("logs.read", "logs.search"):
+        stale = action(method, machine="box", target=dict(data["execution"], store=local["store"]),
+                       expect="error")
+        assert stale["error"]["code"] == "store_changed" and "owner\n" not in str(stale), stale
     job = action("logs.read", target="samejob@box", background=True, expect="accepted")
     assert client.follow(job["data"]["id"]) == remote
     page = action("logs.search", target="samejob@box", query="owner")["data"]
     assert page["execution"] == data["execution"] and page["machine"] == "box", page
     linked = client.linked_action("logs.read", remote, "logs.search", "process", query="owner")
+    assert action("logs.search", target=data["execution"], machine="box", query="owner")["data"] == page
     assert linked["data"] == page, linked
     assert client.linked_action("logs.search", linked, "logs.read", "process") == remote
     empty = action("message.received", target="samejob@box")["data"]

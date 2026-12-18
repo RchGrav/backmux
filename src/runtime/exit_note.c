@@ -4,7 +4,9 @@
 #include "backmux/core.h"
 
 /* Older readers expect the exit code and name on the first line. A
- * restored wait also requires the execution ID on the second line. */
+ * restored wait also requires the execution ID on the second line.
+ * Record publication time under the store lock. Filesystem timestamps
+ * can tie when a name is reused by two short jobs. */
 struct exit_note {
     char name[ALIAS_MAX_LEN + 1], execution[33];
     int code, term_signal;
@@ -16,9 +18,11 @@ void backmux_write_exit_note(const struct backmux_store *store, const struct bac
     if (backmux_checked_snprintf(path, sizeof(path), "%s/.%s.exit.tmp", store->record_dir, r->id) != 0) return;
     int fd = backmux_open_unique_temp(store->record_dir, "exit", 0600, tmp, sizeof(tmp));
     if (fd < 0) return;
-    char line[ALIAS_MAX_LEN + 80];
-    int n = snprintf(line, sizeof(line), "%d %s\n%s %d\n", r->exit_code, r->has_name ? r->name : "",
-                     r->execution_id, r->has_term_signal ? r->term_signal : 0);
+    char line[ALIAS_MAX_LEN + 96];
+    struct timespec now = {0};
+    (void)clock_gettime(CLOCK_REALTIME, &now);
+    int n = snprintf(line, sizeof(line), "%d %s\n%s %d\n%lld %ld\n", r->exit_code, r->has_name ? r->name : "",
+                     r->execution_id, r->has_term_signal ? r->term_signal : 0, (long long)now.tv_sec, now.tv_nsec);
     struct stat dir;
     bool ok = n > 0 && (size_t)n < sizeof(line);
     if (geteuid() == 0 && stat(store->record_dir, &dir) == 0 && dir.st_uid)
@@ -28,7 +32,7 @@ void backmux_write_exit_note(const struct backmux_store *store, const struct bac
 }
 
 static bool read_note(const struct backmux_store *store, const char *id, struct exit_note *note) {
-    char path[BACKMUX_PATH_MAX], buf[ALIAS_MAX_LEN + 80];
+    char path[BACKMUX_PATH_MAX], buf[ALIAS_MAX_LEN + 96];
     if (!backmux_valid_id(id) ||
         backmux_checked_snprintf(path, sizeof(path), "%s/.%s.exit.tmp", store->record_dir, id) != 0) return false;
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -49,6 +53,11 @@ static bool read_note(const struct backmux_store *store, const char *id, struct 
 #else
     note->modified = st.st_mtim;
 #endif
+    const char *third = second ? strchr(second, '\n') : NULL;
+    long long seconds;
+    long nanos;
+    if (third && sscanf(third + 1, "%18lld %9ld", &seconds, &nanos) == 2 && seconds > 0 && nanos >= 0)
+        note->modified = (struct timespec){.tv_sec = (time_t)seconds, .tv_nsec = nanos};
     return true;
 }
 

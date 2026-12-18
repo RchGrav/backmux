@@ -124,7 +124,7 @@ For pagination, follow the reply's `next` instructions. Check `done` and `failed
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
 | `tasks` | [Select a project task](scripting.md#work-on-a-shared-project-task), link a session or wait for events with `task.activity`. Check `access.self` for the participant. |
 | `requests` | [Recover a local request](scripting.md#recover-a-local-request). Generate an ID with `request.id` before `request.submit`. Check the receipt with `request.read`. |
-| `script` | Use `script.catalog` for the allowed reads. [Run a Monty script](scripting.md#run-a-monty-script) with `script.run`, then use `script.resume` or `script.discard` for a saved checkpoint. |
+| `script` | Use `script.catalog` for the allowed reads. [Run a Monty script](scripting.md#run-a-monty-script) with `script.run`, then use `script.resume` or `script.discard` for a saved checkpoint. With approved requests, set `pause_after_requests` to save a read after all submissions succeed. |
 | `history` | Use `project.current` to identify the project and local history scope. [Search project history](scripting.md#search-project-history) with `history.search`. Use `history.read` for messages or `recording.reconstruct` for occurrences. |
 | `messages` | Send a message, delegate a task, read a process’s message history or follow an outside sender’s inbox. |
 | `settings` | Read and change settings or register upstream MCP commands. Restart the broker to reload the upstream registry. |
@@ -139,6 +139,8 @@ Use `data.process` for the requested process and `data.pane_process` for the pro
 If `data.opened` is true, `data.home` identifies the pane at the time of the reply.
 If a new program finishes before placement, the terminal can report `ended: true` and `opened: false`.
 Use `wait` with `data.execution` to retrieve the exit status.
+When a task is selected, a confirmed new launch records its execution in task activity even if placement fails.
+Focusing an existing process leaves task activity unchanged.
 If placement fails after launch, check `pane.list` and `process.observe` before starting another program.
 Older terminals can return only the process ID.
 
@@ -307,7 +309,10 @@ The operating system can reuse row PIDs after exit.
 Call `logs.read` with a local `target` to read the retained log.
 The result includes `process`, `store`, `execution` when available, `stdout`, `stderr` and `cli_status`.
 The fields `stdout_bytes` and `stderr_bytes` count UTF-8 bytes after masking.
-A process log can include earlier executions. Use `wait` with `data.execution` for the observed launch’s exit status.
+A name or process ID selects all retained output, which can include earlier executions.
+Pass the execution object from `process.observe` or `process.launch` as `target` to read or search only that launch.
+A different store returns `store_changed`. A replaced execution returns `run_changed`.
+Use `wait` with `data.execution` for the observed launch’s exit status.
 
 Set `follow` to `true` for retained and incoming output.
 For local logs, the accepted operation identifies the selected process and execution.
@@ -315,11 +320,11 @@ Read `stream` and `text` events with `operation.read`.
 The final counts cover published text. The final result omits repeated output by leaving `stdout` and `stderr` empty.
 Use `operation.cancel` to stop following. The process continues running.
 If the execution changes during a follow, `run_changed` identifies the original execution.
-A new follow starts at the beginning of the retained log.
+A new follow starts at the beginning of the selected range.
 
 A snapshot allows up to 8 MiB of masked text per stream. Follow events share the operation output limit.
 For larger logs, use `logs.search` with the same target, query and exclusions on each page.
-Pass the returned `cursor` to continue. Each page reads the log as it exists when the request starts.
+Pass the returned `cursor` to continue. Local searches also return it as `data.cursor` for scripts. Each page reads the log as it exists when the request starts.
 With `--control`, use `target@machine` or pass a separate `machine` to read or search a registered owner’s log.
 The reply includes `machine`. Use the same owner for the next page. An execution from another store cannot be waited on locally.
 With structured owner replies, snapshots allow 8 MiB per stream and search pages allow 8 MiB of combined line text after masking.

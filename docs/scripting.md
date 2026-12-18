@@ -285,10 +285,13 @@ A `task_error` reports an attribution failure. Check the original operation resu
 | Operation | Evidence recorded when available |
 | --- | --- |
 | `process.launch`, `process.start`, `process.restart`, `process.recall`, `record.launch`, `record.relaunch`, `agent.start` | Execution reference, broker ID and result status |
+| `pane.open`, `shell.open`, `interface.open`, `viewer.open` | Execution and placement status when the reply confirms a new launch. Focusing an existing process adds no receipt. |
 | `agent.prompt`, `agent.steer` | Broker ID and the recorded session segment matching the attached session at submission |
 | `step` | Execution reference and status. Use `request.read` for delivery evidence after a disconnect. |
 | `message.send`, `agent.delegate` | Delivery status, recipient record, store and message ID. Starting a broker can also produce a launch receipt. |
 
+A local provider connection or a new interface broker records an `agent.start` event when the caller has selected a task.
+For a pane launch, check `detail.execution` even when `detail.opened` is false. Placement can fail after the program starts.
 The activity log omits prompt text, message bodies and command arguments.
 A delivery receipt confirms a delivery state. The recipient chooses its own task.
 These records cover local application actions. Raw commands, remote forwarding and work performed inside a harness can bypass this path.
@@ -424,7 +427,33 @@ Review every supplied request before running the script. The script can choose w
 The parent validates up to 64 distinct requests before starting Monty. It keeps the arguments and binds the task and terminal execution.
 Monty receives the permitted IDs through its catalog. It can select an ID once. It cannot replace the arguments.
 If you specify `allow`, include `request.submit` to use `requests`. A script failure leaves earlier effects in place.
-Use `request.read` to inspect each result independently. Scripts with `requests` cannot save checkpoints.
+Use `request.read` to inspect each result independently.
+
+To save the wait in this example, add `"pause_after_requests":"wait"` beside `"allow"`.
+Backmux removes each submitted ID from the script catalog. After the last successful submission, it saves the interpreter before the next matching read.
+A restored script can repeat the read. It cannot submit another request, even through a function it saved earlier.
+Leave at least one of the 64 calls for the pending read. If the script skips a request or finishes before reaching that read, it returns its ordinary result without a checkpoint.
+
+### Read the output of one execution
+
+Use `logs.read` for separate `stdout` and `stderr` when the process uses pipes. Terminal output can combine both streams.
+Use `logs.search` to page through masked lines. Run this example with a local process named `build` that records its exit.
+
+```sh
+backmux bmux script.run - '{"allow":["process.observe","wait","logs.search"]}' <<'PY'
+job = process.observe(target="build")["execution"]
+result = wait(target=job, when={"timeout_ms": 30000})
+page = logs.search(target=job, query="error", limit=10)
+[result["exit_code"], page["lines"], page["cursor"], page["eof"]]
+PY
+```
+
+Reuse the target and filters with `cursor=page["cursor"]` for the next page.
+An execution target starts at the current launch's boundary. A process name or ID includes earlier retained output.
+After recall, a saved execution can still identify an exit. Log reads for a replaced execution return `run_changed`.
+Use [project history](#search-project-history) to find an earlier terminal recording when available.
+Each page opens a new snapshot. Offsets count masked UTF-8 bytes in standard output followed by standard error.
+For stable paging, wait for completion first. Keep each reply within the interpreter's 4 MiB limit.
 
 ### Access and limits
 
@@ -436,14 +465,15 @@ The parent checks the caller's permissions and validates each call against the s
 - `agent.list` reads running peers in the local store. `agent.harnesses` reads cached registry and installation metadata. Both can return information outside the project. Scripts need an explicit request grant to start a broker through delegation.
 - Managed processes can use `task.inbox` for project delegations and `message.received` for their own process history across executions. Message history can include other projects.
 - `project.current` and `history.list`, `history.search`, `history.read` and `history.context` use the caller's project. Scripts cannot start an ACP history adapter.
-- `process.list`, `process.observe`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
+- `process.list`, `process.observe`, `logs.read`, `logs.search`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
 - Scripts cannot select remote machines, request PNG output or call the operating system directly. A caller-approved launch can run a program with the caller’s permissions.
 - Each invocation uses an isolated interpreter in the Backmux executable. The host allows 64 application calls, 64 KiB of printed output and 4 MiB per interpreter message. The Monty execution limit is two seconds excluding time suspended in application calls. The worker also requests a five-second CPU limit and a 512 MiB address space limit.
 
 ### Resume an execution wait or screen lookup
 
-Set `pause_before` to `wait`, `request.read`, `task.activity`, `task.inbox` or `recording.reconstruct` on `script.run`.
-Backmux saves the interpreter at the first matching call, before performing that read.
+Use `pause_before` for a script without requests. With requests, use `pause_after_requests`.
+Both options accept `wait`, `request.read`, `task.activity`, `task.inbox` or `recording.reconstruct`.
+Backmux saves the interpreter before the first eligible read.
 A wait requires the execution object from `process.observe` or `process.launch`.
 For example, replace `build` with a tracked process name.
 
@@ -465,7 +495,7 @@ Restore requires the original project ID, local history scope, broker session la
 Managed callers also need the original process and execution identity.
 A broker label identifies a configured session. It does not authenticate an agent across independent hosts.
 A changed scope or vault can leave an inaccessible checkpoint on disk. There is no automatic expiry.
-For recovery across a launch, save a separate observer script before submitting. Pass the request ID in `inputs`.
+To prepare for a disconnect during a launch, save a separate observer script before submitting. Pass the request ID in `inputs`.
 Pause before `request.read` and resume that observer after reconnecting. Check the receipt before waiting on the execution.
 Backmux cannot resume an interrupted mutation or guarantee a receipt after a crash.
 The [Monty investigation](architecture/F-Python.md) records the earlier experiments.

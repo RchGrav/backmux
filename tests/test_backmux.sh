@@ -7057,6 +7057,7 @@ run_test "a wide glyph with one half overwritten records as empty; later moments
 run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
 run_test "every step of a spinner plays, one after another, from one beat" test_recording_keeps_every_spinner_step
 run_test "the exported player spreads ordered writes after immediate exit" test_v6_ordered_early_exit
+run_test "ordinary console edits play in order and pause within a line" test_logical_ordered_early_exit
 run_test "every step of a spinner on a line of text plays, one after another, from one read" test_recording_keeps_every_spinner_step_on_a_line
 run_test "pane playback keeps the selected step when paused" test_pane_playback_shows_a_beat_across_the_beat
 run_test "a screen cleared and drawn again plays without the empty screen between pictures" test_page_plays_a_redrawn_screen_without_flicker
@@ -7081,6 +7082,7 @@ run_test "exec passes input larger than a pipe, and keys a foreground program re
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "primary screen history stays in the application during live and recorded playback" test_primary_scrollback_wheel
+run_test "the prompt scrolls away with terminal history" test_terminal_owned_prompt_scrollback
 run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
 run_test "un-bracketed cursor-redrawn panes infer regional scrolls and reversal" test_unbracketed_redrawn_regions_and_reversal
 run_test "compositor capture config refuses persisting fx mode and keeps fx transient" test_compositor_config_and_transient_fx_rule

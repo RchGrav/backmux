@@ -96,6 +96,7 @@ impl Runner<'_> {
         machine: &str,
         args: Value,
     ) -> Result<Reply, Reply> {
+        let expected = args["target"].as_object().map(|_| args["target"].clone());
         let (mut owner, started) = self.start_owner(command, "logs.read", args)?;
         let id = identity(&started["data"]).map_err(|_| {
             Reply::fail(
@@ -104,6 +105,9 @@ impl Runner<'_> {
                 "logs.read",
             )
         })?;
+        if expected.is_some_and(|wanted| started["data"]["execution"] != wanted) {
+            return Err(invalid());
+        }
         let receipt = id.receipt();
         let mut event = Reply::ok(json!({"phase":"following","machine":machine}));
         receipt.identify(&mut event);

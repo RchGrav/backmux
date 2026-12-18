@@ -291,7 +291,12 @@ impl Host {
 
     pub fn launch(&mut self, plan: LaunchPlan) -> Result<LaunchReceipt, Reply> {
         self.refresh_mask()?;
-        Runner::new(&self.config, Some(&self.masker)).launch(plan, None)
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        runner.native_launch(
+            ACTION,
+            || runner.launch(plan, None),
+            |r| Reply::ok(json!(r)),
+        )
     }
 }
 

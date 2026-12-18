@@ -59,6 +59,13 @@ the target of wait after reconnecting. Check data.records_exit before
 expecting an exit code. Set track_exit to true for a service that needs
 one. A background launch returns its receipt in data.result.
 
+Read process output
+
+For logs.read and logs.search, use a name or ID for all retained output.
+Pass the execution object as target for that launch alone. After recall,
+the old execution returns run_changed. Use cursor to continue a search.
+Set follow on logs.read for a live operation.
+
 Coordinate project tasks
 
 Use access.self to check your project and participant.
@@ -66,6 +73,11 @@ Use task.list to find work. Select a task with task.select.
 Use task.activity for receipts and task.link for local sessions.
 Search related sources with history.search and the task ID.
 Use task.leave to end your selection.
+
+Check a pane launch
+
+When pane.open launches a process, the active task records the execution.
+If placement fails, check data.execution before starting another process.
 
 Follow a delegation
 
@@ -90,6 +102,9 @@ Use script.catalog to inspect available reads. Pass Python source and
 optional inputs to script.run. Supply exact request.submit objects in
 requests to authorize changes. Set background for long waits.
 Use operation.read for progress and operation.cancel to stop the script.
+Set pause_before to save a pending read in a script without requests.
+With requests, set pause_after_requests to the read to save after all
+submissions succeed. A resumed script can only read.
 Use script.resume or script.discard with a saved checkpoint ID.
 
 Search project history

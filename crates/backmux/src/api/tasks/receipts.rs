@@ -15,24 +15,32 @@ pub(in crate::api) struct Binding {
     session: Option<String>,
 }
 
+fn placement(name: &str) -> bool {
+    matches!(
+        name,
+        "pane.open" | "shell.open" | "interface.open" | "viewer.open"
+    )
+}
+
 impl Runner<'_> {
     pub(in crate::api) fn task_binding(&self, name: &str) -> Result<Option<Binding>, Reply> {
-        if !matches!(
-            name,
-            "process.launch"
-                | "step"
-                | "process.start"
-                | "process.restart"
-                | "process.recall"
-                | "record.launch"
-                | "record.relaunch"
-                | "message.send"
-                | "agent.delegate"
-                | "agent.start"
-                | "agent.prompt"
-                | "agent.steer"
-        ) || !self.config.store_dir.join("tasks").is_dir()
-        {
+        let supported = placement(name)
+            || matches!(
+                name,
+                "process.launch"
+                    | "step"
+                    | "process.start"
+                    | "process.restart"
+                    | "process.recall"
+                    | "record.launch"
+                    | "record.relaunch"
+                    | "message.send"
+                    | "agent.delegate"
+                    | "agent.start"
+                    | "agent.prompt"
+                    | "agent.steer"
+            );
+        if !supported || !self.config.store_dir.join("tasks").is_dir() {
             return Ok(None);
         }
         let path = self.task_path()?;
@@ -49,6 +57,36 @@ impl Runner<'_> {
                 since,
                 session: None,
             }))
+    }
+
+    /// Native callers return a launch receipt directly. Capture only the
+    /// identity fields, before a caller can discard the receipt or its output.
+    /// The typed dispatcher already binds its own requests at submission.
+    pub(in crate::api) fn native_launch<T>(
+        &self,
+        name: &str,
+        run: impl FnOnce() -> Result<T, Reply>,
+        evidence: impl FnOnce(&T) -> Reply,
+    ) -> Result<T, Reply> {
+        let binding = self.task_binding(name);
+        if matches!(binding, Ok(None)) {
+            return run();
+        }
+        match run() {
+            Err(error) => Err(finish(binding, name, error)),
+            Ok(receipt) => {
+                let result = finish(binding, name, evidence(&receipt));
+                if result.body.get("task_error").is_some() {
+                    // A published execution must never look like a failed launch.
+                    use std::io::Write;
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "backmux: warning: Backmux could not record the launch in task activity."
+                    );
+                }
+                Ok(receipt)
+            }
+        }
     }
 
     pub(in crate::api) fn with_task(
@@ -84,6 +122,11 @@ pub(in crate::api) fn finish(
     name: &str,
     mut reply: Reply,
 ) -> Reply {
+    // A view of a running process can belong to a different task. Attribute
+    // only a confirmed launch, including one followed by a placement error.
+    if placement(name) && reply.body["data"]["launched"] != true {
+        return reply;
+    }
     match binding {
         Ok(None) => {}
         Err(error) => reply.body["task_error"] = error.body["error"].clone(),
@@ -104,6 +147,9 @@ impl Binding {
         // Keep stable references only. A launch may have succeeded even
         // when the following delivery failed. Never copy prompts or argv.
         let mut detail = json!({"since":self.since,"status":body["status"]});
+        if placement(name) {
+            detail["opened"] = data["opened"].clone();
+        }
         if let Some(source) = &self.session {
             detail["session"] = json!(source);
         }
@@ -119,4 +165,47 @@ impl Binding {
         super::super::collaboration::delivery_evidence(data, &mut detail);
         Journal::open(&self.path, false)?.event(&self.task, &self.participant, name, &detail)
     }
+}
+
+#[test]
+fn native_launch_uses_the_original_participant_and_omits_output() {
+    let home = tempfile::tempdir().unwrap();
+    let config = crate::api::Config {
+        store_dir: home.path().to_owned(),
+        caller: crate::api::CallerScope {
+            cwd: Some(home.path().to_owned()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let runner = Runner::new(&config, None);
+    let selected = runner
+        .task(
+            "task.create",
+            &json!({"title":"Run a native command","select":true}),
+        )
+        .unwrap();
+    let task = &selected.body["data"]["task"]["id"];
+    let started = json!({"execution":{"process":"123456789abc"},"stdout":"private output"});
+    let returned = runner
+        .native_launch(
+            "process.launch",
+            || {
+                runner.task("task.leave", &json!({"task":task}))?;
+                Ok(started.clone())
+            },
+            |data| Reply::ok(data.clone()),
+        )
+        .unwrap();
+    assert_eq!(returned, started);
+    let activity = runner
+        .task("task.activity", &json!({"task":task}))
+        .unwrap()
+        .body;
+    let events = activity["data"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[2]["action"], "task.leave");
+    assert_eq!(events[3]["detail"]["since"], events[1]["seq"]);
+    assert_eq!(events[3]["detail"]["execution"], started["execution"]);
+    assert!(!activity.to_string().contains("private output"));
 }

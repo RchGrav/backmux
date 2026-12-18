@@ -110,6 +110,15 @@ def removed_wait():
             result = host.action("wait", target=ref, when=dict(timeout_ms=5000))["data"]
             assert result["execution"] == ref and result["exit_code"] == code, result
             assert not (Path.home() / ".local/state/backmux" / (target + ".json")).exists()
+        # A coarse filesystem can give both notes the same timestamp.
+        directory = Path.home() / ".local/state/backmux"
+        notes = [directory / ('.' + ref["process"] + '.exit.tmp') for ref, _ in saved]
+        stamp = notes[1].stat().st_mtime_ns
+        for note in notes:
+            os.utime(note, ns=(stamp, stamp))
+        assert cli("wait", "short", "--timeout", "5s") == "72"
+        # Copying the earlier file later must not change publication order.
+        os.utime(notes[0], ns=(stamp, stamp + 1_000_000_000))
         assert cli("wait", "short", "--timeout", "5s") == "72"
     finally:
         host.close()

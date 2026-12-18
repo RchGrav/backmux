@@ -105,6 +105,7 @@ impl Config {
                     "logs.read"
                 };
                 link(next, "process", json!({"target":"data.process"}));
+                link(next, "execution", json!({"target":"data.execution"}));
                 link("wait", "execution", json!({"target":"data.execution"}));
             }
             "process.list" => link(
@@ -229,6 +230,15 @@ impl Config {
                 }
             }
             _ => {}
+        }
+        if matches!(
+            name,
+            "process.launch" | "process.start" | "process.restart" | "process.recall"
+                | "process.observe" | "wait" | "pane.open"
+        ) {
+            for action in ["logs.read", "logs.search"] {
+                link(action, "execution", json!({"target":"data.execution"}));
+            }
         }
         if name == "process.observe" {
             for action in [

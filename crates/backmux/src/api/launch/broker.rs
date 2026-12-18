@@ -71,10 +71,17 @@ pub struct BrokerReceipt {
 impl Host {
     pub fn start_broker(&mut self, plan: BrokerPlan) -> Result<BrokerReceipt, Reply> {
         self.refresh_mask()?;
-        Runner::new(&self.config, Some(&self.masker)).broker(BrokerLaunch {
-            plan,
-            ..Default::default()
-        })
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        runner.native_launch(
+            "agent.start",
+            || {
+                runner.broker(BrokerLaunch {
+                    plan,
+                    ..Default::default()
+                })
+            },
+            |r| Reply::ok(json!(r)),
+        )
     }
 }
 
@@ -136,11 +143,18 @@ pub(crate) fn operator_broker(
     cwd: &Path,
     launch: BrokerLaunch,
 ) -> Result<BrokerReceipt, Reply> {
-    let cfg = Config {
+    let mut cfg = Config {
         control: true,
         verbs: vec!["acp".into()],
         store_dir: store.to_owned(),
         ..Default::default()
     };
-    Runner::new(&cfg, None).operator_broker(cwd, launch)
+    cfg.caller.cwd = Some(cwd.to_owned());
+    cfg.caller.local_account = true;
+    let runner = Runner::new(&cfg, None);
+    runner.native_launch(
+        "agent.start",
+        || runner.operator_broker(cwd, launch),
+        |r| Reply::ok(json!(r)),
+    )
 }

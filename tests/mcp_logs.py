@@ -1,4 +1,5 @@
 """Check local log identity, live output, and retained bytes against the CLI."""
+import json
 import os
 import signal
 from pathlib import Path
@@ -63,6 +64,9 @@ def check(host):
     cli("secret", "set", "log-test", input="DETAIL42")
     try:
         masked = host.action("logs.read", target=target)["data"]
+        value = host.action("script.run", source='logs.read(target=inputs["job"])',
+                            inputs={"job": end["execution"]})["data"]["value"]
+        assert value == masked, value
         assert "DETAIL42" not in str(masked) and "[secret:log-test]" in masked["stderr"], masked
     finally:
         cli("secret", "rm", "log-test")
@@ -95,6 +99,32 @@ def replaced_execution(host):
     current = host.action("logs.read", target=target)["data"]
     assert current["execution"] != started["execution"]
     assert current["stdout"] == "FIRST\nSECOND\n", current
+
+    wanted = current["execution"]
+    observed = host.action("process.observe", target="original")
+    read = host.linked_action("process.observe", observed, "logs.read", "execution")
+    assert read["data"]["stdout"] == "SECOND\n", read
+    page = host.linked_action("logs.read", read, "logs.search", "execution")
+    assert page["data"]["lines"] == [{"id":"line-0", "text":"SECOND\n"}], page
+    assert host.linked_action("logs.search", page, "logs.read", "execution") == read
+    follow = host.action("logs.read", target=wanted, follow=True, expect="accepted")["data"]
+    streams, receipt = collect(host, follow["id"], "1")
+    assert receipt["execution"] == wanted and streams["stdout"] == "SECOND\n"
+    for method, reply in [("logs.read", read), ("logs.search", page)]:
+        assert json.loads(cli("bmux", method, json.dumps({"target": wanted}))) == reply
+        result = host.action("script.run", source=method+'(target=inputs["job"])',
+                             inputs={"job": wanted})["data"]["value"]
+        assert result == reply["data"], result
+        for ref, code in [(started["execution"], "run_changed"),
+                          (dict(wanted, store="f" * 16), "store_changed")]:
+            stale = host.action(method, target=ref, expect="error")
+            assert stale["error"]["code"] == code and "SECOND" not in str(stale), stale
+            stale = host.action("script.run", source=method+'(target=inputs["job"])',
+                                inputs={"job": ref}, expect="error")
+            assert stale["error"]["code"] == code and "SECOND" not in str(stale), stale
+        host.invalid(action=method, arguments={"target": {"process": target}})
+        bad = host.action(method, target=dict(wanted, id="bad"), expect="error")
+        assert bad["error"]["code"] == "invalid_target", bad
 
 
 client = Client("--control")

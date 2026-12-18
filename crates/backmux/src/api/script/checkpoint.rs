@@ -33,6 +33,7 @@ pub(super) struct Saved {
     pub stdout: String,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Store {
     root: PathBuf,
     scope: Vec<u8>,

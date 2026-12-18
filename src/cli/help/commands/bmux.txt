@@ -28,6 +28,9 @@ Inspect a process
 Use process.info, process.inspect, process.ports or process.stats for
 details. Use peek for a terminal screen and logs.read for a snapshot of
 captured output. For PNG images or live log readers, use the MCP broker.
+For logs.read and logs.search, use a name or ID for all retained output.
+Pass the execution object as target for that launch alone. After recall,
+the old execution returns run_changed. Use /bmux next for another page.
 
 Find agents
   backmux bmux agent.list
@@ -107,6 +110,9 @@ request.submit object in requests and call request.submit(id=...) in
 Python. Include request.submit if you use allow.
 For scripts without requests, set pause_before to wait, request.read,
 task.activity, task.inbox or recording.reconstruct to save a checkpoint.
+With requests, use pause_after_requests with the same read names.
+Backmux saves the next matching read after all submissions succeed.
+A resumed script can only read.
 Use the checkpoint ID with script.resume or script.discard in the same
 project and caller scope. A saved wait requires an execution object.
 

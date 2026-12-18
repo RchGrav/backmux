@@ -159,6 +159,9 @@ int bm_recording_runs(const char *directory, const char *id, bool json);
 struct bm_log_snapshot;
 typedef bool (*bm_log_sink)(void *ctx, bool stderr_stream, const unsigned char *bytes, size_t len);
 int bm_log_open(const char *directory, const char *id, struct bm_log_snapshot **out);
+/* Restrict subsequent visits and follows to the captured execution.
+ * Borrows the snapshot for this call. Returns zero or a positive errno. */
+int bm_log_select_execution(struct bm_log_snapshot *snapshot);
 int bm_log_visit(const struct bm_log_snapshot *snapshot, bm_log_sink sink, void *ctx);
 /* The snapshot owns both identity strings through close. An empty execution
  * identifies a record without an execution ID. Follow borrows wake_fd until

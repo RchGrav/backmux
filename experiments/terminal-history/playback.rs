@@ -280,33 +280,20 @@ fn measure(path: &Path, label: &str, case: &Case, oracle: &[Vec<u8>]) -> bool {
         }
     }
     assert_eq!(Some(&last), oracle.last(), "{label} final screen");
+    // A companion span may begin partway through the first beat. Its
+    // clock starts there. A standalone screen starts at the beat boundary.
+    let paired = path.with_extension("thst").exists();
     let mut rec = Recording::open(path).unwrap();
-    // Read through the last beat even if the file ends partway through it.
-    // These tiny fixtures contain at most 12 writes in any one beat.
-    let mut spread = vec![];
-    let mut prior = vec![b' '; cells.len()];
-    let mut t = rec.origin_ns();
-    while t <= player.end_ns() + BEAT_NS {
-        let f = rec.seek_spread(t, None).unwrap();
-        let next: Vec<_> = cells
-            .iter()
-            .map(|&(r, c)| {
-                let id = f.screens[f.active as usize].cell(f.index(r, c))[L_GLYPH];
-                rec.text(id).unwrap().first().copied().unwrap_or(b' ')
-            })
-            .collect();
-        if prior != next {
-            prior = next.clone();
-            spread.push(next);
-        }
-        t += BEAT_NS / 256;
-    }
-    assert_eq!(spread.last(), oracle.last());
+    let spread = if paired {
+        None
+    } else {
+        Some(screen_trace(&mut rec, &cells, player.end_ns()))
+    };
     let mut seek = open();
     for (t, expected) in trace.iter().rev() {
         seek.seek_ns(*t).unwrap();
         assert_eq!(&snapshot(&seek, &cells), expected, "{label} reverse seek");
-        if *t < player.end_ns() {
+        if !paired && *t < player.end_ns() {
             let f = rec.seek_spread(*t, None).unwrap();
             for (&(r, c), &g) in cells.iter().zip(expected) {
                 let id = f.screens[f.active as usize].cell(f.index(r, c))[L_GLYPH];
@@ -325,9 +312,8 @@ fn measure(path: &Path, label: &str, case: &Case, oracle: &[Vec<u8>]) -> bool {
     };
     let ordered = trace.iter().map(|(_, s)| s).eq(oracle);
     println!(
-        "  {label}: {} B file, {} full beat, {}/{} played, ordered={ordered}, first pause={}",
-        path.metadata().unwrap().len(),
-        spread.len(),
+        "  {label}: {} B, {}/{} played, ordered={ordered}, first pause={}",
+        path.metadata().unwrap().len() + path.with_extension("thst").metadata().map_or(0, |m| m.len()),
         trace.len(),
         oracle.len(),
         if *t == player.end_ns() {
@@ -338,7 +324,31 @@ fn measure(path: &Path, label: &str, case: &Case, oracle: &[Vec<u8>]) -> bool {
             "changed"
         }
     );
-    ordered && stable && spread == oracle
+    ordered && stable && spread.is_none_or(|s| s == oracle)
+}
+
+fn screen_trace(rec: &mut Recording, cells: &[(u16, u16)], end: u64) -> Vec<Vec<u8>> {
+    // Read through the last beat even if the file ends partway through it.
+    // These tiny fixtures contain at most 12 writes in any one beat.
+    let mut spread = vec![];
+    let mut prior = vec![b' '; cells.len()];
+    let mut t = rec.origin_ns();
+    while t <= end + BEAT_NS {
+        let f = rec.seek_spread(t, None).unwrap();
+        let next: Vec<_> = cells
+            .iter()
+            .map(|&(r, c)| {
+                let id = f.screens[f.active as usize].cell(f.index(r, c))[L_GLYPH];
+                rec.text(id).unwrap().first().copied().unwrap_or(b' ')
+            })
+            .collect();
+        if prior != next {
+            prior = next.clone();
+            spread.push(next);
+        }
+        t += BEAT_NS / 256;
+    }
+    spread
 }
 
 pub fn run() {
@@ -381,11 +391,21 @@ pub fn run() {
                     hold,
                 );
                 let label = if hold {
-                    "PTY held"
+                    "screen only, held"
                 } else {
-                    "PTY immediate exit"
+                    "screen only, immediate exit"
                 };
-                gaps += usize::from(!measure(&path, label, &case, &oracle));
+                // Check the raw screen against Recording::seek_spread and
+                // the combined files against the same input-order oracle.
+                let screen = path.with_file_name("screen.th5");
+                std::fs::hard_link(&path, &screen).unwrap();
+                gaps += usize::from(!measure(&screen, label, &case, &oracle));
+                gaps += usize::from(!measure(&path, "with spans", &case, &oracle));
+                if let Some(bytes) = case.bytes.strip_prefix(b"\x1b[1;1H") {
+                    let plain = capture(&out.join(format!("plain-{}-{hold}", case.name)), bytes, hold);
+                    assert!(Recording::open(&plain).unwrap().chunks().is_empty());
+                    gaps += usize::from(!measure(&plain, "plain output", &case, &oracle));
+                }
             }
         }
     }

@@ -272,25 +272,19 @@ impl Host {
                 .collect::<std::collections::BTreeMap<_, _>>();
             return Ok(Reply::ok(json!({"names":names, "masked":masked})));
         }
-        if name == "logs.read" {
+        if name == "logs.read" && (args["follow"] == true || background == Some(true)) {
             let mut runner = Runner::new(&self.config, Some(&self.masker));
             runner.stream_masker = Some(&self.masker);
-            match runner.bind_log(args["target"].as_str().unwrap(), name) {
+            match runner.bind_log(&args["target"], name) {
                 Err(err) => return Ok(err),
                 Ok(Some(bound)) => {
                     let follow = args["follow"] == true;
-                    if follow || background == Some(true) {
-                        let identity = bound.receipt.clone();
-                        let mut reply = self.background(move |job| {
-                            bound.read(job, follow).map(|data| Reply::ok(json!(data)))
-                        })?;
-                        identity.identify(&mut reply);
-                        return Ok(reply);
-                    }
-                    return Ok(bound
-                        .read(&runner, false)
-                        .map(|data| Reply::ok(json!(data)))
-                        .unwrap_or_else(|r| r));
+                    let identity = bound.receipt.clone();
+                    let mut reply = self.background(move |job| {
+                        bound.read(job, follow).map(|data| Reply::ok(json!(data)))
+                    })?;
+                    identity.identify(&mut reply);
+                    return Ok(reply);
                 }
                 Ok(None) => {}
             }

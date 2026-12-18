@@ -1,6 +1,7 @@
 # H · Implementation roadmap
 
-**Proposed sequencing for ongoing development.** This research branch changes documentation only. The earliest useful milestone is a script that can inspect a process, operate a terminal once and recover the result of a tracked wait.
+The [current implementation](../internal-api.md#consolidation-record) includes native Monty, caller-approved requests and recovery of suspended reads.
+The stages below describe the earlier research baseline and proposed verification work. See [scripting](../scripting.md) for supported operations and limits.
 
 ## Dependencies
 

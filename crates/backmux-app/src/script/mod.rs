@@ -71,7 +71,7 @@ fn print(text: &mut String) -> PrintWriter<'_> {
 
 fn interpret(mut input: impl io::Read, mut output: impl io::Write) -> Result<Frame, String> {
     let read_error = |e: io::Error| e.to_string();
-    let (mut result, mut stdout, pause_before) = match Frame::read(&mut input)
+    let (mut result, mut stdout, mut pause_before) = match Frame::read(&mut input)
         .map_err(read_error)?
     {
         Frame::Start {
@@ -144,10 +144,15 @@ fn interpret(mut input: impl io::Read, mut output: impl io::Write) -> Result<Fra
                 }
                 .send(&mut output)
                 .map_err(read_error)?;
-                let Frame::Return(data) = Frame::read(&mut input).map_err(read_error)? else {
-                    return Err("Expected an operation result.".into());
+                let value = match Frame::read(&mut input).map_err(read_error)? {
+                    Frame::Return(value) => value,
+                    Frame::ReturnAndPauseBefore { value, method } => {
+                        pause_before = Some(method);
+                        value
+                    }
+                    _ => return Err("Expected an operation result.".into()),
                 };
-                result = call.resume(values::python(data), print(&mut stdout));
+                result = call.resume(values::python(value), print(&mut stdout));
             }
             ReplProgress::OsCall(_) => {
                 return Err("Scripts cannot call the operating system.".into())

@@ -507,6 +507,7 @@ fn local_catalog_exposes_callable_links_and_single_reply_formats() {
         let scoped = app.call("bmux.help", json!({"method":method})).unwrap();
         assert!(!catalog::valid(&scoped["inputSchema"], &args));
         assert!(catalog::valid(&app.describe(method).unwrap()["inputSchema"], &args));
+        assert!(app.client_dispatch(method, args.clone(), true).is_err());
         assert!(app.call(method, args).is_err());
     }
     for name in ["process.launch", "agent.start", "step", "operation.read", "bmux.unknown"] {
@@ -522,7 +523,7 @@ fn monty_bindings_require_explicit_review() {
     reads.sort_unstable();
     assert_eq!(reads, [
         "access.self", "agent.harnesses", "agent.list", "history.context", "history.list", "history.read", "history.search",
-        "message.received", "peek", "process.list", "process.observe", "project.current",
+        "logs.read", "logs.search", "message.received", "peek", "process.list", "process.observe", "project.current",
         "recording.reconstruct", "request.read", "script.catalog", "task.activity",
         "task.current", "task.inbox", "task.list", "wait",
     ]);
