@@ -74,7 +74,7 @@ THE RECORD MANAGER (Ctrl-Space r)
   A launch starts in the active pane's current directory unless the
   record's working setting names one. A toggle deletes nothing: purge
   removes what is not kept once its process has ended.
-  In playback: the playback keys, except / and ?. Space also starts
+  In playback: the playback keys, except / and h. Space also starts
   playback, [ ] change runs, x exports, Enter or Esc returns to the list.
   Export of a recording starts with clip selection, all of the run
   chosen: a press or drag on the bar moves the nearer end. Space

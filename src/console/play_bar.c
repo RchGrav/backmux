@@ -71,7 +71,7 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
         int hint_w = width >= 61 ? 18 : 10;
         width -= hint_w;
         if (hint_w == 18)
-            put(comp, row, col + width, 8, !bar->playing ? " , Back" : bar->dir < 0 ? " Reverse" : " Forward", state);
+            put(comp, row, col + width, 8, !bar->playing ? " ? ◀ 8×" : bar->dir < 0 ? " Reverse" : " Forward", state);
         put(comp, row, col + width + hint_w - 10, 10, "  Esc Live", &ST_CODE);
     }
 
@@ -133,6 +133,11 @@ enum play_bar_part play_bar_part_at(const struct play_bar_hit *hit, int col) {
     if (hit->time_w && col >= hit->time_x && col < hit->time_x + hit->time_w) return PLAY_BAR_TIME;
     if (hit->bar_w > 0 && col >= hit->bar_x && col < hit->bar_x + hit->bar_w) return PLAY_BAR_SEEK;
     return PLAY_BAR_NONE;
+}
+
+uint64_t play_bar_block(const struct play_bar_hit *hit, uint64_t span) {
+    uint64_t block = span / (hit->bar_w > 1 ? (uint64_t)(hit->bar_w - 1) : 100);
+    return block ? block : 1;
 }
 
 double play_bar_fraction(const struct play_bar_hit *hit, int col) {

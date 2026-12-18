@@ -384,13 +384,13 @@ static void test_pane_transport_rules(void) {
     vcr_transport t;
     vcr_stop(&t);
     vcr_scale_speed(&t, 1.10);
-    EXPECT_TRUE("Up leaves playback paused", vcr_signed_rate(&t) == 0.0);
+    EXPECT_TRUE("Scaling leaves playback paused", vcr_signed_rate(&t) == 0.0);
     vcr_step_direction(&t, -1);
     EXPECT_TRUE("Left starts at minimum reverse speed", vcr_signed_rate(&t) == -VCR_VMIN);
     vcr_scale_speed(&t, 0.90);
-    EXPECT_TRUE("Down preserves minimum reverse speed", vcr_signed_rate(&t) == -VCR_VMIN);
+    EXPECT_TRUE("Scaling down preserves minimum reverse speed", vcr_signed_rate(&t) == -VCR_VMIN);
     vcr_scale_speed(&t, 1.10);
-    EXPECT_TRUE("Up increases reverse speed by ten percent", fabs(t.v - 0.0011) < 1e-12 && t.dir == -1);
+    EXPECT_TRUE("Scaling increases reverse speed by ten percent", fabs(t.v - 0.0011) < 1e-12 && t.dir == -1);
     vcr_step_direction(&t, -1);
     EXPECT_TRUE("Left multiplies the current speed", fabs(t.v - 0.0011 * VCR_EXP_STEP) < 1e-12);
     vcr_step_direction(&t, +1);
@@ -416,7 +416,7 @@ static void test_pane_transport_rules(void) {
     vcr_shuttle(&t, -1);
     EXPECT_TRUE("Comma plays in reverse at 1x from a stop", vcr_signed_rate(&t) == -1.0);
     for (int i = 0; i < 12; i++) vcr_shuttle(&t, -1);
-    EXPECT_TRUE("The shuttle stops at 256x", vcr_signed_rate(&t) == -256.0);
+    EXPECT_TRUE("The shuttle stops at 1000x", vcr_signed_rate(&t) == -1000.0);
 }
 
 /* Timecodes use 60 frames per second. The log viewer shows three significant digits for the rate. */

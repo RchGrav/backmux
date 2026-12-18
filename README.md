@@ -47,7 +47,7 @@ Start in a terminal outside Backmux. Each shortcut below starts with **Ctrl-Spac
 1. Run `backmux shell`. Press **Ctrl-Space Enter** for a second shell. Press **Ctrl-Space n**, type `practice`, then press **Enter**.
 2. Run `echo hello`. Press **Ctrl-Space z** to zoom the active shell. Press it again to see both shells.
 3. Press **Ctrl-Space ]** to detach `practice`. It keeps running. In the first shell, press **Ctrl-Space r** for Record Manager. On **Running**, select `practice` and press **Enter**. Look for `hello` in the reattached shell.
-4. Press **Ctrl-Space ,**. The recording opens **PAUSED**. Press **Home** to seek to the start, then **Space** to play. Press **Esc** to return to live input. Press **Ctrl-Space ?** for shortcuts or **?** during playback for its controls.
+4. Press **Ctrl-Space ,**. The recording opens **PAUSED**. Press **Home** to seek to the start, then **Space** to play. Press **Esc** to return to live input. Press **Ctrl-Space ?** for shortcuts or **h** for playback controls. During playback, **?** rewinds at 8×.
 5. Type `exit` in each practice shell when finished.
 
 ```text
@@ -125,7 +125,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Feature | Details |
 | --- | --- |
 | Screen recording (`.th5`) | libth stores screen activity in THK6 chunks with 62.5 ms beats, 15 s slices and up to four minutes per chunk. The companion `.thst` file selects the active representation and stores ordered line edits. |
-| Instant forward and reverse playback | Scrub forward or backward in the terminal (`Ctrl-Space ,`) from `0.001x` to `256x` with optional big-clock overlay (`/`). |
+| Instant forward and reverse playback | Scrub forward or backward in the terminal (`Ctrl-Space ,`) from `0.001x` to `1000x` with optional big-clock overlay (`/`). |
 | Self-contained HTML export | Exports a single offline HTML file with a player, font-size reflow, trimmed range export, and Agent split-screen scrollback mode for AI coding harnesses. |
 | MP4 export | Encodes video at 16 frames per second through FFmpeg with `libx264`. |
 

@@ -137,8 +137,7 @@ void recording_player_range_toggle(struct recording_player *p) { recording_playe
 /* One block is a column of the bar: the step a press on the bar can make. */
 void recording_player_range_block(struct recording_player *p, int dir) {
     vcr_stop(&p->transport);
-    uint64_t span = p->end - p->start, block = p->hit.bar_w > 1 ? span / (uint64_t)(p->hit.bar_w - 1) : span / 100;
-    if (!block) block = 1;
+    uint64_t block = play_bar_block(&p->hit, p->end - p->start);
     if (dir < 0) p->at = p->at - low(p) > block ? p->at - block : low(p);
     else p->at = high(p) - p->at > block ? p->at + block : high(p);
     follow(p);
@@ -211,7 +210,7 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
     if (len >= 3 && key[0] == 27 && (key[1] == '[' || key[1] == 'O')) {
         unsigned char last = key[len - 1];
         if (last == 'D' || last == 'C') vcr_step_direction(&p->transport, last == 'C' ? 1 : -1);
-        else if (last == 'A' || last == 'B') vcr_scale_speed(&p->transport, last == 'A' ? 1.10 : 0.90);
+        else if (last == 'A' || last == 'B') recording_player_range_block(p, last == 'A' ? -1 : 1);
         else if (last == 'H' || last == 'F') {
             p->at = last == 'H' ? low(p) : high(p);
             vcr_stop(&p->transport);
@@ -219,6 +218,10 @@ bool recording_player_key(struct recording_player *p, const unsigned char *key, 
     } else if (len == 1) {
         if (key[0] == 27 || key[0] == '\r' || key[0] == '\n' || key[0] == 'q' || key[0] == 3) return false;
         if (key[0] == ',' || key[0] == '.') vcr_shuttle(&p->transport, key[0] == '.' ? 1 : -1);
+        else if (!p->ranging && key[0] == '?') {
+            if (p->at == p->start) p->at = p->end;
+            p->transport = (vcr_transport){VCR_PLAYING, -1, 8};
+        }
         else if (key[0] == '[' && p->run > 1) (void)select_run(p, p->run - 1, now);
         else if (key[0] == ']' && p->run < p->run_count) (void)select_run(p, p->run + 1, now);
         else if (key[0] == 't') p->remaining = !p->remaining;

@@ -205,17 +205,17 @@ pane's recording. Playback opens paused. Press comma again to rewind at
 beginning. Esc returns to the live pane.
 
 `,` plays in reverse and `.` plays forward, in the speeds 1/8×, 1/4×, 1/2×,
-1×, 2×, 4× and so on to 256×. From a pause the key starts at 1× in its
+1×, 2×, 4× and so on to 512×, then 1000×. From a pause the key starts at 1× in its
 direction. While playback moves, the key for the current direction takes the
 next speed up and the other key takes the next speed down. A step down from
 1/8× pauses.
 
-Left and Right give finer control. Left steps toward reverse playback and
-Right toward forward playback, by a quarter of the current speed. From a
-pause they start at 0.001×. The opposite key slows down to 0.001×, and the
-next press pauses. Up increases the current speed by 10%. Down decreases it
-by 10%, down to 0.001×. Up and Down apply only while playback is moving and
-preserve the direction. Holding a key repeats its step.
+Press `?` to rewind at 8×. At the beginning it rewinds from the end.
+Left and Right start at 0.001× in either direction. Each further press
+in the same direction multiplies the speed by 1.5, up to 1000×. The
+opposite key divides by 1.5 down to 0.001×, then pauses. Up pauses one
+progress bar column earlier and Down pauses one column later, as in clip
+selection. Press `h` in pane playback for controls.
 
 Playback has one bar, on the pane's last row. From the left: the Rewind,
 Play or Pause, and Forward buttons; the direction and speed, or `PAUSED`;

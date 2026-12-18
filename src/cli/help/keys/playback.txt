@@ -1,9 +1,9 @@
 Playback
   Space       Pause, or play at 1x
-  , .         Rewind / forward: 1/8x to 256x
+  , .         Rewind / forward: 1/8x to 1000x
   Left Right  Fine speed steps
-  Up          Increase speed 10%
-  Down        Decrease speed 10%
+  Up Down     Pause one bar column earlier or later
+  ?           Rewind at 8x
   Home        Pause at the start of the recording
   End         Pause at the end of the recording
   t           Toggle elapsed / remaining time
@@ -16,5 +16,5 @@ Playback
               Ctrl-H search controls, Ctrl-F whole recording
   Wheel       Scroll the terminal or region under the pointer
   Click       Use a button, or seek on the bar
-  ?           Show playback controls
+  h           Show playback controls
   Enter Esc   Return to the live pane (also q)

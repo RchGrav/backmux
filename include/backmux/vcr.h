@@ -11,7 +11,8 @@
 #define VCR_LAMBDA   0.45
 #define VCR_VMAX     256.0
 #define VCR_VMIN     0.001
-#define VCR_EXP_STEP 1.25
+#define VCR_EXP_STEP 1.5
+#define VCR_PLAY_MAX 1000.0
 
 typedef enum { VCR_LIVE = 0, VCR_PAUSED = 1, VCR_PLAYING = 2 } vcr_mode;
 
@@ -59,7 +60,11 @@ static inline void vcr_stop(vcr_transport *t) {
     t->v    = 0.0;
 }
 
-/* Fine control (Left and Right): steps of a quarter, through the minimum
+static inline void vcr_scale_speed(vcr_transport *t, double factor) {
+    if (t->mode == VCR_PLAYING) t->v = fmin(fmax(t->v * factor, VCR_VMIN), VCR_PLAY_MAX);
+}
+
+/* Fine control (Left and Right): geometric steps, through the minimum
  * speed and a full stop. */
 static inline void vcr_step_direction(vcr_transport *t, int dir) {
     if (t->mode != VCR_PLAYING) {
@@ -67,17 +72,17 @@ static inline void vcr_step_direction(vcr_transport *t, int dir) {
     } else if (t->dir != dir && t->v <= VCR_VMIN) {
         vcr_stop(t);
     } else {
-        t->v = t->dir == dir ? fmin(t->v * VCR_EXP_STEP, VCR_VMAX) : fmax(t->v / VCR_EXP_STEP, VCR_VMIN);
+        vcr_scale_speed(t, t->dir == dir ? VCR_EXP_STEP : 1.0 / VCR_EXP_STEP);
     }
 }
 
-/* Shuttle (, and .): the speeds 1/8 1/4 1/2 1 2 4 ... 256. From a stop the
+/* Shuttle (, and .): the speeds 1/8 1/4 1/2 1 2 4 ... 512, 1000. From a stop the
  * key plays at 1x its way. While playing, the key of the way it plays takes
  * the next speed up and the other key the next one down; below 1/8 it
  * stops. A speed between two of these, set by the fine keys, goes to the
  * nearest one in the direction of the step. */
 static inline void vcr_shuttle(vcr_transport *t, int dir) {
-    static const double speeds[] = {0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256};
+    static const double speeds[] = {0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, VCR_PLAY_MAX};
     enum { COUNT = sizeof(speeds) / sizeof(speeds[0]) };
     if (t->mode != VCR_PLAYING) {
         *t = (vcr_transport){.mode = VCR_PLAYING, .dir = dir, .v = VCR_V0};
@@ -91,10 +96,6 @@ static inline void vcr_shuttle(vcr_transport *t, int dir) {
         if (i < 0) vcr_stop(t);
         else t->v = speeds[i];
     }
-}
-
-static inline void vcr_scale_speed(vcr_transport *t, double factor) {
-    if (t->mode == VCR_PLAYING) t->v = fmin(fmax(t->v * factor, VCR_VMIN), VCR_VMAX);
 }
 
 static inline void vcr_on_space(vcr_transport *t) {

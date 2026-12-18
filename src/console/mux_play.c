@@ -300,14 +300,26 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         find(m, -1, -1);
         return true;
     }
+    if (n == 1 && k[0] == '?') {
+        if (pl->pending.deadline) pl->start_at_first = false;
+        else if (pl->at_ns == pl->first_ns) jump_to(pl, pl->bar_end_ns);
+        pl->vcr = (vcr_transport){VCR_PLAYING, -1, 8};
+        pl->wall_ms = m->now;
+        return true;
+    }
     if (n != 1) {
         int mod;
         char arrow = mux_arrow_of(k, n, &mod, false);
         if (arrow && mod == 1) {
             if (arrow == 'C' || arrow == 'D')
                 vcr_step_direction(&pl->vcr, arrow == 'C' ? 1 : -1);
-            else
-                vcr_scale_speed(&pl->vcr, arrow == 'A' ? 1.10 : 0.90);
+            else if (!pl->pending.deadline) {
+                uint64_t step = play_bar_block(&pl->hit, pl->bar_end_ns - pl->first_ns);
+                if (arrow == 'A')
+                    jump_to(pl, pl->at_ns - pl->first_ns > step ? pl->at_ns - step : pl->first_ns);
+                else
+                    jump_to(pl, pl->bar_end_ns - pl->at_ns > step ? pl->at_ns + step : pl->bar_end_ns);
+            }
             pl->wall_ms = m->now;
         } else if (key_is(k, n, "\x1b[H") || key_is(k, n, "\x1bOH") || key_is(k, n, "\x1b[1~")) {
             if (pl->pending.deadline) {
@@ -343,7 +355,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
     case 't':
         pl->remaining = !pl->remaining;
         break;
-    case '?': /* playback's own keys */
+    case 'h':
         m->help = true;
         break;
     case 0x1b:
