@@ -147,6 +147,25 @@ static void relay(void) {
     assert(!shim_apply_open(&a, "remote.log", out));
     assert(a.durable_run == 9 && a.durable == sizeof(data));
     shim_apply_close(&a);
+    /* A partially applied relay must not acknowledge bytes against a
+     * replacement archive. Only a completed run can start fresh. */
+    int fd = open("remote.thst", O_RDWR);
+    unsigned char version[2] = {4, 0};
+    assert(fd >= 0 && pwrite(fd, version, 2, 8) == 2);
+    close(fd);
+    assert(shim_apply_open(&a, "remote.log", out) < 0 && !a.durable);
+    shim_apply_close(&a);
+    fd = open("remote.thst", O_RDONLY);
+    assert(fd >= 0 && pread(fd, version, 2, 8) == 2 && version[0] == 4);
+    close(fd);
+    FILE *finished = fopen("remote.place", "w");
+    assert(finished);
+    assert(fprintf(finished, "run %016x applied %020zu ended 1 status %011d media 3\n", 9, sizeof(data), 0) > 0);
+    assert(!fclose(finished));
+    assert(!shim_apply_open(&a, "remote.log", out));
+    assert(!a.has_screens && !a.has_tail && a.durable == sizeof(data));
+    assert(pread(a.thst_fd, version, 2, 8) == 2 && version[0] == 5 && !version[1]);
+    shim_apply_close(&a);
     assert(!unlink("remote.thst"));
     assert(shim_apply_open(&a, "remote.log", out) < 0 && !a.durable);
     assert(access("remote.thst", F_OK) < 0);
