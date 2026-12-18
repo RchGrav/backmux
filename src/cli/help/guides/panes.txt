@@ -233,10 +233,11 @@ to select a row. Use Left and Right to change the setting.
   Weather       Toggle automatic weather for this zone.
   Weather here  Check the light, conditions and data source.
 
-Ocean starts with a standing sea. Text passes in front of the island
-and swimmers. Inhabitants adds fish, an octopus and an angler. Watch the
-angler reel in, scan the horizon and dive between fishing trips. DRAIN
-empties the sea. Switch away and back to Ocean to refill it.
+Ocean fills the bottom third. Text passes in front of the island
+and swimmers. Inhabitants adds fish, an octopus and an angler who
+dives for fish and swims after a ball. The island storm is animated
+independently of local weather. DRAIN empties the sea. Switch away
+and back to Ocean to refill it.
 
 Use the wheel to select a row. Click a setting to change it.
 Click < or > to change the preview. Click its name to play it.

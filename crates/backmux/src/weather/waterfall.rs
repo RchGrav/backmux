@@ -103,6 +103,22 @@ impl Pool {
         if row >= self.h || x >= self.w || volume <= 0. {
             return;
         }
+        if let Some(island) = self.ocean.as_mut() {
+            island.rescue.hit(x, volume * speed);
+            // The sea has an open boundary. Displace an equal volume
+            // locally before applying the impulse and airborne fraction.
+            let mut displaced = 0.;
+            for y in row..self.h {
+                let v = &mut self.depth[y * self.w + x];
+                let share = (volume - displaced).min(*v);
+                *v -= share;
+                displaced += share;
+                if displaced >= volume {
+                    break;
+                }
+            }
+            self.spilled += f64::from(displaced);
+        }
         let surface = ((row + 1) * 4) as f32 - self.depth[row * self.w + x].min(FULL);
         let mut landed = volume;
         if speed > 1.25 && surface > 1. {

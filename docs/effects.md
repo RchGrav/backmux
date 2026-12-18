@@ -17,8 +17,9 @@ The zone shares one intensity preference across manual screen and pane storms.
 
 ## Ocean
 
-Select Ocean in Screen effect or Active pane for a standing sea. It starts about three-fifths
-full and sends swells from the right edge. Ocean uses daylight and wind. It has no rain.
+Select Ocean in Screen effect or Active pane for a standing sea. Water fills the bottom
+third and swells arrive from the right. Ocean uses daylight and wind. Its island
+squall is an animation, independent of local weather reports.
 Text passes in front of the island and swimmers without displacing them. Underwater
 keystrokes still make ripples. DRAIN empties the sea. Select another effect and return
 to Ocean to start a fresh sea. The automatic drain and soil settings apply to Storm.
@@ -28,6 +29,13 @@ With Inhabitants on, the angler casts and reels in. Fish investigate the lure.
 After two casts the angler sets down the rod, paces, looks for ships and
 throws a bottle into the sea. He digs in the sand, dives to spear a passing
 fish, rests and returns to the rod. The bottle floats with the waves.
+
+After another cast, the angler shelters under a palm leaf. Rain can put out the
+fire and push the ball off the wet sand. In Ocean, each impact displaces water
+back to the open sea. The angler looks for the ball and swims after it. An
+approaching octopus makes him swim faster. On alternate trips he kicks the
+ball into the water himself. Turn Inhabitants off to keep the island quiet.
+
 An octopus can tug the line or turn tentacles first to catch a fish. After a catch
 it releases two bubbles. A drain startles the angler and sends the swimmers away.
 The octopus can also visit a storm pool at least nine cells deep with space to swim.

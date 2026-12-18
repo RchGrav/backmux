@@ -15,6 +15,7 @@ enum Action {
     Tug,
     Burp,
     Escape,
+    Follow,
 }
 
 #[derive(Default)]
@@ -129,6 +130,20 @@ impl Octopus {
         if (p.draining || axis != 0) && self.action != Action::Escape {
             self.act(Action::Escape);
         }
+        let swimmer = p.ocean.as_mut().and_then(|island| {
+            let (x, surface) = island.rescue.pursuit?;
+            if (x - self.x).abs() < 13. && self.y - surface < 12. {
+                island.rescue.startled = true;
+            }
+            Some((x, surface))
+        });
+        if self.action != Action::Escape {
+            if swimmer.is_some() && self.action != Action::Follow {
+                self.act(Action::Follow);
+            } else if swimmer.is_none() && self.action == Action::Follow {
+                self.act(Action::Watch);
+            }
+        }
         self.vx *= 0.948;
         self.vy *= 0.948;
         match self.action {
@@ -213,6 +228,14 @@ impl Octopus {
                     self.act(Action::Watch);
                 }
             }
+            Action::Follow => {
+                let (tx, sy) = swimmer.unwrap_or((self.x, self.y));
+                let dx = tx - self.x;
+                let dy = sy + 7. + 1.5 * (self.age as f32 * 0.09).sin() - self.y;
+                self.face((dx.atan2(-dy) * 12. / std::f32::consts::PI).round() as i32);
+                self.vx += (dx * 0.004).clamp(-0.03, 0.03);
+                self.vy += (dy * 0.005).clamp(-0.036, 0.036);
+            }
             Action::Escape => {
                 if !p.draining && axis == 0 {
                     self.act(Action::Watch);
@@ -260,7 +283,7 @@ impl Octopus {
                 },
                 0,
             ),
-            Action::Chase | Action::Escape if h % 6 == 0 => {
+            Action::Chase | Action::Follow | Action::Escape if h % 6 == 0 => {
                 if h == 12 {
                     (DIVE[i], 0)
                 } else {

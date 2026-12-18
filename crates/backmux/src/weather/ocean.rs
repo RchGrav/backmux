@@ -1,6 +1,7 @@
 //! A standing sea. The shoreline follows the local surface, while the
 //! fishing line, lure and wildlife use dot coordinates in the same pool.
 mod castaway;
+mod rescue;
 use super::{Pool, FULL};
 const SAND: u8 = 9;
 const PALM: u8 = 10;
@@ -8,20 +9,19 @@ const ANGLER: u8 = 11;
 const LURE: u8 = 12;
 const TRUNK: u8 = 13;
 const ROD: u8 = 14;
-const SURF: u8 = 15;
 const LINE: u8 = 16;
 
-const ISLAND: [(&str, &[u8; 15]); 5] = [
+const ISLAND: [(&str, &[u8; 15]); 4] = [
     ("⠀⢀⠭⣦⡔⠢⠀⠀⠀⠀⠀⠀⠀⠀⠀", b".GGGGG........."),
     ("⠀⠠⠋⢸⠈⠱⠀⢻⣀⡠⠊⠉⢢⠀⠀", b".GGTGG.PPLLLL.."),
     ("⠀⠀⠀⠀⠣⡀⢈⠝⢄⠀⠀⠀⢸⠀⠀", b"....TTPPP...F.."),
     ("⠀⢀⣤⣲⣭⣉⣙⣋⣵⣢⣄⠀⢸⣠⠀", b".SSSSSSSSSS.FF."),
-    ("⠉⠉⠒⠊⢉⣁⣐⠒⠊⢉⣉⠒⠊⠉⠁", b"WWWWWWWWWWWWWWW"),
 ];
 
 #[derive(Default)]
 pub(super) struct Island {
     routine: castaway::Routine,
+    pub(super) rescue: rescue::Rescue,
     cast: u32,
     pub lure: Option<(f32, f32)>,
     tug: u32,
@@ -34,12 +34,23 @@ pub(super) extern "C" fn bm_pool_ocean(pool: &mut Pool) {
     pool.ocean = Some(Island::default());
 }
 
+// Ocean has its own fictional weather sequence, independent of observations.
+#[no_mangle]
+pub(super) extern "C" fn bm_pool_squall(pool: &Pool) -> f32 {
+    pool.ocean.as_ref().map_or(0., |o| o.rescue.rain())
+}
+
 impl Pool {
     pub(super) fn fill_sea(&mut self, solid: &[u8]) {
-        self.first = self.h * 2 / 5;
+        let rows = self.h as f32 / 3.;
+        self.first = self.h - rows.ceil() as usize;
         for i in self.first * self.w..self.depth.len() {
             if solid[i / 2] == 0 {
-                self.depth[i] = if i / self.w == self.first { 2. } else { FULL };
+                self.depth[i] = if i / self.w == self.first {
+                    (rows - (self.h - self.first - 1) as f32) * FULL
+                } else {
+                    FULL
+                };
             }
         }
     }
@@ -66,6 +77,7 @@ impl Pool {
             return;
         };
         island.lure = None;
+        island.rescue.visible = false;
         if self.w >= 62 && self.h >= 13 {
             let x = (self.w / 5).max(18) & !1;
             if let Some((sy, depth)) = self.surface_dot_y(solid, x) {
@@ -85,12 +97,24 @@ impl Island {
         }
         self.shoreline += 0.08 * (sy - self.shoreline);
         let left = x - 14;
-        let top = (self.shoreline / 4.).floor() as i32 * 4 - 16;
+        let top = (self.shoreline / 4.).round() as i32 * 4 - 16;
+        // Keep the palette aligned to cells. Extend only the sand down
+        // to the moving water where the surface falls between rows.
+        for dx in 4..22 {
+            if let Some((height, _)) = p.surface_dot_y(solid, (left + dx) as usize) {
+                for dy in top + 16..(height.round() as i32).min(top + 20) {
+                    if (dx + dy) % 3 != 0 {
+                        p.plot_wfx(left + dx, dy, SAND, 202);
+                    }
+                }
+            }
+        }
         self.tug = self.tug.saturating_sub(1);
         let danger = p.draining || p.vortex.axis() != 0;
         let active = p.life_enabled && !danger;
-        let resting = self.routine.advance(self.cast == 379, active);
-        let fishing = active && !resting;
+        let rescue = self.rescue.advance(self.cast == 379, active, left);
+        let resting = self.routine.advance(self.cast == 379, active && !rescue);
+        let fishing = active && !resting && !rescue;
         self.cast = if fishing { (self.cast + 1) % 380 } else { 0 };
         let pull = self.tug > 0;
         let cast = self.cast as f32;
@@ -112,8 +136,7 @@ impl Island {
                     b'G' => PALM,
                     b'T' => TRUNK,
                     b'S' => SAND,
-                    b'W' => SURF,
-                    b'P' if p.life_enabled && !resting => ANGLER,
+                    b'P' if p.life_enabled && !resting && !rescue => ANGLER,
                     b'L' if fishing => ROD,
                     b'F' if fishing => LINE,
                     _ => continue,
@@ -136,6 +159,10 @@ impl Island {
                     p.plot_wfx(left + dx, top + dy, kind, 238);
                 }
             }
+        }
+        if rescue {
+            self.rescue.paint(p, solid, top);
+            return;
         }
         if p.life_enabled {
             castaway::volleyball(p, left + 2, top + 8);

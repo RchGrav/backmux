@@ -111,10 +111,11 @@ static struct fx_rgb wfx_color(uint8_t kind) {
     case BM_WFX_GRASS:  return (struct fx_rgb){132, 182, 91};
     case BM_WFX_OCTOPUS: return (struct fx_rgb){188, 112, 255};
     case BM_WFX_GLASS:   return (struct fx_rgb){71, 238, 202};
+    case BM_WFX_FIRE:    return (struct fx_rgb){255, 123, 39};
+    case BM_WFX_SMOKE:   return (struct fx_rgb){181, 190, 201};
     case BM_WFX_BALL:    return (struct fx_rgb){254, 244, 219};
     case BM_WFX_TRUNK:   return (struct fx_rgb){188, 122, 67};
     case BM_WFX_ROD:     return (struct fx_rgb){212, 196, 156};
-    case BM_WFX_SURF:    return (struct fx_rgb){107, 213, 241};
     case BM_WFX_LINE:    return (struct fx_rgb){189, 218, 225};
     case BM_WFX_SAND:    return (struct fx_rgb){235, 175, 96};
     case BM_WFX_PALM:    return (struct fx_rgb){100, 211, 132};
@@ -140,7 +141,12 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             // original program glyph and the cursor remain in front.
             if (f->ops == &fx_ocean_ops && water->fx_dots[i] && !fx_has_text(&in->cells[i]) &&
                 in->cells[i].width == 1 && !(in->cells[i].attrs & BACKMUX_ATTR_REVERSE))
+            {
                 out->cells[i].ch = in->cells[i].ch;
+                // Rain falls behind the castaway and his props.
+                dots->bits[i] = 0;
+                dots->level[i] = 0;
+            }
 
             /* Render airborne waterfall arcs and paddling waterfowl even in cells above `cover`. */
             if (!cov) {
@@ -206,7 +212,6 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
 
             /* Use the background alone for the submerged body. Full-block
              * glyphs would also receive foreground lighting in later layers. */
-            if (water->fx_kind[i] == BM_WFX_SURF) continue;
             if (cov == 255 && depth[0] + depth[1] == 0) continue;
             if (under) continue;
 

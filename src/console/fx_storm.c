@@ -345,8 +345,15 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     if (s->rings.moving && (++s->wave_step % 4)) fx_rings_step(&s->rings, f, in, 1);
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
     if (f->ops == &fx_ocean_ops) {
-        s->wind = 0.1f + f->sky.wind * 0.35f;
-        rain_step(f, s, in, 0);
+        float squall = s->stopping || !f->life_on ? 0 : bm_pool_squall(s->pool);
+        f->level = squall;
+        s->wind = 0.1f + f->sky.wind * 0.35f + squall * 0.85f;
+        s->drift += s->wind * 0.03f;
+        rain_step(f, s, in, squall);
+        if (squall > 0.65f && f->t >= s->next_bolt) {
+            strike(f, s);
+            s->next_bolt = f->t + fx_randr(f, 1.6f, 2.7f);
+        }
         if (s->stopping && f->t > s->stopped_at + CLEAR_S) fx_set_phase(f, FX_OFF);
         return;
     }
@@ -455,13 +462,15 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     fx_dots_clear(&s->dots);
     if (f->weather && f->t < s->rainbow_until && !f->sky.snow && !f->sky.thunder && f->sky.air == BM_NORMAL)
         fx_rainbow_paint(f, out, bm_pool_has_water(s->pool), f->level, fade);
-    if (f->ops != &fx_ocean_ops) clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
+    if (f->ops == &fx_ocean_ops) {
+        if (f->level > 0) clouds(f, s, out, f->level * cov, flash);
+    } else clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
     static const float level[] = {0.47f, 0.73f, 1.0f}, length[] = {1.5f, 3.0f, 5.5f};
     for (int i = 0; i < s->live; i++) {
         const struct drop *d = &s->drop[i];
         bool ice = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
         float len = length[d->layer] * (0.52f + 0.48f * s->surge);
-        if (f->steady_rain || f->weather) len *= 0.24f + 0.65f * f->level;
+        if (f->ops == &fx_ocean_ops || f->steady_rain || f->weather) len *= 0.24f + 0.65f * f->level;
         if (ice) len *= 0.4f;
         float lv = level[d->layer] * (1 - 0.05f * d->behind);
         len *= 1 - 0.16f * d->behind;

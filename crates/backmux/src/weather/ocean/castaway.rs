@@ -24,10 +24,10 @@ pub(super) struct Routine {
 }
 type Point = (i32, i32);
 
-fn line(p: &mut Pool, a: Point, b: Point, kind: u8) {
+pub(super) fn line(p: &mut Pool, a: Point, b: Point, kind: u8) {
     p.plot_wfx_line(a.0 as f32, a.1 as f32, b.0 as f32, b.1 as f32, kind, 231);
 }
-fn head(p: &mut Pool, (x, y): Point) {
+pub(super) fn head(p: &mut Pool, (x, y): Point) {
     for i in 0..2 {
         for j in 0..2 {
             p.plot_wfx(x + i, y + j, ANGLER, 250);
@@ -35,7 +35,7 @@ fn head(p: &mut Pool, (x, y): Point) {
     }
 }
 
-fn body(p: &mut Pool, (x, y): Point, lean: i32, stride: i32) -> Point {
+pub(super) fn body(p: &mut Pool, (x, y): Point, lean: i32, stride: i32) -> Point {
     let shoulder = (x + lean, y - 4);
     head(p, (x + lean, y - 7));
     line(p, (x, y - 2), (x + lean, y - 5), ANGLER);
@@ -46,7 +46,7 @@ fn body(p: &mut Pool, (x, y): Point, lean: i32, stride: i32) -> Point {
 }
 
 // Displace existing water. Each ejected bead returns its own volume on landing.
-fn splash(p: &mut Pool, x: usize, y: f32, strength: f32) {
+pub(super) fn splash(p: &mut Pool, x: usize, y: f32, strength: f32) {
     let row = ((y / 4.) as usize).min(p.h - 1);
     p.disturb(row, x / 2, strength, strength > 1.);
     for dir in [-1., 1.] {
@@ -59,7 +59,7 @@ fn splash(p: &mut Pool, x: usize, y: f32, strength: f32) {
 }
 
 // Keep both cells clear of the palm and the resting rod.
-pub(super) fn volleyball(p: &mut Pool, x: i32, y: i32) {
+pub(super) fn ball(p: &mut Pool, x: i32, y: i32) {
     for (i, cell) in "⢾⡷".chars().enumerate() {
         for (bit, mask) in super::super::scene::DOT.iter().enumerate() {
             if cell as u8 & mask != 0 {
@@ -72,6 +72,10 @@ pub(super) fn volleyball(p: &mut Pool, x: i32, y: i32) {
             }
         }
     }
+}
+
+pub(super) fn volleyball(p: &mut Pool, x: i32, y: i32) {
+    ball(p, x, y);
     // Raise the sloping edge of the beach to meet the ball.
     for dx in 1..=4 {
         p.plot_wfx(x + dx, y + 4, SAND, 235);
