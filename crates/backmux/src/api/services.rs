@@ -197,6 +197,7 @@ pub(super) const MACHINE_METHODS: &[&str] = &[
 // These actions are stateless across calls. Interactive recording search
 // handles still require a persistent host.
 pub(super) const SHARED_METHODS: &[&str] = &[
+    "access.self",
     "process.list",
     "process.observe",
     "wait",

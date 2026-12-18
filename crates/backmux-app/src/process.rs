@@ -53,6 +53,7 @@ struct Fields {
 }
 
 extern "C" {
+    fn bm_caller_record(directory: *const c_char, id: *mut c_char, n: usize) -> c_int;
     fn bm_process_ports(
         snapshot: *mut c_void,
         items: *mut *const *const c_char,
@@ -168,6 +169,21 @@ unsafe extern "C" fn admission(context: *mut c_void) -> bool {
 }
 
 impl ProcessSource for Processes {
+    fn caller(&self, dir: &Path) -> io::Result<Option<ProcessObservation>> {
+        let path = CString::new(dir.as_os_str().as_bytes())?;
+        let mut bytes = [0; 65];
+        ok(unsafe { bm_caller_record(path.as_ptr(), bytes.as_mut_ptr(), bytes.len()) })?;
+        let id = unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_str().map_err(invalid)?;
+        if id.is_empty() {
+            return Ok(None);
+        }
+        let current = self.read(dir, id)?.observed;
+        if current.state != ProcessState::Running || current.id.id() != id {
+            return Err(invalid(()));
+        }
+        Ok(Some(current))
+    }
+
     fn list(
         &self,
         dir: &Path,

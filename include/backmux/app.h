@@ -194,6 +194,9 @@ struct bm_process_fields {
 enum bm_process_view { BM_OBSERVE, BM_INFO, BM_INSPECT, BM_INSPECT_MASKED };
 int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields);
+/* Borrow directory through return. Copy the nearest running ancestor record
+ * ID into caller-owned id, or an empty string when there is no match. */
+int bm_caller_record(const char *directory, char *id, size_t n);
 /* Sender verification uses the host process and its session claim. Strings
  * are borrowed until return. The caller owns the copied route and must
  * release a successful wire buffer with free(). */

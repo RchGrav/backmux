@@ -12,3 +12,4 @@ unset BACKMUX_ID BACKMUX_NAME BACKMUX_PARENT BACKMUX_STORE CODEX_HOME CLAUDE_CON
 printf '{"version":"test","agents":[{"id":"codex-acp"}]}\n' > "$BACKMUX_ACP_REGISTRY_FILE"
 python3 "$root/tests/project_history.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
 python3 "$root/tests/project_worktrees.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
+python3 "$root/tests/project_tasks.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"

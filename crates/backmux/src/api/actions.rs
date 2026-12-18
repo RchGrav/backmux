@@ -120,6 +120,8 @@ impl Runner<'_> {
             "access.self" => {
                 return Ok(Reply::ok(json!({
                     "broker":cfg.session_id,
+                    "participant":self.participant()?,
+                    "project":self.history("project.current",&json!({})).ok().map(|r|r.body["data"].clone()),
                     "machine":"local",
                     "mcp_euid":unsafe { libc::geteuid() },
                     "control":cfg.control,

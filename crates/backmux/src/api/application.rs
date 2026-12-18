@@ -35,7 +35,9 @@ impl Application {
     }
 
     pub(crate) fn local_client(store: PathBuf) -> Self {
-        Self::with_local_commands(store, &["remote"])
+        let mut app = Self::with_local_commands(store, &["remote"]);
+        app.config.caller.local_account = true;
+        app
     }
 
     /// The embedding application supplies additional local command verbs.

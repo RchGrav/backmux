@@ -9,6 +9,7 @@
  * of its ancestors are the ones it may run for: one is the sender; several,
  * and the command names its pane with --as. */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
@@ -91,6 +92,25 @@ static int pane_of(const struct pane_rec *panes, size_t n, pid_t pid) {
         pid = ppid;
     }
     return -1;
+}
+
+/* Attribution requires a direct ancestor. A socket peer may serve several
+ * panes, and neither a session label nor BACKMUX_ID identifies its caller. */
+int bm_caller_record(const char *directory, char *id, size_t n) {
+    struct backmux_store store;
+    if (!directory || !id || !n || backmux_init_user_store_dir(directory, &store)) return EINVAL;
+    id[0] = '\0';
+    struct sender_scan scan = {0};
+    scan.has_boot = backmux_current_boot_id(scan.boot, sizeof(scan.boot));
+    int rc = 0;
+    if (backmux_walk_records_checked(store.record_dir, add_pane, &scan)) {
+        if (errno != ENOENT) rc = EIO;
+    } else {
+        int here = pane_of(scan.panes, scan.npanes, getpid());
+        if (here >= 0 && backmux_checked_snprintf(id, n, "%s", scan.panes[here].id)) rc = EINVAL;
+    }
+    free(scan.panes);
+    return rc;
 }
 
 static int add_mine(unsigned long long inode, void *ctx) { return ino_add(ctx, inode); }
