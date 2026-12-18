@@ -94,7 +94,8 @@ static struct fx_rgb cell_kind_color(uint8_t kind, uint8_t tone, const struct fx
 
 static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
                         struct backmux_snapshot *out) {
-    (void)under;
+    const struct backmux_cell *base = under && under->cols == in->cols && under->rows >= in->rows
+                                         ? under->cells : in->cells;
     struct scene *s = f->st;
     size_t n = (size_t)f->rows * f->cols;
     if (s->rows != f->rows || s->cols != f->cols) {
@@ -112,14 +113,14 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
     if (s->steps) {
         if (s->kind != BM_FLOCK) {
             for (size_t i = 0; i < n; i++) {
-                const struct backmux_cell *c = &in->cells[i];
+                const struct backmux_cell *c = &base[i];
                 bool border = f->borders && f->borders[i];
                 s->mask[i] = !border && (fx_has_text(c) || !c->width || (c->attrs & BACKMUX_ATTR_REVERSE));
             }
         }
         bm_scene_set_sky(s->sim, f->sky);
         bm_scene_set_life(s->sim, f->life_on);
-        s->cells = bm_scene_advance(s->sim, f->rows, f->cols, s->mask, s->steps);
+        s->cells = bm_scene_advance(s->sim, f->rows, f->cols, s->mask, f->pool_depth, s->steps);
         s->steps = 0;
     }
     if (!s->cells) return;
@@ -177,8 +178,13 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
                 fx_star(f, out, y, x, p, s->opacity);
                 continue;
             }
-            if (!p->dots || fx_has_text(c) || c->width != 1 || (c->attrs & BACKMUX_ATTR_REVERSE)) continue;
+            const struct backmux_cell *surface = s->kind == BM_SAND ? &base[i] : c;
+            if (!p->dots || fx_has_text(surface) || surface->width != 1 || (surface->attrs & BACKMUX_ATTR_REVERSE)) continue;
             struct fx_rgb fg = cell_kind_color(p->kind, p->tone, colors[s->kind]);
+            if (s->kind == BM_SAND && f->pool_depth) {
+                float depth = f->pool_depth[i * 2] + f->pool_depth[i * 2 + 1];
+                fg = fx_lerp(fg, fx_bg_of(f, c), 0.45f * fx_clamp01(depth / 8));
+            }
             fx_glyph(out, y, x, 0x2800u + p->dots, fx_lerp(fx_bg_of(f, c), fg, s->opacity), NULL);
         }
     }

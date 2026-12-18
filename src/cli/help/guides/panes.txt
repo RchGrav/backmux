@@ -231,7 +231,8 @@ Type underwater to make ripples and rising bubbles. Switching zones pauses
 the water simulation. Return to the zone to resume it. Turning off Weather
 clears the automatic simulation.
 
-Sand slides down slopes and drifts in wind. Snow sticks to ledges. Fog
+Move the pointer to pour sand. Grains drift in air and sink through
+water. Snow sticks to ledges. Fog
 rolls in layered banks near the floor. Breeze carries leaves and wind
 streaks across the screen. In flock, each arrowhead points in the direction
 of flight. Nearby birds turn together and spread out when they get close.

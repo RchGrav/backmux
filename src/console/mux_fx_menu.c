@@ -229,7 +229,7 @@ void mux_fx_menu_draw(struct mux *m) {
             case FX_FOG:    hint = "Valley mist drifts near the ground and over text."; break;
             case FX_BREEZE: hint = "Leaves ride gusts and rest briefly on ledges."; break;
             case FX_SNOW:   hint = "Snow settles on text and reversed spaces."; break;
-            case FX_SAND:   hint = "Sand slides down slopes and through gaps."; break;
+            case FX_SAND:   hint = "Move the pointer to pour sand. It sinks in water."; break;
             case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
             case FX_FLOCK:  hint = "Arrowheads turn and regroup with nearby birds."; break;
             }

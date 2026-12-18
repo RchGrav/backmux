@@ -96,7 +96,10 @@ void bm_scene_set_life(struct bm_scene *, bool enabled);
 void bm_scene_disturb(struct bm_scene *, int row, int col);
 const struct bm_sky_cell *bm_scene_stars(struct bm_scene *, struct bm_sky, uint16_t rows, uint16_t cols, float time);
 void bm_scene_free(struct bm_scene *);
-const struct bm_sky_cell *bm_scene_advance(struct bm_scene *, int rows, int cols, const uint8_t *mask, uint32_t steps);
+/* Borrow mask (rows * cols) and optional pool depth (rows * cols * 2) for this call.
+ * The scene owns the returned cells until it advances, resizes or is freed. */
+const struct bm_sky_cell *bm_scene_advance(struct bm_scene *, int rows, int cols, const uint8_t *mask,
+                                           const float *depth, uint32_t steps);
 
 /* The preview owns the handle. Creation borrows rows*cols source cells
  * for the call. Drawing lends rows*cols output cells until draw or free. */

@@ -51,7 +51,7 @@ bool mux_fx_capture_rect(struct mux *m, bool scoped, int r0, int c0, int rows, i
 /* frame is the frame as composed before any effect of this pass drew:
  * panes do not overlap, so one copy serves every pane's effect. */
 static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct comp_want *want,
-                       const struct backmux_snapshot *frame) {
+                       const struct backmux_snapshot *frame, const struct backmux_snapshot *terminal) {
     struct mux_fx *f = m->fx;
     if (!s->fx) return;
     struct backmux_snapshot sub_live = {0}, out;
@@ -106,7 +106,9 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             under = (!scoped && f->close_hold) || s->kind == FX_CRT_OFF ? NULL : live;
         }
     }
-    if (fx_draw(s->fx, in, under, &out, vnow) != 0) {
+    int rc = terminal ? fx_draw_layer(s->fx, in, terminal, f->world->fx, &out, vnow)
+                      : fx_draw(s->fx, in, under, &out, vnow);
+    if (rc != 0) {
         bool was_detach = !scoped && s->role == MUX_FX_DETACH;
         mux_fx_slot_clear(s);
         if (!scoped) f->close_hold = false;
@@ -170,18 +172,20 @@ void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
     struct backmux_snapshot frame;
     /* Each persistent layer sees the entire workspace, including during
      * a selection. Copying still reads the pane's unmodified snapshot. */
-    for (int i = MUX_FX_WORLD_SLOT; i < MUX_FX_TOTAL; i++) {
-        struct mux_fx_slot *s = &f->slots[i];
-        if (!s->fx || !take_or_clear(m, s, 1, true, &frame)) continue;
-        apply_slot(m, s, true, want, &frame);
+    struct backmux_snapshot terminal = {0};
+    if (f->world->fx && take_or_clear(m, f->world, 1, true, &terminal))
+        apply_slot(m, f->world, true, want, &terminal, NULL);
+    if (f->scene->fx && take_or_clear(m, f->scene, 1, true, &frame)) {
+        apply_slot(m, f->scene, true, want, &frame, terminal.cells ? &terminal : NULL);
         free(frame.cells);
     }
+    free(terminal.cells);
     if (mux_sliding(m) || mux_selecting(m)) return;
     bool any = false;
     for (int i = 0; i < MUX_FX_WORLD_SLOT; i++) any |= f->slots[i].fx != NULL;
     if (!any || !take_or_clear(m, f->slots, MUX_FX_WORLD_SLOT, true, &frame)) return;
     for (int i = 0; i < MUX_FX_WORLD_SLOT; i++)
-        if (f->slots[i].fx) apply_slot(m, &f->slots[i], true, want, &frame);
+        if (f->slots[i].fx) apply_slot(m, &f->slots[i], true, want, &frame, NULL);
     free(frame.cells);
 }
 
@@ -189,6 +193,6 @@ void mux_fx_apply_screen(struct mux *m, struct comp_want *want) {
     if (!m || !m->fx || !m->fx->screen.fx) return;
     struct backmux_snapshot frame;
     if (!take_or_clear(m, &m->fx->screen, 1, false, &frame)) return;
-    apply_slot(m, &m->fx->screen, false, want, &frame);
+    apply_slot(m, &m->fx->screen, false, want, &frame, NULL);
     free(frame.cells);
 }

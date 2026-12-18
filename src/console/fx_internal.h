@@ -71,6 +71,7 @@ struct fx {
     struct bm_scene *stars;
     struct fx *background;
     const uint8_t *borders;
+    const float *pool_depth; /* borrowed only while drawing a second layer */
     bool world, weather;
     struct bm_outlet outlet;
     const struct bm_divider *lines;

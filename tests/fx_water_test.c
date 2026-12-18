@@ -181,6 +181,33 @@ static void atmosphere_and_effects(struct backmux_snapshot in) {
     }
 }
 
+static void sand_through_weather(struct backmux_snapshot in) {
+    struct fx *world = fill(in, 20);
+    struct fx *sand = fx_new(FX_SAND, 42);
+    fx_start(sand, 0);
+    free(draw(sand, in, 0).cells);
+    fx_key(sand, 4, 5);
+    struct backmux_snapshot sky = draw(world, in, 1);
+    /* A continuous row of painted lightning would trap every grain if
+     * the solver mistook the weather for terminal content. */
+    for (int x = 0; x < COLS; x++) sky.cells[6 * COLS + x].ch = 0x28ff;
+    bool sunk = false;
+    for (int tick = 1; tick <= 120; tick++) {
+        struct backmux_snapshot out;
+        assert(fx_draw_layer(sand, &sky, &in, world, &out, tick * FX_STEP_MS) == 0);
+        for (int x = 0; x < 12; x++) {
+            int i = (ROWS - 1) * COLS + x;
+            sunk |= out.cells[i].ch > 0x2800 && out.cells[i].ch != sky.cells[i].ch;
+        }
+        assert(out.cells[9 * COLS + 20].ch == 'x');
+        free(out.cells);
+    }
+    assert(sunk);
+    free(sky.cells);
+    fx_free(sand);
+    fx_free(world);
+}
+
 static void typing_across_rules(struct backmux_snapshot in) {
     struct fx *f = fx_new(FX_RIPPLE, 9);
     fx_start(f, 0);
@@ -224,5 +251,6 @@ void test_storm_water(void) {
     full_pool(in);
     assert(cells[9 * COLS + 21].attrs == BACKMUX_ATTR_REVERSE);
     assert(cells[9 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT);
+    sand_through_weather(in);
     typing_across_rules(in);
 }

@@ -42,6 +42,9 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0;
     int button = b & 3;
     bool press = !motion && !release && !wheel;
+    if ((motion || press) && m->fl == FL_NONE && row >= 0 && row < m->arows && col >= 0 && col < m->tcols &&
+        mux_fx_scene_kind(m) == FX_SAND)
+        fx_key(m->fx->scene->fx, row, col);
     if (m->copying.pane && (motion || release) && mux_copy_mouse(m, NULL, b, row, col, release)) return;
     if (press) mux_copy_cancel(m);
     /* a press ends the arrows selecting panes, as any key but an arrow does:

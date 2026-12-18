@@ -119,6 +119,11 @@ int64_t fx_due_in(const struct fx *f, int64_t now);
  * yes for ripple and storm, which leave the frame in place. */
 bool fx_cursor_shown(const struct fx *f);
 
+/* Paint over a sky using the original terminal cells as obstacles. Borrow
+ * both frames and the optional storm until return. The caller frees out->cells. */
+int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,
+                  const struct fx *world, struct backmux_snapshot *out, int64_t now);
+
 /* Advance the effect to now and compose its frame of in into out (free
  * out->cells with free()). under is what shows where the frame has gone;
  * NULL, or a frame of another size, shows blank cells. crt-on, crt-off,

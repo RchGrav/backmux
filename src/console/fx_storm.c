@@ -555,6 +555,17 @@ const struct fx_ops fx_storm_ops = {
     .release = storm_release,
 };
 
+int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,
+                  const struct fx *world, struct backmux_snapshot *out, int64_t now) {
+    if (world && world->ops == &fx_storm_ops && world->begun) {
+        const struct storm *s = world->st;
+        if (s->dots.rows == sky->rows && s->dots.cols == sky->cols) f->pool_depth = s->water.depth;
+    }
+    int rc = fx_draw(f, sky, terminal, out, now);
+    f->pool_depth = NULL;
+    return rc;
+}
+
 #ifdef BACKMUX_TESTING
 void fx_test_fill(struct fx *f, float depth) {
     struct storm *s = f->st;

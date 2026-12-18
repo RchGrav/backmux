@@ -109,13 +109,18 @@ impl Scene {
         self.h = h;
     }
 
+    #[cfg(test)]
     fn advance(&mut self, mask: &[u8], steps: u32) {
+        self.advance_over(mask, &[], steps);
+    }
+
+    fn advance_over(&mut self, mask: &[u8], depth: &[f32], steps: u32) {
         self.cells.fill(Cell::default());
         for k in 0..steps {
             self.tick = self.tick.wrapping_add(1);
             let draw = k + 1 == steps;
             match self.kind {
-                SNOW | SAND => self.granular(mask, draw),
+                SNOW | SAND => self.granular(mask, depth, draw),
                 FLOCK => self.fly(draw),
                 FOG => {
                     if draw {
@@ -139,7 +144,7 @@ impl Scene {
                         if self.grains.is_empty() {
                             self.grains.resize(self.w * self.h, 0);
                         }
-                        self.granular(mask, draw);
+                        self.granular(mask, depth, draw);
                     }
                 }
                 _ => {}
@@ -147,7 +152,7 @@ impl Scene {
         }
     }
 
-    fn granular(&mut self, mask: &[u8], draw: bool) {
+    fn granular(&mut self, mask: &[u8], depth: &[f32], draw: bool) {
         let (w, h) = (self.w, self.h);
         if w == 0 || h == 0 {
             return;
@@ -165,13 +170,23 @@ impl Scene {
             (w / 100).clamp(1, 10)
         };
         let origin = (0.5 + 0.38 * (time * 0.62).sin()) * w as f32;
+        let source = if sand && self.disturb_tick != 0 {
+            let x = (self.disturb_x as usize).min(w - 1);
+            let y = (self.disturb_y as usize).min(h - 1);
+            Some((x, y))
+        } else {
+            None
+        };
         for _ in 0..amount {
-            let x = if sand {
+            let x = if let Some((x, _)) = source {
+                (x + self.random() % 5).saturating_sub(2).min(w - 1)
+            } else if sand {
                 (origin as usize + self.random() % 9).min(w - 1)
             } else {
                 self.random() % w
             };
-            self.grains[x] = 100 + (self.random() % 150) as u8;
+            let y = source.map_or(0, |(_, y)| y);
+            self.grains[y * w + x] = 100 + (self.random() % 150) as u8;
         }
         let wall = |i: usize| !mask.is_empty() && mask[i / w / 4 * (w / 2) + i % w / 2] != 0;
         for y in (0..h).rev() {
@@ -194,7 +209,13 @@ impl Scene {
                     continue;
                 }
                 let falling = y + 1 < h && !wall(i + w) && self.grains[i + w] == 0;
-                if falling && (sand || (random & 255) < tone as usize / 2) {
+                // The pool stores two depths per cell, measured up from the bottom.
+                let wet = sand && !depth.is_empty() && depth[y / 4 * w + x] > 3.5 - (y % 4) as f32;
+                if wet && falling {
+                    if self.tick.is_multiple_of(3) {
+                        j = i + w;
+                    }
+                } else if falling && (sand || (random & 255) < tone as usize / 2) {
                     j = i + w;
                     let wind_push = if sand { 45 } else { 115 };
                     if (random >> 8 & 255) < wind_push {
@@ -226,7 +247,13 @@ impl Scene {
                         }
                     }
                     // Wind-driven dune saltation: gusts hop exposed crest grains downwind!
-                    if sand && j == i && y > 1 && self.grains[i - w] == 0 && (random & 63) == 0 {
+                    if sand
+                        && !wet
+                        && j == i
+                        && y > 1
+                        && self.grains[i - w] == 0
+                        && (random & 63) == 0
+                    {
                         let right = gust >= 0.;
                         if (right && x + 1 < w) || (!right && x > 0) {
                             let hop = if right { i - w + 1 } else { i - w - 1 };
@@ -335,6 +362,7 @@ unsafe extern "C" fn bm_scene_advance(
     rows: i32,
     cols: i32,
     mask: *const u8,
+    depth: *const f32,
     steps: u32,
 ) -> *const Cell {
     let (w, h) = (cols as usize * 2, rows as usize * 4);
@@ -346,7 +374,12 @@ unsafe extern "C" fn bm_scene_advance(
     } else {
         slice::from_raw_parts(mask, w * h / 8)
     };
-    s.advance(mask_slice, steps);
+    let water = if depth.is_null() {
+        &[]
+    } else {
+        slice::from_raw_parts(depth, w * (h / 4))
+    };
+    s.advance_over(mask_slice, water, steps);
     s.cells.as_ptr()
 }
 
@@ -374,6 +407,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn sand_follows_the_pointer_and_sinks_to_the_floor() {
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SAND, 42)) };
+        s.size(80, 48);
+        bm_scene_disturb(&mut s, 6, 4);
+        let mut depth = [0.; 80 * 12];
+        depth[6 * 80..].fill(4.);
+        s.advance_over(&[], &depth, 1);
+        assert!(s.grains[26 * 80 + 7..26 * 80 + 12].iter().any(|&g| g > 0));
+        assert!(s.grains[27 * 80..].iter().all(|&g| g == 0));
+        bm_scene_disturb(&mut s, 4, 35);
+        s.advance_over(&[], &depth, 1);
+        assert!(s.grains[19 * 80 + 68..19 * 80 + 75].iter().any(|&g| g > 0));
+        s.advance_over(&[], &depth, 65);
+        assert!(s.grains[47 * 80..47 * 80 + 16].iter().any(|&g| g > 0));
+        s.size(12, 8);
+        s.advance(&[], 2);
     }
 
     #[test]
