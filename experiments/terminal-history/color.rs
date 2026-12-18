@@ -170,6 +170,7 @@ impl Fixture {
 }
 
 pub fn run() {
+    occupancy();
     let (mut fg, mut bg) = (Layer::new(), Layer::new());
     let mut input = Fixture::default();
     for i in 0..=255 {
@@ -213,4 +214,67 @@ pub fn run() {
     assert_eq!(fg.keyframe().len(), 76);
     assert_eq!(Layer::restore(&red).read(0), Color::Literal([255, 0, 0]));
     println!("64-cell color layer, 76 bytes indexed, 276 bytes with RGB. Sequence detection, retention, release and keyframe restore passed.");
+}
+
+// Keep the full plane in memory. On disk, try storing one RGB triple for
+// each set bit. A present, empty mask still records a sequence-only frame.
+fn sparse(layer: &Layer, dense: &[u8]) -> Vec<u8> {
+    let Some(plane) = &layer.rgb else {
+        return dense.to_vec();
+    };
+    let mut bytes = dense[..84].to_vec();
+    for i in 0..64 {
+        if plane.literal & (1 << i) != 0 {
+            bytes.extend(plane.values[i]);
+        }
+    }
+    bytes
+}
+
+fn expand(bytes: &[u8]) -> Layer {
+    if bytes.len() == 76 {
+        return Layer::restore(bytes);
+    }
+    let mask = u64::from_le_bytes(bytes[76..84].try_into().unwrap());
+    let mut triples = bytes[84..].chunks_exact(3);
+    let mut dense = bytes[..84].to_vec();
+    for i in 0..64 {
+        dense.extend(if mask & (1 << i) == 0 {
+            &[0; 3]
+        } else {
+            triples.next().unwrap()
+        });
+    }
+    assert!(triples.next().is_none() && triples.remainder().is_empty());
+    Layer::restore(&dense)
+}
+
+fn occupancy() {
+    for count in [0, 1, 8, 32, 64] {
+        let mut base = vec![];
+        let mut compact = vec![];
+        let mut layer = Layer::new();
+        for frame in 0..64u8 {
+            // Hold the other cells at indexed values, including palette entry zero.
+            for i in 0..64 {
+                layer.select(Color::Indexed(i as u8));
+                layer.paint(i);
+            }
+            for i in 0..count {
+                layer.select(Color::Literal([frame, i as u8, frame ^ i as u8]));
+                layer.paint((i * 17 + frame as usize) % 64);
+            }
+            // Trigger the plane even in the zero-painted-cell workload.
+            layer.select(Color::Literal([0; 3]));
+            layer.select(Color::Default);
+            let full = layer.keyframe();
+            let packed = sparse(&layer, &full);
+            assert_eq!(packed.len(), 84 + 3 * count);
+            assert_eq!(expand(&packed), layer);
+            base.extend(full);
+            compact.extend(packed);
+        }
+        super::sizes(&format!("RGB {count}/64 dense"), base);
+        super::sizes(&format!("RGB {count}/64 sparse"), compact);
+    }
 }

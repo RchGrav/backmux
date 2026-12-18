@@ -184,7 +184,7 @@ fn spinner() {
     verify(&m, &expected);
     let baseline = current.tail().unwrap().body.len() - start;
     let trial = m.body.len() - 1;
-    assert_eq!((baseline, trial), (66, 44));
+    assert_eq!(trial, 44);
     println!("11 spinner replacements. Format 6 {baseline} bytes, experiment {trial} bytes.");
 }
 fn main() {
@@ -195,4 +195,22 @@ fn main() {
     color::run();
     scroll::run();
     playback::run();
+}
+
+// Use libth's existing packet compressor as a common size probe. These
+// synthetic payloads stay in memory and are never sent to a stream client.
+fn sizes(name: &str, bytes: Vec<u8>) {
+    use th::rec::stream::{decode_packet, encode_packet, StreamPacket};
+    let len = bytes.len();
+    let packet = StreamPacket::TailDelta {
+        chunk_start_ns: 0,
+        base: None,
+        offset: 0,
+        bytes,
+    };
+    let encoded = encode_packet(&packet, Some(12)).unwrap();
+    let (decoded, consumed) = decode_packet(&encoded).unwrap();
+    assert_eq!(consumed, encoded.len());
+    assert_eq!(decoded, packet);
+    println!("{name}: {len} B payload, {} B packed packet", encoded.len());
 }

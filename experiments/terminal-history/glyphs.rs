@@ -96,6 +96,7 @@ pub fn run() {
         .map(|i| char::from_u32(0x2800 + i).unwrap().to_string())
         .collect();
     assert_eq!(id(&large, large.last().unwrap()), 255);
+    churn(&large);
     let mut held = [vec![96], vec![255]];
     let patch = delta(&large, &[97], &["◆"]);
     let compact = rotate(&large, &patch, &mut held).unwrap();
@@ -103,4 +104,56 @@ pub fn run() {
     assert_eq!(id(&compact, "◆"), 255);
     assert!(rotate(&compact, &[0, 1, 3, 0xe2, 0x97, 0x8f], &mut held).is_none());
     println!("6 glyphs, 2 replacements, {} bytes. 160 glyphs, 1 replacement, {} bytes. Stable map, 0 bytes.",bytes.len(),patch.len());
+}
+
+// Rotate one occupied slot out of a full table at each boundary. The first
+// 128 entries persist while later entries move toward the first free slot.
+fn churn(initial: &Map) {
+    let initial_screens = [vec![96, 223], vec![224, 255]];
+    let mut old = initial.clone();
+    let mut screens = initial_screens.clone();
+    let mut updates = vec![];
+    let mut complete = vec![];
+    let mut checkpoints = vec![];
+    for i in 0..256 {
+        let add = char::from_u32(0x4e00 + i).unwrap().to_string();
+        let patch = delta(&old, &[225], &[&add]);
+        let previous = screens.clone();
+        let next = rotate(&old, &patch, &mut screens).unwrap();
+        assert_eq!(&next[..128], &initial[..128]);
+        assert_eq!(screens[0], previous[0]);
+        for (&a, &b) in previous.iter().flatten().zip(screens.iter().flatten()) {
+            assert_eq!(old[usize::from(a) - FIRST], next[usize::from(b) - FIRST]);
+        }
+        let incoming = id(&next, &add);
+        let change = screens[1][1] ^ incoming;
+        screens[1][1] ^= change;
+        assert_eq!(screens[1][1], 255);
+        let all: Vec<_> = next.iter().map(String::as_str).collect();
+        let full = delta(&vec![], &[], &all);
+        assert_eq!(rotate(&vec![], &full, &mut [vec![], vec![]]).unwrap(), next);
+        updates.extend_from_slice(&patch);
+        complete.extend(full);
+        checkpoints.push((patch, change));
+        old = next;
+    }
+    // Arbitrary seeks start from the same independent keyframe. Only map
+    // patches and the one genuine cell XOR are available during reconstruction.
+    for stop in [256, 255, 128, 1, 0, 32] {
+        let mut map = initial.clone();
+        let mut restored = initial_screens.clone();
+        for (patch, xor) in &checkpoints[..stop] {
+            map = rotate(&map, patch, &mut restored).unwrap();
+            restored[1][1] ^= xor;
+        }
+        assert_eq!(restored, initial_screens);
+        let mut expected = initial.clone();
+        for i in 0..stop {
+            expected.remove(225 - FIRST);
+            expected.push(char::from_u32(0x4e00 + i as u32).unwrap().to_string());
+        }
+        assert_eq!(map, expected);
+    }
+    super::sizes("256 complete glyph tables", complete);
+    super::sizes("256 longest-up updates", updates);
 }
