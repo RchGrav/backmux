@@ -20,11 +20,9 @@ static void color_to(const th_color *c, bool fg, struct backmux_cell *out) {
         out->flags |= fg ? BACKMUX_CELL_FG_DEFAULT : BACKMUX_CELL_BG_DEFAULT;
     } else if (c->kind == TH_COLOR_INDEXED) {
         /* drawn with this terminal's palette, as the live pane is */
-        uint8_t idx = (uint8_t)c->value;
         out->flags |= fg ? BACKMUX_CELL_FG_INDEXED : BACKMUX_CELL_BG_INDEXED;
-        if (fg) out->fg_idx = idx;
-        else out->bg_idx = idx;
-        backmux_palette_rgb(idx, rgb);
+        if (fg) out->fg_idx = (uint8_t)c->value;
+        else out->bg_idx = (uint8_t)c->value;
     } else {
         rgb[0] = (uint8_t)(c->value >> 16);
         rgb[1] = (uint8_t)(c->value >> 8);

@@ -17,17 +17,15 @@ enum fx_menu_row {
     FX_ROW_FLOW,
     FX_ROW_DRAIN,
     FX_ROW_LIFE,
-    FX_ROW_AURORA,
     FX_ROW_PREVIEW,
     FX_ROW_SPEED,
     FX_ROW_SKY, /* weather across the console: shown, not chosen */
     FX_ROW_COUNT,
 };
 
-static const int pane_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_AURORA};
+static const int pane_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
 static const int flow_opts[] = {BM_FLOW_ZONE, BM_FLOW_PANE, BM_FLOW_POROUS};
 static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN};
-static const int aurora_opts[] = {BM_AURORA_AUTO, BM_AURORA_ON, BM_AURORA_OFF};
 static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF, FX_DUST};
 
 #define SPEED_RANGE ((double)BACKMUX_FX_MAX_PERCENT / BACKMUX_FX_MIN_PERCENT)
@@ -83,18 +81,10 @@ static const char *drain_label(int mode, bool compact) {
     }
 }
 
-static const char *aurora_label(int mode) {
-    switch (mode) {
-    case BM_AURORA_ON:  return "On";
-    case BM_AURORA_OFF: return "Off";
-    default:            return "Auto";
-    }
-}
-
 static const char *row_label(int row, int width) {
     static const char *const compact[] = {
         "Effects", "Attach", "Detach", "End", "Program", "Weather",
-        "Pane", "Flow", "Drain", "Life", "Aurora", "Preview", "Speed", "Here"
+        "Pane", "Flow", "Drain", "Life", "Preview", "Speed", "Here"
     };
     if (row == FX_ROW_PREVIEW && width < 8) return "Play";
     if (width < 19) return compact[row];
@@ -109,7 +99,6 @@ static const char *row_label(int row, int width) {
     case FX_ROW_FLOW:    return "Water flow";
     case FX_ROW_DRAIN:   return "Drain";
     case FX_ROW_LIFE:    return "Inhabitants";
-    case FX_ROW_AURORA:  return "Aurora";
     case FX_ROW_PREVIEW: return "Preview";
     case FX_ROW_SPEED:   return "Animation speed";
     case FX_ROW_SKY:     return "Weather here";
@@ -126,22 +115,16 @@ static void sky_value(const struct mux *m, const struct mux_fx *f, char *buf, si
                           sky->cloud > 0.65f ? "cloudy" : sky->cloud > 0.1f ? "partly cloudy" : "clear";
     static const char *air[] = {NULL, "fog", "haze", "smoke", "dust", "heat", "cold", "blizzard",
                                 "ice", "sleet", "tornado", "hurricane", "tropical storm", "wind"};
-    char combined[44];
+    char combined[36];
     if (sky->air) {
         snprintf(combined, sizeof(combined), "%s%s", air[sky->air],
                  sky->thunder ? " + thunder" : sky->rain && sky->air <= BM_ICE ? " + rain" : "");
         weather = combined;
     }
-    char temp[12] = "";
-    if (sky->temp_known) snprintf(temp, sizeof(temp), " %dC", (int)lroundf(sky->temp_c));
-    const char *aur = (f->fx_aurora == BM_AURORA_ON || (f->fx_aurora == BM_AURORA_AUTO && sky->aurora >= 0.05f))
-                          ? " + aurora"
-                          : "";
-    if (!f->fx_enabled || (!f->fx_weather && f->fx_aurora != BM_AURORA_ON)) snprintf(buf, n, "-");
-    else if (!f->fx_weather) snprintf(buf, n, "Aurora (standalone)");
-    else if (sky->source < 3) snprintf(buf, n, "%s%s (%s)", phase, aur, source[sky->source]);
-    else if (m->tcols < 44) snprintf(buf, n, "%s %s%s", phase, weather, temp);
-    else snprintf(buf, n, "%s %s%s%s (%s)", phase, weather, temp, aur, source[sky->source]);
+    if (!f->fx_enabled || !f->fx_weather) snprintf(buf, n, "-");
+    else if (sky->source < 3) snprintf(buf, n, "%s (%s)", phase, source[sky->source]);
+    else if (m->tcols < 42) snprintf(buf, n, "%s %s", phase, weather);
+    else snprintf(buf, n, "%s %s (%s)", phase, weather, source[sky->source]);
 }
 
 static void row_value(const struct mux *m, const struct mux_fx *f, int row, char *buf, size_t n) {
@@ -157,7 +140,6 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_FLOW:    snprintf(buf, n, "%s", flow_label(f->fx_flow, narrow)); break;
     case FX_ROW_DRAIN:   snprintf(buf, n, "%s", drain_label(f->fx_drain, narrow)); break;
     case FX_ROW_LIFE:    snprintf(buf, n, "%s", f->fx_life ? "On" : "Off"); break;
-    case FX_ROW_AURORA:  snprintf(buf, n, "%s", aurora_label(f->fx_aurora)); break;
     case FX_ROW_SPEED:   snprintf(buf, n, "%3d%%", g_motion_percent); break;
     case FX_ROW_SKY:     sky_value(m, f, buf, n); break;
     case FX_ROW_PREVIEW: {
@@ -216,11 +198,10 @@ void mux_fx_menu_draw(struct mux *m) {
         "Play vortex when ending or killing a process.",
         "Use burn and melt for full-screen programs.",
         "Weather covers all panes in this zone.",
-        "Off  ripple  storm  fog  breeze  snow  sand  sun  flock  aurora",
+        "Off  ripple  storm  fog  breeze  snow  sand  sun  flock",
         "Flow across panes, contain per pane, or seep through text.",
         "Manual DRAIN button, automatic low level, or open.",
         "Show fish, birds, bats and fireflies when conditions fit.",
-        "Horizontal sky aurora: Auto (solar Kp), On, or Off.",
         "Left/Right selects an effect. Enter plays it.",
         "Drag or use Left/Right. 20% to 500%, center 100%.",
     };
@@ -234,13 +215,8 @@ void mux_fx_menu_draw(struct mux *m) {
     if (box.extra && f->menu_sel < FX_ROW_SKY) {
         bool needs_fx = !f->fx_enabled && (f->menu_sel == FX_ROW_PANE || f->menu_sel == FX_ROW_PREVIEW);
         const char *hint = help[f->menu_sel];
-        char alert_buf[112];
         if (needs_fx) hint = "Turn on Special effects to play this effect.";
-        else if ((f->menu_sel == FX_ROW_ENABLED || f->menu_sel == FX_ROW_WEATHER) &&
-                 f->fx_enabled && f->fx_weather && f->sky.alert_level > 0 && f->sky.alert_headline[0]) {
-            snprintf(alert_buf, sizeof(alert_buf), "! %s", f->sky.alert_headline);
-            hint = alert_buf;
-        } else if (f->menu_sel == FX_ROW_WEATHER && (!f->location[0] || !strcmp(f->location, "auto")))
+        else if (f->menu_sel == FX_ROW_WEATHER && (!f->location[0] || !strcmp(f->location, "auto")))
             hint = "Weather estimates location from your public IP.";
         else if (f->menu_sel == FX_ROW_PANE) {
             switch (mux_fx_active_pane_kind(m)) {
@@ -256,7 +232,6 @@ void mux_fx_menu_draw(struct mux *m) {
             case FX_SAND:   hint = "Sand slides down slopes and through gaps."; break;
             case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
             case FX_FLOCK:  hint = "Arrowheads turn and regroup with nearby birds."; break;
-            case FX_AURORA: hint = "Horizontal geomagnetic aurora shimmers across the sky."; break;
             }
         } else if (f->menu_sel == FX_ROW_FLOW) {
             hint = f->fx_flow == BM_FLOW_PANE
@@ -264,12 +239,6 @@ void mux_fx_menu_draw(struct mux *m) {
                        : f->fx_flow == BM_FLOW_POROUS
                              ? "Water cascades across panes and seeps through text."
                              : "Water cascades across splits and pools on ledges.";
-        } else if (f->menu_sel == FX_ROW_AURORA) {
-            hint = f->fx_aurora == BM_AURORA_ON
-                       ? "Horizontal aurora shines over weather or standalone."
-                       : f->fx_aurora == BM_AURORA_OFF
-                             ? "Console-wide aurora curtain is turned off."
-                             : "Auto-lights horizontal aurora from latitude and solar Kp.";
         } else if (f->menu_sel == FX_ROW_PREVIEW && selected_preview(f) == FX_DUST)
             hint = "Enter scatters the letters and brings them back.";
         mux_put(m, y + h - 2, x + 2, inner_w, hint, &ST_KEY);
@@ -302,10 +271,7 @@ static void change_row(struct mux *m, int dir, bool activate) {
     case FX_ROW_ENABLED:
         f->fx_enabled = !f->fx_enabled;
         if (!f->fx_enabled) mux_fx_stop_all(m);
-        else {
-            mux_fx_ask_colors(m);
-            mux_fx_sync_world_aurora(m);
-        }
+        else mux_fx_ask_colors(m);
         mux_fx_save_key(m, "fx", f->fx_enabled ? "on" : "off");
         break;
     case FX_ROW_ATTACH:
@@ -326,8 +292,10 @@ static void change_row(struct mux *m, int dir, bool activate) {
         break;
     case FX_ROW_WEATHER:
         f->fx_weather = !f->fx_weather;
-        if (!f->fx_weather) f->sky_at = 0;
-        mux_fx_sync_world_aurora(m);
+        if (!f->fx_weather) {
+            if (f->world->role == MUX_FX_WEATHER) mux_fx_slot_clear(f->world);
+            f->sky_at = 0;
+        }
         mux_fx_save_key(m, "fx-weather", f->fx_weather ? "on" : "off");
         break;
     case FX_ROW_PANE: {
@@ -349,11 +317,6 @@ static void change_row(struct mux *m, int dir, bool activate) {
         f->fx_life = !f->fx_life;
         mux_fx_save_key(m, "fx-life", f->fx_life ? "on" : "off");
         break;
-    case FX_ROW_AURORA: {
-        int next = cycle_int(f->fx_aurora, aurora_opts, sizeof(aurora_opts) / sizeof(aurora_opts[0]), dir);
-        mux_fx_set_aurora_mode(m, next, true);
-        break;
-    }
     case FX_ROW_SPEED:
         if (activate) m->fl = FL_NONE;
         else mux_fx_set_speed(m, next_speed(g_motion_percent, dir), true);

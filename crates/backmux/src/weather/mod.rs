@@ -5,7 +5,6 @@
 //! smart floor drains, and aquatic inhabitants.
 use std::slice;
 
-mod alerts;
 mod aquatic;
 mod basin;
 mod cover;
@@ -15,11 +14,9 @@ mod local;
 mod location;
 mod nws;
 mod outlet;
-mod permeation;
 mod pressure;
 mod resize;
 mod scene;
-mod surprises;
 mod waterfall;
 
 const FULL: f32 = 4.0;
@@ -86,14 +83,8 @@ pub struct Pool {
     bubbles: Vec<waterfall::Bubble>,
     fish: Vec<aquatic::Fish>,
     fowl: aquatic::Waterfowl,
-    frog: surprises::Frog,
-    boat: surprises::PaperBoat,
     active_drains: Vec<outlet::DrainSite>,
     vortex: outlet::Vortex,
-    cavit_submerged: Vec<u8>,
-    cavit_cd: Vec<u8>,
-    drained_dots: f64,
-    evaporated_dots: f64,
     first: usize,
     draining: bool,
     auto_draining: bool,
@@ -102,10 +93,6 @@ pub struct Pool {
     life_enabled: bool,
     wind: f32,
     air: u8,
-    temp_c: f32,
-    temp_known: bool,
-    raining: bool,
-    ice_cover: f32,
     rng: u32,
     tick: u32,
 }
@@ -136,14 +123,8 @@ impl Default for Pool {
             bubbles: Vec::new(),
             fish: Vec::new(),
             fowl: aquatic::Waterfowl::default(),
-            frog: surprises::Frog::default(),
-            boat: surprises::PaperBoat::default(),
             active_drains: Vec::new(),
             vortex: outlet::Vortex::default(),
-            cavit_submerged: Vec::new(),
-            cavit_cd: Vec::new(),
-            drained_dots: 0.0,
-            evaporated_dots: 0.0,
             first: 0,
             draining: false,
             auto_draining: false,
@@ -152,10 +133,6 @@ impl Default for Pool {
             life_enabled: true,
             wind: 0.,
             air: 0,
-            temp_c: 15.,
-            temp_known: false,
-            raining: false,
-            ice_cover: 0.,
             rng: 0x9e37_79b9,
             tick: 0,
         }
@@ -438,9 +415,6 @@ impl Pool {
                     overflow -= take;
                 }
             }
-            if overflow > 1e-5 {
-                self.drained_dots += overflow as f64;
-            }
         }
 
         // 4. Advance airborne parabolic waterfall parcels.
@@ -456,9 +430,7 @@ impl Pool {
         // 7. Park remaining airborne parcel volumes into `self.depth` for conservation.
         self.park_parcels(solid);
 
-        // 8. Thermal surface freeze/thaw/evaporation, cavitation micro-bubbles, bubbles & life.
-        self.step_thermal(solid);
-        self.step_cavitation(solid);
+        // 8. Advance rising air bubbles and aquatic inhabitants.
         self.advance_bubbles(solid);
         self.advance_aquatic(solid);
 
@@ -493,15 +465,6 @@ extern "C" fn bm_pool_configure(
     pool.life_enabled = life;
     pool.wind = wind.clamp(-1.5, 1.5);
     pool.air = air.clamp(0, 255) as u8;
-}
-
-#[no_mangle]
-extern "C" fn bm_pool_set_thermal(pool: &mut Pool, temp_c: f32, temp_known: bool, raining: bool) {
-    if temp_c.is_finite() {
-        pool.temp_c = temp_c.clamp(-85.0, 65.0);
-    }
-    pool.temp_known = temp_known;
-    pool.raining = raining;
 }
 
 #[no_mangle]

@@ -48,7 +48,6 @@ impl Pool {
             self.fowl.speed = 0.28;
             self.fowl.stay_ticks = self.fowl.stay_ticks.min(35);
         }
-        self.startle_surprises(dot_x, dot_y);
     }
 
     fn surface_dot_y(&self, solid: &[u8], ix: usize) -> Option<(f32, f32)> {
@@ -90,8 +89,6 @@ impl Pool {
         if w < 16 || h < 4 || self.first >= h {
             self.fish.clear();
             self.fowl.active = false;
-            self.frog.active = false;
-            self.boat.active = false;
             return;
         }
 
@@ -110,14 +107,11 @@ impl Pool {
         if !self.life_enabled || matches!(self.air, 6 | 7 | 8 | 10 | 11) {
             self.fish.clear();
             self.fowl.active = false;
-            self.frog.active = false;
-            self.boat.active = false;
             return;
         }
 
         self.step_minnows(solid);
         self.step_waterfowl(solid);
-        self.step_surprises(solid);
     }
 
     fn step_minnows(&mut self, solid: &[u8]) {

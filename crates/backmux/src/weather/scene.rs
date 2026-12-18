@@ -5,8 +5,6 @@ mod air;
 mod boids;
 mod catalog;
 mod daylight;
-mod visitors;
-mod visitors_step;
 mod wildlife;
 use super::local::Sky;
 
@@ -40,8 +38,10 @@ struct Scene {
     grains: Vec<u8>,
     birds: Vec<boids::Boid>,
     leaves: Vec<air::Leaf>,
-    visitors: [wildlife::Visitor; wildlife::MAX_VISITORS],
     life: bool,
+    disturb_tick: u32,
+    disturb_x: i32,
+    disturb_y: i32,
 }
 
 pub(super) fn hash(mut x: u32) -> u32 {
@@ -105,9 +105,6 @@ impl Scene {
         if self.kind == BREEZE {
             self.leaves.clear();
         }
-        if (self.w, self.h) != (w, h) {
-            self.visitors = [wildlife::Visitor::default(); wildlife::MAX_VISITORS];
-        }
         self.w = w;
         self.h = h;
     }
@@ -121,7 +118,6 @@ impl Scene {
                 SNOW | SAND => self.granular(mask, draw),
                 FLOCK => self.fly(draw),
                 FOG => {
-                    self.step_wildlife(mask);
                     if draw {
                         let t = self.tick as f32 * 0.016;
                         self.draw_fog(mask, 1.0);
@@ -130,14 +126,12 @@ impl Scene {
                 }
                 BREEZE => {
                     self.step_breeze(mask, draw, 1.0);
-                    self.step_wildlife(mask);
                     if draw {
                         let t = self.tick as f32 * 0.016;
                         self.draw_wildlife(mask, t);
                     }
                 }
                 SUN => {
-                    self.step_wildlife(mask);
                     if draw {
                         self.sun(mask);
                     }
@@ -303,9 +297,9 @@ extern "C" fn bm_scene_set_life(s: &mut Scene, enabled: bool) {
 
 #[no_mangle]
 extern "C" fn bm_scene_disturb(s: &mut Scene, row: i32, col: i32) {
-    let dot_x = (col * 2 + 1) as f32;
-    let dot_y = (row * 4 + 2) as f32;
-    s.disturb_wildlife(dot_x, dot_y);
+    s.disturb_tick = s.tick.max(1);
+    s.disturb_x = col * 2 + 1;
+    s.disturb_y = row * 4 + 2;
 }
 
 #[no_mangle]
@@ -321,8 +315,10 @@ extern "C" fn bm_scene_create(kind: i32, seed: u32) -> *mut Scene {
         grains: vec![],
         birds: vec![],
         leaves: vec![],
-        visitors: [wildlife::Visitor::default(); wildlife::MAX_VISITORS],
         life: true,
+        disturb_tick: 0,
+        disturb_x: 0,
+        disturb_y: 0,
     }))
 }
 
@@ -437,65 +433,6 @@ mod tests {
             assert!(s.grains[23 * 32..].iter().any(|&g| g > 0));
             s.size(16, 16);
             assert!(s.grains[15 * 16..].iter().any(|&g| g > 0));
-        }
-    }
-
-    #[test]
-    fn rapid_keypresses_never_reset_inhabitant_motion() {
-        for (night, species) in [(false, wildlife::Species::Sparrow), (true, wildlife::Species::Cricket)] {
-            let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 17)) };
-            s.sky.daylight = if night { 0.0 } else { 1.0 };
-            s.size(160, 96);
-            // Advance until the target visitor spawns on the floor (row 23, y ~ 94.8).
-            for _ in 0..800 {
-                s.advance(&[], 1);
-                if s.visitors.iter().any(|v| v.species == species) {
-                    break;
-                }
-            }
-            let slot = s
-                .visitors
-                .iter()
-                .position(|v| v.species == species)
-                .expect("visitor spawned");
-            let start_x = s.visitors[slot].x;
-            let start_row = (s.visitors[slot].y as i32) / 4;
-            let start_col = (start_x as i32) / 2;
-
-            // Typing 20 rows above the floor must NOT disturb the ground creature.
-            bm_scene_disturb(&mut s, 1, start_col);
-            assert!(!s.visitors[slot].airborne && !s.visitors[slot].fled);
-
-            // Rapid per-tick typing right beside the creature must drive smooth,
-            // monotonic forward escape motion with zero backward resets/snaps!
-            let mut prev_x = start_x;
-            let mut moved = false;
-            for step in 0..35 {
-                bm_scene_disturb(&mut s, start_row, (start_col - 2).max(1));
-                s.advance(&[], 1);
-                let v = s.visitors[slot];
-                if v.species == wildlife::Species::None {
-                    assert!(step > 5, "escaped offscreen smoothly after moving");
-                    break;
-                }
-                assert!(
-                    v.x >= prev_x - 0.001,
-                    "inhabitant reset backward on keypress at step {step}: {} -> {}",
-                    prev_x,
-                    v.x
-                );
-                assert!(
-                    (v.x - prev_x).abs() <= 2.0,
-                    "discontinuous position jump at step {step}: {} -> {}",
-                    prev_x,
-                    v.x
-                );
-                if v.x > start_x + 2.0 {
-                    moved = true;
-                }
-                prev_x = v.x;
-            }
-            assert!(moved, "inhabitant moved smoothly away under continuous typing");
         }
     }
 }

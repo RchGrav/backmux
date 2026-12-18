@@ -1,20 +1,198 @@
 /* console/fx_storm.c - a thunderstorm over the frame.
  *
- * Coupled with the Rust 2D water solver: raindrops carry conserved fractional
- * Braille-dot masses (1, 1/2, 1/4, 1/8 dot) in matching blue shades, permeate
- * glyphs at character-dependent rates, split into conserved fractional splash
- * droplets on impact, drive surface chop and waterfall drift under wind, and
- * arch a faint rainbow above wet ground when sunlight breaks through. */
-#include "fx_storm.h"
+ * Coupled with the Rust 2D water solver: raindrops inject downward impact
+ * momentum, wind drives surface chop and waterfall drift, lightning strikes
+ * disturb the pool, underwater keystrokes spawn bubbles and waves, and
+ * post-rain sunlight arches a faint rainbow above wet ground. */
+#include "fx_internal.h"
+#include "backmux_weather.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
+#define DROPS 180
+#define SPLASHES 320
+#define BOLT_MAX 720
 #define BUILD_S 2.5f
 #define CLEAR_S 1.2f
+#define AFTER_S 0.5f
+#define SCORCH_S 1.6f
+#define CLOUD_SEED 0xc10du
+#define CLOUD_MAX 10
 
-static const struct fx_rgb RAIN = {0x92, 0xb4, 0xdc}, RAIN_HALF = {0x6c, 0x8e, 0xb8},
-                           RAIN_QUARTER = {0x4e, 0x6e, 0x98}, RAIN_EIGHTH = {0x34, 0x4e, 0x72},
-                           FLASH = {0xd8, 0xe4, 0xff}, BOLT = {0xf4, 0xf6, 0xff}, EMBER = {0xff, 0x9a, 0x3c};
+static const struct fx_rgb RAIN = {0x8a, 0xa4, 0xc8}, SKY = {0x05, 0x08, 0x12}, FLASH = {0xd8, 0xe4, 0xff},
+                           BOLT = {0xf4, 0xf6, 0xff}, AFTER = {0x7a, 0x5c, 0xd8}, EMBER = {0xff, 0x9a, 0x3c},
+                           DUSK = {0x26, 0x2a, 0x36}, GLOW = {0x9c, 0xa4, 0xe0};
+
+struct drop {
+    float x, y, speed;
+    uint8_t layer;
+    bool live;
+};
+struct splash {
+    float x, y, vx, vy, life;
+    bool spark;
+};
+struct seg {
+    float x0, y0, x1, y1, level;
+};
+
+struct storm {
+    struct fx_dots dots;
+    struct bm_pool *pool;
+    uint8_t *solid;
+    struct bm_water water;
+    struct ripple rings;
+    unsigned wave_step;
+    bool sheet;
+    float surge, target, next_band, strength;
+    struct drop drop[DROPS];
+    struct splash splash[SPLASHES];
+    struct seg bolt[BOLT_MAX];
+    int nbolt;
+    float bolt_at, next_bolt;
+    float stopped_at;
+    bool stopping;
+    float wind, drift;
+    int pw;
+    float *glow;
+    struct fx_cloud *layers;
+    float pulse_at, next_pulse, pulse_x, pulse_y;
+};
+
+static float flicker(float u) {
+    if (u < 0.0f) return 0.0f;
+    if (u < 0.06f) return 0.5f;
+    if (u < 0.10f) return 0.1f;
+    if (u < 0.16f) return 0.8f;
+    return fmaxf(0.0f, 0.8f * (1.0f - (u - 0.16f) / 0.3f));
+}
+
+static float stroke(const struct storm *s, float t) {
+    float u = t - s->bolt_at;
+    if (s->nbolt == 0 || u < 0.0f) return 0.0f;
+    if (u < 0.05f) return 0.85f;
+    if (u < 0.10f) return 0.15f;
+    if (u < 0.17f) return 1.0f;
+    if (u < 0.21f) return 0.3f;
+    if (u < 0.26f) return 0.8f;
+    return fmaxf(0.0f, 0.6f * (1.0f - (u - 0.26f) / 0.35f));
+}
+
+static void zigzag(struct fx *f, struct storm *s, float x0, float y0, float x1, float y1, int depth, float level) {
+    if (depth == 0 || s->nbolt >= BOLT_MAX - 1) {
+        if (s->nbolt < BOLT_MAX) s->bolt[s->nbolt++] = (struct seg){x0, y0, x1, y1, level};
+        return;
+    }
+    float len = hypotf(x1 - x0, y1 - y0);
+    float offset = fx_randr(f, -0.225f, 0.225f);
+    float mx = (x0 + x1) * 0.5f + offset * (y1 - y0);
+    float my = (y0 + y1) * 0.5f - offset * (x1 - x0);
+    zigzag(f, s, x0, y0, mx, my, depth - 1, level);
+    zigzag(f, s, mx, my, x1, y1, depth - 1, level);
+    if (depth >= 3 && level > 0.5f && fx_randf(f) < 0.35f) {
+        float dir = fx_randf(f) < 0.5f ? -1.0f : 1.0f;
+        zigzag(f, s, mx, my, mx + dir * len * fx_randr(f, 0.4f, 0.8f), my + len * fx_randr(f, 0.4f, 0.7f), depth - 2,
+               level * 0.55f);
+    }
+}
+
+static float cloud_rows(const struct fx *f) {
+    return fminf(fmaxf((float)f->rows * 0.3f, 2.0f), (float)CLOUD_MAX);
+}
+
+static int cloud_alloc(struct storm *s, int rows, int cols) {
+    s->pw = cols > 1 ? (cols + 1) / 2 : 1;
+    size_t n = (size_t)s->pw * CLOUD_MAX * sizeof(*s->layers);
+    uint8_t *solid = realloc(s->solid, (size_t)rows * cols);
+    if (!solid) return -1;
+    s->solid = solid;
+    s->water = (struct bm_water){0};
+    size_t sky = (size_t)s->pw * rows * sizeof(float);
+    float *g = realloc(s->glow, sky);
+    if (g) s->glow = g;
+    struct fx_cloud *fr = realloc(s->layers, n);
+    if (fr) s->layers = fr;
+    if (!g || !fr) return -1;
+    memset(s->glow, 0, sky);
+    memset(s->layers, 0, n);
+    return 0;
+}
+
+static void light_map(const struct fx *f, struct storm *s) {
+    int w = s->pw, h = f->rows;
+    memset(s->glow, 0, (size_t)w * h * sizeof(float));
+    for (int i = 0; i < s->nbolt; i++) {
+        const struct seg *g = &s->bolt[i];
+        float dx = g->x1 - g->x0, dy = g->y1 - g->y0;
+        int n = 1 + (int)(fmaxf(fabsf(dx), fabsf(dy)) * 0.5f);
+        for (int k = 0; k <= n; k++) {
+            float u = (float)k / n;
+            int x = fx_floor((g->x0 + u * dx) * 0.25f), y = fx_floor((g->y0 + u * dy) * 0.25f);
+            if (x >= 0 && x < w && y >= 0 && y < h) {
+                float *v = &s->glow[(size_t)y * w + x];
+                *v = fx_max(*v, g->level);
+            }
+        }
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        int d = pass ? -1 : 1;
+        for (int y = pass ? h - 1 : 0; y >= 0 && y < h; y += d)
+            for (int x = pass ? w - 1 : 0; x >= 0 && x < w; x += d) {
+                float *v = &s->glow[(size_t)y * w + x];
+                if (x != (pass ? w - 1 : 0)) *v = fx_max(*v, v[-d] * 0.83f);
+                if (y != (pass ? h - 1 : 0)) *v = fx_max(*v, v[-d * w] * 0.83f);
+            }
+    }
+}
+
+static float front_at(const struct fx *f, const struct storm *s, float x, float y) {
+    int px = (int)(x / 4.0f), py = (int)(y / 4.0f);
+    if (x < 0.0f || y < 0.0f || px >= s->pw || (float)py >= ceilf(cloud_rows(f))) return 0.0f;
+    return s->layers[(size_t)py * s->pw + px].front;
+}
+
+static void strike(struct fx *f, struct storm *s) {
+    float x0 = fx_randr(f, 0.15f, 0.85f) * (float)f->cols * 2.0f;
+    float x1 = x0 + fx_randr(f, -0.25f, 0.25f) * (float)f->cols * 2.0f;
+    float y1 = fx_randr(f, 0.55f, 0.95f) * (float)f->rows * 4.0f;
+    s->sheet = fx_randf(f) < 0.29f;
+    s->strength = fx_randr(f, 0.66f, 1.0f);
+    if (s->sheet) {
+        x1 = x0 < f->cols ? f->cols * 1.9f : f->cols * 0.1f;
+        y1 = cloud_rows(f) * 2.4f;
+    }
+    int x = fx_floor(x1), hit_water_row = -1;
+    if (!s->sheet && s->water.depth && x >= 0 && x < f->cols * 2) {
+        for (int y = 0; y < f->rows && y * 4 < y1; y++) {
+            size_t i = (size_t)y * f->cols * 2 + x;
+            if (s->water.cover[i / 2] < 32) continue;
+            y1 = fminf(y1, y * 4 + (s->solid[i / 2] ? 0 : 4 - s->water.depth[i]));
+            hit_water_row = y;
+            break;
+        }
+    }
+    s->nbolt = 0;
+    zigzag(f, s, x0, cloud_rows(f) * 4.0f * fx_randr(f, 0.3f, 0.6f), x1, y1, 7, 1.0f);
+    if (s->sheet) {
+        for (int i = 0; i < s->nbolt; i++) {
+            struct seg *g = &s->bolt[i];
+            g->y0 = fminf(cloud_rows(f) * 4, g->y0 + 5 * sinf(g->x0 * 0.09f));
+            g->y1 = fminf(cloud_rows(f) * 4, g->y1 + 5 * sinf(g->x1 * 0.09f));
+        }
+    }
+    light_map(f, s);
+    s->bolt_at = f->t;
+    s->next_bolt = f->strikes_driven ? 1e9f : f->t + fx_randr(f, 3.0f, 6.5f) / (0.65f + 0.35f * s->surge);
+    if (s->sheet) return;
+    if (hit_water_row >= 0) bm_pool_disturb(s->pool, hit_water_row, x / 2, 2.2f * s->strength, true);
+    for (int k = 0, i = 0; k < 24 && i < SPLASHES; i++) {
+        if (s->splash[i].life > 0.0f) continue;
+        float a = fx_randr(f, -FX_PI * 0.95f, -FX_PI * 0.05f), v = fx_randr(f, 0.6f, 2.2f);
+        s->splash[i] = (struct splash){x1, y1, cosf(a) * v, sinf(a) * v, fx_randr(f, 0.4f, 0.9f), true};
+        k++;
+    }
+}
 
 static void storm_release(struct fx *f);
 
@@ -27,7 +205,7 @@ static int storm_begin(struct fx *f, const struct backmux_snapshot *in) {
     s->pool = bm_pool_create();
     s->surge = s->target = 1.0f;
     s->next_band = 6;
-    if (fx_storm_cloud_alloc(s, f->rows, f->cols) || fx_dots_init(&s->dots, f->rows, f->cols)) {
+    if (cloud_alloc(s, f->rows, f->cols) || fx_dots_init(&s->dots, f->rows, f->cols)) {
         storm_release(f);
         return -1;
     }
@@ -53,201 +231,123 @@ static void storm_end(struct fx *f) {
     fx_set_phase(f, FX_ENDING);
 }
 
-static struct fx_rgb water_quantum_color(float mass, bool ice, float flash, float *level_out) {
-    struct fx_rgb base =
-        mass >= 0.75f ? RAIN : mass >= 0.375f ? RAIN_HALF : mass >= 0.1875f ? RAIN_QUARTER : RAIN_EIGHTH;
-    float lv = mass >= 0.75f ? 0.88f : mass >= 0.375f ? 0.66f : mass >= 0.1875f ? 0.46f : 0.28f;
-    if (ice) base = fx_lerp(base, BOLT, 0.55f);
-    if (flash > 0.0f) base = fx_lerp(base, FLASH, fx_clamp01(flash * 0.35f));
-    *level_out = lv;
-    return base;
+static bool splash_at(struct fx *f, struct storm *s, float x, float y, bool sleet) {
+    bool emitted = false;
+    float vy_min = sleet ? -1.35f : -0.95f, vy_max = sleet ? -0.55f : -0.35f;
+    for (int k = fx_randi(f, 2, 4), i = 0; k > 0 && i < SPLASHES; i++) {
+        if (s->splash[i].life > 0.0f) continue;
+        s->splash[i] = (struct splash){x, y - 1.0f, fx_randr(f, -0.65f, 0.65f) + s->wind * 0.25f,
+                                       fx_randr(f, vy_min, vy_max), fx_randr(f, 0.16f, 0.36f), false};
+        emitted = true;
+        k--;
+    }
+    return emitted;
 }
 
-/* Split an impacting drop of `mass` Braille dots into conserved fractional
- * splash droplets (1/4 = 0.25 or 1/8 = 0.125 dot); returns the mass placed into
- * splashes so the caller deposits `(mass - splashed)` into the pool. */
-static float split_splash(struct fx *f, struct storm *s, float x, float y, float mass, bool sleet) {
-    if (mass < 0.25f) return 0.0f;
-    float budget = mass * 0.5f, used = 0.0f;
-    float vy_min = sleet ? -1.30f : -0.92f, vy_max = sleet ? -0.52f : -0.34f;
-    int want = fx_randi(f, 1, 3);
-    for (int i = 0; want > 0 && budget - used >= 0.125f && i < STORM_SPLASHES; i++) {
-        if (s->splash[i].life > 0.0f) continue;
-        float q = (mass >= 1.0f && used == 0.0f && budget >= 0.25f && (fx_rand(f) & 1)) ? 0.25f : 0.125f;
-        if (used + q > budget + 1e-5f) q = 0.125f;
-        s->splash[i] = (struct storm_splash){x, fmaxf(0.25f, y - 0.8f), fx_randr(f, -0.65f, 0.65f) + s->wind * 0.25f,
-                                             fx_randr(f, vy_min, vy_max), fx_randr(f, 0.16f, 0.34f), q, false};
-        used += q;
-        want--;
-    }
-    return used;
+static uint8_t classify_cell(const struct backmux_cell *c) {
+    if (c->attrs & BACKMUX_ATTR_REVERSE) return 2;
+    if (!c->width) return 1;
+    if (!fx_has_text(c)) return 0;
+    uint32_t ch = c->ch;
+    if (ch >= 0x2500u && ch <= 0x259Fu) return 2;
+    if (ch == '.' || ch == ',' || ch == '\'' || ch == '`' || ch == '-' ||
+        ch == ':' || ch == ';' || ch == '~' || ch == 0x00B7u)
+        return 3;
+    return 1;
 }
 
 static void obstacles(struct fx *f, struct storm *s, const struct backmux_snapshot *in) {
-    for (size_t i = 0; i < (size_t)f->rows * f->cols; i++) {
-        const struct backmux_cell *c = &in->cells[i];
-        s->solid[i] = bm_classify_glyph(c->ch, c->attrs, c->width);
-    }
-}
-
-static int clamp_int(int v, int lo, int hi) {
-    return v < lo ? lo : v > hi ? hi : v;
+    for (size_t i = 0; i < (size_t)f->rows * f->cols; i++)
+        s->solid[i] = classify_cell(&in->cells[i]);
 }
 
 static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_snapshot *in) {
-    int old_cols = s->dots.cols;
     fx_dots_free(&s->dots);
     s->nbolt = 0;
-    if (fx_storm_cloud_alloc(s, in->rows, in->cols) || fx_dots_init(&s->dots, in->rows, in->cols)) {
+    if (cloud_alloc(s, in->rows, in->cols) || fx_dots_init(&s->dots, in->rows, in->cols)) {
         fx_set_phase(f, FX_OFF);
         return false;
     }
     obstacles(f, s, in);
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air);
-    bm_pool_set_thermal(s->pool, f->sky.temp_c, f->sky.temp_known != 0, f->level > 0.01f && !s->stopping);
     s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
-    if (f->rows > 0 && f->cols > 0) {
-        float x_scale = old_cols > 0 ? (float)f->cols / (float)old_cols : 1.0f;
-        float max_w = (float)(f->cols * 2), max_h = (float)(f->rows * 4);
-        for (int i = 0; i < STORM_DROPS; i++) {
-            if (!s->drop[i].live) continue;
-            s->drop[i].x = fminf(fmaxf(s->drop[i].x * x_scale, 0.05f), max_w - 0.05f);
-            if (s->drop[i].y >= max_h) {
-                bm_pool_add(s->pool, f->rows - 1, clamp_int(fx_floor(s->drop[i].x), 0, f->cols * 2 - 1),
-                            s->drop[i].mass);
-                s->drop[i].live = false;
-            }
-        }
-        for (int i = 0; i < STORM_SPLASHES; i++) {
-            if (s->splash[i].life <= 0.0f) continue;
-            s->splash[i].x = fminf(fmaxf(s->splash[i].x * x_scale, 0.05f), max_w - 0.05f);
-            if (!s->splash[i].spark && s->splash[i].y >= max_h) {
-                if (s->splash[i].mass > 0.0f)
-                    bm_pool_add(s->pool, f->rows - 1, clamp_int(fx_floor(s->splash[i].x), 0, f->cols * 2 - 1),
-                                s->splash[i].mass);
-                s->splash[i] = (struct storm_splash){0};
-            }
-        }
-    }
     return true;
 }
 
 static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapshot *in, float density) {
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air);
-    bm_pool_set_thermal(s->pool, f->sky.temp_c, f->sky.temp_known != 0, density > 0.01f);
     obstacles(f, s, in);
     if (f->borders && f->flow_mode == BM_FLOW_PANE) {
         for (int i = 0; i < f->cols * f->rows; i++)
-            if (f->borders[i]) s->solid[i] = BM_GLYPH_SEALED;
+            if (f->borders[i]) s->solid[i] = 2;
     }
     if (f->outlet.left || f->drain_mode != BM_DRAIN_MANUAL) {
         if (f->borders)
             for (int i = 0; i < f->cols * f->rows; i++)
-                if (f->borders[i]) s->solid[i] = BM_GLYPH_SEALED;
+                if (f->borders[i]) s->solid[i] = 2;
         f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet);
         if (f->borders && f->flow_mode != BM_FLOW_PANE) obstacles(f, s, in);
     }
     if (f->line_count) bm_pool_dividers(s->pool, s->solid, f->cols, f->rows, f->lines, f->line_count);
 
-    float w = (float)(f->cols * 2);
-    if (w < 2.0f || f->rows < 1) return;
+    struct { int x, row; float speed; } hits[DROPS];
+    int count = 0;
     bool sleet = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
-    static const float speed[] = {0.95f, 1.65f, 2.60f};
-    for (int i = 0; i < STORM_DROPS; i++) {
-        struct storm_drop *d = &s->drop[i];
+    static const float speed[] = {0.9f, 1.6f, 2.6f};
+    for (int i = 0; i < DROPS; i++) {
+        struct drop *d = &s->drop[i];
         if (!d->live) {
-            if (density <= 0.0f || fx_randf(f) >= density * 0.075f) continue;
+            if (fx_randf(f) >= density * 0.08f) continue;
             uint8_t layer = (uint8_t)(i % 3);
-            /* Exact fractional Braille-dot masses: 1/8, 1/4 or 1/2, and 1 full dot. */
-            float mass = layer == 0 ? 0.125f : (layer == 1 ? ((i & 1) ? 0.5f : 0.25f) : 1.0f);
             float sp = speed[layer] * (sleet ? 1.25f : 1.0f) * fx_randr(f, 0.85f, 1.15f);
-            *d = (struct storm_drop){fx_randr(f, 0.0f, w), fx_randr(f, -12.0f, -0.2f), sp, mass, layer, true};
-            s->sky_emitted += (double)mass;
+            *d = (struct drop){fx_randr(f, -10.0f, (float)f->cols * 2.0f + 10.0f),
+                               fx_randr(f, -12.0f, 0.0f), sp, layer, true};
             continue;
         }
-        float prev_y = d->y;
         d->y += d->speed;
-        d->x = fmodf(d->x + s->wind * d->speed * 0.45f, w);
-        if (d->x < 0.0f) d->x += w;
-        if (d->y < 0.0f) continue;
-
-        int x = clamp_int(fx_floor(d->x), 0, f->cols * 2 - 1);
-        int r0 = prev_y > 0.0f ? fx_floor(prev_y / 4.0f) : 0, r1 = fx_floor(d->y / 4.0f);
-        int hit_row = -1;
-        float surface = (float)(f->rows * 4);
-        for (int r = r0; r <= r1; r++) {
-            if (r >= f->rows) {
-                hit_row = f->rows - 1;
-                surface = (float)(f->rows * 4);
-                break;
-            }
-            uint8_t g = s->solid[(size_t)r * f->cols + x / 2];
-            if (g == BM_GLYPH_OPEN) {
-                float depth = s->water.depth ? s->water.depth[(size_t)r * f->cols * 2 + x] : 0.0f;
-                bool cov = s->water.cover && s->water.cover[(size_t)r * f->cols + x / 2] >= 24;
-                if (depth > 0.05f || cov) {
-                    float sy = (float)(r * 4) + 4.0f - fminf(depth, 4.0f);
-                    if (d->y >= sy) {
-                        hit_row = r;
-                        surface = sy;
-                        break;
-                    }
-                }
-            } else if (prev_y < (float)(r * 4) + 0.01f) {
-                float perm = bm_glyph_drop_permeation(g);
-                if (perm > 0.0f && fx_randf(f) < perm) {
-                    d->speed = fmaxf(0.45f, d->speed * (0.68f + 0.25f * perm));
-                    if (g == BM_GLYPH_SLANT) {
-                        d->x = fmodf(d->x + ((fx_rand(f) & 1) ? 0.35f : -0.35f) + w, w);
-                        x = clamp_int(fx_floor(d->x), 0, f->cols * 2 - 1);
-                    }
-                } else {
-                    hit_row = r > 0 ? r - 1 : 0;
-                    surface = (float)(r * 4);
-                    break;
-                }
-            }
+        d->x += s->wind * d->speed * 0.45f;
+        int x = fx_floor(d->x), row = fx_floor(d->y / 4);
+        if (row < 0 || x < 0 || x >= f->cols * 2) {
+            if (row >= f->rows) d->live = false;
+            continue;
         }
-        if (hit_row < 0) continue;
-        float splashed = split_splash(f, s, d->x, surface, d->mass, sleet);
-        float deposit = d->mass - splashed;
+        if (d->layer != 2) {
+            if (row >= f->rows || (s->water.cover && s->water.cover[(size_t)row * f->cols + x / 2] >= 128))
+                d->live = false;
+            continue;
+        }
+        int floor = row;
+        float surface = row * 4;
+        if (row < f->rows && !s->solid[(size_t)row * f->cols + x / 2]) {
+            float depth = s->water.depth ? s->water.depth[(size_t)row * f->cols * 2 + x] : 0;
+            surface += 4 - depth;
+            if (d->y < surface) continue;
+            floor++;
+        } else if (row < f->rows && (d->y - d->speed >= surface || fx_randf(f) >= 0.60f)) {
+            continue;
+        }
+        bool splashed = splash_at(f, s, d->x, surface, sleet);
         d->live = false;
-        if (deposit > 0.0f) bm_pool_impact(s->pool, hit_row, x, deposit, d->speed);
+        if (splashed && floor > 0 && !s->stopping) {
+            hits[count].x = x;
+            hits[count].row = floor - 1;
+            hits[count++].speed = d->speed;
+        }
     }
-
-    for (int i = 0; i < STORM_SPLASHES; i++) {
-        struct storm_splash *p = &s->splash[i];
+    if (s->water.depth) {
+        float volume = fminf(5, f->cols / 220.0f * fx_max(0.85f, f->rows / 18.0f));
+        if (f->weather) volume *= 0.35f + 0.65f * f->level;
+        for (int k = 0; k < count; k++)
+            bm_pool_impact(s->pool, hits[k].row, hits[k].x, volume, hits[k].speed);
+    }
+    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
+    for (int i = 0; i < SPLASHES; i++) {
+        struct splash *p = &s->splash[i];
         if (p->life <= 0.0f) continue;
         p->x += p->vx, p->y += p->vy;
         p->vy += p->spark ? 0.12f : 0.09f;
         p->life -= FX_STEP_S;
-        if (p->spark) continue;
-        if (p->x < 0.05f) {
-            p->x = 0.05f;
-            p->vx = -p->vx * 0.4f;
-        } else if (p->x > w - 0.05f) {
-            p->x = w - 0.05f;
-            p->vx = -p->vx * 0.4f;
-        }
-        int sx = clamp_int(fx_floor(p->x), 0, f->cols * 2 - 1);
-        int sr = fx_floor(p->y / 4.0f);
-        bool landed = p->life <= 0.0f || p->y >= (float)(f->rows * 4);
-        if (!landed && p->vy > 0.0f && sr >= 0 && sr < f->rows) {
-            uint8_t g = s->solid[(size_t)sr * f->cols + sx / 2];
-            float depth = s->water.depth ? s->water.depth[(size_t)sr * f->cols * 2 + sx] : 0.0f;
-            if (g != BM_GLYPH_OPEN || (depth > 0.1f && p->y >= (float)(sr * 4) + 4.0f - fminf(depth, 4.0f)))
-                landed = true;
-        }
-        if (landed) {
-            int raw_r = sr >= f->rows ? f->rows - 1
-                                      : (sr > 0 && s->solid[(size_t)sr * f->cols + sx / 2] != BM_GLYPH_OPEN ? sr - 1
-                                                                                                            : sr);
-            int dst_r = clamp_int(raw_r, 0, f->rows - 1);
-            if (p->mass > 0.0f) bm_pool_impact(s->pool, dst_r, sx, p->mass, fabsf(p->vy));
-            *p = (struct storm_splash){0};
-        }
     }
-    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
 }
 
 static float cover(const struct fx *f, const struct storm *s) {
@@ -270,7 +370,7 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     if (s->rings.moving && (++s->wave_step % 4)) fx_rings_step(&s->rings, s->solid, f->cols, 1);
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
     float gust = (fx_noise3(0x77u, f->t * 0.35f, 0.0f, 0.0f) - 0.35f) * 1.4f;
-    gust *= 0.55f + 0.45f * s->surge + 0.45f * f->sky.gust;
+    gust *= 0.55f + 0.45f * s->surge;
     s->wind = f->wind_set ? f->wind * (1.3f + gust * 0.35f) : gust;
     s->drift += s->wind * 0.03f;
     float density = s->stopping ? 0.0f : fx_smoothstep(0.0f, BUILD_S, f->t) * f->level;
@@ -285,19 +385,63 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     else if (s->next_bolt == 1e9f) s->next_bolt = f->t + 2;
     if (!s->stopping && (f->t >= s->next_bolt || f->strikes > 0)) {
         if (f->strikes > 0) f->strikes--;
-        fx_storm_strike(f, s);
+        strike(f, s);
     }
     if (!s->stopping && f->t >= s->next_pulse) {
         s->pulse_at = f->t;
         s->pulse_x = fx_randr(f, 0.0f, (float)s->pw);
-        s->pulse_y = fx_randr(f, 0.0f, fx_storm_cloud_rows(f) * 0.7f);
+        s->pulse_y = fx_randr(f, 0.0f, cloud_rows(f) * 0.7f);
         s->next_pulse = f->t + fx_randr(f, 1.2f, 4.5f) / (0.5f + f->level);
     }
     if (s->stopping && f->t > s->stopped_at + CLEAR_S) {
         bool any = false;
-        for (int i = 0; i < STORM_DROPS && !any; i++) any = s->drop[i].live;
-        for (int i = 0; i < STORM_SPLASHES && !any; i++) any = s->splash[i].life > 0.0f;
+        for (int i = 0; i < DROPS && !any; i++) any = s->drop[i].live;
+        for (int i = 0; i < SPLASHES && !any; i++) any = s->splash[i].life > 0.0f;
         if (!any) fx_set_phase(f, FX_OFF);
+    }
+}
+
+static void clouds(const struct fx *f, struct storm *s, struct backmux_snapshot *out, float cov, float flash) {
+    int ph = (int)fminf(f->rows, ceilf(cloud_rows(f)));
+    memset(s->layers, 0, (size_t)s->pw * CLOUD_MAX * sizeof(*s->layers));
+    if (cov <= 0.0f) return;
+    float z = f->t * 0.04f, pulse = 0.7f * flicker(f->t - s->pulse_at);
+    for (int py = 0; py < ph; py++) {
+        float depth = ((float)py + 0.5f) / cloud_rows(f);
+        struct fx_cloud_row row = {0};
+        for (int px = 0; px < s->pw; px++) {
+            struct fx_cloud layer = fx_cloud_sample(&row, px, py, depth, cov, s->drift, z);
+            float back = layer.back, near = layer.front;
+            size_t i = (size_t)py * s->pw + px;
+            s->layers[i] = layer;
+            float light = flash * (0.22f + 1.8f * s->glow[i]);
+            if (pulse > 0.0f) light += pulse * expf(-hypotf((float)px - s->pulse_x, (float)py - s->pulse_y) / 5.0f);
+            float shown = 0.0f;
+            if (light > 0.0f) {
+                float grain = fx_noise3(CLOUD_SEED + 3u, (float)px * 0.45f, (float)py * 0.45f, z * 2.0f);
+                float far_lit = back * light * (0.6f + 0.4f * grain);
+                float near_lit = near * light * 0.3f + light * near * (1.0f - near) * 2.0f;
+                shown = fminf(far_lit * (1.0f - 0.85f * near) + near_lit, 1.0f);
+            }
+            float unlit = 0.20f * back + 0.48f * near;
+            if (!f->theme_known) {
+                uint32_t grain = fx_hash3(CLOUD_SEED, px, py, 0);
+                float shade = unlit + 0.85f * shown;
+                if (shade > 0.15f) {
+                    for (int k = 0; k < 4; k++, grain >>= 8)
+                        if ((grain & 255) < shade * 185)
+                            fx_dot(&s->dots, px * 4 + k, py * 4 + ((grain >> 6) & 3), fx_lerp(DUSK, GLOW, shade), 0.25f);
+                }
+                if (flash <= 0) continue;
+                unlit *= flash;
+                shown *= fx_clamp01(flash * 2);
+            }
+            for (int c = px * 2; c < px * 2 + 2 && c < f->cols; c++) {
+                struct backmux_cell *d = fx_at(out, py, c);
+                fx_tint(f, d, DUSK, 0.0f, unlit);
+                fx_light(f, d, GLOW, 0.0f, 0.72f * shown);
+            }
+        }
     }
 }
 
@@ -307,36 +451,54 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     struct storm *s = f->st;
     float fade = s->stopping ? 1 - fx_smoothstep(0, CLEAR_S, f->t - s->stopped_at) : 1;
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
-    float cov = cover(f, s), flash = fx_storm_stroke(s, f->t) * s->strength, since = f->t - s->bolt_at;
-    float ember = !s->sheet && s->nbolt && since > 0.1f ? 1.0f - fx_clamp01((since - 0.1f) / STORM_SCORCH_S) : 0.0f;
-    fx_storm_flash_paint(f, s, out, flash, ember);
+    float cov = cover(f, s), flash = stroke(s, f->t) * s->strength, since = f->t - s->bolt_at;
+    float ember = !s->sheet && s->nbolt && since > 0.1f ? 1.0f - fx_clamp01((since - 0.1f) / SCORCH_S) : 0.0f;
+    bool bolt = flash != 0.0f || ember > 0.0f;
+    for (int r = 0; bolt && r < f->rows; r++)
+        for (int c = 0; c < f->cols; c++) {
+            struct backmux_cell *d = fx_at(out, r, c);
+            if (s->water.cover && s->water.cover[(size_t)r * f->cols + c] == 255) continue;
+            float near = s->glow[(size_t)r * s->pw + c / 2];
+            float air = flash * (0.055f + 0.36f * near);
+            if (flash > 0 && !f->theme_known && (d->flags & BACKMUX_CELL_BG_DEFAULT)) {
+                fx_set_bg(d, fx_lerp(f->theme_bg, FLASH, air));
+                air = 0;
+            }
+            fx_light(f, d, FLASH, flash * (0.5f + 0.4f * near), air);
+            float glow = ember * near * near;
+            if (glow > 0.0f && fx_has_text(d)) fx_tint(f, d, EMBER, 0.9f * glow, 0.0f);
+        }
     fx_dots_clear(&s->dots);
-    if (f->weather) fx_rainbow_paint(f, out, bm_pool_has_water(s->pool), f->level, fade);
-    fx_storm_clouds_paint(f, s, out, f->weather && !f->level ? 0 : cov, flash);
-    static const float length[] = {1.5f, 3.0f, 5.5f};
-    bool ice = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
-    for (int i = 0; i < STORM_DROPS; i++) {
-        const struct storm_drop *d = &s->drop[i];
+    if (f->weather)
+        fx_rainbow_paint(f, out, bm_pool_has_water(s->pool), f->level, fade);
+    clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
+    static const float level[] = {0.25f, 0.5f, 0.85f}, length[] = {1.5f, 3.0f, 5.5f};
+    for (int i = 0; i < DROPS; i++) {
+        const struct drop *d = &s->drop[i];
         if (!d->live) continue;
         float len = length[d->layer] * (0.52f + 0.48f * s->surge);
         if (f->weather) len *= 0.45f + 0.9f * f->level;
+        bool ice = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
         if (ice) len *= 0.4f;
-        float lv = 0.5f;
-        struct fx_rgb shade = water_quantum_color(d->mass, ice, flash, &lv);
-        fx_dot_line(&s->dots, d->x, d->y, d->x - s->wind * len * 0.45f, d->y - len, shade, lv);
+        fx_dot_line(&s->dots, d->x, d->y, d->x - s->wind * len * 0.45f, d->y - len,
+                    fx_lerp(SKY, ice ? BOLT : RAIN, level[d->layer] + flash * 0.3f), level[d->layer]);
     }
-    for (int i = 0; i < STORM_SPLASHES; i++) {
-        const struct storm_splash *p = &s->splash[i];
-        if (p->life <= 0.0f) continue;
-        if (p->spark) {
-            fx_dot(&s->dots, p->x, p->y, fx_lerp(EMBER, BOLT, p->life), fx_clamp01(p->life * 3.0f));
-        } else {
-            float lv = 0.4f;
-            struct fx_rgb shade = water_quantum_color(p->mass, ice, flash, &lv);
-            fx_dot(&s->dots, p->x, p->y, shade, lv * fx_clamp01(p->life * 4.0f));
+    for (int i = 0; i < SPLASHES; i++) {
+        const struct splash *p = &s->splash[i];
+        if (p->life > 0.0f)
+            fx_dot(&s->dots, p->x, p->y, p->spark ? fx_lerp(EMBER, BOLT, p->life) : RAIN, fx_clamp01(p->life * 3.0f));
+    }
+    if (s->nbolt && since < 0.26f + 0.35f + AFTER_S) {
+        bool lit = flash > 0.2f;
+        float after = 1.0f - fx_clamp01((since - 0.26f) / (0.35f + AFTER_S));
+        for (int i = 0; i < s->nbolt; i++) {
+            const struct seg *g = &s->bolt[i];
+            struct fx_rgb c = lit ? fx_lerp(AFTER, BOLT, flash) : AFTER;
+            float lv = lit ? g->level * flash : g->level * after * 0.5f;
+            lv *= 1.0f - 0.85f * front_at(f, s, (g->x0 + g->x1) / 2.0f, (g->y0 + g->y1) / 2.0f);
+            fx_dot_line(&s->dots, g->x0, g->y0, g->x1, g->y1, c, lv);
         }
     }
-    fx_storm_bolts_paint(f, s, &s->dots, flash, since);
     fx_water_paint(f, &s->water, &s->dots, out, s->glow, flash, fade);
     fx_rings_paint(f, &s->rings, in, out, s->water.cover, fade);
     for (size_t i = 0; i < (size_t)f->rows * f->cols; i++)
@@ -347,7 +509,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
         for (int x = 0; x < f->cols; x++) {
             size_t i = (size_t)y * f->cols + x;
             if (!stars[i].dots || (s->water.cover && s->water.cover[i])) continue;
-            if (y < STORM_CLOUD_MAX && fx_cloud_cover(s->layers[(size_t)y * s->pw + x / 2]) > 0.35f) continue;
+            if (y < CLOUD_MAX && fx_cloud_cover(s->layers[(size_t)y * s->pw + x / 2]) > 0.35f) continue;
             fx_star(f, out, y, x, &stars[i], fade * (1 - fx_clamp01(flash)));
         }
     }
@@ -355,7 +517,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
         obstacles(f, s, in);
         if (f->borders)
             for (int i = 0; i < f->cols * f->rows; i++)
-                if (f->borders[i]) s->solid[i] = BM_GLYPH_SEALED;
+                if (f->borders[i]) s->solid[i] = 2;
     }
 }
 
@@ -369,6 +531,7 @@ bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
         if (f->outlet.left) f->outlet = (struct bm_outlet){0};
         else f->outlet.left = left;
     } else if (f->outlet.left) {
+        /* Keep an active drain open even when bar layout shifts the button column. */
         f->outlet.left = left;
     }
     if (!has && !f->outlet.flow && f->drain_mode == BM_DRAIN_MANUAL) {
@@ -378,12 +541,6 @@ bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
     }
     if (state) *state = f->outlet;
     return true;
-}
-
-const uint8_t *fx_storm_water_cover(const struct fx *f) {
-    if (!f || !f->begun || f->ops != &fx_storm_ops) return NULL;
-    const struct storm *s = f->st;
-    return s ? s->water.cover : NULL;
 }
 
 const struct fx_ops fx_storm_ops = {
@@ -415,27 +572,11 @@ float fx_test_impact(struct fx *f, const struct backmux_snapshot *in, int layer,
     struct storm *s = f->st;
     rain_step(f, s, in, 0);
     if (full)
-        for (int i = 0; i < STORM_SPLASHES; i++) s->splash[i] = (struct storm_splash){.life = 1, .spark = true};
-    float mass = layer == 0 ? 0.125f : layer == 1 ? 0.5f : 1.0f;
-    s->drop[0] = (struct storm_drop){2.5f, 2.5f, 2.0f, mass, (uint8_t)layer, true};
-    s->sky_emitted += (double)mass;
+        for (int i = 0; i < SPLASHES; i++) s->splash[i] = (struct splash){.life = 1, .spark = true};
+    s->drop[0] = (struct drop){2, 3, 2, (uint8_t)layer, true};
     rain_step(f, s, in, 0);
-    double airborne = 0.0;
-    for (int i = 0; i < STORM_DROPS; i++)
-        if (s->drop[i].live) airborne += s->drop[i].mass;
-    for (int i = 0; i < STORM_SPLASHES; i++)
-        if (s->splash[i].life > 0.0f && !s->splash[i].spark) airborne += s->splash[i].mass;
-    return (float)(airborne + bm_pool_accounted_water(s->pool));
-}
-
-void fx_test_water_budget(const struct fx *f, double *sky_emitted, double *accounted) {
-    const struct storm *s = f->st;
-    double air = 0.0;
-    for (int i = 0; i < STORM_DROPS; i++)
-        if (s->drop[i].live) air += (double)s->drop[i].mass;
-    for (int i = 0; i < STORM_SPLASHES; i++)
-        if (s->splash[i].life > 0.0f && !s->splash[i].spark) air += (double)s->splash[i].mass;
-    *sky_emitted = s->sky_emitted;
-    *accounted = air + bm_pool_accounted_water(s->pool);
+    float total = 0;
+    for (int i = 0; i < f->rows * f->cols * 2; i++) total += s->water.depth[i];
+    return total;
 }
 #endif

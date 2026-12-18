@@ -349,7 +349,7 @@ folder-browser-test: tests/folder_browser_test.c src/console/folder_browser.c sr
 
 FX_SRCS := $(wildcard src/console/fx*.c)
 FX_SCREEN := $(TEST_OBJ)/screen/render.o $(TEST_OBJ)/screen/render_png.o $(patsubst src/%.c,$(TEST_OBJ)/%.o,$(SCREEN_TEST_SRCS)) $(VTERM_OBJS)
-fx-test: tests/fx_test.c tests/fx_water_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux/include/backmux_weather.h $(FX_SRCS) $(wildcard src/console/fx*.h) include/backmux/screen.h
+fx-test: tests/fx_test.c tests/fx_water_test.c $(FX_SCREEN) $(CORE_LIB) crates/backmux/include/backmux_weather.h $(FX_SRCS) src/console/fx.h src/console/fx_internal.h include/backmux/screen.h
 	$(CC) $(ALL_CPPFLAGS) $(TEST_CPPFLAGS) -Isrc/console $(CFLAGS) $(LDFLAGS) -o fx-test tests/fx_test.c tests/fx_water_test.c $(FX_SRCS) $(FX_SCREEN) $(CORE_LIB) $(TH_SYSLIBS)
 	@./fx-test
 

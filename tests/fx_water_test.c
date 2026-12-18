@@ -2,12 +2,10 @@
  * drains, and weather atmosphere / wildlife checks. */
 #include "fx.h"
 #include <assert.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 void fx_test_fill(struct fx *, float);
-void fx_test_water_budget(const struct fx *, double *, double *);
 
 enum { COLS = 40, ROWS = 12 };
 static const uint8_t BAR_BLUE[3] = {22, 55, 89};
@@ -183,131 +181,7 @@ static void atmosphere_and_effects(struct backmux_snapshot in) {
     }
 }
 
-static void indexed_background_art(void) {
-    /* 256-color background-only art (such as nyancat spaces from a recording
-     * snapshot) must retain vivid color under cloud tinting and translucent water. */
-    struct backmux_cell cells[ROWS * COLS];
-    for (int i = 0; i < ROWS * COLS; i++) {
-        uint8_t idx = (i / COLS) < 6 ? 196 : 214; /* bright red & orange 256-color spaces */
-        cells[i] = (struct backmux_cell){
-            .ch = ' ', .width = 1,
-            .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_INDEXED,
-            .bg_idx = idx,
-        };
-        backmux_palette_rgb(idx, cells[i].bg);
-    }
-    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
-    struct fx *f = fill(in, 16);
-    fx_set_level(f, 0.8f);
-    struct backmux_snapshot out = draw(f, in, 12);
-    /* Upper row (under storm clouds) retains dominant red channel from index 196. */
-    assert(out.cells[2 * COLS + 10].bg[0] > 100);
-    assert(out.cells[2 * COLS + 10].bg[0] > out.cells[2 * COLS + 10].bg[2]);
-    /* Lower row (submerged in pool) blends index 214 orange with underwater blue instead of black/erasure. */
-    assert(out.cells[10 * COLS + 10].bg[0] > 70);
-    assert(out.cells[10 * COLS + 10].bg[2] > 30);
-    free(out.cells);
-    fx_free(f);
-}
-
-static void water_conservation_budget(void) {
-    /* Verify that cumulative sky rain emitted equals airborne drops + fractional
-     * splash droplets + pool water + drained water across mixed glyph porosity,
-     * wind, lightning strikes, resizes, and active draining. */
-    struct backmux_cell cells_a[ROWS * COLS];
-    for (int i = 0; i < ROWS * COLS; i++)
-        cells_a[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
-    const char *shelf = "...///AAAooouuu###";
-    for (int c = 0; shelf[c]; c++) cells_a[5 * COLS + 6 + c].ch = (uint32_t)shelf[c];
-    for (int c = 26; c < 34; c++) cells_a[7 * COLS + c].attrs = BACKMUX_ATTR_REVERSE;
-    struct backmux_snapshot in_a = {.rows = ROWS, .cols = COLS, .cells = cells_a};
-
-    struct fx *f = fx_new(FX_STORM, 2026);
-    fx_set_water_prefs(f, BM_FLOW_POROUS, BM_DRAIN_OVERFLOW, true);
-    fx_set_wind(f, 0.55f);
-    fx_start(f, 0);
-
-    double emitted = 0.0, accounted = 0.0;
-    for (int tick = 0; tick <= 240; tick++) {
-        if (tick == 120) fx_strike(f);
-        free(draw(f, in_a, tick).cells);
-        if (tick % 12 == 0) {
-            fx_test_water_budget(f, &emitted, &accounted);
-            assert(fabs(emitted - accounted) < 0.05);
-        }
-    }
-    assert(emitted > 15.0);
-
-    /* Resize narrower, then wider, then open manual drain and verify conservation holds. */
-    struct backmux_snapshot in_narrow = {.rows = ROWS, .cols = COLS - 6, .cells = cells_a};
-    for (int tick = 241; tick <= 280; tick++) {
-        free(draw(f, in_narrow, tick).cells);
-        fx_test_water_budget(f, &emitted, &accounted);
-        assert(fabs(emitted - accounted) < 0.08);
-    }
-    struct bm_outlet d;
-    fx_drain(f, 12, true, &d);
-    for (int tick = 281; tick <= 340; tick++) {
-        free(draw(f, in_a, tick).cells);
-        fx_test_water_budget(f, &emitted, &accounted);
-        assert(fabs(emitted - accounted) < 0.08);
-    }
-    fx_free(f);
-}
-
-static void persistent_horizontal_aurora(void) {
-    struct backmux_cell cells[ROWS * COLS];
-    for (int i = 0; i < ROWS * COLS; i++)
-        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
-    cells[2 * COLS + 10].ch = 'H';
-    cells[10 * COLS + 10].ch = 'F';
-    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
-
-    /* 1. Standalone aurora runs persistently across the horizontal upper sky until stopped. */
-    struct fx *a = fx_new(FX_AURORA, 91);
-    fx_start(a, 0);
-    for (int tick = 0; tick < 200; tick++) free(draw(a, in, tick).cells);
-    struct backmux_snapshot sky_frame = draw(a, in, 200);
-    assert(fx_phase(a) == FX_RUNNING);
-    assert(sky_frame.cells[2 * COLS + 10].ch == 'H' && sky_frame.cells[10 * COLS + 10].ch == 'F');
-    /* Upper sky is lit horizontally across left, middle, and right columns; lower floor stays unlit. */
-    assert(!(sky_frame.cells[2 * COLS + 4].flags & BACKMUX_CELL_BG_DEFAULT));
-    assert(!(sky_frame.cells[2 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT));
-    assert(!(sky_frame.cells[2 * COLS + 35].flags & BACKMUX_CELL_BG_DEFAULT));
-    assert(sky_frame.cells[10 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT);
-    free(sky_frame.cells);
-
-    fx_stop(a, 200 * FX_STEP_MS);
-    assert(fx_phase(a) == FX_ENDING);
-    for (int tick = 201; tick <= 250 && fx_phase(a) != FX_OFF; tick++) free(draw(a, in, tick).cells);
-    assert(fx_phase(a) == FX_OFF);
-    fx_free(a);
-
-    /* 2. Weather overlay: auto-lights horizontal aurora when sky.aurora > 0, suppressed when BM_AURORA_OFF. */
-    struct fx *w_auto = fx_new(FX_STORM, 91), *w_off = fx_new(FX_STORM, 91);
-    struct bm_sky aur_sky = {.daylight = 0.0f, .aurora = 0.85f, .latitude = 1.13f};
-    fx_world(w_auto, NULL, true);
-    fx_world(w_off, NULL, true);
-    fx_set_level(w_auto, 0.0f);
-    fx_set_level(w_off, 0.0f);
-    fx_set_sky(w_auto, aur_sky, NULL, 0);
-    fx_set_sky(w_off, aur_sky, NULL, 0);
-    fx_set_aurora_mode(w_auto, BM_AURORA_AUTO);
-    fx_set_aurora_mode(w_off, BM_AURORA_OFF);
-    fx_start(w_auto, 0);
-    fx_start(w_off, 0);
-    struct backmux_snapshot fa = draw(w_auto, in, 30), fo = draw(w_off, in, 30);
-    assert(fa.cells[2 * COLS + 20].bg[1] > fo.cells[2 * COLS + 20].bg[1] + 15);
-    free(fa.cells);
-    free(fo.cells);
-    fx_free(w_auto);
-    fx_free(w_off);
-}
-
 void test_storm_water(void) {
-    persistent_horizontal_aurora();
-    water_conservation_budget();
-    indexed_background_art();
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)
         cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};

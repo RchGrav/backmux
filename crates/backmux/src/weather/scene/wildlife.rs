@@ -1,37 +1,23 @@
 //! Natural sky, twilight, and ground inhabitants: daytime soaring gulls,
 //! dusk fluttering bats, night bioluminescent fireflies near the ground,
-//! and stateful ground/ledge visitors (`visitors.rs`).
+//! and daytime ground/ledge hopping sparrows.
 use super::super::nws::Air;
-#[cfg(test)]
-pub(super) use super::visitors::Species;
-pub(super) use super::visitors::{Visitor, MAX_VISITORS};
 use super::{hash, Scene};
 
 pub(super) const CELL_FIREFLY: u8 = 3;
 pub(super) const CELL_BAT: u8 = 4;
+pub(super) const CELL_SPARROW: u8 = 5;
 
 impl Scene {
-    pub(super) fn severe_weather(&self) -> bool {
-        matches!(
-            self.sky.air,
-            Air::Blizzard | Air::Tornado | Air::Hurricane | Air::Tropical | Air::Ice
-        )
-    }
-
-    pub(super) fn disturb_wildlife(&mut self, dot_x: f32, dot_y: f32) {
-        self.disturb_visitors(dot_x, dot_y);
-    }
-
-    pub(super) fn step_wildlife(&mut self, mask: &[u8]) {
-        if !self.life || self.w < 40 || self.h < 32 || self.severe_weather() {
-            self.visitors = [Visitor::default(); MAX_VISITORS];
+    pub(super) fn draw_wildlife(&mut self, mask: &[u8], t: f32) {
+        if !self.life || self.w < 24 || self.h < 16 {
             return;
         }
-        self.step_visitors(mask);
-    }
-
-    pub(super) fn draw_wildlife(&mut self, mask: &[u8], t: f32) {
-        if !self.life || self.w < 24 || self.h < 16 || self.severe_weather() {
+        // Extreme storms shelter all aerial and ground wildlife.
+        if matches!(
+            self.sky.air,
+            Air::Blizzard | Air::Tornado | Air::Hurricane | Air::Tropical | Air::Ice
+        ) {
             return;
         }
 
@@ -54,7 +40,7 @@ impl Scene {
             self.draw_bats(t);
         }
 
-        // 3. Warm dry night fireflies drifting lazily near the ground.
+        // 3. Warm dry night fireflies drifting lazily near the ground!
         if self.sky.daylight < 0.34
             && self.sky.rain == 0.
             && self.sky.snow == 0
@@ -64,8 +50,15 @@ impl Scene {
             self.draw_fireflies(mask, t);
         }
 
-        // 4. Stateful ground & ledge inhabitants (sparrows, crickets, cardinals, owls, snails).
-        self.draw_visitors(mask);
+        // 4. Daytime ground and ledge hopping sparrows in calm dry weather.
+        if self.sky.daylight >= 0.55
+            && self.sky.rain == 0.
+            && self.sky.snow == 0
+            && self.sky.wind.abs() < 0.6
+            && matches!(self.sky.air, Air::Normal | Air::Haze)
+        {
+            self.draw_sparrows(mask, t);
+        }
     }
 
     fn draw_gulls(&mut self, t: f32) {
@@ -106,6 +99,7 @@ impl Scene {
             let id = hash(self.seed ^ 0xba70_u32.wrapping_add(i as u32 * 97));
             let p0 = (id & 255) as f32 / 255.;
             let p1 = ((id >> 8) & 255) as f32 / 255.;
+            // Agile darting figure-eight foraging loops in the twilight sky.
             let base_x = (p0 * w + t * (14. + 5. * p1)).rem_euclid(w + 8.) - 4.;
             let dart_x = 5.5 * (t * (3.1 + p0) + p1 * 9.).sin();
             let dart_y = 4.2 * (t * (4.3 + p1) + p0 * 7.).cos();
@@ -137,6 +131,7 @@ impl Scene {
             let p1 = ((id >> 8) & 255) as f32 / 255.;
             let period = 3.4 + 2.2 * ((id >> 16) & 255) as f32 / 255.;
             let cycle = (t + p0 * period * 3.).rem_euclid(period);
+            // Biological flash envelope: warm 0.78 s glow, dark rest between flashes.
             if cycle > 0.78 {
                 continue;
             }
@@ -145,6 +140,7 @@ impl Scene {
             if tone < 40 {
                 continue;
             }
+            // Hover in the lower 38% of the screen near the ground and meadow/waterline.
             let cx = (p0 * w + 11. * (t * 0.28 + p1 * 6.2).sin() + t * self.sky.wind * 3.)
                 .rem_euclid(w);
             let cy = h * (0.62 + 0.33 * p1 + 0.03 * (t * 0.75 + p0 * 9.).cos());
@@ -155,107 +151,65 @@ impl Scene {
             }
         }
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::super::visitors::{CELL_CARDINAL, CELL_OWL, CELL_SNAIL};
-    use super::super::{bm_scene_create, bm_scene_disturb};
-    use super::*;
+    fn draw_sparrows(&mut self, mask: &[u8], t: f32) {
+        let (cols, rows) = (self.w / 2, self.h / 4);
+        if cols < 20 || rows < 8 {
+            return;
+        }
+        // Occasional ground visitor: present for ~18s, absent for ~14s so it feels natural.
+        let epoch = (t / 32.0).floor() as u32;
+        let local_t = t - epoch as f32 * 32.0;
+        if local_t > 18.5 {
+            return;
+        }
+        let id = hash(self.seed ^ 0x59a2_u32.wrapping_add(epoch * 173));
+        let home_x = 8. + ((id & 1023) as f32 / 1023.) * (self.w as f32 - 16.);
+        let hop_idx = (local_t * 1.15).floor();
+        let hop_frac = (local_t * 1.15) - hop_idx;
+        let dir = if (id >> 12) & 1 == 0 { 1. } else { -1. };
 
-    #[test]
-    fn sparrow_flies_under_text_overhang_when_rain_starts() {
-        let mut s = unsafe { Box::from_raw(bm_scene_create(3, 29)) };
-        s.sky.daylight = 1.0;
-        s.size(160, 96);
-        let (cols, rows) = (80, 24);
-        let mut mask = vec![0_u8; cols * rows];
-        // Text overhang roof on row 20, columns 32..46 (3 rows above the floor).
-        mask[20 * cols + 32..20 * cols + 46].fill(1);
+        // Pause most beats to peck; hop every third beat along the ground!
+        let hopping = (hop_idx as i32 % 3) == 1 && hop_frac < 0.55;
+        let completed_hops = ((hop_idx as i32 + 1) / 3) as f32;
+        let hop_prog = if hopping { hop_frac / 0.55 } else { 0. };
+        let mut bx = (home_x + dir * (completed_hops + hop_prog) * 3.0)
+            .clamp(4., self.w as f32 - 5.);
+        let mut by = self.h as f32 - 1.2 - if hopping {
+            2.4 * (hop_prog * std::f32::consts::PI).sin()
+        } else {
+            0.
+        };
 
-        for _ in 0..900 {
-            s.advance(&mask, 1);
-            if s.visitors[0].species == Species::Sparrow {
-                break;
+        // Flutter upward into the sky if a keystroke recently disturbed nearby!
+        if self.disturb_tick > 0 && self.tick >= self.disturb_tick {
+            let dt = (self.tick - self.disturb_tick) as f32 * 0.016;
+            let dist_x = (bx - self.disturb_x as f32).abs();
+            if dt < 2.2 && dist_x < 36. {
+                let away = if bx >= self.disturb_x as f32 { 1. } else { -1. };
+                bx += away * dt * 22.;
+                by -= dt * dt * 28. + dt * 12.;
             }
         }
-        assert_eq!(s.visitors[0].species, Species::Sparrow);
-        // Move sparrow out into the open floor at col 10 before rain starts.
-        s.visitors[0].x = 21.0;
-        s.visitors[0].y = 94.8;
-        s.visitors[0].sheltered = false;
 
-        // Start rain: sparrow should fly smoothly under the text overhang!
-        s.sky.rain = 0.45;
-        for _ in 0..110 {
-            s.advance(&mask, 1);
-            if s.visitors[0].sheltered {
-                break;
-            }
+        let (cx, cy) = (bx.round() as i32, by.round() as i32);
+        if cx < 2 || cy < 2 || cx >= self.w as i32 - 2 || cy >= self.h as i32 {
+            return;
         }
-        assert!(s.visitors[0].sheltered, "sparrow should shelter under text roof");
-        let col = (s.visitors[0].x as usize) / 2;
-        assert!((32..46).contains(&col), "sheltered col {col} outside roof 32..46");
-        assert!(s.has_overhead_roof(&mask, s.visitors[0].x, s.visitors[0].y));
-    }
-
-    #[test]
-    fn cardinal_owl_and_snail_inhabit_matching_weather_and_respect_keypresses() {
-        let (cols, rows) = (80, 24);
-        let mut mask = vec![0_u8; cols * rows];
-        mask[8 * cols + 15..8 * cols + 55].fill(1);
-
-        // 1. Winter cardinal in snowy daytime.
-        let mut winter = unsafe { Box::from_raw(bm_scene_create(3, 41)) };
-        winter.sky.daylight = 0.85;
-        winter.sky.snow = 1;
-        winter.size(160, 96);
-        let mut saw_cardinal = false;
-        for _ in 0..960 {
-            winter.advance(&mask, 1);
-            if winter.cells.iter().any(|c| c.kind == CELL_CARDINAL) {
-                saw_cardinal = true;
-                break;
-            }
+        let (col, row) = (cx as usize / 2, cy as usize / 4);
+        if !mask.is_empty() && mask[row * cols + col] != 0 {
+            return;
         }
-        assert!(saw_cardinal, "expected winter cardinal on snowy ledges");
 
-        // 2. Quiet night owl perched on elevated text ledge at night.
-        let mut night = unsafe { Box::from_raw(bm_scene_create(3, 53)) };
-        night.sky.daylight = 0.0;
-        night.sky.cloud = 0.1;
-        night.size(160, 96);
-        let mut saw_owl = false;
-        for _ in 0..960 {
-            night.advance(&mask, 1);
-            if night.visitors[2].species == Species::Owl
-                && night.cells.iter().any(|c| c.kind == CELL_OWL)
-            {
-                saw_owl = true;
-                break;
-            }
+        let face = if dir >= 0. { 1 } else { -1 };
+        let pecking = !hopping && hop_frac > 0.65 && (hop_idx as i32 % 2 == 0);
+        // Body + tail + head/beak (4 Braille dots, tone < 250).
+        self.dot_kind(cx, cy, 205, CELL_SPARROW);
+        self.dot_kind(cx - face, cy - 1, 185, CELL_SPARROW);
+        if pecking {
+            self.dot_kind(cx + face, cy, 220, CELL_SPARROW);
+        } else {
+            self.dot_kind(cx + face, cy - 1, 225, CELL_SPARROW);
         }
-        assert!(saw_owl, "expected night owl on elevated ledge");
-
-        // 3. Damp-ledge snail glides in fog and retracts into shell without backward reset on disturb.
-        let mut fog = unsafe { Box::from_raw(bm_scene_create(4, 67)) };
-        fog.sky.daylight = 0.6;
-        fog.sky.air = Air::Fog;
-        fog.size(160, 96);
-        for _ in 0..1080 {
-            fog.advance(&mask, 1);
-            if fog.visitors[3].species == Species::Snail {
-                break;
-            }
-        }
-        assert_eq!(fog.visitors[3].species, Species::Snail);
-        assert!(fog.cells.iter().any(|c| c.kind == CELL_SNAIL));
-        let x_before = fog.visitors[3].x;
-        let row = (fog.visitors[3].y as i32) / 4;
-        let col = (x_before as i32) / 2;
-        bm_scene_disturb(&mut fog, row, (col - 1).max(0));
-        fog.advance(&mask, 1);
-        assert!(fog.visitors[3].chirp_ticks > 0, "snail should retract into shell");
-        assert!((fog.visitors[3].x - x_before).abs() < 0.01, "snail must not snap");
     }
 }

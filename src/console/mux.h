@@ -122,7 +122,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_INFO, BA_SIZE, BA_LOCK,
-               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_ALERT };
+               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
@@ -347,9 +347,6 @@ static const struct comp_style ST_WIN = {0, 250, 237};
 static const struct comp_style ST_WIN_CUR = {BACKMUX_ATTR_BOLD, 16, 150};
 static const struct comp_style ST_MODE = {BACKMUX_ATTR_BOLD, 16, 220};
 static const struct comp_style ST_NOTE = {BACKMUX_ATTR_BOLD, 230, 235};
-static const struct comp_style ST_ALERT_WARN = {BACKMUX_ATTR_BOLD, 231, 124};
-static const struct comp_style ST_ALERT_WATCH = {BACKMUX_ATTR_BOLD, 16, 179};
-static const struct comp_style ST_ALERT_ADV = {BACKMUX_ATTR_BOLD, 231, 24};
 
 
 /* ---- the compositor's functions, by file ---------------------------- */

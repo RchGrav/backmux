@@ -18,7 +18,7 @@
  *   crt-on   attach: an old picture tube warming up into the frame.
  *   crt-off  detach: the picture collapses to a line, then a fading point.
  *   decrypt  attach: cipher characters lock onto the frame's text.
- *   aurora   horizontal geomagnetic sky curtain, standalone or over weather.
+ *   aurora   preview: curved bands of color pass across the pane.
  *   melt     switching views: the frame melts down in strips over under.
  *   burn     switching views: the frame burns like paper, showing under.
  *   vortex   switching views: a black hole swallows the frame; after
@@ -34,7 +34,7 @@
  * is gone and the effect waits, and the host changes what it shows and
  * calls fx_stop. While a transition runs from one view to another, in is
  * the view being left, as it was when the transition began, and under is
- * the view arriving. crt-on, decrypt and disintegrate end by themselves. */
+ * the view arriving. crt-on, decrypt, aurora and disintegrate end by themselves. */
 
 #include "backmux/screen.h"
 #include "backmux_weather.h"
@@ -103,8 +103,6 @@ void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines,
 /* Configure water flow containment (BM_FLOW_*), drain policy (BM_DRAIN_*),
  * and natural wildlife inhabitants across weather and ambient scenes. */
 void fx_set_water_prefs(struct fx *f, int flow_mode, int drain_mode, bool life);
-void fx_set_aurora_mode(struct fx *f, int aurora_mode);
-float fx_elapsed(const struct fx *f);
 /* Storm's wind, -1 (to the left) to 1 (to the right). Until it is set the
  * storm's wind gusts by itself. */
 void fx_set_wind(struct fx *f, float wind);

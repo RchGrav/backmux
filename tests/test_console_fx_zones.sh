@@ -47,7 +47,7 @@ for z in 2 3 4 5 6 7 8 9 1; do
  "$BM" send zonetest --keys 'Down Down Down Down Down Enter'
  "$BM" wait zonetest --regex 'Weather +Off' --timeout 3000
  test "$("$BM" config get "zone$z-fx-weather")" = off
- "$BM" send zonetest --keys "Down Down Down Down Down Down Down Right"
+ "$BM" send zonetest --keys "Down Down Down Down Down Down Right"
  "$BM" wait zonetest --regex "Animation speed +1[01][1-9]%" --timeout 3000
  test "$("$BM" config get "zone$z-fx-speed")" -gt 100
  "$BM" send zonetest -k Escape

@@ -75,7 +75,7 @@ struct fx {
     struct bm_outlet outlet;
     const struct bm_divider *lines;
     size_t line_count;
-    int flow_mode, drain_mode, aurora_mode;
+    int flow_mode, drain_mode;
     bool life_on;
     float level;                      /* fx_set_level, 0 to 1; 1 until set */
     float wind;                       /* fx_set_wind, -1 to 1 */
@@ -250,25 +250,11 @@ static inline bool fx_has_text(const struct backmux_cell *c) {
  * and reverse video applied. A palette color's RGB is resolved in the cell
  * (screen.h), so only the default colors need the theme. */
 static inline struct fx_rgb fx_raw_fg(const struct fx *f, const struct backmux_cell *c) {
-    if (c->flags & BACKMUX_CELL_FG_DEFAULT) return f->theme_fg;
-    if ((c->flags & BACKMUX_CELL_FG_INDEXED) && !c->fg[0] && !c->fg[1] && !c->fg[2] &&
-        c->fg_idx != 0 && c->fg_idx != 16 && c->fg_idx != 232) {
-        uint8_t rgb[3];
-        backmux_palette_rgb(c->fg_idx, rgb);
-        return (struct fx_rgb){rgb[0], rgb[1], rgb[2]};
-    }
-    return (struct fx_rgb){c->fg[0], c->fg[1], c->fg[2]};
+    return c->flags & BACKMUX_CELL_FG_DEFAULT ? f->theme_fg : (struct fx_rgb){c->fg[0], c->fg[1], c->fg[2]};
 }
 
 static inline struct fx_rgb fx_raw_bg(const struct fx *f, const struct backmux_cell *c) {
-    if (c->flags & BACKMUX_CELL_BG_DEFAULT) return f->theme_bg;
-    if ((c->flags & BACKMUX_CELL_BG_INDEXED) && !c->bg[0] && !c->bg[1] && !c->bg[2] &&
-        c->bg_idx != 0 && c->bg_idx != 16 && c->bg_idx != 232) {
-        uint8_t rgb[3];
-        backmux_palette_rgb(c->bg_idx, rgb);
-        return (struct fx_rgb){rgb[0], rgb[1], rgb[2]};
-    }
-    return (struct fx_rgb){c->bg[0], c->bg[1], c->bg[2]};
+    return c->flags & BACKMUX_CELL_BG_DEFAULT ? f->theme_bg : (struct fx_rgb){c->bg[0], c->bg[1], c->bg[2]};
 }
 
 static inline struct fx_rgb fx_fg_of(const struct fx *f, const struct backmux_cell *c) {
@@ -394,9 +380,6 @@ void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill);
 void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
                     struct backmux_snapshot *out, const float *glow, float flash, float fade);
 void fx_rainbow_paint(const struct fx *f, struct backmux_snapshot *out, bool has_water, float rain_rate, float fade);
-void fx_aurora_paint_sky(const struct fx *f, struct backmux_snapshot *out, const uint8_t *submerged, float t,
-                         float strength);
-const uint8_t *fx_storm_water_cover(const struct fx *f);
 
 int fx_dots_init(struct fx_dots *d, int rows, int cols);
 void fx_dots_free(struct fx_dots *d);

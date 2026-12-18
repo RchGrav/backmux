@@ -78,50 +78,6 @@ int64_t mux_fx_weather_due(const struct mux *m) {
     return d < 0 ? 0 : d;
 }
 
-void mux_fx_sync_world_aurora(struct mux *m) {
-    struct mux_fx *f = m ? m->fx : NULL;
-    if (!f || !f->fx_enabled) return;
-    struct mux_fx_slot *s = f->world;
-    if (s->role == MUX_FX_PANE) return;
-    if (f->fx_weather) {
-        if (s->fx && s->kind == FX_AURORA) {
-            mux_fx_slot_clear(s);
-            f->sky_at = 0;
-        } else if (s->fx) {
-            fx_set_aurora_mode(s->fx, f->fx_aurora);
-        }
-        return;
-    }
-    if (f->fx_aurora == BM_AURORA_ON) {
-        if (!s->fx || s->kind != FX_AURORA) {
-            (void)mux_fx_slot_start(m, s, FX_AURORA, MUX_FX_WEATHER);
-        } else if (fx_phase(s->fx) == FX_ENDING) {
-            fx_start(s->fx, mux_fx_virt_now(s, m->now));
-            m->dirty = true;
-        }
-    } else if (s->fx && s->role == MUX_FX_WEATHER) {
-        if (s->kind == FX_AURORA) {
-            fx_stop(s->fx, mux_fx_virt_now(s, m->now));
-            m->dirty = true;
-        } else {
-            mux_fx_slot_clear(s);
-        }
-    }
-}
-
-void mux_fx_set_aurora_mode(struct mux *m, int aurora_mode, bool save) {
-    struct mux_fx *f = m ? m->fx : NULL;
-    if (!f) return;
-    if (aurora_mode < BM_AURORA_AUTO || aurora_mode > BM_AURORA_OFF) aurora_mode = BM_AURORA_AUTO;
-    f->fx_aurora = aurora_mode;
-    if (save) {
-        const char *name = aurora_mode == BM_AURORA_ON ? "on" : aurora_mode == BM_AURORA_OFF ? "off" : "auto";
-        mux_fx_save_key(m, "fx-aurora", name);
-    }
-    mux_fx_sync_world_aurora(m);
-    m->dirty = true;
-}
-
 /* Hidden zones retain their simulation and clocks. Only the visible zone
  * schedules frames. Wall-clock light and reports refresh on return. */
 void mux_fx_sync_zone(struct mux *m) {
@@ -144,7 +100,7 @@ void mux_fx_sync_zone(struct mux *m) {
     }
     if (!f->fx_enabled) mux_fx_stop_all(m);
     else {
-        mux_fx_sync_world_aurora(m);
+        if (!f->fx_weather && f->world->role == MUX_FX_WEATHER) mux_fx_slot_clear(f->world);
         mux_fx_ask_colors(m);
     }
     f->speed_drag = f->preview_pressed = false;
@@ -153,15 +109,13 @@ void mux_fx_sync_zone(struct mux *m) {
 
 void mux_fx_weather_tick(struct mux *m) {
     mux_fx_sync_zone(m);
-    mux_fx_sync_world_aurora(m);
     if (mux_fx_weather_due(m) != 0) return;
     struct mux_fx *f = m->fx;
     f->sky_at = m->now;
     f->sky = bm_local_sky(f->location);
     struct mux_fx_slot *s = f->world;
     if (s->role == MUX_FX_PANE) return;
-    if ((!s->fx || s->kind != FX_STORM) && !mux_fx_slot_start(m, s, FX_STORM, MUX_FX_WEATHER)) return;
-    fx_set_aurora_mode(s->fx, f->fx_aurora);
+    if (!s->fx && !mux_fx_slot_start(m, s, FX_STORM, MUX_FX_WEATHER)) return;
     fx_set_level(s->fx, f->sky.rain);
     fx_set_wind(s->fx, f->sky.wind);
     m->dirty = true;

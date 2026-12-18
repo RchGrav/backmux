@@ -25,8 +25,8 @@ const char backmux_config_usage[] =
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,\n"
     "          fx-drain manual|overflow|open, fx-life on|off,\n"
-    "          fx-aurora auto|on|off, fx-location auto|off|LAT,LON,\n"
-    "          fx-bg #RRGGBB, record-compositor on|off\n";
+    "          fx-location auto|off|LAT,LON, fx-bg #RRGGBB,\n"
+    "          record-compositor on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 
@@ -299,15 +299,6 @@ static int parse_fx_life_value(int argc, char **argv, char *out, size_t n, FILE 
     return parse_one_of("fx-life", "on", "off", argc, argv, out, n, diagnostics);
 }
 
-static int parse_fx_aurora_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
-    if (argc != 1 || (strcmp(argv[0], "auto") && strcmp(argv[0], "on") && strcmp(argv[0], "off"))) {
-        fprintf(diagnostics, "backmux: error: fx-aurora is auto, on or off\n");
-        return -1;
-    }
-    snprintf(out, n, "%s", argv[0]);
-    return 0;
-}
-
 /* The terminal's background as #RRGGBB, saved as given with the #. */
 static int parse_fx_bg_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     const char *v = argc == 1 ? argv[0] : "";
@@ -444,8 +435,6 @@ static const struct config_setting settings[] = {
     {"fx-flow", parse_fx_flow_value, "fx-flow is unset: rainwater flows across panes in the zone (zone)"},
     {"fx-drain", parse_fx_drain_value, "fx-drain is unset: water drains manually when DRAIN is opened (manual)"},
     {"fx-life", parse_fx_life_value, "fx-life is unset: natural wildlife inhabitants appear when conditions fit"},
-    {"fx-aurora", parse_fx_aurora_value,
-     "fx-aurora is unset: horizontal aurora lights automatically at night from latitude and solar Kp (auto)"},
     {"fx-location", parse_location, "fx-location is unset: Weather estimates the location from the public IP address"},
     {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
     {"record-compositor", parse_record_compositor_value, "record-compositor is unset: full-GUI compositor capture (without effects overlay) is off"},
@@ -456,8 +445,8 @@ const struct config_setting *backmux_config_setting(const char *name) {
         name += 6;
         if (strcmp(name, "slide") && strcmp(name, "fx") && strcmp(name, "fx-speed") &&
             strcmp(name, "fx-weather") && strcmp(name, "fx-flow") && strcmp(name, "fx-drain") &&
-            strcmp(name, "fx-life") && strcmp(name, "fx-aurora") && strcmp(name, "fx-attach") &&
-            strcmp(name, "fx-detach") && strcmp(name, "fx-kill") && strcmp(name, "fx-tui")) return NULL;
+            strcmp(name, "fx-life") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
+            strcmp(name, "fx-kill") && strcmp(name, "fx-tui")) return NULL;
     }
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++)
         if (!strcmp(settings[i].name, name)) return &settings[i];

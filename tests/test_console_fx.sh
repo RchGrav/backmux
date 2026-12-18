@@ -50,7 +50,6 @@ if "$BM" config set fx-weather storm >/dev/null 2>&1; then fail "fx-weather acce
 if "$BM" config set fx-flow river >/dev/null 2>&1; then fail "fx-flow accepted invalid value"; fi
 if "$BM" config set fx-drain siphon >/dev/null 2>&1; then fail "fx-drain accepted invalid value"; fi
 if "$BM" config set fx-life fish >/dev/null 2>&1; then fail "fx-life accepted invalid value"; fi
-if "$BM" config set fx-aurora swipe >/dev/null 2>&1; then fail "fx-aurora accepted invalid value"; fi
 
 for flow in zone pane porous; do
   "$BM" config set fx-flow "$flow" >/dev/null || fail "fx-flow rejected $flow"
@@ -69,12 +68,6 @@ for life in off on; do
   [ "$("$BM" config get fx-life)" = "$life" ] || fail "fx-life readback $life"
 done
 "$BM" config unset fx-life >/dev/null
-
-for aur in auto on off; do
-  "$BM" config set fx-aurora "$aur" >/dev/null || fail "fx-aurora rejected $aur"
-  [ "$("$BM" config get fx-aurora)" = "$aur" ] || fail "fx-aurora readback $aur"
-done
-"$BM" config unset fx-aurora >/dev/null
 
 for point in 91,0 30,181 30 nan,42; do
   if "$BM" config set fx-location "$point" >/dev/null 2>&1; then fail "Accepted $point"; fi
@@ -151,7 +144,7 @@ if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wr
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
 "$BM" wait fxhost --since "$seq" --regex 'Active pane[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Active pane did not switch to ripple"; }
-for effect in storm fog breeze snow sand sun flock aurora Off ripple; do
+for effect in storm fog breeze snow sand sun flock Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
   "$BM" wait fxhost --since "$seq" --regex "Active pane[[:space:]]+$effect" --timeout 5000 >/dev/null ||
     fail "Active pane did not switch to $effect"
@@ -182,16 +175,6 @@ seq="$("$BM" send fxhost --seq --keys "Down Space")"
 seq="$("$BM" send fxhost --seq -k Space)"
 "$BM" wait fxhost --since "$seq" --regex 'Inhabitants[[:space:]]+On' --timeout 5000 >/dev/null || fail "Inhabitants On"
 [ "$("$BM" config get zone1-fx-life)" = "on" ] || fail "zone1-fx-life on not saved"
-
-seq="$("$BM" send fxhost --seq --keys "Down Right")"
-"$BM" wait fxhost --since "$seq" --regex 'Aurora[[:space:]]+On' --timeout 5000 >/dev/null || fail "Aurora On"
-[ "$("$BM" config get zone1-fx-aurora)" = "on" ] || fail "zone1-fx-aurora on not saved"
-seq="$("$BM" send fxhost --seq -k Right)"
-"$BM" wait fxhost --since "$seq" --regex 'Aurora[[:space:]]+Off' --timeout 5000 >/dev/null || fail "Aurora Off"
-[ "$("$BM" config get zone1-fx-aurora)" = "off" ] || fail "zone1-fx-aurora off not saved"
-seq="$("$BM" send fxhost --seq -k Right)"
-"$BM" wait fxhost --since "$seq" --regex 'Aurora[[:space:]]+Auto' --timeout 5000 >/dev/null || fail "Aurora Auto"
-[ "$("$BM" config get zone1-fx-aurora)" = "auto" ] || fail "zone1-fx-aurora auto not saved"
 
 seq="$("$BM" send fxhost --seq --keys "Down Left")"
 "$BM" wait fxhost --since "$seq" --match disintegrate --timeout 5000 >/dev/null || fail "missing disintegrate preview"

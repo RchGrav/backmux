@@ -1,6 +1,4 @@
-//! National Weather Service observations, active CAP alerts, hourly forecast
-//! fallback, and NOAA SWPC planetary K-index solar/geomagnetic activity.
-use super::alerts::{geomagnetic_latitude_deg, parse_alerts, parse_swpc_kp, Alert};
+//! National Weather Service observations, with the current forecast hour as fallback.
 use serde_json::Value;
 use std::time::Duration;
 
@@ -45,8 +43,6 @@ fn atmosphere(code: &str, windy: bool, p: &Value) -> Air {
         "tornado" => Air::Tornado,
         "hurricane" => Air::Hurricane,
         "tropical_storm" => Air::Tropical,
-        _ if has("ice_pellets") || has("hail") || has("small_hail") => Air::Sleet,
-        _ if has("freezing_rain") || has("freezing_drizzle") => Air::Ice,
         _ if has("fog_mist") || has("fog") => Air::Fog,
         _ if has("smoke") => Air::Smoke,
         _ if has("haze") => Air::Haze,
@@ -60,11 +56,7 @@ pub(super) struct Report {
     pub air: Air,
     pub cloud: f32,
     pub wind: f32,
-    pub gust: f32,
     pub rain: f32,
-    pub temp_c: Option<f32>,
-    pub kp: Option<f32>,
-    pub alert: Option<Alert>,
     pub snow: bool,
     pub thunder: bool,
     pub forecast: bool,
@@ -76,13 +68,9 @@ pub(super) struct Grid {
     station: String,
     hourly: String,
     until: i64,
-    alert: Option<Alert>,
-    alert_until: i64,
-    pub kp: Option<f32>,
-    kp_until: i64,
 }
 
-pub(super) fn timestamp(v: &Value) -> Option<i64> {
+fn timestamp(v: &Value) -> Option<i64> {
     let s = v.as_str()?;
     let seconds = crate::acp::records::parse_rfc3339_ms(s)? as i64 / 1000;
     if s.ends_with('Z') {
@@ -134,28 +122,6 @@ fn rain_intensity(p: &Value, forecast: bool, wet: bool) -> f32 {
     }
 }
 
-fn parse_temperature_c(p: &Value, forecast: bool) -> Option<f32> {
-    let c = if forecast {
-        let val = p["temperature"].as_f64()?;
-        if p["temperatureUnit"].as_str() == Some("C") {
-            val
-        } else {
-            (val - 32.0) * (5.0 / 9.0)
-        }
-    } else {
-        let val = p["temperature"]["value"].as_f64()?;
-        if p["temperature"]["unitCode"]
-            .as_str()
-            .is_some_and(|u| u.ends_with("degF"))
-        {
-            (val - 32.0) * (5.0 / 9.0)
-        } else {
-            val
-        }
-    } as f32;
-    (c.is_finite() && (-85.0..=65.0).contains(&c)).then_some(c)
-}
-
 fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
     let expires = if forecast {
         if timestamp(&p["startTime"])? > now {
@@ -181,15 +147,7 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         .next()?;
     let windy = code.starts_with("wind_");
     let code = code.strip_prefix("wind_").unwrap_or(code);
-    let mut air = atmosphere(code, windy, p);
-    let temp_c = parse_temperature_c(p, forecast);
-    if air == Air::Normal {
-        if temp_c.is_some_and(|t| t >= 35.0) {
-            air = Air::Heat;
-        } else if temp_c.is_some_and(|t| t <= -12.0) {
-            air = Air::Cold;
-        }
-    }
+    let air = atmosphere(code, windy, p);
     let storm_icon = code.starts_with("tsra");
     let thunder = storm_icon
         && (!forecast
@@ -204,7 +162,7 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         || code.starts_with("rain")
         || matches!(
             code,
-            "fzra" | "snow_fzra" | "sleet" | "rain_sleet" | "hurricane" | "tropical_storm" | "tornado"
+            "fzra" | "snow_fzra" | "hurricane" | "tropical_storm" | "tornado"
         );
     let cloud = match code {
         "skc" | "hot" | "cold" => 0.,
@@ -216,7 +174,7 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         "rain_showers" | "tsra_sct" => 0.72,
         _ => 1.,
     };
-    let (speed, gust_kmh, angle) = if forecast {
+    let (speed, angle) = if forecast {
         let compass = [
             "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
             "NW", "NNW",
@@ -231,31 +189,21 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
             .split_whitespace()
             .filter_map(|v| v.parse::<f32>().ok());
         let (sum, count) = speeds.fold((0., 0), |(s, n), v| (s + v, n + 1));
-        let kmh = sum * 1.60934 / count.max(1) as f32;
-        let gust = p["windGust"]
-            .as_str()
-            .and_then(|s| s.split_whitespace().find_map(|v| v.parse::<f32>().ok()))
-            .map_or(kmh, |mph| mph * 1.60934);
-        (kmh, gust, direction as f32 * 22.5)
+        (sum * 1.60934 / count.max(1) as f32, direction as f32 * 22.5)
     } else {
-        let unit_factor = |u: Option<&str>| match u {
+        let speed = p["windSpeed"]["value"].as_f64().unwrap_or_default() as f32;
+        let factor = match p["windSpeed"]["unitCode"].as_str() {
             Some("wmoUnit:m_s-1") => 3.6,
             Some("wmoUnit:kt") => 1.852,
             _ => 1.,
         };
-        let speed = p["windSpeed"]["value"].as_f64().unwrap_or_default() as f32
-            * unit_factor(p["windSpeed"]["unitCode"].as_str());
-        let gust = p["windGust"]["value"].as_f64().unwrap_or_default() as f32
-            * unit_factor(p["windGust"]["unitCode"].as_str());
         (
-            speed,
-            gust.max(speed),
+            speed * factor,
             p["windDirection"]["value"].as_f64().unwrap_or_default() as f32,
         )
     };
     // NWS reports where wind comes from. Positive screen x is east.
     let wind = (-angle.to_radians().sin() * speed / 40.).clamp(-1., 1.);
-    let gust = (gust_kmh / 60.).clamp(0., 1.);
     let rain = match air {
         Air::Hurricane | Air::Tornado => 1.,
         Air::Tropical => 0.88,
@@ -265,11 +213,7 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         air,
         cloud,
         wind,
-        gust,
         rain,
-        temp_c,
-        kp: None,
-        alert: None,
         snow,
         thunder,
         forecast,
@@ -277,25 +221,23 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
     })
 }
 
-pub(super) fn fetch(point: &str, coords: (f64, f64), grid: &mut Grid, now: i64) -> Option<Report> {
+pub(super) fn fetch(point: &str, grid: &mut Grid, now: i64) -> Option<Report> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(8)))
         .build()
         .into();
     let get = |url: &str| -> Option<Value> {
-        let allowed = url.starts_with("https://api.weather.gov/")
-            || url == "https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json";
-        if !allowed {
+        if !url.starts_with("https://api.weather.gov/") {
             return None;
         }
         agent
             .get(url)
             .header(
                 "User-Agent",
-                "Backmux/0.6.7 (https://github.com/RchGrav/backmux)",
+                "Backmux/0.6.3 (https://github.com/RchGrav/backmux)",
             )
-            .header("Accept", "application/geo+json, application/json")
+            .header("Accept", "application/geo+json")
             .call()
             .ok()?
             .body_mut()
@@ -304,17 +246,6 @@ pub(super) fn fetch(point: &str, coords: (f64, f64), grid: &mut Grid, now: i64) 
             .read_json()
             .ok()
     };
-
-    // NOAA SWPC planetary K-index is global and applies even outside US NWS station grids.
-    if grid.kp_until <= now && geomagnetic_latitude_deg(coords.0, coords.1).abs() >= 44.0 {
-        if let Some(v) = get("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json") {
-            grid.kp = parse_swpc_kp(&v).or(grid.kp);
-            grid.kp_until = now + 1800;
-        } else {
-            grid.kp_until = now + 600;
-        }
-    }
-
     if grid.until <= now {
         let data = get(&format!("https://api.weather.gov/points/{point}"))?;
         let p = &data["properties"];
@@ -330,20 +261,6 @@ pub(super) fn fetch(point: &str, coords: (f64, f64), grid: &mut Grid, now: i64) 
             .unwrap_or_default();
         grid.until = now + if grid.station.is_empty() { 900 } else { 86400 };
     }
-
-    if grid.alert_until <= now {
-        let alert_url = format!(
-            "https://api.weather.gov/alerts/active?point={:.4},{:.4}",
-            coords.0, coords.1
-        );
-        if let Some(v) = get(&alert_url) {
-            grid.alert = parse_alerts(&v, now);
-            grid.alert_until = now + 180;
-        } else {
-            grid.alert_until = now + 120;
-        }
-    }
-
     let observed = (!grid.station.is_empty())
         .then(|| {
             let url = format!(
@@ -353,15 +270,7 @@ pub(super) fn fetch(point: &str, coords: (f64, f64), grid: &mut Grid, now: i64) 
             get(&url).and_then(|v| parse(&v["properties"], now, false))
         })
         .flatten();
-    let mut report = select(observed, now, || get(&grid.hourly))?;
-    report.alert = grid.alert;
-    report.kp = grid.kp;
-    if report.air == Air::Normal {
-        if let Some(hint) = report.alert.and_then(|a| a.air_hint) {
-            report.air = hint;
-        }
-    }
-    Some(report)
+    select(observed, now, || get(&grid.hourly))
 }
 
 // A station may be miles away and reporting the previous hour. Only
@@ -391,30 +300,22 @@ fn select(
 mod tests {
     use super::*;
     #[test]
-    fn rain_strength_direction_temperature_and_gusts() {
+    fn rain_strength_and_direction() {
         for (angle, side) in [(90, -1.), (270, 1.), (0, 0.), (180, 0.)] {
             for (kind, level) in [("light", 0.2), ("moderate", 0.55), ("heavy", 1.)] {
                 let p = serde_json::json!({"timestamp":"2026-01-01T12:00:00Z","icon":"/night/rain",
                 "windDirection":{"value":angle},"windSpeed":{"value":20},
-                "windGust":{"value":45,"unitCode":"wmoUnit:km_h-1"},
-                "temperature":{"value":-3.5,"unitCode":"wmoUnit:degC"},
                 "presentWeather":[{"weather":"rain","intensity":kind}]});
                 let r = parse(&p, timestamp(&p["timestamp"]).unwrap(), false).unwrap();
                 assert!((r.wind - side * 0.5).abs() < 0.001);
-                assert!((r.gust - 0.75).abs() < 0.001);
-                assert_eq!(r.temp_c, Some(-3.5));
                 assert_eq!(r.rain, level);
             }
         }
         let p = serde_json::json!({"shortForecast":"Light Rain","windDirection":"W",
-        "windSpeed":"5 to 15 mph","windGust":"30 mph",
-        "temperature":50,"temperatureUnit":"F",
-        "startTime":"2026-01-01T12:00:00Z",
+        "windSpeed":"5 to 15 mph","startTime":"2026-01-01T12:00:00Z",
         "endTime":"2026-01-01T13:00:00Z","icon":"/day/rain,90"});
         let r = parse(&p, timestamp(&p["startTime"]).unwrap(), true).unwrap();
         assert_eq!(r.rain, 0.2);
-        assert!((r.temp_c.unwrap() - 10.0).abs() < 0.01);
-        assert!(r.gust > 0.75);
         assert!((r.wind - 0.402).abs() < 0.001);
     }
     #[test]
@@ -449,7 +350,7 @@ mod tests {
     #[ignore = "requires the NWS service"]
     fn live() {
         let now = unsafe { libc::time(std::ptr::null_mut()) } as i64;
-        let r = fetch("38.8977,-77.0365", (38.8977, -77.0365), &mut Grid::default(), now).unwrap();
+        let r = fetch("38.8977,-77.0365", &mut Grid::default(), now).unwrap();
         eprintln!("{r:?}");
     }
 }

@@ -88,10 +88,6 @@ static struct fx_rgb cell_kind_color(uint8_t kind, uint8_t tone, const struct fx
     case BM_CELL_MIST:      return fx_lerp((struct fx_rgb){124, 142, 164}, (struct fx_rgb){204, 218, 232}, t);
     case BM_CELL_DUST_MOTE: return fx_lerp((struct fx_rgb){132, 102, 68}, (struct fx_rgb){218, 178, 118}, t);
     case BM_CELL_FUNNEL:    return fx_lerp((struct fx_rgb){84, 98, 94}, (struct fx_rgb){176, 192, 186}, t);
-    case BM_CELL_CRICKET:   return fx_lerp((struct fx_rgb){108, 138, 72}, (struct fx_rgb){186, 222, 124}, t);
-    case BM_CELL_CARDINAL:  return fx_lerp((struct fx_rgb){168, 34, 42}, (struct fx_rgb){246, 64, 72}, t);
-    case BM_CELL_OWL:       return fx_lerp((struct fx_rgb){132, 108, 82}, (struct fx_rgb){224, 194, 142}, t);
-    case BM_CELL_SNAIL:     return fx_lerp((struct fx_rgb){128, 114, 92}, (struct fx_rgb){206, 186, 148}, t);
     default:                return fx_lerp(default_ramp[0], default_ramp[1], t);
     }
 }

@@ -1,7 +1,6 @@
 /* tests/fx_test.c - unit tests for console visual effects. */
 #include "fx.h"
 #include <assert.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -486,6 +485,7 @@ static void test_glyph_pixels(void) {
 static void test_splash_source(void) {
     struct backmux_snapshot in = make_snap(2, 8, ' ');
     in.cells[9].attrs = BACKMUX_ATTR_REVERSE;
+    int splashes = 0;
     for (int i = 0; i < 64; i++) {
         struct fx *f = fx_new(FX_STORM, 73u + i * 1234567u);
         fx_start(f, 0);
@@ -494,11 +494,12 @@ static void test_splash_source(void) {
         free(out.cells);
         int layer = i % 3;
         bool full = i % 2;
-        float expected = layer == 0 ? 0.125f : layer == 1 ? 0.5f : 1.0f;
         float volume = fx_test_impact(f, &in, layer, full);
-        assert(fabsf(volume - expected) < 1e-4f);
+        if (layer < 2 || full) assert(volume == 0);
+        else if (volume > 0) splashes++;
         fx_free(f);
     }
+    assert(splashes > 0 && splashes < 11);
     free(in.cells);
 }
 
@@ -573,6 +574,7 @@ int main(void) {
     test_names();
     test_self_ending(FX_CRT_ON);
     test_self_ending(FX_DECRYPT);
+    test_self_ending(FX_AURORA);
     test_self_ending(FX_DUST);
     test_transition(FX_CRT_OFF, false);
     test_transition(FX_MELT, false);

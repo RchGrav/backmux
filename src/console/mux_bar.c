@@ -130,16 +130,6 @@ static void draw_bar(struct mux *m, bool try_drain) {
         mux_key_label(m->prefix, key);
         b = ITEM(1, 11, &ST_WIN_CUR, BA_NONE);
         snprintf(b->full, sizeof(b->full), "%s /: agents and setup", key);
-    } else if (m->fx && m->fx->fx_enabled && m->fx->fx_weather &&
-               m->fx->sky.alert_level > 0 && m->fx->sky.alert_event[0]) {
-        uint8_t lv = m->fx->sky.alert_level;
-        const struct comp_style *ast =
-            lv >= BM_ALERT_WARNING ? &ST_ALERT_WARN : lv == BM_ALERT_WATCH ? &ST_ALERT_WATCH : &ST_ALERT_ADV;
-        int arank = lv >= BM_ALERT_WARNING ? 7 : 4;
-        b = ITEM(1, arank, ast, BA_ALERT);
-        b->brief_rank = arank - 1;
-        snprintf(b->full, sizeof(b->full), " ! %.30s ", m->fx->sky.alert_event);
-        snprintf(b->brief, sizeof(b->brief), " ! %.12s ", m->fx->sky.alert_event);
     }
     if (m->recording_bytes) {
         char size[24];
@@ -269,10 +259,6 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
     case BA_DRAIN:
         for (int i = 0; i < m->nhits; i++)
             if (m->hits[i].act == BA_DRAIN) mux_fx_drain(m, m->hits[i].x0, true);
-        return;
-    case BA_ALERT:
-        if (m->fl == FL_FX) m->fl = FL_NONE;
-        else mux_fx_menu_open(m, false);
         return;
     case BA_TTY: case BA_SCROLL: case BA_ENDED:
         m->fl = FL_NONE;

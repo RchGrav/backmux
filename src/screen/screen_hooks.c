@@ -198,32 +198,6 @@ void backmux_screen_set_hooks(struct backmux_screen *s, const struct backmux_scr
     vterm_screen_set_callbacks(s->vs, hooks ? &s->hooks_callbacks : &backmux_screen_callbacks, s);
 }
 
-/* Resolve one 256-color palette index to Backmux's default 24-bit RGB. */
-void backmux_palette_rgb(uint8_t idx, uint8_t rgb[3]) {
-    static const uint8_t ansi[16][3] = {
-        {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},
-        {0x24, 0x72, 0xc8}, {0xbc, 0x3f, 0xbc}, {0x11, 0xa8, 0xcd}, {0xe5, 0xe5, 0xe5},
-        {0x66, 0x66, 0x66}, {0xf1, 0x4c, 0x4c}, {0x23, 0xd1, 0x8b}, {0xf5, 0xf5, 0x43},
-        {0x3b, 0x8e, 0xea}, {0xd6, 0x70, 0xd6}, {0x29, 0xb8, 0xdb}, {0xff, 0xff, 0xff},
-    };
-    static const uint8_t ramp6[6] = {0x00, 0x33, 0x66, 0x99, 0xcc, 0xff};
-    static const uint8_t ramp24[24] = {
-        0x00, 0x0b, 0x16, 0x21, 0x2c, 0x37, 0x42, 0x4d, 0x58, 0x63, 0x6e, 0x79,
-        0x85, 0x90, 0x9b, 0xa6, 0xb1, 0xbc, 0xc7, 0xd2, 0xdd, 0xe8, 0xf3, 0xff,
-    };
-    if (idx < 16) {
-        memcpy(rgb, ansi[idx], 3);
-    } else if (idx < 232) {
-        unsigned v = (unsigned)(idx - 16);
-        rgb[0] = ramp6[v / 36];
-        rgb[1] = ramp6[(v / 6) % 6];
-        rgb[2] = ramp6[v % 6];
-    } else {
-        uint8_t g = ramp24[idx - 232];
-        rgb[0] = rgb[1] = rgb[2] = g;
-    }
-}
-
 /* The colours the terminal draws with: what a recording names as its theme. */
 void backmux_screen_palette(const struct backmux_screen *s, uint8_t fg[3], uint8_t bg[3], uint8_t palette[256][3]) {
     VTermColor f, b;

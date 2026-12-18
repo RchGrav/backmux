@@ -310,18 +310,11 @@ int backmux_log_archive_tty(const char *path, const char *title, bool follow, bo
                 v.following = false;
                 key = VIEWER_KEY_TOGGLE;
             }
-            if (!v.help && key == VIEWER_KEY_DOWN && ch && v.reader) {
-                uint64_t run_id = 0, line_id = 0;
+            if (!v.help && key == VIEWER_KEY_DOWN && ch && v.reader && v.has_selection) {
                 th_line_info info;
-                if (v.has_selection && th_get_line_version(v.reader, v.selected, TH_NO_TIME, &info) == TH_OK) {
-                    run_id = info.run_id;
-                    line_id = v.selected;
-                } else if (!v.has_selection && th_reader_run_count(v.reader, &run_id) == TH_OK && run_id > 0) {
-                    line_id = 0;
-                }
-                if (run_id > 0) {
+                if (th_get_line_version(v.reader, v.selected, TH_NO_TIME, &info) == TH_OK) {
                     viewer_raw_terminal_leave(&raw);
-                    v.rejected = events->play(archive, run_id, line_id) != 0;
+                    v.rejected = events->play(archive, info.run_id, v.selected) != 0;
                     if (viewer_raw_terminal_enter(&raw) != 0) { rc = -1; break; }
                 }
                 key = VIEWER_KEY_NONE;

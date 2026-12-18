@@ -65,7 +65,6 @@ struct mux_fx {
     bool fx_life;    /* fx-life: on|off (default on) */
     int fx_flow;     /* fx-flow: BM_FLOW_ZONE|BM_FLOW_PANE|BM_FLOW_POROUS */
     int fx_drain;    /* fx-drain: BM_DRAIN_MANUAL|BM_DRAIN_OVERFLOW|BM_DRAIN_OPEN */
-    int fx_aurora;   /* fx-aurora: BM_AURORA_AUTO|BM_AURORA_ON|BM_AURORA_OFF */
 
     int zone;
     struct mux_fx_zone zones[MUX_ZONES];
@@ -148,8 +147,6 @@ int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now);
 void mux_fx_set_speed(struct mux *m, int percent, bool save);
 void mux_fx_set_flow(struct mux *m, int flow_mode, bool save);
 void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save);
-void mux_fx_set_aurora_mode(struct mux *m, int aurora_mode, bool save);
-void mux_fx_sync_world_aurora(struct mux *m);
 bool mux_fx_has_storm(const struct mux *m);
 bool mux_fx_drain(struct mux *m, int left, bool toggle);
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]);
