@@ -10,8 +10,35 @@ pub(super) const CELL_SPARROW: u8 = 5;
 const PORT: u8 = 11;
 const STARBOARD: u8 = 12;
 
+#[derive(Clone, Copy)]
+pub(super) enum Sparrow {
+    Absent,
+    Ground { x: f32, y: f32 },
+    Flying { x: f32, y: f32, dir: f32, tick: u32 },
+}
+
 impl Scene {
+    pub(super) fn startle_sparrow(&mut self, col: f32, row: f32) {
+        let Sparrow::Ground { x, y } = self.sparrow else {
+            return;
+        };
+        let (dx, dy) = (x - col, y - row);
+        if dx * dx + dy * dy < 36. * 36. {
+            let dir = if dx >= 0. { 1. } else { -1. };
+            self.sparrow = Sparrow::Flying {
+                x,
+                y,
+                dir,
+                tick: self.tick,
+            };
+        }
+    }
+
     pub(super) fn draw_wildlife(&mut self, mask: &[u8], t: f32) {
+        // Only a visible bird on the ground can react to the next key.
+        if matches!(self.sparrow, Sparrow::Ground { .. }) {
+            self.sparrow = Sparrow::Absent;
+        }
         if !self.life || self.sky.thunder != 0 || self.w < 24 || self.h < 16 {
             return;
         }
@@ -78,7 +105,7 @@ impl Scene {
             && self.sky.wind.abs() < 0.6
             && matches!(self.sky.air, Air::Normal | Air::Haze)
         {
-            self.draw_sparrows(mask, t);
+            self.draw_sparrow(mask);
         }
     }
 
@@ -173,14 +200,30 @@ impl Scene {
         }
     }
 
-    fn draw_sparrows(&mut self, mask: &[u8], t: f32) {
+    fn draw_sparrow(&mut self, mask: &[u8]) {
         let (cols, rows) = (self.w / 2, self.h / 4);
         if cols < 20 || rows < 8 {
             return;
         }
-        // Occasional ground visitor: present for ~18s, absent for ~14s so it feels natural.
-        let epoch = (t / 32.0).floor() as u32;
-        let local_t = t - epoch as f32 * 32.0;
+        // Each 32-second visit has one bird. Once it flies away, it stays
+        // off screen until the next visit, even if typing continues.
+        const VISIT_TICKS: u32 = 2000;
+        let epoch = self.tick / VISIT_TICKS;
+        let local_t = (self.tick % VISIT_TICKS) as f32 * 0.016;
+        if let Sparrow::Flying { x, y, dir, tick } = self.sparrow {
+            if tick / VISIT_TICKS == epoch {
+                let dt = (self.tick - tick) as f32 * 0.016;
+                self.paint_sparrow(
+                    mask,
+                    x + dir * dt * 22.,
+                    y - dt * (dt * 28. + 12.),
+                    dir,
+                    false,
+                );
+                return;
+            }
+            self.sparrow = Sparrow::Absent;
+        }
         if local_t > 18.5 {
             return;
         }
@@ -190,43 +233,34 @@ impl Scene {
         let hop_frac = (local_t * 1.15) - hop_idx;
         let dir = if (id >> 12) & 1 == 0 { 1. } else { -1. };
 
-        // Pause most beats to peck; hop every third beat along the ground!
-        let hopping = (hop_idx as i32 % 3) == 1 && hop_frac < 0.55;
+        // Hold the landing position for the rest of the beat.
+        let hop_beat = hop_idx as i32 % 3 == 1;
+        let hopping = hop_beat && hop_frac < 0.55;
         let completed_hops = ((hop_idx as i32 + 1) / 3) as f32;
-        let hop_prog = if hopping { hop_frac / 0.55 } else { 0. };
-        let mut bx =
-            (home_x + dir * (completed_hops + hop_prog) * 3.0).clamp(4., self.w as f32 - 5.);
-        let mut by = self.h as f32
-            - 1.2
-            - if hopping {
-                2.4 * (hop_prog * std::f32::consts::PI).sin()
-            } else {
-                0.
-            };
-
-        // Flutter upward into the sky if a keystroke recently disturbed nearby!
-        if self.disturb_tick > 0 && self.tick >= self.disturb_tick {
-            let dt = (self.tick - self.disturb_tick) as f32 * 0.016;
-            let dist_x = (bx - self.disturb_x as f32).abs();
-            if dt < 2.2 && dist_x < 36. {
-                let away = if bx >= self.disturb_x as f32 { 1. } else { -1. };
-                bx += away * dt * 22.;
-                by -= dt * dt * 28. + dt * 12.;
-            }
+        let hop_prog = if hop_beat {
+            (hop_frac / 0.55).min(1.)
+        } else {
+            0.
+        };
+        let x = (home_x + dir * (completed_hops + hop_prog) * 3.0).clamp(4., self.w as f32 - 5.);
+        let y = self.h as f32 - 1.2 - 2.4 * (hop_prog * std::f32::consts::PI).sin();
+        let pecking = !hopping && hop_frac > 0.65 && (hop_idx as i32 % 2 == 0);
+        if self.paint_sparrow(mask, x, y, dir, pecking) {
+            self.sparrow = Sparrow::Ground { x, y };
         }
+    }
 
+    fn paint_sparrow(&mut self, mask: &[u8], bx: f32, by: f32, dir: f32, pecking: bool) -> bool {
         let (cx, cy) = (bx.round() as i32, by.round() as i32);
         if cx < 2 || cy < 2 || cx >= self.w as i32 - 2 || cy >= self.h as i32 {
-            return;
+            return false;
         }
         let (col, row) = (cx as usize / 2, cy as usize / 4);
-        if !mask.is_empty() && mask[row * cols + col] != 0 {
-            return;
+        if !mask.is_empty() && mask[row * (self.w / 2) + col] != 0 {
+            return false;
         }
 
         let face = if dir >= 0. { 1 } else { -1 };
-        let pecking = !hopping && hop_frac > 0.65 && (hop_idx as i32 % 2 == 0);
-        // Body + tail + head/beak (4 Braille dots, tone < 250).
         self.dot_kind(cx, cy, 205, CELL_SPARROW);
         self.dot_kind(cx - face, cy - 1, 185, CELL_SPARROW);
         if pecking {
@@ -234,13 +268,58 @@ impl Scene {
         } else {
             self.dot_kind(cx + face, cy - 1, 225, CELL_SPARROW);
         }
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{bm_scene_create, SUN};
+    use super::super::{bm_scene_create, bm_scene_disturb, SUN};
     use super::*;
+
+    #[test]
+    fn typing_does_not_restart_a_sparrows_flight() {
+        let scene = || {
+            let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 42)) };
+            s.size(160, 96);
+            s.advance(&[], 1);
+            s
+        };
+        let (mut calm, mut far, mut once, mut repeated) = (scene(), scene(), scene(), scene());
+        let bird = |s: &Scene| s.cells.iter().position(|c| c.kind == CELL_SPARROW);
+        let col = (bird(&calm).unwrap() % 80) as i32;
+        bm_scene_disturb(&mut once, 23, col);
+        for _ in 0..180 {
+            bm_scene_disturb(&mut repeated, 23, col);
+            bm_scene_disturb(&mut far, 0, col);
+            for s in [&mut calm, &mut far, &mut once, &mut repeated] {
+                s.advance(&[], 1);
+            }
+            assert_eq!(repeated.cells, once.cells);
+            assert_eq!(far.cells, calm.cells);
+        }
+        assert!(bird(&calm).is_some());
+        assert!(bird(&once).is_none());
+        once.advance(&[], 1820);
+        assert!(bird(&once).is_some());
+    }
+
+    #[test]
+    fn sparrow_keeps_its_landing_position_between_hops() {
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 42)) };
+        s.size(160, 96);
+        let mut position = |steps| {
+            s.advance(&[], steps);
+            let Sparrow::Ground { x, .. } = s.sparrow else {
+                panic!("expected a sparrow on the ground");
+            };
+            x
+        };
+        let start = position(1);
+        let landed = position(90);
+        assert!((landed - start).abs() > 2.9);
+        assert_eq!(position(30), landed);
+    }
 
     #[test]
     fn navigation_lights_only_cross_clear_night_skies() {

@@ -39,9 +39,8 @@ struct Scene {
     birds: Vec<boids::Boid>,
     leaves: Vec<air::Leaf>,
     life: bool,
-    disturb_tick: u32,
-    disturb_x: i32,
-    disturb_y: i32,
+    sand_source: Option<(usize, usize)>,
+    sparrow: wildlife::Sparrow,
 }
 
 pub(super) fn hash(mut x: u32) -> u32 {
@@ -190,13 +189,7 @@ impl Scene {
             (w / 100).clamp(1, 10)
         };
         let origin = (0.5 + 0.38 * (time * 0.62).sin()) * w as f32;
-        let source = if sand && self.disturb_tick != 0 {
-            let x = (self.disturb_x as usize).min(w - 1);
-            let y = (self.disturb_y as usize).min(h - 1);
-            Some((x, y))
-        } else {
-            None
-        };
+        let source = self.sand_source.map(|(x, y)| (x.min(w - 1), y.min(h - 1)));
         for _ in 0..amount {
             let x = if let Some((x, _)) = source {
                 (x + self.random() % 5).saturating_sub(2).min(w - 1)
@@ -356,9 +349,12 @@ extern "C" fn bm_scene_set_life(s: &mut Scene, enabled: bool) {
 
 #[no_mangle]
 extern "C" fn bm_scene_disturb(s: &mut Scene, row: i32, col: i32) {
-    s.disturb_tick = s.tick.max(1);
-    s.disturb_x = col * 2 + 1;
-    s.disturb_y = row * 4 + 2;
+    let (x, y) = (col * 2 + 1, row * 4 + 2);
+    if s.kind == SAND {
+        s.sand_source = Some((x as usize, y as usize));
+    } else {
+        s.startle_sparrow(x as f32, y as f32);
+    }
 }
 
 #[no_mangle]
@@ -375,9 +371,8 @@ extern "C" fn bm_scene_create(kind: i32, seed: u32) -> *mut Scene {
         birds: vec![],
         leaves: vec![],
         life: true,
-        disturb_tick: 0,
-        disturb_x: 0,
-        disturb_y: 0,
+        sand_source: None,
+        sparrow: wildlife::Sparrow::Absent,
     }))
 }
 
