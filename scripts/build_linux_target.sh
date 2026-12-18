@@ -74,12 +74,15 @@ esac
 
 if [[ $rust_arch == mipsel ]]; then
   # Rust distributes no standard library for this target. Build it from rust-src.
-  nightly=nightly-2025-06-26
+  nightly=nightly-2026-06-15
   if ! rustup run "$nightly" rustc --version >/dev/null 2>&1; then
     rustup toolchain install "$nightly" --profile minimal --component rust-src --no-self-update
   fi
   cargo="cargo +$nightly"
   cargo_flags='-Z build-std=std,panic_abort -Z build-std-features='
+  cargo "+$nightly" metadata --locked --format-version 1 --filter-platform "$rust_target" |
+    python3 scripts/mips_monty.py "$compiler_dir"
+  cargo_flags+=" --config $compiler_dir/config.toml"
 elif [[ -n $rust_target ]]; then
   rustup target add "$rust_target"
 fi

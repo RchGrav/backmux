@@ -39,6 +39,9 @@ glibc packages and uses installed cross-compilers for the other glibc targets.
 Install Zig 0.13.0 for the musl packages. The release script uses Rustup to
 install matching Rust targets. The MIPS build compiles the standard library
 from a pinned nightly toolchain because Rust does not distribute that target.
+Install Python 3 for the MIPS build. The build uses a temporary copy of
+Monty 1.7.0 with a OnceLock hash cache because MIPS32 lacks 64-bit atomics.
+The override leaves the Cargo registry and builds for other platforms unchanged.
 Install QEMU user-mode emulators to run cross-built binaries before packaging.
 
 Run `scripts/linux.sh release` to build Linux archives in a container with
