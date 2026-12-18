@@ -134,6 +134,37 @@ The glyph XOR stream was byte-identical for all four input sizes. The attributes
 This establishes that motion detection can use a separate view of this redraw.
 It leaves open how to store an inferred region and recover the evicted content without altering playback.
 
+### Recognize an existing region across soft wraps
+
+The [similarity trial](../experiments/terminal-history/similarity.rs) uses 32 logical log lines with three changing serial numbers per line.
+The old layout wraps at 17 columns. The new layout wraps at 23 columns after a three-line scroll.
+The fixture supplies the region and continuation flags. It joins soft wraps without adding spaces and preserves hard breaks.
+
+On these unwrapped rows, libth reported seven overlapping rectangles for four-row batches, four for eight-row batches and one for all 32 rows.
+Every rectangle had the same three-line displacement.
+
+The [log filter](../crates/libth/src/search/profile.rs) compares up to 64 distinct lowercase ASCII alphanumeric terms using a Dice threshold of 0.45.
+It ignores single-character terms and word order. The test also tries a 32-bit hash of ordered samples.
+Each sample takes the first non-whitespace byte from one interval of the logical line and includes its offset.
+Empty intervals contribute nothing.
+
+| Candidate test | Pairs proposed | Exact matches | Nanoseconds per line on one run |
+|---|---:|---:|---:|
+| Log filter word profile | 1,024 | 29 | 141 |
+| 4 intervals | 102 | 29 | 11 |
+| 8 intervals | 29 | 29 | 22 |
+| 12 intervals | 102 | 29 | 33 |
+| 16 intervals | 29 | 29 | 45 |
+
+Times cover profile construction or sample selection and hashing after unwrapping. They exclude matching, verification and region discovery.
+The median covers seven runs of 256 passes over the old lines. Sample placement affected which serial digits contributed.
+Eight intervals worked for this fixture. The best sample count for other layouts remains unknown.
+
+The trial retains the previous logical lines across batches. It needs two unique exact matches with a consistent nonzero displacement.
+It checks the entire overlap before accepting the shift. All 32 batch sizes recovered the shift in both directions.
+Mixed shifts, stationary text and repeated identical lines produced no decision.
+This ASCII trial tests continuity within known bounds. It leaves column discovery, incomplete lines at viewport edges and edited content open.
+
 ## Size comparisons
 
 The following trials use one in-memory [stream packet](../crates/libth/src/rec/stream/wire.rs) per payload.

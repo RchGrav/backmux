@@ -5,6 +5,7 @@ mod glyphs;
 mod playback;
 mod redraw;
 mod scroll;
+mod similarity;
 use address::Grid;
 use th::rec::recorder::{CellIn, Recorder};
 
@@ -196,6 +197,7 @@ fn main() {
     glyphs::run();
     color::run();
     scroll::run();
+    similarity::run();
     playback::run();
 }
 
