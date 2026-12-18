@@ -7,10 +7,10 @@
 
 Each workload in scripts/recorder_workloads.py runs in a terminal of each
 build at the same time, each build in its own scratch HOME. For each run
-the battery reports:
+the battery compares the following measurements.
 
-- Size: the recording's files when the run has ended: the archive
-  (.thst) and, for recording format 5, the screens beside it (.th5).
+- Size includes the complete THST timeline (.thst) and THK6 screen
+  recording (.th5) after exit.
 - Capture CPU: the processor time of the process that holds the terminal
   and records it (the broker), less the workload's own time, less the same
   for a baseline build of the same source that records nothing. The
@@ -18,17 +18,10 @@ the battery reports:
   child when the launching command exits, and wait4 reports all of the
   broker's time, its compression thread and the end of the recording
   included.
-- Checkpoints: at each checkpoint the battery reads the live screen (peek);
-  afterwards it reads the recording at that moment and compares the two.
-  A format 5 recording is read with libth's player (th_play_seek: a
-  keyframe, a difference and moves), compiled from this tree; a format 4
-  recording with the thst_text given by --thst-text.
-- Changes kept: of the values a workload's counter showed (WITNESS), how
-  many the recording can show. A format 5 recording is exported to HTML
-  and played by the page's own reader (crates/libth/web/reader.js, under
-  node) one move at a time, every move of every beat. A format 4 recording
-  is read with thst_text 64 times a second, twice its highest rate (32
-  screens a second), so every screen it stores is read.
+- Checkpoints compare the live screen with thst_text playback at the
+  same terminal size. Build target/release/examples/thst_text first.
+- Changes kept counts distinct workload counter values observed in the
+  exported HTML by the page reader under Node.js.
 
 The baseline builds are the same sources with the broker's call to
 backmux_recorder_open replaced by NULL. Without them, Capture CPU is the
@@ -43,7 +36,6 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -103,40 +95,6 @@ for (let k = Math.floor(head.from / BEAT); k * BEAT <= head.to; k++) {
     for (let i = 0; i < 2 * total; i++) look((k + (i + 0.5) / (2 * total)) * BEAT);
 }
 console.log([...seen].join('\n'));
-"""
-READER = r"""
-#include <stdio.h>
-#include <stdlib.h>
-#include "th_rec.h"
-/* th5_screens FILE SECONDS...: the origin, then each screen at that many
- * seconds after it, as "@@" and one line a row. */
-int main(int argc, char **argv) {
-    th_play *p = NULL;
-    uint64_t origin = 0, end = 0;
-    if (argc < 2 || th_play_open(argv[1], &p) != TH_OK || th_play_range(p, &origin, &end) != TH_OK) return 1;
-    printf("%llu %llu\n", (unsigned long long)origin, (unsigned long long)end);
-    for (int a = 2; a < argc; a++) {
-        th_play_screen sc;
-        if (th_play_seek(p, origin + (uint64_t)(atof(argv[a]) * 1e9), false) != TH_OK ||
-            th_play_get_screen(p, &sc) != TH_OK) return 2;
-        printf("@@\n");
-        for (uint16_t r = 0; r < sc.rows; r++) {
-            static char line[1 << 16];
-            int n = 0, last = 0;
-            for (uint16_t c = 0; c < sc.cols; c++) {
-                th_rec_cell cell;
-                if (th_play_get_cell(p, r, c, &cell) != TH_OK) return 3;
-                if (!cell.text_len) line[n++] = ' ';
-                for (size_t i = 0; i < cell.text_len && n < (int)sizeof(line) - 8; i++) line[n++] = (char)cell.text[i];
-                if (cell.text_len && !(cell.text_len == 1 && cell.text[0] == ' ')) last = n;
-            }
-            line[last] = 0;
-            puts(line);
-        }
-    }
-    th_play_close(p);
-    return 0;
-}
 """
 
 
@@ -202,73 +160,36 @@ def run_one(binary, workload, seconds, home, size):
             "files": files, "checks": checks, "witness": witness, "binary": binary, "env": env}
 
 
-def reader_binary(out):
-    path = out / "th5_screens"
-    if not path.exists():
-        source = out / "th5_screens.c"
-        source.write_text(READER)
-        lib = ROOT / "target/release/libth.a"
-        subprocess.run(["gcc", "-O2", "-I", str(ROOT / "crates/libth/include"), str(source), str(lib),
-                        "-lpthread", "-ldl", "-lm", "-o", str(path)], check=True)
-    return path
-
-
-def recorded_screens(result, size, out, thst_text):
-    """The recording's screen at each checkpoint's still moment."""
+def recorded_screens(result, size, thst_text):
+    """Read both representations with the same version of libth."""
     paths = result["files"].get("_paths", {})
-    if "thst" not in paths:
+    if "thst" not in paths or "th5" not in paths:
+        raise ValueError("Expected a complete terminal recording")
+    with open(paths["thst"], "rb") as archive:
+        if archive.read(10) != b"THST0001\x05\0":
+            raise ValueError("Unsupported recording format")
+    screens = []
+    for c in result["checks"]:
+        # The workload holds its screen for 250 ms after acknowledgement.
+        moment = "%.4f" % (c["ack_s"] + 0.1)
+        text = subprocess.check_output([thst_text, paths["thst"], moment,
+                                        "--size", "%dx%d" % size], text=True)
+        screens.append(lines_of(text.partition("\n")[2]))
+    return screens
+
+
+def changes_kept(result, name, size):
+    """Count distinct counter values in the exported player."""
+    pattern = WITNESS.get(name)
+    if not pattern:
         return None
-    # After the battery's acknowledgement the workload holds the screen
-    # still for HOLD (0.25 s); 0.1 s into that hold, the screen is the one
-    # the battery read.
-    moments = ["%.4f" % (c["ack_s"] + 0.1) for c in result["checks"]]
-    # The archive at each moment: lines of text laid out at the terminal's
-    # size, or (version 4) the screen. Its first line says which.
-    archive = []
-    for m in moments if thst_text else []:
-        text = subprocess.run([thst_text, paths["thst"], m, "--size", "%dx%d" % size], capture_output=True, text=True)
-        first, _, rest = text.stdout.partition("\n")
-        archive.append((" lines " in first, lines_of(rest)))
-    if "th5" in paths:
-        # Format 5: a screen from the .th5, lines of text from the archive.
-        # The reader fails on a file with no screen, as a console program's is.
-        text = subprocess.run([str(reader_binary(out)), paths["th5"], *moments], capture_output=True, text=True)
-        failed = ["(the player failed: %d)" % text.returncode] * len(moments)
-        screens = failed if text.returncode else [lines_of(s) for s in text.stdout.split("@@\n")[1:]]
-        return [a[1] if a[0] else s for a, s in zip(archive, screens)] if archive else screens
-    return [a[1] for a in archive] if archive else None
-
-
-def changes_kept(result, name, size, out, thst_text):
-    """How many of the counter values the workload showed the recording
-    can show; None where the workload has no counter or no reader runs."""
-    pattern, paths = WITNESS.get(name), result["files"].get("_paths", {})
-    if not pattern or "thst" not in paths:
-        return None
-    if "th5" in paths:
-        page = Path(paths["thst"]).with_suffix(".html")
-        exported = subprocess.run([result["binary"], "manager", "export", "wl", "html", str(page)],
-                                  env=result["env"], capture_output=True)
-        steps = subprocess.run(["node", "-e", STEPS, str(page), str(ROOT / "crates/libth/web"), pattern,
-                                str(size[0]), str(size[1])],
-                               capture_output=True, text=True) if exported.returncode == 0 else exported
-        if steps.returncode:
-            return None  # no page, or a page the reader cannot play
-        seen = set(steps.stdout.split())
-    elif thst_text:
-        regex = re.compile(pattern)
-
-        def at(moment):
-            text = subprocess.run([thst_text, paths["thst"], "%.5f" % moment, "--size", "%dx%d" % size],
-                                  capture_output=True, text=True).stdout
-            # thst_text drops the blanks at the end of a line; the page's
-            # reader keeps them, and a pattern may end in one.
-            return {m.group(1) for line in text.split("\n")[1:] for m in [regex.search(line + " ")] if m}
-
-        with ThreadPoolExecutor(16) as pool:
-            seen = set().union(*pool.map(at, [i / 64 for i in range(int(result["wall"] * 64) + 2)]))
-    else:
-        return None
+    paths = result["files"]["_paths"]
+    page = Path(paths["thst"]).with_suffix(".html")
+    subprocess.run([result["binary"], "manager", "export", "wl", "html", str(page)],
+                   env=result["env"], check=True)
+    steps = subprocess.check_output(["node", "-e", STEPS, str(page), str(ROOT / "crates/libth/web"),
+                                     pattern, str(size[0]), str(size[1])], text=True)
+    seen = set(steps.split())
     shown = set(result["witness"])
     return {"shown": len(shown), "kept": len(shown & seen)}
 
@@ -285,7 +206,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--build", action="append", required=True, help="LABEL=BINARY, a build that records")
     ap.add_argument("--baseline", action="append", help="LABEL=BINARY, the same source recording nothing")
-    ap.add_argument("--thst-text", help="thst_text that reads the format 4 build's archives")
+    ap.add_argument("--thst-text", default=ROOT / "target/release/examples/thst_text",
+                    help="Path to the current libth thst_text executable")
     ap.add_argument("--only", help="workloads to run, by name, separated by commas")
     ap.add_argument("--seconds", action="append", default=[], help="NAME=S, or S for every workload")
     ap.add_argument("--size", default="120x40")
@@ -326,16 +248,16 @@ def main():
             r = results[(label, False)]
             own = r["broker_cpu"] - r["workload_cpu"]
             b = results.get((label, True))
-            screens = recorded_screens(r, size, out, args.thst_text)
-            matched = None if screens is None else sum(
+            screens = recorded_screens(r, size, args.thst_text)
+            matched = sum(
                 1 for c, s in zip(r["checks"], screens) if c["live"] == s)
             entry[label] = {
                 "log": r["files"].get("log", 0), "thst": r["files"].get("thst", 0), "th5": r["files"].get("th5", 0),
                 "left_over": sorted(s for s in r["files"] if s.endswith(("tail", "closing"))),
                 "broker_cpu": own, "baseline_cpu": None if b is None else b["broker_cpu"] - b["workload_cpu"],
                 "checkpoints": len(r["checks"]), "matched": matched, "wall": r["wall"],
-                "changes": changes_kept(r, name, size, out, args.thst_text)}
-            if matched is not None and matched < len(r["checks"]):
+                "changes": changes_kept(r, name, size)}
+            if matched < len(r["checks"]):
                 for c, s in zip(r["checks"], screens):
                     if c["live"] != s:
                         entry[label].setdefault("first_mismatch", {"k": c["k"], "live": c["live"], "recorded": s})

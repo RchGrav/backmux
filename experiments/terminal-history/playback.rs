@@ -372,7 +372,7 @@ pub fn run() {
         let n = case.writes.len();
         for (label, batch, duration) in [
             ("per cell", 1, BEAT_NS * 2),
-            ("one group", n, BEAT_NS * 2),
+            ("atomic control", n, BEAT_NS * 2),
             ("short", 1, BEAT_NS / 4),
         ] {
             let path = out.join("fixture.th5");

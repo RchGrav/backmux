@@ -25,7 +25,7 @@ lines = re.findall(r'<script type="application/octet-stream" data-th-lines="(zst
 assert chunks or lines, "the page holds neither screens nor lines"
 assert len(lines) <= 1, "the page holds its lines more than once"
 for _, data in chunks:
-    assert base64.b64decode(data, validate=True)[:4] in (b"THK5", b"THK6")
+    assert base64.b64decode(data, validate=True)[:4] == b"THK6"
 for _, data in lines:
     base64.b64decode(data, validate=True)
 

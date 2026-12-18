@@ -7,6 +7,7 @@ mod playback;
 mod redraw;
 mod scroll;
 mod similarity;
+mod spin;
 use address::Grid;
 use th::rec::recorder::{CellIn, Recorder};
 
@@ -191,6 +192,13 @@ fn spinner() {
     println!("11 spinner replacements. Format 6 {baseline} bytes, experiment {trial} bytes.");
 }
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--spin")) {
+        let path = args.next().expect("recording path");
+        let expected = std::fs::read(args.next().expect("expected steps")).unwrap();
+        spin::verify(std::path::Path::new(&path), &expected);
+        return;
+    }
     address::run();
     check_cursor();
     spinner();
