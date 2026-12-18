@@ -65,6 +65,9 @@ recording.reconstruct(occurrence=page["matches"][0]["occurrence"])
 
 
 def discovery(client):
+    piped = json.loads(cli("bmux", "script.run", "-", '{"inputs":{"x":12}}',
+                           input='x = inputs["x"]\nprint(x)\nx * 2'))
+    assert piped["data"] == dict(value=24, stdout="12\n", calls=[]), piped
     methods = client.action("script.catalog")["data"]
     assert local("script.catalog") == methods
     actions = {a["name"]: a for a in methods["actions"]}
@@ -96,6 +99,7 @@ def waiting(client):
     target = cli("server", "-w", "--name", "scriptwait", "--", "sh", "-c",
                  'read x < "$1"; exit 37', "sh", str(gate))
     ref = client.action("process.observe", target=target)["data"]["execution"]
+    assert local("process.observe", target=target)["execution"] == ref
     source = 'wait(target=inputs["ref"], when={"timeout_ms": 15000})'
     request = dict(source=source, inputs={"ref": ref})
     job = client.action("script.run", **request, background=True, expect="accepted")["data"]["id"]
@@ -110,3 +114,4 @@ def waiting(client):
     result = local("script.resume", checkpoint=saved["checkpoint"])["value"]
     assert local("script.discard", checkpoint=saved["checkpoint"]) == {"discarded": True}
     assert result["execution"] == ref and result["exit_code"] == 37, result
+    assert local("wait", target=ref) == result

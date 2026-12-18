@@ -1,8 +1,8 @@
 # F · Embedded Python and persistent scripting
 
-**Recommendation.** Use Monty as a resumable client of the operation owners described in [D](D-API-design.md). A small read-only slice is ready for a host experiment. Reliable suspension across a mutating operation needs additional state outside the interpreter.
+The [native Monty client](../scripting.md#run-a-monty-script) now supports read-only operations and explicit checkpoints. The investigation below predates that implementation. Reliable suspension across a mutating operation needs additional state outside the interpreter.
 
-## What we established
+## Earlier experiments
 
 | Question | Result | Limit |
 | --- | --- | --- |
