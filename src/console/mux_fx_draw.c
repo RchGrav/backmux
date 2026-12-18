@@ -107,6 +107,8 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     bool local = s->role == MUX_FX_PANE;
     bool world = s == f->world || s == f->scene || s->role == MUX_FX_PREVIEW;
     struct bm_divider lines[MUX_VIEW_CELLS];
+    struct fx_rain_area areas[MUX_FX_SLOTS];
+    size_t nareas = 0;
     if (scoped) {
         if (world) {
             if (m->arows <= 0 || m->arows > rows) {
@@ -120,6 +122,17 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             for (int i = 0; !m->zoom && i < m->ndiv && count < MUX_VIEW_CELLS; i++) {
                 const struct mux_divider *d = &m->div[i];
                 lines[count++] = (struct bm_divider){d->at, d->from, d->to, d->across};
+            }
+            if (s == f->world) {
+                for (int k = 0; k < MUX_FX_SLOTS; k++) {
+                    struct mux_fx_slot *layer = &f->slots[k];
+                    if (layer->role != MUX_FX_PANE || !fx_is_water(layer->kind) || layer->kind == s->kind) continue;
+                    struct pane *p = find_pane_by_id(m, layer->pane_id);
+                    if (!p || p->cols <= 0 || p->rows <= 0) continue;
+                    areas[nareas++] = (struct fx_rain_area){p->row, p->col, p->rows, p->cols,
+                                                            layer->kind == FX_OCEAN ? layer->fx : NULL};
+                }
+                fx_rain_areas(s->fx, areas, nareas, false);
             }
             fx_world(s->fx, m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL,
                      s->role == MUX_FX_WEATHER ||
@@ -170,7 +183,9 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             terminal = &original;
         }
     }
-    if (s->kind == FX_STORM)
+    if (local && s->kind == FX_OCEAN)
+        fx_rain_areas(s->fx, NULL, 0, f->world->fx && f->world->kind == FX_STORM);
+    if (s->kind == FX_STORM || (s->kind == FX_OCEAN && nareas))
         fx_set_rain(s->fx, s->role == MUX_FX_WEATHER ? BM_RAIN_REPORT : f->fx_rain);
     fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain,
                        f->fx_life && (!f->world->fx || !terminal || fx_is_water(s->kind)));
@@ -189,6 +204,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     int rc = s->kind == FX_OCEAN ? fx_ocean_view(s->fx, in, &out, vnow)
            : terminal ? fx_draw_layer(s->fx, in, terminal, depth, &out, vnow)
                       : fx_draw(s->fx, in, under, &out, vnow);
+    if (s == f->world) fx_rain_areas(s->fx, NULL, 0, false);
     free(original.cells);
     if (rc != 0) {
         bool was_detach = !scoped && s->role == MUX_FX_DETACH;
@@ -264,14 +280,14 @@ void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
      * a selection. Copying still reads the pane's unmodified snapshot. */
     struct backmux_snapshot terminal = {0};
     bool local = false;
-    for (int i = 0; i < MUX_FX_SLOTS; i++) local |= f->slots[i].role == MUX_FX_PANE;
+    for (int i = 0; i < MUX_FX_SLOTS; i++) local |= f->slots[i].role == MUX_FX_PANE && !mux_fx_rain_on_sea(f, &f->slots[i]);
     if ((f->world->fx || local) && !take_or_clear(m, f->slots, MUX_FX_TOTAL, true, &terminal)) return;
     if (f->world->fx) apply_slot(m, f->world, true, want, &terminal, NULL);
     if (local) {
         const struct backmux_snapshot *back = &terminal;
         if (f->world->fx && take_or_clear(m, f->slots, MUX_FX_SLOTS, true, &frame)) back = &frame;
         for (int i = 0; i < MUX_FX_SLOTS; i++)
-            if (f->slots[i].role == MUX_FX_PANE)
+            if (f->slots[i].role == MUX_FX_PANE && !mux_fx_rain_on_sea(f, &f->slots[i]))
                 apply_slot(m, &f->slots[i], true, want, back, back == &terminal ? NULL : &terminal);
         if (back == &frame) free(frame.cells);
     }

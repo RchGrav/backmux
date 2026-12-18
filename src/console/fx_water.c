@@ -46,6 +46,24 @@ void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *so
             solid[i] = 0;
         else solid[i] = classify_cell(cell);
     }
+    if (f->ops != &fx_ocean_ops || !water->cover || (!f->rain_count && !f->receiving)) return;
+    // Only Storm can catch rain on dry text above the sea. A submerged
+    // prompt or a moving pane divider must never become an underwater wall.
+    for (int x = 0; x < f->cols; x++) {
+        int top = f->rows;
+        while (top && water->cover[(size_t)(top-1)*f->cols+x] > 32) top--;
+        for (int y = 0; y + 1 < top; y++) {
+            size_t i = (size_t)y*f->cols+x;
+            if ((f->borders && f->borders[i]) || !fx_has_text(&in->cells[i])) continue;
+            bool exposed = f->receiving;
+            for (size_t k=0; !exposed && k<f->rain_count; k++) {
+                const struct fx_rain_area *a = &f->rain_areas[k];
+                int r = y - f->view.y - a->row, c = x - f->view.x - a->col;
+                exposed = r >= 0 && r < a->rows && c >= 0 && c < a->cols;
+            }
+            if (exposed) solid[i] = classify_cell(&in->cells[i]);
+        }
+    }
 }
 
 static int tracer(const struct bm_outlet *d, int lane) {
@@ -197,7 +215,7 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             // A bead on a glyph or a falling sample has no submerged
             // body. Both half-columns must fill before the cell takes
             // on the color of the water. Leave the basin surface alone.
-            bool film = !under && y + 1 < f->rows && f->ops != &fx_ocean_ops &&
+            bool film = !under && y + 1 < f->rows && (f->ops != &fx_ocean_ops || f->rain_count || f->receiving) &&
                         (fx_has_text(&in->cells[i + f->cols]) || water->cover[i + f->cols] < 32);
             if (!film) remainder = 0;
             if (film) fill *= fx_smoothstep(2.5f, 4.f, fminf(depth[0], depth[1]));

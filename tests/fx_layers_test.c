@@ -357,7 +357,42 @@ static void rain_on_tree_branches(void) {
     fx_free(f);
 }
 
+static void shared_storm_and_ocean(void) {
+    struct backmux_cell cells[W*H];
+    for (int i=0; i<W*H; i++) cells[i]=(struct backmux_cell){.width=1, .ch=' '};
+    struct backmux_snapshot in = {.rows=H, .cols=W, .cells=cells}, out;
+    struct fx *sea = start(FX_OCEAN), *sky = start(FX_STORM);
+    struct fx_rain_area right = {0, W/2, H, W/2, NULL};
+    fx_rain_areas(sea, &right, 1, false);
+    fx_set_rain(sea, bm_rain_index("heavy"));
+    for (int t=0; t<=360; t+=2) {
+        assert(!fx_ocean_view(sea, &in, &out, t*FX_STEP_MS));
+        free(out.cells);
+    }
+    // The emitter covers a half-pane, independent of camera padding.
+    assert(fx_test_emitted(sea) > 300 && fx_test_emitted(sea) < 370);
+    double volume = fx_test_volume(sea);
+    fx_rain_areas(sea, NULL, 0, true);
+    struct fx_rain_area all = {0, 0, H, W, sea};
+    fx_rain_areas(sky, &all, 1, false);
+    fx_set_rain(sky, bm_rain_index("heavy"));
+    uint64_t before = fx_test_emitted(sea);
+    for (int t=362; t<=720; t+=2) {
+        assert(!fx_draw(sky, &in, NULL, &out, t*FX_STEP_MS));
+        free(out.cells);
+        assert(!fx_ocean_view(sea, &in, &out, t*FX_STEP_MS));
+        free(out.cells);
+    }
+    assert(fx_test_emitted(sea) > before + 500);
+    assert(!fx_storm_depth(sky,H,W));
+    assert(fabs(fx_test_balance(sky)) < 0.001);
+    assert(fabs(fx_test_volume(sea)-volume) < 0.02);
+    fx_free(sky);
+    fx_free(sea);
+}
+
 void test_effect_layers(void) {
+    shared_storm_and_ocean();
     rain_on_tree_branches();
     thin_water_on_letters();
     drop_accelerates_and_responds_to_wind();

@@ -58,6 +58,15 @@ enum fx_phase {
 
 struct fx;
 
+/* Pane coordinates in the workspace. Screen Ocean takes rain from these
+ * panes. Screen Storm hands entering drops to their independent seas. */
+struct fx_rain_area {
+    int row, col, rows, cols;
+    struct fx *sea;
+};
+/* The caller owns the area array and clears it immediately after drawing. */
+void fx_rain_areas(struct fx *, const struct fx_rain_area *, size_t count, bool receiving);
+
 /* An effect of kind, stopped. seed 0 takes a seed from the clock; any
  * other seed repeats the same animation. NULL on allocation failure. */
 struct fx *fx_new(enum fx_kind kind, uint32_t seed);

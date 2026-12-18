@@ -247,6 +247,9 @@ dives for fish and swims after a ball. The island storm is animated
 independently of local weather. DRAIN empties the sea. Switch away
 and back to Ocean to refill it.
 
+When Storm and Ocean overlap, the rain falls into the sea. A pane
+running Storm over screen Ocean adds rain to the shared water.
+
 Screen Ocean follows the angler into clear space in any pane.
 Each pane running its own Ocean has a separate camera and drain.
 Focus that pane to control them. In Effects, press C and use the

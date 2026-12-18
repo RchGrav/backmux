@@ -221,7 +221,9 @@ void mux_fx_menu_draw(struct mux *m) {
         row_value(m, f, FX_ROW_RAIN, value, sizeof(value));
         snprintf(strip, sizeof(strip), m->tcols >= 64 ? "Storm   %s   Left/Right change   Esc return" :
                  m->tcols >= 40 ? "%s  Left/Right  Esc" : "%s  h/l  Esc", value);
-        mux_put(m, 0, 0, m->tcols, strip, &ST_KEY);
+        char label[120];
+        snprintf(label, sizeof(label), "%-*s", (int)sizeof(label)-1, strip);
+        mux_put(m, 0, 0, m->tcols, label, &ST_KEY);
         return;
     }
     if (f->camera_mode) {

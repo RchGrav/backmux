@@ -104,6 +104,10 @@ static inline bool mux_fx_shared_sun(const struct mux_fx *f) {
     return f->world->fx && f->world->role == MUX_FX_WEATHER && f->scene->kind == FX_SUN;
 }
 
+static inline bool mux_fx_rain_on_sea(const struct mux_fx *f, const struct mux_fx_slot *s) {
+    return f->world->fx && f->world->kind == FX_OCEAN && s->role == MUX_FX_PANE && s->kind == FX_STORM;
+}
+
 struct mux_fx *mux_fx_new(struct mux *m);
 void mux_fx_free(struct mux_fx *f);
 void mux_fx_load_prefs_from(struct mux_fx *f, const char *home);

@@ -53,6 +53,15 @@ struct storm {
     float pulse_at, next_pulse, pulse_x, pulse_y;
 };
 
+bool fx_receive_drop(struct fx *sea, struct fx_drop d) {
+    if (!sea->begun || sea->ops != &fx_ocean_ops) return false;
+    struct storm *s = sea->st;
+    if (!fx_rain_reserve(&s->rain, 1)) return false;
+    s->rain.drops[s->rain.live++] = d;
+    s->rain.emitted++;
+    return true;
+}
+
 static float flicker(float u) {
     if (u < 0.0f) return 0.0f;
     if (u < 0.06f) return 0.5f;
@@ -198,8 +207,10 @@ static int storm_begin(struct fx *f, const struct backmux_snapshot *in) {
     if (f->ops == &fx_ocean_ops) {
         bm_pool_ocean(s->pool);
         if (f->camera) bm_pool_anchor(s->pool, f->view.anchor);
-        f->strikes_driven = true;
-        f->level = 0;
+        if (!f->rain_count) {
+            f->strikes_driven = true;
+            f->level = 0;
+        }
     }
     s->surge = s->target = 1.0f, s->next_band = 6;
     if (cloud_alloc(s, f->rows, f->cols) || fx_dots_init(&s->dots, f->rows, f->cols)) {
@@ -286,7 +297,7 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     if (s->rings.now && (s->rings.h != 2 * f->rows || s->rings.w != f->cols)) fx_rings_free(&s->rings);
     if (s->rings.moving && (++s->wave_step % 4)) fx_rings_step(&s->rings, f, in, 1);
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
-    if (f->ops == &fx_ocean_ops) {
+    if (f->ops == &fx_ocean_ops && !f->rain_count) {
         float squall = s->stopping || !f->life_on ? 0 : bm_pool_squall(s->pool);
         f->level = squall;
         s->wind = 0.1f + f->sky.wind * 0.35f + squall * 0.85f;
@@ -314,6 +325,7 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     if (density > 0 && f->sky.air != BM_ICE && f->sky.air != BM_SLEET) s->rainbow_until = f->t + 20;
     if ((f->drain_mode == BM_DRAIN_SOIL && f->life_on) || density > 0 || !s->water.depth || s->airborne || f->outlet.flow || bm_pool_has_water(s->pool))
         rain_step(f, s, in, density * s->surge);
+    if (f->camera) bm_camera_track(f->camera, s->pool);
     if (f->strikes_driven) s->next_bolt = 1e9f;
     else if (s->next_bolt == 1e9f) s->next_bolt = f->t + 2;
     if (!s->stopping && (f->t >= s->next_bolt || f->strikes > 0)) {
@@ -499,7 +511,7 @@ uint64_t fx_test_emitted(struct fx *f) { return ((struct storm *)f->st)->rain.em
 
 double fx_test_balance(struct fx *f) {
     struct storm *s = f->st;
-    if (s->rain.emitted != s->rain.collected + s->rain.live) return -1;
+    if (s->rain.emitted != s->rain.collected + s->rain.live + s->rain.transferred) return -1;
     return s->rain.collected - bm_pool_volume(s->pool) - bm_pool_absorbed(s->pool);
 }
 

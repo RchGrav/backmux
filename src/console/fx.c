@@ -56,7 +56,7 @@ void fx_set_level(struct fx *f, float level) {
 }
 
 void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines, size_t count) {
-    if (f->ops == &fx_ocean_ops) {
+    if (f->ops == &fx_ocean_ops && !f->rain_count) {
         sky.rain = sky.snow = sky.thunder = 0;
         sky.air = BM_NORMAL;
     }

@@ -108,7 +108,9 @@ The limit is 0.34 dots for small glyphs and 0.24 dots for other text and bars.
 
 The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
-Active pane adds a separate effect in one pane. A pane storm has its own pool.
+Active pane adds a separate effect in one pane. When Storm and Ocean overlap,
+Storm drops enter the sea. Screen Ocean takes rain from the selected storm panes.
+Screen Storm passes drops to each pane running Ocean as they enter it.
 The drain button controls the visible storms together. It shows OPEN while
 draining, even between drops. The funnel prefers a clear span away from a vertical split.
 A preview spans the workspace. Attach, detach, close and TUI transitions run once.
