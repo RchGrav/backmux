@@ -66,7 +66,12 @@ int chat_total_unread(const struct chat *c, const struct chat_thread *except) {
 
 void chat_free_thread(struct chat_thread *t) {
     if (!t) return;
-    for (int i = 0; i < t->count; i++) free(t->msgs[i].text);
+    for (int i = 0; i < t->count; i++) {
+        free(t->msgs[i].text);
+        free(t->msgs[i].results);
+    }
+    free(t->draft);
+    bm_chat_free(t->group);
     free(t->msgs);
     free(t);
 }
@@ -91,7 +96,7 @@ struct chat_thread *chat_get_thread(struct chat *c, enum thread_kind kind, const
             int oldest = -1;
             for (int i = 0; i < c->nthreads; i++) {
                 struct chat_thread *o = c->threads[i];
-                if (o == c->current || chat_thread_busy(c, o)) continue;
+                if (o == c->current || o == c->previous || o->draft_len || o->group || chat_thread_busy(c, o)) continue;
                 if (oldest < 0 || o->active_ms < c->threads[oldest]->active_ms) oldest = i;
             }
             if (oldest < 0) return NULL;
@@ -112,6 +117,7 @@ struct chat_thread *chat_get_thread(struct chat *c, enum thread_kind kind, const
 struct chat_msg *chat_add_msg(struct chat_thread *t, enum msg_state state, const char *text, size_t len) {
     if (t->count == CHAT_MAX_MSGS) {
         free(t->msgs[0].text);
+        free(t->msgs[0].results);
         memmove(t->msgs, t->msgs + 1, (size_t)(t->count - 1) * sizeof(*t->msgs));
         t->count--;
     }
@@ -142,7 +148,15 @@ bool chat_inside(const struct chat *c, int row, int col) {
 /* ---- incoming ------------------------------------------------------------------------- */
 
 void chat_inbound(struct chat *c, const char *sender_id, const char *label, bool operator, const char *text, size_t len) {
-    struct chat_thread *t = sender_id && *sender_id
+    struct chat_thread *t = NULL;
+    for (int i = 0; sender_id && *sender_id && i < c->nthreads; i++) {
+        struct chat_thread *item = c->threads[i];
+        if (item->group && bm_chat_matches(item->group, operator, sender_id, text, len)) {
+            t = item;
+            break;
+        }
+    }
+    if (!t) t = sender_id && *sender_id
                                 ? chat_get_thread(c, operator ? TH_OPERATOR : TH_CALL, sender_id, label ? label : sender_id)
                                 : chat_get_thread(c, TH_OUTSIDE, "", "outside backmux");
     if (!t) return; /* every conversation is in use: backmux msg --received still has it */
@@ -150,6 +164,7 @@ void chat_inbound(struct chat *c, const char *sender_id, const char *label, bool
     while (len > 0 && (text[len - 1] == '\n' || text[len - 1] == '\r' || text[len - 1] == ' ')) len--;
     struct chat_msg *m = chat_add_msg(t, MSG_IN, text, len);
     if (!m) return;
+    if (t->group) snprintf(m->sender, sizeof(m->sender), "%s", label ? label : sender_id);
     t->active_ms = c->now;
     bool seen = c->attached && c->visible && !c->picking && c->current == t;
     if (!seen) t->unread++;
@@ -328,6 +343,7 @@ struct chat *chat_new(const struct chat_host *host) {
         free(c);
         return NULL;
     }
+    c->selection = bm_chat_new();
     return c;
 }
 
@@ -336,6 +352,7 @@ void chat_free(struct chat *c) {
     for (int i = 0; i < c->nthreads; i++) chat_free_thread(c->threads[i]);
     for (int i = 0; i < CHAT_MAX_OUTBOUND; i++)
         if (c->out[i].pid && c->out[i].fd >= 0) close(c->out[i].fd);
+    bm_chat_free(c->selection);
     comp_free(c->comp);
     free(c->input);
     free(c);
@@ -409,9 +426,8 @@ void chat_toggle(struct chat *c) {
 void chat_open_on(struct chat *c, const char *call_id, const char *label) {
     enum thread_kind kind = call_id && strchr(call_id, '@') ? TH_OPERATOR : TH_CALL; /* name@machine: linked */
     struct chat_thread *t = call_id && *call_id ? chat_get_thread(c, kind, call_id, label ? label : call_id) : NULL;
-    if (t) c->current = t;
+    if (t) chat_show_thread(c, t);
     if (!c->visible) chat_open_chat(c);
-    else if (t) chat_show_thread(c, t);
     chat_set_focus(c, true);
 }
 
@@ -421,6 +437,8 @@ void chat_put_away(struct chat *c) {
 
 size_t chat_draft(const struct chat *c, char *text, size_t cap, char *call_id, size_t idn, char *label, size_t ln) {
     const struct chat_thread *t = c->current;
+    /* A single-address draft handoff cannot identify a recipient list. */
+    if (t && t->group) return 0;
     if (t && t->kind != TH_CALL && !(t->kind == TH_OPERATOR && strchr(t->key, '@'))) t = NULL;
     if (idn) snprintf(call_id, idn, "%s", t ? t->key : "");
     if (ln) snprintf(label, ln, "%s", t ? t->label : "");

@@ -1,4 +1,5 @@
 #include "chat_impl.h"
+#include <ctype.h>
 
 static void to_shell(struct chat *c, const unsigned char *p, size_t n) {
     if (n > 0 && c->host.to_app) c->host.to_app(c->host.app, p, n); /* the focused pane's */
@@ -59,12 +60,15 @@ static void input_delete(struct chat *c, size_t from, size_t to) {
     c->dirty = true;
 }
 
-/* Esc hides chat, wherever it is drawn. Why: chat must be usable from the
- * keyboard alone, and Esc is the key every window closes with; the prefix
- * then c, and the close button, hide it too. */
 static void esc_key(struct chat *c) {
-    chat_hide(c);
+    if (c->picking && c->naming) {
+        c->naming = false;
+        snprintf(c->channel, sizeof(c->channel), "%s", bm_chat_name(c->selection));
+        c->dirty = true;
+    } else if (c->picking) chat_hide(c);
+    else chat_start_picking(c);
 }
+
 static void scroll_by(struct chat *c, int lines) {
     struct chat_thread *t = c->current;
     if (!t || c->picking) return;
@@ -77,7 +81,14 @@ enum edit_key { K_UP, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_DELETE, K_PGUP, 
 
 static void edit_key(struct chat *c, enum edit_key k) {
     if (c->picking) {
+        if (c->naming) return;
         int n = chat_pick_count(c);
+        if (k == K_RIGHT) chat_pick_toggle(c, true);
+        if (k == K_HOME) c->pick_sel = 0;
+        if (k == K_END && n) c->pick_sel = n - 1;
+        if (k == K_PGUP) c->pick_sel = c->pick_sel > c->body_rows ? c->pick_sel - c->body_rows : 0;
+        if (k == K_PGDN && n) c->pick_sel = c->pick_sel + c->body_rows < n ? c->pick_sel + c->body_rows : n - 1;
+        c->searching = false;
         if (k == K_UP && c->pick_sel > 0) c->pick_sel--;
         if (k == K_DOWN && c->pick_sel + 1 < n) c->pick_sel++;
         c->dirty = true;
@@ -101,7 +112,25 @@ static void chat_char(struct chat *c, uint32_t cp) {
     char u[4];
     size_t n = backmux_utf8_encode(cp, u, sizeof(u));
     if (c->picking) {
+        if (c->naming) {
+            size_t len = strlen(c->channel);
+            if (len + 1 < sizeof(c->channel) && cp < 128 && (isalnum((int)cp) || strchr("_.-", (int)cp))) {
+                c->channel[len] = (char)cp;
+                c->channel[len + 1] = 0;
+            }
+            c->dirty = true;
+            return;
+        }
+        if (!c->pasting && cp == ' ') {
+            chat_pick_toggle(c, false);
+            return;
+        }
+        if (!c->pasting && cp == '#') {
+            c->naming = c->dirty = true;
+            return;
+        }
         if (cp < 0x80 && c->filter_len + 1 < sizeof(c->filter)) {
+            c->searching = true;
             c->filter[c->filter_len++] = (char)cp;
             c->filter[c->filter_len] = '\0';
             c->pick_sel = 0;
@@ -112,15 +141,27 @@ static void chat_char(struct chat *c, uint32_t cp) {
     chat_input_insert(c, u, n);
 }
 
+static void toggle_assist(struct chat *c) {
+    if (c->picking) c->pick_assist = !c->pick_assist;
+    else c->assist = !c->assist;
+}
+
 static void chat_ctrl(struct chat *c, unsigned char b) {
     c->dirty = true;
-    if (b == 0x13) c->assist = !c->assist; /* Ctrl-S: the Assist box - in the picker too, where the footer offers it */
+    if (b == 0x13) toggle_assist(c);
     if (c->picking) {
+        if (c->naming) {
+            size_t n = strlen(c->channel);
+            if (b == '\r' || b == '\t') {
+                bm_chat_channel(c->selection, c->channel);
+                c->naming = false;
+            } else if (b == 0x15) c->channel[0] = 0;
+            else if ((b == 0x7f || b == 0x08) && n) c->channel[n-1] = 0;
+            return;
+        }
         switch (b) {
-        case '\r': case '\n': case '\t':
-            if (b == '\t' && c->current) c->picking = false; /* Tab: back to the conversation, nothing picked */
-            else chat_pick_confirm(c); /* Tab with no conversation yet picks, as the help says: none to go back to */
-            break;
+        case '\r': case '\n': chat_pick_confirm(c); break;
+        case '\t': c->searching = !c->searching; break;
         case 0x7f: case 0x08:
             if (c->filter_len) c->filter[--c->filter_len] = '\0';
             c->pick_sel = 0;
@@ -191,13 +232,20 @@ static void window_press(struct chat *c, int row, int col) {
         }
     } else if (row == c->y + c->h - 1 && col >= c->x + c->w - 2) {
         c->grab = GRAB_RESIZE;
-    } else if (row == L.footer && col >= c->x + 1 && col <= c->x + 10) {
-        c->assist = !c->assist;
-    } else if (c->picking && row > L.body_top && row < L.body_top + L.body_rows) {
+    } else if (c->picking && row == L.input_top && !c->naming) {
+        chat_pick_confirm(c);
+    } else if (!c->picking && row == L.rule) {
+        chat_start_picking(c);
+    } else if (row == L.footer && c->w >= 43 && col >= c->x + 1 && col <= c->x + 10) {
+        toggle_assist(c);
+    } else if (c->picking && row == L.body_top) {
+        c->searching = true;
+    } else if (c->picking && !c->naming && row > L.body_top && row <= L.body_top + c->pick_rows) {
         int n = c->pick_first + row - L.body_top - 1;
         if (n < chat_pick_count(c)) {
             c->pick_sel = n;
-            chat_pick_confirm(c);
+            if (col < c->x + 5 || bm_chat_count(c->selection)) chat_pick_toggle(c, false);
+            else chat_pick_confirm(c);
         }
     }
     c->dirty = true;

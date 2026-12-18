@@ -3,11 +3,13 @@ use super::{invalid, Config, Error, Reply, Runner};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+const CONTEXT: &str = "For context only. No action or reply requested. ";
+
 /// The transport adds the sender and individual reply address separately.
 pub fn addressed_text(to: &str, cc: &str, channel: &str, context: bool, text: &str) -> String {
     let mut heading = String::from("[");
     if context {
-        heading.push_str("For context only. No action or reply requested. ");
+        heading.push_str(CONTEXT);
     }
     if !channel.is_empty() {
         heading.push_str(&format!("#{channel} | "));
@@ -112,4 +114,13 @@ impl Runner<'_> {
             Err(r)
         }
     }
+}
+
+/// Match the channel only at the start of an explicitly addressed message.
+/// A mention in ordinary text must stay in the sender's direct conversation.
+pub fn message_channel(text: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(text).ok()?.strip_prefix('[')?;
+    let text = text.strip_prefix(CONTEXT).unwrap_or(text);
+    let (channel, rest) = text.strip_prefix('#')?.split_once(" | To: ")?;
+    (!channel.is_empty() && rest.contains("] ")).then_some(channel)
 }

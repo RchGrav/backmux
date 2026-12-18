@@ -4,6 +4,7 @@
 extern crate backmux;
 
 mod changes;
+mod chat;
 #[cfg(not(test))]
 mod comp_capture;
 mod compositor;

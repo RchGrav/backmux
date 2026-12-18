@@ -79,6 +79,9 @@ static bool thread_is_agent(struct chat *c, struct chat_thread *t) {
 }
 
 void chat_refresh_picks(struct chat *c) {
+    const struct pick_entry *selected = chat_pick_at(c, c->pick_sel);
+    struct pick_entry saved = {0};
+    if (selected) saved = *selected;
     c->npicks = 0;
     c->picks_ms = c->now;
     struct pick_scan scan = {c};
@@ -93,7 +96,7 @@ void chat_refresh_picks(struct chat *c) {
         for (int k = 0; k < c->npicks && !e; k++)
             if (c->picks[k].kind == t->kind && !strcmp(c->picks[k].key, t->key)) e = &c->picks[k];
         if (!e && t->kind == TH_CALL) continue;
-        if (!e && c->npicks < CHAT_MAX_PICK) {
+        if (!e && c->npicks < CHAT_MAX_PICK + CHAT_MAX_THREADS) {
             e = &c->picks[c->npicks++];
             memset(e, 0, sizeof(*e));
             e->kind = t->kind;
@@ -104,6 +107,14 @@ void chat_refresh_picks(struct chat *c) {
         if (e) e->unread = t->unread;
     }
     qsort(c->picks, (size_t)c->npicks, sizeof(c->picks[0]), pick_order);
+    if (selected) {
+        const struct pick_entry *row;
+        for (int i = 0; (row = chat_pick_at(c, i)); i++)
+            if (row->kind == saved.kind && !strcmp(row->key, saved.key)) {
+                c->pick_sel = i;
+                break;
+            }
+    }
 }
 
 
@@ -132,11 +143,14 @@ static bool thread_alive(const struct chat *c, const struct chat_thread *t) {
 void chat_prune_threads(struct chat *c) {
     for (int i = 0; i < c->nthreads;) {
         struct chat_thread *t = c->threads[i];
-        if (chat_thread_busy(c, t) || thread_alive(c, t)) {
+        if (t->group || chat_thread_busy(c, t) || thread_alive(c, t)) {
             i++;
             continue;
         }
+        if (c->previous == t) c->previous = NULL;
         if (c->current == t) {
+            c->in_len = c->in_cur = 0;
+            c->assist = false;
             c->current = NULL;
             if (c->visible) chat_start_picking(c);
         }
@@ -169,12 +183,30 @@ int chat_pick_count(const struct chat *c) {
 }
 
 void chat_show_thread(struct chat *c, struct chat_thread *t) {
+    if (c->current && c->current != t) {
+        struct chat_thread *old = c->current;
+        c->previous = old;
+        old->draft = c->input;
+        old->draft_len = c->in_len;
+        old->draft_cur = c->in_cur;
+        old->draft_cap = c->in_cap;
+        old->draft_assist = c->assist;
+        c->input = t->draft;
+        c->in_len = t->draft_len;
+        c->in_cur = t->draft_cur;
+        c->in_cap = t->draft_cap;
+        c->assist = t->draft_assist;
+        t->draft = NULL;
+        t->draft_len = 0;
+    }
     c->current = t;
+    if (c->picking && c->pick_assist) c->assist = true;
     c->picking = false;
+    c->notice[0] = 0;
     if (t) {
         if (!t->agent[0]) (void)thread_is_agent(c, t);
         t->unread = 0;
-        t->scroll = 0;
+        t->active_ms = c->now;
     }
     c->dirty = true;
 }
@@ -184,11 +216,94 @@ void chat_start_picking(struct chat *c) {
     c->filter_len = 0;
     c->filter[0] = '\0';
     c->pick_sel = 0;
+    c->npicks = 0;
+    c->searching = c->naming = c->pick_assist = false;
+    c->notice[0] = 0;
+    c->channel[0] = 0;
+    bm_chat_assign(c->selection, NULL);
     chat_refresh_picks(c);
+    for (int i = 0; c->previous && i < c->npicks; i++)
+        if (c->picks[i].kind == c->previous->kind && !strcmp(c->picks[i].key, c->previous->key)) {
+            c->pick_sel = i;
+            break;
+        }
     c->dirty = true;
 }
 
+void chat_pick_toggle(struct chat *c, bool copy) {
+    const struct pick_entry *e = chat_pick_at(c, c->pick_sel);
+    if (!e || e->kind == TH_OUTSIDE) {
+        chat_set_notice(c, "Select an agent or inbox.");
+        return;
+    }
+    if (e->kind == TH_GROUP) {
+        if (copy || bm_chat_count(c->selection)) {
+            chat_set_notice(c, "Clear checks before loading a group.");
+            return;
+        }
+        for (int i = 0; i < c->nthreads; i++) {
+            struct chat_thread *t = c->threads[i];
+            if (!t->group || strcmp(t->key, e->key)) continue;
+            bm_chat_assign(c->selection, t->group);
+            snprintf(c->channel, sizeof(c->channel), "%s", bm_chat_name(t->group));
+            break;
+        }
+    } else if (!bm_chat_toggle(c->selection, e->kind == TH_OPERATOR, e->key, e->label, copy)) {
+        chat_set_notice(c, "Select at most 64 recipients.");
+        return;
+    }
+    c->notice[0] = 0;
+    c->dirty = true;
+    c->searching = false;
+    if (c->filter_len) {
+        c->filter_len = 0;
+        c->filter[0] = 0;
+        c->pick_sel = (int)(e - c->picks);
+    }
+}
+
+static struct chat_thread *group_thread(struct chat *c) {
+    struct chat_thread *t = NULL;
+    bm_chat_channel(c->selection, c->channel);
+    for (int i = 0; i < c->nthreads; i++) {
+        struct chat_thread *candidate = c->threads[i];
+        if (candidate->group && bm_chat_same(candidate->group, c->selection)) {
+            t = candidate;
+            break;
+        }
+    }
+    if (!t) {
+        char key[32];
+        snprintf(key, sizeof(key), "group-%u", ++c->group_id);
+        t = chat_get_thread(c, TH_GROUP, key, NULL);
+        if (!t) return NULL;
+        t->group = bm_chat_new();
+    }
+    bm_chat_assign(t->group, c->selection);
+    if (*c->channel) snprintf(t->label, sizeof(t->label), "#%s", c->channel);
+    else bm_chat_summary(t->group, t->label, sizeof(t->label));
+    return t;
+}
+
 void chat_pick_confirm(struct chat *c) {
+    if (bm_chat_count(c->selection)) {
+        if (!bm_chat_has_to(c->selection)) {
+            chat_set_notice(c, "Use Space to select a To recipient.");
+            return;
+        }
+        struct bm_destination d;
+        bm_chat_member(c->selection, 0, &d);
+        struct chat_thread *t = bm_chat_count(c->selection) == 1 && !*c->channel
+            ? chat_get_thread(c, d.inbox ? TH_OPERATOR : TH_CALL, d.key, d.label)
+            : group_thread(c);
+        if (t) chat_show_thread(c, t);
+        else chat_set_notice(c, "Too many conversations are open.");
+        return;
+    }
+    if (*c->channel) {
+        chat_set_notice(c, "Use Space to select channel members.");
+        return;
+    }
     const struct pick_entry *e = chat_pick_at(c, c->pick_sel);
     if (!e) {
         if (c->filter_len) chat_set_notice(c, "no recipient matches '%s'", c->filter);

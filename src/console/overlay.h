@@ -104,7 +104,7 @@ struct chat_host {
     void (*app_pointer)(void *app, int b, int x, int y, bool release);
 };
 
-#define CHAT_MAX_OUTBOUND 8
+#define CHAT_MAX_OUTBOUND 64
 
 struct chat *chat_new(const struct chat_host *host);
 void chat_free(struct chat *c);

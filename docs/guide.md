@@ -319,14 +319,16 @@ backmux shell --name work
 backmux detach --name helper -- claude
 ```
 
-Press **Ctrl-Space c** while attached to `work`, then Tab to select
-`helper`. Enter sends your draft under your chat inbox name. The receiver's
+Press **Ctrl-Space c** while attached to `work`. If a conversation opens,
+press Tab. Type `helper` and press Enter. Use Space to mark multiple
+recipients before pressing Enter. See [Chat controls](shell.md#chat-controls).
+Enter in a conversation sends your draft under your chat inbox name. The receiver's
 header includes the reply command; replies to that inbox appear in chat.
 A message addressed to `work` itself is typed into the shell.
 
 Press **Ctrl-Space c** again while chat has focus to hide it. Drag the title
 bar to move it, drag the lower-right corner to resize it, or click the close
-control. **Ctrl-S** includes the active pane's screen in the next message.
+control. **Ctrl-S** asks the agent to inspect the app on screen.
 Use `backmux peek --mux` to include visible chat in a terminal capture.
 A capture of an individual pane excludes the chat overlay.
 

@@ -6284,7 +6284,7 @@ test_chat_is_the_persons() {
   "$BACKMUX_TEST_BIN" wait term --regex '[a-z0-9_-]+ chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   me=$("$BACKMUX_TEST_BIN" peek term | grep -o '[a-z0-9_-]* chat -> ' | head -1 | cut -d' ' -f1)
   [ -n "$me" ] || return 1
-  # a first open is Select recipient (no Tab: with nothing chosen yet it would pick); typing narrows the list, Enter picks
+  # Type in the recipient list to filter it. Enter opens the conversation.
   "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --regex 'rcv +codex' --timeout 5000 >/dev/null || { echo "the agent is not listed with its harness" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek term | grep -q '  other'; then echo "a program that is no agent is listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
@@ -6761,7 +6761,7 @@ test_screen_verbs_need_a_tty() {
 # shellcheck source=tests/test_build.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_build.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/test_motion.sh"
-# shellcheck source=tests/test_screen.sh
+. "$(dirname "${BASH_SOURCE[0]}")/test_chat_recipients.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/test_screen.sh"
 # shellcheck source=tests/test_layouts.sh
 . "$(dirname "${BASH_SOURCE[0]}")/test_layouts.sh"
@@ -7031,7 +7031,8 @@ run_test "Attaching after opening an empty pane places the process in that pane"
 run_test "Close idle shells directly and confirm termination of running programs" test_end_a_pane
 register_map_tests
 run_test "a new pane still starts after an install replaced the running binary" test_new_terminal_after_reinstall
-run_test "chat's picker before a first choice: Ctrl-S ticks Assist, Tab chooses the selected agent" test_chat_picker_assist_and_first_tab
+run_test "Chat drafts, previous conversation, addressed delivery and copies" test_chat_recipients
+run_test "Chat picker search and Assist" test_chat_picker_assist_and_first_tab
 run_test "Map movement, home swaps, pane labels and Record Manager focus" test_map_moves_and_zones
 run_test "bare backmux shows panes in a terminal; help inside a pane and with no terminal" test_bare_backmux_opens_the_workspace
 run_test "the map: a pane moved on purpose is not pulled back when another passes its saved home" test_map_move_leaves_a_pane_moved_on_purpose

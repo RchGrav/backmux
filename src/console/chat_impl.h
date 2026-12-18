@@ -4,6 +4,7 @@
 
 #include "backmux/config.h"
 #include "backmux/types.h"
+#include "backmux/app.h"
 #include "backmux/store.h"
 #include "backmux/screen.h"
 #include "backmux/core.h"
@@ -12,7 +13,7 @@
 #include "overlay.h"
 #include "chat_send.h"
 
-#define CHAT_MAX_THREADS 24
+#define CHAT_MAX_THREADS 88
 #define CHAT_MAX_MSGS 300 /* per conversation; the oldest fall off */
 #define CHAT_MAX_INPUT (64 * 1024)
 #define CHAT_MAX_INBOUND (256 * 1024)
@@ -31,7 +32,7 @@
 
 /* TH_OPERATOR: an agent outside any process; its replies go to its inbox under
  * that name (store/inbox.c), not to a broker. */
-enum thread_kind { TH_CALL, TH_OPERATOR, TH_OUTSIDE };
+enum thread_kind { TH_CALL, TH_OPERATOR, TH_OUTSIDE, TH_GROUP };
 enum msg_state { MSG_IN, MSG_SENDING, MSG_QUEUED, MSG_SENT, MSG_FAILED };
 
 struct chat_msg {
@@ -41,6 +42,9 @@ struct chat_msg {
     size_t len;
     uint32_t serial;
     bool with_assist; /* sent with the Assist request (the box ticked) */
+    struct chat_msg *results;
+    size_t nresults;
+    union { char recipient[CHAT_KEY_LEN], sender[CHAT_KEY_LEN]; };
     char note[128]; /* why it failed */
     int wrap_width; /* text_lines is for this width; 0 = not counted yet */
     int text_lines;
@@ -50,6 +54,10 @@ struct chat_thread {
     enum thread_kind kind;
     char key[CHAT_KEY_LEN];
     char label[CHAT_LABEL_LEN];
+    struct bm_audience *group;
+    char *draft;
+    size_t draft_len, draft_cur, draft_cap;
+    bool draft_assist;
     struct chat_msg *msgs;
     int count, cap;
     int unread;
@@ -72,6 +80,7 @@ struct outbound {
     int fd;    /* -1 once the result is in */
     struct chat_thread *thread;
     uint32_t serial;
+    size_t member;
     char result[CHAT_SEND_RESULT_MAX];
     size_t len;
     int64_t started_ms;
@@ -103,6 +112,11 @@ struct chat {
     struct chat_thread *threads[CHAT_MAX_THREADS];
     int nthreads;
     struct chat_thread *current;
+    struct chat_thread *previous;
+    struct bm_audience *selection;
+    unsigned group_id;
+    bool searching, naming, pick_assist;
+    char channel[ALIAS_MAX_LEN + 1];
 
     char *input; /* the message being written, UTF-8 */
     size_t in_len, in_cap, in_cur;
@@ -112,8 +126,9 @@ struct chat {
     char filter[ALIAS_MAX_LEN + 1];
     size_t filter_len;
     int pick_sel;
-    struct pick_entry picks[CHAT_MAX_PICK];
+    struct pick_entry picks[CHAT_MAX_PICK + CHAT_MAX_THREADS];
     int npicks;
+    int pick_rows;
     int pick_first; /* the first entry the last frame listed */
     int64_t picks_ms;
     int64_t prune_ms; /* when ended conversations were last dropped */
@@ -188,6 +203,7 @@ const struct pick_entry *chat_pick_at(const struct chat *c, int n);
 int chat_pick_count(const struct chat *c);
 void chat_show_thread(struct chat *c, struct chat_thread *t);
 void chat_start_picking(struct chat *c);
+void chat_pick_toggle(struct chat *c, bool copy);
 void chat_pick_confirm(struct chat *c);
 
 /* chat_delivery.c */

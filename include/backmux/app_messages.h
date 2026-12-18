@@ -43,3 +43,28 @@ struct bm_message_row {
 typedef int (*bm_message_emit)(void *, const struct bm_message_row *);
 int bm_process_messages(const struct bm_process_snapshot *snapshot, const char *user_dir,
                         const char *want, bm_message_emit emit, void *context);
+
+/* The chat window owns each audience from bm_chat_new until bm_chat_free.
+ * Input strings and output buffers are borrowed for one call. Member strings
+ * and the channel name remain valid until the next mutation or release.
+ * Assign copies a different audience, or clears the selection for NULL. */
+struct bm_audience;
+struct bm_destination {
+    const char *key, *label;
+    bool inbox, copy;
+};
+struct bm_audience *bm_chat_new(void);
+void bm_chat_free(struct bm_audience *a);
+void bm_chat_assign(struct bm_audience *a, const struct bm_audience *other);
+int bm_chat_role(const struct bm_audience *a, bool inbox, const char *key);
+bool bm_chat_toggle(struct bm_audience *a, bool inbox, const char *key, const char *label, bool copy);
+size_t bm_chat_count(const struct bm_audience *a);
+bool bm_chat_has_to(const struct bm_audience *a);
+void bm_chat_channel(struct bm_audience *a, const char *name);
+const char *bm_chat_name(const struct bm_audience *a);
+bool bm_chat_same(const struct bm_audience *a, const struct bm_audience *b);
+bool bm_chat_member(const struct bm_audience *a, size_t index, struct bm_destination *out);
+void bm_chat_summary(const struct bm_audience *a, char *out, size_t cap);
+/* The caller releases the addressed text with free(). */
+char *bm_chat_text(const struct bm_audience *a, bool copy, const char *text, size_t len);
+bool bm_chat_matches(const struct bm_audience *a, bool inbox, const char *key, const char *text, size_t len);

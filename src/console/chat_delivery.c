@@ -28,9 +28,9 @@ void chat_self_label(const struct chat *c, char *out, size_t n) {
  * text (what the box sent before): a screen pasted into a prompt is stale
  * the moment it lands and loses its colors and cursor, while an agent told
  * how to peek sees it live, as an image, and can drive it. */
-static char *with_assist(const struct chat *c, const char *text, size_t len, size_t *out_len) {
+static char *with_assist(const struct chat *c, const char *key, const char *text, size_t len, size_t *out_len) {
     char name[CHAT_LABEL_LEN], as[ALIAS_MAX_LEN + 2] = "@", session[sizeof(name) + sizeof(as)], me[sizeof(session)];
-    const char *at = c->current ? strchr(c->current->key, '@') : NULL; /* an agent there names this machine */
+    const char *at = strchr(key, '@'); /* an agent there names this machine */
     if (!at || !link_lists_known_as(c->host.store, at + 1, as + 1, sizeof(as) - 1)) as[0] = '\0';
     if (c->screen_name[0]) snprintf(name, sizeof(name), "%s", c->screen_name);
     else chat_self_label(c, name, sizeof(name));
@@ -78,6 +78,83 @@ static void fail_msg(struct chat *c, struct chat_msg *m, const char *fmt, ...) {
     c->dirty = true;
 }
 
+static void submit(struct chat *c, struct chat_thread *t, struct chat_msg *m, size_t index,
+                   const struct bm_destination *dest, const char *body, size_t body_len) {
+    /* On a linked machine: name@machine, sent by backmux msg (chat_send.c). */
+    bool linked = dest->inbox && strchr(dest->key, '@');
+    if (dest->inbox && !linked) {
+        /* No broker to ask: the reply goes straight into its inbox. */
+        char self[ALIAS_MAX_LEN + 1];
+        chat_self_label(c, self, sizeof(self));
+        int rc = c->host.store ? backmux_inbox_deliver(c->host.store, dest->key, self, body,
+                                                     body_len)
+                               : -1;
+        if (rc != 0) fail_msg(c, m, "cannot deliver to inbox '%s'", dest->label);
+        else {
+            m->state = MSG_SENT;
+            c->dirty = true;
+        }
+        return;
+    }
+    struct backmux_run_record r;
+    char path[BACKMUX_PATH_MAX], sock[BACKMUX_PATH_MAX] = "";
+    if (!linked && (!c->host.store || backmux_load_record_by_id(c->host.store->record_dir, dest->key, &r, path, sizeof(path)) != 0)) {
+        fail_msg(c, m, "cannot read the process record for %s", dest->label);
+        return;
+    }
+    bool reachable = linked, acp = false;
+    if (!linked) {
+        if (!t->group && r.has_name && r.name[0]) snprintf(t->label, sizeof(t->label), "%s", r.name);
+        if ((acp = backmux_record_is_acp_broker(&r))) reachable = chat_record_live(&r);
+        else if ((reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock)))
+            snprintf(sock, sizeof(sock), "%s", r.console_sock);
+        backmux_free_run_record(&r);
+    }
+    if (!reachable) {
+        fail_msg(c, m, acp ? "%s is no longer running" : "%s has no active console", dest->label);
+        return;
+    }
+    struct outbound *o = NULL;
+    for (int i = 0; i < CHAT_MAX_OUTBOUND && !o; i++)
+        if (!c->out[i].pid) o = &c->out[i];
+    int fds[2] = {-1, -1};
+    if (!o) {
+        fail_msg(c, m, "outgoing message limit reached; retry after a send completes");
+        return;
+    }
+    if (pipe(fds) != 0) {
+        fail_msg(c, m, "cannot start message delivery: %s", strerror(errno));
+        return;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(fds[0]);
+        if (acp)
+            chat_send_acp(c->host.store->base, dest->key, c->host.person, c->host.run_id,
+                          body, body_len, fds[1]);
+        if (linked)
+            chat_send_linked(dest->key, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
+                             body, body_len, fds[1]);
+        chat_send_helper(sock, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
+                    body, body_len, fds[1]);
+    }
+    close(fds[1]);
+    if (pid < 0) {
+        close(fds[0]);
+        fail_msg(c, m, "cannot start message delivery: %s", strerror(errno));
+        return;
+    }
+    (void)fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+    (void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    memset(o, 0, sizeof(*o));
+    o->pid = pid;
+    o->fd = fds[0];
+    o->thread = t;
+    o->member = index;
+    o->serial = m->serial;
+    o->started_ms = c->now;
+}
+
 void chat_send_message(struct chat *c) {
     struct chat_thread *t = c->current;
     size_t len = c->in_len;
@@ -91,115 +168,78 @@ void chat_send_message(struct chat *c) {
         chat_set_notice(c, "cannot reply: sender has no reply address");
         return;
     }
-    struct chat_msg *m = chat_add_msg(t, MSG_SENDING, len ? c->input : "Assist", len ? len : 6);
-    if (!m) {
-        chat_set_notice(c, "out of memory");
+    size_t count = t->group ? bm_chat_count(t->group) : 0;
+    int available = CHAT_MAX_OUTBOUND;
+    for (int i = 0; i < CHAT_MAX_OUTBOUND; i++) if (c->out[i].pid) available--;
+    if (count > (size_t)available) {
+        chat_set_notice(c, "Wait for pending deliveries before sending.");
         return;
     }
-    if (c->on_sent) c->on_sent(c->host.app, t->label, m->text, m->len);
+    const char *draft = len ? c->input : "Assist";
+    char *addressed = count ? bm_chat_text(t->group, false, draft, len ? len : 6) : NULL;
+    struct chat_msg *results = count ? calloc(count, sizeof(*results)) : NULL;
+    if (count && (!addressed || !results)) {
+        free(addressed);
+        free(results);
+        chat_set_notice(c, "Cannot prepare the message.");
+        return;
+    }
+    const char *text = addressed ? addressed : draft;
+    struct chat_msg *m = chat_add_msg(t, MSG_SENDING, text, addressed ? strlen(text) : len ? len : 6);
+    free(addressed);
+    if (!m) {
+        free(results);
+        chat_set_notice(c, "Cannot store the message.");
+        return;
+    }
+    m->results = results;
+    m->nresults = count;
     m->serial = ++c->serial;
     m->with_assist = c->assist;
     t->active_ms = c->now;
     t->scroll = 0;
     c->dirty = true;
-
-    /* The body before the draft is cleared; a failure from here on is shown
-     * on the message itself, never as delivered. */
-    size_t body_len = len;
-    char *body = m->with_assist ? with_assist(c, c->input, len, &body_len) : NULL;
-    bool assist_failed = m->with_assist && !body;
-    c->in_len = c->in_cur = 0;
-    if (c->input) c->input[0] = '\0';
-    c->assist = false;
-    if (assist_failed) {
-        fail_msg(c, m, "out of memory");
-        return;
-    }
-
-    /* On a linked machine: name@machine, sent by backmux msg (chat_send.c). */
-    bool linked = t->kind == TH_OPERATOR && strchr(t->key, '@');
-    if (t->kind == TH_OPERATOR && !linked) {
-        /* No broker to ask: the reply goes straight into its inbox. */
-        char self[ALIAS_MAX_LEN + 1];
-        chat_self_label(c, self, sizeof(self));
-        int rc = c->host.store ? backmux_inbox_deliver(c->host.store, t->key, self, body ? body : m->text,
-                                                     body ? body_len : m->len)
-                               : -1;
-        free(body);
-        if (rc != 0) fail_msg(c, m, "cannot deliver to inbox '%s'", t->label);
-        else {
-            m->state = MSG_SENT;
-            c->dirty = true;
+    for (size_t i = 0; i < (count ? count : 1); i++) {
+        struct bm_destination dest = {t->key, t->label, t->kind == TH_OPERATOR, false};
+        struct chat_msg *result = m;
+        if (count) {
+            bm_chat_member(t->group, i, &dest);
+            result = &results[i];
+            result->state = MSG_SENDING;
+            result->serial = m->serial;
+            snprintf(result->recipient, sizeof(result->recipient), "%s", dest.label);
         }
-        return;
+        char *copy = dest.copy ? bm_chat_text(t->group, true, draft, len ? len : 6) : NULL;
+        if (dest.copy && !copy) {
+            fail_msg(c, result, "Cannot prepare the copy.");
+            continue;
+        }
+        const char *body = copy ? copy : m->text;
+        size_t size = copy ? strlen(copy) : m->len;
+        if (c->on_sent) c->on_sent(c->host.app, dest.label, body, size);
+        char *assist = NULL;
+        if (m->with_assist && !dest.copy) {
+            assist = with_assist(c, dest.key, body, count || len ? size : 0, &size);
+            if (!assist) {
+                fail_msg(c, result, "Cannot prepare the Assist request.");
+                continue;
+            }
+            body = assist;
+        }
+        submit(c, t, result, i, &dest, body, size);
+        free(copy);
+        free(assist);
     }
-    struct backmux_run_record r;
-    char path[BACKMUX_PATH_MAX], sock[BACKMUX_PATH_MAX] = "";
-    if (!linked && (!c->host.store || backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0)) {
-        fail_msg(c, m, "cannot read the process record for %s", t->label);
-        free(body);
-        return;
-    }
-    bool reachable = linked, acp = false;
-    if (!linked) {
-        if (r.has_name && r.name[0]) snprintf(t->label, sizeof(t->label), "%s", r.name);
-        if ((acp = backmux_record_is_acp_broker(&r))) reachable = chat_record_live(&r);
-        else if ((reachable = r.has_console && !r.has_exit_code && backmux_path_exists(r.console_sock)))
-            snprintf(sock, sizeof(sock), "%s", r.console_sock);
-        backmux_free_run_record(&r);
-    }
-    if (!reachable) {
-        fail_msg(c, m, acp ? "%s is no longer running" : "%s has no active console", t->label);
-        free(body);
-        return;
-    }
-    struct outbound *o = NULL;
-    for (int i = 0; i < CHAT_MAX_OUTBOUND && !o; i++)
-        if (!c->out[i].pid) o = &c->out[i];
-    int fds[2] = {-1, -1};
-    if (!o) {
-        fail_msg(c, m, "outgoing message limit reached; retry after a send completes");
-        free(body);
-        return;
-    }
-    if (pipe(fds) != 0) {
-        fail_msg(c, m, "cannot start message delivery: %s", strerror(errno));
-        free(body);
-        return;
-    }
-    pid_t pid = fork();
-    if (pid == 0) {
-        close(fds[0]);
-        if (acp)
-            chat_send_acp(c->host.store->base, t->key, c->host.person, c->host.run_id,
-                          body ? body : m->text, body_len, fds[1]);
-        if (linked)
-            chat_send_linked(t->key, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
-                             body ? body : m->text, body_len, fds[1]);
-        chat_send_helper(sock, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
-                    body ? body : m->text, body_len, fds[1]);
-    }
-    close(fds[1]);
-    free(body);
-    if (pid < 0) {
-        close(fds[0]);
-        fail_msg(c, m, "cannot start message delivery: %s", strerror(errno));
-        return;
-    }
-    (void)fcntl(fds[0], F_SETFL, fcntl(fds[0], F_GETFL) | O_NONBLOCK);
-    (void)fcntl(fds[0], F_SETFD, FD_CLOEXEC);
-    memset(o, 0, sizeof(*o));
-    o->pid = pid;
-    o->fd = fds[0];
-    o->thread = t;
-    o->serial = m->serial;
-    o->started_ms = c->now;
+    c->in_len = c->in_cur = 0;
+    if (c->input) c->input[0] = 0;
+    c->assist = false;
 }
 
 /* The helper's one line: "ok delivered ..." or "error <why>". Anything else,
  * or nothing, is a failure too. */
 static void finish_send(struct chat *c, struct outbound *o, const char *forced) {
     struct chat_msg *m = find_msg(o->thread, o->serial);
+    if (m && m->results) m = &m->results[o->member];
     if (o->fd >= 0) close(o->fd);
     o->fd = -1;
     o->result[o->len] = '\0';

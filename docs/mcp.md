@@ -145,6 +145,20 @@ Omit `from` and `as`.
 | `message.send` | `backmux_msg` | `{"target":"reviewer","text":"Check the test results."}` |
 | `agent.delegate` | `backmux_delegate` | `{"agent":"reviewer","message":"Review the changes.","harness":"agy"}` |
 
+For a shared message, replace `target` with `targets`. Both `message.send`
+and `backmux_msg` accept the same fields.
+
+```json
+{"targets":["alex","sam"],"cc":["jo"],"channel":"ui","text":"Review the picker."}
+```
+
+Each recipient sees both lists. A copy asks Jo to take no action or reply.
+Copies can start agent turns. Supply all recipients on each send, even
+when reusing a channel name. Use up to 64 distinct addresses and one
+address per recipient. The typed action returns `data.deliveries` and
+`data.failed`. The compact tool returns `deliveries` and `failed`.
+If any delivery fails, check the individual results before retrying.
+
 Omit `harness` to send the task to an existing recipient.
 Specifying a harness starts a separate broker and requests an interface pane.
 With control access, `host` and `cwd` select the machine and working directory for the launch.

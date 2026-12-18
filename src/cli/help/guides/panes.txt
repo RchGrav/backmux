@@ -180,10 +180,12 @@ last process returns to your shell. backmux attach <target> reconnects; end
 and kill stop processes.
 
 CHAT
-Chat lists terminal agents and running ACP brokers. Ctrl-Space c
-opens it or moves the keyboard into it (again: hides it); there, Tab picks
-the recipient, Enter sends, Ctrl-S ticks Assist, Esc hides it. Drag its
-title bar to move it. backmux help share brings an agent into your app.
+Press Ctrl-Space c to open, focus or hide chat. From a conversation,
+press Tab to open the recipient list. Type to filter. Use Space to
+select several agents. Right marks a copy for context. Copies can start
+agent turns. Press Enter to confirm. Type your message and press Enter.
+Ctrl-S toggles Assist. Esc returns to the list. Esc there hides chat.
+Drag the title bar to move chat. See backmux help share for Assist.
 
 EFFECTS AND ANIMATION SPEED
 Click Slide on the bar to switch between animated movement and immediate

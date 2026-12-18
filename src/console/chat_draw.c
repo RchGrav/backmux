@@ -75,7 +75,7 @@ static int msg_text_lines(struct chat_msg *m, int width) {
 }
 
 int chat_msg_lines(struct chat_msg *m, int width) {
-    return 1 + msg_text_lines(m, width) + (m->with_assist ? 1 : 0) +
+    return 1 + (int)m->nresults + msg_text_lines(m, width) + (m->with_assist ? 1 : 0) +
            (m->state == MSG_FAILED ? count_lines(m->note, strlen(m->note), width - 1, true) : 0);
 }
 
@@ -84,6 +84,7 @@ void chat_layout(const struct chat *c, int input_lines, struct layout *L) {
     L->rule = L->footer = -1;
     if (c->h >= CHAT_MIN_H) {
         int k = input_lines < 1 ? 1 : input_lines > CHAT_INPUT_ROWS ? CHAT_INPUT_ROWS : input_lines;
+        if (c->picking) k = 1;
         while (k > 1 && c->h - 3 - k < 2) k--; /* the conversation keeps two rows */
         L->footer = c->y + c->h - 1;
         L->input_rows = k;
@@ -180,7 +181,7 @@ static void draw_history(struct chat *c, const struct layout *L) {
             int row = L->body_top + L->body_rows - 1 - up;
             if (k == 0 && !shown) continue;
             if (k == 0) {
-                char when[16] = "", head[CHAT_LABEL_LEN + 32];
+                char when[16] = "", head[CHAT_KEY_LEN + 32];
                 struct tm tmv;
                 if (localtime_r(&m->at, &tmv)) strftime(when, sizeof(when), "%H:%M", &tmv);
                 bool mine = m->state != MSG_IN;
@@ -189,10 +190,11 @@ static void draw_history(struct chat *c, const struct layout *L) {
                 /* Padded to 15 (the longest generated name), so the time
                  * starts at one column; a longer name pushes it out, never
                  * cut. Why: times that line up read as a column. */
-                snprintf(head, sizeof(head), "%-15s", mine ? (c->self[0] ? c->self : "you") : t->label);
+                snprintf(head, sizeof(head), "%-15s", mine ? (c->self[0] ? c->self : "you") : m->sender[0] ? m->sender : t->label);
                 int used = put(c, row, c->x + 1, width, head, mine ? &ST_YOU : &ST_PEER);
                 used += put(c, row, c->x + 1 + used, width - used, " ", &ST_DIM);
                 used += put(c, row, c->x + 1 + used, width - used, when, &ST_DIM);
+                if (m->results) continue;
                 if (m->state == MSG_SENDING) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 sending...", &ST_DIM);
                 else if (m->state == MSG_QUEUED) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 queued", &ST_DIM);
                 else if (m->state == MSG_SENT) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 delivered", &ST_DIM);
@@ -207,6 +209,16 @@ static void draw_history(struct chat *c, const struct layout *L) {
             if (k > text_lines) {
                 if (m->with_assist && k == text_lines + 1) {
                     if (shown) put(c, row, c->x + 2, width - 1, "[Assist request included]", &ST_DIM);
+                    continue;
+                }
+                if (m->results) {
+                    if (!shown) continue;
+                    struct chat_msg *r = &m->results[k - text_lines - 1 - (int)m->with_assist];
+                    char status[CHAT_KEY_LEN + 160];
+                    const char *state = r->state == MSG_FAILED ? "failed" : r->state == MSG_SENT ?
+                                        "delivered" : r->state == MSG_QUEUED ? "queued" : "sending";
+                    snprintf(status, sizeof(status), "%s  %s  %s", state, r->recipient, r->note);
+                    put(c, row, c->x + 2, width - 1, status, r->state == MSG_FAILED ? &ST_BAD : &ST_DIM);
                     continue;
                 }
                 from = m->note;
@@ -228,21 +240,34 @@ static void draw_history(struct chat *c, const struct layout *L) {
 static void draw_picker(struct chat *c, const struct layout *L) {
     int width = c->w - 2, row = L->body_top;
     if (L->body_rows < 1 || width < 4) return;
-    int used = put(c, row, c->x + 1, width, "To: ", &ST_DIM);
-    used += put(c, row, c->x + 1 + used, width - used, c->filter, &ST_BODY);
-    c->cur_row = row;
-    c->cur_col = c->x + 1 + used;
+    const struct comp_style *field = c->naming || c->searching ? &ST_INPUT : &ST_DIM;
+    comp_fill(c->comp, row, c->x + 1, width, field);
+    const char *prompt = c->naming ? "Channel: #" : "Search: ";
+    const char *value = c->naming ? c->channel : c->filter;
+    int used = put(c, row, c->x + 1, width, prompt, field);
+    int skip = (int)strlen(value) - (width - used - 1);
+    if (skip > 0 && skip <= (int)strlen(value)) value += skip;
+    used += put(c, row, c->x + 1 + used, width - used, value, field);
+    if (c->naming || c->searching) {
+        c->cur_row = row;
+        c->cur_col = c->x + 1 + used;
+    }
     int n = chat_pick_count(c), shown = L->body_rows - 1, first = 0;
     if (L->body_rows >= 4) shown--; /* the last row explains the keys */
     if (shown > 0 && c->pick_sel >= shown) first = c->pick_sel - shown + 1;
     c->pick_first = first;
+    c->pick_rows = shown;
     for (int i = 0; i < shown && first + i < n; i++) {
         const struct pick_entry *e = chat_pick_at(c, first + i);
         bool sel = first + i == c->pick_sel;
         const struct comp_style *st = sel ? &ST_SEL : &ST_BODY;
         int r = row + 1 + i;
         comp_fill(c->comp, r, c->x + 1, width, st);
-        int u = put(c, r, c->x + 1, width, sel ? "\xe2\x96\xb8 " : "  ", st);
+        int role = bm_chat_role(c->selection, e->kind == TH_OPERATOR, e->key);
+        const char *mark = e->kind == TH_GROUP ? "[+] " : e->kind == TH_OUTSIDE ? "    " :
+                           role == 1 ? "[x] " : role == 2 ? "[c] " : "[ ] ";
+        int u = put(c, r, c->x + 1, width, mark, sel ? st : role ? &ST_PEER : &ST_DIM);
+        u += put(c, r, c->x + 1 + u, width - u, sel ? "\xe2\x96\xb8 " : "  ", st);
         u += put(c, r, c->x + 1 + u, width - u, e->label, st);
         if (e->agent[0]) { /* which harness: two agents read alike by name alone */
             u += put(c, r, c->x + 1 + u, width - u, "  ", st);
@@ -257,9 +282,15 @@ static void draw_picker(struct chat *c, const struct layout *L) {
         put(c, row + 1 < L->body_top + L->body_rows ? row + 1 : row, c->x + 1, width,
             c->filter_len ? "No matching recipients." : "No recipients available.", &ST_DIM);
     }
-    if (L->body_rows >= 4)
-        put(c, L->body_top + L->body_rows - 1, c->x + 1, width,
-            "Up/Down: select  Enter: choose  Type: filter", &ST_DIM);
+    if (L->body_rows >= 4) {
+        const struct pick_entry *e = chat_pick_at(c, c->pick_sel);
+        const char *hint = c->naming ? "Letters, digits, dots, _ or -" :
+                           width < 44 ? "Space To  → Cc  # Channel" :
+                           c->searching ? "Tab List   Space To   Right Cc   # Channel" :
+                           e && e->kind == TH_GROUP ? "Tab Search   Space Edit group" :
+                           "Tab Search   Space To   Right Cc   # Channel";
+        put(c, L->body_top + L->body_rows - 1, c->x + 1, width, hint, &ST_DIM);
+    }
 }
 
 void chat_draw_window(struct chat *c) {
@@ -315,14 +346,37 @@ void chat_draw_window(struct chat *c) {
             int u = put(c, L.rule, c->x + 1, c->w - 2, " ", ns);
             u += put(c, L.rule, c->x + 1 + u, c->w - 3 - u, line, ns);
             put(c, L.rule, c->x + 1 + u, c->w - 2 - u, " ", ns);
+        } else if (c->w < 43 && (c->picking ? c->pick_assist : c->assist)) {
+            put(c, L.rule, c->x + 1, c->w - 2, "[x] Assist  Ctrl-S", &ST_ASSIST);
+        } else if (c->current && !c->picking && c->current->group) {
+            char names[CHAT_KEY_LEN * 2];
+            bm_chat_summary(c->current->group, names, sizeof(names));
+            put(c, L.rule, c->x + 1, 4, "To: ", &ST_DIM);
+            if ((int)strlen(names) > c->w - 6 && c->w > 18) {
+                snprintf(names + c->w - 16, 11, "... (%zu)", bm_chat_count(c->current->group));
+            }
+            put(c, L.rule, c->x + 5, c->w - 6, names, &ST_PEER);
         } else if (c->current && !c->picking && c->current->scroll > 0) {
             put(c, L.rule, c->x + 2, c->w - 4, " earlier messages shown \xc2\xb7 PgDn ", &ST_DIM);
         }
     }
 
+    if (c->picking && L.input_rows) {
+        char summary[CHAT_KEY_LEN * 2] = "";
+        size_t n = bm_chat_count(c->selection);
+        const struct pick_entry *item = chat_pick_at(c, c->pick_sel);
+        if (n) bm_chat_summary(c->selection, summary, sizeof(summary));
+        else if (item) snprintf(summary, sizeof(summary), "%s", item->label);
+        char line[sizeof(summary) + ALIAS_MAX_LEN + 64];
+        snprintf(line, sizeof(line), "%s%s%sTo: %s", *c->channel ? "#" : "", c->channel,
+                 *c->channel ? "  " : "", summary);
+        comp_fill(c->comp, L.input_top, c->x, c->w, &ST_INPUT);
+        put(c, L.input_top, c->x + 1, c->w - 2, line, &ST_INPUT);
+    }
+
     /* the message line(s) */
     int first = v.cur_line >= L.input_rows ? v.cur_line - L.input_rows + 1 : 0;
-    for (int i = 0; i < L.input_rows; i++) {
+    for (int i = 0; !c->picking && i < L.input_rows; i++) {
         int row = L.input_top + i, line = first + i;
         comp_fill(c->comp, row, c->x, c->w, &ST_INPUT);
         put(c, row, c->x + 1, 2, line == 0 ? "> " : "  ", &ST_INPUT_HINT);
@@ -344,8 +398,27 @@ void chat_draw_window(struct chat *c) {
     }
 
     if (L.footer >= 0) {
-        int u = put(c, L.footer, c->x + 1, c->w - 4, c->assist ? "[x] Assist" : "[ ] Assist", c->assist ? &ST_ASSIST : &ST_DIM);
-        put(c, L.footer, c->x + 1 + u, c->w - 4 - u, c->focused || c->can_quick_focus ? " Ctrl-S  \xc2\xb7  Tab: to  \xc2\xb7  Esc: hide" : " Ctrl-S", &ST_DIM);
+        char hint[96];
+        int width = c->w - 3;
+        int u = 0;
+        bool assist = c->picking ? c->pick_assist : c->assist;
+        if (width >= 40) {
+            u = put(c, L.footer, c->x + 1, width, assist ? "[x] Assist " : "[ ] Assist ",
+                    assist ? &ST_ASSIST : &ST_DIM);
+        }
+        const char *ctrl = width - u >= 34 ? "Ctrl-S  " : "";
+        if (!c->focused && !c->can_quick_focus) {
+            char keys[24];
+            chat_keys(c, keys);
+            snprintf(hint, sizeof(hint), "%s Focus", keys);
+        } else if (c->naming) snprintf(hint, sizeof(hint), "Enter Save  Esc Back");
+        else if (c->picking) {
+            size_t n = bm_chat_count(c->selection);
+            if (n) snprintf(hint, sizeof(hint), "%sEnter Select %zu  Esc Hide", ctrl, n);
+            else snprintf(hint, sizeof(hint), "%sEnter Select  Esc Hide", ctrl);
+        } else if (width - u < 28) snprintf(hint, sizeof(hint), "Tab To Enter Send Esc Up");
+        else snprintf(hint, sizeof(hint), "%sTab To  Enter Send  Esc Back", width - u >= 36 ? ctrl : "");
+        put(c, L.footer, c->x + 1 + u, width - u, hint, &ST_DIM);
         comp_put(c->comp, L.footer, c->x + c->w - 1, 0x25e2, &ST_DIM); /* the corner to resize by */
     }
 }
