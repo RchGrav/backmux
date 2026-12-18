@@ -1,11 +1,11 @@
-/* console/chat_impl.h - the chat window's state, shared by chat.c (the
- * conversation and its input) and chat_window.c (where the window is drawn,
- * and its moves). Not for use outside those two. */
+/* Private interface for the chat window and its input, picker, rendering and delivery adapters. */
 #ifndef BACKMUX_CONSOLE_CHAT_IMPL_H
 #define BACKMUX_CONSOLE_CHAT_IMPL_H
 
 #include "backmux/config.h"
 #include "backmux/types.h"
+#include "backmux/store.h"
+#include "backmux/screen.h"
 #include "backmux/core.h"
 #include "backmux/console.h"
 #include "backmux/console_internal.h"
@@ -152,5 +152,58 @@ void chat_refit(struct chat *c);
 void chat_place(struct chat *c);
 void chat_move_step(struct chat *c, int64_t now);
 void chat_stop_aside(struct chat *c);
+
+struct layout {
+    int body_top, body_rows;
+    int rule;   /* -1 = no room */
+    int input_top, input_rows;
+    int footer; /* -1 = no room */
+};
+
+struct input_view {
+    size_t starts[512];
+    int lines;
+    int cur_line, cur_col;
+};
+
+/* chat.c */
+void chat_set_notice(struct chat *c, const char *fmt, ...);
+void chat_key_name(unsigned char key, char out[12]);
+void chat_keys(const struct chat *c, char out[24]);
+int chat_total_unread(const struct chat *c, const struct chat_thread *except);
+void chat_free_thread(struct chat_thread *t);
+bool chat_thread_busy(const struct chat *c, const struct chat_thread *t);
+struct chat_thread *chat_get_thread(struct chat *c, enum thread_kind kind, const char *key, const char *label);
+struct chat_msg *chat_add_msg(struct chat_thread *t, enum msg_state state, const char *text, size_t len);
+bool chat_inside(const struct chat *c, int row, int col);
+void chat_hide(struct chat *c);
+void chat_set_focus(struct chat *c, bool chat);
+void chat_open_chat(struct chat *c);
+void chat_key(struct chat *c);
+
+/* chat_picker.c */
+void chat_refresh_picks(struct chat *c);
+void chat_prune_threads(struct chat *c);
+const struct pick_entry *chat_pick_at(const struct chat *c, int n);
+int chat_pick_count(const struct chat *c);
+void chat_show_thread(struct chat *c, struct chat_thread *t);
+void chat_start_picking(struct chat *c);
+void chat_pick_confirm(struct chat *c);
+
+/* chat_delivery.c */
+void chat_self_label(const struct chat *c, char *out, size_t n);
+void chat_send_message(struct chat *c);
+void chat_reap_sends(struct chat *c);
+
+/* chat_input.c */
+void chat_input_insert(struct chat *c, const char *s, size_t n);
+void chat_pending_expired(struct chat *c);
+
+/* chat_draw.c */
+int chat_msg_lines(struct chat_msg *m, int width);
+void chat_layout(const struct chat *c, int input_lines, struct layout *L);
+void chat_view_input(const struct chat *c, int width, struct input_view *v);
+void chat_draw_window(struct chat *c);
+void chat_draw_badge(struct chat *c);
 
 #endif

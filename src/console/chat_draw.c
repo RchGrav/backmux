@@ -1,0 +1,378 @@
+#include "chat_impl.h"
+
+/* ---- looks ----------------------------------------------------------------- */
+
+static const struct comp_style ST_TITLE = {BACKMUX_ATTR_BOLD, 231, 25};
+static const struct comp_style ST_TITLE_IDLE = {0, 252, 240};
+static const struct comp_style ST_BODY = {0, 252, 235};
+static const struct comp_style ST_DIM = {0, 245, 235};
+static const struct comp_style ST_YOU = {BACKMUX_ATTR_BOLD, 110, 235};
+static const struct comp_style ST_PEER = {BACKMUX_ATTR_BOLD, 150, 235};
+static const struct comp_style ST_BAD = {BACKMUX_ATTR_BOLD, 210, 235};
+static const struct comp_style ST_INPUT = {0, 255, 238};
+static const struct comp_style ST_INPUT_HINT = {0, 246, 238};
+static const struct comp_style ST_SEL = {BACKMUX_ATTR_BOLD, 231, 24};
+static const struct comp_style ST_BADGE = {BACKMUX_ATTR_BOLD, 231, 25};
+static const struct comp_style ST_AGENT = {0, 179, 235};  /* the harness's name: a quiet amber */
+static const struct comp_style ST_ASSIST = {BACKMUX_ATTR_BOLD, 16, 179};
+/* ---- text layout -------------------------------------------------------------- */
+
+/* The next display line of text, from *pos (0 to begin): it breaks at a
+ * newline, at the last space that fits, or mid-word when one word is wider
+ * than the line. Returns false once every line has been given; a text that
+ * ends in a newline (or is empty) has one last, empty line. */
+#define WRAP_DONE SIZE_MAX
+static bool wrap_next(const char *text, size_t len, int width, bool words, size_t *pos, size_t *start, size_t *end) {
+    if (*pos == WRAP_DONE || width < 1) return false;
+    size_t i = *pos, last_space = SIZE_MAX;
+    int cols = 0;
+    *start = i;
+    while (i < len) {
+        uint32_t cp;
+        size_t n = comp_utf8_next(text + i, len - i, &cp);
+        if (cp == '\n') {
+            *end = i;
+            *pos = i + n;
+            return true;
+        }
+        int w = cp < 0x20 ? 1 : backmux_char_width(cp);
+        if (cols + w > width && i > *start) {
+            if (words && last_space != SIZE_MAX && last_space > *start) {
+                *end = last_space;
+                *pos = last_space + 1;
+            } else {
+                *end = i;
+                *pos = i;
+            }
+            return true;
+        }
+        if (cp == ' ') last_space = i;
+        cols += w;
+        i += n;
+    }
+    *end = len;
+    *pos = WRAP_DONE;
+    return true;
+}
+
+static int count_lines(const char *text, size_t len, int width, bool words) {
+    size_t pos = 0, s, e;
+    int n = 0;
+    while (wrap_next(text, len, width, words, &pos, &s, &e)) n++;
+    return n;
+}
+
+/* A message in the conversation: a header line, its text, and a note when
+ * the Assist request went with it. */
+/* A message's text never changes, so its wrapped line count is kept for the
+ * width it was counted at: a frame does not re-wrap the whole history. */
+static int msg_text_lines(struct chat_msg *m, int width) {
+    if (m->wrap_width != width) {
+        m->text_lines = count_lines(m->text, m->len, width - 1, true);
+        m->wrap_width = width;
+    }
+    return m->text_lines;
+}
+
+int chat_msg_lines(struct chat_msg *m, int width) {
+    return 1 + msg_text_lines(m, width) + (m->with_assist ? 1 : 0) +
+           (m->state == MSG_FAILED ? count_lines(m->note, strlen(m->note), width - 1, true) : 0);
+}
+
+void chat_layout(const struct chat *c, int input_lines, struct layout *L) {
+    memset(L, 0, sizeof(*L));
+    L->rule = L->footer = -1;
+    if (c->h >= CHAT_MIN_H) {
+        int k = input_lines < 1 ? 1 : input_lines > CHAT_INPUT_ROWS ? CHAT_INPUT_ROWS : input_lines;
+        while (k > 1 && c->h - 3 - k < 2) k--; /* the conversation keeps two rows */
+        L->footer = c->y + c->h - 1;
+        L->input_rows = k;
+        L->input_top = L->footer - k;
+        L->rule = L->input_top - 1;
+        L->body_top = c->y + 1;
+        L->body_rows = L->rule - L->body_top;
+    } else {
+        /* A terminal too small for the whole window: the title, the message
+         * line, and what fits between. */
+        L->input_rows = c->h >= 2 ? 1 : 0;
+        L->input_top = c->y + c->h - 1;
+        L->body_top = c->y + 1;
+        L->body_rows = c->h - 1 - L->input_rows;
+    }
+    if (L->body_rows < 0) L->body_rows = 0;
+}
+
+/* The draft, wrapped at exactly `width` columns (no word wrap: the cursor
+ * must sit where the next character will land). */
+void chat_view_input(const struct chat *c, int width, struct input_view *v) {
+    v->lines = 1;
+    v->starts[0] = 0;
+    v->cur_line = v->cur_col = 0;
+    int col = 0;
+    if (width < 1) width = 1;
+    for (size_t i = 0; i <= c->in_len;) {
+        if (i == c->in_cur) {
+            v->cur_line = v->lines - 1;
+            v->cur_col = col;
+        }
+        if (i == c->in_len) break;
+        uint32_t cp;
+        size_t n = comp_utf8_next(c->input + i, c->in_len - i, &cp);
+        if (cp == '\n') {
+            i += n;
+            if (v->lines < (int)(sizeof(v->starts) / sizeof(v->starts[0]))) v->starts[v->lines++] = i;
+            col = 0;
+            continue;
+        }
+        int w = cp < 0x20 ? 1 : backmux_char_width(cp);
+        if (col + w > width && col > 0) {
+            if (v->lines < (int)(sizeof(v->starts) / sizeof(v->starts[0]))) v->starts[v->lines++] = i;
+            col = 0;
+            if (i == c->in_cur) {
+                v->cur_line = v->lines - 1;
+                v->cur_col = 0;
+            }
+        }
+        col += w;
+        i += n;
+    }
+}
+
+/* ---- drawing ---------------------------------------------------------------------------------- */
+
+/* What the lead key offers, shown for as long as it waits. */
+static void lead_menu(const struct chat *c, char *out, size_t n) {
+    char lead[12], detach[12], key[12];
+    chat_key_name(c->host.lead, lead);
+    chat_key_name(c->host.detach_key, detach);
+    chat_key_name(c->host.key, key);
+    /* (in the window, kept short enough for its default width) */
+    if (c->visible) snprintf(out, n, "%s: detach | %s: %s | %s: send prefix", detach, key, c->focused ? "program" : "chat", lead);
+    else snprintf(out, n, "%s: detach | %s: chat | %s: send %s", detach, key, lead, lead);
+}
+
+static int put(struct chat *c, int row, int col, int max, const char *s, const struct comp_style *st) {
+    return max > 0 ? comp_text(c->comp, row, col, max, s, strlen(s), st) : 0;
+}
+
+static void draw_history(struct chat *c, const struct layout *L) {
+    struct chat_thread *t = c->current;
+    int width = c->w - 2, total = 0;
+    if (width < 2 || L->body_rows < 1) return;
+    for (int i = 0; i < t->count; i++) total += chat_msg_lines(&t->msgs[i], width);
+    int max_scroll = total > L->body_rows ? total - L->body_rows : 0;
+    if (t->scroll > max_scroll) t->scroll = max_scroll;
+    /* Bottom-anchored: line 0 is the newest; the view shows lines
+     * [scroll, scroll + body_rows). */
+    int below = 0;
+    for (int i = t->count - 1; i >= 0 && below < t->scroll + L->body_rows; i--) {
+        struct chat_msg *m = &t->msgs[i];
+        int lines = chat_msg_lines(m, width);
+        int text_lines = msg_text_lines(m, width);
+        /* One forward pass over the text: wrap state carries from line to
+         * line, and the pass stops once a line falls below the view. */
+        size_t text_pos = 0, note_pos = 0;
+        /* this message's k-th line sits `below + lines - 1 - k` lines up */
+        for (int k = 0; k < lines; k++) {
+            int up = below + lines - 1 - k - t->scroll;
+            if (up < 0) break;
+            bool shown = up < L->body_rows;
+            int row = L->body_top + L->body_rows - 1 - up;
+            if (k == 0 && !shown) continue;
+            if (k == 0) {
+                char when[16] = "", head[CHAT_LABEL_LEN + 32];
+                struct tm tmv;
+                if (localtime_r(&m->at, &tmv)) strftime(when, sizeof(when), "%H:%M", &tmv);
+                bool mine = m->state != MSG_IN;
+                /* Yours under your process's name, not "you": the name the
+                 * other side sees and answers. */
+                /* Padded to 15 (the longest generated name), so the time
+                 * starts at one column; a longer name pushes it out, never
+                 * cut. Why: times that line up read as a column. */
+                snprintf(head, sizeof(head), "%-15s", mine ? (c->self[0] ? c->self : "you") : t->label);
+                int used = put(c, row, c->x + 1, width, head, mine ? &ST_YOU : &ST_PEER);
+                used += put(c, row, c->x + 1 + used, width - used, " ", &ST_DIM);
+                used += put(c, row, c->x + 1 + used, width - used, when, &ST_DIM);
+                if (m->state == MSG_SENDING) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 sending...", &ST_DIM);
+                else if (m->state == MSG_QUEUED) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 queued", &ST_DIM);
+                else if (m->state == MSG_SENT) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 delivered", &ST_DIM);
+                else if (m->state == MSG_FAILED) put(c, row, c->x + 1 + used, width - used, " \xc2\xb7 NOT DELIVERED", &ST_BAD);
+                continue;
+            }
+            /* then its text, the note that a screen went along, and - when it
+             * was not delivered - why, in full */
+            const char *from = m->text;
+            size_t from_len = m->len, *pos = &text_pos;
+            const struct comp_style *st = &ST_BODY;
+            if (k > text_lines) {
+                if (m->with_assist && k == text_lines + 1) {
+                    if (shown) put(c, row, c->x + 2, width - 1, "[Assist request included]", &ST_DIM);
+                    continue;
+                }
+                from = m->note;
+                from_len = strlen(m->note);
+                st = &ST_BAD;
+                pos = &note_pos;
+            }
+            size_t s = 0, e = 0;
+            if (!wrap_next(from, from_len, width - 1, true, pos, &s, &e)) continue;
+            if (shown) comp_text(c->comp, row, c->x + 2, width - 1, from + s, e - s, st);
+        }
+        below += lines;
+    }
+    if (t->count == 0) {
+        put(c, L->body_top, c->x + 1, width, "No messages. Enter sends a message.", &ST_DIM);
+    }
+}
+
+static void draw_picker(struct chat *c, const struct layout *L) {
+    int width = c->w - 2, row = L->body_top;
+    if (L->body_rows < 1 || width < 4) return;
+    int used = put(c, row, c->x + 1, width, "To: ", &ST_DIM);
+    used += put(c, row, c->x + 1 + used, width - used, c->filter, &ST_BODY);
+    c->cur_row = row;
+    c->cur_col = c->x + 1 + used;
+    int n = chat_pick_count(c), shown = L->body_rows - 1, first = 0;
+    if (L->body_rows >= 4) shown--; /* the last row explains the keys */
+    if (shown > 0 && c->pick_sel >= shown) first = c->pick_sel - shown + 1;
+    c->pick_first = first;
+    for (int i = 0; i < shown && first + i < n; i++) {
+        const struct pick_entry *e = chat_pick_at(c, first + i);
+        bool sel = first + i == c->pick_sel;
+        const struct comp_style *st = sel ? &ST_SEL : &ST_BODY;
+        int r = row + 1 + i;
+        comp_fill(c->comp, r, c->x + 1, width, st);
+        int u = put(c, r, c->x + 1, width, sel ? "\xe2\x96\xb8 " : "  ", st);
+        u += put(c, r, c->x + 1 + u, width - u, e->label, st);
+        if (e->agent[0]) { /* which harness: two agents read alike by name alone */
+            u += put(c, r, c->x + 1 + u, width - u, "  ", st);
+            u += put(c, r, c->x + 1 + u, width - u, e->agent, sel ? st : &ST_AGENT);
+        }
+        char tail[48] = "";
+        if (e->unread) snprintf(tail, sizeof(tail), "  %d new", e->unread);
+        else if (!e->running && e->kind == TH_CALL) snprintf(tail, sizeof(tail), "  ended");
+        put(c, r, c->x + 1 + u, width - u, tail, sel ? st : &ST_DIM);
+    }
+    if (n == 0) {
+        put(c, row + 1 < L->body_top + L->body_rows ? row + 1 : row, c->x + 1, width,
+            c->filter_len ? "No matching recipients." : "No recipients available.", &ST_DIM);
+    }
+    if (L->body_rows >= 4)
+        put(c, L->body_top + L->body_rows - 1, c->x + 1, width,
+            "Up/Down: select  Enter: choose  Type: filter", &ST_DIM);
+}
+
+void chat_draw_window(struct chat *c) {
+    struct layout L;
+    struct input_view v;
+    int text_w = c->w - 4; /* a margin each side, and the "> " */
+    chat_view_input(c, text_w, &v);
+    chat_layout(c, v.lines, &L);
+    c->body_rows = L.body_rows;
+    for (int r = c->y; r < c->y + c->h; r++) comp_fill(c->comp, r, c->x, c->w, &ST_BODY);
+
+    /* title bar: the handle to drag, and the close control */
+    const struct comp_style *ts = c->focused ? &ST_TITLE : &ST_TITLE_IDLE;
+    comp_fill(c->comp, c->y, c->x, c->w, ts);
+    /* "<you> chat -> <them>": both ends of the conversation, and the way
+     * your messages go. Why: the title is the one line always in view, and
+     * it is where you look to learn your own name (the one others reply to). */
+    int room = c->w - 5, used = 0;
+    if (c->self[0]) {
+        used += put(c, c->y, c->x + 1, room, c->self, ts);
+        used += put(c, c->y, c->x + 1 + used, room - used, " ", ts);
+    }
+    used += put(c, c->y, c->x + 1 + used, room - used, "chat", ts);
+    if (c->picking) used += put(c, c->y, c->x + 1 + used, room - used, " -> Select recipient", ts);
+    else if (c->current) {
+        used += put(c, c->y, c->x + 1 + used, room - used, " -> ", ts);
+        used += put(c, c->y, c->x + 1 + used, room - used, c->current->label, ts);
+        if (c->current->agent[0]) {
+            used += put(c, c->y, c->x + 1 + used, room - used, " \xc2\xb7 ", ts);
+            used += put(c, c->y, c->x + 1 + used, room - used, c->current->agent, ts);
+        }
+    }
+    int others = chat_total_unread(c, c->picking ? NULL : c->current);
+    if (others) {
+        char more[32];
+        snprintf(more, sizeof(more), "  +%d new", others);
+        put(c, c->y, c->x + 1 + used, room - used, more, ts);
+    }
+    comp_put(c->comp, c->y, c->x + c->w - 2, 0xd7, ts);
+
+    c->cur_row = -1;
+    if (c->picking) draw_picker(c, &L);
+    else if (c->current) draw_history(c, &L);
+    else if (L.body_rows > 0) put(c, L.body_top, c->x + 1, c->w - 2, "Tab: select recipient", &ST_DIM);
+
+    if (L.rule >= 0) {
+        for (int i = 0; i < c->w; i++) comp_put(c->comp, L.rule, c->x + i, 0x2500, &ST_DIM);
+        char menu[96];
+        lead_menu(c, menu, sizeof(menu));
+        if (c->lead_pending || c->notice[0]) {
+            const char *line = c->lead_pending ? menu : c->notice;
+            const struct comp_style *ns = c->lead_pending || c->notice_tip ? &ST_SEL : &ST_BAD;
+            int u = put(c, L.rule, c->x + 1, c->w - 2, " ", ns);
+            u += put(c, L.rule, c->x + 1 + u, c->w - 3 - u, line, ns);
+            put(c, L.rule, c->x + 1 + u, c->w - 2 - u, " ", ns);
+        } else if (c->current && !c->picking && c->current->scroll > 0) {
+            put(c, L.rule, c->x + 2, c->w - 4, " earlier messages shown \xc2\xb7 PgDn ", &ST_DIM);
+        }
+    }
+
+    /* the message line(s) */
+    int first = v.cur_line >= L.input_rows ? v.cur_line - L.input_rows + 1 : 0;
+    for (int i = 0; i < L.input_rows; i++) {
+        int row = L.input_top + i, line = first + i;
+        comp_fill(c->comp, row, c->x, c->w, &ST_INPUT);
+        put(c, row, c->x + 1, 2, line == 0 ? "> " : "  ", &ST_INPUT_HINT);
+        if (line < v.lines && c->in_len > 0) {
+            size_t s = v.starts[line], e = line + 1 < v.lines ? v.starts[line + 1] : c->in_len;
+            if (e > s && c->input[e - 1] == '\n') e--;
+            if (e > s) comp_text(c->comp, row, c->x + 3, text_w, c->input + s, e - s, &ST_INPUT);
+        }
+        if (c->in_len == 0 && i == 0) {
+            char hint[CHAT_LABEL_LEN + 32];
+            if (c->current && c->current->kind != TH_OUTSIDE) snprintf(hint, sizeof(hint), "message %s", c->current->label);
+            else snprintf(hint, sizeof(hint), "Tab: select recipient");
+            put(c, row, c->x + 3, text_w, hint, &ST_INPUT_HINT);
+        }
+        if (!c->picking && line == v.cur_line) {
+            c->cur_row = row;
+            c->cur_col = c->x + 3 + (v.cur_col < text_w ? v.cur_col : text_w - 1);
+        }
+    }
+
+    if (L.footer >= 0) {
+        int u = put(c, L.footer, c->x + 1, c->w - 4, c->assist ? "[x] Assist" : "[ ] Assist", c->assist ? &ST_ASSIST : &ST_DIM);
+        put(c, L.footer, c->x + 1 + u, c->w - 4 - u, c->focused || c->can_quick_focus ? " Ctrl-S  \xc2\xb7  Tab: to  \xc2\xb7  Esc: hide" : " Ctrl-S", &ST_DIM);
+        comp_put(c->comp, L.footer, c->x + c->w - 1, 0x25e2, &ST_DIM); /* the corner to resize by */
+    }
+}
+
+/* With chat hidden: what is unread, or (just after attaching) how to open it. */
+void chat_draw_badge(struct chat *c) {
+    char text[CHAT_LABEL_LEN + 96] = "", key[24], menu[96];
+    int unread = chat_total_unread(c, NULL);
+    chat_keys(c, key);
+    c->badge_col = -1;
+    if (c->lead_pending) {
+        lead_menu(c, menu, sizeof(menu));
+        snprintf(text, sizeof(text), " %s ", menu);
+    } else if (unread) {
+        const struct chat_thread *from = NULL;
+        int senders = 0;
+        for (int i = 0; i < c->nthreads; i++)
+            if (c->threads[i]->unread) {
+                from = c->threads[i];
+                senders++;
+            }
+        if (senders == 1) snprintf(text, sizeof(text), " chat: %d new from %.40s | %s ", unread, from->label, key);
+        else snprintf(text, sizeof(text), " chat: %d new | %s ", unread, key);
+    }
+    if (!text[0]) return;
+    int len = (int)strlen(text);
+    if (len > c->tcols) len = c->tcols;
+    c->badge_col = c->tcols - len;
+    comp_text(c->comp, 0, c->badge_col, len, text, strlen(text), &ST_BADGE);
+}
