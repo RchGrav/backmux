@@ -175,6 +175,11 @@ struct VTermState
     char *buffer;
     size_t buflen;
   } selection;
+
+  /* Backmux reads these bits in the synchronous moverect callback. */
+  uint64_t displaced_first;
+  uint64_t *displaced_more;
+  int displaced_capacity;
 };
 
 struct VTerm

@@ -7055,6 +7055,7 @@ run_test "a recording holds a resize and a full-screen program" test_recording_r
 run_test "a wide glyph with one half overwritten records as empty; later moments rebuild" test_recording_overwritten_wide_glyph
 run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
 run_test "every step of a spinner plays, one after another, from one beat" test_recording_keeps_every_spinner_step
+run_test "the exported player spreads ordered writes after immediate exit" test_v6_ordered_early_exit
 run_test "every step of a spinner on a line of text plays, one after another, from one read" test_recording_keeps_every_spinner_step_on_a_line
 run_test "pane playback keeps the selected step when paused" test_pane_playback_shows_a_beat_across_the_beat
 run_test "a screen cleared and drawn again plays without the empty screen between pictures" test_page_plays_a_redrawn_screen_without_flicker

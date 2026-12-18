@@ -133,10 +133,10 @@ static uint8_t cursor_flags(const struct backmux_screen *screen, bool visible) {
 }
 
 /* Cursor-only operations between writes share the same stream. A held
- * update or staged read batch publishes its final cursor with the completed screen. */
+ * update or ordered beat publishes its final cursor with the completed screen. */
 void record_moves_cursor(void *context, int row, int col, bool visible) {
     struct backmux_recorder *r = context;
-    if (!r->moves || r->moves_held_until_ns || r->moves_read_staged || row < 0 || row >= r->moves_rows ||
+    if (!r->moves || r->moves_held_until_ns || r->moves_until_ns || row < 0 || row >= r->moves_rows ||
         col < 0 || col > r->moves_cols) return;
     uint64_t now = record_now(r);
     uint8_t flags = cursor_flags(r->screen, visible);
@@ -144,55 +144,29 @@ void record_moves_cursor(void *context, int row, int col, bool visible) {
         th_rec_cursor_flags(r->moves, now, flags) != TH_OK) moves_fail(r);
 }
 
-static bool read_batch_end(struct backmux_recorder *r) {
-    if (!r->moves_read_staged) return true;
-    r->moves_read_staged = false;
-    r->moves_read_ns = 0;
+static bool ordered_end(struct backmux_recorder *r) {
+    if (!r->moves_until_ns) return true;
+    r->moves_until_ns = 0;
     if (!r->moves) return false;
     if (th_rec_change_end(r->moves) == TH_OK) return true;
     moves_fail(r);
     return false;
 }
 
-/* Disjoint cell writes within one un-held PTY read are staged together so
- * libth's MotionStage can infer multi-row and sub-rectangle scrolls. If a
- * cell already touched in this read is overwritten (a spinner step or two
- * coalesced frames), flush the earlier state first so every frame is kept. */
-static bool read_batch_touch(struct backmux_recorder *r, int rows, int cols, int row, int col, int count) {
-    if (rows <= 0 || cols <= 0 || count <= 0) return true;
-    size_t total = (size_t)rows * (size_t)cols;
-    size_t words = (total + 63) / 64;
-    if (r->moves_read_staged && (rows != r->moves_read_rows || cols != r->moves_read_cols)) {
-        if (!read_batch_end(r)) return false;
+/* A PTY read can split a redraw at any byte. Compare the completed rows
+ * across reads in this beat while preserving each actual cell mutation. */
+static bool ordered_begin(struct backmux_recorder *r, uint64_t now) {
+    if (r->moves_until_ns) {
+        if (now < r->moves_until_ns) return true;
+        /* Continuous output can cross a deadline inside one read. */
+        if (!ordered_end(r)) return false;
+        if (th_rec_flush(r->moves) != TH_OK) { moves_fail(r); return false; }
     }
-    if (words > r->moves_read_words) {
-        uint64_t *next = realloc(r->moves_read_written, words * sizeof(uint64_t));
-        if (!next) { moves_fail(r); return false; }
-        r->moves_read_written = next;
-        r->moves_read_words = words;
+    if (th_rec_ordered_begin(r->moves) != TH_OK) {
+        moves_fail(r);
+        return false;
     }
-    size_t start = (size_t)row * (size_t)cols + (size_t)col;
-    size_t end = start + (size_t)count;
-    bool overlap = false;
-    if (r->moves_read_staged) {
-        for (size_t idx = start; idx < end; idx++) {
-            if ((r->moves_read_written[idx >> 6] >> (idx & 63)) & 1ULL) {
-                overlap = true;
-                break;
-            }
-        }
-        if (overlap && !read_batch_end(r)) return false;
-    }
-    if (!r->moves_read_staged) {
-        memset(r->moves_read_written, 0, words * sizeof(uint64_t));
-        r->moves_read_rows = rows;
-        r->moves_read_cols = cols;
-        r->moves_read_ns = record_now(r);
-        if (th_rec_change_begin(r->moves) != TH_OK) { moves_fail(r); return false; }
-        r->moves_read_staged = true;
-    }
-    for (size_t idx = start; idx < end; idx++)
-        r->moves_read_written[idx >> 6] |= (1ULL << (idx & 63));
+    r->moves_until_ns = now + TH_BEAT_NS - (now - r->moves_origin_ns) % TH_BEAT_NS;
     return true;
 }
 
@@ -200,7 +174,7 @@ static bool read_batch_touch(struct backmux_recorder *r, int rows, int cols, int
  * libth compares staged cells before each scroll and at the final draw. */
 static bool stage_held(struct backmux_recorder *r) {
     if (!r->moves_held_until_ns || r->held_start_ns) return true;
-    if (!read_batch_end(r)) return false;
+    if (!ordered_end(r)) return false;
     r->held_start_ns = record_now(r);
     if (th_rec_change_begin(r->moves) == TH_OK) return true;
     moves_fail(r);
@@ -217,10 +191,9 @@ void record_moves_cells(void *context, const struct backmux_screen_change *chang
     if (r->moves_held_until_ns) {
         if (!r->moves_update_held && !r->moves_held_drawn) r->moves_held_drawn = cells_drawn(change);
         if (!stage_held(r)) return;
-    } else if (!read_batch_touch(r, change->rows, change->cols, change->row, change->col, change->count)) {
-        return;
     }
-    uint64_t now = r->held_start_ns ? r->held_start_ns : (r->moves_read_ns ? r->moves_read_ns : record_now(r));
+    uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
+    if (!r->held_start_ns && !ordered_begin(r, now)) return;
     if (!moves_place(r, now, change->rows, change->cols, change->alternate) ||
         !moves_write(r, now, change->row, change->col, change->count, change->cells))
         moves_fail(r);
@@ -232,13 +205,11 @@ bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
     struct backmux_recorder *r = context;
     int dest = move->dest_top, source = move->src_top, count = move->count;
     if (!r->moves || dest == source || count <= 0) return true;
-    if (!r->moves_held_until_ns && !read_batch_end(r)) return true;
+    if (!r->moves_held_until_ns && !ordered_end(r)) return true;
     if (!stage_held(r)) return true;
     int top = dest < source ? dest : source, bottom = (dest > source ? dest : source) + count - 1;
     if (top < 0 || bottom >= move->rows) return false; /* not a move libth can take: the cells say it all */
     uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
-    /* libvterm has moved the line metadata before this callback. The
-     * first surviving row tells whether the last displaced row wrapped. */
     int up = source - dest;
     if (move->left != 0 || move->right + 1 != move->cols) {
         th_region_change region = {.top = top, .bottom = bottom, .left = move->left,
@@ -249,11 +220,22 @@ bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
     }
     if (top == 0 && up > 0 && !move->alternate)
         r->inherited_rows = r->inherited_rows > up ? r->inherited_rows - up : 0;
-    uint64_t wraps = up > 0 && up <= 64 && backmux_screen_row_continues(r->screen, top)
-                         ? UINT64_C(1) << (up - 1) : 0;
-    if (!moves_place(r, now, move->rows, move->cols, move->alternate) ||
-        th_rec_scroll_rows(r->moves, now, (uint16_t)top, (uint16_t)bottom, up, wraps) != TH_OK)
+    if (!moves_place(r, now, move->rows, move->cols, move->alternate)) {
         moves_fail(r);
+        return true;
+    }
+    /* Each Format 6 scroll carries up to 64 continuation bits. */
+    for (int offset = 0; ; offset += 64) {
+        int step = up - offset > 64 ? 64 : up - offset;
+        uint64_t wraps = up < 0 ? 0 : offset == 0 ? move->wraps :
+                         move->more_wraps ? move->more_wraps[offset / 64 - 1] : 0;
+        if ((offset && !move->more_wraps) ||
+            th_rec_scroll_rows(r->moves, now, (uint16_t)top, (uint16_t)bottom, step, wraps) != TH_OK) {
+            moves_fail(r);
+            break;
+        }
+        if (step == up - offset) break;
+    }
     return true;
 }
 
@@ -278,7 +260,7 @@ static bool moves_metadata(struct backmux_recorder *r, const struct backmux_scre
  * cells it already has. */
 void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
     struct backmux_snapshot snap;
-    if (!r->moves || !read_batch_end(r) || backmux_screen_snapshot(screen, &snap) != 0) return;
+    if (!r->moves || !ordered_end(r) || backmux_screen_snapshot(screen, &snap) != 0) return;
     bool ok = th_rec_change_begin(r->moves) == TH_OK && moves_place(r, now, snap.rows, snap.cols, snap.modes.alt_screen);
     for (int row = 0; ok && row < snap.rows; row++)
         ok = moves_write(r, now, row, 0, snap.cols, snap.cells + (size_t)row * snap.cols);
@@ -294,7 +276,7 @@ void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *
 }
 
 void record_moves_discard(struct backmux_recorder *r) {
-    if (!r->moves || r->text.active || (!r->moves_held_until_ns && !read_batch_end(r)) || !stage_held(r)) return;
+    if (!r->moves || r->text.active || (!r->moves_held_until_ns && !ordered_end(r)) || !stage_held(r)) return;
     uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
     th_region_change clear = {.action = TH_REGION_CLEAR_ALL};
     if (th_rec_region(r->moves, now, &clear) != TH_OK) moves_fail(r);
@@ -304,7 +286,7 @@ void record_moves_reset_inherited(struct backmux_recorder *r) {
     if (!r->inherited_rows) return;
     r->inherited_rows = 0;
     if (!r->moves || !r->scoped || r->text.active || r->moves_alternate) return;
-    if (!r->moves_held_until_ns && !read_batch_end(r)) return;
+    if (!r->moves_held_until_ns && !ordered_end(r)) return;
     uint8_t mark[] = {0, 'B', 'M', '6', 'A', 0, 0};
     uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
     if (th_rec_extra(r->moves, now, mark, sizeof(mark)) != TH_OK) moves_fail(r);
@@ -344,16 +326,16 @@ static void moves_release(struct backmux_recorder *r, uint64_t at) {
     r->held_start_ns = 0;
 }
 
+void record_moves_end_read(struct backmux_recorder *r) {
+    (void)ordered_end(r);
+}
+
 /* The program is about to leave the screen: an update it still holds is
  * recorded as the screen shows it now, and the screen model reports no
  * more changes, so the primary screen it restores is not recorded here. */
-void record_moves_end_read(struct backmux_recorder *r) {
-    (void)read_batch_end(r);
-}
-
 void record_moves_leave(struct backmux_recorder *r) {
     if (!r->pty || r->text.active) return;
-    (void)read_batch_end(r);
+    (void)ordered_end(r);
     record_moves_hold(r, record_now(r), false);
     backmux_screen_set_hooks(r->screen, NULL, NULL);
 }
@@ -366,7 +348,8 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
         if (now >= r->moves_held_until_ns) moves_release(r, now); /* the hold's time is up */
         return;
     }
-    if (!read_batch_end(r)) return;
+    if (r->moves_until_ns && now < r->moves_until_ns) return;
+    if (!ordered_end(r)) return;
     int rows = 0, cols = 0, row = 0, col = 0;
     struct backmux_screen_modes modes;
     backmux_screen_size(screen, &rows, &cols);
@@ -389,7 +372,7 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
 void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
     if (!r->moves || r->text.active) return; /* lines of text: no screen is recorded */
     if (held) {
-        if (!read_batch_end(r)) return;
+        if (!ordered_end(r)) return;
         if (r->moves_held_until_ns < now + TH_SECOND_NS) r->moves_held_until_ns = now + TH_SECOND_NS;
         r->moves_update_held = true;
     } else if (r->moves_held_until_ns) {
@@ -411,7 +394,7 @@ void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
  * same change, so no empty screen is recorded. Every other change is
  * recorded as a move. */
 void record_moves_clear(struct backmux_recorder *r) {
-    if (!r->moves || r->text.active || r->moves_update_held || !read_batch_end(r)) return;
+    if (!r->moves || r->text.active || r->moves_update_held || !ordered_end(r)) return;
     uint64_t now = record_now(r);
     if (r->moves_held_until_ns) {
         if (!r->moves_held_drawn) return;
@@ -427,6 +410,15 @@ void record_moves_clear(struct backmux_recorder *r) {
  * last wrote, or any hold whose time is up. Returns when to look again. */
 int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
     if (!r->moves || r->text.active) return timeout_ms;
+    if (r->moves_until_ns) {
+        if (now < r->moves_until_ns) {
+            int64_t due = (int64_t)((r->moves_until_ns - now + 999999ULL) / 1000000ULL);
+            return due < timeout_ms ? due : timeout_ms;
+        }
+        if (!ordered_end(r)) return timeout_ms;
+        record_moves_settle(r, r->screen, r->moves_output_ns);
+        if (!r->moves) return timeout_ms;
+    }
     (void)th_rec_flush_mouse(r->moves, now);
     if (!r->moves_held_until_ns) return timeout_ms;
     uint64_t paused = r->moves_output_ns + CLEAR_PAUSE_NS;
@@ -445,10 +437,9 @@ int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t time
 
 void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish) {
     if (!r->moves) return;
-    if (finish) (void)read_batch_end(r);
+    if (finish) (void)ordered_end(r);
     if (finish && r->moves_held_until_ns) record_moves_hold(r, now, false);
-    r->moves_read_staged = false;
-    r->moves_read_ns = 0;
+    r->moves_until_ns = 0;
     if (!r->moves) return;
     if (finish) {
         if (th_rec_finish(r->moves, now) != TH_OK)

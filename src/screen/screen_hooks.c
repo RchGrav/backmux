@@ -1,5 +1,6 @@
 /* Adapt libvterm's vertical movement, eviction, and clipboard callbacks. */
 #include "screen_impl.h"
+#include "../../third_party/libvterm/src/vterm_internal.h"
 
 #define SCREEN_CLIP_LIMIT (1024u * 1024u)
 
@@ -136,6 +137,8 @@ static int moverect_cb(VTermRect dest, VTermRect src, void *user) {
     vterm_get_size(s->vt, &move.rows, &move.cols);
     if (!s->hooks || !s->hooks->moverows || dest.start_col != src.start_col ||
         dest.end_col != src.end_col || dest.start_row == src.start_row) return 0;
+    move.wraps = s->state->displaced_first;
+    move.more_wraps = s->state->displaced_more;
     move.left = dest.start_col;
     move.right = dest.end_col - 1;
     struct backmux_screen_modes modes;

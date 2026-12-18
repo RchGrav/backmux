@@ -308,6 +308,32 @@ pub fn capture_wraps(out: &std::path::Path) -> usize {
         gaps += usize::from(bits != 7);
         println!("PTY {name} scrolls: evicted-row wrap mask {bits:03b}, expected 111");
     }
+    for (name, rows, n, expected) in [
+        ("mixed", 6, 3, 0b101u128),
+        ("long", 68, 65, (1u128 << 65) - 1),
+    ] {
+        let mut bytes = b"\x1b[1;1H".to_vec();
+        if name == "mixed" {
+            bytes.extend([b'a'; 33]);
+            bytes.extend(b"\r\n");
+            bytes.extend([b'b'; 33]);
+        } else {
+            bytes.extend(vec![b'a'; n * 32 + 1]);
+        }
+        bytes.extend(format!("\x1b[{n}S").as_bytes());
+        let path = super::playback::capture_rows(&out.join(name), &bytes, false, rows);
+        let (_, records) = th::rec::replay::load_chunk_records(&path).unwrap();
+        let (mut bits, mut count) = (0u128, 0);
+        for record in records {
+            let (chunk, _) = Chunk::parse(&record).unwrap();
+            for r in chunk.scrolls().iter().filter(|r| r.k > 0) {
+                assert!(r.explicit);
+                bits |= u128::from(r.wrap_bits) << count;
+                count += r.k as usize;
+            }
+        }
+        assert_eq!((count,bits),(n,expected),"{name} scroll");
+    }
     gaps
 }
 

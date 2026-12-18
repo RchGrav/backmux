@@ -135,7 +135,6 @@ static void record_free(struct backmux_recorder *r) {
     text_free(&r->stderr_text);
     if (r->w) (void)th_writer_close(r->w);
     record_moves_close(r, 0, false);
-    free(r->moves_read_written);
     th_state_destroy(r->state);
     if (r->fd >= 0) close(r->fd);
     free(r);
@@ -225,6 +224,7 @@ static int recorder_start(struct backmux_recorder *r, uint64_t through, const ch
         /* Recovery can place the first screen after the last line commit.
          * Both timelines must start on the same clock. */
         r->base_ns += origin - now;
+        r->moves_origin_ns = origin;
         r->last_ns = now = origin;
     }
     if (th_begin_run(r->w, now, r->pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) return -1;
@@ -439,6 +439,7 @@ uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backm
     struct backmux_recorder *r = *rp;
     if (!r) return 0;
     uint64_t now = record_now(r);
+    record_moves_end_read(r);
     if (screen) record_moves_settle(r, screen, now);
     record_moves_close(r, now, true);
     th_exit_kind kind = TH_EXIT_UNKNOWN;

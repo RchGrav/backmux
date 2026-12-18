@@ -192,6 +192,10 @@ fn record(path: &Path, case: &Case, group: usize, duration: u64) {
 // Each process writes the entire escape stream in one syscall. The optional
 // trailing hold extends the recording past the beat without spacing its writes.
 pub(super) fn capture(home: &Path, bytes: &[u8], hold: bool) -> std::path::PathBuf {
+    capture_rows(home, bytes, hold, ROWS)
+}
+
+pub(super) fn capture_rows(home: &Path, bytes: &[u8], hold: bool, rows: u16) -> std::path::PathBuf {
     std::fs::create_dir(home).unwrap();
     let bin = std::env::var_os("BACKMUX_TEST_BIN").unwrap_or_else(|| "backmux".into());
     let invoke = |args: &[&str]| {
@@ -216,7 +220,7 @@ pub(super) fn capture(home: &Path, bytes: &[u8], hold: bool) -> std::path::PathB
         "detach",
         "--size",
         "32",
-        "6",
+        &rows.to_string(),
         "--name",
         "probe",
         "--",
