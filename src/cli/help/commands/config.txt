@@ -13,7 +13,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-drain manual|overflow|open, fx-life on|off,
-          fx-location auto|off|LAT,LON, fx-bg #RRGGBB
+          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
 
@@ -63,7 +63,7 @@ with status 1 and describes the default.
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-drain manual|overflow|open, fx-life on|off,
-          fx-location auto|off|LAT,LON, fx-bg #RRGGBB
+          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
 
@@ -240,14 +240,24 @@ with status 1 and describes the default.
     ducks appear in calm water. Gulls, sparrows, bats or fireflies appear
     when daylight and weather fit.
 
-  fx-location auto|off|LAT,LON
+  fx-location auto|off|CITY|ZIP|LAT,LON
     With effects and Weather on, auto estimates the console host's
     location from its public IP address. This is the default.
     Backmux requests coordinates from ipwho.is and tries IPinfo if
     that fails. A VPN or remote host can change the estimate.
     Backmux keeps the result in memory and refreshes it about hourly.
 
-    To override the estimate, set latitude and longitude in degrees.
+    Press Ctrl-Space e, then w and L to edit the shared location.
+    Enter a US city, a ZIP code or coordinates. For example, run
+    backmux config set fx-location "Cambridge, MA" or
+    backmux config set fx-location 02139.
+    Backmux sends city and ZIP searches to Open-Meteo (GeoNames).
+    Check the first matching place in Local weather.
+    A saved city, ZIP or coordinates enables alert checks even with
+    Weather off. Automatic checks continue in this console after you
+    turn Weather off. Set fx-location off to stop them.
+
+    For coordinates, set latitude and longitude in degrees.
     Use a negative longitude for west. This skips IP lookup.
     Backmux sends coordinates to the U.S. National Weather Service
     for observations and hourly forecasts. Outside its coverage,
@@ -255,7 +265,7 @@ with status 1 and describes the default.
 
     Set fx-location off to disable network requests. Without coordinates,
     the system clock sets sunrise at 6 a.m. and sunset at 6 p.m.
-    Start a new console after changing this setting.
+    Start a new console after changing fx-location from the command line.
 
   fx-bg #RRGGBB
     The terminal's background color, for effects that fade into it. When

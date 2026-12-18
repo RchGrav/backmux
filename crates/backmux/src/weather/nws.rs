@@ -61,6 +61,9 @@ pub(super) struct Report {
     pub thunder: bool,
     pub forecast: bool,
     pub expires: i64,
+    pub description: [u8; 32],
+    pub fahrenheit: Option<f32>,
+    pub kmh: Option<f32>,
 }
 
 #[derive(Default, Clone)]
@@ -70,7 +73,7 @@ pub(super) struct Grid {
     until: i64,
 }
 
-fn timestamp(v: &Value) -> Option<i64> {
+pub(super) fn timestamp(v: &Value) -> Option<i64> {
     let s = v.as_str()?;
     let seconds = crate::acp::records::parse_rfc3339_ms(s)? as i64 / 1000;
     if s.ends_with('Z') {
@@ -218,34 +221,63 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
         thunder,
         forecast,
         expires,
+        description: super::alerts::text(
+            p[if forecast {
+                "shortForecast"
+            } else {
+                "textDescription"
+            }]
+            .as_str()
+            .unwrap_or(""),
+        ),
+        fahrenheit: if forecast {
+            p["temperature"].as_f64().map(|t| {
+                if p["temperatureUnit"] == "C" {
+                    t * 1.8 + 32.
+                } else {
+                    t
+                }
+            })
+        } else {
+            p["temperature"]["value"].as_f64().map(|t| t * 1.8 + 32.)
+        }
+        .map(|t| t as f32),
+        kmh: (if forecast {
+            p["windSpeed"].is_string()
+        } else {
+            p["windSpeed"]["value"].is_number()
+        })
+        .then_some(speed),
     })
 }
 
-pub(super) fn fetch(point: &str, grid: &mut Grid, now: i64) -> Option<Report> {
+pub(super) fn get(url: &str) -> Option<Value> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(8)))
         .build()
         .into();
-    let get = |url: &str| -> Option<Value> {
-        if !url.starts_with("https://api.weather.gov/") {
-            return None;
-        }
-        agent
-            .get(url)
-            .header(
-                "User-Agent",
-                "Backmux/0.6.3 (https://github.com/RchGrav/backmux)",
-            )
-            .header("Accept", "application/geo+json")
-            .call()
-            .ok()?
-            .body_mut()
-            .with_config()
-            .limit(4_000_000)
-            .read_json()
-            .ok()
-    };
+
+    if !url.starts_with("https://api.weather.gov/") {
+        return None;
+    }
+    agent
+        .get(url)
+        .header(
+            "User-Agent",
+            "Backmux/0.6.3 (https://github.com/RchGrav/backmux)",
+        )
+        .header("Accept", "application/geo+json")
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(4_000_000)
+        .read_json()
+        .ok()
+}
+
+pub(super) fn fetch(point: &str, grid: &mut Grid, now: i64) -> Option<Report> {
     if grid.until <= now {
         let data = get(&format!("https://api.weather.gov/points/{point}"))?;
         let p = &data["properties"];

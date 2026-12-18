@@ -396,6 +396,8 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     } else if (m->fl == FL_MANAGER) {
         mux_manager_look(m);
         mux_manager_draw(m, want);
+    } else if (m->fl == FL_WEATHER) {
+        mux_weather_draw(m, want);
     } else if (m->fl == FL_FX) {
         mux_fx_menu_draw(m);
         want->cursor_visible = false;

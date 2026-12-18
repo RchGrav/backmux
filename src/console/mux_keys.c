@@ -250,6 +250,10 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_manager_key(m, seq, n);
         return;
     }
+    if (m->fl == FL_WEATHER) {
+        mux_weather_key(m, seq, n);
+        return;
+    }
     if (m->fl == FL_FX) {
         mux_fx_menu_key(m, seq, n);
         return;

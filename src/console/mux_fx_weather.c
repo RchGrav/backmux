@@ -72,9 +72,14 @@ void mux_fx_after_feed(struct mux *m, struct pane *p, struct mux_fx_pre_feed *pr
 
 int64_t mux_fx_weather_due(const struct mux *m) {
     const struct mux_fx *f = m ? m->fx : NULL;
-    if (!f || !f->fx_enabled || !f->fx_weather || mux_selecting(m)) return -1;
+    if (!f || mux_selecting(m)) return -1;
+    bool visible = f->fx_enabled && f->fx_weather;
+    bool manual = f->scene->fx || f->world->role == MUX_FX_SCENE;
+    if (!visible && !manual && !f->monitoring && m->fl != FL_WEATHER) return -1;
     if (!f->sky_at) return 0;
-    int64_t d = f->sky_at + SKY_TICK_MS - m->now;
+    int64_t interval = visible || f->details.unread || m->fl == FL_WEATHER ? SKY_TICK_MS : 60000;
+    if (f->details.emergency && interval > SKY_TICK_MS) interval = SKY_TICK_MS;
+    int64_t d = f->sky_at + interval - m->now;
     return d < 0 ? 0 : d;
 }
 
@@ -109,7 +114,11 @@ void mux_fx_weather_tick(struct mux *m) {
     if (mux_fx_weather_due(m) != 0) return;
     struct mux_fx *f = m->fx;
     f->sky_at = m->now;
-    f->sky = bm_local_sky(f->location);
+    bool visible = f->fx_enabled && f->fx_weather;
+    if (visible && strcmp(f->location, "off")) f->monitoring = true;
+    f->sky = bm_local_sky(f->monitoring ? f->location : "off", &f->details);
+    m->dirty = true;
+    if (!visible) return;
     struct mux_fx_slot *s = f->world;
     if (s->role == MUX_FX_SCENE) return;
     if (!s->fx && !mux_fx_slot_start(m, s, FX_STORM, MUX_FX_WEATHER)) return;

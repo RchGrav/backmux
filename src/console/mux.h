@@ -85,7 +85,7 @@ static inline const char *mux_pane_harness(const struct pane *p) {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -122,7 +122,7 @@ struct pick {
 
 /* A clickable stretch of the bar, as last drawn. */
 enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_INFO, BA_SIZE, BA_LOCK,
-               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN };
+               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_WEATHER };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;

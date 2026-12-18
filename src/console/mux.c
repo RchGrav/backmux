@@ -217,7 +217,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         return 3;
     }
     *out = console;
-    *fd_cap = 11 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 12 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     m->comp_cap = bm_comp_capture_open(store->base, backmux_console_home(), m->trows, m->tcols);
@@ -349,6 +349,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     pfds[nf++] = (struct pollfd){.fd = backmux_term_signal_fd(&console->signals), .events = POLLIN};
     mux_export_fds(m, pfds + nf);
     nf += 2;
+    pfds[nf++] = (struct pollfd){.fd = m->fx && m->fx->monitoring ? bm_weather_fd() : -1, .events = POLLIN};
     console->input = -1;
     if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
         console->input = (int)nf;
@@ -407,6 +408,10 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     if (ready && pfds[3].revents) mux_manager_growth(m);
     if (ready && pfds[4].revents) backmux_term_signal_drain(&console->signals);
     mux_export_ready(m, pfds + 5);
+    if (ready && pfds[7].revents && m->fx) {
+        bm_weather_received();
+        m->fx->sky_at = 0;
+    }
     if (ready && (pfds[0].revents || pfds[1].revents)) m->dirty = true;
     bus_poll_done(m->bus, pfds + console->bus_start, ready ? console->bus_count : 0, m->now);
     if (ready && console->requests >= 0 && pfds[console->requests].revents) {

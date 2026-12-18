@@ -6,6 +6,7 @@
 #include "backmux/console.h"
 #include "backmux/recording.h"
 #include "config_values.h"
+#include "backmux_weather.h"
 #include <math.h>
 
 /* User defaults are validated before store/settings.c writes them. */
@@ -25,7 +26,7 @@ const char backmux_config_usage[] =
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,\n"
     "          fx-drain manual|overflow|open, fx-life on|off,\n"
-    "          fx-location auto|off|LAT,LON, fx-bg #RRGGBB,\n"
+    "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
     "          record-compositor on|off\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
@@ -258,19 +259,9 @@ static int parse_fx_tui_value(int argc, char **argv, char *out, size_t n, FILE *
 }
 
 static int parse_location(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
-    if (argc == 1 && (!strcmp(argv[0], "auto") || !strcmp(argv[0], "off"))) {
-        snprintf(out, n, "%s", argv[0]);
-        return 0;
-    }
-    double lat, lon;
-    char extra;
-    if (argc != 1 || sscanf(argv[0], "%lf,%lf%c", &lat, &lon, &extra) != 2 ||
-        !isfinite(lat) || !isfinite(lon) || fabs(lat) > 90 || fabs(lon) > 180) {
-        fprintf(diagnostics, "backmux: fx-location requires auto, off or latitude,longitude in degrees\n");
-        return -1;
-    }
-    snprintf(out, n, "%.4f,%.4f", lat, lon);
-    return 0;
+    if (argc == 1 && bm_weather_location(argv[0], out, n)) return 0;
+    fprintf(diagnostics, "backmux: fx-location requires auto, off, a US city, a ZIP code or latitude,longitude\n");
+    return -1;
 }
 
 static int parse_fx_weather_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {

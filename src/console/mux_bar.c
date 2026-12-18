@@ -114,6 +114,17 @@ static void draw_bar(struct mux *m, bool try_drain) {
         drain = ITEM(0, 7, &ST_BAR, BA_DRAIN);
         strcpy(drain->full, FX_DRAIN_LABEL);
     }
+    enum bm_weather_button_state weather = m->fx
+        ? bm_weather_button(&m->fx->details, m->fx->fx_enabled && m->fx->fx_weather, m->now) : BM_WX_HIDDEN;
+    if (weather != BM_WX_HIDDEN) {
+        const struct bm_weather_details *d = &m->fx->details;
+        static const struct comp_style red = {BACKMUX_ATTR_BOLD, 231, 124};
+        bool pulse = weather == BM_WX_PULSE;
+        b = ITEM(0, 12, pulse ? &red : m->fl == FL_WEATHER ? &ST_BTN_ON : &ST_BTN_OFF, BA_WEATHER);
+        b->brief_rank = 8;
+        strcpy(b->full, d->unread ? " ! ALERT " : d->emergency ? " Alert * " : " Weather ");
+        strcpy(b->brief, d->unread ? "!WX" : d->emergency ? "WX*" : " WX");
+    }
     /* Fit the controls first so changing the active process or starting
      * a recording cannot move the buttons. */
     struct bar_item *active = NULL, *recording = NULL;
@@ -256,6 +267,10 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
     m->help = false;
     m->dirty = true;
     switch (act) {
+    case BA_WEATHER:
+        if (m->fl == FL_WEATHER) m->fl = FL_NONE;
+        else mux_weather_open(m);
+        return;
     case BA_DRAIN:
         for (int i = 0; i < m->nhits; i++)
             if (m->hits[i].act == BA_DRAIN) mux_fx_drain(m, m->hits[i].x0, true);

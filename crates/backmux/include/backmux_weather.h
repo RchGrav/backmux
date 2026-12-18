@@ -12,8 +12,21 @@ struct bm_sky {
     float arc, daylight, cloud, wind, rain, latitude, sidereal, moon;
     uint8_t snow, thunder, source, air;
 };
-/* Borrow the configured coordinates for this call. Fetches run asynchronously. */
-struct bm_sky bm_local_sky(const char *location);
+struct bm_weather_details {
+    char place[96], conditions[96], alert[128], id[256];
+    int64_t until;
+    uint32_t count;
+    uint8_t available, emergency, unread;
+};
+/* The caller owns all strings and output storage. Borrows last one call.
+ * The weather worker owns the notification socket for the process lifetime. */
+bool bm_weather_location(const char *input, char *out, size_t capacity);
+struct bm_sky bm_local_sky(const char *location, struct bm_weather_details *out);
+enum bm_weather_button_state { BM_WX_HIDDEN, BM_WX_WEATHER, BM_WX_ALERT, BM_WX_PULSE, BM_WX_ACK };
+enum bm_weather_button_state bm_weather_button(const struct bm_weather_details *, bool weather, int64_t now_ms);
+int bm_weather_fd(void);
+void bm_weather_received(void);
+void bm_weather_ack(const char *id);
 struct bm_divider { int at, from, to, vertical; };
 
 /* One pane or zone owns each simulation from create to free. The solid mask is

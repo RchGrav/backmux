@@ -71,7 +71,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             }
             fx_world(s->fx, m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL,
                      s->role == MUX_FX_WEATHER);
-            if (s == f->world) fx_set_sky(s->fx, sky, lines, count);
+            fx_set_sky(s->fx, sky, lines, count);
         } else if (s->fixed_rect) {
             r0 = s->rect_row, c0 = s->rect_col, rows = s->rect_rows, cols = s->rect_cols;
         } else {

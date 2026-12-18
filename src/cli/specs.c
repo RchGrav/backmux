@@ -136,7 +136,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "          fx-detach on|off, fx-kill on|off, fx-tui on|off,\n"
      "          fx-weather on|off, fx-flow zone|pane|porous,\n"
      "          fx-drain manual|overflow|open, fx-life on|off,\n"
-     "          fx-location auto|off|LAT,LON, fx-bg #RRGGBB,\n"
+     "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
      "          record-compositor on|off"},
     {"secret", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux secret set <name> | ls | rm <name> | get <name>"},

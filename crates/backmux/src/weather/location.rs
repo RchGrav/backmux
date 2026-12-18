@@ -63,3 +63,115 @@ fn responses() {
         assert!(decode(&v).is_none());
     }
 }
+
+fn normalize(input: &str) -> Option<String> {
+    let s = input.trim();
+    if matches!(s, "auto" | "off") || (s.len() == 5 && s.bytes().all(|c| c.is_ascii_digit())) {
+        return Some(s.into());
+    }
+    if let Some((a, b)) = coordinates(s) {
+        return Some(format!("{a:.4},{b:.4}"));
+    }
+    let mut parts = s.split(',');
+    let place = parts.next()?.trim();
+    let name = |v: &str| {
+        v.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            && v.chars().all(|c| c.is_alphabetic() || " .'-".contains(c))
+    };
+    if !name(place)
+        || parts.next().is_some_and(|state| !name(state.trim()))
+        || parts.next().is_some()
+    {
+        return None;
+    }
+    Some(s.into())
+}
+
+#[no_mangle]
+unsafe extern "C" fn bm_weather_location(
+    input: *const libc::c_char,
+    out: *mut u8,
+    capacity: usize,
+) -> bool {
+    let Ok(s) = std::ffi::CStr::from_ptr(input).to_str() else {
+        return false;
+    };
+    let Some(value) = normalize(s) else {
+        return false;
+    };
+    if value.len() >= capacity.min(64) {
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(value.as_ptr(), out, value.len());
+    *out.add(value.len()) = 0;
+    true
+}
+
+fn result(v: &Value, query: &str) -> Option<(Point, String)> {
+    let item = v["results"].as_array()?.iter().find(|r| {
+        if r["country_code"] != "US" {
+            return false;
+        }
+        if query.bytes().all(|b| b.is_ascii_digit()) {
+            return r["postcodes"]
+                .as_array()
+                .is_some_and(|codes| codes.iter().any(|s| s == query));
+        }
+        let city = query.split(',').next().unwrap_or("").trim();
+        r["name"]
+            .as_str()
+            .is_some_and(|n| n.to_lowercase() == city.to_lowercase())
+    })?;
+    Some((
+        decode(item)?,
+        format!("{}, {}", item["name"].as_str()?, item["admin1"].as_str()?),
+    ))
+}
+
+pub(super) fn geocode(query: &str) -> Option<(Point, String)> {
+    let query = normalize(query)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(6)))
+        .build()
+        .into();
+    let v: Value = agent
+        .get("https://geocoding-api.open-meteo.com/v1/search")
+        .query("name", &query)
+        .query("countryCode", "US")
+        .query("count", "10")
+        .call()
+        .ok()?
+        .body_mut()
+        .with_config()
+        .limit(65536)
+        .read_json()
+        .ok()?;
+    result(&v, &query)
+}
+
+#[test]
+fn place_and_zip() {
+    for bad in [
+        "91,0",
+        "30,181",
+        "30",
+        "nan,42",
+        "\n",
+        "New\nYork",
+        "0213",
+        "A,3",
+    ] {
+        assert_eq!(normalize(bad), None);
+    }
+    let v = serde_json::json!({"results":[{"name":"Cambridge","admin1":"Massachusetts","country_code":"US","latitude":42.37,"longitude":-71.1,"postcodes":["02139"]}]});
+    for query in ["Cambridge", "Cambridge, MA", "02139"] {
+        assert_eq!(
+            result(&v, &normalize(query).unwrap()).unwrap().0,
+            (42.37, -71.1)
+        );
+    }
+    assert!(result(&v, "02138").is_none());
+    assert!(result(&v, "Camb").is_none());
+    assert!(result(&Value::Null, "02139").is_none());
+}

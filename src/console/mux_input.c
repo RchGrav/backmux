@@ -84,6 +84,10 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
         mux_manager_mouse(m, b, col, row, release);
         return;
     }
+    if (m->fl == FL_WEATHER) {
+        if (press && button == 0) mux_weather_mouse(m, col, row);
+        return;
+    }
     if (m->fl == FL_FX) {
         mux_fx_menu_mouse(m, b, col, row, release);
         return;

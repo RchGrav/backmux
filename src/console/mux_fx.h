@@ -77,7 +77,10 @@ struct mux_fx {
     bool detach_ready;
     bool close_hold;
 
-    char location[48];
+    char location[64], draft[64];
+    size_t location_cursor;
+    bool editing, location_error, monitoring;
+    struct bm_weather_details details;
     struct bm_sky sky;
     int64_t sky_at;
 
@@ -162,6 +165,10 @@ int mux_fx_scene_kind(const struct mux *m);
 /* Effects menu (prefix + e) and speed slider (prefix + p) in mux_fx_menu.c. */
 void mux_fx_menu_open(struct mux *m, bool speed);
 void mux_fx_menu_draw(struct mux *m);
+void mux_weather_open(struct mux *m);
+void mux_weather_draw(struct mux *m, struct comp_want *want);
+void mux_weather_key(struct mux *m, const unsigned char *seq, size_t n);
+void mux_weather_mouse(struct mux *m, int col, int row);
 void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release);
 void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n);
 

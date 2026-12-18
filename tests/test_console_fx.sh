@@ -92,7 +92,7 @@ grep -qx 'fx-speed 10' "$HOME/.config/backmux/config" || fail "Reading the speed
 
 # 2. Test the slider independently of the Slide setting.
 "$BM" detach --name fxhost --size 100 30 -- "$BM" shell /bin/sh >/dev/null || fail "launch fxhost failed"
-"$BM" wait fxhost --regex 'Records|Info' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
+"$BM" wait fxhost --regex 'Records|Info| WX | Weather ' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
 
 for value in 0 9 10 19 501 -1 25.5; do
   if "$BM" config set fx-speed "$value" >/dev/null 2>&1; then fail "fx-speed accepted $value"; fi
@@ -181,11 +181,11 @@ seq="$("$BM" send fxhost --seq --keys "Down Left")"
 # At 29%, Aurora runs for about four seconds. A second preview can
 # start immediately from the same row. Escape returns to the menu.
 seq=$("$BM" send fxhost --keys "Right Enter" --seq)
-"$BM" wait fxhost --since "$seq" --regex 'Records|Info' --timeout 2000 >/dev/null || fail "Preview did not hide the menu"
+"$BM" wait fxhost --since "$seq" --regex 'Records|Info| WX | Weather ' --timeout 2000 >/dev/null || fail "Preview did not hide the menu"
 if "$BM" peek fxhost | grep -q "Special effects"; then fail "Menu covered the preview"; fi
 "$BM" wait fxhost --regex 'Screen effect +ripple' --timeout 6500 >/dev/null || fail "Preview lost ripple or the menu"
 seq=$("$BM" send fxhost --keys "Left Enter" --seq)
-"$BM" wait fxhost --since "$seq" --regex 'Records|Info' --timeout 2000 >/dev/null || fail "Second preview did not start"
+"$BM" wait fxhost --since "$seq" --regex 'Records|Info| WX | Weather ' --timeout 2000 >/dev/null || fail "Second preview did not start"
 "$BM" send fxhost -k Escape
 "$BM" wait fxhost --match disintegrate --timeout 3000 >/dev/null || fail "Lost preview selection"
 "$BM" peek fxhost | grep -Eq 'Screen effect +ripple' || fail "Interrupted preview lost ripple"
@@ -287,7 +287,7 @@ fi
 
 "$BM" detach --name outer --size 100 30 -- /bin/sh >/dev/null || fail "launch outer shell failed"
 "$BM" send outer --text "$BM shell --name nested /bin/sh" -k Enter >/dev/null || fail "start nested backmux shell failed"
-"$BM" wait outer --regex 'Records|Info' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "nested backmux shell did not start"; }
+"$BM" wait outer --regex 'Records|Info| WX | Weather ' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "nested backmux shell did not start"; }
 
 "$BM" send outer --text "printf '%s_%s\n' ATTACH KEYOK" -k Enter >/dev/null || fail "send key during attach failed"
 "$BM" wait outer --match 'ATTACH_KEYOK' --timeout 5000 >/dev/null || { "$BM" peek outer >&2; fail "key was dropped during attach effect"; }

@@ -5,6 +5,7 @@
 //! smart floor drains, and aquatic inhabitants.
 use std::slice;
 
+mod alerts;
 mod aquatic;
 mod balance;
 mod basin;

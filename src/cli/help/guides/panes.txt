@@ -254,13 +254,30 @@ Weather spans the console. Backmux estimates the location from the
 console host's public IP address using ipwho.is or IPinfo. It sends
 coordinates to the U.S. National Weather Service (NWS).
 Weather here shows NWS for observations or forecast for the current hour.
-If updates fail, Weather here shows cached for the last known report.
+After a report expires, the sky uses daylight alone. Local weather
+labels the last report as expired.
 Without coordinates, daylight follows the system clock.
+
+Click Weather (WX) on the bottom bar or press Ctrl-Space e, then w.
+Press L to edit the location for all zones. Clear the field with Ctrl-U.
+Enter a US city such as Cambridge, MA or a ZIP code such as 02139.
+Press Enter to save. Check the matching place in Local weather.
+Open-Meteo uses GeoNames data for city and ZIP searches.
+
+Backmux checks NWS alerts for a saved city, ZIP or coordinates even
+when effects are off. Automatic checks continue after you turn Weather
+off in this console. An urgent severe or extreme alert or an urgent
+warning makes ALERT (!WX) alternate red on the bar.
+Press A in Local weather to acknowledge the displayed alert.
+The star marks an acknowledged alert. Esc closes without acknowledging.
+A new alert can restart the pulse. When the emergency ends, the button
+returns to Weather or disappears if Weather is off.
+Use weather.gov for official warnings and instructions.
 
 Use backmux config set fx-location LAT,LON to override the estimate.
 Use backmux config set fx-location off for clock-only lighting.
 Use backmux config unset fx-location to restore automatic lookup.
-Start a new console after changing the setting.
+Start a new console after changing fx-location from the command line.
 
 Sunbeams move from the lower right at sunrise to overhead at noon.
 They reach the lower left at sunset. Clouds dim the rays.
