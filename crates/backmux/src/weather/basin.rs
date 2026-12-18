@@ -95,34 +95,35 @@ impl Pool {
                         top_y -= 1;
                         col += self.depth[ui];
                     }
-                    // An underwater wake directly beneath a submerged text line
-                    // (which already carries water above it) refills from its ends
-                    // via `pressure.rs` rather than acting as an open surface wave.
-                    let under_submerged_line = (top_y > 0
-                        && solid[((top_y - 1) * w + x) / 2] != 0
-                        && (top_y >= 2 && self.depth[(top_y - 2) * w + x] > 0.05))
-                        || (top_y >= 2
-                            && self.depth[(top_y - 1) * w + x] == 0.
-                            && solid[((top_y - 2) * w + x) / 2] != 0
-                            && (top_y >= 3 && self.depth[(top_y - 3) * w + x] > 0.05));
-                    if under_submerged_line {
+                    // Skip the enclosed water beneath a submerged prompt,
+                    // then solve the free surface above it as a perched basin.
+                    let mut lid = top_y;
+                    if lid > 1 && self.depth[(lid - 1) * w + x] == 0.
+                        && solid[((lid - 1) * w + x) / 2] == 0
+                    {
+                        lid -= 1;
+                    }
+                    let mut above = lid;
+                    while above > 0 && solid[((above - 1) * w + x) / 2] != 0 {
+                        above -= 1;
+                    }
+                    if above == lid || above == 0 || self.depth[(above - 1) * w + x] <= 0.05 {
+                        s.y = top_y;
+                        s.floor_y = h - 1;
+                        s.col_depth = col;
+                        s.initial = col;
+                        s.height = col;
+                        s.low = (col - 2.5 * FULL).max(0.);
+                        let mut add_cap = (FULL - self.depth[top_y * w + x]).max(0.);
+                        for uy in (top_y.saturating_sub(2)..top_y).rev() {
+                            if solid[(uy * w + x) / 2] != 0 || self.depth[uy * w + x] > 0. {
+                                break;
+                            }
+                            add_cap += FULL;
+                        }
+                        s.high = col + add_cap;
                         continue;
                     }
-                    s.y = top_y;
-                    s.floor_y = h - 1;
-                    s.col_depth = col;
-                    s.initial = col;
-                    s.height = col;
-                    s.low = (col - 2.5 * FULL).max(0.);
-                    let mut add_cap = (FULL - self.depth[top_y * w + x]).max(0.);
-                    for uy in (top_y.saturating_sub(2)..top_y).rev() {
-                        if solid[(uy * w + x) / 2] != 0 || self.depth[uy * w + x] > 0. {
-                            break;
-                        }
-                        add_cap += FULL;
-                    }
-                    s.high = col + add_cap;
-                    continue;
                 } else if (x > 0 && self.depth[floor_i - 1] > 0.02)
                     || (x + 1 < w && self.depth[floor_i + 1] > 0.02)
                 {

@@ -78,10 +78,24 @@ impl Pool {
                     let right = x == cols || self.cover[base + x] > 246;
                     let between = left && right && (start > 0 || x < cols);
                     for i in base + start..base + x {
-                        let above = y > 0 && self.cover[i - cols] > 36;
-                        let below = y + 1 == self.h || self.cover[i + cols] > 196;
-                        if between || (above && below) {
+                        if self.cover[i] == 255 {
+                            continue;
+                        }
+                        if between {
                             self.cover[i] = 255;
+                        } else if y > 0 && self.cover[i - cols] > 36 {
+                            // A prompt can occupy several consecutive rows
+                            // of solid glyphs. Trace light through the entire
+                            // stack only when the far side is wet.
+                            let mut end = i + cols;
+                            while end < n && solid[end] != 0 {
+                                end += cols;
+                            }
+                            if end >= n || self.cover[end] > 196 {
+                                for j in (i..end).step_by(cols) {
+                                    self.cover[j] = 255;
+                                }
+                            }
                         }
                     }
                 }
@@ -170,4 +184,28 @@ fn a_small_surface_gap_does_not_project_a_stripe_to_the_floor() {
     assert_eq!(p.sub_depth[9 * 32 + 15], 0);
     let bottom = &p.sub_depth[19 * 32..];
     assert!(bottom[15].abs_diff(bottom[14]) <= 2);
+}
+
+#[test]
+fn submerged_prompt_transmits_light_without_filling_air() {
+    let mut p = Pool::default();
+    let mut mask = [0; 20 * 20];
+    p.step(40, 20, &mask);
+    p.first = 2;
+    p.depth[80..].fill(FULL);
+    for y in [11, 12, 13] {
+        for x in 0..20 {
+            if y != 12 || (6..14).contains(&x) {
+                mask[y * 20 + x] = 1;
+                p.depth[y * 40 + 2 * x..y * 40 + 2 * x + 2].fill(0.);
+            }
+        }
+    }
+    p.frame(&mask);
+    for row in p.sub_depth[11 * 20..].chunks(20) {
+        assert!(row.iter().all(|d| *d == row[0] && *d > 0));
+    }
+    p.depth[14 * 40..15 * 40].fill(0.);
+    p.frame(&mask);
+    assert_eq!(p.cover[14 * 20 + 9], 0);
 }

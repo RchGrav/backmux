@@ -26,7 +26,7 @@ static const struct fx_rgb RAIN = {0x8a, 0xa4, 0xc8}, SKY = {0x05, 0x08, 0x12}, 
 
 struct drop {
     float x, y, speed;
-    uint8_t layer;
+    uint8_t layer, behind;
 };
 struct spark {
     float x, y, vx, vy, life;
@@ -290,6 +290,7 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     s->source -= release;
     for (int i = 0; i < s->live; i++) {
         struct drop *d = &s->drop[i];
+        if (d->behind) d->behind--;
         d->y += d->speed;
         d->x += s->wind * d->speed * 0.45f;
         float width = f->cols * 2.f;
@@ -300,6 +301,8 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
         if (row < f->rows) {
             size_t i = (size_t)row * f->cols * 2 + x;
             if (s->solid[i / 2]) {
+                // A trail behind a glyph must not read as runoff from it.
+                d->behind = 6;
                 // Only foreground rain lands on letters. Test the top edge
                 // once so a missed drop can continue behind the text.
                 if (!row || s->solid[i / 2 - f->cols]) continue;
@@ -324,7 +327,7 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
         uint8_t layer = (uint8_t)(s->emitted++ % 3);
         float sp = speed[layer] * (sleet ? 1.25f : 1.0f) * fx_randr(f, 0.85f, 1.15f);
         s->drop[s->live++] = (struct drop){fx_randr(f, 0, (float)f->cols * 2.0f),
-                                          fx_randr(f, -12.0f, 0.0f), sp, layer};
+                                          fx_randr(f, -12.0f, 0.0f), sp, layer, 0};
     }
     s->airborne = s->live > 0;
     // Rust divides this fixed volume between the surface and the splash.
@@ -474,9 +477,11 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
         float len = length[d->layer] * (0.52f + 0.48f * s->surge);
         if (f->steady_rain || f->weather) len *= 0.24f + 0.65f * f->level;
         if (ice) len *= 0.4f;
+        float lv = level[d->layer] * (1 - 0.05f * d->behind);
+        len *= 1 - 0.16f * d->behind;
         fx_dot_line(&s->dots, d->x, d->y, d->x - s->wind * len * 0.45f, d->y - len,
-                    fx_lerp(SKY, ice ? BOLT : RAIN, level[d->layer] + flash * 0.3f), level[d->layer] * 0.72f);
-        fx_dot(&s->dots, d->x, d->y, fx_lerp(SKY, FLASH, level[d->layer]), level[d->layer]);
+                    fx_lerp(SKY, ice ? BOLT : RAIN, lv + flash * 0.3f), lv * 0.72f);
+        fx_dot(&s->dots, d->x, d->y, fx_lerp(SKY, FLASH, lv), lv);
     }
     for (int i = 0; i < SPARKS; i++) {
         const struct spark *p = &s->spark[i];
@@ -585,7 +590,7 @@ float fx_test_impact(struct fx *f, const struct backmux_snapshot *in, int layer,
     rain_step(f, s, in, 0);
     if (full)
         for (int i = 0; i < SPARKS; i++) s->spark[i] = (struct spark){.life = 1};
-    s->drop[s->live++] = (struct drop){2, f->rows * 4 - 1, 2, (uint8_t)layer};
+    s->drop[s->live++] = (struct drop){2, f->rows * 4 - 1, 2, (uint8_t)layer, 0};
     rain_step(f, s, in, 0);
     float total = (float)bm_pool_volume(s->pool);
     return total;

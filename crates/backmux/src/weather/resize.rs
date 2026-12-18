@@ -167,3 +167,34 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn waves_cross_the_surface_above_a_submerged_prompt_after_a_shrink() {
+    let mut p = Pool::default();
+    let mut mask = [0; 100 * 30];
+    for w in [200, 180] {
+        mask.fill(0);
+        for row in [22, 24] {
+            mask[row * w / 2..(row + 1) * w / 2].fill(4);
+        }
+        mask[23 * w / 2 + 10..23 * w / 2 + 50].fill(1);
+        p.step(w, 30, &mask);
+        if w == 200 {
+            for (i, value) in p.depth.iter_mut().enumerate() {
+                if i >= 12 * w && mask[i / 2] == 0 {
+                    *value = FULL;
+                }
+            }
+            p.first = 12;
+        }
+    }
+    let volume = p.volume();
+    let mut reached = false;
+    for _ in 0..55 {
+        p.step(180, 30, &mask);
+        assert!((p.volume() - volume).abs() < 0.001);
+        assert!(p.surface.iter().all(|s| s.y < 22));
+        reached |= p.surface[60].flow.abs() > 0.04;
+    }
+    assert!(reached);
+}
