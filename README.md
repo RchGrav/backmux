@@ -33,10 +33,12 @@ backmux help
 ```
 
 [Install options and checksums](docs/install.md) ·
-[Build and install from source](docs/install.md#manual-build) ·
+[Build and install from source](docs/install.md#guided-source-install) ·
 [Download release archives](https://github.com/RchGrav/backmux/releases)
 
-Source builds on `dev` require **Rust 1.98 or newer** and a recursive clone for libth. Cargo downloads dependencies on the first build.
+To build from a checkout, run `sh install-source.sh --local` in its root directory.
+The installer checks for **Rust 1.98 or newer** and offers to add a compatible compiler through rustup.
+Cargo downloads dependencies on the first build.
 
 ## Try two shells and replay a command
 

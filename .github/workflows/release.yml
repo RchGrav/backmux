@@ -283,7 +283,7 @@ jobs:
           cd dist
           archives=(backmux-*.tar.xz)
           test "${#archives[@]}" -eq 13
-          sha256sum "${archives[@]}" install.sh > SHA256SUMS
+          sha256sum "${archives[@]}" install.sh install-source.sh > SHA256SUMS
           sha256sum --check SHA256SUMS
 
       - name: Publish release artifacts
@@ -295,6 +295,7 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             dist/install.sh
+            dist/install-source.sh
             dist/backmux-*.tar.xz
             dist/SHA256SUMS
 

@@ -19,3 +19,6 @@ mkdir -p "$output_dir"
 sed "s/^INSTALLER_VERSION=.*/INSTALLER_VERSION=\"\${BACKMUX_INSTALLER_VERSION:-${tag}}\"/" \
   install.sh >"${output_dir}/install.sh"
 chmod 0755 "${output_dir}/install.sh"
+
+sed "s/^ref=dev$/ref=${tag}/" install-source.sh >"${output_dir}/install-source.sh"
+chmod 0755 "${output_dir}/install-source.sh"

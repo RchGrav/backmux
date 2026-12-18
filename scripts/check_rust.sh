@@ -6,6 +6,10 @@ if [ -z "$minimum" ]; then
     echo 'backmux: Missing rust-version in crates/backmux-app/Cargo.toml.' >&2
     exit 1
 fi
+if [ "${1:-}" = --minimum ]; then
+    printf "%s.0\n" "$minimum"
+    exit 0
+fi
 version=$("${RUSTC:-rustc}" "$@" --version 2>/dev/null || :)
 if ! printf '%s\n' "$version" | awk -v minimum="$minimum" '
     $1 == "rustc" && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+/ {

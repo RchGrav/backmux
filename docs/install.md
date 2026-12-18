@@ -183,6 +183,34 @@ The archive must hold the `backmux` executable at its root. The installer reject
 4. Run `./backmux --version`. Move `backmux` to a directory on `PATH`
    to make the command available from any directory.
 
+## Guided source install
+
+The source installer builds Backmux and replaces `$HOME/.local/bin/backmux`.
+It leaves your shell profile unchanged. The first build needs network access
+for libth and Cargo dependencies. Existing sessions keep their current executable.
+
+To build the latest published release, run the following command in a terminal.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/latest/download/install-source.sh | sh
+```
+
+The release installer downloads its matching tag into a temporary directory.
+The copy of the script on the development branch downloads `dev`.
+To build your own checkout, including local changes, run this command from its root instead.
+
+```sh
+sh install-source.sh --local
+```
+
+The installer checks the build tools and offers to fetch a missing libth submodule.
+If your compiler is too old, it looks for Rust 1.98.0 alongside it.
+If needed, it asks before using rustup to install that version.
+It selects the compiler for this build only. Press Enter to decline and stop.
+Without a terminal the installer stops at a question and prints recovery instructions.
+After installation, run `backmux --version`. If your shell finds a different copy,
+run `export PATH="$HOME/.local/bin:$PATH"` and check again.
+
 ## Manual build
 
 Install a C11 compiler, GNU Make, Bash, Git and **Rust 1.98 or newer**
