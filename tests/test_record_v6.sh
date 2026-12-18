@@ -238,7 +238,26 @@ test_compositor_live_stream_and_backchannel() {
   "$STREAM_PROBE" "$sock" --click "$rec_col,25" --wait 'Record Manager' >"$TEST_ROOT/stream3.txt" || { cat "$TEST_ROOT/stream3.txt" >&2; return 1; }
   grep -q 'Record Manager' "$TEST_ROOT/stream3.txt" || return 1
 
-  "$b" end comp-stream >/dev/null 2>&1 || true
+  # The final chunk must reach an attached archive before the end packet.
+  python3 - "$sock" "$b" <<'END_STREAM'
+import socket, struct, subprocess, sys
+with socket.socket(socket.AF_UNIX) as stream:
+    stream.settimeout(5)
+    stream.connect(sys.argv[1])
+    data = stream.makefile("rb")
+    def packet():
+        header = data.read(12)
+        assert len(header) == 12, "stream ended without End"
+        magic, tag, flags, size, crc = struct.unpack("<2sBBII", header)
+        assert magic == b"T6" and len(data.read(size)) == size
+        return tag
+    assert (packet(), packet()) == (1, 2)
+    subprocess.run([sys.argv[2], "send", "comp-stream", "-k", "Escape", "-k", "C-Space", "x"], check=True)
+    tags = []
+    while not tags or tags[-1] != 7:
+        tags.append(packet())
+    assert tags[-2:] == [4, 7], tags
+END_STREAM
 }
 
 test_html_export_crt_eras_aspect_and_optional_filter() {

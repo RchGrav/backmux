@@ -171,3 +171,33 @@ pub(super) fn flush_client_out(cli: &mut ClientConn) {
         }
     }
 }
+
+/// Queue End behind the final seal. Bound the wait for all slow peers together
+/// so a stalled subscriber cannot prevent the console from closing.
+pub(super) fn finish_clients(clients: &mut [ClientConn], now: u64) {
+    use std::time::{Duration, Instant};
+    let Ok(end) = encode_packet(&StreamPacket::End { end_ns: now, exit_code: 0 }, None) else {
+        return;
+    };
+    let deadline = Instant::now() + Duration::from_millis(250);
+    for cli in clients.iter_mut() {
+        cli.out_buf.extend_from_slice(&end);
+        flush_client_out(cli);
+    }
+    let mut fds = Vec::with_capacity(clients.len());
+    loop {
+        fds.clear();
+        for cli in clients.iter().filter(|c| !c.closed && !c.out_buf.is_empty()) {
+            fds.push(pollfd { fd: cli.stream.as_raw_fd(), events: POLLOUT, revents: 0 });
+        }
+        let ms = deadline.saturating_duration_since(Instant::now()).as_millis() as c_int;
+        if fds.is_empty() || ms == 0 { return; }
+        // SAFETY: poll borrows the initialized descriptors for this call only.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, ms) };
+        if ready < 0 && std::io::Error::last_os_error().kind() == ErrorKind::Interrupted { continue; }
+        if ready <= 0 { return; }
+        for cli in clients.iter_mut().filter(|c| !c.closed && !c.out_buf.is_empty()) {
+            flush_client_out(cli);
+        }
+    }
+}
