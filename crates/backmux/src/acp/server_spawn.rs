@@ -165,6 +165,7 @@ fn spawn_agent_process(
         for (k, v) in env_pairs {
             local.env(k, v);
         }
+        super::codex::configure(&mut local, config.harness.as_deref());
         local
     };
 

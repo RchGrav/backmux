@@ -181,16 +181,31 @@ for line in sys.stdin:
     method, rid = msg.get("method"), msg.get("id")
     params = msg.get("params") or {}
     if method == "initialize":
+        agent_name = "fake"
+        if "--as-codex" in sys.argv:
+            agent_name = "codex-acp"
+        if "--as-claude" in sys.argv:
+            agent_name = "@agentclientprotocol/claude-agent-acp"
         caps = {"loadSession": True}
         if "--system-prompts" in sys.argv:
             caps["sessionCapabilities"] = {"systemPrompt": {}}
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1, "agentCapabilities": caps,
-            "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}})
+            "agentInfo": {"name": agent_name, "version": "1"}, "authMethods": []}})
     elif method in ("session/new", "session/load", "session/resume"):
         if SESSION_LOG:
             with open(SESSION_LOG, "a") as log:
                 print(json.dumps(params.get("systemPrompt")), file=log)
+        if "--test-modes" in sys.argv:
+            broker, direct = params["mcpServers"]
+            assert direct["command"] == broker["command"]
+            assert direct["args"] == broker["args"] + ["--expose", "fast"]
+            assert direct["name"].startswith("bm_fast")
+            assert "shared" not in str(params["mcpServers"]) and "off" not in str(params["mcpServers"])
+            if "--as-claude" in sys.argv:
+                assert params["_meta"]["claudeCode"]["options"]["strictMcpConfig"] is True
+            else:
+                assert "claudeCode" not in str(params)
         if params.get("mcpServers"):
             SESSION_MCP_SERVERS[:] = params["mcpServers"]
         sid = params.get("sessionId") or SESSION
@@ -231,7 +246,12 @@ for line in sys.stdin:
         if asked.startswith("mcp-call "):
             import subprocess
             _, out_path, req_line = asked.split(" ", 2)
-            srv = next(s for s in SESSION_MCP_SERVERS if s.get("name") == "backmux")
+            srv = SESSION_MCP_SERVERS[0]
+            if "--as-codex" in sys.argv:
+                assert srv["name"] == "backmux_session_" + srv["args"][2]
+                assert json.loads(os.environ["CODEX_CONFIG"])["mcp_servers"]["backmux"]["enabled"] is False
+            else:
+                assert srv["name"] == "backmux"
             env = dict(os.environ)
             for item in srv.get("env") or []:
                 env[item["name"]] = item["value"]
@@ -242,7 +262,8 @@ for line in sys.stdin:
             lines_out = [l for l in p.stdout.splitlines() if l.strip()]
             with open(out_path, "w") as f:
                 f.write((lines_out[-1] if lines_out else "") + "\n")
-            update("agent_message_chunk", content=text("MCP_CALL_DONE\n"))
+            done = "CODEX" if "--as-codex" in sys.argv else "CLAUDE" if "--as-claude" in sys.argv else "MCP"
+            update("agent_message_chunk", content=text(done + "_CALL_DONE\n"))
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))

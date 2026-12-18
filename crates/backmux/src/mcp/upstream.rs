@@ -20,6 +20,7 @@ struct UpstreamConn {
     child: Child,
     client: StdioClient,
     cached_tools: Option<Vec<Value>>,
+    instructions: Option<String>,
 }
 
 impl UpstreamConn {
@@ -38,14 +39,14 @@ impl UpstreamConn {
         for (env_var, secret_name) in &entry.secret_refs {
             let Some(v) = vault else {
                 return Err(McpError::Upstream(format!(
-                    "server '{}' requires secret '{}' for {}, but no vault is open",
-                    entry.name, secret_name, env_var
+                    "server '{}' needs a vault credential for {}",
+                    entry.name, env_var
                 )));
             };
             let Some(val) = v.get(secret_name) else {
                 return Err(McpError::Upstream(format!(
-                    "server '{}' requires missing vault secret '{}' for {}",
-                    entry.name, secret_name, env_var
+                    "server '{}' lacks a vault credential for {}",
+                    entry.name, env_var
                 )));
             };
             cmd.env(env_var, val);
@@ -69,8 +70,9 @@ impl UpstreamConn {
             child,
             client,
             cached_tools: None,
+            instructions: None,
         };
-        conn.client.initialize()?;
+        conn.instructions = conn.client.initialize()?["instructions"].as_str().map(str::to_owned);
         Ok(conn)
     }
 
@@ -139,13 +141,23 @@ impl UpstreamPool {
             .ok_or_else(|| McpError::NotFound(server_name.to_string()))
     }
 
+    pub(super) fn instructions(
+        &mut self,
+        name: &str,
+        vault: Option<&Vault>,
+        masker: &SecretMasker,
+    ) -> Result<Option<String>, McpError> {
+        let conn = self.get_or_spawn(name, vault).map_err(|e| mask_mcp_error(e, masker))?;
+        Ok(conn.instructions.as_deref().map(|text| masker.mask_str(text)))
+    }
+
     pub fn list_tools(
         &mut self,
         server_name: &str,
         vault: Option<&Vault>,
         masker: &SecretMasker,
     ) -> Result<Vec<Value>, McpError> {
-        let res = self.get_or_spawn(server_name, vault)?.list_tools();
+        let res = self.get_or_spawn(server_name, vault).map_err(|e| mask_mcp_error(e, masker))?.list_tools();
         match res {
             Ok(mut tools) => {
                 for tool in &mut tools {
@@ -190,7 +202,7 @@ impl UpstreamPool {
         timeout: Duration,
     ) -> Result<Value, McpError> {
         let res = self
-            .get_or_spawn(server_name, vault)?
+            .get_or_spawn(server_name, vault).map_err(|e| mask_mcp_error(e, masker))?
             .client
             .call_tool(tool_name, arguments, timeout);
         match res {
@@ -266,6 +278,7 @@ mod tests {
             let mut secret_refs = BTreeMap::new();
             secret_refs.insert("UPSTREAM_SECRET".to_string(), "api-tok".to_string());
             reg.add(McpServerEntry {
+                mode: Default::default(),
                 name: "flaky".to_string(),
                 command: "sh".to_string(),
                 args: vec!["-c".to_string(), crash_script],

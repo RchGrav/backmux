@@ -22,6 +22,9 @@ bool bm_agent_match(const char *home, const char *extra, const char *const *argv
  * A missing registry returns NULL and zero bytes. The error buffer is borrowed. */
 int bm_mcp_registry_bytes(uint8_t **buf, size_t *len, char *err, size_t err_cap);
 
+/* Both strings and the writable error buffer are borrowed for this call. */
+int bm_mcp_registry_mode(const char *name, const char *mode, char *err, size_t err_cap);
+
 /* The caller owns context and the input strings for the call. Each row and
  * its strings are borrowed until emit returns. Redacted rows omit user,
  * argv and saved. Scope uses the backmux_list_scope values. The optional

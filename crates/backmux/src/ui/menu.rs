@@ -285,7 +285,7 @@ impl CommandMenu {
             matches.sort_by(|a, b| {
                 a.0.cmp(&b.0)
                     .then_with(|| a.3.name.to_ascii_lowercase().cmp(&b.3.name.to_ascii_lowercase()))
-                    .then_with(|| if matches!(a.3.name.as_str(), "help" | "agent" | "view" | "changes") {
+                    .then_with(|| if matches!(a.3.name.as_str(), "help" | "agent" | "view" | "changes" | "mcp") {
                         b.1.cmp(&a.1)
                     } else {
                         a.1.cmp(&b.1)

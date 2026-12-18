@@ -261,7 +261,7 @@ impl AgentPane {
             command,
             credential,
             policy: launch_pol.as_deref(),
-            session_name: self.session_name.as_deref(),
+            session_name: self.launch_name.as_deref(),
             add_dirs: &self.add_dirs,
         }) {
             Ok((receipt, note)) => (receipt.broker.id().to_owned(), note),
@@ -277,6 +277,7 @@ impl AgentPane {
         if let Some(note) = alias_note {
             out.push(TranscriptEntry::Notice(note));
         }
+        self.session_name = self.launch_name.take();
         if let Some(name) = self.session_name.as_deref().filter(|s| !s.trim().is_empty()) {
             let _ = save_session_name(&store, &id, name);
         }
@@ -335,6 +336,7 @@ impl AgentPane {
             }
         }
         self.owned_broker = None;
+        self.launch_name = None;
         self.session_name = load_session_name(&store, &rec.id);
         if let Some(name) = self.session_name.as_deref() {
             write_terminal_title(name);
@@ -419,14 +421,14 @@ impl AgentPane {
             }
             self.cwd = p.to_path_buf();
         }
-        if self.session_name.is_none() {
+        if self.launch_name.is_none() {
             let chosen = crate::bmux::profiles::unique_profile_session_name(
                 &store,
                 &self.cwd,
                 &profile.name,
             );
             write_terminal_title(&chosen);
-            self.session_name = Some(chosen);
+            self.launch_name = Some(chosen);
         }
         match &profile.connection {
             crate::bmux::profiles::ConnectionMode::Direct => {

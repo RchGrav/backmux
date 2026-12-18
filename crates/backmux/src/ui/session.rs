@@ -155,7 +155,7 @@ impl Session {
         &self.target.harness
     }
 
-    fn display_name(&self) -> &str {
+    pub(super) fn display_name(&self) -> &str {
         find_harness(self.harness()).map_or(self.harness(), |s| s.display_name)
     }
 

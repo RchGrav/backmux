@@ -47,6 +47,10 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Show or change the current session name",
     },
     CommandHelpRow {
+        name: "/mcp",
+        description: "Choose direct, brokered or disabled tools for new agents",
+    },
+    CommandHelpRow {
         name: "/provider [list|add]",
         description: "Configure model providers",
     },
@@ -212,8 +216,11 @@ pub fn handle_submission(
 
     if let Some(rest) = trimmed.strip_prefix('/') {
         let first_word = rest.split_whitespace().next().unwrap_or("");
+        if trimmed == "/mcp harness" && harness_commands.iter().any(|c| c.name == "mcp") {
+            return CommandAction::Prompt("/mcp".into());
+        }
         if !force_backmux
-            && !matches!(first_word, "help" | "agent" | "view" | "changes")
+            && !matches!(first_word, "help" | "agent" | "view" | "changes" | "mcp")
             && attached_agent.is_some()
             && harness_commands.iter().any(|c| c.name == first_word)
         {
@@ -276,6 +283,14 @@ fn handle_slash_command(
             let mut args = tokens;
             args[0].remove(0);
             return CommandAction::Application { input: echo_text.into(), args };
+        }
+        "mcp" if args.is_empty() || args == ["ls"] => {
+            return CommandAction::Append(mcp_overview(echo_text));
+        }
+        "mcp" if args == ["harness"] => {
+            return CommandAction::Append(vec![TranscriptEntry::Notice(
+                "The current agent does not advertise an /mcp command.".into(),
+            )]);
         }
         "wizard" if args.is_empty() => return CommandAction::Wizard(echo_text.to_string()),
         "view" => return CommandAction::View(args.to_vec()),
@@ -360,6 +375,32 @@ fn handle_slash_command(
     }
 
     CommandAction::Append(run_backmux_cli(echo_text, cmd, args, cwd, term_width))
+}
+
+fn mcp_overview(input: &str) -> Vec<TranscriptEntry> {
+    use crate::mcp::registry::McpRegistry;
+    use TranscriptEntry::{Notice, Plain, UserMessage};
+    let mut rows = vec![
+        UserMessage(input.into()),
+        Notice("Backmux MCP servers · Settings apply to new agents".into()),
+        Plain("Direct     Send instructions and tools at startup.".into()),
+        Plain("Brokered   List the name and purpose. Load details on selection.".into()),
+        Plain("Disabled   Omit this server from Backmux.".into()),
+    ];
+    match McpRegistry::load(McpRegistry::default_path()) {
+        Err(_) => rows.push(Notice("Cannot read the Backmux MCP registry. Check mcp.json.".into())),
+        Ok(reg) if reg.servers.is_empty() => rows.push(Notice("No servers registered.".into())),
+        Ok(reg) => {
+            rows.push(Plain("Mode       Server · Purpose".into()));
+            for entry in reg.list() {
+                rows.push(Plain(format!("{:<10} {} · {}", entry.mode.label(), entry.name, entry.purpose())));
+            }
+        }
+    }
+    rows.push(Plain("/mcp mode NAME direct|brokered|disabled".into()));
+    rows.push(Plain("/mcp add NAME --desc 'Purpose' -- COMMAND    /mcp rm NAME".into()));
+    rows.push(Plain("Harness settings may add other tools. Use /mcp harness if available.".into()));
+    rows
 }
 
 fn wants_help(args: &[String]) -> bool {

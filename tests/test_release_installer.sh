@@ -198,4 +198,5 @@ test_installer_fail_closed
 test_package_tarball_deterministic_when_gnu_tar
 test_release_notes_fallback
 test_installer_uninstall_round_trip
+echo "Checking source installation"
 bash tests/test_source_installer.sh

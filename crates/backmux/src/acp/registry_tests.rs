@@ -501,7 +501,7 @@ fn saved_live_registry_fixture_detects_local_native_harnesses_and_keeps_adapter_
     };
     let (_, codex_env) = resolve_target(&codex_cfg, None).unwrap();
     assert!(codex_env.iter().any(|(k, v)| k == "CODEX_EXEC_SERVER_URL" && v.is_empty()));
-    assert!(codex_env.iter().any(|(k, v)| k == "DISABLE_MCP_CONFIG_FILTERING" && v == "1"));
+    assert!(!codex_env.iter().any(|(k, _)| k == "DISABLE_MCP_CONFIG_FILTERING"));
 
     let _ = fs::remove_dir_all(&tmp);
 }

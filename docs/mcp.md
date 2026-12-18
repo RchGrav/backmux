@@ -14,7 +14,15 @@ The MCP server and broker run as your account with full Backmux control access b
 | `backmux mcp --expose NAME` | Expose selected upstream servers directly. Separate multiple names with commas. |
 | `backmux mcp` | Use individual command tools with `argv`, optional `stdin` and `timeout_ms`. |
 
-ACP brokers inject `backmux mcp --session ID --control` automatically so every started agent has standard MCP control access.
+For adapters that accept stdio servers, Backmux supplies `backmux mcp --session ID --control` through the Agent Client Protocol (ACP).
+The session ID identifies the sender when the agent uses Backmux tools.
+[Codex ACP 2.13.0](https://github.com/agentclientprotocol/codex-acp/blob/71ac83e8f1cef0ebf2d9d4187c534c8005ac2dd2/src/CodexAcpClient.ts#L1330) skips duplicate server names, including disabled entries.
+Backmux gives the Codex connection a separate name such as `backmux_session_0123456789ab`.
+For a local Codex launch, Backmux disables named servers from the user's Codex configuration in the child process through `CODEX_CONFIG`.
+The saved settings stay unchanged. Project settings, plugins and managed servers can still supply tools.
+For [Claude Agent ACP 0.115.1](https://github.com/agentclientprotocol/claude-agent-acp/blob/af40e384d873fcf0d7fc19371138c6e644b79248/src/v1/acp-agent.ts#L10958), Backmux requests [strictMcpConfig](https://code.claude.com/docs/en/agent-sdk/typescript) through `_meta.claudeCode.options`.
+Other adapters can combine [ACP session servers](https://agentclientprotocol.com/protocol/session-setup) with their own registrations.
+Backmux does not forward local registrations to a remote harness over SSH.
 
 Use `access.self` to check the current connection. The permissions apply to Backmux operations as your account.
 
@@ -407,12 +415,30 @@ Use the separate `broker` ID to address the agent broker.
 
 ## Manage upstream MCP servers
 
+Use `/mcp` in the interface to see the mode and purpose of each saved server.
+Use `/mcp harness` for the agent's own command when it advertises one.
+Use the same server names in the interface and at the command line.
+
+1. Register a trusted stdio server with `/mcp add docs --desc "Search the project manuals" -- docs-server`. Replace `docs-server` with its executable.
+2. Choose when the agent receives its tools with `/mcp mode docs direct`, `/mcp mode docs brokered` or `/mcp mode docs disabled`.
+3. Start a new agent with `/agent`. Existing connections keep their original settings.
+
+| Mode | What the agent receives |
+| --- | --- |
+| Direct | A separate ACP stdio entry runs `backmux mcp --session ID --control --expose docs`. It returns the server's instructions at initialization and exposes tools such as `docs__search`. |
+| Brokered | `backmux_catalog` lists the name and a short purpose. `backmux_describe` with target `docs` starts the server and returns its instructions and tool schemas. A known `docs/search` call also starts it on demand. |
+| Disabled | The registration stays saved. Backmux omits it from the agent index and rejects calls, including explicit `--expose` requests. |
+
+The default mode is brokered for new and older registrations. Updating a command preserves the mode.
+Backmux resolves vault references inside the MCP process. Only the registered upstream receives the configured values.
+These modes manage the tools that Backmux presents. An agent with account access can still read settings or run commands.
+
 Call `mcp.list` to compare saved registrations with the current broker.
 The action reads the registry without starting any server.
 
 | Field | Meaning |
 | --- | --- |
-| `data.servers` | Saved names, command arrays, tags, descriptions and environment variable names. |
+| `data.servers` | Saved names, modes, command arrays, tags, descriptions and environment variable names. |
 | `data.loaded_names` | Names in the broker's startup snapshot. A server can be listed before its first call. |
 | `data.restart_required` | The saved entries differ from the startup snapshot, including replacements under an existing name. |
 | `data.stdout` | The saved JSON for compatibility. It can include plain environment values. |

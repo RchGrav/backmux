@@ -62,6 +62,7 @@ pub struct AgentPane {
     pub(crate) owned_broker: Option<String>,
     /// Explicit session name set via `-n`/`--name` or `/rename`.
     pub(crate) session_name: Option<String>,
+    pub(crate) launch_name: Option<String>,
     pub(crate) launch_model: Option<String>,
     pub(crate) launch_permission_mode: Option<String>,
     pub(crate) add_dirs: Vec<String>,
@@ -96,6 +97,7 @@ impl AgentPane {
             launch_policy: None,
             owned_broker: None,
             session_name: None,
+            launch_name: None,
             launch_model: None,
             launch_permission_mode: None,
             add_dirs: Vec::new(),
@@ -207,6 +209,11 @@ impl AgentPane {
                     if let Some(note) = self.release_owned_broker() {
                         entries.push(TranscriptEntry::Notice(note));
                     }
+                    self.session_name = if started {
+                        self.launch_name.take()
+                    } else {
+                        self.store.as_deref().and_then(|store| super::session_mgr::load_session_name(store, &target.broker_id))
+                    };
                     self.owned_broker = started.then(|| target.broker_id.clone());
                     if let Some(store) = self.store.clone() {
                         entries.extend(self.connect_target(&store, target));

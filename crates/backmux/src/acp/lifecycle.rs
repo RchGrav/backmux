@@ -10,6 +10,7 @@ pub(crate) struct Support {
     pub resume: bool,
     pub close: bool,
     pub stdio: bool,
+    pub mcp: super::protocol::McpNamespace,
 }
 
 impl Support {
@@ -36,6 +37,7 @@ impl Support {
             load: version == 1 && caps["loadSession"] == true,
             resume: supports("resume"),
             close: supports("close"),
+            mcp: super::protocol::McpNamespace::from_init(result),
             stdio: !preview || session_caps["mcp"]["stdio"].is_object(),
         })
     }

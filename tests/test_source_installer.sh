@@ -44,7 +44,7 @@ install: backmux
 EOF
 # No controlling terminal must never consent to an installation.
 python3 - "$script" <<'PY'
-import os, pty, signal, subprocess, sys
+import os, pty, subprocess, sys
 cmd = ["sh", sys.argv[1], "--local"]
 p = subprocess.run(cmd, start_new_session=True, capture_output=True, timeout=15)
 assert p.returncode and b"No interactive terminal" in p.stderr
@@ -52,18 +52,32 @@ assert b"rustup run 1.98.0 make" in p.stderr
 assert not os.path.exists("backmux")
 
 def answer(reply):
-    pid, fd = pty.fork()
-    if not pid:
-        signal.alarm(15)
-        os.execvp("sh", cmd)
+    # Only /dev/tty needs a terminal. Capture the prompt and build output
+    # through pipes so a closed terminal cannot leave the reader spinning.
+    master, slave = pty.openpty()
+    child = """
+import fcntl, os, sys, termios
+os.setsid()
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execvp("sh", sys.argv[1:])
+"""
     try:
-        output = b""
-        while b"[y/N]" not in output:
-            output += os.read(fd, 4096)
-        os.write(fd, reply + b"\n")
-        return os.waitpid(pid, 0)[1]
+        with subprocess.Popen([sys.executable, "-c", child, *cmd], stdin=slave,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            os.write(master, reply + b"\n")
+            try:
+                _, output = proc.communicate(timeout=25)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise
+            assert b"[y/N]" in output, output
+            if reply:
+                assert proc.returncode == 0, output
+            return proc.returncode
     finally:
-        os.close(fd)
+        os.close(slave)
+        os.close(master)
 
 assert answer(b"") != 0
 assert not os.path.exists(os.path.expanduser("~/installed"))

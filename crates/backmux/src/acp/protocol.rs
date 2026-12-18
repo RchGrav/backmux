@@ -262,6 +262,8 @@ pub struct SessionNewParams {
     pub cwd: String,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default, rename = "_meta", skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<Value>,
 }
@@ -293,6 +295,8 @@ pub struct SessionResumeParams {
     pub cwd: String,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default, rename = "_meta", skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system_prompt: Option<Value>,
 }
@@ -399,6 +403,73 @@ pub struct RequestPermissionParams {
     pub tool_call: Value,
     #[serde(default)]
     pub options: Vec<PermissionOption>,
+}
+
+/// Codex merges MCP entries with the user's configuration by name. The
+/// adapter skips even disabled entries, so give each broker its own name.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum McpNamespace {
+    #[default]
+    Standard,
+    Codex,
+    Claude,
+}
+
+impl McpNamespace {
+    pub fn from_init(result: &Value) -> Self {
+        let name = result["info"]["name"].as_str().or_else(|| result["agentInfo"]["name"].as_str());
+        match name {
+            Some("@agentclientprotocol/codex-acp" | "codex-acp") => Self::Codex,
+            Some("@agentclientprotocol/claude-agent-acp") => Self::Claude,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn meta(self, attached: bool) -> Option<Value> {
+        (attached && matches!(self, Self::Claude)).then(|| {
+            json!({"claudeCode":{"options":{"strictMcpConfig":true}}})
+        })
+    }
+
+    pub fn servers(self, bin: &str, id: &str, role: Option<&str>, local: bool) -> Vec<McpServerConfig> {
+        use crate::mcp::registry::{McpRegistry, ServerMode};
+        let base = self.server(bin, id, role);
+        let mut servers = vec![base.clone()];
+        // A remote Backmux resolves registrations on that machine. Never
+        // send local server names, commands or vault bindings over SSH.
+        if local {
+            let Ok(registry) = McpRegistry::load(McpRegistry::default_path()) else {
+                return servers;
+            };
+            for (name, entry) in registry.servers {
+                if entry.mode != ServerMode::Direct || name != entry.name || !McpRegistry::direct_name(&name) {
+                    continue;
+                }
+                // Expose one upstream per connection so an unhealthy server
+                // cannot prevent startup of the broker or other direct tools.
+                let mut direct = base.clone();
+                direct.name = format!("bm_{name}");
+                if matches!(self, Self::Codex) && base.name.ends_with(id) {
+                    direct.name.push_str(&format!("_{id}"));
+                }
+                direct.args.extend(["--expose".into(), name]);
+                servers.push(direct);
+            }
+        }
+        servers
+    }
+
+    fn server(self, bin: &str, id: &str, role: Option<&str>) -> McpServerConfig {
+        let mut server = backmux_mcp_server_config_with_role(bin, id, role);
+        if matches!(self, Self::Codex) {
+            server.name = if id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                format!("backmux_session_{id}")
+            } else {
+                "backmux_session".into()
+            };
+        }
+        server
+    }
 }
 
 /// Builds the ACP `mcpServers` entry that binds an agent session to Backmux's

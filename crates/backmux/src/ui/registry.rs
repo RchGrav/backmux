@@ -207,7 +207,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("layout", "Save and load pane layouts", "list | save | load | rm | rename", true),
     tty("manager", "Manage sessions and recordings", "[list | show <target> | ...]", false),
     // Agents and MCP
-    cmd("mcp", "Serve commands to an agent", "ls | add | rm | [options]", false),
+    cmd("mcp", "Manage MCP servers for new agents", "ls | mode | add | rm | harness", false),
     cmd("acp", "Run, attach to or test an ACP agent", "[options] [command...]", true),
     cmd("provider", "Configure model providers", "[list | add <id> --base-url <url>]", false),
     cmd("models", "List provider models", "[--provider <id>] [--tools] [--search <text>]", false),

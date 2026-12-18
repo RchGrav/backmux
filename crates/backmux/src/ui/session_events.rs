@@ -43,6 +43,15 @@ impl Session {
             }
             "tool_call" => {
                 let mut out = self.stream.close();
+                if update["status"] == "failed" && update["title"].as_str().is_some_and(|title| {
+                    title == "mcp__backmux__startup" || title == "mcp__backmux_session__startup"
+                        || title == format!("mcp__backmux_session_{}__startup", self.broker_id())
+                }) {
+                    out.push(TranscriptEntry::Notice(format!(
+                        "{} connected over ACP. Backmux tools are unavailable because the MCP server did not start. Open /agent to start a new session.",
+                        self.display_name()
+                    )));
+                }
                 let printed = self.turn.tool_call(update);
                 if !printed.is_empty() {
                     self.stream.note_tool_printed();

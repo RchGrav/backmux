@@ -116,7 +116,9 @@ run_native_smoke
 run_screen_smoke
 
 make screen-test "${make_args[@]}"
+echo "Checking version selection"
 bash tests/test_version_makefile.sh
+echo "Checking release installation"
 bash tests/test_release_installer.sh
 
 tmpdir=$(mktemp -d)

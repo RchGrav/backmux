@@ -41,6 +41,7 @@ pub enum UpstreamAction {
 
 #[derive(Debug, Serialize)]
 pub struct Registration {
+    pub mode: registry::ServerMode,
     pub name: String,
     pub command: Vec<String>,
     pub tags: Vec<String>,
@@ -164,6 +165,7 @@ impl Runner<'_> {
             }
             for (key, entry) in &saved.servers {
                 servers.push(Registration {
+                    mode: entry.mode,
                     name: mask(key),
                     command: std::iter::once(&entry.command)
                         .chain(&entry.args)
@@ -196,6 +198,7 @@ impl Runner<'_> {
                     McpRegistry::register(
                         &path,
                         McpServerEntry {
+                            mode: Default::default(),
                             name,
                             command: words.next().unwrap_or_default(),
                             args: words.collect(),
