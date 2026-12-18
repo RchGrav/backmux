@@ -122,8 +122,9 @@ Pane controls, the bottom bar and floating windows stay accessible.
 Active pane adds a separate effect in one pane. When Storm and Ocean overlap,
 Storm drops enter the sea. Screen Ocean takes rain from the selected storm panes.
 Screen Storm passes drops to each pane running Ocean as they enter it.
-The drain button controls the visible storms together. It shows OPEN while
-draining, even between drops. The funnel prefers a clear span away from a vertical split.
+DRAIN controls the water in the focused pane. A screen-wide Ocean has one
+shared drain. The button shows OPEN while draining, even between drops.
+The funnel prefers a clear span away from a vertical split.
 A preview spans the workspace. Attach, detach, close and TUI transitions run once.
 Typing sends ripples through water and across the Ripple scene.
 A horizontal rule passes about half the peak wave height in either direction.
