@@ -283,12 +283,15 @@ impl Runner<'_> {
                         || calls.len() >= MAX_CALLS
                         || !(matches!(
                             method.as_str(),
-                            "recording.reconstruct" | "request.read" | "task.activity"
+                            "recording.reconstruct"
+                                | "request.read"
+                                | "task.activity"
+                                | "task.inbox"
                         ) || method == "wait" && args["target"].is_object())
                     {
                         return Err(Reply::fail(
                             "invalid_checkpoint",
-                            "Pause before an activity read, request read, reconstruction or execution wait.",
+                            "Pause before a task or request read, reconstruction or execution wait.",
                             "script",
                         ));
                     }

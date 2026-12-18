@@ -223,15 +223,39 @@ impl Journal {
     pub fn page(&self, task: Option<&str>, args: &Value) -> Result<Value, Reply> {
         let cursor = args["after"].as_i64().unwrap_or(0);
         let limit = args["limit"].as_i64().unwrap_or(20);
+        let handoff = args["handoff"].as_i64();
+        if let Some(seq) = handoff {
+            let valid = self
+                .db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM events WHERE seq=?1 AND task=?2
+                  AND action='agent.delegate' AND json_extract(detail,'$.status')='ok'
+                  AND json_type(detail,'$.delivery.id')='text'
+                  AND json_type(detail,'$.delivery.store')='text'
+                  AND json_type(detail,'$.delivery.process')='text')",
+                    params![seq, task],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(failure)?;
+            if !valid {
+                return Err(Reply::fail(
+                    "handoff_missing",
+                    "Choose a delegation with a process receipt in this task.",
+                    "task.activity",
+                ));
+            }
+        }
         let (field, query, decode): (_, _, fn(&rusqlite::Row<'_>) -> rusqlite::Result<Value>) =
             if task.is_some() {
-                ("events","SELECT seq,time_ms,participant,action,detail FROM events WHERE task=?3 AND seq>?1 ORDER BY seq LIMIT ?2",event_row)
+                ("events","SELECT seq,time_ms,participant,action,detail FROM events WHERE task=?3 AND seq>?1
+                    AND (?4 IS NULL OR (action='task.respond' AND json_extract(detail,'$.handoff')=?4))
+                    ORDER BY seq LIMIT ?2",event_row)
             } else {
-                ("tasks","SELECT seq,id,title,created_ms FROM tasks WHERE seq>?1 AND ?3 IS NULL ORDER BY seq LIMIT ?2",task_row)
+                ("tasks","SELECT seq,id,title,created_ms FROM tasks WHERE seq>?1 AND ?3 IS NULL AND ?4 IS NULL ORDER BY seq LIMIT ?2",task_row)
             };
         let mut statement = self.db.prepare(query).map_err(failure)?;
         let mut rows = statement
-            .query_map(params![cursor, limit + 1, task], decode)
+            .query_map(params![cursor, limit + 1, task, handoff], decode)
             .map_err(failure)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(failure)?;

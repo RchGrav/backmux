@@ -85,7 +85,16 @@ def send(host):
         assert row["seq"] == sent["task"]["event"] and row["task"] == task
         assert row["detail"]["delivery"]["id"] == sent["data"]["delivery"]["id"]
         activity = host.linked_action("agent.delegate", sent, "task.activity", "project")
-        event, first, final = activity["data"]["events"]
+        first, final = activity["data"]["events"]
+        events = local("task.activity", task=task["id"], after=row["seq"])["events"]
+        event, = [e for e in events if e["action"] == "task.select"]
+        bad = host.action("task.activity", task=task["id"], handoff=event["seq"], expect="error")
+        assert bad["error"]["code"] == "handoff_missing", bad
+        assert local("task.activity", task=task["id"], handoff=row["seq"],
+                     limit=1)["next"] == first["seq"]
+        reply = local("script.run", inputs={"task": task["id"], "id": row["seq"], "after": first["seq"]},
+                      source='task.activity(task=inputs["task"], handoff=inputs["id"], after=inputs["after"])')
+        assert reply["value"]["events"] == [final]
         assert first["detail"]["status"] == "accepted"
         assert final["detail"]["status"] == "completed"
         assert first["detail"]["handoff"] == final["detail"]["handoff"] == row["seq"]
@@ -122,9 +131,13 @@ def agent(host):
         assert page["participant"]["process"] == broker, page
         assert row["seq"] == receipt["task"]["event"]
         assert row["detail"]["delivery"]["id"] == receipt["data"]["delivery"]["id"]
+        watch = host.action("task.activity", task=row["task"]["id"], handoff=row["seq"],
+                            wait_ms=10000, expect="accepted", background=True)
         update = call("task.respond", task=row["task"]["id"], handoff=row["seq"],
                       revision=row["revision"], status="declined")
         assert update["status"] == "declined"
+        response, = host.follow(watch["data"]["id"])["data"]["events"]
+        assert response["seq"] == update["revision"] and response["action"] == "task.respond"
         assert call("task.current")["task"] is None
     finally:
         cli("end", broker)
