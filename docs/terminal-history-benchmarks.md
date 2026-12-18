@@ -1,5 +1,109 @@
 # Terminal history benchmarks
 
+## Production verification
+
+The Linux test build at Backmux `31e2a40a` and libth `8ef5dc49` passes the
+17 checks that failed at `92dd2ed0`. The merged baseline used for the
+before and after comparison was `f5c81625` with libth `dfce0194`.
+
+The size advantage depends on the workload. **A screen that mostly redraws
+unchanged content can take much less space than the terminal output before
+compression.** A short spinner and plain text are counterexamples to a
+general guarantee. Count both files when estimating persistent history.
+Count live updates and the sealed chunk when estimating network traffic.
+
+### Verify production paths
+
+```sh
+make backmux
+BACKMUX_TEST_BIN="$PWD/backmux" experiments/terminal-history/run.sh --capture --strict
+BACKMUX_TEST_BIN="$PWD/backmux" python3 experiments/terminal-history/storage.py
+cargo run --locked --release -p libth --example ordered_cost
+cargo test --locked -p libth --test rec6_ordered --test rec6_stream --test rec5_presentation
+```
+
+- The two no-delay spinner variants, a 12-character line and three disjoint
+  rows all preserve arrival order. The probe tests each through libth and
+  a real PTY with a full interval and an early exit. It checks fractional
+  playback at 0.001× and pause. Explicit atomic redraws are controls.
+- The original multi-row wrap failure now returns `111`. Additional cases
+  cover mixed hard and soft breaks (`101`) and displacement of 65 rows.
+- `make test` includes strict capture, a Backmux player pause on the
+  intermediate text `ab`, and a JS check of all intermediate frames after
+  immediate exit. The dual-pane test forces each redraw through separate
+  4,096-byte broker reads. The two panes scroll independently and reverse.
+- The live socket test requires the final seal before End. The Rust and JS
+  clients apply the final writes after the last live publication. The
+  benchmark compares all six screen layers, cursor, active buffer and
+  metadata at each beat against the receiver and a reopened archive in
+  reverse order.
+
+### Measure the production PTY recorder
+
+The [storage probe](../experiments/terminal-history/storage.py) sends
+synthetic bytes to an 80 × 16 PTY with newline expansion disabled. Each
+row is one separate run. Raw screen bytes include the file header, chunk
+headers, expanded chunk lengths and file index. The logical and span
+archive (`.thst`) is measured as stored. The combined column adds it to
+the stored `.th5`. The separate Backmux `.log` column shows the actual
+stored output log for comparison. The totals exclude snapshots, indexes
+outside the two history files and process metadata. File sizes can vary
+with read timing and beat alignment.
+
+| Workload | PTY bytes | Raw .th5 | Stored .th5 | Stored .thst | Combined | Stored .log |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Plain lines | 6,400 | 36 | 36 | 12,649 | 12,685 | 353 |
+| Spinner | 3,078 | 6,297 | 156 | 3,194 | 3,350 | 31 |
+| Mostly unchanged redraw | 177,024 | 9,902 | 493 | 3,194 | 3,687 | 17,411 |
+| Dense redraw | 177,024 | 142,174 | 3,144 | 3,194 | 6,338 | 24,515 |
+
+The corresponding baseline combined sizes were 12,805, 3,471, 4,839 and
+8,203 bytes. Plain lines use the logical archive. The 36-byte screen file
+has no screen data. Two 128-entry index leaves alone account for 8,208
+payload bytes in this logical fixture. A short spatial run also pays for
+the initial logical span, span transitions, state records and commit
+locators. Closing an already published run now saves 120 bytes.
+
+### Measure the encoder and transport
+
+The [libth example](../crates/libth/examples/ordered_cost.rs) generates
+128 beats at fixed timestamps. It submits single cells to the recorder,
+polls one subscriber per beat and sends the seal and End. Its ASCII case
+explicitly exercises screen recording with scroll operations, unlike the
+plain logical lines above. The comparison uses atomic updates for each
+redraw or spinner step. Both modes use the same encoder build.
+
+| Workload | Input | Raw THK6 | Raw T6 | T6 level 1 | .th5 level 12 | Atomic CPU µs | Ordered CPU µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Spinner | 3,072 | 6,358 | 16,172 | 9,901 | 150 | 1,457 | 597 |
+| ASCII screen | 6,400 | 8,297 | 19,032 | 11,091 | 467 | 1,553 | 1,241 |
+| Mostly unchanged redraw | 177,024 | 9,832 | 23,121 | 12,782 | 449 | 35,751 | 34,479 |
+| Dense redraw | 177,024 | 142,104 | 287,792 | 38,472 | 3,133 | 44,963 | 37,157 |
+
+CPU is the median of five runs on the test host. It includes motion search
+and sealing, excluding fixture generation, packet encoding, compression,
+disk I/O and verification. Raw THK6 counts complete chunks. T6 counts
+framed server packets including hello, bootstrap and complete sealed
+archive data after the live deltas. It excludes the optional greeting and
+network headers. The delivery of a complete chunk explains why dense
+traffic can exceed input size. Applying existing packet compression to
+sealed chunks reduced level 1 dense traffic from 174,890 to 38,472 bytes.
+
+### Limits of this verification
+
+These tests exercise existing V6 glyph, pen, repeat, scroll and region
+operations. The XOR payload trials, longest-up glyph rotation, sparse
+truecolor layers and non-row-aligned soft-wrap inference below remain
+experiments. Row comparison spans reads within a beat. Explicit scrolls,
+screen changes, publication requests, the staging bound and beat boundaries
+can end a comparison. The 65-row test verifies the wrap mask across two
+scroll operations. It does not require a single atomic scroll across them.
+A stopped compositor gives connected subscribers a shared 250 ms deadline
+to drain outstanding output. A stalled receiver can observe EOF without
+End. The size figures cover synthetic fixtures only.
+
+## Original experiments
+
 Backmux grouped a 12-character line into one playback step. The same terminal preserved all 12 spinner ticks in the complete beat.
 Splitting a scrolling redraw into four batches also split one region into four overlapping regions.
 

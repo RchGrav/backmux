@@ -203,4 +203,4 @@ The fixture recognizes only the tested semicolon-separated color sequences. It e
 - Bound the distance between independent decoding points. Test backward seeks and reconnects across several map transitions.
 - Verify mouse ordering, style-only changes, resize replay and logical text with an integrated encoder and decoder.
 
-The experiments leave the Backmux executable, libth, existing recordings and wire protocol unchanged.
+See the [production verification](terminal-history-benchmarks.md#production-verification) for the implemented subset, reader coverage and remaining experiments.
