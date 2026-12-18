@@ -139,6 +139,11 @@ static void night_text(struct backmux_snapshot in) {
             assert((out[0].flags & BACKMUX_CELL_FG_INDEXED) && out[0].fg_idx == 33);
             assert(out[1].attrs & BACKMUX_ATTR_DIM);
         }
+        /* Lighting must use the same blue with or without a cached palette value. */
+        row[0].fg[1] = 135;
+        row[0].fg[2] = 255;
+        struct backmux_snapshot cached = draw(f, in, t);
+        row[0].fg[1] = row[0].fg[2] = 0;
         for (int x = 0; x < 4; x++) {
             const struct backmux_cell *c = &out[x];
             assert(c->ch == row[x].ch);
@@ -146,15 +151,57 @@ static void night_text(struct backmux_snapshot in) {
                 assert(c->fg_idx == row[x].fg_idx);
                 continue;
             }
-            int gap = abs(3 * (c->fg[0] - c->bg[0]) + 6 * (c->fg[1] - c->bg[1]) + c->fg[2] - c->bg[2]);
-            /* Index 33 starts at 0,135,255 over the default 22,24,29. */
-            int original = 6 * 135 + 255 - (3 * 22 + 6 * 24 + 29);
-            assert(gap >= (x == 0 ? original : 960));
+            if (x == 0) assert(!memcmp(c->fg, cached.cells[start].fg, 3));
         }
+        free(cached.cells);
         free(frame.cells);
     }
     fx_free(f);
     memcpy(row, save, sizeof(save));
+}
+
+/* Compare the same animation frame with and without program text. */
+static void background_behind_text(enum fx_kind kind) {
+    struct backmux_cell text[ROWS * COLS], blank[ROWS * COLS];
+    for (int i = 0; i < ROWS * COLS; i++) {
+        text[i] = (struct backmux_cell){.width = 1, .flags = BACKMUX_CELL_BG_DEFAULT};
+        if (i % 2) {
+            text[i].ch = 'A';
+            text[i].flags |= BACKMUX_CELL_FG_INDEXED;
+            text[i].fg_idx = 33;
+        } else {
+            text[i].ch = 0x28ff;
+            memset(text[i].fg, 102, 3);
+        }
+        blank[i] = text[i];
+        blank[i].ch = ' ';
+    }
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = text};
+    struct backmux_snapshot empty = in;
+    empty.cells = blank;
+    struct fx *f = fx_new(kind, 77);
+    fx_set_theme(f, (uint8_t[]){216, 218, 223}, (uint8_t[]){31, 31, 31});
+    fx_set_sky(f, (struct bm_sky){.arc = 0.5f, .daylight = kind == FX_SUN}, NULL, 0);
+    fx_set_water_prefs(f, BM_FLOW_ZONE, BM_DRAIN_MANUAL, false);
+    fx_start(f, 0);
+    bool lit[2] = {false, false};
+    for (int t = 0; t < 90; t++) {
+        struct backmux_snapshot sky = draw(f, empty, t);
+        struct backmux_snapshot frame = draw(f, in, t);
+        for (int i = 0; i < ROWS * COLS; i++) {
+            const struct backmux_cell *c = &frame.cells[i];
+            assert(c->ch == text[i].ch && c->attrs == text[i].attrs);
+            assert(c->fg_idx == text[i].fg_idx && !memcmp(c->fg, text[i].fg, 3));
+            assert(c->flags == sky.cells[i].flags);
+            assert((c->flags & BACKMUX_CELL_FG_INDEXED) == (text[i].flags & BACKMUX_CELL_FG_INDEXED));
+            assert(!memcmp(c->bg, sky.cells[i].bg, 3));
+            lit[i % 2] |= !(c->flags & BACKMUX_CELL_BG_DEFAULT);
+        }
+        free(sky.cells);
+        free(frame.cells);
+    }
+    assert(lit[0] && lit[1]);
+    fx_free(f);
 }
 
 static void night_precipitation(struct backmux_snapshot in, enum fx_kind kind) {
@@ -387,6 +434,8 @@ void test_storm_water(void) {
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
     spaces_between_words(in);
     conserved_rain(in);
+    background_behind_text(FX_FOG);
+    background_behind_text(FX_SUN);
     night_text(in);
     stacked_bars(in);
     night_precipitation(in, FX_STORM);

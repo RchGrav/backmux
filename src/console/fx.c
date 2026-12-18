@@ -214,29 +214,20 @@ static void weather_background(struct fx *f, const struct backmux_snapshot *in,
     bg->pool_depth = NULL;
 }
 
-static int text_contrast(const struct fx *f, const struct backmux_cell *cell) {
-    struct fx_rgb a = fx_fg_of(f, cell), b = fx_bg_of(f, cell);
-    return abs(3 * (a.r - b.r) + 6 * (a.g - b.g) + a.b - b.b);
-}
-
-/* Preserve the original cell if the sky, water or a flash would wash out
- * the text. The threshold is a luma difference of 96 on an 8-bit scale. */
-static void protect_text(const struct fx *f, const struct backmux_snapshot *in, struct backmux_snapshot *out) {
+/* Keep particles out of program text and the spaces between words.
+ * A change in lighting alone must never discard the painted background. */
+static void preserve_glyphs(const struct backmux_snapshot *in, struct backmux_snapshot *out) {
     for (size_t i = 0; i < (size_t)out->rows * out->cols; i++) {
         const struct backmux_cell *src = &in->cells[i];
         struct backmux_cell *dst = &out->cells[i];
-        if (!fx_has_text(src)) {
-            // Preserve word spacing even when a star or a drop crosses it.
-            if (src->ch != dst->ch) {
-                size_t x = i % out->cols;
-                bool left = x && (fx_has_text(src-1) || (x > 1 && fx_has_text(src-2)));
-                bool right = x+1 < out->cols && (fx_has_text(src+1) || (x+2 < out->cols && fx_has_text(src+2)));
-                if ((left && right) || !src->width || (src->attrs & BACKMUX_ATTR_CONCEAL)) *dst = *src;
-            }
-            continue;
+        if (src->ch == dst->ch) continue;
+        if (!fx_has_text(src) && src->width && !(src->attrs & BACKMUX_ATTR_CONCEAL)) {
+            size_t x = i % out->cols;
+            bool left = x && (fx_has_text(src - 1) || (x > 1 && fx_has_text(src - 2)));
+            bool right = x + 1 < out->cols && (fx_has_text(src + 1) || (x + 2 < out->cols && fx_has_text(src + 2)));
+            if (!left || !right) continue;
         }
-        int gap = text_contrast(f, dst);
-        if (dst->ch != src->ch || (gap < 960 && gap < text_contrast(f, src))) *dst = *src;
+        *dst = *src;
     }
 }
 
@@ -285,6 +276,6 @@ static void paint(struct fx *f, const struct backmux_snapshot *in, const struct 
             fx_tint(f, &out->cells[i], (struct fx_rgb){20, 35, 77}, 0, 0.36f * (1 - f->sky.daylight));
     }
     if (f->ops->paint) f->ops->paint(f, in, under, out);
-    if (f->ops->cursor_shown) protect_text(f, base, out);
+    if (f->ops->cursor_shown) preserve_glyphs(base, out);
     fx_repair_wide(out);
 }
