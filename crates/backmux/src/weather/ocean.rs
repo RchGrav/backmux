@@ -24,6 +24,7 @@ pub(super) struct Island {
     routine: castaway::Routine,
     pub(super) rescue: rescue::Rescue,
     anchor: usize,
+    viewport: std::ops::Range<usize>,
     cast: u32,
     pub lure: Option<(f32, f32)>,
     tug: u32,
@@ -46,9 +47,11 @@ pub(super) extern "C" fn bm_pool_squall(pool: &Pool) -> f32 {
 }
 
 #[no_mangle]
-pub(super) extern "C" fn bm_pool_anchor(pool: &mut Pool, col: i32) {
+pub(super) extern "C" fn bm_pool_anchor(pool: &mut Pool, col: i32, left: i32, width: i32) {
     if let Some(island) = pool.ocean.as_mut() {
         island.anchor = col.max(0) as usize * 2;
+        let x = left.max(0) as usize * 2;
+        island.viewport = x..x + width.max(0) as usize * 2;
     }
 }
 
@@ -110,6 +113,21 @@ impl Pool {
 }
 
 impl Island {
+    pub(super) fn outlet_penalty(&self, axis: usize, reach: usize) -> f32 {
+        if self.viewport.is_empty() {
+            return 0.;
+        }
+        if !self.viewport.contains(&axis) {
+            return 500.;
+        }
+        let shore = axis.abs_diff(self.anchor);
+        let margin = (axis - self.viewport.start).min(self.viewport.end - axis);
+        // Allow for the island's half-width plus the water displaced by
+        // the funnel. A narrow view can still drain with less clearance.
+        let overlap = (14 + reach).saturating_sub(shore);
+        (overlap * 2 + reach.saturating_sub(margin)) as f32
+    }
+
     fn paint(&mut self, p: &mut Pool, solid: &[u8], x: i32, sy: f32) {
         if self.shoreline == 0. || (sy - self.shoreline).abs() > 4. {
             self.shoreline = sy;
@@ -339,4 +357,29 @@ fn a_minnow_approaches_the_hook_and_tugs_the_line_before_retreating() {
     }
     assert!(bit && bent);
     assert_eq!(p.ocean.as_ref().unwrap().nibble, 0);
+}
+
+#[test]
+fn ocean_funnel_stays_in_view_and_clear_of_the_island() {
+    use super::outlet::Outlet;
+    for left in [0, 18, 36] {
+        let mut p = Pool::default();
+        let mask = [0; 90 * 42];
+        bm_pool_ocean(&mut p);
+        bm_pool_anchor(&mut p, 45, left, 54);
+        p.step(180, 42, &mask);
+        let mut d = Outlet { left: 42, ..Outlet::default() };
+        let mut spun = false;
+        for _ in 0..90 {
+            d = p.discharge(&mask, d);
+            p.step(180, 42, &mask);
+            let axis = p.vortex.axis();
+            if axis > 0 {
+                assert!((2 * left as usize..2 * (left as usize + 54)).contains(&axis));
+                assert!(axis.abs_diff(90) >= 30, "funnel at {axis}");
+                spun = true;
+            }
+        }
+        assert!(spun);
+    }
 }

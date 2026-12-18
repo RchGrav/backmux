@@ -208,7 +208,7 @@ static int storm_begin(struct fx *f, const struct backmux_snapshot *in) {
     s->pool = bm_pool_create();
     if (f->ops == &fx_ocean_ops) {
         bm_pool_ocean(s->pool);
-        if (f->camera) bm_pool_anchor(s->pool, f->view.anchor);
+        if (f->camera) bm_pool_anchor(s->pool, f->view.anchor, f->view.x, f->screen_w);
         if (!f->rain_count) {
             f->strikes_driven = true;
             f->level = 0;
@@ -249,7 +249,7 @@ static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_sna
         fx_set_phase(f, FX_OFF);
         return false;
     }
-    if (f->camera) bm_pool_anchor(s->pool, f->view.anchor);
+    if (f->camera) bm_pool_anchor(s->pool, f->view.anchor, f->view.x, f->screen_w);
     // The previous cover mask has the old stride and extent.
     s->water = (struct bm_water){0};
     fx_water_mask(f, &s->water, s->solid, in);
@@ -262,6 +262,7 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
     fx_water_mask(f, &s->water, s->solid, in);
     if (!s->water.depth) s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid, s->solid + (size_t)f->rows * f->cols);
+    if (f->camera && f->outlet.left) bm_pool_anchor(s->pool, f->view.anchor, f->view.x, f->screen_w);
     if (f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->drain_mode == BM_DRAIN_OVERFLOW)
         f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet, f->lines, f->line_count);
     bm_pool_dividers(s->pool, s->solid, f->cols, f->rows, f->lines, f->line_count, f->view.x, f->view.y);

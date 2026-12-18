@@ -41,7 +41,8 @@ control its camera or drain. Resizing the window or a local sea pushes a swell
 through the water. The camera tracks the angler as he swims. It pans horizontally more readily than vertically.
 The octopus can leave the view. Press C in Effects and use the arrow keys
 to pan. Esc holds the view and A resumes tracking. The camera holds still
-while draining. Panning needs at least 40 columns and 13 rows.
+while draining. The drain favors open water in view, away from the island
+when space permits. Panning needs at least 40 columns and 13 rows.
 
 The island needs at least 31 columns and 13 rows, with room for the palm above the water.
 With Inhabitants on, the angler casts and reels in. A minnow approaching

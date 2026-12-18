@@ -314,6 +314,7 @@ impl Pool {
                         + hysteresis
                         + 0.35 * center_bias
                         + button_bias
+                        - self.ocean.as_ref().map_or(0., |o| o.outlet_penalty(axis, v_reach.max(MIN_REACH)))
                         - if visible(axis) { 0. } else { 1000. };
 
                     if best.is_none_or(|b| score > b.score) {

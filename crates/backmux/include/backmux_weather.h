@@ -89,7 +89,7 @@ struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struc
                                    const struct bm_divider *lines, size_t count);
 struct bm_pool *bm_pool_create(void);
 void bm_pool_ocean(struct bm_pool *);
-void bm_pool_anchor(struct bm_pool *, int col);
+void bm_pool_anchor(struct bm_pool *, int col, int left, int width);
 struct bm_camera;
 struct bm_view { int x, y, width, height, anchor; };
 struct bm_camera *bm_camera_create(void);
