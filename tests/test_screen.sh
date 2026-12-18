@@ -152,8 +152,13 @@ test_chat_agents_only_and_assist() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --regex 'b1 +mybot' --timeout 5000 >/dev/null || { echo "the --agent harness is not listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has 'g1  gemini' "$BACKMUX_TEST_BIN" peek term || { echo "a known harness is not listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has 'g1  *gemini' "$BACKMUX_TEST_BIN" peek term || { echo "a known harness is not listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has 'childapp  registrybot' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  local col
+  col=$(screen_pos term registrybot | cut -d' ' -f1) || return 1
+  [ "$(screen_pos term mybot | cut -d' ' -f1)" = "$col" ] &&
+    [ "$(screen_pos term gemini | cut -d' ' -f1)" = "$col" ] ||
+    { echo "Program names start in different columns." >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" peek term | grep -q 'plainapp\|  term '; then echo "a program that is no agent is listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
   me=$("$BACKMUX_TEST_BIN" peek term | grep -o '[a-z0-9_-]* chat -> ' | head -1 | cut -d' ' -f1)
   "$BACKMUX_TEST_BIN" send term --text g1 -k Enter || return 1
@@ -172,8 +177,8 @@ test_chat_agents_only_and_assist() {
   # it is not listed (nor once deleted)
   "$BACKMUX_TEST_BIN" end g1 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 8000 >/dev/null || { echo "the ended agent's conversation stayed open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  wait_gone term 'g1  gemini' || { echo "an ended agent is still listed" >&2; return 1; }
-  out_has 'b1  mybot' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  wait_gone term 'g1 ' || { echo "an ended agent is still listed" >&2; return 1; }
+  out_has 'b1  *mybot' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   "$BACKMUX_TEST_BIN" delete g1 >/dev/null 2>&1 || return 1
   sleep 1.2
   if "$BACKMUX_TEST_BIN" peek term | grep -q 'g1'; then echo "a deleted agent shows in chat" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi

@@ -237,6 +237,54 @@ static void draw_history(struct chat *c, const struct layout *L) {
     }
 }
 
+static int text_cols(const char *text) {
+    int cols = 0;
+    size_t len = strlen(text);
+    for (size_t i = 0; i < len;) {
+        uint32_t cp;
+        i += comp_utf8_next(text + i, len - i, &cp);
+        cols += cp < 0x80 ? 1 : backmux_char_width(cp);
+    }
+    return cols;
+}
+
+static void put_label(struct chat *c, int row, int col, int width, const char *text, const struct comp_style *st) {
+    if (width < 1) return;
+    if (text_cols(text) <= width) put(c, row, col, width, text, st);
+    else {
+        put(c, row, col, width - 1, text, st);
+        comp_put(c->comp, row, col + width - 1, 0x2026, st);
+    }
+}
+
+static void picker_status(const struct pick_entry *e, char out[32]) {
+    if (e->unread) snprintf(out, 32, "%d new", e->unread);
+    else if (!e->running && e->kind == TH_CALL) strcpy(out, "ended");
+    else out[0] = 0;
+}
+
+/* Measure the entire list so scrolling and filtering keep the columns in place.
+ * Rows without a program can use both columns for the conversation name. */
+static int picker_name_width(const struct chat *c, int available) {
+    int name = 0, program = 0, status = 0;
+    for (int i = 0; i < c->npicks; i++) {
+        const struct pick_entry *e = &c->picks[i];
+        char tail[32];
+        picker_status(e, tail);
+        int w = (int)strlen(tail);
+        if (w > status) status = w;
+        if (!e->agent[0]) continue;
+        w = text_cols(e->label);
+        if (w > name) name = w;
+        w = text_cols(e->agent);
+        if (w > program) program = w;
+    }
+    if (status) available -= status + 2;
+    available -= 2;
+    if (program > available / 2) program = available / 2;
+    return name < available - program ? name : available - program;
+}
+
 static void draw_picker(struct chat *c, const struct layout *L) {
     int width = c->w - 2, row = L->body_top;
     if (L->body_rows < 1 || width < 4) return;
@@ -257,6 +305,7 @@ static void draw_picker(struct chat *c, const struct layout *L) {
     if (shown > 0 && c->pick_sel >= shown) first = c->pick_sel - shown + 1;
     c->pick_first = first;
     c->pick_rows = shown;
+    int name_width = picker_name_width(c, width - 6); /* checkbox and pointer */
     for (int i = 0; i < shown && first + i < n; i++) {
         const struct pick_entry *e = chat_pick_at(c, first + i);
         bool sel = first + i == c->pick_sel;
@@ -268,15 +317,19 @@ static void draw_picker(struct chat *c, const struct layout *L) {
                            role == 1 ? "[x] " : role == 2 ? "[c] " : "[ ] ";
         int u = put(c, r, c->x + 1, width, mark, sel ? st : role ? &ST_PEER : &ST_DIM);
         u += put(c, r, c->x + 1 + u, width - u, sel ? "\xe2\x96\xb8 " : "  ", st);
-        u += put(c, r, c->x + 1 + u, width - u, e->label, st);
-        if (e->agent[0]) { /* which harness: two agents read alike by name alone */
-            u += put(c, r, c->x + 1 + u, width - u, "  ", st);
-            u += put(c, r, c->x + 1 + u, width - u, e->agent, sel ? st : &ST_AGENT);
+        char tail[32];
+        picker_status(e, tail);
+        int end = width;
+        int len = (int)strlen(tail);
+        if (len && width - u >= len + 3) {
+            put(c, r, c->x + 1 + width - len, len, tail, sel ? st : &ST_DIM);
+            end -= len + 2;
         }
-        char tail[48] = "";
-        if (e->unread) snprintf(tail, sizeof(tail), "  %d new", e->unread);
-        else if (!e->running && e->kind == TH_CALL) snprintf(tail, sizeof(tail), "  ended");
-        put(c, r, c->x + 1 + u, width - u, tail, sel ? st : &ST_DIM);
+        if (e->agent[0] && name_width > 0 && name_width + 2 < end - u) {
+            put_label(c, r, c->x + 1 + u, name_width, e->label, st);
+            u += name_width + 2;
+            put_label(c, r, c->x + 1 + u, end - u, e->agent, sel ? st : &ST_AGENT);
+        } else put_label(c, r, c->x + 1 + u, end - u, e->label, st);
     }
     if (n == 0) {
         put(c, row + 1 < L->body_top + L->body_rows ? row + 1 : row, c->x + 1, width,
