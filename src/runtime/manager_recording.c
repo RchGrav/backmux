@@ -324,7 +324,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
         bool saw_filter = false, saw_no_filter = false;
         struct backmux_html_export_opts html_opts = {
             .initial_speed = 1.0,
-            .initial_font = 14, /* CLI default matches web player default (Save Export dialog defaults to 32) */
+            .initial_font = 0, /* Fit */
             .controls = BACKMUX_HTML_CTRL_ALL,
         };
         struct chapter_arg list[32] = {0};

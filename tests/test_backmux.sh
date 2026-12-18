@@ -7084,6 +7084,7 @@ run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scr
 run_test "primary screen history stays in the application during live and recorded playback" test_primary_scrollback_wheel
 run_test "the prompt scrolls away with terminal history" test_terminal_owned_prompt_scrollback
 run_test "visible live rows update while terminal history stays in place" test_live_rows_in_scrollback
+run_test "HTML terminal history fits the width and scrolls across the top of the grid" test_terminal_viewport_width
 run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
 run_test "un-bracketed cursor-redrawn panes infer regional scrolls and reversal" test_unbracketed_redrawn_regions_and_reversal
 run_test "compositor capture config refuses persisting fx mode and keeps fx transient" test_compositor_config_and_transient_fx_rule

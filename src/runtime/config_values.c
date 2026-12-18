@@ -421,7 +421,7 @@ static const struct config_setting settings[] = {
     {"export-crt", parse_export_crt_value, "export-crt is unset: HTML and MP4 exports use the CRT view"},
     {"export-dest", parse_export_dest_value, "export-dest is unset: Save Export starts in the current directory"},
     {"export-speed", parse_export_speed_value, "export-speed is unset: Save Export starts at 1.000x"},
-    {"export-font-size", parse_export_font_size_value, "export-font-size is unset: Save Export starts at 32 (CLI starts at 14)"},
+    {"export-font-size", parse_export_font_size_value, "export-font-size is unset. Save Export starts at Fit."},
     {"export-autoplay", parse_export_autoplay_value, "export-autoplay is unset: Save Export starts with autoplay off"},
     {"export-loop", parse_export_loop_value, "export-loop is unset: Save Export starts with loop off"},
     {"export-controls", parse_export_controls_value, "export-controls is unset: all 7 HTML player controls are shown (127)"},

@@ -419,3 +419,18 @@ PY
   "$b" wait mixview --regex '^NEXTROW' --timeout 5000 || return 1
   "$b" end mixview mixapp >/dev/null 2>&1 || true
 }
+
+test_terminal_viewport_width() {
+  local b="$BACKMUX_TEST_BIN" page
+  page="$(actor_dir)/tall.html"
+  "$b" -dt --size 100 80 --name tall -- python3 -c '
+import os
+rows = "\n".join(("ROW %03d " % i).ljust(99, "x") for i in range(150))
+os.write(1, ("\033[H" + rows).encode())' >/dev/null || return 1
+  "$b" wait tall --exit --timeout 5000 >/dev/null || return 1
+  "$b" manager export tall html "$page" --no-crt || return 1
+  grep -q '"font":"fit"' "$page" || return 1
+  if [ -n "${CHROMIUM:-}" ]; then
+    node tests/check_html_scrollback.cjs "$page" --terminal || return 1
+  fi
+}
