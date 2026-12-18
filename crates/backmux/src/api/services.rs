@@ -206,6 +206,8 @@ pub(super) const SHARED_METHODS: &[&str] = &[
     "task.leave",
     "task.list",
     "task.inbox",
+    "task.respond",
+    "message.received",
     "task.activity",
     "task.link",
     "access.self",

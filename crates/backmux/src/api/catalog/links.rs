@@ -33,6 +33,7 @@ impl Config {
                     "id":"data.events[].detail.delivery.id"
                 }));
             }
+            "task.respond" => link("task.activity","project",json!({"task":"data.task.id","after":"data.revision"})),
             "task.create" | "task.current" | "task.select" | "task.list" | "task.activity" => {
                 let id = if name == "task.list" { "data.tasks[].id" } else { "data.task.id" };
                 for action in ["task.select", "task.activity", "task.leave"] {

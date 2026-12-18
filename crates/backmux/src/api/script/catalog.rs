@@ -8,6 +8,7 @@ const READS: &[&str] = &[
     "request.read",
     "task.current",
     "task.list",
+    "message.received",
     "task.inbox",
     "task.activity",
     "access.self",
@@ -37,6 +38,7 @@ fn denied() -> Reply {
 impl Catalog {
     pub fn new(config: &Config, grant: &Value, ids: &[String]) -> Result<Self, Reply> {
         let mut specs = BTreeMap::new();
+        let participant = std::cell::OnceCell::new();
         for &name in READS {
             if grant
                 .as_array()
@@ -57,7 +59,19 @@ impl Catalog {
             if let Some(session) = fields.get_mut("session") {
                 session["description"]=json!("Use a local session ID from history.list or history.search. ACP adapters are unavailable.");
             }
-            if name == "peek" {
+            if matches!(name, "message.received" | "task.inbox") {
+                let actor =
+                    participant.get_or_init(|| super::Runner::new(config, None).participant().ok());
+                let Some(actor) = actor.as_ref().filter(|v| v["kind"] == "process") else {
+                    continue;
+                };
+                if name == "message.received" {
+                    fields.get_mut("target").unwrap()["enum"] = json!([actor["process"]]);
+                    spec["example"] = json!({"target":actor["process"]});
+                    spec["description"] =
+                        json!("Read message history for this managed process across executions.");
+                }
+            } else if name == "peek" {
                 fields.get_mut("format").unwrap()["enum"] = json!(["text", "json", "ruler"]);
                 spec["description"] = json!("Read the local process screen as text or JSON.");
             }

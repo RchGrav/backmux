@@ -28,7 +28,35 @@ def recipient():
         assert host.follow(read["data"]["id"])["status"] == "cancelled"
         received = host.linked_action("task.inbox", {"data": page}, "message.received", "process")
         assert "private handoff" in received["data"]["message"]["text"]
+        source = """
+d = task.inbox()["events"][0]["detail"]["delivery"]
+message.received(target=d["process"], id=d["id"])
+"""
+        assert local("script.run", source=source)["value"] == received["data"]
+        assert local("message.received", target=page["participant"]["process"],
+                     id=row["detail"]["delivery"]["id"]) == received["data"]
+        host.action("script.run", source='message.received(target="somebody")', expect="error")
+        args = dict(task=row["task"]["id"], handoff=row["seq"], revision=row["revision"])
+        assert args["revision"] == row["seq"] and row["response"] is None
+        denied = host.action("task.respond", **args, status="accepted", expect="error")
+        assert denied["error"]["code"] == "not_selected", denied
+        other = host.action("task.respond", **(args | {"handoff": row["seq"] - 1}),
+                            status="declined", expect="error")
+        assert other["error"]["code"] == "handoff_missing", other
         host.linked_action("task.inbox", {"data": page}, "task.select", "project")
+        accepted = host.action("task.respond", **args, status="accepted")["data"]
+        assert local("task.respond", **args, status="accepted") == accepted
+        stale = host.action("task.respond", **args, status="blocked", expect="error")
+        assert stale["error"]["code"] == "handoff_changed", stale
+        args["revision"] = accepted["revision"]
+        complete = local("task.respond", **args, status="completed")
+        assert local("task.respond", **args, status="completed") == complete
+        args["revision"] = complete["revision"]
+        closed = host.action("task.respond", **args, status="accepted", expect="error")
+        assert closed["error"]["code"] == "handoff_changed", closed
+        answered = local("task.inbox")["events"][0]
+        assert answered["response"]["detail"]["status"] == "completed"
+        assert answered["revision"] == complete["revision"]
         assert local("task.current")["task"] == row["task"]
         Path("receipt").write_text(json.dumps(page))
     finally:
@@ -57,11 +85,49 @@ def send(host):
         assert row["seq"] == sent["task"]["event"] and row["task"] == task
         assert row["detail"]["delivery"]["id"] == sent["data"]["delivery"]["id"]
         activity = host.linked_action("agent.delegate", sent, "task.activity", "project")
-        event = activity["data"]["events"][0]
+        event, first, final = activity["data"]["events"]
+        assert first["detail"]["status"] == "accepted"
+        assert final["detail"]["status"] == "completed"
+        assert first["detail"]["handoff"] == final["detail"]["handoff"] == row["seq"]
+        assert first["participant"] == final["participant"] == page["participant"]["id"]
         assert event["action"] == "task.select" and event["detail"] == page["participant"]
     finally:
         if host.action("process.observe", target=target)["data"]["state"] == "running":
             cli("end", target)
+
+
+def agent(host):
+    fixture = Path(__file__).with_name("fake_acp_agent.py").resolve()
+    broker = cli("acp", "--serve", "--cwd", str(project), "--", sys.executable, str(fixture))
+    def call(action, **args):
+        path = project / "answer"
+        path.unlink(missing_ok=True)
+        payload = dict(jsonrpc="2.0", id=1, method="tools/call",
+                       params=dict(name="backmux_call", arguments=dict(
+                           target="backmux", action=action, arguments=args)))
+        prompt = f"mcp-call {path} " + json.dumps(payload)
+        job = host.action("agent.prompt", broker=broker, text=prompt, expect="accepted")
+        result = host.follow(job["data"]["id"])
+        assert result["status"] == "ok", result
+        answer = json.loads(path.read_text())["result"]
+        body = json.loads(answer["content"][0]["text"])
+        assert body["status"] == "ok", body
+        return body["data"]
+    try:
+        host.action("agent.attach", broker=broker)
+        assert not call("task.inbox")["events"]
+        receipt = host.action("agent.delegate", agent=broker, message="inspect build")
+        page = call("task.inbox")
+        row, = page["events"]
+        assert page["participant"]["process"] == broker, page
+        assert row["seq"] == receipt["task"]["event"]
+        assert row["detail"]["delivery"]["id"] == receipt["data"]["delivery"]["id"]
+        update = call("task.respond", task=row["task"]["id"], handoff=row["seq"],
+                      revision=row["revision"], status="declined")
+        assert update["status"] == "declined"
+        assert call("task.current")["task"] is None
+    finally:
+        cli("end", broker)
 
 
 if sys.argv[2:] == ["receive"]:
@@ -73,6 +139,7 @@ else:
     client = Client("--broker")
     try:
         send(client)
+        agent(client)
     finally:
         client.close()
     print("project handoff checks passed")

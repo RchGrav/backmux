@@ -326,6 +326,29 @@ impl Runner<'_> {
                     runner.allow_condition_time(&args);
                     let mut reply = if method == "script.catalog" {
                         catalog.describe(&args)
+                    } else if method == "message.received" {
+                        let actor = runner.participant()?;
+                        if actor["process"] != args["target"] {
+                            return Err(Reply::fail(
+                                "access_denied",
+                                "The receiving process changed.",
+                                &method,
+                            ));
+                        }
+                        runner
+                            .received(args["target"].as_str().unwrap(), args["id"].as_str())
+                            .and_then(|reply| {
+                                if reply.body["data"]["store"] != actor["store"]
+                                    || reply.body["data"]["process"] != actor["process"]
+                                {
+                                    return Err(Reply::fail(
+                                        "access_denied",
+                                        "The receiving process changed.",
+                                        &method,
+                                    ));
+                                }
+                                Ok(reply)
+                            })
                     } else if method == "request.submit" {
                         let id = args["id"].as_str().unwrap();
                         let request = requests.remove(id).ok_or_else(|| {

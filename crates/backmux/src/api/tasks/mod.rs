@@ -59,7 +59,11 @@ impl Runner<'_> {
             }
             return Ok(Reply::ok(page));
         }
-        let participant = self.participant()?;
+        let participant = if name == "task.respond" {
+            self.recipient(name)?
+        } else {
+            self.participant()?
+        };
         let actor = participant["id"].as_str().unwrap();
         if name == "task.link" {
             return self.link(x, actor);
@@ -74,6 +78,12 @@ impl Runner<'_> {
                 None => json!({"participant":participant,"task":null}),
             },
             "task.list" => db.page(None, x)?,
+            "task.respond" => db.transaction(|| {
+                if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                    return Err(Reply::fail("cancelled", "Task response cancelled.", name));
+                }
+                db.respond(&participant, x)
+            })?,
             "task.create" | "task.select" | "task.leave" => db.transaction(|| {
                 let mut title = x["title"].as_str().unwrap_or_default().trim().to_owned();
                 if name == "task.create" {
