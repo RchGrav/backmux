@@ -110,6 +110,9 @@ static struct fx_rgb wfx_color(uint8_t kind) {
     case BM_WFX_ICE:    return ICE;
     case BM_WFX_GRASS:  return (struct fx_rgb){132, 182, 91};
     case BM_WFX_OCTOPUS: return (struct fx_rgb){188, 112, 255};
+    case BM_WFX_GLASS:   return (struct fx_rgb){71, 238, 202};
+    case BM_WFX_BALL:    return (struct fx_rgb){254, 244, 219};
+    case BM_WFX_PRINT:   return (struct fx_rgb){238, 73, 65};
     case BM_WFX_TRUNK:   return (struct fx_rgb){188, 122, 67};
     case BM_WFX_ROD:     return (struct fx_rgb){212, 196, 156};
     case BM_WFX_SURF:    return (struct fx_rgb){107, 213, 241};

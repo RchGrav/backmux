@@ -1,5 +1,6 @@
 //! A standing sea. The shoreline follows the local surface, while the
 //! fishing line, lure and wildlife use dot coordinates in the same pool.
+mod castaway;
 use super::{Pool, FULL};
 const SAND: u8 = 9;
 const PALM: u8 = 10;
@@ -20,6 +21,7 @@ const ISLAND: [(&str, &[u8; 15]); 5] = [
 
 #[derive(Default)]
 pub(super) struct Island {
+    routine: castaway::Routine,
     cast: u32,
     pub lure: Option<(f32, f32)>,
     tug: u32,
@@ -86,7 +88,9 @@ impl Island {
         let top = (self.shoreline / 4.).floor() as i32 * 4 - 16;
         self.tug = self.tug.saturating_sub(1);
         let danger = p.draining || p.vortex.axis() != 0;
-        let fishing = p.life_enabled && !danger;
+        let active = p.life_enabled && !danger;
+        let resting = self.routine.advance(self.cast == 379, active);
+        let fishing = active && !resting;
         self.cast = if fishing { (self.cast + 1) % 380 } else { 0 };
         let pull = self.tug > 0;
         let cast = self.cast as f32;
@@ -109,7 +113,7 @@ impl Island {
                     b'T' => TRUNK,
                     b'S' => SAND,
                     b'W' => SURF,
-                    b'P' if p.life_enabled => ANGLER,
+                    b'P' if p.life_enabled && !resting => ANGLER,
                     b'L' if fishing => ROD,
                     b'F' if fishing => LINE,
                     _ => continue,
@@ -121,6 +125,7 @@ impl Island {
                     let mut dx = (c * 2 + b % 2) as i32;
                     let dy = (r * 4 + b / 2) as i32;
                     match part {
+                        b'S' if self.routine.hole(dx, dy) => continue,
                         b'G' if dy < 3 => dx += sway,
                         b'P' if dy <= 8 && dx >= 16 && dy >= 7 => continue,
                         b'P' if (pull || danger) && dy < 9 => dx -= 1,
@@ -131,6 +136,10 @@ impl Island {
                     p.plot_wfx(left + dx, top + dy, kind, 238);
                 }
             }
+        }
+        if resting {
+            self.routine.beach(p, solid, left, top);
+            return;
         }
         if !fishing {
             if p.life_enabled {

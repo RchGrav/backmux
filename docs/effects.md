@@ -25,6 +25,9 @@ to Ocean to start a fresh sea. The automatic drain and soil settings apply to St
 
 The island needs at least 31 columns and 13 rows, with room for the palm above the water.
 With Inhabitants on, the angler casts and reels in. Fish investigate the lure.
+After two casts the angler sets down the rod, paces, looks for ships and
+throws a bottle into the sea. He digs in the sand, dives to spear a passing
+fish, rests and returns to the rod. The bottle floats with the waves.
 An octopus can tug the line or turn tentacles first to catch a fish. After a catch
 it releases two bubbles. A drain startles the angler and sends the swimmers away.
 The octopus can also visit a storm pool at least nine cells deep with space to swim.
