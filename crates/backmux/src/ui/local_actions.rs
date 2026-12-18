@@ -1,6 +1,7 @@
 //! Keep the native command client's broker attachments together. Provider
 //! requests and broker replies must never block the terminal event loop.
 mod history;
+mod logs;
 mod machines;
 mod sessions;
 mod tasks;
@@ -60,6 +61,8 @@ impl Job {
                 | "bmux.sessions.steer"
                 | "history.list"
                 | "history.search"
+                | "logs.search"
+                | "logs.read"
                 | "wait"
                 | "request.submit"
                 | "request.read"
@@ -74,7 +77,7 @@ impl Job {
         ) {
             return app.call(method, params);
         }
-        let mut reply = app.dispatch(method, params, Some(true))?;
+        let mut reply = app.client_dispatch(method, params, true)?;
         if reply.body["status"] == "accepted" {
             if let Some(id) = reply.body["data"]["id"].as_str() {
                 let op = app.actions()?.operation(id).map_err(|e| e.to_string())?;
@@ -95,6 +98,7 @@ impl Job {
                 let method = &self.request.method;
                 let mut entries = display(&self.verb, method, &value);
                 next = history::continuation(&self.request, &value)
+                    .or_else(|| logs::continuation(&self.request, &value))
                     .or_else(|| tasks::continuation(&self.request, &value))
                     .or_else(|| sessions::continuation(method, &value));
                 if next.is_some() {
@@ -217,7 +221,7 @@ fn type_hint(field: &Value) -> String {
             .collect::<Vec<_>>()
             .join(" or ");
     }
-    if let Some(options) = field["anyOf"].as_array() {
+    if let Some(options) = field["anyOf"].as_array().or_else(|| field["oneOf"].as_array()) {
         return options
             .iter()
             .map(type_hint)
@@ -303,6 +307,9 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
         _ if matches!(method, "task.list" | "task.activity" | "task.inbox")
             && value["status"]=="ok" => {
             tasks::display(&mut out,method,&value["data"]);
+        }
+        _ if method == "logs.search" && value["status"] == "ok" => {
+            logs::display(&mut out, &value["data"]);
         }
         _ if method.starts_with("history.") && value["status"] == "ok" => {
             history::display(&mut out, method, &value["data"]);

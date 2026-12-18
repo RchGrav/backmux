@@ -189,8 +189,9 @@ impl Application {
         self.service(method, args).map(Reply::ok)
     }
 
-    /// Preserve the command output for existing bmux clients.
-    pub fn call(&mut self, method: &str, args: Value) -> Result<Value> {
+    /// Apply the local client's catalog before either a foreground command
+    /// or a cancellable interface operation enters the trusted host.
+    pub(crate) fn client_dispatch(&mut self, method: &str, args: Value, background: bool) -> Result<Reply> {
         let method = services::client_method(method)
             .ok_or("Unknown operation. Run backmux bmux for the catalog.")?;
         if !method.starts_with("bmux.") {
@@ -198,7 +199,12 @@ impl Application {
             super::validation::verify(method, &spec["inputSchema"], &args)
                 .map_err(|e| e.to_string())?;
         }
-        let mut reply = self.dispatch(method, args, Some(false))?;
+        self.dispatch(method, args, Some(background))
+    }
+
+    /// Preserve the command output for existing bmux clients.
+    pub fn call(&mut self, method: &str, args: Value) -> Result<Value> {
+        let mut reply = self.client_dispatch(method, args, false)?;
         if method.starts_with("bmux.sessions.") || !method.starts_with("bmux.") {
             Ok(reply.body)
         } else if reply.body["status"] == "error" {
