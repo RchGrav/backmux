@@ -388,7 +388,8 @@ struct ripple {
 
 void fx_rings_free(struct ripple *s);
 void fx_rings_key(struct ripple *s, const struct fx *f, int row, int col, float level);
-void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level);
+void fx_rings_step(struct ripple *s, const struct fx *f, const struct backmux_snapshot *in, float level);
+bool fx_horizontal_rule(uint32_t ch);
 void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct backmux_snapshot *in,
                     struct backmux_snapshot *out, const uint8_t *cover, float fade);
 struct bm_water;

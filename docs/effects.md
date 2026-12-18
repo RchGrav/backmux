@@ -37,6 +37,9 @@ Pane controls, the bottom bar and floating windows stay accessible.
 Active pane adds a separate effect in one pane. A pane storm has its own pool.
 The drain button controls the visible storms together.
 A preview uses the active pane. Attach, detach, close and TUI transitions run once.
+Typing sends ripples through water and across the Ripple scene.
+A horizontal rule passes about half the peak wave height in either direction.
+Vertical walls block the wave. Reflections change the background while the text stays in place.
 Ripple rests between keystrokes. Sand responds to pointer reports that the console
 already receives, including clicks and drags.
 

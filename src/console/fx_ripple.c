@@ -72,24 +72,26 @@ static bool bar_cell(const struct backmux_cell *c) {
     return (c->attrs & BACKMUX_ATTR_REVERSE) || (c->ch >= 0x2580 && c->ch <= 0x2588) || c->ch == 0x2594;
 }
 
-static enum ripple_barrier typing_barrier(const struct backmux_cell *row, int x) {
-    uint32_t ch = row[x].ch;
+bool fx_horizontal_rule(uint32_t ch) {
     switch (ch) {
     case 0x2500: case 0x2501: /* light and heavy */
     case 0x2504: case 0x2505: /* triple dash */
     case 0x2508: case 0x2509: /* quadruple dash */
     case 0x254c: case 0x254d: /* double dash */
     case 0x2550:              /* double line */
-        return WAVE_BAR;
+        return true;
     }
+    return false;
+}
+
+static enum ripple_barrier typing_barrier(const struct backmux_cell *row, int x) {
+    uint32_t ch = row[x].ch;
+    if (fx_horizontal_rule(ch)) return WAVE_BAR;
     /* The solver only visits interior columns. Preserve isolated blocks. */
     if (bar_cell(row + x))
         return bar_cell(row + x - 1) || bar_cell(row + x + 1) ? WAVE_BAR : WAVE_WALL;
     return ch >= 0x2500 && ch <= 0x259f ? WAVE_WALL : WAVE_OPEN;
 }
-
-static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid,
-                      const uint8_t *borders, float level);
 
 static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
     struct ripple *s = f->st;
@@ -101,24 +103,21 @@ static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
         if (f->phase == FX_ENDING) fx_set_phase(f, FX_OFF);
         return;
     }
-    step_wave(s, in->cells, NULL, f->flow_mode == BM_FLOW_PANE ? NULL : f->borders, f->level);
+    fx_rings_step(s, f, in, f->level);
 }
 
-void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level) {
-    step_wave(s, NULL, cols == s->w ? solid : NULL, NULL, level);
-}
-
-static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid,
-                      const uint8_t *borders, float level) {
+void fx_rings_step(struct ripple *s, const struct fx *f, const struct backmux_snapshot *in, float level) {
+    if (in->cols != s->w || in->rows * 2 != s->h) return;
     float most = 0.0f, damping = DAMPING - (1.0f - level) * 0.02f;
     int w = s->w, h = s->h;
     for (int y = 1; y < h - 1; y++) {
         size_t row = (size_t)(y / 2) * w;
         for (int x = 1; x < w - 1; x++) {
             size_t i = (size_t)y * w + x;
-            enum ripple_barrier barrier = cells && !(borders && borders[row+x])
-                                              ? typing_barrier(cells + row, x) : WAVE_OPEN;
-            if (barrier == WAVE_WALL || (solid && solid[row + x] >= 2)) {
+            enum ripple_barrier barrier = f->borders && f->borders[row + x]
+                ? (f->flow_mode == BM_FLOW_PANE ? WAVE_WALL : WAVE_OPEN)
+                : typing_barrier(in->cells + row, x);
+            if (barrier == WAVE_WALL) {
                 s->was[i] = 0.0f;
                 continue;
             }
@@ -135,7 +134,7 @@ static void step_wave(struct ripple *s, const struct backmux_cell *cells, const 
             /* Damp velocity over both samples of a bar. A single rule
              * transmits about half the peak height of a typing ripple. */
             if (barrier == WAVE_BAR) {
-                const float drag = 0.30f;
+                const float drag = 0.36f;
                 v = (v + drag * s->was[i]) / (1 + drag);
             }
             s->was[i] = v * damping;
@@ -194,12 +193,13 @@ void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct bac
             gy *= scale;
             float light = -(gx * 0.6f + gy * 0.8f) * 0.64f;
             struct backmux_cell *d = fx_at(out, r, c);
+            /* Bounded reflections light the background. Keep the glyph and
+             * its ink stable when several waves cross behind a prompt. */
+            float limit = fx_has_text(&in->cells[i]) ? 0.16f : 0.36f;
             if (light > 0.0f) {
-                float crest = fx_smoothstep(0.07f, 0.44f, light);
-                float glint = crest * crest;
-                struct fx_rgb hue = fx_lerp((struct fx_rgb){52, 166, 218}, SHINE, crest);
-                fx_light(f, d, hue, fx_clamp01(light * 1.45f), fx_clamp01(light * 0.25f + glint * 0.18f));
-            } else fx_tint(f, d, DEEP, fx_clamp01(-light * 0.9f), fx_clamp01(-light * 0.8f));
+                struct fx_rgb hue = fx_lerp((struct fx_rgb){52, 166, 218}, SHINE, fx_clamp01(light));
+                fx_light(f, d, hue, 0, limit * light / (0.42f + light));
+            } else fx_tint(f, d, DEEP, 0, limit * -light / (0.22f - light));
         }
 }
 

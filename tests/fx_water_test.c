@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+float fx_test_storm_height(const struct fx *, int row, int col);
 float fx_test_ripple_height(const struct fx *, int row, int col);
 void fx_test_fill(struct fx *, float);
 void fx_test_fill_row(struct fx *, int row, float depth);
@@ -326,44 +327,87 @@ static void typing_across_rules(struct backmux_snapshot in) {
 }
 
 /* Compare the first wave across one row with the same key in open space. */
-static float typing_peak(uint32_t glyph, bool reversed, int direction) {
+static float typing_peak(enum fx_kind kind, uint32_t glyph, bool reversed, int direction) {
     enum { W = 81, H = 35, X = W / 2, BAR = H / 2 };
     struct backmux_snapshot in = {.rows = H, .cols = W, .cells = calloc(W * H, sizeof(*in.cells))};
     assert(in.cells);
     for (int i = 0; i < W * H; i++)
         in.cells[i] = (struct backmux_cell){.width = 1, .ch = i / W == BAR ? glyph : ' ',
                                            .attrs = i / W == BAR && reversed ? BACKMUX_ATTR_REVERSE : 0};
-    struct fx *f = fx_new(FX_RIPPLE, 7);
-    fx_start(f, 0);
-    free(draw(f, in, 0).cells);
+    bool storm = kind == FX_STORM;
+    struct fx *f = storm ? fill(in, H * 4) : fx_new(kind, 7);
+    if (!storm) {
+        fx_start(f, 0);
+        free(draw(f, in, 0).cells);
+    }
+    fx_set_water_prefs(f, BM_FLOW_ZONE, BM_DRAIN_MANUAL, false);
+    struct backmux_snapshot calm = draw(f, in, 1);
     fx_key(f, BAR - direction * 5, X);
     float peak = 0;
     bool visible = false;
     int target = BAR + direction * 5;
-    for (int tick = 1; tick <= 44; tick++) {
+    for (int tick = 2; tick <= (storm ? 60 : 45); tick++) {
         struct backmux_snapshot out = draw(f, in, tick);
-        peak = fmaxf(peak, fabsf(fx_test_ripple_height(f, target, X)));
-        visible |= memcmp(out.cells[target * W + X].bg, in.cells[target * W + X].bg, 3) != 0;
-        assert(out.cells[BAR * W + X].ch == glyph);
+        float height = storm ? fx_test_storm_height(f, target, X) : fx_test_ripple_height(f, target, X);
+        peak = fmaxf(peak, fabsf(height));
+        visible |= memcmp(out.cells[target * W + X].bg, calm.cells[target * W + X].bg, 3) != 0;
+        if (glyph != ' ') assert(out.cells[BAR * W + X].ch == glyph);
         free(out.cells);
     }
+    free(calm.cells);
     if (peak > 0) assert(visible);
     free(in.cells);
     fx_free(f);
     return peak;
 }
 
-static void typing_bars(void) {
+static void typing_bars(enum fx_kind kind) {
     for (int dir = -1; dir <= 1; dir += 2) {
-        float open = typing_peak(' ', false, dir);
+        float open = typing_peak(kind, ' ', false, dir);
         assert(open > 0);
         uint32_t bars[] = {0x2500, 0x2501, 0x254c, 0x2550, 0x2588, ' '};
         for (size_t i = 0; i < sizeof(bars) / sizeof(bars[0]); i++) {
-            float ratio = typing_peak(bars[i], bars[i] == ' ', dir) / open;
-            assert(ratio >= 0.4f && ratio <= 0.6f);
+            float ratio = typing_peak(kind, bars[i], bars[i] == ' ', dir) / open;
+            assert(ratio >= 0.49f && ratio <= 0.51f);
         }
-        assert(typing_peak(0x2502, false, dir) == 0);
+        assert(typing_peak(kind, 0x2502, false, dir) == 0);
     }
+}
+
+static void prompt_between_bars(enum fx_kind kind) {
+    struct backmux_cell cells[COLS * ROWS];
+    const char prompt[] = "> hello this is typed in the waves";
+    for (int i = 0; i < COLS * ROWS; i++) {
+        int x = i % COLS, y = i / COLS;
+        uint32_t ch = y == 6 && x < (int)sizeof(prompt) - 1 ? prompt[x] : ' ';
+        if (y == 5 || y == 7) ch = 0x2500;
+        cells[i] = (struct backmux_cell){.width = 1, .ch = ch, .fg = {218, 219, 221}, .bg = {32, 32, 32}};
+    }
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+    struct fx *f = kind == FX_STORM ? fill(in, ROWS * 4) : fx_new(kind, 1);
+    if (kind == FX_RIPPLE) {
+        fx_start(f, 0);
+        free(draw(f, in, 0).cells);
+    }
+    assert(fx_cursor_shown(f));
+    bool crossed = false;
+    for (int tick = 2; tick < 115; tick++) {
+        if (tick % 3 == 0 && tick / 3 < (int)sizeof(prompt)) fx_key(f, 6, tick / 3);
+        struct backmux_snapshot out = draw(f, in, tick);
+        for (int x = 0; x < COLS; x++) {
+            int i = 6 * COLS + x;
+            if (cells[i].ch != ' ') {
+                assert(out.cells[i].ch == cells[i].ch);
+                assert(!memcmp(out.cells[i].fg, cells[i].fg, 3));
+                assert(out.cells[i].bg[2] < 145);
+            }
+            float h = kind == FX_STORM ? fx_test_storm_height(f, 3, x) : fx_test_ripple_height(f, 3, x);
+            crossed |= fabsf(h) > 0.05f;
+        }
+        free(out.cells);
+    }
+    assert(crossed);
+    fx_free(f);
 }
 
 static void stacked_bars(struct backmux_snapshot in) {
@@ -484,7 +528,10 @@ static void rain_across_text(void) {
 
 void test_storm_water(void) {
     rain_across_text();
-    typing_bars();
+    typing_bars(FX_RIPPLE);
+    typing_bars(FX_STORM);
+    prompt_between_bars(FX_STORM);
+    prompt_between_bars(FX_RIPPLE);
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)
         cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};

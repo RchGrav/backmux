@@ -362,7 +362,7 @@ static void storm_key(struct fx *f, int row, int col) {
 static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     struct storm *s = f->st;
     if (s->rings.now && (s->rings.h != 2 * f->rows || s->rings.w != f->cols)) fx_rings_free(&s->rings);
-    if (s->rings.moving && (++s->wave_step % 4)) fx_rings_step(&s->rings, s->solid, f->cols, 1);
+    if (s->rings.moving && (++s->wave_step % 4)) fx_rings_step(&s->rings, f, in, 1);
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
     float gust = (fx_noise3(0x77u, f->t * 0.35f, 0.0f, 0.0f) - 0.35f) * 1.4f;
     gust *= 0.55f + 0.45f * s->surge;
@@ -556,6 +556,11 @@ const float *fx_storm_depth(const struct fx *f, int rows, int cols) {
 }
 
 #ifdef BACKMUX_TESTING
+float fx_test_storm_height(const struct fx *f, int row, int col) {
+    const struct ripple *r = &((const struct storm *)f->st)->rings;
+    return r->now ? r->now[row * 2 * r->w + col] : 0;
+}
+
 double fx_test_balance(struct fx *f) {
     struct storm *s = f->st;
     int flying = 0;
