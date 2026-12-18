@@ -236,6 +236,11 @@ to select a row. Use Left and Right to change the setting.
   Weather       Toggle automatic weather for this zone.
   Weather here  Check the light, conditions and data source.
 
+With Storm running, press R in Effects to watch the rain with the menu
+out of the way. Left and Right change the intensity. Esc returns to the
+menu. Varying changes automatically. Drizzle through Torrential hold a
+steady rate. Changing intensity keeps the water already collected.
+
 Ocean fills the bottom third. Text passes in front of the island
 and swimmers. Inhabitants adds fish, an octopus and an angler who
 dives for fish and swims after a ball. The island storm is animated

@@ -179,6 +179,10 @@ for opt in report:Weather drizzle:Drizzle light:Light moderate:Moderate heavy:He
     fail "Storm intensity did not switch to $opt"
   test "$("$BM" config get zone1-fx-rain)" = "${opt%:*}"
 done
+"$BM" send fxhost --keys 'r Left'
+"$BM" wait fxhost --match 'Torrential   Left/Right change' --timeout 5000 || fail "Storm control strip"
+"$BM" send fxhost --keys 'Right Escape'
+"$BM" wait fxhost --match 'Varying (automatic)' --timeout 5000 || fail "Return from Storm controls"
 seq="$("$BM" send fxhost --seq --keys "Down Right")"
 "$BM" wait fxhost --since "$seq" --regex 'Water flow[[:space:]]+Per pane' --timeout 5000 >/dev/null || fail "Water flow Per pane"
 [ "$("$BM" config get zone1-fx-flow)" = "pane" ] || fail "zone1-fx-flow pane not saved"

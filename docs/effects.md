@@ -11,6 +11,11 @@ Both rows offer ripple, storm, fog, breeze, snow, sand, sun, flock and ocean.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
 
+With Storm running, press R in Effects to watch the rain with the menu
+out of the way. Left and Right change the intensity. Esc returns to the
+menu. Varying changes automatically. Drizzle through Torrential hold a
+steady rate. Changing intensity keeps the water already collected.
+
 Storm intensity changes the number of drops entering each column per simulation step.
 Varying alternates quiet and heavy rain. Choose a steady intensity from Drizzle to Torrential,
 or select Weather report to follow the most recent observation or current hourly forecast.

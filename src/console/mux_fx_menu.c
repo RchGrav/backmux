@@ -158,6 +158,7 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_RAIN: {
         const char *label = bm_rain_option(f->fx_rain).label;
         if (f->fx_rain == BM_RAIN_REPORT && narrow) label = "Report";
+        if (f->fx_rain == BM_RAIN_BANDS && !narrow) label = "Varying (automatic)";
         snprintf(buf, n, "%s", label);
         break;
     }
@@ -181,7 +182,7 @@ void mux_fx_menu_open(struct mux *m, bool speed) {
         return;
     }
     if (m->fx) {
-        m->fx->camera_mode = m->fx->preview_pressed = m->fx->speed_drag = false;
+        m->fx->camera_mode = m->fx->rain_mode = m->fx->preview_pressed = m->fx->speed_drag = false;
         m->fx->menu_sel = speed ? FX_ROW_SPEED : FX_ROW_ENABLED;
     }
     mux_open_floater(m, FL_FX);
@@ -215,6 +216,14 @@ void mux_fx_menu_draw(struct mux *m) {
         m->fl = FL_NONE;
         return;
     }
+    if (f->rain_mode) {
+        char value[40], strip[120];
+        row_value(m, f, FX_ROW_RAIN, value, sizeof(value));
+        snprintf(strip, sizeof(strip), m->tcols >= 64 ? "Storm   %s   Left/Right change   Esc return" :
+                 m->tcols >= 40 ? "%s  Left/Right  Esc" : "%s  h/l  Esc", value);
+        mux_put(m, 0, 0, m->tcols, strip, &ST_KEY);
+        return;
+    }
     if (f->camera_mode) {
         mux_put(m, 0, 0, m->tcols, "Ocean   Arrows pan   A auto   Esc return", &ST_KEY);
         return;
@@ -228,7 +237,7 @@ void mux_fx_menu_draw(struct mux *m) {
         "Press w for local weather, alerts and location.",
         "Choose one effect for all panes in this zone.",
         "F moves this pane effect to the full screen.",
-        "Sets rain for Storm. Weather follows reports.",
+        "R adjusts intensity while you watch Storm.",
         "Choose pane boundaries or immediate seepage.",
         "Storm only. Soil absorbs rain. Puddles can form.",
         "Show wildlife and grass on soil.",
@@ -271,6 +280,8 @@ void mux_fx_menu_draw(struct mux *m) {
         } else if (f->menu_sel == FX_ROW_PANE && mux_fx_active_pane_kind(m) < 0) {
             hint = mux_fx_scene_kind(m) < 0 ? "Choose an effect for this pane only."
                                             : "F moves the screen effect to this pane only.";
+        } else if (f->menu_sel == FX_ROW_RAIN && f->fx_rain == BM_RAIN_BANDS) {
+            hint = "R adjusts rain. Left selects Torrential.";
         } else if (f->menu_sel == FX_ROW_RAIN && f->fx_rain == BM_RAIN_REPORT) {
             hint = f->sky.source == 3 || f->sky.source == 4
                 ? "Storm follows the report. Press w for details."
@@ -396,8 +407,8 @@ static void change_row(struct mux *m, int dir, bool activate) {
 void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release) {
     struct mux_fx *f = m->fx;
     if (!f) return;
-    if (f->camera_mode) {
-        if (!release && !(button & 32)) f->camera_mode = false;
+    if (f->camera_mode || f->rain_mode) {
+        if (!release && !(button & 32)) f->camera_mode = f->rain_mode = false;
         m->dirty = true;
         return;
     }
@@ -467,6 +478,22 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
         m->dirty = true;
         return;
     }
+    if (!f->camera_mode && n == 1 && (seq[0] == 'r' || seq[0] == 'R')) {
+        f->menu_sel = FX_ROW_RAIN;
+        f->rain_mode = !f->rain_mode;
+        m->dirty = true;
+        return;
+    }
+    bool right = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'C') ||
+                 (n == 1 && seq[0] == 'l');
+    bool left = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'D') ||
+                (n == 1 && seq[0] == 'h');
+    if (f->rain_mode) {
+        m->dirty = true;
+        if (left || right) change_row(m, right ? 1 : -1, false);
+        else f->rain_mode = false;
+        return;
+    }
     struct mux_fx_slot *ocean = mux_fx_scene_kind(m) == FX_OCEAN ? f->world :
         mux_fx_active_pane_kind(m) == FX_OCEAN ? mux_fx_slot_for_pane(f, m->active->id) : NULL;
     if (f->camera_mode && !ocean) f->camera_mode = false;
@@ -510,10 +537,6 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
               (n == 1 && seq[0] == 'k');
     bool down = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'B') ||
                 (n == 1 && seq[0] == 'j');
-    bool right = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'C') ||
-                 (n == 1 && seq[0] == 'l');
-    bool left = (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') && seq[2] == 'D') ||
-                (n == 1 && seq[0] == 'h');
     bool enter = n == 1 && (seq[0] == '\r' || seq[0] == '\n' || seq[0] == ' ');
     m->dirty = true;
     if (esc) {

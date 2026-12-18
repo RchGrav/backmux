@@ -95,7 +95,7 @@ struct mux_fx {
 
     /* Effects menu (prefix + e) UI state. */
     int menu_sel;
-    bool preview_pressed, speed_drag, camera_mode;
+    bool preview_pressed, speed_drag, camera_mode, rain_mode;
     int preview_idx;
 };
 
