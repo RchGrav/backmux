@@ -120,7 +120,7 @@ impl Scene {
                 FOG => {
                     if draw {
                         let t = self.tick as f32 * 0.016;
-                        self.draw_fog(mask, 1.0);
+                        self.draw_fog(1.0);
                         self.draw_wildlife(mask, t);
                     }
                 }
@@ -374,6 +374,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn fog_drifts_across_text_without_outlining_it() {
+        let mut scene = unsafe { Box::from_raw(bm_scene_create(FOG, 42)) };
+        scene.life = false;
+        scene.size(240, 120);
+        let mut text = [0; 120 * 30];
+        text[24 * 120 + 20..24 * 120 + 100].fill(1);
+        scene.advance(&text, 1);
+        let first = scene.cells.clone();
+        assert!(first.iter().all(|c| c.dots == 0));
+        for half in [0, 60] {
+            assert!(first
+                .chunks_exact(120)
+                .any(|row| row[half..half + 60].iter().any(|c| c.light > 20)));
+        }
+        scene.tick = 0;
+        scene.advance(&[], 1);
+        assert_eq!(first, scene.cells);
+        scene.advance(&[], 64);
+        assert_ne!(first, scene.cells);
     }
 
     #[test]

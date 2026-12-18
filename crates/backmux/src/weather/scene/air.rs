@@ -45,9 +45,8 @@ fn smooth_noise(seed: u32, x: f32, y: f32) -> f32 {
 }
 
 impl Scene {
-    /// Standalone `fog` effect or NWS `Fog`: layered drifting valley mist
-    /// thickest near the ground and pooling gently above text ledges.
-    pub(super) fn draw_fog(&mut self, mask: &[u8], intensity: f32) {
+    /// Mist drifts behind terminal content. Text edits must not move a bank.
+    pub(super) fn draw_fog(&mut self, intensity: f32) {
         let (cols, rows) = (self.w / 2, self.h / 4);
         if cols == 0 || rows == 0 {
             return;
@@ -65,25 +64,15 @@ impl Scene {
             let vertical = 0.25 + 0.75 * v.powf(1.35);
             for c in 0..cols {
                 let i = r * cols + c;
-                let n1 = smooth_noise(0xf061, c as f32 * 0.075 - t * wind * 0.55, r as f32 * 0.22 + t * 0.04);
-                let n2 = smooth_noise(0xf062, c as f32 * 0.16 - t * wind * 0.95, r as f32 * 0.42 - t * 0.06);
-                let mut bank = (0.62 * n1 + 0.38 * n2 - 0.24).max(0.) * 1.45 * vertical * intensity;
-                if r + 1 < rows && !mask.is_empty() && mask[i + cols] != 0 && mask[i] == 0 {
-                    bank = (bank + 0.18 * intensity).min(1.0);
-                }
-                let fog_light = (bank * 195.).clamp(0., 225.) as u8;
-                if fog_light > 14 {
+                let x = c as f32;
+                let y = r as f32;
+                let base = smooth_noise(0xf061, x * 0.035 - t * wind * 0.35, y * 0.12 + t * 0.025);
+                let veil = smooth_noise(0xf062, x * 0.075 - t * wind * 0.65, y * 0.19 - t * 0.045);
+                let density = 0.7 * base + 0.3 * veil;
+                let light = (density * density * vertical * intensity * 170.).round() as u8;
+                if light > self.cells[i].light {
                     self.cells[i].tint = TINT_FOG;
-                    self.cells[i].light = self.cells[i].light.max(fog_light);
-                }
-                // Delicate drifting mist wisps in open air where bank density peaks.
-                if (mask.is_empty() || mask[i] == 0) && bank > 0.52 {
-                    let h = hash(self.seed ^ (c as u32 * 131) ^ (r as u32 * 977) ^ (self.tick / 14));
-                    if (h & 7) == 0 {
-                        let dx = c as i32 * 2 + ((h >> 4) & 1) as i32;
-                        let dy = r as i32 * 4 + ((h >> 6) & 3) as i32;
-                        self.dot_kind(dx, dy, (110. + bank * 95.).min(210.) as u8, CELL_MIST);
-                    }
+                    self.cells[i].light = light;
                 }
             }
         }
@@ -219,7 +208,7 @@ impl Scene {
         let t = self.tick as f32 * 0.016;
         match self.sky.air {
             Air::Normal | Air::Blizzard | Air::Sleet => {}
-            Air::Fog => self.draw_fog(mask, 0.92),
+            Air::Fog => self.draw_fog(0.92),
             Air::Wind => self.step_breeze(mask, true, 0.75),
             Air::Haze => {
                 for r in 0..rows {
