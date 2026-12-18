@@ -7082,6 +7082,7 @@ run_test "exec passes input larger than a pipe, and keys a foreground program re
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "primary screen history stays in the application during live and recorded playback" test_primary_scrollback_wheel
+run_test "the prompt scrolls away with terminal history" test_terminal_owned_prompt_scrollback
 run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
 run_test "un-bracketed cursor-redrawn panes infer regional scrolls and reversal" test_unbracketed_redrawn_regions_and_reversal
 run_test "compositor capture config refuses persisting fx mode and keeps fx transient" test_compositor_config_and_transient_fx_rule

@@ -351,3 +351,31 @@ JS
   "$BACKMUX_TEST_BIN" peek line-view | grep -q '^ab *$' || return 1
   "$BACKMUX_TEST_BIN" send line-view q
 }
+
+# The application uses a temporary scroll region above the prompt, then
+# restores the margins. The terminal handles the wheel on the primary screen.
+test_terminal_owned_prompt_scrollback() {
+  local b="$BACKMUX_TEST_BIN"
+  cat >"$HOME/scroll-prompt.py" <<'PY'
+import os
+rows = os.get_terminal_size().lines
+output = "\033[2J\033[H\033[1;%dr" % (rows - 1)
+output += "\n".join("HISTORY%02d" % i for i in range(rows))
+output += "\033[r\033[%d;1HPROMPT-HERE" % rows
+os.write(1, output.encode())
+input()
+PY
+  "$b" -dt --size 80 18 --name promptview -- "$BACKMUX_TEST_REAL_BIN" shell --name promptapp bash --norc </dev/null >/dev/null || return 1
+  "$b" wait promptview --match promptapp --timeout 5000 || return 1
+  "$b" send promptapp 'python3 ~/scroll-prompt.py' --enter || return 1
+  "$b" wait promptview --regex '^PROMPT-HERE' --timeout 5000 || return 1
+  "$b" send promptview --mouse scroll-up,5,5 || return 1
+  "$b" wait promptview --regex '^HISTORY00' --timeout 5000 || { "$b" peek promptview; return 1; }
+  if out_has '^PROMPT-HERE' "$b" peek promptview; then
+    "$b" peek promptview
+    return 1
+  fi
+  "$b" send promptview --mouse scroll-down,5,5 || return 1
+  "$b" wait promptview --regex '^PROMPT-HERE' --timeout 5000 || return 1
+  "$b" end promptview promptapp >/dev/null 2>&1 || true
+}
