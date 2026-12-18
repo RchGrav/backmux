@@ -161,9 +161,11 @@ static struct strip strip_at(int position, int cells, int span) {
 
 /* The column between two full-width views belongs to their shared border. */
 static struct backmux_cell border_cell(uint32_t ch) {
-    return (struct backmux_cell){
+    struct backmux_cell c = {
         .ch = ch, .width = 1, .flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_DEFAULT, .fg_idx = ST_SEP.fg,
     };
+    backmux_palette_rgb(c.fg_idx, c.fg);
+    return c;
 }
 
 static bool travel_frame(struct mux *m, struct backmux_snapshot *frame, double e) {

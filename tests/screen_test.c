@@ -182,6 +182,18 @@ static void test_roundtrip_and_repaint(void) {
           (a.cells[1].flags & BACKMUX_CELL_FG_INDEXED) && a.cells[1].fg_idx == 15,
           "a live snapshot knows the palette index (bg %u fg %u)", a.cells[1].bg_idx, a.cells[1].fg_idx);
     CHECK(!(a.cells[8].flags & (BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_INDEXED)), "default colors are not indexed");
+    uint8_t fg_def[3], bg_def[3], pal[256][3];
+    backmux_screen_palette(s, fg_def, bg_def, pal);
+    bool pal_same = true;
+    for (int idx = 0; idx < 256; idx++) {
+        uint8_t resolved[3];
+        backmux_palette_rgb((uint8_t)idx, resolved);
+        if (memcmp(resolved, pal[idx], 3) != 0) {
+            pal_same = false;
+            break;
+        }
+    }
+    CHECK(pal_same, "backmux_palette_rgb matches backmux_screen_palette across all 256 indices");
     backmux_snapshot_free(&b);
     CHECK(backmux_snapshot_parse(blob, blob_len - 1, &b) == -1, "truncated blob rejected");
     free(blob);

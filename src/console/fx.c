@@ -69,6 +69,15 @@ void fx_set_water_prefs(struct fx *f, int flow_mode, int drain_mode, bool life) 
     f->life_on = life;
 }
 
+void fx_set_aurora_mode(struct fx *f, int aurora_mode) {
+    if (!f) return;
+    f->aurora_mode = aurora_mode;
+}
+
+float fx_elapsed(const struct fx *f) {
+    return f ? f->t : 0.0f;
+}
+
 void fx_set_wind(struct fx *f, float wind) {
     f->wind = fx_clamp01((wind + 1.0f) / 2.0f) * 2.0f - 1.0f;
     f->wind_set = true;
@@ -238,6 +247,13 @@ int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmu
             fx_tint(f, &cells[i], (struct fx_rgb){20, 35, 77}, 0, 0.36f * (1 - f->sky.daylight));
     }
     if (f->ops->paint) f->ops->paint(f, in, under, out);
+    if (f->ops != &fx_aurora_ops && (f->weather || f->world)) {
+        float aur = f->aurora_mode == BM_AURORA_ON
+                        ? 1.0f
+                        : (f->aurora_mode == BM_AURORA_AUTO ? f->sky.aurora : 0.0f);
+        if (aur >= FX_LIGHT_MIN)
+            fx_aurora_paint_sky(f, out, fx_storm_water_cover(f), f->t, aur);
+    }
     fx_repair_wide(out);
     return 0;
 }

@@ -13,7 +13,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-drain manual|overflow|open, fx-life on|off,
-          fx-location auto|off|LAT,LON, fx-bg #RRGGBB
+          fx-aurora auto|on|off, fx-location auto|off|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
 
@@ -63,7 +63,7 @@ with status 1 and describes the default.
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-drain manual|overflow|open, fx-life on|off,
-          fx-location auto|off|LAT,LON, fx-bg #RRGGBB
+          fx-aurora auto|on|off, fx-location auto|off|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
 
@@ -178,8 +178,8 @@ with status 1 and describes the default.
 
   Zone settings
     Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui,
-    fx-weather, fx-flow, fx-drain or fx-life with zone1- through zone9-
-    to override the shared setting. For example, backmux config set
+    fx-weather, fx-flow, fx-drain, fx-life or fx-aurora with zone1- through
+    zone9- to override the shared setting. For example, backmux config set
     zone3-fx-weather off turns off automatic weather in zone 3. The menu
     saves changes for this zone. Use backmux config unset
     zone3-fx-weather to restore the shared value.
@@ -237,6 +237,14 @@ with status 1 and describes the default.
     is on. Backmux enables fx-life when the setting is unset. Fish and
     ducks appear in calm water. Gulls, sparrows, bats or fireflies appear
     when daylight and weather fit.
+
+  fx-aurora auto|on|off
+    Show a persistent horizontal geomagnetic aurora curtain across the
+    upper sky while fx is on. Backmux uses auto when fx-aurora is unset:
+    aurora lights at night when geomagnetic latitude and NOAA SWPC
+    planetary Kp index place the console inside the auroral viewline.
+    Set on to keep the horizontal aurora active over weather or
+    standalone. Set off to disable the console-wide aurora curtain.
 
   fx-location auto|off|LAT,LON
     With effects and Weather on, auto estimates the console host's

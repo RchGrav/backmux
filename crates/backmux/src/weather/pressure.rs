@@ -1,6 +1,6 @@
 //! Two-dimensional hydrostatic pressure, communicating vessels, local
 //! obstacle displacement, and head-driven porous glyph seepage.
-use super::{FlowMode, Pool, FULL};
+use super::{ Pool, FULL };
 
 #[derive(Clone, Copy)]
 struct Standpipe {
@@ -108,91 +108,10 @@ impl Pool {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-
-    /// Head-driven Darcy seepage through porous text glyphs. Borders, dividers,
-    /// box-drawing dams, and reversed cells (`solid == 2`) remain watertight.
-    pub(super) fn seep_porous(&mut self, solid: &[u8]) {
-        let (w, h) = (self.w, self.h);
-        if self.first + 1 >= h {
-            return;
-        }
-        let porous_mode = self.flow_mode == FlowMode::Porous;
-        for x in 0..w {
-            let mut head_above = 0_f32;
-            for y in self.first..h {
-                let i = y * w + x;
-                let s = solid[i / 2];
-                if s == 0 {
-                    let d = self.depth[i];
-                    if d > 0.1 {
-                        head_above += d;
-                    } else {
-                        head_above = 0.;
-                    }
-                    continue;
-                }
-                if s == 2 || y == 0 || y + 1 >= h || head_above <= 0. {
-                    head_above = 0.;
-                    continue;
-                }
-                let src = i - w;
-                if solid[src / 2] != 0 || self.depth[src] <= 0.02 {
-                    head_above = 0.;
-                    continue;
-                }
-                // Determine permeability:
-                // - Draining or Porous mode: all text (`s == 1` or `3`) seeps smoothly.
-                // - Zone/Pane mode with closed drain: sparse punctuation (`s == 3`)
-                //   seeps above 1 row of head; dense text (`s == 1`) holds shallow
-                //   puddles tightly and begins dripping once > 3.5 rows of head build up.
-                let rate = if self.draining {
-                    if s == 3 { 0.34 } else { 0.24 }
-                } else if porous_mode {
-                    if s == 3 {
-                        0.22 + 0.015 * head_above
-                    } else {
-                        0.08 + 0.012 * head_above
-                    }
-                } else if s == 3 && head_above > 4.2 {
-                    0.045 * (head_above - 4.2).min(6.)
-                } else {
-                    0.
-                };
-                if rate <= 0. {
-                    head_above = 0.;
-                    continue;
-                }
-                // Find the underside of this contiguous porous text stack.
-                let mut dst_y = y + 1;
-                while dst_y < h && matches!(solid[(dst_y * w + x) / 2], 1 | 3) {
-                    dst_y += 1;
-                }
-                if dst_y >= h || solid[(dst_y * w + x) / 2] != 0 {
-                    head_above = 0.;
-                    continue;
-                }
-                let dst = dst_y * w + x;
-                let seep = self.depth[src].min(rate).min((FULL - self.depth[dst]).max(0.));
-                if seep > 1e-4 {
-                    self.depth[src] -= seep;
-                    // If open air extends below `dst_y`, detach a pendant drip parcel;
-                    // otherwise wet `dst` directly.
-                    let air_below = dst_y + 1 < h
-                        && solid[((dst_y + 1) * w + x) / 2] == 0
-                        && self.depth[dst] < 0.15
-                        && self.depth[dst + w] < 0.25;
-                    if air_below && !self.draining {
-                        self.spawn_drip(x, dst_y, seep);
-                    } else {
-                        self.depth[dst] += seep;
-                        self.first = self.first.min(dst_y);
+                    if excess > 1e-5 {
+                        self.drained_dots += excess as f64;
                     }
                 }
-                head_above = 0.;
             }
         }
     }

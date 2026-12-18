@@ -1,4 +1,6 @@
-//! Local daylight runs on wall time. Only the background worker contacts NWS.
+//! Local daylight runs on wall time. Only the background worker contacts NWS
+//! and NOAA SWPC, while continuous sky states cross-fade smoothly across updates.
+use super::alerts::{aurora_visibility, Alert};
 use super::location::{coordinates, discover, Point};
 use super::nws::{fetch, Air, Grid, Report};
 use std::{
@@ -18,11 +20,20 @@ pub(super) struct Sky {
     pub latitude: f32,
     pub sidereal: f32,
     pub moon: f32,
+    pub temp_c: f32,
+    pub gust: f32,
+    pub aurora: f32,
     pub snow: u8,
     pub thunder: u8,
     pub source: u8,
     pub air: Air,
+    pub temp_known: u8,
+    pub alert_level: u8,
+    pub pad: [u8; 2],
+    pub alert_event: [u8; 40],
+    pub alert_headline: [u8; 96],
 }
+
 impl Default for Sky {
     fn default() -> Self {
         Self {
@@ -34,23 +45,46 @@ impl Default for Sky {
             latitude: 0.,
             sidereal: 0.,
             moon: 0.5,
+            temp_c: 15.,
+            gust: 0.,
+            aurora: 0.,
             snow: 0,
             thunder: 0,
             source: 0,
             air: Air::Normal,
+            temp_known: 0,
+            alert_level: 0,
+            pad: [0; 2],
+            alert_event: [0; 40],
+            alert_headline: [0; 96],
         }
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+struct Smoothed {
+    cloud: f32,
+    wind: f32,
+    rain: f32,
+    gust: f32,
+    aurora: f32,
+    temp_c: f32,
+    source: u8,
+    at: Instant,
+}
+
 #[derive(Default)]
 struct Cache {
     setting: String,
     point: Option<Point>,
     locate_after: Option<Instant>,
     report: Option<Report>,
+    smoothed: Option<Smoothed>,
     next: Option<Instant>,
     busy: bool,
     grid: Grid,
 }
+
 static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
 
 impl Cache {
@@ -71,10 +105,22 @@ impl Cache {
     }
 }
 
-fn reading(setting: &str, now: i64) -> (Option<Point>, Option<Report>, u8) {
+fn snap_zero(v: f32) -> f32 {
+    if v.abs() < 0.004 {
+        0.0
+    } else {
+        v
+    }
+}
+
+fn smooth_towards(cur: f32, target: f32, alpha: f32) -> f32 {
+    snap_zero(cur + alpha * (target - cur))
+}
+
+fn reading(setting: &str, now: i64) -> (Option<Point>, Option<Report>, Option<f32>, u8) {
     let cache = CACHE.get_or_init(Default::default);
     let Ok(mut c) = cache.lock() else {
-        return (None, None, 2);
+        return (None, None, None, 2);
     };
     if c.setting != setting {
         *c = Cache {
@@ -105,7 +151,7 @@ fn reading(setting: &str, now: i64) -> (Option<Point>, Option<Report>, u8) {
                     } else {
                         format!("{lat:.4},{lon:.4}")
                     };
-                    fetch(&token, &mut work.grid, now)
+                    fetch(&token, (lat, lon), &mut work.grid, now)
                 });
                 if let Ok(mut c) = cache.lock() {
                     if c.setting != work.setting {
@@ -113,7 +159,8 @@ fn reading(setting: &str, now: i64) -> (Option<Point>, Option<Report>, u8) {
                     }
                     c.busy = false;
                     if c.point != point {
-                        c.report = None
+                        c.report = None;
+                        c.smoothed = None;
                     }
                     c.point = point;
                     c.locate_after = locate_after;
@@ -130,10 +177,59 @@ fn reading(setting: &str, now: i64) -> (Option<Point>, Option<Report>, u8) {
             c.next = Some(Instant::now() + Duration::from_secs(300))
         }
     }
+    let kp = c.grid.kp;
     match c.report.filter(|r| r.expires > now) {
-        Some(r) => (c.point, Some(r), if r.forecast { 4 } else { 3 }),
-        None if c.report.is_some() => (c.point, c.report, 5),
-        None => (c.point, c.report, if c.busy { 1 } else { 2 }),
+        Some(r) => (c.point, Some(r), kp, if r.forecast { 4 } else { 3 }),
+        None if c.report.is_some() => (c.point, c.report, kp, 5),
+        None => (c.point, c.report, kp, if c.busy { 1 } else { 2 }),
+    }
+}
+
+fn apply_smoothing(sky: &mut Sky) {
+    let Some(cache) = CACHE.get() else {
+        return;
+    };
+    let Ok(mut c) = cache.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    match c.smoothed {
+        Some(mut prev) if prev.source >= 3 || sky.source < 3 => {
+            let dt = now.saturating_duration_since(prev.at).as_secs_f32();
+            let alpha = (dt * 0.24).clamp(0.08, 1.0);
+            prev.cloud = smooth_towards(prev.cloud, sky.cloud, alpha);
+            prev.wind = smooth_towards(prev.wind, sky.wind, alpha);
+            prev.rain = smooth_towards(prev.rain, sky.rain, alpha);
+            prev.gust = smooth_towards(prev.gust, sky.gust, alpha);
+            prev.aurora = smooth_towards(prev.aurora, sky.aurora, alpha);
+            if sky.temp_known != 0 {
+                prev.temp_c += alpha * (sky.temp_c - prev.temp_c);
+            }
+            prev.source = sky.source;
+            prev.at = now;
+            sky.cloud = prev.cloud;
+            sky.wind = prev.wind;
+            sky.rain = prev.rain;
+            sky.gust = prev.gust;
+            sky.aurora = prev.aurora;
+            if sky.temp_known != 0 {
+                sky.temp_c = prev.temp_c;
+            }
+            c.smoothed = Some(prev);
+        }
+        _ => {
+            // Snap immediately on first live report so initial attach shows real conditions.
+            c.smoothed = Some(Smoothed {
+                cloud: sky.cloud,
+                wind: sky.wind,
+                rain: sky.rain,
+                gust: sky.gust,
+                aurora: sky.aurora,
+                temp_c: sky.temp_c,
+                source: sky.source,
+                at: now,
+            });
+        }
     }
 }
 
@@ -200,8 +296,8 @@ unsafe extern "C" fn bm_local_sky(location: *const c_char) -> Sky {
     let now = libc::time(std::ptr::null_mut());
     let mut tm: libc::tm = std::mem::zeroed();
     let point = CStr::from_ptr(location).to_str().unwrap_or_default();
-    let (coords, report, source) = if point == "off" {
-        (None, None, 0)
+    let (coords, report, cached_kp, source) = if point == "off" {
+        (None, None, None, 0)
     } else {
         reading(point, now as i64)
     };
@@ -226,7 +322,16 @@ unsafe extern "C" fn bm_local_sky(location: *const c_char) -> Sky {
     );
 
     let r = report.unwrap_or_default();
-    Sky {
+    let kp = r.kp.or(cached_kp).unwrap_or(1.5);
+    let aurora = aurora_visibility(lat, lon, daylight, r.cloud, kp);
+    let Alert {
+        level: alert_level,
+        event: alert_event,
+        headline: alert_headline,
+        ..
+    } = r.alert.unwrap_or_default();
+
+    let mut sky = Sky {
         arc,
         daylight,
         cloud: r.cloud,
@@ -235,11 +340,21 @@ unsafe extern "C" fn bm_local_sky(location: *const c_char) -> Sky {
         latitude: lat.to_radians() as f32,
         sidereal: sidereal(now as i64, lon),
         moon: lunar_phase(now as i64),
+        temp_c: r.temp_c.unwrap_or(15.0),
+        gust: r.gust,
+        aurora,
         snow: r.snow as u8,
         thunder: r.thunder as u8,
-        air: r.air,
         source,
-    }
+        air: r.air,
+        temp_known: u8::from(r.temp_c.is_some()),
+        alert_level,
+        pad: [0; 2],
+        alert_event,
+        alert_headline,
+    };
+    apply_smoothing(&mut sky);
+    sky
 }
 
 #[test]

@@ -102,6 +102,9 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
     f->fx_drain = preference(f, home, "fx-drain", v, sizeof(v))
                       ? (!strcmp(v, "overflow") ? BM_DRAIN_OVERFLOW : !strcmp(v, "open") ? BM_DRAIN_OPEN : BM_DRAIN_MANUAL)
                       : BM_DRAIN_MANUAL;
+    f->fx_aurora = preference(f, home, "fx-aurora", v, sizeof(v))
+                       ? (!strcmp(v, "on") ? BM_AURORA_ON : !strcmp(v, "off") ? BM_AURORA_OFF : BM_AURORA_AUTO)
+                       : BM_AURORA_AUTO;
     f->panes = f->zones[f->zone].panes;
     f->world = &f->zones[f->zone].world;
     f->sky_at = 0;
@@ -306,9 +309,10 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
     struct mux_fx_slot *cur = mux_fx_slot_for_pane(f, p->id);
     struct mux_fx_slot *world = f->world;
     if (world->role == MUX_FX_PANE && kind != FX_STORM) {
-        if (f->fx_weather) world->role = MUX_FX_WEATHER;
+        if (f->fx_weather && world->kind == FX_STORM) world->role = MUX_FX_WEATHER;
         else mux_fx_slot_clear(world);
         f->sky_at = 0;
+        mux_fx_sync_world_aurora(m);
     }
     if (kind < 0) {
         if (cur && cur->role == MUX_FX_PANE) {
@@ -324,7 +328,7 @@ void mux_fx_start_pane_effect(struct mux *m, int kind) {
     if (p->rows < 2 || p->cols < 4) return;
     if (kind == FX_STORM && f->fx_flow != BM_FLOW_PANE) {
         if (cur) mux_fx_slot_clear(cur);
-        if (!world->fx && !mux_fx_slot_start(m, world, FX_STORM, MUX_FX_PANE)) return;
+        if ((!world->fx || world->kind != FX_STORM) && !mux_fx_slot_start(m, world, FX_STORM, MUX_FX_PANE)) return;
         world->role = MUX_FX_PANE;
         fx_set_level(world->fx, 1);
         return;
@@ -518,9 +522,13 @@ static int64_t frames_due(const struct mux *m) {
     if (mux_selecting(m)) return best;
     int64_t weather = slot_due(f->world, m->now);
     if (weather >= 0 && (best < 0 || weather < best)) best = weather;
-    if (!mux_sliding(m)) { /* pane effects pause during a view slide: never spin at 0 */
+    if (!mux_sliding(m)) { /* pane effects pause during a view slide or pane playback: never spin at 0 */
         for (int i = 0; i < MUX_FX_TOTAL; i++) {
-            int64_t d = slot_due(&f->panes[i], m->now);
+            const struct mux_fx_slot *s = &f->panes[i];
+            if (s->fx && !s->fixed_rect && s->role != MUX_FX_PREVIEW &&
+                m->active && mux_play_on(m, m->active) && !strcmp(s->pane_id, m->active->id))
+                continue;
+            int64_t d = slot_due(s, m->now);
             if (d >= 0 && (best < 0 || d < best)) best = d;
         }
     }

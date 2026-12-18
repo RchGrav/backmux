@@ -80,6 +80,11 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
                 mux_fx_slot_clear(s);
                 return;
             }
+            if (s->role != MUX_FX_PREVIEW && mux_play_on(m, p)) {
+                s->virt_anchor = mux_fx_virt_now(s, m->now);
+                s->real_anchor = m->now;
+                return;
+            }
             r0 = p->row, c0 = p->col, rows = p->rows, cols = p->cols;
         }
         if (!crop_snap(&full_live, r0, c0, rows, cols, &sub_live)) {
@@ -95,6 +100,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     }
     const struct backmux_snapshot *live = scoped ? &sub_live : &full_live;
     fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain, f->fx_life);
+    fx_set_aurora_mode(s->fx, f->fx_aurora);
     int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);
     const struct backmux_snapshot *in = live, *under = NULL;
@@ -115,6 +121,10 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         return;
     }
     enum fx_phase after = fx_phase(s->fx);
+    if (s->role == MUX_FX_PREVIEW && s->kind == FX_AURORA && after == FX_RUNNING && fx_elapsed(s->fx) >= 0.85f) {
+        fx_stop(s->fx, vnow);
+        after = fx_phase(s->fx);
+    }
     if (after == FX_OFF) {
         bool was_detach = !scoped && s->role == MUX_FX_DETACH;
         mux_fx_slot_clear(s);
@@ -124,10 +134,20 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         free(sub_live.cells);
         return;
     }
-    /* Keep pane names, controls and split handles legible above the water. */
-    if (world && m->borders.w == cols && m->borders.h == rows && m->borders.cell) {
-        for (size_t i = 0; i < (size_t)rows * cols; i++)
-            if (m->borders.cell[i]) out.cells[i] = live->cells[i];
+    /* Keep pane names, controls, split handles and active historical playback legible above the water. */
+    if (world) {
+        if (m->borders.w == cols && m->borders.h == rows && m->borders.cell) {
+            for (size_t i = 0; i < (size_t)rows * cols; i++)
+                if (m->borders.cell[i]) out.cells[i] = live->cells[i];
+        }
+        const struct pane *play = m->active && m->active->visible && mux_play_on(m, m->active) ? m->active : NULL;
+        if (play) {
+            int pr1 = play->row + play->rows < rows ? play->row + play->rows : rows;
+            int pc1 = play->col + play->cols < cols ? play->col + play->cols : cols;
+            for (int pr = play->row < 0 ? 0 : play->row; pr < pr1; pr++)
+                for (int pc = play->col < 0 ? 0 : play->col; pc < pc1; pc++)
+                    out.cells[(size_t)pr * cols + pc] = live->cells[(size_t)pr * cols + pc];
+        }
     }
     if (!fx_cursor_shown(s->fx)) want->cursor_visible = false;
     if (scoped) comp_blit(m->comp, &out, r0, c0, out.rows, out.cols);

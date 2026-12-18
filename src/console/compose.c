@@ -113,24 +113,6 @@ const struct backmux_cell *comp_frame_cells(const struct compositor *c) {
     return c ? c->frame : NULL;
 }
 
-static void indexed_rgb(uint8_t idx, uint8_t out[3]) {
-    static const uint8_t ansi[16][3] = {
-        {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},
-        {0x24, 0x72, 0xc8}, {0xbc, 0x3f, 0xbc}, {0x11, 0xa8, 0xcd}, {0xd8, 0xda, 0xdf},
-        {0x66, 0x66, 0x66}, {0xf1, 0x4c, 0x4c}, {0x23, 0xd1, 0x8b}, {0xf5, 0xf5, 0x43},
-        {0x3b, 0x8e, 0xea}, {0xd6, 0x70, 0xd6}, {0x29, 0xb8, 0xdb}, {0xff, 0xff, 0xff},
-    };
-    static const uint8_t cube[6] = {0x00, 0x5f, 0x87, 0xaf, 0xd7, 0xff};
-    if (idx < 16) memcpy(out, ansi[idx], 3);
-    else if (idx < 232) {
-        unsigned v = (unsigned)(idx - 16);
-        out[0] = cube[v / 36], out[1] = cube[(v / 6) % 6], out[2] = cube[v % 6];
-    } else {
-        uint8_t g = (uint8_t)(8 + (idx - 232) * 10);
-        out[0] = out[1] = out[2] = g;
-    }
-}
-
 static uint8_t clamp_channel(int v) {
     return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v;
 }
@@ -138,10 +120,10 @@ static uint8_t clamp_channel(int v) {
 static void resolve_cell_colors(const struct backmux_cell *c, const uint8_t def_bg[3], uint8_t fg[3], uint8_t bg[3]) {
     static const uint8_t def_fg[3] = {0xd8, 0xda, 0xdf};
     if (c->flags & BACKMUX_CELL_FG_DEFAULT) memcpy(fg, def_fg, 3);
-    else if ((c->flags & BACKMUX_CELL_FG_INDEXED) && !c->fg[0] && !c->fg[1] && !c->fg[2]) indexed_rgb(c->fg_idx, fg);
+    else if ((c->flags & BACKMUX_CELL_FG_INDEXED) && !c->fg[0] && !c->fg[1] && !c->fg[2]) backmux_palette_rgb(c->fg_idx, fg);
     else memcpy(fg, c->fg, 3);
     if (c->flags & BACKMUX_CELL_BG_DEFAULT) memcpy(bg, def_bg, 3);
-    else if ((c->flags & BACKMUX_CELL_BG_INDEXED) && !c->bg[0] && !c->bg[1] && !c->bg[2]) indexed_rgb(c->bg_idx, bg);
+    else if ((c->flags & BACKMUX_CELL_BG_INDEXED) && !c->bg[0] && !c->bg[1] && !c->bg[2]) backmux_palette_rgb(c->bg_idx, bg);
     else memcpy(bg, c->bg, 3);
 }
 
@@ -261,11 +243,13 @@ static void style_cell(struct backmux_cell *cell, const struct comp_style *st) {
     else {
         cell->flags |= BACKMUX_CELL_FG_INDEXED;
         cell->fg_idx = (uint8_t)st->fg;
+        backmux_palette_rgb(cell->fg_idx, cell->fg);
     }
     if (st->bg < 0) cell->flags |= BACKMUX_CELL_BG_DEFAULT;
     else {
         cell->flags |= BACKMUX_CELL_BG_INDEXED;
         cell->bg_idx = (uint8_t)st->bg;
+        backmux_palette_rgb(cell->bg_idx, cell->bg);
     }
 }
 

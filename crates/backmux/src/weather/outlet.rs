@@ -438,6 +438,7 @@ impl Pool {
                 if out <= 0. {
                     continue;
                 }
+                self.drained_dots += out as f64;
                 d.flow += out;
                 let bar_lane = (lane_offset + lane).min(LANES - 1);
                 combined_lanes[bar_lane] += out;
