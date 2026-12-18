@@ -386,6 +386,7 @@ bool mux_play_moving(const struct mux *m);
  * hides, -1 when nothing is waiting, and drops the scrollback of a closed
  * pane. */
 struct mux_scroll;
+void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t len);
 void mux_scroll_enter(struct mux *m, int rows_up);
 void mux_scroll_leave(struct mux *m);
 bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release);

@@ -3,43 +3,10 @@
  * Navigate: PgUp/PgDn, arrows, wheel, Home; End/Esc/q or scroll past end
  * returns to live pane (any other key returns and forwards to program).
  * Bar: partial-row thumb on right column, hidden SCROLL_BAR_MS after scroll. */
-#include "mux_th.h"
-#include "backmux/recording.h"
-#include "th_rec.h"
+#include "mux_scroll_internal.h"
 
 #define SCROLL_BAR_MS 1500 /* the bar hides this long after the last scroll */
 #define SCROLL_WHEEL_ROWS 3
-
-struct mux_scroll {
-    struct pane *pane;
-    struct mux_th_src src;
-    th_reader *r;
-    struct backmux_moves moves;
-    bool spatial;                 /* true: PTY screen-mode spatial scrollback (scoped to active app) */
-    uint64_t spatial_max;         /* evicted rows available within active app launch boundary */
-    uint64_t spatial_up;          /* current upward scroll offset in spatial mode (0 = live) */
-    uint64_t drawn_spatial_up;
-    th_state *view;
-    struct backmux_snapshot frame;
-    uint64_t first, last;         /* the lines the recording holds */
-    uint64_t top_line, top_glyph; /* the line, and its glyph, the top row starts with */
-    uint64_t end_line, end_glyph; /* the same when the newest line ends at the bottom */
-    int cols, rows;               /* the size they are for */
-    struct mux_copy_point anchor, cursor;
-    int select_row, select_col, sp_row, sp_col;
-    bool dragging, dragging_thumb, ready, sp_sel;
-    int64_t shown_ms;             /* when the bar was last shown */
-    /* What frame was laid out for. The reader sees new text only in
-     * refresh(), so until then the same place gives the same frame, and
-     * the pane's output arriving meanwhile costs no layout. */
-    struct mux_copy_point drawn_top, drawn_anchor, drawn_cursor;
-    bool drawn;
-    uint64_t end_at; /* the recording's committed end, and the size, end_line was found for */
-    int end_cols, end_rows;
-    struct mux_history_pending pending;
-    int initial_step;
-    bool initial_home; /* Home came before the recording was read */
-};
 
 static const struct comp_style ST_THUMB = {0, 249, -1};
 /* A thumb that ends partway down a row: a lower block in reverse, so the
@@ -92,7 +59,13 @@ static bool refresh(struct mux_scroll *s) {
             if (!s->moves.play) return false;
             uint64_t count = 0;
             if (th_play_scrollback_count(s->moves.play, &count) == TH_OK) {
-                if (s->spatial && s->spatial_up > 0 && count > s->spatial_max) s->spatial_up += count - s->spatial_max;
+                if (s->spatial && s->spatial_up > 0 && count > s->spatial_max) {
+                    uint64_t added = count - s->spatial_max;
+                    s->spatial_up += added;
+                    s->pushed = added < s->pushed ? s->pushed - added : 0;
+                }
+                if (count < s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows)
+                    s->pushed = 0;
                 if (!s->spatial || count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) s->drawn = false;
                 s->spatial = true;
                 s->spatial_max = count;
@@ -106,6 +79,7 @@ static bool refresh(struct mux_scroll *s) {
     }
     if (!s->r) return false;
     s->spatial = false;
+    s->pushed = 0;
     /* Nothing new and the same size: the end is where it was. Finding it
      * lays out a screen, the larger part of a wheel step's cost. */
     if (at && at == s->end_at && s->cols == s->end_cols && s->rows == s->end_rows) return true;
@@ -556,10 +530,12 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
             if (th_play_scrollback_view(s->moves.play, s->spatial_up, (uint32_t)s->rows, (uint32_t)s->cols, s->view) != TH_OK ||
                 !backmux_recording_snapshot(s->view, &s->frame))
                 return false;
+            s->live_dirty = true;
             if (s->sp_sel) mux_copy_highlight_range(&s->frame, s->sp_row, s->sp_col, s->select_row, s->select_col);
             s->drawn_spatial_up = s->spatial_up;
             s->drawn = true;
         }
+        if (s->live_dirty && !s->sp_sel) mux_scroll_update_live(s);
         comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);
         if (m->now - s->shown_ms < SCROLL_BAR_MS) draw_bar(m, s, p);
         return true;

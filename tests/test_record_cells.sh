@@ -379,3 +379,43 @@ PY
   "$b" wait promptview --regex '^PROMPT-HERE' --timeout 5000 || return 1
   "$b" end promptview promptapp >/dev/null 2>&1 || true
 }
+
+# Scrolling three rows leaves the upper part of the primary grid visible.
+# Change a visible cell and an offscreen cell without moving the viewport.
+test_live_rows_in_scrollback() {
+  local b="$BACKMUX_TEST_BIN"
+  cat >"$HOME/mixed.py" <<'PY'
+import os
+rows = os.get_terminal_size().lines
+def out(text):
+    os.write(1, text.encode())
+def step():
+    with open(os.path.expanduser('~/step')) as f:
+        f.read()
+os.mkfifo(os.path.expanduser('~/step'))
+out('\033[2J\033[H' + '\n'.join('LINE%02d' % i for i in range(rows + 5)))
+out('\033[%d;1HWAITING' % rows)
+step()
+out('\033[4;1HLATEST\033[%d;1HCHANGED' % rows)
+step()
+out('\033[1;1HEVICTED\033[%d;1HCHANGED\r\nNEXTROW\033[5;1HUPDATED' % rows)
+input()
+PY
+  "$b" -dt --size 80 18 --name mixview -- "$BACKMUX_TEST_REAL_BIN" shell --name mixapp bash --norc </dev/null >/dev/null || return 1
+  "$b" wait mixview --match mixapp --timeout 5000 || return 1
+  "$b" send mixapp 'python3 ~/mixed.py' --enter || return 1
+  "$b" wait mixview --regex '^WAITING' --timeout 5000 || return 1
+  "$b" send mixview --mouse scroll-up,5,5 || return 1
+  "$b" wait mixview --regex '^LINE02' --timeout 5000 || return 1
+  echo next >"$HOME/step"
+  "$b" wait mixapp --regex '^CHANGED' --timeout 5000 || return 1
+  "$b" wait mixview --regex '^LATEST' --timeout 3000 || { "$b" peek mixview; return 1; }
+  out_has '^CHANGED' "$b" peek mixview && return 1
+  echo next >"$HOME/step"
+  "$b" wait mixview --regex '^UPDATED' --timeout 3000 || { "$b" peek mixview; return 1; }
+  "$b" peek mixview | awk '/^LINE02/{a=NR} /^EVICTED/{b=NR} /^LATEST/{c=NR} /^UPDATED/{d=NR}
+      END {exit !(a && b==a+3 && c==a+6 && d==a+8)}' || return 1
+  "$b" send mixview -k End || return 1
+  "$b" wait mixview --regex '^NEXTROW' --timeout 5000 || return 1
+  "$b" end mixview mixapp >/dev/null 2>&1 || true
+}
