@@ -10,7 +10,11 @@ static bool logical(const struct text_rec *t) {
     return t->active && !t->alternate && !t->spatial && !t->failed;
 }
 
-static void change_from(struct text_rec *t, size_t at) {
+/* Keep the unchanged suffix in the archive. A one-cell overwrite can
+ * precede thousands of glyphs, including wide and styled text. */
+static void changed(struct text_rec *t, size_t at, size_t end) {
+    size_t suffix = t->len - end;
+    if (t->dirty == SIZE_MAX || suffix < t->suffix) t->suffix = suffix;
     if (at < t->dirty) t->dirty = at;
 }
 
@@ -30,12 +34,13 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
     uint64_t cursor = cursor_glyph(t);
     if (t->dirty != SIZE_MAX || cursor != t->stored_cursor) {
         size_t start = t->dirty == SIZE_MAX ? t->len : t->dirty;
-        size_t count = t->len - start;
+        size_t suffix = t->dirty == SIZE_MAX ? 0 : t->suffix;
+        size_t count = t->len - start - suffix;
         for (size_t i = 0; i < count; i++) {
             const struct text_glyph *g = &t->glyphs[start + i];
             t->edit[i] = (th_glyph){.utf8 = g->utf8, .utf8_len = g->len, .display_width = g->width, .style = g->style};
         }
-        th_text_edit edit = {.start_glyph = start, .removed_glyphs = t->stored - start,
+        th_text_edit edit = {.start_glyph = start, .removed_glyphs = t->stored - start - suffix,
                              .inserted_glyphs = count ? t->edit : NULL, .inserted_count = count,
                              .theme_id = t->theme, .cursor_glyph = cursor};
         if (th_edit_line(t->writer, t->now, t->line, &edit) != TH_OK) return -1;
@@ -123,7 +128,8 @@ static void put(struct text_rec *t, uint32_t cp) {
     }
     t->glyphs[t->cursor] = next;
     mark_written(t, t->cursor, t->cursor + 1);
-    change_from(t, t->cursor++);
+    changed(t, t->cursor, t->cursor + 1);
+    t->cursor++;
 }
 
 static void utf8_byte(struct text_rec *t, unsigned char ch) {
@@ -252,8 +258,8 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
         if (n > 0 && args[0] == 2) t->cursor = 0;
         if (!n || CSI_ARG_OR(args[0], 0) != 1) {
             keep_written(t);
-            change_from(t, t->cursor);
             t->len = t->cursor;
+            changed(t, t->cursor, t->cursor);
         }
         break;
     case 'D':
@@ -271,7 +277,7 @@ static int parse_csi(const char *leader, const long args[], int n, const char *i
             keep_written(t); /* the glyphs after them move */
             memmove(&t->glyphs[t->cursor], &t->glyphs[t->cursor + count], (t->len - t->cursor - count) * sizeof(*t->glyphs));
             t->len -= count;
-            change_from(t, t->cursor);
+            changed(t, t->cursor, t->cursor);
         }
         break;
     }

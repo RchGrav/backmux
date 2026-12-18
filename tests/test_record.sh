@@ -205,7 +205,7 @@ while min(length(snapshot(path)) for path in (logical, spatial)) < 10:
     assert time.monotonic() < deadline, 'Both idle recordings must publish two markers'
     time.sleep(0.15)
 
-for path, label, anchors in ((logical, 'idle line', 0), (spatial, 'idle screen', 3)):
+for path, label, anchors in ((logical, 'idle line', 0), (spatial, 'idle screen', 1)):
     data = pathlib.Path(path).read_bytes()
     offset, count = 32, 0
     while offset < len(data):
@@ -429,4 +429,21 @@ test_scroll_focus() {
   "$b" wait term --match LEFT001 --timeout 3000 || { "$b" peek term --ruler; return 1; }
   out_has RIGHT060 "$b" peek term || return 1
   "$b" end term left right >/dev/null 2>&1 || true
+}
+
+# A replacement, deletion or insertion must preserve the untouched suffix.
+test_compact_edits() {
+  local b="$BACKMUX_TEST_BIN" f
+  "$b" detach --name edits --size 80 10 -- python3 -c '
+import os
+os.write(1, ("abcdef界-end\rX\033[3G\033[2PZ\r\n"
+             "0123456789\033[5G\033[Kabc\r\n"
+             "Abcd\033[2G\u0301\r\n"
+             "same\r\033[31ms\033[0m\033[3GQ").encode())' >/dev/null || return 1
+  "$b" wait edits --exit --timeout 5000 >/dev/null || return 1
+  f=$(recording_of edits) || return 1
+  "$THST_TEXT" "$f" --size 80x10 >"$TEST_ROOT/edits.out" || return 1
+  for text in 'XbZf界-end' '0123abc' 'Ábcd' 'saQe'; do
+    grep -Fxq "$text" "$TEST_ROOT/edits.out" || { cat "$TEST_ROOT/edits.out"; return 1; }
+  done
 }

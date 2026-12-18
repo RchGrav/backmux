@@ -412,11 +412,14 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
     if (!r) return timeout_ms;
     uint64_t now = record_now(r);
     if (now >= r->next_idle_marker_ns) {
-        if ((r->text.active && th_advance_time(r->w, now) != TH_OK) || publish_recording(r, now) != 0) {
+        /* The screen stream already owns the cells. An idle marker
+         * advances time without ending the span or writing another anchor. */
+        if (th_publish_idle_time(r->w, now) != TH_OK) {
             record_stop(rp);
             return timeout_ms;
         }
         if (r->text.active) r->lines_ns = now;
+        r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
     }
     int64_t marker_due = (int64_t)((r->next_idle_marker_ns - now) / 1000000ULL) + 1;
     if (marker_due < timeout_ms) timeout_ms = marker_due;

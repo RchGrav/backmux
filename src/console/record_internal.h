@@ -30,6 +30,7 @@ struct text_rec {
     struct text_glyph *glyphs;
     th_glyph *edit;
     size_t len, cap, cursor, stored, dirty;
+    size_t suffix; /* unchanged glyphs following the pending edit */
     size_t written_lo, written_hi; /* the glyphs written since the last version; none when lo >= hi */
     uint64_t line, now, stored_cursor;
     uint32_t utf8;
