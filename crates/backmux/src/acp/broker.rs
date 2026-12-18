@@ -219,6 +219,9 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
         for (k, v) in &env_pairs {
             local.env(k, v);
         }
+        if config.backmux_session_id.is_some() {
+            super::codex::configure(&mut local, config.harness.as_deref());
+        }
         local
     };
 

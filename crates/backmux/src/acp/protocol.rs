@@ -401,6 +401,37 @@ pub struct RequestPermissionParams {
     pub options: Vec<PermissionOption>,
 }
 
+/// Codex merges MCP entries with the user's configuration by name. The
+/// adapter skips even disabled entries, so give each broker its own name.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum McpNamespace {
+    #[default]
+    Standard,
+    Codex,
+}
+
+impl McpNamespace {
+    pub fn from_init(result: &Value) -> Self {
+        let name = result["info"]["name"].as_str().or_else(|| result["agentInfo"]["name"].as_str());
+        match name {
+            Some("@agentclientprotocol/codex-acp" | "codex-acp") => Self::Codex,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn server(self, bin: &str, id: &str, role: Option<&str>) -> McpServerConfig {
+        let mut server = backmux_mcp_server_config_with_role(bin, id, role);
+        if matches!(self, Self::Codex) {
+            server.name = if id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                format!("backmux_session_{id}")
+            } else {
+                "backmux_session".into()
+            };
+        }
+        server
+    }
+}
+
 /// Builds the ACP `mcpServers` entry that binds an agent session to Backmux's
 /// MCP server with explicit `--session <backmux_id>` identity.
 pub fn backmux_mcp_server_config(backmux_bin: &str, backmux_session_id: &str) -> McpServerConfig {

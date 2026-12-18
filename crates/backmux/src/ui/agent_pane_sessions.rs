@@ -45,7 +45,7 @@ impl AgentPane {
             default_agent.to_string(),
             cname,
             self.skip_permissions.then_some(PolicyChoice::AllowAll),
-            self.session_name.clone(),
+            self.launch_name.clone(),
             self.add_dirs.clone(),
             self.launch_policy.clone(),
             self.wake.clone(),
@@ -111,7 +111,7 @@ impl AgentPane {
         initial_query: Option<String>,
         resuming: bool,
     ) {
-        self.session_name = if resuming {
+        self.launch_name = if resuming {
             None
         } else {
             session_name.filter(|s| !s.trim().is_empty())
@@ -122,7 +122,7 @@ impl AgentPane {
         if let Some(q) = initial_query.filter(|s| !s.trim().is_empty()) {
             self.initial_query = Some(q);
         }
-        if let Some(name) = self.session_name.as_deref() {
+        if let Some(name) = self.launch_name.as_deref() {
             write_terminal_title(name);
         }
     }
@@ -246,6 +246,7 @@ impl AgentPane {
             }
             started_by_us = true;
         }
+        self.launch_name = None;
         if let Some(name) = session.explicit_name.clone() {
             write_terminal_title(&name);
             self.session_name = Some(name);

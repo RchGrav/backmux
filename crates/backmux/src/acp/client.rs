@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::lifecycle::{PromptProgress, Support};
 use crate::acp::protocol::{
-    backmux_mcp_server_config, AuthenticateParams, InitializeParams, InitializeResult, JsonRpcId,
+    AuthenticateParams, InitializeParams, InitializeResult, JsonRpcId,
     JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, McpServerConfig,
     RequestPermissionParams, SessionCancelParams, SessionCloseParams, SessionNewParams,
     SessionNewResult, SessionPromptParams, SessionPromptResult, SessionResumeParams,
@@ -394,7 +394,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         backmux_session_id: &str,
         mut extra_mcp_servers: Vec<McpServerConfig>,
     ) -> Result<SessionNewResult, AcpError> {
-        let bm_cfg = backmux_mcp_server_config(&self.backmux_bin, backmux_session_id);
+        let bm_cfg = self.support.mcp.server(&self.backmux_bin, backmux_session_id, None);
         if !extra_mcp_servers.iter().any(|s| s.name == bm_cfg.name) {
             extra_mcp_servers.push(bm_cfg);
         }
@@ -456,7 +456,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         backmux_session_id: &str,
         mut extra_mcp_servers: Vec<McpServerConfig>,
     ) -> Result<Value, AcpError> {
-        let bm_cfg = backmux_mcp_server_config(&self.backmux_bin, backmux_session_id);
+        let bm_cfg = self.support.mcp.server(&self.backmux_bin, backmux_session_id, None);
         if !extra_mcp_servers.iter().any(|s| s.name == bm_cfg.name) {
             extra_mcp_servers.push(bm_cfg);
         }

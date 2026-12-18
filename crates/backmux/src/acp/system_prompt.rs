@@ -62,12 +62,14 @@ pub(super) fn prepend(params: &mut Value) {
 pub(super) struct Negotiation {
     pending: Option<Value>,
     pub enabled: bool,
+    pub mcp: super::protocol::McpNamespace,
 }
 
 impl Negotiation {
     pub fn request(&mut self, id: Option<&Value>) {
         self.pending = id.cloned();
         self.enabled = false;
+        self.mcp = Default::default();
     }
 
     pub fn response(&mut self, line: &str) {
@@ -76,6 +78,7 @@ impl Negotiation {
         }
         if let Ok(msg) = serde_json::from_str::<Value>(line) {
             if msg.get("method").is_none() && msg.get("id") == self.pending.as_ref() {
+                self.mcp = super::protocol::McpNamespace::from_init(&msg["result"]);
                 self.enabled = supported(&msg["result"]);
                 self.pending = None;
             }

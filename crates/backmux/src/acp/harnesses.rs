@@ -102,12 +102,8 @@ const HARNESSES: &[HarnessSpec] = &[
         ],
         adapter_bins: &["codex-acp"],
         login_args: &["login"],
-        // Disable shared exec server and MCP config filtering so each pane
-        // runs isolated and retains Backmux's injected mcpServers.
-        env_overrides: &[
-            ("CODEX_EXEC_SERVER_URL", ""),
-            ("DISABLE_MCP_CONFIG_FILTERING", "1"),
-        ],
+        // Keep each pane independent. Codex retains its MCP conflict checks.
+        env_overrides: &[("CODEX_EXEC_SERVER_URL", "")],
         secret_mappings: &[("OPENAI_API_KEY", "openai-api-key")],
     },
     HarnessSpec {
@@ -265,9 +261,7 @@ mod tests {
         assert!(codex
             .env_overrides
             .contains(&("CODEX_EXEC_SERVER_URL", "")));
-        assert!(codex
-            .env_overrides
-            .contains(&("DISABLE_MCP_CONFIG_FILTERING", "1")));
+        assert!(!codex.env_overrides.iter().any(|(k, _)| *k == "DISABLE_MCP_CONFIG_FILTERING"));
         assert_eq!(codex.command, "npx");
         assert!(codex
             .acp_args

@@ -14,7 +14,12 @@ The MCP server and broker run as your account with full Backmux control access b
 | `backmux mcp --expose NAME` | Expose selected upstream servers directly. Separate multiple names with commas. |
 | `backmux mcp` | Use individual command tools with `argv`, optional `stdin` and `timeout_ms`. |
 
-ACP brokers inject `backmux mcp --session ID --control` automatically so every started agent has standard MCP control access.
+For adapters that accept stdio servers, Backmux supplies `backmux mcp --session ID --control` through the Agent Client Protocol (ACP).
+The session ID identifies the sender when the agent uses Backmux tools.
+[Codex ACP 2.13.0](https://github.com/agentclientprotocol/codex-acp/blob/71ac83e8f1cef0ebf2d9d4187c534c8005ac2dd2/src/CodexAcpClient.ts#L1330) skips duplicate server names, including disabled entries.
+Backmux gives the Codex connection a separate name such as `backmux_session_0123456789ab`.
+For a local Codex launch, Backmux disables the general `backmux mcp` entry in the child configuration when it recognizes that registration.
+The saved Codex settings stay unchanged.
 
 Use `access.self` to check the current connection. The permissions apply to Backmux operations as your account.
 

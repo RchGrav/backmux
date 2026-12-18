@@ -186,7 +186,7 @@ for line in sys.stdin:
             caps["sessionCapabilities"] = {"systemPrompt": {}}
         send({"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": 1, "agentCapabilities": caps,
-            "agentInfo": {"name": "fake", "version": "1"}, "authMethods": []}})
+            "agentInfo": {"name": "codex-acp" if "--as-codex" in sys.argv else "fake", "version": "1"}, "authMethods": []}})
     elif method in ("session/new", "session/load", "session/resume"):
         if SESSION_LOG:
             with open(SESSION_LOG, "a") as log:
@@ -231,7 +231,12 @@ for line in sys.stdin:
         if asked.startswith("mcp-call "):
             import subprocess
             _, out_path, req_line = asked.split(" ", 2)
-            srv = next(s for s in SESSION_MCP_SERVERS if s.get("name") == "backmux")
+            srv = SESSION_MCP_SERVERS[0]
+            if "--as-codex" in sys.argv:
+                assert srv["name"] == "backmux_session_" + srv["args"][2]
+                assert json.loads(os.environ["CODEX_CONFIG"])["mcp_servers"]["backmux"]["enabled"] is False
+            else:
+                assert srv["name"] == "backmux"
             env = dict(os.environ)
             for item in srv.get("env") or []:
                 env[item["name"]] = item["value"]
@@ -242,7 +247,7 @@ for line in sys.stdin:
             lines_out = [l for l in p.stdout.splitlines() if l.strip()]
             with open(out_path, "w") as f:
                 f.write((lines_out[-1] if lines_out else "") + "\n")
-            update("agent_message_chunk", content=text("MCP_CALL_DONE\n"))
+            update("agent_message_chunk", content=text("CODEX_CALL_DONE\n" if "--as-codex" in sys.argv else "MCP_CALL_DONE\n"))
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))

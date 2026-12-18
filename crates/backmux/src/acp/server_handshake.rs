@@ -18,7 +18,7 @@ use std::sync::Arc;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventLog};
 use crate::acp::protocol::{
-    backmux_mcp_server_config_with_role, InitializeParams, JsonRpcId,
+    McpNamespace, InitializeParams, JsonRpcId,
     JsonRpcRequest, McpServerConfig, SessionNewParams, SessionResumeParams,
     ACP_LEGACY_VERSION, ACP_PROTOCOL_VERSION, ERR_UNSUPPORTED_PROTOCOL_VERSION,
 };
@@ -124,13 +124,14 @@ fn wait_for_agent_response<R: BufRead, W: Write>(
 }
 
 fn build_mcp_servers(
+    namespace: McpNamespace,
     configured_bin: Option<&str>,
     host: Option<&str>,
     broker_id: &str,
     role: Option<&str>,
 ) -> Vec<McpServerConfig> {
     match resolve_backmux_bin(configured_bin, host) {
-        Some(abs_bin) => vec![backmux_mcp_server_config_with_role(&abs_bin, broker_id, role)],
+        Some(abs_bin) => vec![namespace.server(&abs_bin, broker_id, role)],
         None => {
             eprintln!(
                 "backmux: warning: could not resolve an absolute path for backmux; \
@@ -259,7 +260,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     }
 
     let mcp_servers = if support.stdio {
-        build_mcp_servers(configured_bin, host, broker_id, role)
+        build_mcp_servers(support.mcp, configured_bin, host, broker_id, role)
     } else {
         Vec::new()
     };

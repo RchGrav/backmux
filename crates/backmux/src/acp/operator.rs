@@ -10,7 +10,7 @@
 use serde_json::{json, Value};
 
 use crate::acp::client::AcpError;
-use crate::acp::protocol::{backmux_mcp_server_config_with_role, inject_backmux_mcp_server};
+use crate::acp::protocol::inject_backmux_mcp_server;
 use crate::acp::server_pre_init::recipient_label_in;
 use crate::acp::server_state::BrokerState;
 
@@ -115,7 +115,7 @@ pub(super) fn rewrite_stdio_client_line(
         *primer_pending = method == "session/new" && is_operator_role(role);
         if let (Some(bin), Some(sid)) = (backmux_bin.filter(|b| !b.is_empty()), session_id) {
             if let Some(params) = val.get_mut("params") {
-                let cfg = backmux_mcp_server_config_with_role(bin, sid, role);
+                let cfg = negotiation.mcp.server(bin, sid, role);
                 inject_backmux_mcp_server(params, &cfg);
                 if negotiation.enabled {
                     super::system_prompt::prepend(params);
