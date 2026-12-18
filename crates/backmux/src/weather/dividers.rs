@@ -35,7 +35,7 @@ pub(super) fn drain(pool: &mut Pool, solid: &mut [u8], cols: usize, rows: usize,
         if y == 0 || y + 1 >= rows || l >= r {
             continue;
         }
-        solid[y * cols + l..y * cols + r].fill(2);
+        solid[y * cols + l..y * cols + r].fill(if contain { 2 } else { 0 });
         if contain {
             continue;
         }
@@ -66,7 +66,7 @@ pub(super) fn drain(pool: &mut Pool, solid: &mut [u8], cols: usize, rows: usize,
                 if room == 0. {
                     continue;
                 }
-                solid[dst / 2] = 0;
+                if solid[dst / 2] != 0 { continue; }
                 // Draw from the lip adjacent to `cut` while pulling water along
                 // the upper ledge toward the weir.
                 let mut spilled = 0_f32;

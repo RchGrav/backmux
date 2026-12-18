@@ -39,7 +39,7 @@ static void submerged(struct backmux_snapshot in) {
     struct backmux_snapshot calm = draw(f, in, 1);
     for (int i = 9 * COLS; i < 11 * COLS; i++) {
         assert(is_underwater_blue(calm.cells[i].bg));
-        assert(calm.cells[i].ch == in.cells[i].ch);
+        assert(calm.cells[i].ch == (in.cells[i].ch == ' ' && !in.cells[i].attrs ? 0x2588 : in.cells[i].ch));
     }
     /* Beer-Lambert attenuation: shallow row 8 is brighter than deeper row 11. */
     int luma_top = calm.cells[8 * COLS + 5].bg[0] + calm.cells[8 * COLS + 5].bg[1] + calm.cells[8 * COLS + 5].bg[2];
@@ -344,6 +344,25 @@ static void stacked_bars(struct backmux_snapshot in) {
     fx_free(f);
 }
 
+double fx_test_balance(struct fx *f);
+
+static void conserved_rain(struct backmux_snapshot in) {
+    struct fx *f = fx_new(FX_STORM, 73);
+    fx_start(f, 0);
+    fx_set_wind(f, 0.45f);
+    free(draw(f, in, 0).cells);
+    for (int t = 1; t <= 330; t++) {
+        if (t == 140) in.cols -= 4;
+        if (t == 220) fx_set_level(f, 0);
+        free(draw(f, in, t).cells);
+        assert(fabs(fx_test_balance(f)) < 0.001);
+        // Painting the paused clock cannot collect a particle twice.
+        free(draw(f, in, t).cells);
+        assert(fabs(fx_test_balance(f)) < 0.001);
+    }
+    fx_free(f);
+}
+
 void test_storm_water(void) {
     typing_bars();
     struct backmux_cell cells[ROWS * COLS];
@@ -352,6 +371,7 @@ void test_storm_water(void) {
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+    conserved_rain(in);
     night_text(in);
     stacked_bars(in);
     night_precipitation(in, FX_STORM);

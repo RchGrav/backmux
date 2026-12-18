@@ -6,6 +6,7 @@
 use std::slice;
 
 mod aquatic;
+mod balance;
 mod basin;
 mod cover;
 mod dividers;
@@ -63,6 +64,8 @@ pub struct Pool {
     w: usize,
     h: usize,
     depth: Vec<f32>,
+    remainder: f64,
+    spilled: f64,
     cover: Vec<u8>,
     foam: Vec<u8>,
     sub_depth: Vec<u8>,
@@ -104,6 +107,8 @@ impl Default for Pool {
             w: 0,
             h: 0,
             depth: Vec::new(),
+            remainder: 0.,
+            spilled: 0.,
             cover: Vec::new(),
             foam: Vec::new(),
             sub_depth: Vec::new(),
@@ -198,10 +203,12 @@ impl Pool {
     }
 
     fn step(&mut self, w: usize, h: usize, solid: &[u8]) {
+        let budget = self.volume();
         if self.w != w || self.h != h {
             self.resize(w, h);
         }
         if w == 0 || h == 0 {
+            self.spilled += budget;
             return;
         }
         self.tick = self.tick.wrapping_add(1);
@@ -431,6 +438,7 @@ impl Pool {
 
         // 7. Park remaining airborne parcel volumes into `self.depth` for conservation.
         self.park_parcels(solid);
+        self.balance(solid, budget);
 
         // 8. Advance rising air bubbles and aquatic inhabitants.
         self.advance_bubbles(solid);

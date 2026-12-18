@@ -376,6 +376,7 @@ impl Pool {
         };
         let sites = self.select_drain_sites(solid, pref_left);
         self.active_drains.clone_from(&sites);
+        self.draining = true;
         if sites.is_empty() {
             self.vortex = Vortex::default();
             d.head = 0.;
@@ -385,7 +386,6 @@ impl Pool {
             return d;
         }
 
-        self.draining = true;
         d.opening = (d.opening + 0.028).min(1.);
         d.flow = 0.;
         d.stream.rotate_right(1);

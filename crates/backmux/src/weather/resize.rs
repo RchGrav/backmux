@@ -18,6 +18,7 @@ impl Pool {
             air: self.air,
             rng: self.rng,
             tick: self.tick,
+            spilled: self.spilled,
             auto_draining: self.auto_draining,
             ..Self::default()
         };

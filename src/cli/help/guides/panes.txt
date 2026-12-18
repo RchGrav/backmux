@@ -224,7 +224,7 @@ The screen effect spans all panes in this zone. It stays visible when
 you change focus or select text. Typing ripples cross text and dividers.
 Water flow controls where storm water goes.
 
-Rain varies in intensity. Only splashing drops add water. Text and
+Rain varies in intensity. Each drop carries one dot of water. Text and
 reversed spaces hold water, snow and sand. Drag a divider to make waves.
 Submerged text takes on a blue background that deepens with depth.
 Type underwater to make ripples and rising bubbles. Switching zones pauses

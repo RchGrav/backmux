@@ -144,8 +144,8 @@ impl Pool {
                 // Deep water saturates it faster. Stagger neighboring drips.
                 let pressure = (head_above - 3.5 * FULL).clamp(0., 6.);
                 *age = age.saturating_add(1 + (2. * pressure) as u8);
-                let delay = 96 + ((x * 37 + y * 13) % 64) as u8;
-                let rate = if self.draining {
+                let delay = (if s == 3 { 64 } else { 96 }) + ((x * 37 + y * 13) % 64) as u8;
+                let rate = if self.draining || self.drain_mode == super::DrainMode::Open {
                     if s == 3 { 0.34 } else { 0.24 }
                 } else if self.flow_mode == FlowMode::Porous {
                     if s == 3 {

@@ -155,6 +155,13 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
                 }
             }
 
+            if (depth[0] == 4 && depth[1] == 4 && !has_text &&
+                !dots->bits[i] && out->cells[i].width == 1 && !(out->cells[i].attrs & BACKMUX_ATTR_REVERSE)) {
+                // Eight occupied dot positions form one solid body. Leave
+                // the separate aquatic overlay visible wherever it has ink.
+                fx_glyph(out, y, c, 0x2588, fx_bg_of(f, &out->cells[i]), NULL);
+                continue;
+            }
             if (cov == 255 && ((under && !f->outlet.head) || depth[0] + depth[1] == 0)) continue;
             if (under) continue;
 
