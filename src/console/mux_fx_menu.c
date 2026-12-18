@@ -27,7 +27,7 @@ enum fx_menu_row {
 
 static const int scene_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
 static const int flow_opts[] = {BM_FLOW_ZONE, BM_FLOW_PANE, BM_FLOW_POROUS};
-static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN};
+static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN, BM_DRAIN_SOIL};
 static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF, FX_DUST};
 
 #define SPEED_RANGE ((double)BACKMUX_FX_MAX_PERCENT / BACKMUX_FX_MIN_PERCENT)
@@ -78,6 +78,7 @@ static const char *flow_label(int mode, bool compact) {
 static const char *drain_label(int mode, bool compact) {
     switch (mode) {
     case BM_DRAIN_OVERFLOW: return compact ? "Auto" : "Auto-level";
+    case BM_DRAIN_SOIL:     return "Soil";
     case BM_DRAIN_OPEN:     return "Open";
     default:                return "Manual";
     }
@@ -219,8 +220,8 @@ void mux_fx_menu_draw(struct mux *m) {
         "Choose a separate effect for the focused pane.",
         "Sets rain for Storm. Weather follows reports.",
         "Choose pane boundaries or immediate seepage.",
-        "Manual DRAIN button, automatic low level, or open.",
-        "Show fish, birds, bats and fireflies when conditions fit.",
+        "Soil absorbs rain. Heavy rain forms puddles.",
+        "Show wildlife and grass on soil.",
         "Left/Right selects an effect. Enter plays it.",
         "Drag or use Left/Right. 20% to 500%, center 100%.",
     };

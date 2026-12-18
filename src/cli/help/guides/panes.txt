@@ -227,8 +227,8 @@ to select a row. Use Left and Right to change the setting.
                 Choose Varying, Weather report, Drizzle, Light,
                 Moderate, Heavy or Torrential for manual storms.
   Water flow    Choose Across panes, Per pane or Through text.
-  Drain         Choose Manual, Auto-level or Open.
-  Inhabitants   Toggle fish, ducks, birds, bats and fireflies.
+  Drain         Choose Manual, Auto-level, Open or Soil.
+  Inhabitants   Toggle wildlife and grass.
   Preview       Press Enter to play the selected effect once.
   Weather       Toggle automatic weather for this zone.
   Weather here  Check the light, conditions and data source.
@@ -321,10 +321,14 @@ A west wind carries drops to the right.
 When rain stops, Manual keeps water in the console until you open DRAIN
 beside the two maps on the bottom bar. Click anywhere in that seven-column
 opening to close it and keep the remaining water. Auto-level drains excess
-water automatically when a basin rises past one third of its height. Open
+water automatically above 28% of basin height (at least two rows). Open
 drains standing water continuously. Backmux places an outlet at the
 deepest clear floor position in each enclosed basin without shifting items
 on the bottom bar.
+
+Soil absorbs light rain. Heavy rain can fall faster than the ground
+absorbs it. Puddles recede when rain eases. Turn Inhabitants on to
+see grass bend in the wind and crickets hop in dim light.
 
 In deep, unobstructed water, a funnel can form above an active outlet.
 Water flows down the sides as the center opens. Shallow water drains

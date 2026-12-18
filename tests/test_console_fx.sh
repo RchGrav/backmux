@@ -57,7 +57,7 @@ for flow in zone pane porous; do
 done
 "$BM" config unset fx-flow >/dev/null
 
-for drain in manual overflow open; do
+for drain in manual overflow open soil; do
   "$BM" config set fx-drain "$drain" >/dev/null || fail "fx-drain rejected $drain"
   [ "$("$BM" config get fx-drain)" = "$drain" ] || fail "fx-drain readback $drain"
 done
@@ -178,6 +178,9 @@ seq="$("$BM" send fxhost --seq --keys "Down Right")"
 seq="$("$BM" send fxhost --seq -k Right)"
 "$BM" wait fxhost --since "$seq" --regex 'Drain[[:space:]]+Open' --timeout 5000 >/dev/null || fail "Drain Open"
 [ "$("$BM" config get zone1-fx-drain)" = "open" ] || fail "zone1-fx-drain open not saved"
+seq="$("$BM" send fxhost --seq -k Right)"
+"$BM" wait fxhost --since "$seq" --regex 'Drain[[:space:]]+Soil' --timeout 5000 >/dev/null || fail "Drain Soil"
+[ "$("$BM" config get zone1-fx-drain)" = "soil" ] || fail "zone1-fx-drain soil not saved"
 seq="$("$BM" send fxhost --seq -k Right)"
 "$BM" wait fxhost --since "$seq" --regex 'Drain[[:space:]]+Manual' --timeout 5000 >/dev/null || fail "Drain Manual"
 [ "$("$BM" config get zone1-fx-drain)" = "manual" ] || fail "zone1-fx-drain manual not saved"

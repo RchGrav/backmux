@@ -122,7 +122,8 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
                 lines[count++] = (struct bm_divider){d->at, d->from, d->to, d->across};
             }
             fx_world(s->fx, m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL,
-                     s->role == MUX_FX_WEATHER);
+                     s->role == MUX_FX_WEATHER ||
+                     (s == f->world && f->fx_rain == BM_RAIN_REPORT && f->fx_weather));
             fx_set_sky(s->fx, sky, lines, count);
         } else if (s->fixed_rect) {
             r0 = s->rect_row, c0 = s->rect_col, rows = s->rect_rows, cols = s->rect_cols;

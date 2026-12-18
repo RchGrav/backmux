@@ -332,7 +332,7 @@ impl Pool {
 
     pub(super) fn should_auto_drain(&mut self, solid: &[u8]) -> bool {
         match self.drain_mode {
-            DrainMode::Manual => {
+            DrainMode::Manual | DrainMode::Soil => {
                 self.auto_draining = false;
                 false
             }

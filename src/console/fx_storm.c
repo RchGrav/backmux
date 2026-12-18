@@ -265,16 +265,16 @@ static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_sna
         return false;
     }
     obstacles(f, s, in);
-    bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air);
+    bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
     s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
     return true;
 }
 
 static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapshot *in, float density) {
-    bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air);
+    bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
     obstacles(f, s, in);
     if (!s->water.depth) s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
-    if (f->outlet.left || f->drain_mode != BM_DRAIN_MANUAL)
+    if (f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->drain_mode == BM_DRAIN_OVERFLOW)
         f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet);
     if (f->line_count) bm_pool_dividers(s->pool, s->solid, f->cols, f->rows, f->lines, f->line_count);
 
@@ -373,7 +373,7 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     }
     s->surge += 0.012f * (s->target - s->surge);
     if (density > 0 && f->sky.air != BM_ICE && f->sky.air != BM_SLEET) s->rainbow_until = f->t + 20;
-    if (density > 0 || !s->water.depth || s->airborne || f->outlet.flow || bm_pool_has_water(s->pool))
+    if ((f->drain_mode == BM_DRAIN_SOIL && f->life_on) || density > 0 || !s->water.depth || s->airborne || f->outlet.flow || bm_pool_has_water(s->pool))
         rain_step(f, s, in, density * s->surge);
     if (f->strikes_driven) s->next_bolt = 1e9f;
     else if (s->next_bolt == 1e9f) s->next_bolt = f->t + 2;
@@ -446,7 +446,8 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
     float cov = cover(f, s), flash = stroke(s, f->t) * s->strength, since = f->t - s->bolt_at;
     float ember = !s->sheet && s->nbolt && since > 0.1f ? 1.0f - fx_clamp01((since - 0.1f) / SCORCH_S) : 0.0f;
-    if (!s->airborne && !f->level && !s->nbolt && !bm_pool_has_water(s->pool)) return;
+    if (!s->airborne && !f->level && !s->nbolt && !bm_pool_has_water(s->pool) &&
+        !(f->drain_mode == BM_DRAIN_SOIL && f->life_on)) return;
     bool bolt = flash != 0.0f || ember > 0.0f;
     for (int r = 0; bolt && r < f->rows; r++)
         for (int c = 0; c < f->cols; c++) {
@@ -514,7 +515,7 @@ bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
     if (toggle && left < 1) left = 1;
     struct storm *s = f->st;
     bool has = bm_pool_has_water(s->pool);
-    if (!f->outlet.left && !has && f->drain_mode == BM_DRAIN_MANUAL) return false;
+    if (!f->outlet.left && !has && (f->drain_mode == BM_DRAIN_MANUAL || f->drain_mode == BM_DRAIN_SOIL)) return false;
     if (toggle) {
         if (f->outlet.left) f->outlet = (struct bm_outlet){0};
         else f->outlet.left = left;
@@ -560,7 +561,7 @@ uint64_t fx_test_emitted(struct fx *f) { return ((struct storm *)f->st)->emitted
 double fx_test_balance(struct fx *f) {
     struct storm *s = f->st;
     if (s->emitted != s->collected + s->live) return -1;
-    return s->collected - bm_pool_volume(s->pool);
+    return s->collected - bm_pool_volume(s->pool) - bm_pool_absorbed(s->pool);
 }
 
 void fx_test_fill_row(struct fx *f, int row, float depth) {

@@ -131,7 +131,38 @@ static void reported_rainfall(void) {
     }
 }
 
+static void rain_on_soil(void) {
+    struct backmux_cell cells[W * H];
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out;
+    for (int i = 0; i < W * H; i++)
+        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1};
+    struct fx *f = start(FX_STORM);
+    fx_set_water_prefs(f, BM_FLOW_ZONE, BM_DRAIN_SOIL, true);
+    fx_set_sky(f, (struct bm_sky){.source = 3, .daylight = 0.2f}, NULL, 0);
+    fx_set_rain(f, BM_RAIN_REPORT);
+    for (int t = 0; t <= 1500; t += 3) {
+        if (t == 6) fx_set_rain(f, bm_rain_index("light"));
+        if (t == 750) fx_set_rain(f, bm_rain_index("torrent"));
+        assert(!fx_draw(f, &in, NULL, &out, t * FX_STEP_MS));
+        if (t == 3) {
+            int grass = 0;
+            for (int x = 0; x < W; x++) grass += out.cells[(H-1)*W + x].ch > 0x2800;
+            assert(grass > 10 && !fx_test_emitted(f));
+        }
+        if (t == 747 || t == 1500) {
+            const float *depth = fx_storm_depth(f, H, W);
+            double volume = 0;
+            for (int i = 0; depth && i < 2*W*H; i++) volume += depth[i];
+            assert(t == 747 ? volume < W : volume > 8*W);
+            assert(fabs(fx_test_balance(f)) < 0.001);
+        }
+        free(out.cells);
+    }
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
+    rain_on_soil();
     reported_rainfall();
     drain_under_prompt_rules();
     independent_layers(FX_SAND);

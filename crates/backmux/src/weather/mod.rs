@@ -12,6 +12,7 @@ mod basin;
 mod cover;
 mod dividers;
 mod dust;
+mod ground;
 mod local;
 mod location;
 mod nws;
@@ -50,6 +51,7 @@ pub(crate) enum DrainMode {
     Manual = 0,
     Overflow = 1,
     Open = 2,
+    Soil = 3,
 }
 
 impl DrainMode {
@@ -57,6 +59,7 @@ impl DrainMode {
         match v {
             1 => Self::Overflow,
             2 => Self::Open,
+            3 => Self::Soil,
             _ => Self::Manual,
         }
     }
@@ -68,6 +71,7 @@ pub struct Pool {
     depth: Vec<f32>,
     remainder: f64,
     spilled: f64,
+    ground: ground::Ground,
     cover: Vec<u8>,
     foam: Vec<u8>,
     sub_depth: Vec<u8>,
@@ -111,6 +115,7 @@ impl Default for Pool {
             depth: Vec::new(),
             remainder: 0.,
             spilled: 0.,
+            ground: ground::Ground::default(),
             cover: Vec::new(),
             foam: Vec::new(),
             sub_depth: Vec::new(),
@@ -168,7 +173,9 @@ impl Pool {
         }
         self.first = self.first.min(y);
         let i = y * self.w + x;
-        self.depth[i] += volume;
+        let exact = f64::from(self.depth[i]) + f64::from(volume);
+        self.depth[i] = exact as f32;
+        self.remainder += exact - f64::from(self.depth[i]);
         let kick = (0.35 * speed.max(0.4) * (0.3 + 0.7 * volume.min(2.))).clamp(0.25, 1.85);
         if x > 0 {
             self.flux[i - 1] -= kick;
@@ -217,6 +224,11 @@ impl Pool {
         self.visited.resize(w * h, 0);
         self.fall_speed.resize(w * h, 0.);
         self.clear_overlay();
+        if self.drain_mode == DrainMode::Soil && self.first == h && self.parcels.is_empty() {
+            self.soil(solid);
+            self.draining = false;
+            return;
+        }
 
         // 1. Displace any water trapped inside newly appeared obstacles locally.
         self.displace_obstacles(solid);
@@ -437,6 +449,9 @@ impl Pool {
         self.level(solid);
 
         self.balance(solid, budget);
+        if self.drain_mode == DrainMode::Soil {
+            self.soil(solid);
+        }
 
         // 7. Advance rising air bubbles and aquatic inhabitants.
         self.draw_vortex(solid);
@@ -468,10 +483,14 @@ extern "C" fn bm_pool_configure(
     life: bool,
     wind: f32,
     air: i32,
+    light: f32,
+    rain: f32,
 ) {
     pool.flow_mode = FlowMode::from_c(flow_mode);
     pool.drain_mode = DrainMode::from_c(drain_mode);
     pool.life_enabled = life;
+    pool.ground.light = light.clamp(0., 1.);
+    pool.ground.rain = rain.clamp(0., 1.);
     pool.wind = wind.clamp(-1.5, 1.5);
     pool.air = air.clamp(0, 255) as u8;
 }

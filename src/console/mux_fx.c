@@ -102,7 +102,8 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
                      ? (!strcmp(v, "pane") ? BM_FLOW_PANE : !strcmp(v, "porous") ? BM_FLOW_POROUS : BM_FLOW_ZONE)
                      : BM_FLOW_ZONE;
     f->fx_drain = preference(f, home, "fx-drain", v, sizeof(v))
-                      ? (!strcmp(v, "overflow") ? BM_DRAIN_OVERFLOW : !strcmp(v, "open") ? BM_DRAIN_OPEN : BM_DRAIN_MANUAL)
+                      ? (!strcmp(v, "overflow") ? BM_DRAIN_OVERFLOW : !strcmp(v, "open") ? BM_DRAIN_OPEN :
+                         !strcmp(v, "soil") ? BM_DRAIN_SOIL : BM_DRAIN_MANUAL)
                       : BM_DRAIN_MANUAL;
     f->slots = f->zones[f->zone].slots;
     f->world = &f->slots[MUX_FX_WORLD_SLOT];
@@ -394,10 +395,11 @@ void mux_fx_set_flow(struct mux *m, int flow_mode, bool save) {
 void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save) {
     struct mux_fx *f = m ? m->fx : NULL;
     if (!f) return;
-    if (drain_mode < BM_DRAIN_MANUAL || drain_mode > BM_DRAIN_OPEN) drain_mode = BM_DRAIN_MANUAL;
+    if (drain_mode < BM_DRAIN_MANUAL || drain_mode > BM_DRAIN_SOIL) drain_mode = BM_DRAIN_MANUAL;
     f->fx_drain = drain_mode;
     if (save) {
-        const char *name = drain_mode == BM_DRAIN_OVERFLOW ? "overflow" : drain_mode == BM_DRAIN_OPEN ? "open" : "manual";
+        const char *name = drain_mode == BM_DRAIN_OVERFLOW ? "overflow" : drain_mode == BM_DRAIN_OPEN ? "open" :
+                           drain_mode == BM_DRAIN_SOIL ? "soil" : "manual";
         mux_fx_save_key(m, "fx-drain", name);
     }
     m->dirty = true;

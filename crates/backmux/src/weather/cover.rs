@@ -26,6 +26,12 @@ impl Pool {
         self.fx_tone.resize(n, 0);
         self.foam_energy.resize(n, 0.);
 
+        if self.first >= self.h && self.parcels.is_empty() {
+            self.cover.fill(0);
+            self.foam.fill(0);
+            self.sub_depth.fill(0);
+            return self.view();
+        }
         let mut space = 0.;
         let mut water = false;
         for (i, cell) in self.cover.iter_mut().enumerate() {
@@ -106,6 +112,10 @@ impl Pool {
             self.sub_depth[i] = ((sum + weight / 2) / weight).min(255) as u8;
         }
 
+        self.view()
+    }
+
+    fn view(&self) -> Water {
         Water {
             depth: self.depth.as_ptr(),
             cover: self.cover.as_ptr(),

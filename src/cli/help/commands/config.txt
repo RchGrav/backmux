@@ -13,7 +13,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
-          fx-drain manual|overflow|open, fx-life on|off,
+          fx-drain manual|overflow|open|soil, fx-life on|off,
           fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
@@ -64,7 +64,7 @@ with status 1 and describes the default.
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
-          fx-drain manual|overflow|open, fx-life on|off,
+          fx-drain manual|overflow|open|soil, fx-life on|off,
           fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
 
 Change your defaults
@@ -235,12 +235,13 @@ with status 1 and describes the default.
     Water collects on letters and spills off their edges. Punctuation
     and bars can drip. Set porous to start seepage immediately.
 
-  fx-drain manual|overflow|open
+  fx-drain manual|overflow|open|soil
     Set how floor outlets drain standing water. Set manual to drain only
     while DRAIN is open on the bottom bar. Backmux uses manual when
     fx-drain is unset. Set overflow to drain automatically when water
-    rises past one third of the basin height. Set open to drain water
-    continuously.
+    rises above 28% of the basin height. Set open to drain water
+    continuously. Set soil to absorb light rain and let puddles form
+    during heavier rain. Inhabitants adds grass and crickets on soil.
 
   fx-life on|off
     Show wildlife inhabitants in weather and screen effects while fx

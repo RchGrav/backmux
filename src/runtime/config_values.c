@@ -26,7 +26,7 @@ const char backmux_config_usage[] =
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,\n"
     "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
-    "          fx-drain manual|overflow|open, fx-life on|off,\n"
+    "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
     "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
     "          record-compositor on|off\n";
 
@@ -288,8 +288,9 @@ static int parse_fx_flow_value(int argc, char **argv, char *out, size_t n, FILE 
 }
 
 static int parse_fx_drain_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
-    if (argc != 1 || (strcmp(argv[0], "manual") && strcmp(argv[0], "overflow") && strcmp(argv[0], "open"))) {
-        fprintf(diagnostics, "backmux: error: fx-drain is manual, overflow or open\n");
+    if (argc != 1 || (strcmp(argv[0], "manual") && strcmp(argv[0], "overflow") && strcmp(argv[0], "open") &&
+                      strcmp(argv[0], "soil"))) {
+        fprintf(diagnostics, "backmux: error: fx-drain is manual, overflow, open or soil\n");
         return -1;
     }
     snprintf(out, n, "%s", argv[0]);

@@ -29,14 +29,22 @@ Text retains its glyph and shows depth through its background.
 
 The water balance for a running storm is
 
-    emitted = airborne + runoff in flight + stored + drained + overflow
+    emitted = airborne + runoff in flight + stored + absorbed + drained + overflow
 
 Runoff divides into droplets that follow curved paths under gravity and wind.
 Each droplet holds its share until it lands. Only settled water contributes to pool depth.
 The solver carries fractional depth through flow, seepage and resizing.
 It reconciles the samples against a double-precision volume each step and carries sub-sample roundoff forward.
 Water above the available capacity spills out, including after a resize.
-Only the outlets remove water from an unsaturated viewport.
+Manual retains water until you open DRAIN. Soil adds infiltration at the floor.
+Each half-column takes up to 0.018 dots per step when dry and 0.006 when saturated.
+Light rain averages 0.0044 dots per half-column per step. Torrential rain averages 0.022.
+The difference determines whether puddles shrink or grow. These are simulation units.
+
+To see the ground, select Storm, Light, Soil and Inhabitants in the Effects menu.
+Grass bends with wind and impacts. Crickets hop in dim light and shelter in heavier rain
+or on saturated ground. These are atmospheric details. Water absorption continues
+with Inhabitants off.
 Hiding a zone pauses its clock. Clearing the simulation ends its budget.
 
 The default flow crosses pane dividers. Per pane seals them.

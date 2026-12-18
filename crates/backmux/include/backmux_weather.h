@@ -6,7 +6,7 @@
 enum bm_air { BM_NORMAL, BM_FOG, BM_HAZE, BM_SMOKE, BM_DUST_AIR, BM_HEAT, BM_COLD, BM_BLIZZARD,
               BM_ICE, BM_SLEET, BM_TORNADO, BM_HURRICANE, BM_TROPICAL, BM_WIND };
 enum bm_flow_mode { BM_FLOW_ZONE = 0, BM_FLOW_PANE = 1, BM_FLOW_POROUS = 2 };
-enum bm_drain_mode { BM_DRAIN_MANUAL = 0, BM_DRAIN_OVERFLOW = 1, BM_DRAIN_OPEN = 2 };
+enum bm_drain_mode { BM_DRAIN_MANUAL = 0, BM_DRAIN_OVERFLOW = 1, BM_DRAIN_OPEN = 2, BM_DRAIN_SOIL = 3 };
 
 /* Names and labels are static. The parser borrows a non-null C string. */
 enum { BM_RAIN_BANDS, BM_RAIN_REPORT };
@@ -59,6 +59,8 @@ enum bm_water_fx {
     BM_WFX_FISH = 3,
     BM_WFX_FOWL = 4,
     BM_WFX_ICE = 5,
+    BM_WFX_GRASS = 6,
+    BM_WFX_CRICKET = 7,
 };
 struct bm_water {
     const float *depth;
@@ -73,7 +75,9 @@ double bm_pool_volume(const struct bm_pool *);
 bool bm_pool_has_water(const struct bm_pool *);
 struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet);
 struct bm_pool *bm_pool_create(void);
-void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool life, float wind, int air);
+void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool life, float wind, int air,
+                       float light, float rain);
+double bm_pool_absorbed(const struct bm_pool *);
 /* The solver borrows and updates the obstacle mask before each step.
  * 0 open, 1 text, 2 layout wall, 3 punctuation, 4 reversed or box glyph. */
 void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count);
