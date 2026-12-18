@@ -59,10 +59,26 @@ static void copy_to_system_clipboard(const char *data, size_t len) {
     const char *xdisplay = getenv("DISPLAY");
     const char *wsl = getenv("WSL_DISTRO_NAME");
     if (!wsl || !*wsl) wsl = getenv("WSL_INTEROP");
-    char paths[5][BACKMUX_PATH_MAX];
-    char *argv[5][4] = {{0}};
+    char paths[6][BACKMUX_PATH_MAX];
+    char *argv[6][6] = {{0}};
     int ncmds = 0;
     if (wsl && *wsl && !getenv("BACKMUX_TEST_CLIPBOARD")) {
+        /* clip.exe interprets UTF-8 as the console code page. Windows
+         * PowerShell can read the pipe explicitly as UTF-8. The selection
+         * stays on stdin, including any quotes or shell syntax. */
+        const char *ps = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+        size_t ascii = 0;
+        while (ascii < len && (unsigned char)data[ascii] < 128) ascii++;
+        if (ascii < len && access(ps, X_OK) == 0) {
+            snprintf(paths[ncmds], sizeof(paths[0]), "%s", ps);
+            argv[ncmds][0] = "powershell.exe";
+            argv[ncmds][1] = "-NoProfile";
+            argv[ncmds][2] = "-NonInteractive";
+            argv[ncmds][3] = "-Command";
+            argv[ncmds][4] = "$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.UTF8Encoding]::new($false); "
+                             "Set-Clipboard -Value ([Console]::In.ReadToEnd())";
+            ncmds++;
+        }
         if (backmux_find_binary_path("clip.exe", paths[ncmds], sizeof(paths[0])) == 0) {
             argv[ncmds][0] = "clip.exe";
             ncmds++;
@@ -76,17 +92,17 @@ static void copy_to_system_clipboard(const char *data, size_t len) {
         argv[ncmds][0] = "pbcopy";
         ncmds++;
     }
-    if (wayland && *wayland && ncmds < 5 && backmux_find_binary_path("wl-copy", paths[ncmds], sizeof(paths[0])) == 0) {
+    if (wayland && *wayland && ncmds < 6 && backmux_find_binary_path("wl-copy", paths[ncmds], sizeof(paths[0])) == 0) {
         argv[ncmds][0] = "wl-copy";
         ncmds++;
     }
-    if (xdisplay && *xdisplay && ncmds < 5 && backmux_find_binary_path("xclip", paths[ncmds], sizeof(paths[0])) == 0) {
+    if (xdisplay && *xdisplay && ncmds < 6 && backmux_find_binary_path("xclip", paths[ncmds], sizeof(paths[0])) == 0) {
         argv[ncmds][0] = "xclip";
         argv[ncmds][1] = "-selection";
         argv[ncmds][2] = "clipboard";
         ncmds++;
     }
-    if (xdisplay && *xdisplay && ncmds < 5 && backmux_find_binary_path("xsel", paths[ncmds], sizeof(paths[0])) == 0) {
+    if (xdisplay && *xdisplay && ncmds < 6 && backmux_find_binary_path("xsel", paths[ncmds], sizeof(paths[0])) == 0) {
         argv[ncmds][0] = "xsel";
         argv[ncmds][1] = "--clipboard";
         argv[ncmds][2] = "--input";
