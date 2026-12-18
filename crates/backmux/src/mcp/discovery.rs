@@ -29,10 +29,11 @@ pub(super) fn tools_for(config: &crate::api::Config) -> Vec<Value> {
     vec![
         json!({
             "name": "backmux_catalog",
-            "description": "List actions in a group. Omit group for tasks, session identity and registered servers.",
+            "description": "Search available actions with query or list a group. Omit both for tasks, session identity and registered servers.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "query":{"type":"string","minLength":1,"maxLength":256,"description":"Match all words in the group, name, description or input field names."},
                     "group":{"type":"string"}, "machine":{"type":"string","description":"Registered machine name."},
                     "tag": { "type": "string", "description": "Optional tag filter for MCP servers." }
                 }

@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::OnceLock};
 pub const BMUX_CATALOG: &[(&str, &str)] = &[
     (
         "bmux.help",
-        "List methods or describe one method and its arguments.",
+        "List or search methods, or describe one method and its arguments.",
     ),
     (
         "bmux.agents.list",
@@ -243,6 +243,33 @@ pub(super) fn describe(config: &Config, name: &str) -> Result<Value, Error> {
     Ok(spec)
 }
 
+pub(super) fn list(config: &Config, args: &Value) -> Value {
+    let query = catalog::Query::new(args);
+    let mut rows = Vec::new();
+    for &(name, description) in BMUX_CATALOG {
+        if let Ok(mut spec) = describe(config, name) {
+            // Session aliases have a short listing and a canonical description.
+            if name.starts_with("bmux.sessions.") && args.get("query").is_some() {
+                spec["description"] = json!(format!(
+                    "{} {description}",
+                    spec["description"].as_str().unwrap()
+                ));
+            }
+            if query.matches(&spec) {
+                rows.push(json!([name, description]));
+            }
+        }
+    }
+    for name in client_actions() {
+        if let Ok(spec) = describe(config, name) {
+            if query.matches(&spec) {
+                rows.push(json!([name, spec["description"]]));
+            }
+        }
+    }
+    Value::Array(rows)
+}
+
 fn definition_for(config: &Config, name: &str) -> Result<Value, Error> {
     if client_action(name) {
         return config.json_action(name);
@@ -290,7 +317,14 @@ fn definition(method: &str) -> (Value, Value, &'static str) {
     let empty = |returns| (object(&[], json!({})), json!({}), returns);
     match method {
         "bmux.help" => (
-            object(&[], json!({"method":text})),
+            {
+                let mut schema = object(
+                    &[],
+                    json!({"method":text,"query":{"type":"string","minLength":1,"maxLength":256,"description":"Match all words in the group, name, description or input field names."}}),
+                );
+                schema["not"] = json!({"required":["method","query"]});
+                schema
+            },
             json!({"method":"bmux.sessions.changes"}),
             "catalog or method description",
         ),

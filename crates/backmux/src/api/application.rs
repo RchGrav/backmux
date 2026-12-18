@@ -228,15 +228,7 @@ impl Application {
         Ok(match method {
             "bmux.help" => match args["method"].as_str() {
                 Some(name) => services::describe(&self.config, name).map_err(|e| e.to_string())?,
-                None => {
-                    let mut methods = json!(BMUX_CATALOG);
-                    for name in services::client_actions() {
-                        if let Ok(action) = services::describe(&self.config, name) {
-                            methods.as_array_mut().unwrap().push(json!([name, action["description"]]));
-                        }
-                    }
-                    methods
-                }
+                None => services::list(&self.config, &args),
             },
             "bmux.agents.list" => json!(crate::bmux::agents(&evaluation::entries()?, search)),
             "bmux.agents.inspect" => {

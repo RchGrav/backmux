@@ -103,7 +103,8 @@ impl Catalog {
         let actions = if let Some(name) = args["method"].as_str() {
             vec![self.0.get(name).ok_or_else(denied)?]
         } else {
-            self.0.values().collect()
+            let query = super::super::catalog::Query::new(args);
+            self.0.values().filter(|spec| query.matches(spec)).collect()
         };
         Ok(Reply::ok(
             json!({"actions":actions,"max_calls":super::MAX_CALLS}),

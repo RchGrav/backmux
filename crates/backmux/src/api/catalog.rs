@@ -1,5 +1,7 @@
 //! The broker uses the same action definitions for discovery and validation.
 mod links;
+mod query;
+pub(super) use query::Query;
 pub(crate) use super::validation::valid;
 use super::{Config, Error};
 use serde_json::{json, Value};

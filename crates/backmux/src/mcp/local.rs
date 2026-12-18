@@ -19,7 +19,7 @@ pub(super) fn invalid(message: impl Into<String>) -> McpError {
 
 pub(super) fn index(config: &Config) -> String {
     let groups = config.groups();
-    format!("Groups: {}\nUse backmux_catalog with group for actions. Use backmux_describe with target backmux and action for an example.",groups.join(", "))
+    format!("Groups: {}\nUse backmux_catalog with group or query to find actions. Use backmux_describe with target backmux and action for an example.",groups.join(", "))
 }
 
 impl McpServer {
