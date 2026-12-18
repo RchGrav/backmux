@@ -13,6 +13,8 @@ pub(super) const WFX_BUBBLE: u8 = 2;
 pub(super) const WFX_FISH: u8 = 3;
 pub(super) const WFX_FOWL: u8 = 4;
 pub(super) const WFX_ICE: u8 = 5;
+pub(super) const WFX_FROG: u8 = 6;
+pub(super) const WFX_BOAT: u8 = 7;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Parcel {

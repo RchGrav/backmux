@@ -44,6 +44,8 @@ enum bm_water_fx {
     BM_WFX_FISH = 3,
     BM_WFX_FOWL = 4,
     BM_WFX_ICE = 5,
+    BM_WFX_FROG = 6,
+    BM_WFX_BOAT = 7,
 };
 struct bm_water {
     const float *depth;
@@ -97,6 +99,9 @@ enum bm_cell_kind {
     BM_CELL_DUST_MOTE = 9,
     BM_CELL_FUNNEL = 10,
     BM_CELL_CRICKET = 11,
+    BM_CELL_CARDINAL = 12,
+    BM_CELL_OWL = 13,
+    BM_CELL_SNAIL = 14,
 };
 enum bm_cell_tint {
     BM_TINT_SKY = 0,

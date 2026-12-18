@@ -19,6 +19,7 @@ mod permeation;
 mod pressure;
 mod resize;
 mod scene;
+mod surprises;
 mod waterfall;
 
 const FULL: f32 = 4.0;
@@ -85,6 +86,8 @@ pub struct Pool {
     bubbles: Vec<waterfall::Bubble>,
     fish: Vec<aquatic::Fish>,
     fowl: aquatic::Waterfowl,
+    frog: surprises::Frog,
+    boat: surprises::PaperBoat,
     active_drains: Vec<outlet::DrainSite>,
     vortex: outlet::Vortex,
     cavit_submerged: Vec<u8>,
@@ -133,6 +136,8 @@ impl Default for Pool {
             bubbles: Vec::new(),
             fish: Vec::new(),
             fowl: aquatic::Waterfowl::default(),
+            frog: surprises::Frog::default(),
+            boat: surprises::PaperBoat::default(),
             active_drains: Vec::new(),
             vortex: outlet::Vortex::default(),
             cavit_submerged: Vec::new(),

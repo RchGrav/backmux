@@ -5,6 +5,8 @@ mod air;
 mod boids;
 mod catalog;
 mod daylight;
+mod visitors;
+mod visitors_step;
 mod wildlife;
 use super::local::Sky;
 
