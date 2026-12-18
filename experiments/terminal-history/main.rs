@@ -2,6 +2,7 @@
 mod address;
 mod color;
 mod glyphs;
+mod playback;
 use address::Grid;
 use th::rec::recorder::{CellIn, Recorder};
 
@@ -69,7 +70,7 @@ impl Model {
 }
 
 // Check every mutation in arrival order, including changes that cancel within a beat.
-fn verify(m: &Model, expected: &[(u32, u8)]) {
+fn verify(m: &Model, expected: &[(u32, u8)]) -> Vec<(u32, u8)> {
     let mut cells = vec![0; m.cells.len()];
     let mut cursor = Cursor::Cell(0);
     let mut log = vec![];
@@ -99,6 +100,7 @@ fn verify(m: &Model, expected: &[(u32, u8)]) {
         cells[i as usize] ^= delta;
     }
     assert!(cells.iter().all(|v| *v == 0));
+    mutations
 }
 
 fn ascii(c: u8) -> u8 {
@@ -190,4 +192,5 @@ fn main() {
     spinner();
     glyphs::run();
     color::run();
+    playback::run();
 }
