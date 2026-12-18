@@ -58,6 +58,10 @@ pub enum Frame {
         args: Value,
     },
     Return(Value),
+    ReturnAndPauseBefore {
+        value: Value,
+        method: String,
+    },
     Done {
         value: Value,
         stdout: String,
@@ -206,7 +210,10 @@ impl Runner<'_> {
         mut requests: Requests,
     ) -> Result<Reply, Reply> {
         let revision = self.config.vault_revision()?;
-        let (catalog, mut calls, mut next) = match name {
+        let after = args["pause_after_requests"].as_str();
+        let mut pause = args["pause_before"].as_str();
+        let mut original_store = None;
+        let (mut catalog, mut calls, mut next) = match name {
             "script.catalog" => {
                 return Catalog::new(self.config, &Value::Null, &[])?.describe(args)
             }
@@ -232,7 +239,17 @@ impl Runner<'_> {
                 let ids = requests.keys().cloned().collect::<Vec<_>>();
                 let catalog = Catalog::new(self.config, &args["allow"], &ids)?;
 
-                if args.get("pause_before").is_some() {
+                if let Some(method) = after {
+                    if requests.is_empty()
+                        || requests.len() >= MAX_CALLS
+                        || !catalog.methods().iter().any(|m| m == method)
+                    {
+                        return Err(Reply::fail("invalid_checkpoint",
+                            "Allow the pending read and leave one call available after the requests.", "script"));
+                    }
+                    original_store = Some(Store::open(self.config)?);
+                }
+                if pause.is_some() || after.is_some() {
                     if let Some(mask) = self.masker {
                         let mut masked = args.clone();
                         mask_json_value(&mut masked, mask);
@@ -245,7 +262,7 @@ impl Runner<'_> {
                     source: args["source"].as_str().unwrap().into(),
                     inputs: args.get("inputs").cloned().unwrap_or_else(|| json!({})),
                     methods: catalog.methods(),
-                    pause_before: args["pause_before"].as_str().map(str::to_owned),
+                    pause_before: pause.map(str::to_owned),
                 };
                 (catalog, vec![], start)
             }
@@ -257,7 +274,6 @@ impl Runner<'_> {
                 ))
             }
         };
-        let can_submit = !requests.is_empty();
         let mut worker = Interpreter::start()?;
         let result = loop {
             let reply = worker.exchange(self, next)?;
@@ -279,7 +295,8 @@ impl Runner<'_> {
                     call_id,
                 } => {
                     catalog.validate(self.config, &method, &args)?;
-                    if can_submit
+                    if !requests.is_empty()
+                        || pause != Some(method.as_str())
                         || calls.len() >= MAX_CALLS
                         || !(matches!(
                             method.as_str(),
@@ -297,6 +314,16 @@ impl Runner<'_> {
                     }
                     let store = Store::open(self.config)?;
                     revision.check(self.config)?;
+                    if original_store
+                        .as_ref()
+                        .is_some_and(|original| original != &store)
+                    {
+                        return Err(Reply::fail(
+                            "checkpoint_denied",
+                            "The caller or project changed during the script. Check request.read.",
+                            "script",
+                        ));
+                    }
                     let saved = Saved {
                         methods: catalog.methods(),
                         calls,
@@ -374,8 +401,23 @@ impl Runner<'_> {
                         reply.body["script"] = json!({"method":method,"call":calls.len()+1});
                         break Err(reply);
                     }
+                    let mut pause_on_return = None;
+                    if method == "request.submit" {
+                        catalog.spent(args["id"].as_str().unwrap());
+                        if requests.is_empty() {
+                            pause = after;
+                            pause_on_return = after;
+                        }
+                    }
                     calls.push(method);
-                    next = Frame::Return(reply.body["data"].take());
+                    let value = reply.body["data"].take();
+                    next = match pause_on_return {
+                        Some(read) => Frame::ReturnAndPauseBefore {
+                            value,
+                            method: read.to_owned(),
+                        },
+                        None => Frame::Return(value),
+                    };
                 }
                 _ => {
                     break Err(Reply::fail(

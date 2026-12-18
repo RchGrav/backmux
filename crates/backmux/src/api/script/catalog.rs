@@ -95,6 +95,21 @@ impl Catalog {
         Ok(Self(specs))
     }
 
+    /// Remove spent grants from both dispatch and discovery. Once empty,
+    /// the remaining method set can be reopened as a read-only catalog.
+    pub fn spent(&mut self, id: &str) {
+        let spec = self.0.get_mut("request.submit").unwrap();
+        let ids = spec["inputSchema"]["properties"]["id"]["enum"]
+            .as_array_mut()
+            .unwrap();
+        ids.retain(|item| item != id);
+        if let Some(next) = ids.first().cloned() {
+            spec["example"]["id"] = next;
+        } else {
+            self.0.remove("request.submit");
+        }
+    }
+
     pub fn methods(&self) -> Vec<String> {
         self.0.keys().cloned().collect()
     }

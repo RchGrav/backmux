@@ -135,6 +135,65 @@ def scripts(host):
     assert cli_result["value"]["exit_code"] == 19 and output.read_text() == "script\nscript\n"
 
 
+def continuation(host):
+    output = Path.cwd() / "checkpoint-launches"
+    grants = [request("process.launch", mode="job", argv=[
+        "sh", "-c", 'echo "$1" >> "$2"; exit "$1"', "sh", str(status), str(output)])
+        for status in (17, 31)]
+    keys = [r["id"] for r in grants]
+    args = dict(requests=grants, inputs={"ids":keys}, pause_after_requests="wait",
+                allow=["request.submit", "script.catalog", "wait"])
+    source = """
+first = request.submit(id=inputs["ids"][0])
+first_exit = wait(target=first["execution"], when={"timeout_ms": 5000})["exit_code"]
+remaining = script.catalog(method="request.submit")["actions"][0]["inputSchema"]["properties"]["id"]["enum"]
+second = request.submit(id=inputs["ids"][1])
+print("submitted")
+last = wait(target=second["execution"], when={"timeout_ms": 5000})
+[first_exit, remaining, last, script.catalog()["actions"]]
+"""
+    host.invalid(action="script.run", arguments=dict(source=source, pause_after_requests="wait"))
+    host.invalid(action="script.run", arguments=dict(args, source=source, pause_before="wait"))
+    host.invalid(action="script.run", arguments=dict(args, source=source, pause_after_requests="request.submit"))
+    host.action("script.run", **dict(args, source=source, allow=["request.submit"]), expect="error")
+    assert not output.exists()
+    saved = local("script.run", source=source, **args)
+    assert saved["pending"] == "wait", saved
+    assert saved["calls"] == ["request.submit", "wait", "script.catalog", "request.submit"]
+    receipt = local("request.read", id=keys[1])["result"]["data"]
+    # Each CLI call opens a fresh host. Repeat the observation and verify
+    # that neither launch nor the print runs again.
+    for _ in range(2):
+        resumed = local("script.resume", checkpoint=saved["checkpoint"])
+        original, ids, result, allowed = resumed["value"]
+        assert original == 17 and ids == [keys[1]]
+        assert resumed["calls"] == saved["calls"] + ["wait", "script.catalog"]
+        assert resumed["stdout"] == "submitted\n"
+        assert result["exit_code"] == 31 and result["execution"] == receipt["execution"]
+        assert {a["name"] for a in allowed} == {"script.catalog", "wait"}
+        assert output.read_text() == "17\n31\n"
+    local("script.discard", checkpoint=saved["checkpoint"])
+
+    # A retained Python binding cannot restore permission to submit.
+    item = request("process.launch", mode="job", argv=["true"])
+    code = """
+submit = request.submit
+job = submit(id=inputs["key"])
+wait(target=job["execution"])
+submit(id=inputs["key"])
+"""
+    job = host.action("script.run", source=code, requests=[item], pause_after_requests="wait",
+                      inputs={"key":item["id"]}, background=True, expect="accepted")
+    paused = host.follow(job["data"]["id"])["data"]
+    fresh = Client("--broker")
+    try:
+        denied = fresh.action("script.resume", checkpoint=paused["checkpoint"], expect="error")
+        assert denied["error"]["code"] == "access_denied", denied
+        fresh.action("script.discard", checkpoint=paused["checkpoint"])
+    finally:
+        fresh.close()
+
+
 def terminal(host):
     fixture = Path(__file__).with_name("mcp_terminal.py").resolve()
     log = Path.cwd() / "input"
@@ -182,6 +241,26 @@ def terminal(host):
     assert saved["status"] == "ok" and saved["data"]["delivery"] == "sent"
     replay = host.action("script.run", expect="error", **script)
     assert replay["error"]["code"] == "already_submitted", replay
+    switch = request("step", target=target, events=[{"text":"switch"}, {"key":"Enter"}],
+                     when={"match":"primary frame", "timeout_ms":5000})
+    switch["execution"] = execution
+    code = """
+before = process.observe(target=inputs["target"])
+sent = request.submit(id=inputs["id"])
+delivery = request.read(id=inputs["id"])["result"]
+screen = peek(target=inputs["target"], format="text")
+[before["execution"], sent["delivery"], delivery["data"]["delivery"], screen["text"]]
+"""
+    paused = local("script.run", source=code, pause_after_requests="request.read",
+                   requests=[switch], inputs={"id": switch["id"], "target":target})
+    assert paused["calls"] == ["process.observe", "request.submit"]
+    for _ in range(2):
+        resumed = local("script.resume", checkpoint=paused["checkpoint"])
+        original, sent, recovered, screen = resumed["value"]
+        assert original == execution and sent == recovered == "sent"
+        assert screen == host.action("peek", target=target, format="text")["data"]["text"]
+        assert "primary frame" in screen and log.read_bytes() == b"first\rsecond\rswitch\r"
+    local("script.discard", checkpoint=paused["checkpoint"])
     # Lose the submitting host after delivery but before the wait completes.
     step["id"] = secrets.token_hex(16)
     step["arguments"].update(events=[{"text": "armed"}, {"key": "Enter"}],
@@ -198,7 +277,7 @@ def terminal(host):
     assert duplicate["error"]["code"] == "already_submitted"
     host.action("step", target=target, events=[{"text": "done"}, {"key": "Enter"}],
                 when={"exit": True, "timeout_ms": 5000})
-    assert log.read_bytes() == b"first\rsecond\rarmed\rdone\r"
+    assert log.read_bytes() == b"first\rsecond\rswitch\rarmed\rdone\r"
     marker, = Path.home().rglob(step["id"])
     for file in marker.parent.iterdir():
         raw = file.read_bytes()
@@ -212,6 +291,7 @@ launch()
 client = Client("--broker")
 try:
     scripts(client)
+    continuation(client)
     messages(client)
     terminal(client)
 finally:
