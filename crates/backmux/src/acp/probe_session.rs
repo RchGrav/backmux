@@ -18,6 +18,7 @@ use std::{
 #[derive(PartialEq)]
 pub(crate) enum Scope {
     History,
+    Provider,
     IsolatedTest,
 }
 
@@ -49,6 +50,7 @@ impl Session {
     pub fn initialize(&mut self, timeout: u64) -> Result<Value, String> {
         let name = match self.scope {
             Scope::History => "backmux-history",
+            Scope::Provider => "backmux-provider-check",
             Scope::IsolatedTest => "backmux-evaluation",
         };
         let deadline = Instant::now() + Duration::from_secs(timeout);

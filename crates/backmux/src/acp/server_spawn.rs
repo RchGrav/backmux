@@ -159,6 +159,9 @@ fn spawn_agent_process(
         if let Some(dir) = &config.cwd {
             local.current_dir(dir);
         }
+        if config.command.first().is_some_and(|v| v == super::auth::KEY) {
+            super::provider_setup::clear_inherited(&mut local);
+        }
         for (k, v) in env_pairs {
             local.env(k, v);
         }
@@ -250,12 +253,7 @@ pub(crate) fn run_with_credentials(
                 }
                 login = Some(choice.clone());
             } else {
-                let cline = config.harness.as_deref() == Some("cline")
-                    && super::provider_keys::direct("cline").any(|k| k.provider == choice)
-                    && refs.first().is_some_and(|r| r.starts_with("CLINE_API_KEY="));
-                if refs.len() != 1 || !(choice == "env" || cline) {
-                    return Err(invalid());
-                }
+                if refs.len() != 1 { return Err(invalid()); }
                 direct_provider = Some(choice);
             }
         }
@@ -276,10 +274,8 @@ pub(crate) fn run_with_credentials(
         let home = super::registry::resolve_home_dir().map_err(AcpError::Protocol)?;
         argv = super::auth::installed_argv(config.harness.as_deref().unwrap_or(""), &home, &argv)
             .ok_or_else(|| AcpError::Protocol("Prepare the installed adapter before signing in.".into()))?;
-        if let Some(provider) = direct_provider.filter(|p| *p != "env") {
-            env_pairs.push(("CLINE_PROVIDER".into(), provider.clone()));
-        }
     }
+    let mut provider = None;
     for mapping in refs {
         let (key, name) = mapping
             .split_once('=')
@@ -295,10 +291,11 @@ pub(crate) fn run_with_credentials(
         let value = vault
             .and_then(|v| v.get(name))
             .ok_or_else(|| AcpError::Protocol(format!("No vault credential for {key}.")))?;
-        if direct_provider.is_some() {
-            if let Some(binding) = super::provider_keys::by_name(name) {
-                super::provider_keys::check_prefix(binding, value).map_err(AcpError::Protocol)?;
-            }
+        if let Some(token) = direct_provider {
+            provider = Some(super::provider_setup::Setup::resolve(
+                config.harness.as_deref().unwrap_or(""), token, key, name, value, &mut env_pairs,
+            )?);
+            continue;
         }
         env_pairs.retain(|(var, _)| var != key);
         env_pairs.push((key.to_owned(), value.to_owned()));
@@ -468,7 +465,7 @@ pub(crate) fn run_with_credentials(
         event_log,
         masker,
         opts,
-        super::server::Startup { gateway: monitor, login },
+        super::server::Startup { gateway: monitor, login, provider },
     );
     #[cfg(unix)]
     drop(sig_guard);

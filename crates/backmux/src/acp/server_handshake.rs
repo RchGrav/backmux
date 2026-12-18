@@ -160,6 +160,7 @@ fn send_rpc<R: BufRead, W: Write>(
     let mut logged = val.clone();
     if let Some(params) = logged["params"].as_object_mut() {
         params.remove("systemPrompt");
+        params.remove("headers");
     }
     event_log.append(EventDir::C2a, logged)?;
     write_line(agent_out, &val)?;
@@ -187,6 +188,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     custom: Option<&str>,
     role: Option<&str>,
     login: Option<&str>,
+    provider: Option<&super::provider_setup::Setup>,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
     let mut requests = Requests {
@@ -229,6 +231,17 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     };
     let support = super::lifecycle::Support::from_init(&init_result).map_err(AcpError::Protocol)?;
     let protocol_version = support.version;
+    if let Some(setup) = provider {
+        setup.configure(&init_result, |method, params| {
+            send_rpc(agent_in, agent_out, event_log, masker, &mut requests, method, params)
+        })?;
+    }
+    let select = |result: &mut Value, input: &mut R, output: &mut W, log: &mut EventLog, req: &mut Requests| {
+        if let Some(setup) = provider {
+            setup.select(result, |method, params| send_rpc(input, output, log, masker, req, method, params))?;
+        }
+        Ok::<_, AcpError>(())
+    };
     // A login can be connection-scoped. Use the same connection for
     // session/new and never repeat an interactive login on recovery.
     if let Some(id) = login.filter(|_| prev_session.is_none()) {
@@ -277,7 +290,11 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
                 method,
                 params_val,
             ) {
-                Ok(res) => {
+                Ok(mut res) => {
+                    if provider.is_some() {
+                        res["sessionId"] = json!(old_sid);
+                        select(&mut res, agent_in, agent_out, event_log, &mut requests)?;
+                    }
                     return Ok(HandshakeResult {
                         init_result,
                         protocol_version,
@@ -304,7 +321,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             mcp_servers: mcp_servers.clone(),
             system_prompt: system_prompt.clone(),
         };
-        let session_result = send_rpc(
+        let mut session_result = send_rpc(
             agent_in,
             agent_out,
             event_log,
@@ -313,6 +330,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             "session/new",
             serde_json::to_value(new_params).map_err(|e| AcpError::Json(e.to_string()))?,
         )?;
+        select(&mut session_result, agent_in, agent_out, event_log, &mut requests)?;
         let new_sid = session_result
             .get("sessionId")
             .and_then(Value::as_str)
@@ -344,7 +362,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         mcp_servers: mcp_servers.clone(),
         system_prompt: system_prompt.clone(),
     };
-    let session_result = send_rpc(
+    let mut session_result = send_rpc(
         agent_in,
         agent_out,
         event_log,
@@ -353,6 +371,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         "session/new",
         serde_json::to_value(new_params).map_err(|e| AcpError::Json(e.to_string()))?,
     )?;
+    select(&mut session_result, agent_in, agent_out, event_log, &mut requests)?;
     let session_id = session_result
         .get("sessionId")
         .and_then(Value::as_str)
@@ -394,7 +413,7 @@ mod login_tests {
         let mut out = Vec::new();
         let result = run_initial_handshake(
             &mut input.as_bytes(), &mut out, &mut log, &masker, None, None,
-            "abcdef123456", "/tmp", None, None, Some("chosen"),
+            "abcdef123456", "/tmp", None, None, Some("chosen"), None,
         );
         assert_eq!(result.is_ok(), ok, "{:?}", result.err());
         String::from_utf8(out).unwrap().lines()

@@ -276,6 +276,19 @@ fn inspect(probe: &mut Probe<'_>, login_only: bool) -> SignInState {
         r.logout = super::auth::logout_method(init_res, support.version);
         r.methods = auth_methods.iter().map(|m| m.name.clone()).collect();
         r.choices.clone_from(&auth_methods);
+        if !login_only && super::provider_setup::advertised(init_res) {
+            r.discovered = true;
+            let id = next_id;
+            next_id += 1;
+            let req = json!({"jsonrpc":"2.0","id":id,"method":"providers/list","params":{}});
+            if write_rpc(&mut stdin, &req).is_ok() {
+                if let Ok(resp) = read_response_for_id(stdout_fd, &mut buf, id, deadline, cancel) {
+                    if resp.get("error").is_none() {
+                        r.bindings = super::provider_setup::discover(&resp["result"]);
+                    }
+                }
+            }
+        }
     }
     if login_only {
         drop(stdin);

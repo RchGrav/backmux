@@ -215,6 +215,7 @@ where
 pub(super) struct Startup {
     pub gateway: Option<crate::bmux::gateway::monitor::Monitor>,
     pub login: Option<String>,
+    pub provider: Option<super::provider_setup::Setup>,
 }
 
 pub(super) fn run_with_startup<R, W>(
@@ -269,6 +270,7 @@ where
             hs_prompt.as_deref(),
             hs_role.as_deref(),
             startup.login.as_deref(),
+            startup.provider.as_ref(),
         ) {
             Ok(hs) => {
                 *hs_slot_bg.lock().unwrap_or_else(|e| e.into_inner()) =

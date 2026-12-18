@@ -149,6 +149,7 @@ pub fn spawn_probe(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    crate::acp::provider_setup::clear_inherited(&mut cmd);
     for (k, v) in env {
         cmd.env(k, v);
     }

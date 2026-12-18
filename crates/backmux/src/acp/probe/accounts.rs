@@ -2,7 +2,6 @@
 use super::{probe_timeout, run_probe, CancelPipe, SignInState};
 use crate::acp::{
     discover::{is_package_runner_argv, open_store_vault},
-    harnesses::find_harness,
     auth::installed_argv,
     registry::{AgentAvailability, AgentEntry, InstallSource},
 };
@@ -41,6 +40,10 @@ pub struct AccountReport {
     pub accounts: Vec<Account>,
     pub methods: Vec<String>,
     // Only the local picker needs command arguments and method IDs.
+    #[serde(skip)]
+    pub(crate) bindings: Vec<crate::acp::provider_setup::Binding>,
+    #[serde(skip)]
+    pub(crate) discovered: bool,
     #[serde(skip)]
     pub(crate) choices: Vec<super::AuthMethodInfo>,
 }
@@ -103,9 +106,7 @@ pub fn agent_accounts(
         return report;
     }
     let mut env = env.clone();
-    if let Some(spec) = find_harness(&entry.agent.id) {
-        env.extend(spec.resolve_env(vault.as_ref()));
-    }
+    env.retain(|(k,_)| !crate::acp::provider_setup::private_env(k));
     let state = run_probe(
         &argv,
         &env,
@@ -129,6 +130,9 @@ pub fn agent_accounts(
         SignInState::TimedOut => AccountState::TimedOut,
         _ => AccountState::Failed,
     };
+    if !report.discovered && report.supported.is_some() {
+        report.bindings = crate::acp::provider_setup::fallback(&entry.agent.id);
+    }
     report.choices.retain_mut(|m| {
         let unchanged = |s: &str| {
             !s.chars().any(char::is_control)

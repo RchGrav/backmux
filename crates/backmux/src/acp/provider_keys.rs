@@ -23,7 +23,7 @@ impl Key {
 
 // The shared variables below are present in the OpenCode provider catalog,
 // Pi's env-api-keys and the corresponding Cline 3 provider definitions.
-const KEYS: &[Key] = &[
+pub(crate) const KEYS: &[Key] = &[
     Key { provider:"openrouter", label:"OpenRouter", variable:"OPENROUTER_API_KEY", legacy:"openrouter" },
     Key { provider:"venice", label:"Venice", variable:"VENICE_API_KEY", legacy:"venice" },
     Key { provider:"anthropic", label:"Anthropic", variable:"ANTHROPIC_API_KEY", legacy:"anthropic-api-key" },

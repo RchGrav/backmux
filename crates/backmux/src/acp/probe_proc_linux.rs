@@ -75,6 +75,7 @@ fn resolve_executable(program: &str, path_override: Option<&OsStr>) -> io::Resul
 
 fn build_envp(overrides: &[(String, String)]) -> io::Result<(Vec<CString>, Option<OsString>)> {
     let mut map: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+    map.retain(|name,_| !name.to_str().is_some_and(crate::acp::provider_setup::private_env));
     let mut path_override = None;
     for (k, v) in overrides {
         if k == "PATH" {
