@@ -79,9 +79,16 @@ impl Host {
             .validate("pane.open", &args)
             .map_err(|e| fail("invalid_argument", &e.to_string()))?;
         self.refresh_mask()?;
-        let placement = Runner::new(&self.config, Some(&self.masker))
-            .open_local(terminal, plan)?
-            .ok_or_else(|| fail("unsupported", "This target requires the command adapter."))?;
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        let placement = runner.native_launch(
+            "pane.open",
+            || {
+                runner
+                    .open_local(terminal, plan)?
+                    .ok_or_else(|| fail("unsupported", "This target requires the command adapter."))
+            },
+            |p| Reply::ok(json!(p)),
+        )?;
         self.output_guard().check()?;
         Ok(placement)
     }

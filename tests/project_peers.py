@@ -99,6 +99,27 @@ def connection():
         local("task.leave", task=task)
 
 
+def operator():
+    shim = project / "agy"
+    shim.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, str(Path(__file__).with_name(
+        "fake_acp_agent.py").resolve())]) + "\n")
+    shim.chmod(0o700)
+    cli("config", "set", "wizard", "done")
+    cli("config", "set", "chat-name", "tester")
+    cli("config", "set", "default-agent", "antigravity-acp")
+    task = local("task.create", title="Start an interface", select=True)["task"]["id"]
+    env = dict(os.environ, PATH=str(project) + ":/usr/bin:/bin")
+    try:
+        output = cli("interface", "-p", "operator check", input="", env=env)
+        assert "Fake reply to operator check." in output
+        events = local("task.activity", task=task)["events"]
+        event, = [e for e in events if e["action"] == "agent.start"]
+        assert event["detail"]["execution"]["process"] == event["detail"]["broker"]
+        assert "operator check" not in str(events)
+    finally:
+        local("task.leave", task=task)
+
+
 project = Path.home() / "peers"
 project.mkdir()
 os.chdir(project)
@@ -112,6 +133,7 @@ try:
     terminals(client)
     brokers(client)
     connection()
+    operator()
 finally:
     client.close()
 print("project peer identity checks passed")

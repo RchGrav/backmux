@@ -43,25 +43,66 @@ pub struct RecallResult {
     pub truncated: bool,
 }
 
+impl RecallResult {
+    fn reply(&self, data: Value, cancelled: bool) -> Reply {
+        if self.cli_status == 0 && !self.truncated {
+            return Reply::ok(data);
+        }
+        let mut reply = if self.truncated {
+            Reply::fail(
+                "output_limit",
+                "The output exceeded 8 MiB.",
+                "process.recall",
+            )
+        } else if self.cli_status < 0 && cancelled {
+            Reply::new("cancelled", Value::Null)
+        } else {
+            Reply::fail(
+                "execution_failed",
+                "The recall command returned a nonzero status.",
+                "process.recall",
+            )
+        };
+        if let Some(error) = reply.body.get_mut("error") {
+            error["cli_status"] = json!(self.cli_status);
+        }
+        reply.body["data"] = data;
+        reply
+    }
+}
+
 impl Host {
     pub fn start(&mut self, target: &str) -> Result<StartReceipt, Reply> {
         self.refresh_mask()?;
-        Runner::new(&self.config, Some(&self.masker))
-            .retained(target, RetainedAction::Start)
-            .map(|(receipt, _)| receipt)
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        let action = RetainedAction::Start;
+        runner.native_launch(
+            action.route().0,
+            || runner.retained(target, action).map(|(receipt, _)| receipt),
+            |r| Reply::ok(json!(r)),
+        )
     }
 
     pub fn restart(&mut self, target: &str) -> Result<StartReceipt, Reply> {
         self.refresh_mask()?;
-        Runner::new(&self.config, Some(&self.masker))
-            .retained(target, RetainedAction::Restart)
-            .map(|(receipt, _)| receipt)
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        let action = RetainedAction::Restart;
+        runner.native_launch(
+            action.route().0,
+            || runner.retained(target, action).map(|(receipt, _)| receipt),
+            |r| Reply::ok(json!(r)),
+        )
     }
 
     /// A foreground program can exit unsuccessfully after publication.
     pub fn recall(&mut self, target: &str) -> Result<RecallResult, Reply> {
         self.refresh_mask()?;
-        Runner::new(&self.config, Some(&self.masker)).recall(target)
+        let runner = Runner::new(&self.config, Some(&self.masker));
+        runner.native_launch(
+            "process.recall",
+            || runner.recall(target),
+            |r| r.reply(json!(r.receipt), false),
+        )
     }
 }
 
@@ -75,29 +116,12 @@ impl Runner<'_> {
             let result = self.recall(target)?;
             let mut data = json!(result);
             data["target"] = json!(result.receipt.process);
-            if result.cli_status == 0 && !result.truncated {
-                return Ok(Reply::ok(data));
-            }
-            let mut reply = if result.truncated {
-                Reply::fail(
-                    "output_limit",
-                    "The output exceeded 8 MiB.",
-                    "process.recall",
-                )
-            } else if result.cli_status < 0 && self.operation.is_some_and(|op| op.cancelled()) {
-                Reply::new("cancelled", Value::Null)
+            let reply = result.reply(data, self.operation.is_some_and(|op| op.cancelled()));
+            return if reply.body["status"] == "ok" {
+                Ok(reply)
             } else {
-                Reply::fail(
-                    "execution_failed",
-                    "The recall command returned a nonzero status.",
-                    "process.recall",
-                )
+                Err(reply)
             };
-            if let Some(error) = reply.body.get_mut("error") {
-                error["cli_status"] = json!(result.cli_status);
-            }
-            reply.body["data"] = data;
-            return Err(reply);
         }
         let (receipt, output) = self.retained(target, action)?;
         let mut data = json!(receipt);
