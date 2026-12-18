@@ -79,7 +79,7 @@ impl Pool {
                 let sy = (y * 4) as f32 + (FULL - amt.min(FULL));
                 return Some((sy, col));
             }
-            break;
+            // A falling bead or a puddle on text can sit above the pool.
         }
         None
     }
@@ -193,6 +193,21 @@ impl Pool {
                 }
             }
 
+            // Follow nearby surface motion once the initial startle has
+            // passed. Update only the few fish, never scan the entire pool.
+            if !self.draining && f.cooldown < 16 && self.surface.len() == w {
+                let mut best = 0.18;
+                for x in ix.saturating_sub(18)..(ix + 19).min(w) {
+                    let wave = self.surface[x];
+                    let activity = wave.flow.abs() / (1. + 0.07 * ix.abs_diff(x) as f32);
+                    if wave.col_depth > 10. && activity > best {
+                        best = activity;
+                        ax = (x as f32 - f.x) * 0.021;
+                        ay += (sy + 5. - f.y).clamp(-4., 4.) * 0.018;
+                    }
+                }
+            }
+
             // Look ahead for solid text obstacles or pane edges.
             let look_x = (f.x + f.dx * 6.0).clamp(1.0, w as f32 - 2.0) as usize;
             let look_y = ((f.y + f.dy * 4.0).clamp(1.0, (h * 4) as f32 - 2.0) / 4.) as usize;
@@ -239,6 +254,12 @@ impl Pool {
                 }
             }
 
+            // Normalizing a small inward push every step can leave the
+            // heading permanently outward. Turn before reaching the wall.
+            if (f.x < 5. && f.dx < 0.) || (f.x > w as f32 - 5. && f.dx > 0.) {
+                f.dx = -f.dx;
+                f.dy += if f.y < sy + col * 0.5 { 0.3 } else { -0.3 };
+            }
             f.dx += ax;
             f.dy = (f.dy + ay).clamp(-0.42, 0.42);
             if f.dx.abs() < 0.15 {
@@ -378,5 +399,29 @@ impl Pool {
             self.plot_wfx(cx + d, cy - 2, WFX_FOWL, 245);
             self.plot_wfx(cx + 2 * d, cy - 2, WFX_FOWL, 215);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fish_turn_back_from_both_edges_below_a_perched_drop() {
+        let mut p = Pool::default();
+        let mask = [0; 48 * 16];
+        p.step(96, 16, &mask);
+        p.depth[96 * 6..].fill(FULL);
+        p.depth[96..192].fill(0.2);
+        p.first = 1;
+        for (x, dx) in [(2., -1.), (93., 1.)] {
+            p.fish.push(Fish { x, dx, y: 45., speed: 0.36, ..Fish::default() });
+        }
+        for _ in 0..70 {
+            p.step_minnows(&mask);
+        }
+        assert_eq!(p.fish.len(), 2);
+        assert!(p.fish[0].x > 12. && p.fish[1].x < 84.);
+        assert!(p.fish.iter().all(|f| f.y > 24.));
     }
 }

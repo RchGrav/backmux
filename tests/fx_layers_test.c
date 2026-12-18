@@ -55,7 +55,45 @@ static void independent_layers(enum fx_kind kind) {
     fx_free(b);
 }
 
+
+void fx_test_fill(struct fx *, float);
+
+static void drain_under_prompt_rules(void) {
+    struct backmux_cell cells[W * H];
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out;
+    for (int i = 0; i < W * H; i++)
+        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1};
+    struct fx *f = start(FX_STORM);
+    fx_set_level(f, 0);
+    for (int t = 0; t < 30; t++) {
+        assert(!fx_draw(f, &in, NULL, &out, t * FX_STEP_MS));
+        if (t == 1) fx_test_fill(f, 56);
+        if (t == 8)
+            for (int x = 0; x < W; x++) cells[15 * W + x].ch = cells[17 * W + x].ch = 0x2500;
+        free(out.cells);
+    }
+    struct bm_outlet state;
+    assert(fx_drain(f, 28, true, &state));
+    bool turning = false, funnel = false;
+    for (int t = 30; t < 200; t++) {
+        assert(!fx_draw(f, &in, NULL, &out, t * FX_STEP_MS));
+        fx_drain(f, 28, false, &state);
+        turning |= state.head > 22 && state.flow > 0;
+        const float *depth = fx_storm_depth(f, H, W);
+        if (depth && state.head > 22)
+            for (int x = 14; x < 2 * W - 14; x++) {
+                int i = 12 * 2 * W + x;
+                funnel |= depth[i] < 0.05f && depth[i - 14] > 3.9f && depth[i + 14] > 3.9f;
+            }
+        assert(out.cells[15 * W + 15].ch == 0x2500);
+        free(out.cells);
+    }
+    assert(turning && funnel);
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
+    drain_under_prompt_rules();
     independent_layers(FX_SAND);
     independent_layers(FX_STORM);
 }

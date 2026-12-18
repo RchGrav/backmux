@@ -438,6 +438,7 @@ impl Pool {
         self.balance(solid, budget);
 
         // 7. Advance rising air bubbles and aquatic inhabitants.
+        self.draw_vortex(solid);
         self.advance_bubbles(solid);
         self.advance_aquatic(solid);
 

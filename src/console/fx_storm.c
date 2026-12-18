@@ -244,9 +244,16 @@ static uint8_t classify_cell(const struct backmux_cell *c) {
 }
 
 static void obstacles(struct fx *f, struct storm *s, const struct backmux_snapshot *in) {
-    for (size_t i = 0; i < (size_t)f->rows * f->cols; i++)
-        s->solid[i] = f->borders && f->borders[i] ? (f->flow_mode == BM_FLOW_PANE ? 2 : 0)
-                                                   : classify_cell(&in->cells[i]);
+    bool draining = f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->outlet.flow > 0;
+    for (size_t i = 0; i < (size_t)f->rows * f->cols; i++) {
+        const struct backmux_cell *cell = &in->cells[i];
+        if (f->borders && f->borders[i])
+            s->solid[i] = f->flow_mode == BM_FLOW_PANE ? 2 : 0;
+        else if (draining && fx_horizontal_rule(cell->ch) && s->water.cover &&
+                 (s->water.cover[i] || (i >= (size_t)f->cols && s->water.cover[i - f->cols] > 160)))
+            s->solid[i] = 0;
+        else s->solid[i] = classify_cell(cell);
+    }
 }
 
 static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_snapshot *in) {

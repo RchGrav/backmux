@@ -82,22 +82,28 @@ impl Pool {
             }
         }
 
-        // Compute distance below local waterline (`sub_depth` in dots, 0..=255)
-        // for optical Beer-Lambert underwater depth attenuation.
-        for c in 0..cols {
-            let mut acc = 0_u16;
-            for y in 0..self.h {
-                let i = y * cols + c;
-                let cov = self.cover[i];
-                if cov == 0 {
-                    acc = 0;
-                    self.sub_depth[i] = 0;
-                } else {
-                    self.sub_depth[i] = acc.min(255) as u8;
-                    let add = ((cov as u16 * 4 + 127) / 255).max(1);
-                    acc = acc.saturating_add(add);
-                }
+        // Diffuse light down through connected water. An air gap resets
+        // depth locally, without casting a hard stripe all the way down.
+        for i in 0..n {
+            self.sub_depth[i] = 0;
+            if i < cols || self.cover[i] == 0 || self.cover[i - cols] < 16 {
+                continue;
             }
+            let above = i - cols;
+            let optical = |j: usize| u16::from(self.sub_depth[j])
+                + (u16::from(self.cover[j]) * 4 + 127) / 255;
+            let center = optical(above);
+            let mut sum = 2 * center;
+            let mut weight = 2;
+            if i % cols != 0 && self.cover[above - 1] > 0 && self.cover[i - 1] > 0 {
+                sum += optical(above - 1);
+                weight += 1;
+            }
+            if (i + 1) % cols != 0 && self.cover[above + 1] > 0 && self.cover[i + 1] > 0 {
+                sum += optical(above + 1);
+                weight += 1;
+            }
+            self.sub_depth[i] = ((sum + weight / 2) / weight).min(255) as u8;
         }
 
         Water {
@@ -140,4 +146,18 @@ mod tests {
         p.frame(&mask);
         assert!(p.cover[6 * 12 + 6] > 200);
     }
+}
+
+#[test]
+fn a_small_surface_gap_does_not_project_a_stripe_to_the_floor() {
+    let mut p = Pool::default();
+    let mask = [0; 32 * 20];
+    p.step(64, 20, &mask);
+    p.depth.fill(FULL);
+    p.first = 0;
+    p.depth[8 * 64 + 30..8 * 64 + 32].fill(0.);
+    p.frame(&mask);
+    assert_eq!(p.sub_depth[9 * 32 + 15], 0);
+    let bottom = &p.sub_depth[19 * 32..];
+    assert!(bottom[15].abs_diff(bottom[14]) <= 2);
 }

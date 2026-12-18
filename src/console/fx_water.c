@@ -102,7 +102,7 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             }
 
             uint8_t sub = water->sub_depth ? water->sub_depth[i] : 12;
-            float foam = water->foam ? water->foam[i] / 255.0f : 0.0f;
+            float foam = water->foam && sub < 6 ? water->foam[i] / 255.0f * (1 - sub / 6.f) : 0.0f;
             const float *depth = &water->depth[2 * i];
             float slope = fabsf(depth[0] - depth[1]);
             if (c > 0 && c + 1 < f->cols)
@@ -122,6 +122,12 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
 
             /* Keep dry air above a thin text-free waterline less muddy while filling wet dots. */
             if (cov < 220 && !under && !has_text) fill *= 0.62f;
+            if (under && sub < 20 && water->sub_depth && c > 0 && c + 1 < f->cols) {
+                // Reflections follow the slope of the passing wave and fade with depth.
+                float tilt = (float)water->sub_depth[i + 1] - water->sub_depth[i - 1];
+                float light = (1 - sub / 20.f) * fminf(0.14f, 0.038f * fabsf(tilt));
+                wbg = fx_lerp(wbg, tilt > 0 ? CREST : ABYSS, light);
+            }
             submerge_at(f, &out->cells[i], wbg, fill);
 
             if (cov == 255) {
