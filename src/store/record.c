@@ -44,6 +44,7 @@ const struct backmux_record_field backmux_record_fields[] = {
     F("version", RF_INT, RF_REQ, version),
     S("id", RF_REQ, id),
     S("execution_id", 0, execution_id),
+    S("project_scope", 0, project_scope),
     S("execution_results", 0, execution_results),
     S("run_id", RF_WRONLY, run_id),               /* reader defaults run_id <- id */
     F("pid", RF_PID, RF_REQ, pid),
@@ -82,6 +83,10 @@ const struct backmux_record_field backmux_record_fields[] = {
 const size_t backmux_record_field_count = sizeof(backmux_record_fields) / sizeof(backmux_record_fields[0]);
 
 void backmux_record_continue(struct backmux_run_record *next, const struct backmux_run_record *prior) {
+    /* A retained recording can contain several launches. Withhold a mixed
+     * archive from project search until each run has its own attribution. */
+    if (*prior->project_scope && strcmp(next->project_scope, prior->project_scope))
+        snprintf(next->project_scope, sizeof(next->project_scope), "mixed");
     next->saved = prior->saved;
     next->recipe.allow_multi = prior->recipe.allow_multi;
     next->dynamic_home = prior->dynamic_home;

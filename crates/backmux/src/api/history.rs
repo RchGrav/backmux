@@ -55,8 +55,14 @@ impl Runner<'_> {
         if name == "project.current" {
             let project = crate::project::Project::resolve(&cwd)
                 .ok_or_else(|| err("Cannot resolve the project folder."))?;
-            let info = project.describe().map_err(|s| Reply::fail("invalid_project", s, "project"))?;
-            return Ok(Reply::ok(json!(info)));
+            let info = project
+                .describe()
+                .map_err(|s| Reply::fail("invalid_project", s, "project"))?;
+            let mut data = json!(info);
+            if let Some(masker) = self.masker {
+                mask_json_value(&mut data, masker);
+            }
+            return Ok(Reply::ok(data));
         }
         let cancel = CancelPipe::new().map_err(|_| err("Cannot create a history request."))?;
         if let Some(op) = self.operation {
@@ -214,6 +220,7 @@ impl Match<'_> {
             "session":session.id, "harness":session.harness, "title":session.title,
             "role":self.role, "snippet":self.preview(query), "source":session.source
         });
+        row["cwd"] = json!(session.cwd);
         if let Some(id) = &session.process {
             row["process"] = json!(id);
         }

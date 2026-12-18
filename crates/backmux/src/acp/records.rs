@@ -150,6 +150,13 @@ pub(crate) fn list_project_sessions(
     store: &Path,
     matches: impl Fn(&Path) -> bool,
 ) -> Vec<FolderSession> {
+    list_scoped_sessions(store, |dir, _| matches(dir))
+}
+
+pub(crate) fn list_scoped_sessions(
+    store: &Path,
+    matches: impl Fn(&Path, &Value) -> bool,
+) -> Vec<FolderSession> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for dir in [store.join("runs"), store.to_path_buf()] {
@@ -184,7 +191,7 @@ pub(crate) fn list_project_sessions(
 fn parse_broker_session(
     store: &Path,
     rec: &Value,
-    matches: &impl Fn(&Path) -> bool,
+    matches: &impl Fn(&Path, &Value) -> bool,
 ) -> Option<FolderSession> {
     let BrokerRecord {
         id,
@@ -193,7 +200,7 @@ fn parse_broker_session(
         cwd,
     } = broker_record(rec)?;
     let cwd = cwd?;
-    if !matches(Path::new(&cwd)) {
+    if !matches(Path::new(&cwd), rec) {
         return None;
     }
     let sock_live = broker_socket_path(store, &id)

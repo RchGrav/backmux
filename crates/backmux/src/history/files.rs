@@ -2,7 +2,6 @@
 //! developer instructions and file attachments are not conversation turns.
 use super::*;
 use crate::{read_bounded_line_recovering, BoundedLine};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::BufReader,
@@ -146,6 +145,11 @@ impl Catalog<'_> {
             ),
             _ => return,
         }
+        if name == "gemini" && !files.is_empty() {
+            for dir in self.project.roots().into_iter().chain([self.cwd.clone()]) {
+                self.gemini_roots.insert(bindings::digest(&dir), dir);
+            }
+        }
         for path in files {
             if self.cancel.is_cancelled() {
                 break;
@@ -197,7 +201,7 @@ impl Catalog<'_> {
                         }
                         cwd = PathBuf::from(meta["cwd"].as_str().unwrap_or(""));
                         id = meta["id"].as_str().unwrap_or("").into();
-                        valid = self.matches(&cwd);
+                        valid = self.candidate(name, &id, &cwd);
                         return valid;
                     }
                     if valid {
@@ -215,7 +219,7 @@ impl Catalog<'_> {
                     if !valid {
                         cwd = dir.into();
                         id = m["sessionId"].as_str().unwrap_or("").into();
-                        valid = self.matches(dir);
+                        valid = self.candidate(name, &id, dir);
                         if !valid {
                             return false;
                         }
@@ -227,14 +231,11 @@ impl Catalog<'_> {
                 "gemini" => {
                     let meta = m.get("$set").unwrap_or(m);
                     if let Some(hash) = meta["projectHash"].as_str() {
-                        let Some(dir) = [&self.root, &self.cwd].into_iter().find(|p| {
-                            format!("{:x}", Sha256::digest(p.as_os_str().as_encoded_bytes()))
-                                == hash
-                        }) else {
+                        let Some(dir) = self.gemini_dir(hash) else {
                             valid = false;
                             return false;
                         };
-                        cwd = dir.clone();
+                        cwd = dir;
                         valid = true;
                     }
                     if let Some(k) = meta["sessionId"].as_str() {

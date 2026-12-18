@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File},
+    fs::File,
     io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -125,7 +125,15 @@ impl Project {
     }
 
     pub fn describe(&self) -> Result<Description, &'static str> {
-        let file = manifest(&self.root);
+        // A linked branch can predate the committed definition. Keep the
+        // primary checkout's ID available until that branch incorporates it.
+        let file = manifest(&self.root).or_else(|| {
+            let common = self.common.as_ref()?;
+            if !common.ends_with(".git") {
+                return None;
+            }
+            manifest(common.parent()?)
+        });
         let (id, name) = if let Some(path) = &file {
             let invalid = "Expected a project id and optional name in .backmux/project.toml.";
             let text = read(path)
@@ -206,6 +214,7 @@ pub fn scope(cwd: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::os::unix::fs::symlink;
 
     #[test]

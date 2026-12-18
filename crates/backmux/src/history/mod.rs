@@ -1,6 +1,7 @@
 //! History identifiers are resolved against the caller's project on every read.
 //! No client-supplied identifier is used as a pathname or launch command.
 mod adapter;
+mod bindings;
 mod conversation;
 pub(crate) use conversation::preview;
 mod databases;
@@ -101,7 +102,9 @@ impl Session {
 pub(crate) struct Catalog<'a> {
     home: PathBuf,
     cwd: PathBuf,
-    root: PathBuf,
+    project: crate::project::Project,
+    bindings: PathBuf,
+    gemini_roots: std::collections::HashMap<String, PathBuf>,
     masker: Arc<SecretMasker>,
     pub sessions: Vec<Session>,
     pub warnings: Vec<String>,
@@ -121,7 +124,8 @@ impl<'a> Catalog<'a> {
         let cwd = cwd
             .canonicalize()
             .map_err(|_| "Cannot resolve the project folder.")?;
-        let root = project(&cwd);
+        let project =
+            crate::project::Project::resolve(&cwd).ok_or("Cannot identify the project.")?;
         let vault = store.join("vault");
         let masker = if vault.is_file() {
             Vault::open(&vault)
@@ -133,7 +137,9 @@ impl<'a> Catalog<'a> {
         Ok(Self {
             home,
             cwd,
-            root,
+            project,
+            bindings: store.join("projects"),
+            gemini_roots: Default::default(),
             masker: Arc::new(masker),
             sessions: vec![],
             warnings: vec![],
@@ -149,17 +155,6 @@ impl<'a> Catalog<'a> {
         Arc::clone(&self.masker)
     }
 
-    fn matches(&self, p: &Path) -> bool {
-        if !p.is_absolute() {
-            return false;
-        }
-        if p == self.cwd {
-            return true;
-        }
-        p.canonicalize().is_ok_and(|p| {
-            p == self.cwd || (self.root.join(".git").exists() && project(&p) == self.root)
-        })
-    }
     fn clean(&self, t: &str) -> String {
         let s = sanitize_agent_text(t);
         if self.masker.is_empty() {
@@ -181,9 +176,25 @@ impl<'a> Catalog<'a> {
             || key.len() > 512
             || key.chars().any(char::is_control)
             || self.clean(key) != key
-            || !self.matches(cwd)
         {
             return;
+        }
+        match &origin {
+            // The record supplied the project scope before opening the media.
+            Source::Recording(..) | Source::Broker(_) => {}
+            Source::Adapter(_) => {
+                if !self.matches(cwd) {
+                    return;
+                }
+            }
+            _ => {
+                if !self.belongs(kind, key, cwd) {
+                    return;
+                }
+                if kind == "gemini" {
+                    self.remember_gemini(cwd);
+                }
+            }
         }
         let id = format!("{kind}:{key}");
         if self.sessions.iter().any(|s| s.id == id) {
@@ -238,7 +249,7 @@ impl<'a> Catalog<'a> {
             && wanted("acp")
             && (matches!(source, Some("all" | "acp")) || (source.is_none() && only.is_some()));
         if conversations && wanted("backmux") && store.is_absolute() {
-            for b in records::list_project_sessions(store, |p| self.matches(p)) {
+            for b in records::list_scoped_sessions(store, |p, rec| self.matches_record(p, rec)) {
                 if b.host.is_some()
                     || !b
                         .broker_id
@@ -358,12 +369,6 @@ impl<'a> Catalog<'a> {
     }
 }
 
-fn project(cwd: &Path) -> PathBuf {
-    cwd.ancestors()
-        .find(|p| p.join(".git").exists())
-        .unwrap_or(cwd)
-        .to_path_buf()
-}
 fn regular(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_file())
 }
