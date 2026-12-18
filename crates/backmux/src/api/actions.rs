@@ -55,6 +55,9 @@ impl Runner<'_> {
         if matches!(name, "message.send" | "agent.delegate") {
             return self.collaborate(name, x);
         }
+        if name == "agent.harnesses" {
+            return self.harnesses(x);
+        }
         if name == "agent.list" {
             return self.agent_list();
         }

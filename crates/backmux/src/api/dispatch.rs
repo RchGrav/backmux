@@ -250,7 +250,7 @@ impl Host {
                 return Ok(reply);
             }
         }
-        if name == "agent.list" {
+        if matches!(name, "agent.list" | "agent.harnesses") {
             let runner = Runner::new(&self.config, Some(&self.masker));
             return Ok(runner.typed(action, &args).unwrap_or_else(|r| r));
         }

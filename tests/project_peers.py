@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import shlex
 
 from mcp_driver import Client, cli
 from script_host import local
@@ -43,6 +44,46 @@ def terminals(host):
     assert {s["process"] for s in sessions} == expected, sessions
 
 
+def brokers(host):
+    def inventory():
+        found = host.action("agent.harnesses", search="fixture")["data"]
+        assert found == local("agent.harnesses", search="fixture")
+        assert found["registry"] == json.loads(cli("bmux", "bmux.agents.list", '{"search":"fixture"}'))
+        assert found == local("script.run", source='agent.harnesses(search="fixture")')["value"]
+        assert "acp-run" not in str(found) and str(project) not in str(found), found
+        return found
+
+    grant = dict(agent="gamma", message="test registry delegation", harness="fixture-acp")
+    assert inventory()["local"] == []
+    host.invalid(action="agent.delegate", arguments=grant)
+    runner = Path.home() / ".cache/backmux/agents/fixture-acp/acp-run"
+    runner.parent.mkdir(parents=True)
+    fixture = Path(__file__).with_name("fake_acp_agent.py").resolve()
+    marker = project / "started"
+    runner.write_text("#!/bin/sh\necho started >> " + shlex.quote(str(marker)) +
+                      "\nexec " + shlex.join([sys.executable, str(fixture)]) + "\n")
+    runner.chmod(0o700)
+    assert inventory()["local"] == ["fixture-acp"]
+    assert not local("agent.harnesses", search="no-such-name")["local"]
+    host.invalid(action="agent.delegate", arguments=dict(grant, host="elsewhere"))
+    assert not marker.exists()
+    key = local("request.id")["id"]
+    req = dict(id=key, method="agent.delegate", arguments=grant)
+    result = local("script.run", inputs={"id":key}, requests=[req],
+                   source='request.submit(id=inputs["id"])')["value"]
+    broker = result["broker"]
+    try:
+        assert result["execution"]["process"] == broker == result["delivery"]["process"]
+        assert local("request.read", id=key)["result"]["data"]["broker"] == broker
+        data = host.action("agent.attach", broker=broker)["data"]
+        assert data["session"] == "fake-session-1", data
+        peer, = local("script.run", source="agent.list()")["value"]["peers"]
+        assert not peer["inferred"] and peer["id"] == broker and peer["harness"] == "fixture-acp", peer
+        assert marker.read_text().splitlines() == ["started"]
+    finally:
+        cli("end", broker)
+
+
 project = Path.home() / "peers"
 project.mkdir()
 os.chdir(project)
@@ -54,6 +95,7 @@ os.environ["BACKMUX_ACP_REGISTRY_FILE"] = str(registry)
 client = Client("--broker")
 try:
     terminals(client)
+    brokers(client)
 finally:
     client.close()
 print("project peer identity checks passed")

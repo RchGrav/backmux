@@ -1,6 +1,7 @@
 //! The host keeps broker attachments until release or disconnect. A prompt
 //! and its steering requests share an attachment but own separate replies.
 mod client;
+mod harnesses;
 mod peers;
 mod router;
 use super::{native::Runner, Host, Reply};
