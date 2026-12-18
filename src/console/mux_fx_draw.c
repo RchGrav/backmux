@@ -62,7 +62,7 @@ static float *depth_buffer(struct mux_fx *f, size_t n) {
 
 static const float *layer_depth(struct mux *m, bool local, int r, int c, int rows, int cols) {
     struct mux_fx *f = m->fx;
-    const float *water = fx_storm_depth(f->world->fx, m->arows, m->tcols);
+    const float *water = fx_view_depth(f->world->fx, m->arows, m->tcols);
     size_t n = (size_t)rows * cols * 2;
     if (local) {
         if (!water || r < 0 || c < 0 || r + rows > m->arows || c + cols > m->tcols) return NULL;
@@ -105,7 +105,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     struct backmux_snapshot full_live = *frame;
     int r0 = 0, c0 = 0, rows = full_live.rows, cols = full_live.cols;
     bool local = s->role == MUX_FX_PANE;
-    bool world = s == f->world || s == f->scene;
+    bool world = s == f->world || s == f->scene || s->role == MUX_FX_PREVIEW;
     struct bm_divider lines[MUX_VIEW_CELLS];
     if (scoped) {
         if (world) {
@@ -186,7 +186,8 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         }
     }
     const float *depth = terminal && !fx_is_water(s->kind) ? layer_depth(m, local, r0, c0, rows, cols) : NULL;
-    int rc = terminal ? fx_draw_layer(s->fx, in, terminal, depth, &out, vnow)
+    int rc = world && s->kind == FX_OCEAN ? fx_ocean_view(s->fx, in, &out, vnow)
+           : terminal ? fx_draw_layer(s->fx, in, terminal, depth, &out, vnow)
                       : fx_draw(s->fx, in, under, &out, vnow);
     free(original.cells);
     if (rc != 0) {

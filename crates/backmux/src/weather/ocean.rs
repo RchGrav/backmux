@@ -1,11 +1,12 @@
 //! A standing sea. The shoreline follows the local surface, while the
 //! fishing line, lure and wildlife use dot coordinates in the same pool.
+mod camera;
 mod castaway;
 mod rescue;
 use super::{Pool, FULL};
 const SAND: u8 = 9;
 const PALM: u8 = 10;
-const ANGLER: u8 = 11;
+pub(super) const ANGLER: u8 = 11;
 const LURE: u8 = 12;
 const TRUNK: u8 = 13;
 const ROD: u8 = 14;
@@ -22,10 +23,12 @@ const ISLAND: [(&str, &[u8; 15]); 4] = [
 pub(super) struct Island {
     routine: castaway::Routine,
     pub(super) rescue: rescue::Rescue,
+    anchor: usize,
     cast: u32,
     pub lure: Option<(f32, f32)>,
     tug: u32,
     shoreline: f32,
+    beach_row: i32,
     pub visitor: bool,
 }
 
@@ -38,6 +41,13 @@ pub(super) extern "C" fn bm_pool_ocean(pool: &mut Pool) {
 #[no_mangle]
 pub(super) extern "C" fn bm_pool_squall(pool: &Pool) -> f32 {
     pool.ocean.as_ref().map_or(0., |o| o.rescue.rain())
+}
+
+#[no_mangle]
+pub(super) extern "C" fn bm_pool_anchor(pool: &mut Pool, col: i32) {
+    if let Some(island) = pool.ocean.as_mut() {
+        island.anchor = col.max(0) as usize * 2;
+    }
 }
 
 impl Pool {
@@ -77,9 +87,16 @@ impl Pool {
             return;
         };
         island.lure = None;
+        self.actor = None;
         island.rescue.visible = false;
         if self.w >= 62 && self.h >= 13 {
-            let x = (self.w / 5).max(18) & !1;
+            let x = if island.anchor > 0 {
+                island.anchor.min(self.w - 28)
+            } else {
+                self.w / 5
+            }
+            .max(18)
+                & !1;
             if let Some((sy, depth)) = self.surface_dot_y(solid, x) {
                 if depth >= 9. && sy >= 20. {
                     island.paint(self, solid, x as i32, sy);
@@ -97,7 +114,11 @@ impl Island {
         }
         self.shoreline += 0.08 * (sy - self.shoreline);
         let left = x - 14;
-        let top = (self.shoreline / 4.).round() as i32 * 4 - 16;
+        // A passing crest wets the shore without lifting the entire palm.
+        if (self.shoreline - (self.beach_row * 4) as f32).abs() > 3.5 {
+            self.beach_row = (self.shoreline / 4.).round() as i32;
+        }
+        let top = self.beach_row * 4 - 16;
         // Keep the palette aligned to cells. Extend only the sand down
         // to the moving water where the surface falls between rows.
         for dx in 4..22 {

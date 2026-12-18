@@ -230,7 +230,54 @@ static void steady_drain_button(void) {
     fx_free(f);
 }
 
+static void pan_behind_text(void) {
+    struct backmux_cell cells[W*H];
+    struct backmux_snapshot in = {.rows=H, .cols=W, .cells=cells}, out;
+    struct fx *f = start(FX_OCEAN);
+    for (int i=0;i<W*H;i++)
+        cells[i]=(struct backmux_cell){.width=1,.ch=i%13 ? ' ' : 'M'};
+    int first=-1;
+    for (int t=0;t<80;t++) {
+        if (t==4) fx_pan(f,1,1);
+        assert(!fx_ocean_view(f,&in,&out,t*FX_STEP_MS));
+        assert(out.rows==H && out.cols==W);
+        for (int i=0;i<W*H;i+=13) assert(out.cells[i].ch=='M');
+        free(out.cells);
+        const float *d=fx_view_depth(f,H,W);
+        if (!t) continue;
+        assert(d);
+        int r=0;
+        while (r<H && d[2*r*W]<0.1f) r++;
+        if (t==2) first=r;
+        if (t==79) assert(r<first);
+    }
+    // Compress the same volume into a narrower view. The original
+    // solver still generates a moving wave, with sky above the island.
+    in.cols=W/2;
+    in.rows=14;
+    for(int i=0;i<W*H;i++) cells[i].ch=' ';
+    float min=1000, max=0;
+    bool palm=false;
+    for(int t=80;t<230;t++) {
+        assert(!fx_ocean_view(f,&in,&out,t*FX_STEP_MS));
+        const float *d=fx_view_depth(f,in.rows,in.cols);
+        assert(d);
+        float height=0;
+        for(int r=0;r<in.rows;r++) height+=d[2*r*in.cols+6];
+        if(height<min) min=height;
+        if(height>max) max=height;
+        for(int i=0;i<in.rows*in.cols;i++) {
+            struct backmux_cell c=out.cells[i];
+            if(t>180 && c.ch>0x2800 && c.fg[1]>c.fg[0]+50 && c.fg[1]>c.fg[2]+40) palm=true;
+        }
+        free(out.cells);
+    }
+    assert(palm && max-min>0.15f);
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
+    pan_behind_text();
     steady_drain_button();
     ocean_behind_prompt();
     rain_on_soil();

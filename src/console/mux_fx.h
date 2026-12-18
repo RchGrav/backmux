@@ -18,7 +18,7 @@ struct comp_want;
 
 #define MUX_FX_SLOTS 8
 #define MUX_FX_PREVIEW_SLOT MUX_FX_SLOTS
-/* Transitions and the preview target panes. Persistent layers span the screen. */
+/* The preview and persistent screen layers span all visible panes. */
 #define MUX_FX_WORLD_SLOT (MUX_FX_PREVIEW_SLOT + 1)
 #define MUX_FX_SCENE_SLOT (MUX_FX_WORLD_SLOT + 1)
 #define MUX_FX_TOTAL (MUX_FX_SCENE_SLOT + 1)
@@ -95,7 +95,7 @@ struct mux_fx {
 
     /* Effects menu (prefix + e) UI state. */
     int menu_sel;
-    bool preview_pressed, speed_drag;
+    bool preview_pressed, speed_drag, camera_mode;
     int preview_idx;
 };
 

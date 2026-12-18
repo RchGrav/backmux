@@ -55,7 +55,16 @@ struct fx_ops {
     void (*release)(struct fx *f);
 };
 
+void fx_camera_free(struct fx *);
 struct fx {
+    struct bm_camera *camera;
+    struct bm_view view;
+    size_t capacity, depth_count, div_count;
+    int screen_w, screen_h;
+    struct backmux_cell *canvas;
+    uint8_t *occupied, *edges;
+    struct bm_divider *dividers;
+    float *view_depth;
     const struct fx_ops *ops;
     enum fx_phase phase;
     bool begun;     /* begin ran for this start, at rows x cols */

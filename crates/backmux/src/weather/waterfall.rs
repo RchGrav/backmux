@@ -61,6 +61,9 @@ impl Pool {
         if dx >= self.w || dy >= self.h * 4 || cols == 0 {
             return;
         }
+        if kind == super::ocean::ANGLER && self.actor.is_none() {
+            self.actor = Some((dot_x / 2, dot_y / 4));
+        }
         let cell = (dy / 4) * cols + (dx / 2);
         let bit = DOT[(dy % 4) * 2 + (dx % 2)];
         self.fx_dots[cell] |= bit;

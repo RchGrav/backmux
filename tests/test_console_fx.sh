@@ -155,7 +155,13 @@ for effect in ripple storm fog breeze snow sand sun flock ocean Off; do
   "$BM" wait fxhost --since "$seq" --regex "Active pane +$effect" --timeout 5000 >/dev/null ||
     fail "Active pane did not switch to $effect"
 done
-"$BM" send fxhost -k Down
+seq=$("$BM" send fxhost --seq --keys 'Left f')
+"$BM" wait fxhost --since "$seq" --regex 'Screen effect +ocean' --timeout 5000 >/dev/null || fail "Expand Ocean"
+"$BM" peek fxhost | grep -Eq 'Active pane +Off' || fail "Duplicate local Ocean"
+seq=$("$BM" send fxhost --seq -k c)
+"$BM" wait fxhost --since "$seq" --match 'Arrows pan' --timeout 5000 >/dev/null || fail "Camera controls"
+seq=$("$BM" send fxhost --seq --keys 'Left Down Right Up a Right Right Down Down')
+"$BM" wait fxhost --since "$seq" --regex 'Screen effect +ripple' --timeout 5000 >/dev/null || fail "Resume tracking"
 for opt in report:Weather drizzle:Drizzle light:Light moderate:Moderate heavy:Heavy torrent:Torrential bands:Varying; do
   seq=$("$BM" send fxhost --seq -k Right)
   "$BM" wait fxhost --since "$seq" --regex "Storm intensity +${opt#*:}" --timeout 5000 >/dev/null ||

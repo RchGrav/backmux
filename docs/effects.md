@@ -4,6 +4,7 @@
 
 Click Effects (FX on a narrow bar) or press Ctrl-Space e.
 Screen effect covers the active zone. Active pane adds an independent effect in the focused pane.
+Press F in Effects to move the focused pane’s effect to Screen effect.
 Both rows offer ripple, storm, fog, breeze, snow, sand, sun, flock and ocean.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
@@ -25,6 +26,12 @@ keystrokes still make ripples. In Ocean and Storm, bubbles slide left under
 B–M and right under N–Z, following the first consonant until a space,
 vowel or punctuation mark lets them through. Gulls fly above the crests. DRAIN empties the sea. Select another effect and return
 to Ocean to start a fresh sea. The automatic drain and soil settings apply to Storm.
+
+Screen-wide Ocean uses a larger scene. Its camera seeks clear space around the
+angler and follows his swim. It pans horizontally more readily than vertically.
+The octopus can leave the view. Press C in Effects and use the arrow keys
+to pan. Esc holds the view and A resumes tracking. The camera holds still
+while draining. Panning needs at least 40 columns and 13 rows.
 
 The island needs at least 31 columns and 13 rows, with room for the palm above the water.
 With Inhabitants on, the angler casts and reels in. Fish investigate the lure.
@@ -88,7 +95,7 @@ Pane controls, the bottom bar and floating windows stay accessible.
 Active pane adds a separate effect in one pane. A pane storm has its own pool.
 The drain button controls the visible storms together. It shows OPEN while
 draining, even between drops. The funnel prefers a clear span away from a vertical split.
-A preview uses the active pane. Attach, detach, close and TUI transitions run once.
+A preview spans the workspace. Attach, detach, close and TUI transitions run once.
 Typing sends ripples through water and across the Ripple scene.
 A horizontal rule passes about half the peak wave height in either direction.
 Vertical walls block the wave. Reflections change the background while the text stays in place.

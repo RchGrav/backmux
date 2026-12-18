@@ -89,6 +89,16 @@ struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struc
                                    const struct bm_divider *lines, size_t count);
 struct bm_pool *bm_pool_create(void);
 void bm_pool_ocean(struct bm_pool *);
+void bm_pool_anchor(struct bm_pool *, int col);
+struct bm_camera;
+struct bm_view { int x, y, width, height, anchor; };
+struct bm_camera *bm_camera_create(void);
+void bm_camera_track(struct bm_camera *, const struct bm_pool *);
+void bm_camera_free(struct bm_camera *);
+void bm_camera_pan(struct bm_camera *, int dx, int dy);
+/* The occupancy mask is borrowed for this call only. */
+struct bm_view bm_camera_frame(struct bm_camera *, int cols, int rows, int64_t now,
+                               const uint8_t *occupied, bool drain);
 float bm_pool_squall(const struct bm_pool *);
 void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool life, float wind, int air,
                        float light, float rain);

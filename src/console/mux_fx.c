@@ -352,13 +352,11 @@ void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
         mux_notice(m, "Special effects are off. Enable Special effects in the Effects menu.");
         return;
     }
-    struct pane *p = m->active && m->active->visible ? m->active : NULL;
-    if (!p || p->rows < 2 || p->cols < 4) return;
+    if (m->arows < 2 || m->tcols < 4) return;
     struct mux_fx_slot *s = &f->slots[MUX_FX_PREVIEW_SLOT];
     mux_fx_slot_clear(s);
-    snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
     if (kind == FX_DUST || kind == FX_MELT || kind == FX_BURN || kind == FX_VORTEX || kind == FX_CRT_OFF) {
-        if (!mux_fx_capture_rect(m, true, p->row, p->col, p->rows, p->cols, &s->snap_from)) return;
+        if (!mux_fx_capture_rect(m, true, 0, 0, m->arows, m->tcols, &s->snap_from)) return;
     }
     if (!mux_fx_slot_start(m, s, kind, MUX_FX_PREVIEW)) mux_fx_slot_clear(s);
 }

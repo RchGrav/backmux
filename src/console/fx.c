@@ -107,6 +107,7 @@ void fx_guess_theme(struct fx *f, const uint8_t fg[3], const uint8_t bg[3]) {
 void fx_free(struct fx *f) {
     if (!f) return;
     fx_set_phase(f, FX_OFF);
+    fx_camera_free(f);
     free(f);
 }
 
@@ -154,6 +155,8 @@ void fx_stop(struct fx *f, int64_t now) {
 }
 
 void fx_key(struct fx *f, int row, int col) {
+    row += f->view.y;
+    col += f->view.x;
     if (f->phase == FX_RUNNING && f->begun && f->ops->key) f->ops->key(f, row, col);
     if (f->background && f->background->phase == FX_RUNNING && f->background->begun && f->background->ops->key)
         f->background->ops->key(f->background, row, col);

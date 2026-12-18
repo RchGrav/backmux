@@ -175,7 +175,7 @@ void mux_fx_menu_open(struct mux *m, bool speed) {
         return;
     }
     if (m->fx) {
-        m->fx->preview_pressed = m->fx->speed_drag = false;
+        m->fx->camera_mode = m->fx->preview_pressed = m->fx->speed_drag = false;
         m->fx->menu_sel = speed ? FX_ROW_SPEED : FX_ROW_ENABLED;
     }
     mux_open_floater(m, FL_FX);
@@ -209,6 +209,10 @@ void mux_fx_menu_draw(struct mux *m) {
         m->fl = FL_NONE;
         return;
     }
+    if (f->camera_mode) {
+        mux_put(m, 0, 0, m->tcols, "Ocean   Arrows pan   A auto   Esc return", &ST_KEY);
+        return;
+    }
     static const char *const help[] = {
         "Enter toggles effects for this zone.",
         "Local panes use crt-on. Remote panes use decrypt.",
@@ -217,12 +221,12 @@ void mux_fx_menu_draw(struct mux *m) {
         "Use burn and melt for full-screen programs.",
         "Press w for local weather, alerts and location.",
         "Off  ripple  storm  fog  breeze  snow  sand  sun  flock",
-        "Choose a separate effect for the focused pane.",
+        "F moves this pane effect to the full screen.",
         "Sets rain for Storm. Weather follows reports.",
         "Choose pane boundaries or immediate seepage.",
         "Storm only. Soil absorbs rain. Puddles can form.",
         "Show wildlife and grass on soil.",
-        "Left/Right selects an effect. Enter plays it.",
+        "Enter previews across all panes.",
         "Drag or use Left/Right. 20% to 500%, center 100%.",
     };
     struct menu_layout box = menu_layout(m);
@@ -248,7 +252,7 @@ void mux_fx_menu_draw(struct mux *m) {
                            ? "Rain spans the screen. Each pane holds its water."
                            : "Storm spans all panes. Move a split for waves.";
                 break;
-            case FX_OCEAN:  hint = "Watch the island. DRAIN empties the sea."; break;
+            case FX_OCEAN:  hint = "C pans the camera. DRAIN empties the sea."; break;
             case FX_FOG:    hint = "Valley mist drifts near the ground and over text."; break;
             case FX_BREEZE: hint = "Leaves ride gusts and rest briefly on ledges."; break;
             case FX_SNOW:   hint = "Snow settles on text and reversed spaces."; break;
@@ -378,6 +382,11 @@ static void change_row(struct mux *m, int dir, bool activate) {
 void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release) {
     struct mux_fx *f = m->fx;
     if (!f) return;
+    if (f->camera_mode) {
+        if (!release && !(button & 32)) f->camera_mode = false;
+        m->dirty = true;
+        return;
+    }
     if (m->tcols < 24 || m->arows < 5) return;
     struct menu_layout box = menu_layout(m);
     if (f->speed_drag) {
@@ -441,6 +450,32 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
     }
     if (f->slots[MUX_FX_PREVIEW_SLOT].fx) {
         mux_fx_slot_clear(&f->slots[MUX_FX_PREVIEW_SLOT]);
+        m->dirty = true;
+        return;
+    }
+    if (f->camera_mode) {
+        m->dirty = true;
+        if (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') &&
+            seq[2] >= 'A' && seq[2] <= 'D') {
+            fx_pan(f->world->fx, (seq[2]=='C') - (seq[2]=='D'), (seq[2]=='B') - (seq[2]=='A'));
+        } else {
+            if (n == 1 && (seq[0] == 'a' || seq[0] == 'A')) fx_pan(f->world->fx, 0, 0);
+            f->camera_mode = false;
+        }
+        return;
+    }
+    if (n == 1 && (seq[0] == 'c' || seq[0] == 'C') && mux_fx_scene_kind(m) == FX_OCEAN) {
+        f->camera_mode = true;
+        m->dirty = true;
+        return;
+    }
+    if (n == 1 && (seq[0] == 'f' || seq[0] == 'F')) {
+        int kind = mux_fx_active_pane_kind(m);
+        if (kind >= 0) {
+            mux_fx_start_scene(m, kind);
+            if (mux_fx_scene_kind(m) == kind) mux_fx_start_pane_effect(m, -1);
+        }
+        f->menu_sel = FX_ROW_SCENE;
         m->dirty = true;
         return;
     }
