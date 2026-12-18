@@ -199,7 +199,7 @@ void mux_fx_menu_draw(struct mux *m) {
         "Use burn and melt for full-screen programs.",
         "Weather covers all panes in this zone.",
         "Off  ripple  storm  fog  breeze  snow  sand  sun  flock",
-        "Flow across panes, contain per pane, or seep through text.",
+        "Choose pane boundaries or immediate seepage.",
         "Manual DRAIN button, automatic low level, or open.",
         "Show fish, birds, bats and fireflies when conditions fit.",
         "Left/Right selects an effect. Enter plays it.",
@@ -237,8 +237,8 @@ void mux_fx_menu_draw(struct mux *m) {
             hint = f->fx_flow == BM_FLOW_PANE
                        ? "Pane borders hold water inside each pane separately."
                        : f->fx_flow == BM_FLOW_POROUS
-                             ? "Water cascades across panes and seeps through text."
-                             : "Water cascades across splits and pools on ledges.";
+                             ? "Water crosses panes and seeps through text immediately."
+                             : "Water crosses splits and slowly seeps through ledges.";
         } else if (f->menu_sel == FX_ROW_PREVIEW && selected_preview(f) == FX_DUST)
             hint = "Enter scatters the letters and brings them back.";
         mux_put(m, y + h - 2, x + 2, inner_w, hint, &ST_KEY);

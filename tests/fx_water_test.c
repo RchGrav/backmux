@@ -2,10 +2,13 @@
  * drains, and weather atmosphere / wildlife checks. */
 #include "fx.h"
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
+float fx_test_ripple_height(const struct fx *, int row, int col);
 void fx_test_fill(struct fx *, float);
+void fx_test_fill_row(struct fx *, int row, float depth);
 
 enum { COLS = 40, ROWS = 12 };
 static const uint8_t BAR_BLUE[3] = {22, 55, 89};
@@ -107,6 +110,51 @@ static struct backmux_snapshot weather_frame(struct backmux_snapshot in, enum fx
     struct backmux_snapshot frame = draw(f, in, 45);
     fx_free(f);
     return frame;
+}
+
+/* Scrollback stores palette indices without redundant RGB triples. */
+static void night_text(struct backmux_snapshot in) {
+    int start = 7 * COLS;
+    struct backmux_cell *row = in.cells + start;
+    struct backmux_cell save[4];
+    memcpy(save, row, sizeof(save));
+    for (int x = 0; x < 4; x++) {
+        row[x].ch = 'A' + x;
+        row[x].flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_DEFAULT;
+        row[x].fg_idx = x == 0 ? 33 : 11;
+    }
+    row[1].attrs = BACKMUX_ATTR_DIM;
+    row[2].attrs = BACKMUX_ATTR_REVERSE;
+    row[3].flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_INDEXED;
+    row[3].fg_idx = 0;
+    row[3].bg_idx = 15;
+    struct fx *f = fx_new(FX_STORM, 77);
+    fx_set_sky(f, (struct bm_sky){.daylight = 0}, NULL, 0);
+    fx_start(f, 0);
+    for (int t = 0; t < 48; t++) {
+        if (t == 3) fx_strike(f);
+        struct backmux_snapshot frame = draw(f, in, t);
+        const struct backmux_cell *out = frame.cells + start;
+        if (!t) {
+            assert((out[0].flags & BACKMUX_CELL_FG_INDEXED) && out[0].fg_idx == 33);
+            assert(out[1].attrs & BACKMUX_ATTR_DIM);
+        }
+        for (int x = 0; x < 4; x++) {
+            const struct backmux_cell *c = &out[x];
+            assert(c->ch == row[x].ch);
+            if (c->flags & BACKMUX_CELL_FG_INDEXED) {
+                assert(c->fg_idx == row[x].fg_idx);
+                continue;
+            }
+            int gap = abs(3 * (c->fg[0] - c->bg[0]) + 6 * (c->fg[1] - c->bg[1]) + c->fg[2] - c->bg[2]);
+            /* Index 33 starts at 0,135,255 over the default 22,24,29. */
+            int original = 6 * 135 + 255 - (3 * 22 + 6 * 24 + 29);
+            assert(gap >= (x == 0 ? original : 960));
+        }
+        free(frame.cells);
+    }
+    fx_free(f);
+    memcpy(row, save, sizeof(save));
 }
 
 static void night_precipitation(struct backmux_snapshot in, enum fx_kind kind) {
@@ -230,13 +278,82 @@ static void typing_across_rules(struct backmux_snapshot in) {
     fx_free(f);
 }
 
+/* Compare the first wave across one row with the same key in open space. */
+static float typing_peak(uint32_t glyph, bool reversed, int direction) {
+    enum { W = 81, H = 35, X = W / 2, BAR = H / 2 };
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = calloc(W * H, sizeof(*in.cells))};
+    assert(in.cells);
+    for (int i = 0; i < W * H; i++)
+        in.cells[i] = (struct backmux_cell){.width = 1, .ch = i / W == BAR ? glyph : ' ',
+                                           .attrs = i / W == BAR && reversed ? BACKMUX_ATTR_REVERSE : 0};
+    struct fx *f = fx_new(FX_RIPPLE, 7);
+    fx_start(f, 0);
+    free(draw(f, in, 0).cells);
+    fx_key(f, BAR - direction * 5, X);
+    float peak = 0;
+    bool visible = false;
+    int target = BAR + direction * 5;
+    for (int tick = 1; tick <= 44; tick++) {
+        struct backmux_snapshot out = draw(f, in, tick);
+        peak = fmaxf(peak, fabsf(fx_test_ripple_height(f, target, X)));
+        visible |= memcmp(out.cells[target * W + X].bg, in.cells[target * W + X].bg, 3) != 0;
+        assert(out.cells[BAR * W + X].ch == glyph);
+        free(out.cells);
+    }
+    if (peak > 0) assert(visible);
+    free(in.cells);
+    fx_free(f);
+    return peak;
+}
+
+static void typing_bars(void) {
+    for (int dir = -1; dir <= 1; dir += 2) {
+        float open = typing_peak(' ', false, dir);
+        assert(open > 0);
+        uint32_t bars[] = {0x2500, 0x2501, 0x254c, 0x2550, 0x2588, ' '};
+        for (size_t i = 0; i < sizeof(bars) / sizeof(bars[0]); i++) {
+            float ratio = typing_peak(bars[i], bars[i] == ' ', dir) / open;
+            assert(ratio >= 0.4f && ratio <= 0.6f);
+        }
+        assert(typing_peak(0x2502, false, dir) == 0);
+    }
+}
+
+static void stacked_bars(struct backmux_snapshot in) {
+    for (int x = 0; x < COLS; x++) {
+        in.cells[4 * COLS + x].ch = 0x2500;
+        in.cells[6 * COLS + x].attrs = BACKMUX_ATTR_REVERSE;
+    }
+    struct fx *f = fill(in, 0);
+    fx_test_fill_row(f, 3, 4);
+    struct backmux_snapshot fresh = draw(f, in, 1);
+    assert(is_underwater_blue(fresh.cells[3 * COLS].bg));
+    assert(!is_underwater_blue(fresh.cells[11 * COLS].bg));
+    free(fresh.cells);
+    for (int tick = 2; tick < 850; tick++) free(draw(f, in, tick).cells);
+    struct backmux_snapshot settled = draw(f, in, 850);
+    int wet = 0;
+    for (int x = 0; x < COLS; x++) {
+        assert(!is_underwater_blue(settled.cells[3 * COLS + x].bg));
+        wet += is_underwater_blue(settled.cells[11 * COLS + x].bg);
+        in.cells[4 * COLS + x].ch = ' ';
+        in.cells[6 * COLS + x].attrs = 0;
+    }
+    assert(wet >= COLS * 3 / 4);
+    free(settled.cells);
+    fx_free(f);
+}
+
 void test_storm_water(void) {
+    typing_bars();
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)
         cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+    night_text(in);
+    stacked_bars(in);
     night_precipitation(in, FX_STORM);
     night_precipitation(in, FX_SNOW);
     atmosphere_and_effects(in);

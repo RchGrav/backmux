@@ -1,7 +1,7 @@
 /* Copy logical glyph ranges so reflow does not insert line breaks. A copy
  * goes to the system clipboard (OSC 52 and the local clipboard tools) and
  * is not kept: the terminal's own paste key pastes it. */
-#include "mux.h"
+#include "mux_scroll_internal.h"
 
 #define MUX_COPY_LIMIT (1024u * 1024u)
 
@@ -59,10 +59,26 @@ static void copy_to_system_clipboard(const char *data, size_t len) {
     const char *xdisplay = getenv("DISPLAY");
     const char *wsl = getenv("WSL_DISTRO_NAME");
     if (!wsl || !*wsl) wsl = getenv("WSL_INTEROP");
-    char paths[5][BACKMUX_PATH_MAX];
-    char *argv[5][4] = {{0}};
+    char paths[6][BACKMUX_PATH_MAX];
+    char *argv[6][6] = {{0}};
     int ncmds = 0;
     if (wsl && *wsl && !getenv("BACKMUX_TEST_CLIPBOARD")) {
+        /* clip.exe interprets UTF-8 as the console code page. Windows
+         * PowerShell can read the pipe explicitly as UTF-8. The selection
+         * stays on stdin, including any quotes or shell syntax. */
+        const char *ps = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
+        size_t ascii = 0;
+        while (ascii < len && (unsigned char)data[ascii] < 128) ascii++;
+        if (ascii < len && access(ps, X_OK) == 0) {
+            snprintf(paths[ncmds], sizeof(paths[0]), "%s", ps);
+            argv[ncmds][0] = "powershell.exe";
+            argv[ncmds][1] = "-NoProfile";
+            argv[ncmds][2] = "-NonInteractive";
+            argv[ncmds][3] = "-Command";
+            argv[ncmds][4] = "$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.UTF8Encoding]::new($false); "
+                             "Set-Clipboard -Value ([Console]::In.ReadToEnd())";
+            ncmds++;
+        }
         if (backmux_find_binary_path("clip.exe", paths[ncmds], sizeof(paths[0])) == 0) {
             argv[ncmds][0] = "clip.exe";
             ncmds++;
@@ -76,17 +92,17 @@ static void copy_to_system_clipboard(const char *data, size_t len) {
         argv[ncmds][0] = "pbcopy";
         ncmds++;
     }
-    if (wayland && *wayland && ncmds < 5 && backmux_find_binary_path("wl-copy", paths[ncmds], sizeof(paths[0])) == 0) {
+    if (wayland && *wayland && ncmds < 6 && backmux_find_binary_path("wl-copy", paths[ncmds], sizeof(paths[0])) == 0) {
         argv[ncmds][0] = "wl-copy";
         ncmds++;
     }
-    if (xdisplay && *xdisplay && ncmds < 5 && backmux_find_binary_path("xclip", paths[ncmds], sizeof(paths[0])) == 0) {
+    if (xdisplay && *xdisplay && ncmds < 6 && backmux_find_binary_path("xclip", paths[ncmds], sizeof(paths[0])) == 0) {
         argv[ncmds][0] = "xclip";
         argv[ncmds][1] = "-selection";
         argv[ncmds][2] = "clipboard";
         ncmds++;
     }
-    if (xdisplay && *xdisplay && ncmds < 5 && backmux_find_binary_path("xsel", paths[ncmds], sizeof(paths[0])) == 0) {
+    if (xdisplay && *xdisplay && ncmds < 6 && backmux_find_binary_path("xsel", paths[ncmds], sizeof(paths[0])) == 0) {
         argv[ncmds][0] = "xsel";
         argv[ncmds][1] = "--clipboard";
         argv[ncmds][2] = "--input";
@@ -232,18 +248,20 @@ void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmu
 }
 
 static bool copy_snap_range(struct mux_copy_buffer *b, const struct backmux_snapshot *snap,
-                            const uint8_t *wraps_arr, const struct pane *p, int r0, int c0, int r1, int c1) {
+                            const uint8_t *wraps_arr, const struct pane *p, int r0, int c0, int r1, int c1,
+                            bool next_line) {
     size_t first, last;
     range_bounds(snap, r0, c0, r1, c1, &first, &last);
     for (size_t at = first; at <= last;) {
         size_t row = at / snap->cols, next = (row + 1) * snap->cols;
         size_t end = next <= last ? next : last + 1;
         bool wraps = false;
-        if (next <= last) {
+        if (next <= last || next_line) {
             if (wraps_arr && row + 1 < snap->rows) wraps = wraps_arr[row + 1] != 0;
             else if (p && p->scr) wraps = backmux_screen_row_continues(p->scr, (int)row + 1);
+            else if (row + 1 < snap->rows) wraps = (snap->cells[next].flags & BACKMUX_CELL_WRAPPED) != 0;
         }
-        if (next <= last && !wraps)
+        if ((next <= last || next_line) && !wraps)
             while (end > at && (!snap->cells[end - 1].ch || snap->cells[end - 1].ch == ' ') && snap->cells[end - 1].width)
                 end--;
         for (; at < end; at++) {
@@ -254,17 +272,10 @@ static bool copy_snap_range(struct mux_copy_buffer *b, const struct backmux_snap
             if (n == 0 && !append(b, " ", 1)) return false;
             if (!append(b, utf8, n)) return false;
         }
-        if (next <= last && !wraps && !append(b, "\n", 1)) return false;
+        if ((next <= last || next_line) && !wraps && !append(b, "\n", 1)) return false;
         at = next;
     }
     return true;
-}
-
-bool mux_copy_snapshot(struct mux *m, const struct backmux_snapshot *snap, int r0, int c0, int r1, int c1) {
-    if (!snap || !snap->cells || !snap->rows || !snap->cols || (r0 == r1 && c0 == c1)) return false;
-    struct mux_copy_buffer next = {0};
-    bool ok = copy_snap_range(&next, snap, NULL, NULL, r0, c0, r1, c1);
-    return finish_copy(m, next, ok);
 }
 
 void mux_copy_cancel(struct mux *m) {
@@ -319,13 +330,13 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
             struct mux_copy_buffer next = {0};
             if (m->copying.snap.cells) {
                 bool ok = copy_snap_range(&next, &m->copying.snap, m->copying.wraps, selected,
-                                          m->copying.row, m->copying.col, m->copying.end_row, m->copying.end_col);
+                                          m->copying.row, m->copying.col, m->copying.end_row, m->copying.end_col, false);
                 (void)finish_copy(m, next, ok);
             } else {
                 struct backmux_snapshot snap;
                 if (backmux_screen_snapshot(selected->scr, &snap) == 0) {
                     bool ok = copy_snap_range(&next, &snap, NULL, selected,
-                                              m->copying.row, m->copying.col, m->copying.end_row, m->copying.end_col);
+                                              m->copying.row, m->copying.col, m->copying.end_row, m->copying.end_col, false);
                     backmux_snapshot_free(&snap);
                     (void)finish_copy(m, next, ok);
                 }
@@ -334,4 +345,41 @@ bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool
         mux_copy_cancel(m);
     }
     return true;
+}
+
+/* Read at most one viewport at a time. Keep one row of overlap for the
+ * continuation flag when a wrapped line crosses a page boundary. */
+void mux_copy_spatial(struct mux *m, struct mux_scroll *s) {
+    uint64_t top = s->spatial_max - s->spatial_up;
+    uint64_t a = s->sp_anchor, b = top + s->select_row;
+    int left = s->sp_col, right = s->select_col;
+    if (a > b) {
+        uint64_t row = a;
+        a = b;
+        b = row;
+        left = s->select_col;
+        right = s->sp_col;
+    }
+    struct mux_copy_buffer next = {0};
+    struct backmux_snapshot page = {0};
+    bool ok = true;
+    while (a != b || left != right || next.len) {
+        uint64_t start = a > s->spatial_max ? s->spatial_max : a;
+        if (a >= top && b < top + s->rows) start = top;
+        if (!mux_scroll_frame(s, start, &page)) {
+            ok = false;
+            break;
+        }
+        bool more = b >= start + page.rows;
+        int last = more ? (page.rows > 1 ? page.rows - 2 : 0) : (int)(b - start);
+        ok = copy_snap_range(&next, &page, NULL, NULL, (int)(a - start), left, last,
+                             more ? page.cols - 1 : right, more);
+        if (!ok || !more) break;
+        a = start + last + 1;
+        left = 0;
+    }
+    backmux_snapshot_free(&page);
+    backmux_snapshot_free(&s->frozen);
+    s->dragging = s->sp_sel = s->drawn = false;
+    (void)finish_copy(m, next, ok);
 }

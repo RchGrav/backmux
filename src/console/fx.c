@@ -201,6 +201,23 @@ static void weather_background(struct fx *f, const struct backmux_snapshot *in,
     }
 }
 
+static int text_contrast(const struct fx *f, const struct backmux_cell *cell) {
+    struct fx_rgb a = fx_fg_of(f, cell), b = fx_bg_of(f, cell);
+    return abs(3 * (a.r - b.r) + 6 * (a.g - b.g) + a.b - b.b);
+}
+
+/* Preserve the original cell if the sky, water or a flash would wash out
+ * the text. The threshold is a luma difference of 96 on an 8-bit scale. */
+static void protect_text(const struct fx *f, const struct backmux_snapshot *in, struct backmux_snapshot *out) {
+    for (size_t i = 0; i < (size_t)in->rows * in->cols; i++) {
+        const struct backmux_cell *src = &in->cells[i];
+        struct backmux_cell *dst = &out->cells[i];
+        if (!fx_has_text(src)) continue;
+        int gap = text_contrast(f, dst);
+        if (dst->ch != src->ch || (gap < 960 && gap < text_contrast(f, src))) *dst = *src;
+    }
+}
+
 int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
             struct backmux_snapshot *out, int64_t now) {
     memset(out, 0, sizeof(*out));
@@ -238,6 +255,7 @@ int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmu
             fx_tint(f, &cells[i], (struct fx_rgb){20, 35, 77}, 0, 0.36f * (1 - f->sky.daylight));
     }
     if (f->ops->paint) f->ops->paint(f, in, under, out);
+    if (f->ops->cursor_shown) protect_text(f, in, out);
     fx_repair_wide(out);
     return 0;
 }

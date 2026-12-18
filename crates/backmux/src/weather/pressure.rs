@@ -11,6 +11,7 @@ struct Standpipe {
     room_up: f32,
     room_down: f32,
     weight: f32,
+    secondary: bool,
 }
 
 impl Pool {
@@ -113,45 +114,40 @@ impl Pool {
         }
     }
 
-    /// Head-driven Darcy seepage through porous text glyphs. Borders, dividers,
-    /// box-drawing dams, and reversed cells (`solid == 2`) remain watertight.
+    /// A glyph can hold a fresh puddle. Sustained contact or pressure
+    /// lets it drip through to the next open row. Only layout walls seal.
     pub(super) fn seep_porous(&mut self, solid: &[u8]) {
         let (w, h) = (self.w, self.h);
+        // Index from the floor so receding water drops the dry rows' ages.
+        self.wet_steps.resize(h.saturating_sub(self.first + 1) * w, 0);
         if self.first + 1 >= h {
             return;
         }
-        let porous_mode = self.flow_mode == FlowMode::Porous;
         for x in 0..w {
             let mut head_above = 0_f32;
-            for y in self.first..h {
-                let i = y * w + x;
-                let s = solid[i / 2];
-                if s == 0 {
-                    let d = self.depth[i];
-                    if d > 0.1 {
-                        head_above += d;
-                    } else {
-                        head_above = 0.;
-                    }
-                    continue;
-                }
-                if s == 2 || y == 0 || y + 1 >= h || head_above <= 0. {
+            for y in self.first..h - 1 {
+                let src = y * w + x;
+                let d = self.depth[src];
+                let s = solid[(src + w) / 2];
+                let age = &mut self.wet_steps[(h - 2 - y) * w + x];
+                if solid[src / 2] != 0 || d <= 0. {
+                    *age = 0;
                     head_above = 0.;
                     continue;
                 }
-                let src = i - w;
-                if solid[src / 2] != 0 || self.depth[src] <= 0.02 {
-                    head_above = 0.;
+                head_above += d;
+                if s == 0 || s == 2 {
+                    *age = 0;
                     continue;
                 }
-                // Determine permeability:
-                // - Draining or Porous mode: all text (`s == 1` or `3`) seeps smoothly.
-                // - Zone/Pane mode with closed drain: sparse punctuation (`s == 3`)
-                //   seeps above 1 row of head; dense text (`s == 1`) holds shallow
-                //   puddles tightly and begins dripping once > 3.5 rows of head build up.
+                // A newly moved bar needs time to wet before it can drip.
+                // Deep water saturates it faster. Stagger neighboring drips.
+                let pressure = (head_above - 3.5 * FULL).clamp(0., 6.);
+                *age = age.saturating_add(1 + (2. * pressure) as u8);
+                let delay = 96 + ((x * 37 + y * 13) % 64) as u8;
                 let rate = if self.draining {
                     if s == 3 { 0.34 } else { 0.24 }
-                } else if porous_mode {
+                } else if self.flow_mode == FlowMode::Porous {
                     if s == 3 {
                         0.22 + 0.015 * head_above
                     } else {
@@ -159,6 +155,8 @@ impl Pool {
                     }
                 } else if s == 3 && head_above > 4.2 {
                     0.045 * (head_above - 4.2).min(6.)
+                } else if *age >= delay {
+                    0.012 + 0.003 * head_above + 0.045 * pressure
                 } else {
                     0.
                 };
@@ -167,8 +165,8 @@ impl Pool {
                     continue;
                 }
                 // Find the underside of this contiguous porous text stack.
-                let mut dst_y = y + 1;
-                while dst_y < h && matches!(solid[(dst_y * w + x) / 2], 1 | 3) {
+                let mut dst_y = y + 2;
+                while dst_y < h && matches!(solid[(dst_y * w + x) / 2], 1 | 3 | 4) {
                     dst_y += 1;
                 }
                 if dst_y >= h || solid[(dst_y * w + x) / 2] != 0 {
@@ -177,7 +175,7 @@ impl Pool {
                 }
                 let dst = dst_y * w + x;
                 let seep = self.depth[src].min(rate).min((FULL - self.depth[dst]).max(0.));
-                if seep > 1e-4 {
+                if seep > 0. {
                     self.depth[src] -= seep;
                     // If open air extends below `dst_y`, detach a pendant drip parcel;
                     // otherwise wet `dst` directly.
@@ -259,19 +257,16 @@ impl Pool {
         //    and feed underwater cavities (such as vacated scrolling-text lines)
         //    at hydrostatic speed proportional to sqrt(head).
         let mut pipes: Vec<Standpipe> = Vec::with_capacity(w);
-        let mut pipe_basin: Vec<u16> = Vec::with_capacity(w);
         let mut comp_head_sum = vec![0_f64; comp_id as usize + 1];
         let mut comp_weight_sum = vec![0_f64; comp_id as usize + 1];
-        let mut comp_first_basin = vec![0_u16; comp_id as usize + 1];
-        let mut comp_multi_basin = vec![false; comp_id as usize + 1];
-        let mut cur_basin_id: u16 = 0;
-        let mut prev_open_x: Option<usize> = None;
+        let mut previous = vec![None::<(usize, usize)>; comp_id as usize + 1];
+        let mut needs_pressure = vec![false; comp_id as usize + 1];
 
         for x in 0..w {
             if self.vortex.contains(x) {
-                prev_open_x = None;
                 continue;
             }
+            let mut secondary = false;
             let mut y = self.first;
             while y < h {
                 let i = y * w + x;
@@ -302,11 +297,13 @@ impl Pool {
                         y += 1;
                         continue;
                     };
-                    if prev_open_x != Some(x.wrapping_sub(1)) {
-                        cur_basin_id = cur_basin_id.saturating_add(1);
+                    let ledge = y + 1 < h && solid[((y + 1) * w + x) / 2] != 0;
+                    // A covered pocket beneath a submerged line has no free surface.
+                    if secondary && (!ledge || top_full < 2 || self.depth[i - 2 * w] > 0.
+                        || solid[(i - 2 * w) / 2] != 0) {
+                        y += 1;
+                        continue;
                     }
-                    prev_open_x = Some(x);
-
                     let base = (h - 1 - sy) as f32 * FULL;
                     let head = base + amount;
                     let room_down = ((y + 1 - top_full) as f32 * FULL + amount).min(2.5 * FULL);
@@ -320,47 +317,51 @@ impl Pool {
                         room_up,
                         room_down,
                         weight,
+                        secondary,
                     });
-                    pipe_basin.push(cur_basin_id);
                     let cid = c as usize;
-                    if comp_first_basin[cid] == 0 {
-                        comp_first_basin[cid] = cur_basin_id;
-                    } else if comp_first_basin[cid] != cur_basin_id {
-                        comp_multi_basin[cid] = true;
+                    // The wave solver tracks one pool per column. It skips
+                    // other shelves and steps higher than two rows. Transfer
+                    // water within each connected component in those cases.
+                    if let Some((px, py)) = previous[cid] {
+                        needs_pressure[cid] |= px + 1 != x || py.abs_diff(sy) > 2;
                     }
+                    previous[cid] = Some((x, sy));
+                    needs_pressure[cid] |= ledge && (secondary || self.depth[(h - 1) * w + x] > 0.);
                     comp_head_sum[cid] += (head * weight) as f64;
                     comp_weight_sum[cid] += weight as f64;
-                    // Only the uppermost free surface in column `x` is an open-air
-                    // standpipe; deeper wet layers beneath submerged text are internal.
-                    break;
+                    if !ledge {
+                        break;
+                    }
+                    secondary = true;
                 }
                 y += 1;
             }
         }
 
-        // 3. Equalize standpipes only when a submerged component connects two or
-        //    more distinct free-surface basins separated by an obstacle (U-tubes).
+        // 3. Equalize connected surfaces across barriers and above floor pools.
         let mut comp_pos = vec![0_f64; comp_id as usize + 1];
         let mut comp_neg = vec![0_f64; comp_id as usize + 1];
         let mut deltas = vec![0_f32; pipes.len()];
 
         for (idx, p) in pipes.iter().enumerate() {
             let cid = p.comp as usize;
-            if !comp_multi_basin[cid] || comp_weight_sum[cid] <= 1e-6 {
-                self.surge[p.x] *= 0.5;
+            // Only the first surface carries column momentum between steps.
+            let mut local = 0.;
+            let surge = if p.secondary { &mut local } else { &mut self.surge[p.x] };
+            if !needs_pressure[cid] || comp_weight_sum[cid] <= 1e-6 {
+                *surge *= 0.5;
                 continue;
             }
             let mean_head = (comp_head_sum[cid] / comp_weight_sum[cid]) as f32;
             let diff = mean_head - p.head;
-            // Only intervene where free-surface columns are separated by an obstacle
-            // or steep jump; adjacent open surface waves are handled by `basin.rs`.
             if diff.abs() < 0.04 {
-                self.surge[p.x] *= 0.7;
+                *surge *= 0.7;
                 continue;
             }
-            let v = 0.78 * self.surge[p.x] + 0.16 * p.weight * diff;
+            let v = 0.78 * *surge + 0.16 * p.weight * diff;
             let clamped = v.clamp(-0.65 * p.room_down, 0.65 * p.room_up);
-            self.surge[p.x] = clamped;
+            *surge = clamped;
             deltas[idx] = clamped;
             if clamped > 0. {
                 comp_pos[cid] += clamped as f64;

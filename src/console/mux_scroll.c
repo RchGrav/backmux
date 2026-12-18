@@ -40,6 +40,8 @@ static uint64_t row_of(struct mux_scroll *s, uint64_t line, uint64_t g) {
 
 /* Reads what the broker has written since, and where the end is now. */
 static bool refresh(struct mux_scroll *s) {
+    /* Keep the same history and live boundary for the whole drag. */
+    if (s->sp_sel) return true;
     uint64_t at = 0;
     if (s->moves.play) (void)mux_th_refresh(&s->src, s->r, &s->moves);
     else if (!s->r || !mux_th_refresh(&s->src, s->r, NULL)) return false;
@@ -158,10 +160,12 @@ static void scroll_by(struct mux *m, int n) {
             s->spatial_up = s->spatial_up + step > s->spatial_max ? s->spatial_max : s->spatial_up + step;
         } else if (n > 0) {
             if ((uint64_t)n >= s->spatial_up) {
-                mux_scroll_leave(m);
-                return;
-            }
-            s->spatial_up -= (uint64_t)n;
+                if (!s->sp_sel) {
+                    mux_scroll_leave(m);
+                    return;
+                }
+                s->spatial_up = 0;
+            } else s->spatial_up -= (uint64_t)n;
         }
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
@@ -185,6 +189,7 @@ void mux_scroll_leave(struct mux *m) {
     mux_th_close(&s->src);
     th_state_destroy(s->view);
     free(s->frame.cells);
+    free(s->frozen.cells);
     free(s);
     m->scroll = NULL;
     m->dirty = true;
@@ -206,6 +211,12 @@ static void start_scrolling(struct mux *m) {
         }
         s->ready = true;
         s->spatial_up = 0;
+        if (m->copying.pane == s->pane && th_play_scrollback_terminal(s->moves.play)) {
+            mux_scroll_begin_drag(s, &m->copying.snap, m->copying.row, m->copying.col);
+            s->select_row = m->copying.end_row;
+            s->select_col = m->copying.end_col;
+            mux_copy_cancel(m);
+        }
         if (s->initial_home) {
             s->spatial_up = s->spatial_max;
             s->shown_ms = mux_mono_ms();
@@ -338,14 +349,15 @@ bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release) {
         int r = row - p->row, c = col - p->col;
         r = r < 0 ? 0 : r >= p->rows ? p->rows - 1 : r;
         c = c < 0 ? 0 : c >= p->cols ? p->cols - 1 : c;
-        if (!s->dragging) s->sp_row = r, s->sp_col = c, s->dragging = true, s->sp_sel = true;
+        if (!s->dragging) mux_scroll_begin_drag(s, &s->frame, r, c);
         s->select_row = r;
         s->select_col = c;
         if (release) {
-            s->dragging = false;
-            if (s->sp_sel && (s->sp_row != s->select_row || s->sp_col != s->select_col) && s->frame.cells)
-                (void)mux_copy_snapshot(m, &s->frame, s->sp_row, s->sp_col, s->select_row, s->select_col);
-            s->sp_sel = false;
+            mux_copy_spatial(m, s);
+            if (!s->spatial_up) {
+                mux_scroll_leave(m);
+                return true;
+            }
         }
         s->drawn = false;
         m->dirty = true;
@@ -388,7 +400,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         m->dirty = true;
     } else if (n == 1 && (k[0] == 'y' || k[0] == '\r' || k[0] == 0x03) && (s->anchor.line || s->sp_sel)) {
         if (s->anchor.line && mux_copy_selection(m, s->r, s->anchor, s->cursor)) s->anchor.line = 0;
-        else if (s->sp_sel && s->frame.cells && mux_copy_snapshot(m, &s->frame, s->sp_row, s->sp_col, s->select_row, s->select_col)) s->sp_sel = false;
+        else if (s->sp_sel) mux_copy_spatial(m, s);
         s->drawn = false;
         m->dirty = true;
     } else if (s->anchor.line && arrow) {
@@ -521,6 +533,10 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     struct mux_scroll *s = m->scroll;
     if (!s || s->pane != p || !s->ready) return false;
     if (p->cols != s->cols || p->rows != s->rows) {
+        if (s->sp_sel) {
+            s->sp_sel = s->dragging = false;
+            backmux_snapshot_free(&s->frozen);
+        }
         s->cols = p->cols;
         s->rows = p->rows;
         if (!s->spatial) s->top_glyph = row_of(s, s->top_line, s->top_glyph);
@@ -529,11 +545,9 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     if (s->spatial) {
         if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
             s->drawn = false;
-            if (th_play_scrollback_view(s->moves.play, s->spatial_up, (uint32_t)s->rows, (uint32_t)s->cols, s->view) != TH_OK ||
-                !backmux_recording_snapshot(s->view, &s->frame))
-                return false;
+            if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return false;
             s->live_dirty = true;
-            if (s->sp_sel) mux_copy_highlight_range(&s->frame, s->sp_row, s->sp_col, s->select_row, s->select_col);
+            if (s->sp_sel) mux_scroll_highlight(s);
             s->drawn_spatial_up = s->spatial_up;
             s->drawn = true;
         }

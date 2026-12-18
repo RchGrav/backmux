@@ -7,7 +7,9 @@ Scrollback - Select and copy text
   PgUp PgDn   Scroll by a page
   Up Down     Scroll by a row
   Home        Show the first line
-  Drag        Select and copy text
+  Drag        Release to copy the selected text
+  In a scrolling terminal, turn the wheel during a drag to extend
+  the selection beyond the visible rows.
   Click a pane to focus it. Opening history there returns the previous
   pane to live output.
   Paste with the terminal's paste key.

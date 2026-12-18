@@ -2,7 +2,8 @@
  * drops a pebble where it was typed.
  *
  * Rings disperse into concentric capillary-gravity wave packets, cross and
- * interfere, reflect off the screen edges and fade with specular Fresnel glints. */
+ * interfere, pass through horizontal bars with reduced amplitude and
+ * reflect off solid obstacles and screen edges. */
 #include "fx_internal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -65,6 +66,30 @@ static void ripple_end(struct fx *f) {
     fx_set_phase(f, s->moving ? FX_ENDING : FX_OFF);
 }
 
+enum ripple_barrier { WAVE_OPEN, WAVE_BAR, WAVE_WALL };
+
+static bool bar_cell(const struct backmux_cell *c) {
+    return (c->attrs & BACKMUX_ATTR_REVERSE) || (c->ch >= 0x2580 && c->ch <= 0x2588) || c->ch == 0x2594;
+}
+
+static enum ripple_barrier typing_barrier(const struct backmux_cell *row, int x) {
+    uint32_t ch = row[x].ch;
+    switch (ch) {
+    case 0x2500: case 0x2501: /* light and heavy */
+    case 0x2504: case 0x2505: /* triple dash */
+    case 0x2508: case 0x2509: /* quadruple dash */
+    case 0x254c: case 0x254d: /* double dash */
+    case 0x2550:              /* double line */
+        return WAVE_BAR;
+    }
+    /* The solver only visits interior columns. Preserve isolated blocks. */
+    if (bar_cell(row + x))
+        return bar_cell(row + x - 1) || bar_cell(row + x + 1) ? WAVE_BAR : WAVE_WALL;
+    return ch >= 0x2500 && ch <= 0x259f ? WAVE_WALL : WAVE_OPEN;
+}
+
+static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid, float level);
+
 static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
     struct ripple *s = f->st;
     if (in->rows * 2 != s->h || in->cols != s->w) {
@@ -75,18 +100,22 @@ static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
         if (f->phase == FX_ENDING) fx_set_phase(f, FX_OFF);
         return;
     }
-    /* Typing disturbs the whole screen. Only storm supplies a basin mask. */
-    fx_rings_step(s, NULL, in->cols, f->level);
+    step_wave(s, in->cells, NULL, f->level);
 }
 
 void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level) {
+    step_wave(s, NULL, cols == s->w ? solid : NULL, level);
+}
+
+static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid, float level) {
     float most = 0.0f, damping = DAMPING - (1.0f - level) * 0.02f;
     int w = s->w, h = s->h;
     for (int y = 1; y < h - 1; y++) {
-        int r = y / 2;
+        size_t row = (size_t)(y / 2) * w;
         for (int x = 1; x < w - 1; x++) {
             size_t i = (size_t)y * w + x;
-            if (solid && cols == w && solid[(size_t)r * cols + x] >= 2) {
+            enum ripple_barrier barrier = cells ? typing_barrier(cells + row, x) : WAVE_OPEN;
+            if (barrier == WAVE_WALL || (solid && solid[row + x] >= 2)) {
                 s->was[i] = 0.0f;
                 continue;
             }
@@ -100,6 +129,12 @@ void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level
                                          s->now[i + 2 * (size_t)w] - n1)
                              : 0.0f;
             float v = lap + disp - s->was[i];
+            /* Damp velocity over both samples of a bar. A single rule
+             * transmits about half the peak height of a typing ripple. */
+            if (barrier == WAVE_BAR) {
+                const float drag = 0.30f;
+                v = (v + drag * s->was[i]) / (1 + drag);
+            }
             s->was[i] = v * damping;
             most = fx_max(fabsf(s->was[i]), most);
         }
@@ -120,6 +155,12 @@ static float height(const struct ripple *s, int x, int y) {
     if (y >= s->h) y = s->h - 1;
     return s->now[(size_t)y * s->w + x];
 }
+
+#ifdef BACKMUX_TESTING
+float fx_test_ripple_height(const struct fx *f, int row, int col) {
+    return height(f->st, col, row * 2);
+}
+#endif
 
 static void ripple_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
                          struct backmux_snapshot *out) {

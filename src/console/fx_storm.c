@@ -245,11 +245,11 @@ static bool splash_at(struct fx *f, struct storm *s, float x, float y, bool slee
 }
 
 static uint8_t classify_cell(const struct backmux_cell *c) {
-    if (c->attrs & BACKMUX_ATTR_REVERSE) return 2;
+    if (c->attrs & BACKMUX_ATTR_REVERSE) return 4;
     if (!c->width) return 1;
     if (!fx_has_text(c)) return 0;
     uint32_t ch = c->ch;
-    if (ch >= 0x2500u && ch <= 0x259Fu) return 2;
+    if (ch >= 0x2500u && ch <= 0x259Fu) return 4;
     if (ch == '.' || ch == ',' || ch == '\'' || ch == '`' || ch == '-' ||
         ch == ':' || ch == ';' || ch == '~' || ch == 0x00B7u)
         return 3;
@@ -567,10 +567,14 @@ int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct
 }
 
 #ifdef BACKMUX_TESTING
-void fx_test_fill(struct fx *f, float depth) {
+void fx_test_fill_row(struct fx *f, int row, float depth) {
     struct storm *s = f->st;
-    for (int i = 0; i < f->cols * 2; i++) bm_pool_add(s->pool, f->rows - 1, i, depth);
+    for (int i = 0; i < f->cols * 2; i++) bm_pool_add(s->pool, row, i, depth);
     s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
+}
+
+void fx_test_fill(struct fx *f, float depth) {
+    fx_test_fill_row(f, f->rows - 1, depth);
 }
 
 float fx_test_rain_band(struct fx *f, bool *sheet) {
