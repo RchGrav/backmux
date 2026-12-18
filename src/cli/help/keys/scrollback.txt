@@ -3,9 +3,11 @@ Scrollback - Select and copy text
   v             Toggle selection
   Arrows        Extend the selection
   y Enter ^C    Copy selected text to the system clipboard
-  Wheel       Scroll three rows
+  Wheel       Scroll three rows in the active pane
   PgUp PgDn   Scroll by a page
   Up Down     Scroll by a row
   Home        Show the first line
   Drag        Select and copy text
+  Click a pane to focus it. Opening history there returns the previous
+  pane to live output.
   Paste with the terminal's paste key.
