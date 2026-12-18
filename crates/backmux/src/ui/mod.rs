@@ -314,6 +314,11 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
     let mut resized = false;
     let mut selection_rows = None;
     'main: loop {
+        if let Some(login) = agent.terminal_login.take() {
+            let entries = login.run(&mut agent, &mut terminal)?;
+            print_entries(&mut terminal, &mut history, &mut last_was_sep, &entries)?;
+            dirty = true;
+        }
         if agent.is_transcript_open() {
             let deferred = transcript_view::run_overlay(&mut agent, &wakeup)?;
             if !deferred.is_empty() {

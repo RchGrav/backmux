@@ -252,6 +252,7 @@ fn resolve_print_broker(
                         cwd,
                         harness: &profile.harness,
                         command: &route.command(),
+                        credential: None,
                         policy: launch_pol.as_deref(),
                         session_name: effective_name,
                         add_dirs: &cfg.add_dirs,

@@ -310,7 +310,7 @@ impl Session {
             "policy_changed" => entries = self.on_policy_changed_event(event, replayed),
             "startup_failed" if !self.startup_error_shown => {
                 if let Some(msg) = event["message"].as_str().filter(|s| !s.is_empty()) {
-                    self.startup_error_shown = true;
+                    self.record_startup_error(None, msg);
                     entries = self.stream.close();
                     let routed = self.route().map(|r| r.provider.as_str());
                     entries.extend(format_startup_failed_entries(
@@ -348,9 +348,9 @@ impl Session {
             }
             "msg_queued" if !replayed => entries = msg_queued_notice(event),
             "startup_error" if !self.startup_error_shown => {
-                self.startup_error_shown = true;
                 let code = event["code"].as_i64();
                 let message = event["message"].as_str().unwrap_or("startup failed");
+                self.record_startup_error(code, message);
                 entries = self.stream.close();
                 let routed = self.route().map(|r| r.provider.as_str());
                 entries.extend(format_agent_error_with_context(
@@ -483,7 +483,10 @@ impl Session {
             out.push(notice("This pane is read-only, so the broker refused the request. Press Ctrl-T to take control."));
         } else if kind != Pending::Prompt || !self.streamed_error(&message) {
             if matches!(kind, Pending::Initialize | Pending::Join) {
-                self.startup_error_shown = true;
+                if self.startup_error_shown {
+                    return out;
+                }
+                self.record_startup_error(code, &message);
             }
             let routed = self.route().map(|r| r.provider.as_str());
             let mut entries = format_agent_error_with_context(

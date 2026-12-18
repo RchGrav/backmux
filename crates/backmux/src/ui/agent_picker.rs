@@ -14,6 +14,9 @@ use crate::acp::registry::{AgentAvailability, AgentEntry, InstallMethod, Registr
 
 /// Result of handling a key in the agent picker or install prompt.
 pub enum PickerAction {
+    Login(String, String, String),
+    Terminal(super::connection::TerminalLogin),
+    Key(String, String, String),
     Routed(String,crate::bmux::gateway::Route),
     Resume,
     Stay,
@@ -87,6 +90,15 @@ impl AgentPicker {
             allow_local_archive,
             selected: 0,
         }
+    }
+
+    pub(super) fn select_id(&mut self, id: &str) -> bool {
+        let Some(index) = self.entries.iter().position(|e| e.is_runnable()
+            && crate::acp::harnesses::same_harness_or_id(&e.agent.id, id)) else {
+            return false;
+        };
+        self.selected = index;
+        true
     }
 
     pub fn is_empty(&self) -> bool {

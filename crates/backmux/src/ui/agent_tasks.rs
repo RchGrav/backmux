@@ -423,6 +423,7 @@ pub(super) fn resolve_default_start(
         cwd,
         harness: agent_id,
         command: &[],
+        credential: None,
         policy: launch_pol.as_deref(),
         session_name,
         add_dirs,

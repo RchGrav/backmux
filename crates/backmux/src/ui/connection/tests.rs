@@ -178,11 +178,11 @@ fn native_provider_uses_the_agent_launch_even_with_a_saved_route() {
         accounts: vec![Account {label: "Team plan".into(), active: Some(true), description: Some("OAuth token".into()), kind: None, plan: None}],
         ..Default::default()
     });
-    let rows = b.lines(&[&e], 0, 80, 8);
+    let rows = b.lines(&[&e], 0, 80, 14);
     assert!(rows[1].to_string().contains("Native · Signed in"));
     assert!(rows.iter().any(|r|r.to_string().contains("Active · Team plan · OAuth token")));
-    assert!(rows[2].to_string().contains(&b.providers[0].name));
-    assert!(rows[3].to_string().contains(&b.providers[1].name));
+    assert!(rows.iter().any(|r| r.to_string().contains(&b.providers[0].name)));
+    assert!(rows.iter().any(|r| r.to_string().contains(&b.providers[1].name)));
     assert!(b.key(Enter, Some(&e), None).is_none());
     assert!(b.agents());
     assert_eq!(b.route.as_ref().unwrap().provider, "team");
@@ -199,4 +199,25 @@ fn review_confirmation_shows_one_clear_launch_summary_before_paid_inference() {
             && text.contains("Launch OpenCode via team (test-model) · provider charges apply"),
         "{text}"
     );
+}
+
+#[test]
+fn advertised_signin_precedes_proxies_and_selects_by_id() {
+    use crate::acp::probe::{AccountReport, AuthMethodInfo};
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = browser(dir.path());
+    let e = agent();
+    b.key(Char('P'), Some(&e), None);
+    b.account = Some(AccountReport {
+        choices: vec![AuthMethodInfo {
+            id: "custom-id".into(), name: "Browser login".into(), kind: "agent".into(),
+            args: vec![], env: vec![],
+        }],
+        ..Default::default()
+    });
+    let rows = b.lines(&[&e], 0, 44, 14);
+    assert!(rows[2].to_string().contains("Browser login"));
+    b.key(KeyCode::Down, Some(&e), None);
+    assert!(matches!(b.key(Enter, Some(&e), None),
+        Some(PickerAction::Login(id, method, _)) if id == "opencode" && method == "custom-id"));
 }

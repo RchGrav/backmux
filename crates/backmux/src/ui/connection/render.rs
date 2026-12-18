@@ -252,11 +252,16 @@ impl Browser {
             }
             Page::Review => return self.review_lines(entry.copied(), width.into(), height),
             Page::Providers => {
-                head.push(title(&format!("Providers · {}", clean(id))));
+                head.push(title(&format!("Sign-in and providers · {}", clean(id))));
                 body.push(mark_row(format!("Native · {}", self.account_text()), self.index == 0));
                 index = self.index;
+                let choices = self.choices();
+                let offset = choices.len() + 1;
+                for (i, (label, _)) in choices.into_iter().enumerate() {
+                    body.push(mark_row(label, index == i + 1));
+                }
                 for (i, p) in self.providers.iter().enumerate() {
-                    body.push(mark_row(format!("{:<16} {}", clean(&p.name), clean(&p.base)), index == i + 1))
+                    body.push(mark_row(format!("Proxy · {:<14} {}", clean(&p.name), clean(&p.base)), index == i + offset))
                 }
                 if index == 0 {
                     for account in self.account_lines().into_iter().take(height.saturating_sub(6)) {
@@ -266,7 +271,7 @@ impl Browser {
                 if self.pending.is_none() {
                     if height >= 10 {
                         foot.push(Line::styled(
-                            " Native uses the harness's own account. Other rows route through Backmux.",
+                            " Native uses the agent's current settings.",
                             Color::DarkGray,
                         ));
                     }
@@ -278,10 +283,30 @@ impl Browser {
                             _ => "Enter Show reason",
                         }
                     } else {
-                        "Enter Show provider models"
+                        if index < offset { "Enter Select   r Check again" } else { "Enter Show provider models" }
                     }));
                 }
                 foot.push(hint("a Add endpoint   Esc Agents"))
+            }
+            Page::Key => {
+                head.push(title(&format!("Direct key · {}", clean(id))));
+                body.extend(self.key_lines(id).into_iter().map(|s| Line::from(format!(" {s}"))));
+                if self.confirming_key() {
+                    foot.push(hint("y Give key and start   Esc Cancel"));
+                } else {
+                    foot.push(hint("↑↓ Key   Del Clear variable"));
+                    foot.push(hint("Enter Review   Esc Cancel"));
+                }
+            }
+            Page::Terminal => {
+                head.push(title(&format!("Terminal sign-in · {}", clean(id))));
+                if let Some(login) = &self.terminal {
+                    let header = crate::ui::first_run_flow::format_login_header(
+                        id, Path::new(&login.argv[0]), &login.argv[1..], &login.env,
+                    );
+                    body.extend(crate::ui::input_wrap::wrap_styled_lines(&[Line::from(header)], width.max(1)));
+                }
+                foot.push(hint("y Run sign-in   Esc Cancel"));
             }
             Page::Setup => {
                 head.push(title("OpenAI-compatible provider"));
@@ -362,7 +387,7 @@ impl Browser {
                 for (page, keys) in [
                     (
                         "Agents",
-                        "Enter Native start or install   p Providers",
+                        "Enter Start or install   p Sign-in and providers",
                     ),
                     ("", "c Review route   h Resume session"),
                     ("Models", "Tab Next tab   p Providers   / Search"),

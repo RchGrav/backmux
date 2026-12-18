@@ -219,6 +219,13 @@ impl AgentPane {
         command: &[String],
         explicit_policy: Option<&str>,
     ) -> Vec<TranscriptEntry> {
+        self.launch_with_key(harness, command, explicit_policy, None)
+    }
+
+    pub(super) fn launch_with_key(
+        &mut self, harness: &str, command: &[String], explicit_policy: Option<&str>,
+        credential: Option<(String, String)>,
+    ) -> Vec<TranscriptEntry> {
         let Some(store) = self.store.clone() else {
             self.pending_first_run_save = None;
             let mut out = vec![TranscriptEntry::Notice(
@@ -252,6 +259,7 @@ impl AgentPane {
             cwd: &self.cwd,
             harness,
             command,
+            credential,
             policy: launch_pol.as_deref(),
             session_name: self.session_name.as_deref(),
             add_dirs: &self.add_dirs,

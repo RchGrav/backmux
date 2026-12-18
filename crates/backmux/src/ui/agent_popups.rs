@@ -69,6 +69,25 @@ impl AgentPane {
 
     pub(crate) fn finish_picker_action(&mut self, act: PickerAction) -> Vec<TranscriptEntry> {
         match act {
+            PickerAction::Login(id, method, label) => {
+                let mut entries = vec![TranscriptEntry::Notice(format!(
+                    "{id} · {label}. Complete sign-in with the agent."
+                ))];
+                entries.extend(self.launch_broker(&id, &[crate::acp::auth::LOGIN.into(), method], None));
+                entries
+            }
+            PickerAction::Terminal(login) => {
+                self.terminal_login = Some(login);
+                Vec::new()
+            }
+            PickerAction::Key(id, var, name) => {
+                let provider = if id == "cline" && var == "CLINE_API_KEY" && name == "openrouter" {
+                    "openrouter"
+                } else {
+                    "env"
+                };
+                self.launch_with_key(&id, &[crate::acp::auth::KEY.into(), provider.into()], None, Some((var, name)))
+            }
             PickerAction::Routed(id, route) => self.launch_broker(&id, &route.command(), None),
             PickerAction::Resume => self.open_resume_picker(),
             PickerAction::Stay => Vec::new(),
@@ -434,5 +453,25 @@ mod tests {
         pane.attached = Some((session, Connection::open_with_wake(sock, Duration::from_millis(5), None)));
         let out = pane.category_option_command("model", "model", &["other".into()]);
         assert!(out.iter().any(|e| matches!(e, TranscriptEntry::Notice(m) if m.contains("routed session"))));
+    }
+}
+
+impl AgentPane {
+    /// Reopen the selected agent without changing the selection in an active picker.
+    pub(super) fn offer_signin(&mut self, id: &str) {
+        use crate::acp::registry::{detect_registry_agents, load_registry_cached_only, Platform};
+        if self.picker.is_some() || self.pending.is_some() || self.store.is_none() {
+            return;
+        }
+        let Ok(home) = resolve_home_dir() else { return };
+        let registry = load_registry_cached_only(&home);
+        let path = std::env::var("PATH").unwrap_or_default();
+        let entries = detect_registry_agents(&registry, &path, &home, &Platform::current());
+        let mut picker = super::agent_picker::AgentPicker::new(entries, None, registry.source_is_local_file);
+        if picker.select_id(id) {
+            picker.browser.init(self.store.as_deref(), &self.cwd);
+            picker.key(KeyCode::Char('p'), &home, self.store.as_deref(), self.wake.clone());
+            self.picker = Some(picker);
+        }
     }
 }

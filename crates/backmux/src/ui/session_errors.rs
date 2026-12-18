@@ -24,11 +24,7 @@ pub(super) fn login_hint_for_harness(harness: &str) -> String {
         }
         return format!("Run '{} {}' to sign in.", spec.name, spec.login_args.join(" "));
     }
-    let name = sanitize_agent_text(harness);
-    if !name.is_empty() {
-        return format!("Sign in to {name} in a shell, then run /agent again.");
-    }
-    "Sign in to this agent in a shell, then run /agent again.".to_string()
+    "Open /agent, select the agent and press p for sign-in and vault keys.".into()
 }
 
 /// Extracts an embedded `(code, body)` from `"ACP RPC error (<code>): <body>"`
@@ -187,7 +183,11 @@ pub(super) fn format_agent_error_with_context(
             }
         } else {
             let hint = login_hint_for_harness(harness);
-            format!("{label} needs sign-in ({detail}{code_tag}). {hint}")
+            if find_harness(harness).is_some() {
+                format!("{label} needs sign-in ({detail}{code_tag}). Open /agent and press p for sign-in options. {hint}")
+            } else {
+                format!("{label} needs sign-in. {hint}")
+            }
         };
         return vec![TranscriptEntry::Notice(msg)];
     }
@@ -293,6 +293,13 @@ pub(super) fn last_broker_rpc_error(store: &Path, broker_id: &str) -> Option<(Op
 }
 
 impl Session {
+    pub(super) fn record_startup_error(&mut self, code: Option<i64>, message: &str) {
+        self.startup_error_shown = true;
+        let (embedded, body) = extract_embedded_rpc(message);
+        self.needs_signin = self.target.machine.is_none() && self.route().is_none()
+            && (is_auth_required_rpc(code.or(embedded), body, None) || is_http_key_auth_failure(body));
+    }
+
     /// Some harnesses stream the diagnosis with an explicit error label
     /// before sending the same detail in their final response.
     pub(super) fn streamed_error(&self, message: &str) -> bool {
@@ -330,7 +337,7 @@ impl Session {
         self.agent_turn = false;
         self.cancelling = false;
         self.turn_started_at = None;
-        self.startup_error_shown = true;
+        self.record_startup_error(code, message);
         let mut entries = self.stream.end_turn();
         let routed = self.route().map(|r| r.provider.as_str());
         entries.extend(format_agent_error_entries(

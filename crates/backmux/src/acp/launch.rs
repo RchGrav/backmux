@@ -8,6 +8,7 @@ pub struct OperatorBroker<'a> {
     pub cwd: &'a Path,
     pub harness: &'a str,
     pub command: &'a [String],
+    pub credential: Option<(String, String)>,
     pub policy: Option<&'a str>,
     pub session_name: Option<&'a str>,
     pub add_dirs: &'a [String],
@@ -28,6 +29,7 @@ pub fn start_broker(
                 plan: BrokerPlan {
                     harness: Some(request.harness.to_owned()),
                     command: request.command.to_owned(),
+                    credentials: request.credential.clone().into_iter().collect(),
                     name: name.map(str::to_owned),
                     ..Default::default()
                 },

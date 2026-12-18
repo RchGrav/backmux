@@ -1,5 +1,7 @@
 //! Selection and event handling for the agent connection screen.
 mod accounts;
+mod signin;
+pub(crate) use signin::TerminalLogin;
 mod usage;
 mod launch;
 mod review;
@@ -35,6 +37,8 @@ enum Page {
     Matrix,
     Usage,
     Providers,
+    Terminal,
+    Key,
     Setup,
     Budget,
     Help,
@@ -47,6 +51,8 @@ enum Reply {
 }
 #[derive(Default)]
 pub struct Browser {
+    terminal: Option<TerminalLogin>,
+    key_form: signin::KeyForm,
     account: Option<crate::acp::probe::AccountReport>,
     page: Page,
     store: PathBuf,
@@ -118,7 +124,8 @@ impl Browser {
             Page::Budget => 4,
             Page::Setup => 7,
             Page::Help => 12,
-            Page::Providers => (self.providers.len() + 6).min(23) as u16,
+            Page::Providers => (self.providers.len() + self.choices().len() + 8).min(23) as u16,
+            Page::Key | Page::Terminal => 12,
             _ => 23,
         }
     }
@@ -205,10 +212,16 @@ impl Browser {
     ) -> Option<PickerAction> {
         use KeyCode::*;
 
+        if matches!(self.page, Page::Key | Page::Terminal) {
+            return Some(self.signin_key(k, entry?));
+        }
         if self.page != Page::Providers && self.page != Page::Setup {
             self.account = None;
         }
         if self.page == Page::Providers && self.pending.is_some() {
+            if !matches!(k, Esc | Char('P')) {
+                return Some(PickerAction::Stay);
+            }
             if let Some(cancel) = self.cancel.take() {
                 cancel.cancel();
             }
@@ -325,7 +338,7 @@ impl Browser {
                 let last = if self.page == Page::Models {
                     self.rows().len()
                 } else {
-                    self.providers.len() + 1
+                    self.providers.len() + self.choices().len() + 1
                 }
                 .saturating_sub(1);
                 self.index = match k {
@@ -348,7 +361,12 @@ impl Browser {
                 return None;
             }
             (Page::Providers, Enter) => {
-                self.provider = self.index - 1;
+                let choices = self.choices();
+                if self.index <= choices.len() {
+                    let (_, choice) = choices.into_iter().nth(self.index - 1)?;
+                    return Some(self.select_signin(entry?, choice, wake));
+                }
+                self.provider = self.index - choices.len() - 1;
                 self.catalog(false, wake)
             }
             (Page::Models, Char('t')) => {

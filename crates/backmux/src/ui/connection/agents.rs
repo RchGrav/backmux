@@ -79,6 +79,7 @@ impl Browser {
             Line::default(),
             field("Source", source),
             field("Enter", "Uses the agent's own sign-in or API key"),
+            field("p", "Sign in or use a vault key"),
             field("Proxy", harness::proxy_summary(&agent.id)),
         ];
         if entry.registry_changed() {
@@ -233,11 +234,11 @@ impl Browser {
                 }
             }
             foot.push(hint(if w >= 74 {
-                "↑↓ Select   p Providers   Tab Models   / Search   ? Help   Esc Close"
+                "↑↓ Select   p Sign-in   Tab Models   / Search   ? Help   Esc Close"
             } else if w >= 44 {
-                "p Providers   / Search   ? Help   Esc Close"
+                "p Sign-in   / Search   ? Help   Esc Close"
             } else {
-                "p Providers   ? Help   Esc Close"
+                "p Sign-in   ? Help   Esc Close"
             }));
         }
         let top = head.len();

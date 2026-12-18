@@ -48,6 +48,7 @@ pub struct AgentPane {
     pub(crate) cwd: PathBuf,
     pub(crate) attached: Option<(Session, Connection)>,
     pub(crate) pending: Option<PendingTask>,
+    pub(super) terminal_login: Option<super::connection::TerminalLogin>,
     pub(crate) picker: Option<AgentPicker>,
     pub(crate) install_prompt: Option<InstallPrompt>,
     pub(crate) config_picker: Option<ConfigPicker>,
@@ -85,6 +86,7 @@ impl AgentPane {
             cwd: cwd.to_path_buf(),
             attached: None,
             pending: None,
+            terminal_login: None,
             picker: None,
             install_prompt: None,
             config_picker: None,
@@ -359,6 +361,9 @@ impl AgentPane {
                 extra_notices.push(TranscriptEntry::Plain(String::new()));
             }
         }
+        let sign_in = (ended && session.needs_signin && !session.is_joined()
+            && self.owned_broker.as_deref() == Some(session.broker_id()))
+            .then(|| session.harness().to_owned());
         let mut out = self.apply(effects);
         if !ended {
             let on_join = self.apply_on_join_actions();
@@ -368,6 +373,9 @@ impl AgentPane {
         if ended {
             self.attached = None;
             self.sync_pane_broker_marker();
+            if let Some(id) = sign_in {
+                self.offer_signin(&id);
+            }
             self.pending_first_run_save = None;
             self.transcript_view.close();
             if let Some(note) = self.clear_deferred_prompts(
