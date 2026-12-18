@@ -14,3 +14,4 @@ python3 "$root/tests/project_history.py" "${BACKMUX_TEST_BIN:-$root/backmux-test
 python3 "$root/tests/project_worktrees.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
 python3 "$root/tests/project_tasks.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
 python3 "$root/tests/project_requests.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
+python3 "$root/tests/project_handoffs.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"

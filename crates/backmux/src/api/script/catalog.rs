@@ -8,6 +8,7 @@ const READS: &[&str] = &[
     "request.read",
     "task.current",
     "task.list",
+    "task.inbox",
     "task.activity",
     "access.self",
     "project.current",

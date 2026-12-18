@@ -62,6 +62,7 @@ impl Job {
                 | "wait"
                 | "request.submit"
                 | "request.read"
+                | "task.inbox"
                 | "task.activity"
                 | "script.run"
                 | "script.resume"

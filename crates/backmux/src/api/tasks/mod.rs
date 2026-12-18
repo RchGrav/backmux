@@ -38,10 +38,22 @@ impl Runner<'_> {
             .join(format!("{}.sqlite", project.scope)))
     }
 
+    fn recipient(&self, name: &str) -> Result<Value, Reply> {
+        let participant = self.participant()?;
+        if participant["kind"] != "process" {
+            return Err(Reply::fail(
+                "unmanaged_caller",
+                "Run this operation from a managed recipient process.",
+                name,
+            ));
+        }
+        Ok(participant)
+    }
+
     pub(super) fn task(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
         let path = self.task_path()?;
-        if name == "task.activity" {
-            let mut page = self.activity(&path, x["task"].as_str().unwrap(), x)?;
+        if matches!(name, "task.activity" | "task.inbox") {
+            let mut page = self.activity(&path, name, x)?;
             if let Some(mask) = self.masker {
                 mask_json_value(&mut page, mask);
             }

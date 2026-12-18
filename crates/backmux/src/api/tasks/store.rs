@@ -1,6 +1,7 @@
 //! One private database per local history scope. A selection interval runs
 //! from a task.select event to its paired task.leave event. Sequence numbers
 //! order transitions even when the wall clock moves backwards.
+mod handoffs;
 use super::super::Reply;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};

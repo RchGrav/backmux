@@ -12,14 +12,25 @@ use std::{
 };
 
 impl Runner<'_> {
-    pub(super) fn activity(&self, path: &Path, id: &str, args: &Value) -> Result<Value, Reply> {
+    pub(super) fn activity(&self, path: &Path, name: &str, args: &Value) -> Result<Value, Reply> {
         let ms = args["wait_ms"].as_u64().unwrap_or(0);
+        let inbox = name == "task.inbox";
+        let recipient = if inbox {
+            Some(self.recipient(name)?)
+        } else {
+            None
+        };
+        // The first delegation can create the first task. Establish the
+        // private database directory before watching for its first event.
+        if inbox && ms > 0 && !path.exists() {
+            drop(Journal::open(path, true)?);
+        }
         let deadline = Instant::now() + Duration::from_millis(ms);
         let failed = |_| {
             Reply::fail(
                 "watch_failed",
                 "Cannot watch the project task database.",
-                "task.activity",
+                name,
             )
         };
         let mut watch = if ms > 0 && path.exists() {
@@ -38,13 +49,19 @@ impl Runner<'_> {
                 return Err(Reply::fail(
                     "cancelled",
                     "Task activity read cancelled.",
-                    "task.activity",
+                    name,
                 ));
             }
             let db = Journal::open(path, false)?;
-            let info = db.task(id)?;
-            let mut page = db.page(Some(id), args)?;
-            page["task"] = info;
+            let page = if let Some(actor) = &recipient {
+                db.inbox(actor, args)?
+            } else {
+                let id = args["task"].as_str().unwrap();
+                let info = db.task(id)?;
+                let mut page = db.page(Some(id), args)?;
+                page["task"] = info;
+                page
+            };
             drop(db);
             let Some((directory, cancel)) = &mut watch else {
                 return Ok(page);

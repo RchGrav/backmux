@@ -24,6 +24,15 @@ impl Config {
         match name {
             "request.submit" => link("request.read", "request", json!({"id":"request.id"})),
             "request.read" => link("wait", "execution", json!({"target":"data.result.data.execution"})),
+            "task.inbox" => {
+                for action in ["task.select","task.activity"] {
+                    link(action,"project",json!({"task":"data.events[].task.id"}));
+                }
+                link("message.received","process",json!({
+                    "target":"data.events[].detail.delivery.process",
+                    "id":"data.events[].detail.delivery.id"
+                }));
+            }
             "task.create" | "task.current" | "task.select" | "task.list" | "task.activity" => {
                 let id = if name == "task.list" { "data.tasks[].id" } else { "data.task.id" };
                 for action in ["task.select", "task.activity", "task.leave"] {
@@ -62,6 +71,7 @@ impl Config {
                     json!({"target":"data.delivery.process","id":"data.delivery.id"}),
                 );
                 if name == "agent.delegate" {
+                    link("task.activity","project",json!({"task":"task.id","after":"task.event"}));
                     link("agent.attach", "process", json!({"broker":"data.broker"}));
                 }
             }
