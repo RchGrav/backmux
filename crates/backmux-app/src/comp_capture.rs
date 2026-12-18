@@ -274,7 +274,10 @@ impl CompositorCapture {
             }
             let fr = FileRecorder::append(&self.rec_path, rows, cols, now, 3)
                 .map_err(|e| format!("open {}: {e:?}", self.rec_path.display()))?;
-            self.last_ns = self.last_ns.max(fr.run_start_ns());
+            // On a quick restart, advance the origin so the new run's clock
+            // moves immediately even if the previous mouse beat ended later.
+            self.base_ns = self.base_ns.saturating_add(fr.run_start_ns().saturating_sub(now));
+            self.last_ns = fr.run_start_ns();
             if self.managed {
                 self.index = Some(archive::Archive::open(&self.rec_path, fr.run_start_ns(), rows, cols)?);
                 // Compatibility for tools following the old per-process filename.
@@ -302,8 +305,11 @@ impl CompositorCapture {
     }
 
     fn stop_active(&mut self) {
-        let now = self.now_ns();
+        let mut now = self.now_ns();
         if let Some(mut fr) = self.file_rec.take() {
+            // A later action can extend the screen timeline beyond the stop
+            // request. Use the same end for the run index and subscribers.
+            now = fr.recorder().mouse_end_ns(now);
             // FileRecorder::finish normally consumes the last chunk privately.
             // Publish it through the same tap as every earlier chunk.
             if !self.clients.is_empty() {
@@ -447,8 +453,11 @@ impl CompositorCapture {
         let Some(step) = MouseStep::from_sgr(cb, cx, cy, release) else { return };
         let now = self.now_ns();
         let Some(mut fr) = self.file_rec.take() else { return };
+        let settled = fr.recorder().mouse_deadline_ns().is_some_and(|due| now >= due);
         let _ = fr.recorder().mouse(now, step.ctrl, step.x, step.y);
-        self.flush_and_broadcast(&mut fr);
+        if settled {
+            self.flush_and_broadcast(&mut fr);
+        }
         self.file_rec = Some(fr);
     }
 

@@ -165,3 +165,35 @@ PY
   "$b" manager runs separate --json | python3 -c 'import json,sys; assert [r["run"] for r in json.load(sys.stdin)] == [1]' || return 1
   "$THST_TEXT" "$file" --when 'new screen' >/dev/null || return 1
 }
+
+test_mouse_early_exit() {
+  command -v node >/dev/null || { skip "node is not installed"; return; }
+  local b="$BACKMUX_TEST_BIN" dir run
+  dir=$(actor_dir) || return 1
+  "$b" detach --name rapid --size 80 16 -- python3 -c '
+import os, tty
+tty.setraw(0)
+os.write(1,b"\033[?1003h\033[?1006h\033[HReady")
+data = b""
+while data.count(b"M") + data.count(b"m") < 5:
+    data += os.read(0, 4096)
+' >/dev/null || return 1
+  for run in 1 2; do
+    if [ "$run" = 2 ]; then "$b" manager relaunch rapid >/dev/null || return 1; fi
+    "$b" wait rapid --match Ready --timeout 5000 >/dev/null || return 1
+    "$b" send rapid --mouse press,5,3 --mouse release,5,3 --mouse press,11,6 \
+      --mouse release,11,6 --mouse move,19,8 || return 1
+    "$b" wait rapid --exit --timeout 5000 >/dev/null || return 1
+  done
+  "$b" manager runs rapid --json | python3 -c '
+import json, sys
+first, second = json.load(sys.stdin)
+assert first["end_ns"] < second["start_ns"]
+for run in (first, second):
+    assert run["end_ns"] - run["start_ns"] > 125000000, run
+' || return 1
+  for run in 1 2; do
+    "$b" manager export rapid html "$dir/rapid$run.html" "$run" || return 1
+  done
+  node tests/check_html_clicks.cjs "$dir/rapid1.html" "$dir/rapid2.html"
+}

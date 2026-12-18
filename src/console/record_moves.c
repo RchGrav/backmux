@@ -406,21 +406,37 @@ void record_moves_clear(struct backmux_recorder *r) {
     r->moves_output_ns = now;
 }
 
+/* A click can leave a move pending for the following beat, even if
+ * the program has stopped drawing or switched back to lines of text. */
+static int64_t mouse_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
+    uint64_t end = th_rec_mouse_deadline_ns(r->moves);
+    if (end <= now) {
+        if (th_rec_flush_mouse(r->moves, now) != TH_OK) {
+            moves_fail(r);
+            return timeout_ms;
+        }
+        end = th_rec_mouse_deadline_ns(r->moves);
+    }
+    if (end == UINT64_MAX) return timeout_ms;
+    int64_t due = (int64_t)((end - now + 999999ULL) / 1000000ULL);
+    return due < timeout_ms ? due : timeout_ms;
+}
+
 /* Ends a hold for a clear once the program has paused, at the moment it
  * last wrote, or any hold whose time is up. Returns when to look again. */
 int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
-    if (!r->moves || r->text.active) return timeout_ms;
-    if (r->moves_until_ns) {
+    if (!r->moves) return timeout_ms;
+    if (!r->text.active && r->moves_until_ns) {
         if (now < r->moves_until_ns) {
             int64_t due = (int64_t)((r->moves_until_ns - now + 999999ULL) / 1000000ULL);
-            return due < timeout_ms ? due : timeout_ms;
+            return mouse_tick(r, now, due < timeout_ms ? due : timeout_ms);
         }
         if (!ordered_end(r)) return timeout_ms;
         record_moves_settle(r, r->screen, r->moves_output_ns);
         if (!r->moves) return timeout_ms;
     }
-    (void)th_rec_flush_mouse(r->moves, now);
-    if (!r->moves_held_until_ns) return timeout_ms;
+    timeout_ms = mouse_tick(r, now, timeout_ms);
+    if (!r->moves || r->text.active || !r->moves_held_until_ns) return timeout_ms;
     uint64_t paused = r->moves_output_ns + CLEAR_PAUSE_NS;
     if (now >= r->moves_held_until_ns) {
         moves_release(r, now);

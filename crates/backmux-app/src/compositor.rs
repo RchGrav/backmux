@@ -174,19 +174,21 @@ impl Session {
             let panes = &mut self.panes[..self.wait.pane_count];
             let base = self.wait.fd_count;
             let count = base + register(&mut self.fds[base..], panes);
+            let timeout = self.wait.timeout();
             #[cfg(not(test))]
-            let (cap_ptr, extra) = {
+            let (cap_ptr, extra, timeout) = {
                 let ptr = bm_console_capture(self.console.as_ptr())
                     .cast::<crate::comp_capture::CompositorCapture>();
                 if ptr.is_null() {
-                    (ptr, 0)
+                    (ptr, 0, timeout)
                 } else {
+                    let timeout = (*ptr).mouse_timeout(timeout);
                     let need = count + (*ptr).poll_fd_limit();
                     if self.fds.len() < need {
                         self.fds.resize(need, pollfd { fd: -1, events: 0, revents: 0 });
                     }
                     let n = (*ptr).register_poll(&mut self.fds[count..]);
-                    (ptr, n)
+                    (ptr, n, timeout)
                 }
             };
             #[cfg(test)]
@@ -194,7 +196,7 @@ impl Session {
             let ready = libc::poll(
                 self.fds.as_mut_ptr(),
                 (count + extra) as libc::nfds_t,
-                self.wait.timeout(),
+                timeout,
             );
             if ready < 0
                 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted

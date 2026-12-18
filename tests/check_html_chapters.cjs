@@ -13,8 +13,8 @@ function checkSelection(html) {
         const rec = new Recording([Number(start)], () => new Uint8Array(Buffer.from(data, 'base64')));
         const initial = rec.show(1,true);
         // Reference positions remain compatible with the native decoder.
-        assert.equal(rec.mouseAt(1.03125).x,38.0625);
-        assert.equal(rec.mouseAt(19.25/16).y,7.34375);
+        assert.equal(rec.mouseAt(16.5/16).x,36.921875);
+        assert.equal(rec.mouseAt(19.25/16).y,7.478515625);
         const from = 6 * initial.cols, to = (initial.rows-4) * initial.cols;
         const glyphs = initial.s[initial.active][0].slice(from,to);
         for (let i=32*8; i<=73*8; i++) {
@@ -55,13 +55,14 @@ async function check() {
                 return [m.x,m.y,r.x,r.y,m.held];
             };
             const at=t=>{p.seek(t);return sample();};
-            const anchors=[31/16,2,71/16,4.5,5.8].map(at);
-            const curve=[0,.25,.5,.75,1,.75,.5,.25,0].map(t=>at((19+t)/16));
-            const sub=[0,1,2,3,4].map(n=>at(n/64));
-            const points=[18,19,20,21].map(n=>at(n/16));
+            const anchors=[32/16,33/16,72/16,73/16,5.8].map(at);
+            const curve=[0,.25,.5,.75,1,.75,.5,.25,0].map(t=>at((20+t)/16));
+            const sub=[0,1,2,3,4].map(n=>at((4+n)/64));
+            const points=[19,20,21,22].map(n=>at(n/16));
+            const sweep=Array.from({length:65},(_,i)=>at((20+i/64)/16));
             const slow=[];
             for (const speed of [.0001,-.0001]){
-                const a=at(19.5/16);
+                const a=at(20.5/16);
                 p.setJog(speed);
                 for(let i=0;i<8;i++)await new Promise(requestAnimationFrame);
                 p.pause();
@@ -69,29 +70,35 @@ async function check() {
             }
             p.setSpeed(1);
             marker.remove();
-            return {anchors,curve,points,sub,slow};
+            return {anchors,curve,points,sub,slow,sweep};
         });
         assert.deepEqual(trace.anchors.map(([x,y,,,held])=>[x,y,held]),[
             [52.5,6.5,0],[52.5,6.5,1],[10.5,13.5,1],[10.5,13.5,0],[10.5,13.5,0]]);
-        // Check the four-point Catmull-Rom equation on both axes.
+        // These motion samples have centered tangents on both axes.
         for (const axis of [0,1]) {
             const [a,b,c,d]=trace.points.map(v=>v[axis]);
             for(const i of [1,2,3]){
                 const u=i/4;
-                const expected=b+.5*u*((c-a)+u*(2*a-5*b+4*c-d+u*(3*b-3*c+d-a)));
+                const v=1-u, first=b+(c-a)/6, second=c-(d-b)/6;
+                const expected=v**3*b+3*v*v*u*first+3*v*u*u*second+u**3*c;
                 assert(Math.abs(trace.curve[i][axis]-expected)<1e-9);
             }
         }
         // A shallow sweep should already move vertically before a row change.
         assert(trace.points[0][1]>trace.points[1][1] && trace.points[2][1]>trace.points[3][1]);
         assert.deepEqual(trace.curve,trace.curve.slice().reverse());
-        assert.deepEqual(trace.sub.filter((_,i)=>!(i%2)).map(s=>Math.floor(s[0])),[5,6,7]);
+        assert.deepEqual(trace.sub.filter((_,i)=>!(i%2)).map(s=>Math.floor(s[0])),[6,7,8]);
         assert(trace.sub.every((s,i,a)=>!i || s[0]>a[i-1][0]));
+        // A snapped transform would repeat pixels between adjacent samples.
+        for (let i=1;i<trace.sweep.length;i++) {
+            const a=trace.sweep[i-1], b=trace.sweep[i];
+            assert(b[2]>a[2] && b[3]<a[3],JSON.stringify([a,b]));
+        }
         for(const [speed,a,b] of trace.slow){
             assert((b[0]-a[0])*speed>0&&(b[1]-a[1])*speed<0,JSON.stringify([a,b]));
             assert((b[2]-a[2])*speed>0&&(b[3]-a[3])*speed<0,JSON.stringify([a,b]));
         }
-        await call('seek', 2);
+        await call('seek', 33/16);
         assert.equal((await call('getPointer')).held, 1);
         assert.equal((await call('getPointer')).sinceDiscreteSec,0);
         const arrow = page.locator('[data-pointer]');
@@ -99,7 +106,7 @@ async function check() {
         await call('showPointer', false);
         assert(!(await arrow.isVisible()));
         await call('showPointer', true);
-        await call('seek', 4.5);
+        await call('seek', 73/16);
         assert.equal((await call('getPointer')).held, 0);
         const checkPanel = async () => {
             assert.doesNotMatch(await page.locator('[data-lcd]').textContent(), /rotate\s*90/i);

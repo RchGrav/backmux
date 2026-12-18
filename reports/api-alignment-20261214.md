@@ -595,3 +595,10 @@ The interactive interface and print mode gate `initial_query` dispatch on reques
 ### Recording format boundary
 
 `api/recording/source.rs` reports `unsupported_recording` for a timeline the current libth reader rejects as unsupported. A fresh run can preserve the old recording set under `<id>.thst.saved.XXXXXX`. References still identify the original run by start time. Verify the current PTY paths with [the production tests](../docs/terminal-history-benchmarks.md). A separate build-log checkpoint showed a trailing blank cursor row live and an extra line of earlier output at the top in `thst_text`. Check layout after the final newline.
+
+### Recorded pointer
+
+The [mouse checks](../docs/terminal-history-proposal.md#implemented-behavior) cover the exported HTML player.
+The broker and remote shim use `record_moves_tick`. The compositor uses `CompositorCapture::mouse_timeout`.
+Both wait for the earliest pending beat. The common stop time includes deferred pointer actions.
+A rapid relaunch can therefore start later on the recording clock than the system time at launch.

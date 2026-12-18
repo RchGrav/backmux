@@ -6,7 +6,7 @@ Start with [record-manager.html](record-manager.html) to watch the export proces
 | --- | --- | ---: |
 | [record-manager.html](record-manager.html) | Watch Backmux assemble and export two named chapters. Jump to 13 seconds for Save Export. | 71,911 |
 | [regions.html](regions.html) | Click either pane and scroll it. Click the header to restore zoom. Right-click the left pane at five seconds, type `0004 capture frame` and press Enter. The second chapter shows terminal history. | 121,801 |
-| [pivot.html](pivot.html) | Watch the pointer arc toward the first row, press, drag and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 97,129 |
+| [pivot.html](pivot.html) | Watch the pointer arc toward the first row, press, drag and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 98,529 |
 | [nyan.html](nyan.html) | Use the display button to switch between Terminal, Classic, Studio, Wide, CRT Auto and LCD. Try the physical controls on each monitor. | 123,021 |
 
 The walkthrough records the real Record Manager with two test jobs and scripted keystrokes. Regions and Pivot use synthetic data written by the libth Format 6 recorder. Nyan loops a 34-second clip rebuilt from visible terminal cells in the supplied recording at 16 frames per second. The [player specification](https://github.com/RchGrav/libth/blob/dfce0194a1ab0bd742d1a99312475a0b32f5a52a/PLAYER.md) covers export, controls, history, input, scripting and limitations.
@@ -21,6 +21,10 @@ The walkthrough records the real Record Manager with two test jobs and scripted 
 4. Press **Enter** on the chapter list. Keep **Pointer** checked in Save Export, type a name and press **Enter**.
 
 A recording of one pane includes only mouse input sent to its program. Use the mux capture to follow the pointer between panes.
+
+The recorder keeps one pointer position per active 62.5 ms beat. A press and release at the same cell within a beat form one click. The click stays at that cell. A later move or click takes the next available beat. The player draws a cubic Bézier curve between positions and shows the click at the end of its beat.
+
+The page includes its own player. Export the recording again to use a newer player. A new export cannot restore input that the original capture missed.
 
 ## Export in Backmux
 

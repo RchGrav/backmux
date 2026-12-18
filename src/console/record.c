@@ -356,12 +356,12 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
     }
     int64_t marker_due = (int64_t)((r->next_idle_marker_ns - now) / 1000000ULL) + 1;
     if (marker_due < timeout_ms) timeout_ms = marker_due;
+    timeout_ms = record_moves_tick(r, now, timeout_ms);
     if (r->text.active) {
         int64_t due = text_tick(r, now, timeout_ms);
         if (due < 0) record_stop(rp);
         return due < 0 ? timeout_ms : due;
     }
-    timeout_ms = record_moves_tick(r, now, timeout_ms);
     if (now >= r->settle_until_ns) return timeout_ms;
     if (th_advance_time(r->w, now) != TH_OK) {
         record_stop(rp);
@@ -377,6 +377,7 @@ uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backm
     uint64_t now = record_now(r);
     record_moves_end_read(r);
     if (screen) record_moves_settle(r, screen, now);
+    if (r->moves) now = th_rec_mouse_end_ns(r->moves, now);
     record_moves_close(r, now, true);
     th_exit_kind kind = TH_EXIT_UNKNOWN;
     int32_t value = 0;

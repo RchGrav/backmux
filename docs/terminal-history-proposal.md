@@ -148,7 +148,18 @@ Interpolate between recorded positions without moving the pointer past a pending
 
 A matching press and release in one cell within one beat can represent a click if no intervening action or drag requires separate events.
 Keep a held button across beats. Retain distinct wheel ticks and button transitions even when the pointer stays in one cell.
-The format needs an explicit ordering rule for bursts of synthetic actions that cross several cells within one beat.
+
+### Implemented behavior
+
+[libth A53](../crates/libth/SPEC.md#a53-recorded-mouse-endpoints-and-playback-time) keeps one endpoint per active beat.
+A click takes one beat. Further button actions take successive beats in arrival order.
+Stopping capture extends the recording through any deferred beat that has yet to start.
+The live program receives the original input. The recording samples consecutive wheel reports at their last position and direction.
+Preserving each wheel tick separately remains a proposal.
+
+[The browser test](../tests/check_html_chapters.cjs) measures the visible pointer tip during forward and reverse playback.
+[The exit test](../tests/test_record_exports.sh) sends two clicks and a move before exit, then relaunches the process.
+With `CHROMIUM` set and `playwright-core` available, it also checks the exported pages in Chromium.
 
 ## Experiment results
 

@@ -56,6 +56,32 @@ capture_screen 'Compositor capture: GUI'
 capture_screen 'Compositor capture: full'
 "$BM" peek capture --json | grep -q '"mouse": "move"' || fail "missing free motion with effects"
 "$BM" send capture --mouse move,18,8 --mouse move,24,10 --mouse scroll-up,24,10
+socket=
+if command -v node >/dev/null 2>&1 && [ -z "${BACKMUX_TEST_SOCKETS_DENIED:-}" ]; then
+  # Once the mouse stops, no more input or redraw should be needed for
+  # the click and the following motion to reach a passive subscriber.
+  socket=$(sed -n '2p' "$XDG_STATE_HOME/backmux/compositor-latest.path")
+  node - "$ROOT/crates/libth/web" "$socket" "$BM" <<'JS'
+const [web, socket, bin] = process.argv.slice(2);
+const client = require(web+'/stream.js').createClient(require(web+'/fzstd.js').decompress);
+const stream = require('node:net').connect(socket);
+const limit = setTimeout(()=>{throw Error('Missing mouse update '+JSON.stringify(client.mouseState()))},5000);
+stream.on('data',bytes=>{
+    for(const event of client.feed(bytes)){
+        if(event.type==='bootstrap'){
+            require('node:child_process').execFileSync(bin,['send','capture',
+                '--mouse','press,21,7','--mouse','release,21,7',
+                '--mouse','move,30,10','--mouse','move,37,12']);
+        }
+    }
+    const m=client.mouseState();
+    if(m.valid && m.x===37 && m.y===12 && m.held===0){
+        clearTimeout(limit);
+        stream.destroy();
+    }
+});
+JS
+fi
 "$BM" send capture -k C-Space R
 capture_screen 'Compositor capture: off'
 "$BM" peek capture --json | grep -q '"mouse": "drag"' || fail "mouse mode not restored"
@@ -71,12 +97,15 @@ capture_screen 'Save Export'
 capture_screen 'Export complete'
 "$BM" end capture >/dev/null
 if command -v node >/dev/null 2>&1; then
-  node - "$ROOT/crates/libth/web" "$TEST_ROOT/movement.html" <<'JS'
-const [web, file] = process.argv.slice(2), html = require('fs').readFileSync(file,'utf8');
+  node - "$ROOT/crates/libth/web" "$TEST_ROOT/movement.html" "$socket" <<'JS'
+const [web, file, live] = process.argv.slice(2), html = require('fs').readFileSync(file,'utf8');
+const assert=require('node:assert/strict');
 const mouse = require(web+'/mouse.js'), steps=[], decode=mouse.decodeBeat;
 mouse.decodeBeat = (...args) => {
     const events=decode(...args);
-    steps.push(...events.map(({ctrl,x,y})=>[ctrl,x,y]));
+    const batch=events.map(({ctrl,x,y})=>[ctrl,x,y]);
+    if(batch.length>1) assert.deepEqual(batch,[[0,21,7],[4,21,7]]);
+    steps.push(...batch);
     return events;
 };
 const Recording = require(web+'/reader.js')(require(web+'/fzstd.js').decompress);
@@ -84,7 +113,14 @@ const chunks = new Map([...html.matchAll(/data-th-chunk="(\d+)"[^>]*>([^<]+)/g)]
     .map(([,t,b])=>[+t,new Uint8Array(Buffer.from(b,'base64'))]));
 const rec = new Recording([...chunks.keys()],t=>chunks.get(t));
 rec.show(1e3,false);
-require('assert').deepStrictEqual(steps,[[11,8,6],[11,10,7],[11,16,8],[0,16,8],[8,17,9],[4,17,9],[11,18,8],[11,24,10],[16,24,10]]);
+// A report can straddle a beat boundary. Each discrete action must
+// still land on the original cell and the last motion must survive.
+const actions=[[0,16,8],[4,17,9],[16,24,10]];
+if(live){
+    actions.push([0,21,7],[4,21,7]);
+    assert.deepEqual(steps.at(-1),[11,37,12]);
+}
+assert.deepEqual(steps.filter(([ctrl])=>ctrl<8 || ctrl>=16),actions);
 JS
 fi
 

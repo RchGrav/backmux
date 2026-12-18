@@ -16,6 +16,31 @@ impl CompositorCapture {
         usize::from(self.listener.is_some()) + self.clients.len()
     }
 
+    // Publish before registering descriptors. Delivery can close a client
+    // or queue bytes for POLLOUT, even when the screen is idle.
+    pub fn mouse_timeout(&mut self, timeout: c_int) -> c_int {
+        let Some(mut due) = self.file_rec.as_mut().and_then(|fr| fr.recorder().mouse_deadline_ns()) else {
+            return timeout;
+        };
+        let now = self.now_ns();
+        if now >= due {
+            let mut fr = self.file_rec.take().unwrap();
+            if fr.recorder().flush_mouse_settled(now).is_err() {
+                self.file_rec = Some(fr);
+                self.stop_active();
+                self.mode = super::CaptureMode::Off;
+                return timeout;
+            }
+            self.flush_and_broadcast(&mut fr);
+            let next = fr.recorder().mouse_deadline_ns();
+            self.file_rec = Some(fr);
+            let Some(next) = next else { return timeout };
+            due = next;
+        }
+        let ms = due.saturating_sub(now).div_ceil(1_000_000).min(c_int::MAX as u64) as c_int;
+        if timeout < 0 { ms } else { timeout.min(ms) }
+    }
+
     pub fn register_poll(&self, fds: &mut [pollfd]) -> usize {
         let mut n = 0;
         if let Some(ref l) = self.listener {
@@ -141,14 +166,6 @@ impl CompositorCapture {
             }
         }
         self.clients.retain(|c| !c.closed);
-        if self.file_rec.as_mut().is_some_and(|fr| fr.recorder().has_staged_mouse()) {
-            let now = self.now_ns();
-            if let Some(mut fr) = self.file_rec.take() {
-                let _ = fr.recorder().flush_mouse_settled(now);
-                self.flush_and_broadcast(&mut fr);
-                self.file_rec = Some(fr);
-            }
-        }
         detach_rc
     }
 }
