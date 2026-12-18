@@ -467,7 +467,10 @@ On 2026-12-18, an isolated initialization of [claude-agent-acp](https://github.c
 with both v1 and v2 greetings. The [adapter](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/auth-methods.ts)
 can vary the choices by environment. Backmux uses the methods returned at runtime.
 [The terminal test](../tests/test_agent_reauth.py) uses a local adapter and
-a simulated authorization prompt. It does not contact Anthropic.
+a simulated authorization prompt. It covers a v1 prompt error and the
+[v2 idle update](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/v2/outcome.ts)
+that carries a failed login after the agent acknowledged the prompt.
+It does not contact Anthropic.
 
 
 1. Open Providers with **p** in `/agent` to check the selected adapter.

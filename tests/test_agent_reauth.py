@@ -23,6 +23,13 @@ if sys.argv[1:]:
     marker.touch()
     sys.exit()
 signed_in = marker.exists()
+version = int((home/"protocol").read_text())
+sid = "renewed" if signed_in else "stale"
+
+def update(kind, **fields):
+    params = dict(sessionId=sid, update=dict(sessionUpdate=kind, **fields))
+    print(json.dumps(dict(jsonrpc="2.0",method="session/update",params=params)),flush=True)
+
 for line in sys.stdin:
     req = json.loads(line)
     if "id" not in req:
@@ -35,19 +42,35 @@ for line in sys.stdin:
         if "terminal" in caps.get("auth", {}):
             methods.append(dict(type="terminal", id="claude-ai-login", name="Claude Subscription",
                                 args=["--cli","auth","login","--claudeai"]))
-        reply["result"] = dict(protocolVersion=1, agentCapabilities={"auth":{"status":True}},authMethods=methods)
+        if version == 2:
+            for method in methods:
+                method["methodId"] = method.pop("id")
+            reply["result"] = dict(protocolVersion=2,capabilities=dict(session={},auth=dict(status={})),authMethods=methods)
+        else:
+            reply["result"] = dict(protocolVersion=1,agentCapabilities={"auth":{"status":True}},authMethods=methods)
     elif m == "auth/status":
         reply["result"] = {"authenticated":True}
     elif m == "session/new":
-        reply["result"] = {"sessionId":"renewed" if signed_in else "stale"}
+        if version == 2:
+            update("state_update", state="idle")
+        reply["result"] = {"sessionId":sid}
     elif m == "session/prompt":
+        if version == 2:
+            print(json.dumps(dict(reply,result=dict(messageId="user-1"))),flush=True)
+            update("state_update",state="running")
         if signed_in:
             assert p["sessionId"] == "renewed"
             assert p["prompt"][-1]["text"] == "retry"
-            update = dict(sessionUpdate="agent_message_chunk", content=dict(type="text",text="New session answered"))
-            print(json.dumps(dict(jsonrpc="2.0",method="session/update",params=dict(sessionId="renewed",update=update))),flush=True)
+            update("agent_message_chunk",messageId="answer",content=dict(type="text",text="New session answered"))
+            if version == 2:
+                update("state_update",state="idle",stopReason="end_turn")
+                continue
             reply["result"] = dict(stopReason="end_turn")
         else:
+            if version == 2:
+                error = dict(code=-32000,message="Authentication required: Failed to authenticate: this login reached its time limit and cannot be renewed.")
+                update("state_update",state="idle",stopReason="error",error=error)
+                continue
             reply["error"] = dict(code=-32603,message="Login expired and could not be renewed. Run /login.")
     else:
         reply["error"] = dict(code=-32601,message="Unsupported")
@@ -55,7 +78,8 @@ for line in sys.stdin:
 '''
 
 
-def run(home):
+def run(home, version):
+    (home/"protocol").write_text(str(version))
     registry = home/"registry.json"
     registry.write_text(json.dumps({"agents":[dict(id="claude-acp",name="Claude Code",version="1.0.0")]}))
     install = home/".cache/backmux/agents/claude-acp/1.0.0"
@@ -113,6 +137,7 @@ def run(home):
         bm("purge","all")
 
 
-with tempfile.TemporaryDirectory() as root:
-    run(Path(root))
-print("Expired login, cancel, terminal authorization, reconnect and retry passed")
+for protocol in (1, 2):
+    with tempfile.TemporaryDirectory() as root:
+        run(Path(root), protocol)
+    print(f"ACP v{protocol}: expired login, cancel, terminal authorization, reconnect and retry passed")
