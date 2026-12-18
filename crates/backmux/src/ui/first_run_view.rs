@@ -204,7 +204,7 @@ fn harness_status_tag(h: &DiscoveredHarness) -> String {
         SignInState::NotChecked => "installed, sign-in not checked".into(),
         SignInState::SessionReady => "installed, sign-in unverified".into(),
         SignInState::NotRequired => "installed, no sign-in required".into(),
-        SignInState::NeedsAdapter => "installed · downloads its adapter when started".into(),
+        SignInState::NeedsAdapter => "installed · review adapter before download".into(),
         SignInState::SignedOut { .. } => match h.login_label.as_deref() {
             Some(cmd) => format!("installed, signed out · {}", sanitize_agent_text(cmd)),
             None => "installed, signed out".into(),

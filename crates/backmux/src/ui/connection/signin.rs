@@ -63,7 +63,7 @@ impl Browser {
         for (i, method) in report.choices.iter().enumerate() {
             let label = clean(&method.name);
             if method.kind == "terminal" {
-                rows.push((format!("{label} · Terminal"), Choice::Terminal(i)));
+                rows.push((format!("Sign in · {label} · Terminal"), Choice::Terminal(i)));
             } else {
                 rows.push((label, Choice::Agent(i)));
             }
@@ -71,6 +71,9 @@ impl Browser {
 
         if harness::verified_proxy(&self.client) {
             rows.push(("Browse proxy providers · Models.dev".into(), Choice::Browse));
+        }
+        if self.rejected {
+            rows.sort_by_key(|(_, choice)| !matches!(choice, Choice::Terminal(_) | Choice::Agent(_)));
         }
         rows.extend(rest);
         rows

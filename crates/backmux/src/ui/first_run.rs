@@ -457,7 +457,7 @@ fn build_popular_choices(entries: &[AgentEntry]) -> Vec<PopularChoice> {
                         }),
                         AgentAvailability::Installed { .. } => Some("installed".to_string()),
                         AgentAvailability::InstalledNeedsAdapter { .. } => {
-                            Some("installed · downloads its adapter when started".to_string())
+                            Some("installed · review adapter before download".to_string())
                         }
                         AgentAvailability::Unsupported(why) => Some(why.clone()),
                     };

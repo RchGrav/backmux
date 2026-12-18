@@ -258,6 +258,9 @@ impl Browser {
                     if self.pending.is_none() {head.push(hint(&self.catalog_summary));}
                 } else {
                     head.push(title(&format!("Sign-in and providers · {}{source}{count}", clean(id))));
+                    if self.rejected {
+                        head.push(hint("The agent rejected the prompt. Check sign-in before retrying."));
+                    }
                 }
                 if self.filtering || !self.provider_filter.is_empty() {
                     head.push(hint(&format!("Find provider · {}", if self.provider_filter.is_empty(){"Type a name or key variable"}else{&self.provider_filter})));
@@ -286,6 +289,9 @@ impl Browser {
                             for account in self.account_lines().into_iter().take(height.saturating_sub(6)) {
                                 foot.push(Line::styled(account, Color::Gray));
                             }
+                            if self.rejected && self.account.as_ref().is_some_and(|r| r.choices.is_empty()) {
+                                foot.push(hint(&super::super::session_errors::login_hint_for_harness(id)));
+                            }
                             foot.push(hint("Enter Native start   r Check account"));
                         }
                         Some(signin::Choice::Key(b,name,saved)) => {
@@ -299,6 +305,7 @@ impl Browser {
                                 else if self.checked(b,name)==Some(true) { "Enter Start   t Check again   k Replace" }
                                 else { "Enter Review   t Check ACP   k Replace" }));
                         }
+                        Some(signin::Choice::Terminal(_)) => foot.push(hint("Enter Review sign-in   Esc Back")),
                         Some(_) => foot.push(hint("Enter Select   r Check again")),
                         None => {
                             if let Some(&pos)=proxies.get(index.saturating_sub(offset)) {
@@ -351,6 +358,7 @@ impl Browser {
                     );
                     body.extend(crate::ui::input_wrap::wrap_styled_lines(&[Line::from(header)], width.max(1)));
                 }
+                body.push(hint("Success starts a new session. Send your prompt again."));
                 foot.push(hint("y Run sign-in   Esc Cancel"));
             }
             Page::Setup => {

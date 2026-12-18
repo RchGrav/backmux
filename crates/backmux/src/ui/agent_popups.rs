@@ -458,7 +458,7 @@ mod tests {
 
 impl AgentPane {
     /// Reopen the selected agent without changing the selection in an active picker.
-    pub(super) fn offer_signin(&mut self, id: &str) {
+    pub(super) fn offer_signin(&mut self, id: &str, rejected: bool) {
         use crate::acp::registry::{detect_registry_agents, load_registry_cached_only, Platform};
         if self.picker.is_some() || self.pending.is_some() || self.store.is_none() {
             return;
@@ -470,6 +470,7 @@ impl AgentPane {
         let mut picker = super::agent_picker::AgentPicker::new(entries, None, registry.source_is_local_file);
         if picker.select_id(id) {
             picker.browser.init(self.store.as_deref(), &self.cwd);
+            picker.browser.rejected = rejected;
             picker.key(KeyCode::Char('p'), &home, self.store.as_deref(), self.wake.clone());
             self.picker = Some(picker);
         }

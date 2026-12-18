@@ -61,6 +61,7 @@ pub struct Browser {
     info:crate::bmux::provider_info::Directory,
     link_row:std::cell::RefCell<Option<(usize,String)>>,
     info_rx:Option<Receiver<crate::bmux::provider_info::Directory>>,
+    pub(super) rejected: bool,
     terminal: Option<TerminalLogin>,
     key_form: Option<credentials::KeyForm>,
     checks: Vec<credentials::Check>,
@@ -327,6 +328,7 @@ impl Browser {
             } else if self.agents() {
                 return None;
             } else {
+                self.rejected = false;
                 self.page = Page::Agents
             }
             return Some(PickerAction::Stay);
@@ -335,7 +337,7 @@ impl Browser {
             self.editing = true;
             return Some(PickerAction::Stay);
         }
-        if self.providers.is_empty() {
+        if self.providers.is_empty() && self.page != Page::Providers && !matches!(k, Char('p' | 'P')) {
             return None;
         }
         if matches!(k, Tab | BackTab | Right | Left)

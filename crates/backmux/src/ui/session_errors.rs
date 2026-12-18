@@ -303,6 +303,17 @@ impl Session {
             && (is_auth_required_rpc(code.or(embedded), body, None) || is_http_key_auth_failure(body));
     }
 
+    // A rejected turn can leave the broker and the ACP session open. A
+    // generic -32000 during a turn can also mean the agent is busy.
+    pub(super) fn record_prompt_error(&mut self, message: &str, error: &Value) {
+        if self.target.machine.is_some() || self.route().is_some() || !self.controlling() {
+            return;
+        }
+        self.needs_signin |= is_auth_required_rpc(None, message, error.get("data"))
+            || is_http_key_auth_failure(message)
+            || error.pointer("/data/errorKind").and_then(Value::as_str) == Some("authentication_failed");
+    }
+
     /// Some harnesses stream the diagnosis with an explicit error label
     /// before sending the same detail in their final response.
     pub(super) fn streamed_error(&self, message: &str) -> bool {

@@ -216,7 +216,7 @@ EOF
   expect "$h1" "fr1-$tag" '▸ The shell (panes)'
   send_case "$h1" "fr1-$tag" -k Enter
   expect "$h1" "fr1-$tag" '/wizard changes these settings'
-  expect "$h1" "fr1-$tag" '· ready'
+  expect "$h1" "fr1-$tag" '· ACP connected'
   [ "$(cfg_get "$h1" default-agent)" = "claude-acp" ] || fail "fr1-$tag default-agent mismatch"
   [ "$(cfg_get "$h1" start)" = "shell" ] || fail "fr1-$tag start != shell (default until chosen)"
   [ "$(cfg_get "$h1" chat-name)" = "fruser" ] || fail "fr1-$tag chat-name != fruser"
@@ -241,7 +241,7 @@ EOF
   pick_default_access "$h2" "fr2-$tag"
   expect "$h2" "fr2-$tag" 'What should bare backmux open?'
   send_case "$h2" "fr2-$tag" -k Down -k Enter
-  expect "$h2" "fr2-$tag" '· ready'
+  expect "$h2" "fr2-$tag" '· ACP connected'
   expect "$h2" "fr2-$tag" 'Saved defaults'
   [ -f "$marker" ] || fail "fr2-$tag login command did not run"
   [ "$(cfg_get "$h2" default-agent)" = "antigravity-acp" ] || fail "fr2-$tag default-agent mismatch"
@@ -409,12 +409,16 @@ EOF
     -e "BACKMUX_ACP_REGISTRY_FILE=$h6/reg-fetch.json" \
     -- "$BM" interface >/dev/null) || fail "detach fr6-$tag failed"
   expect "$h6" "fr6-$tag" 'Start with Claude Code?'
-  expect "$h6" "fr6-$tag" 'downloads its adapter when started'
+  expect "$h6" "fr6-$tag" 'review adapter before download'
   send_case "$h6" "fr6-$tag" -k Enter
   pick_default_access "$h6" "fr6-$tag"
   expect "$h6" "fr6-$tag" 'What should bare backmux open?'
   send_case "$h6" "fr6-$tag" -k Enter
-  expect "$h6" "fr6-$tag" '· ready'
+  expect "$h6" "fr6-$tag" 'claude-acp 0.116.0'
+  expect "$h6" "fr6-$tag" 'Source: binary archive'
+  [ ! -e "$h6/.cache/backmux/agents/claude-acp/0.116.0/.approved" ] || fail "adapter installed before approval"
+  send_case "$h6" "fr6-$tag" y
+  expect "$h6" "fr6-$tag" '· ACP connected'
   expect "$h6" "fr6-$tag" 'Saved defaults'
   [ -f "$h6/.cache/backmux/agents/claude-acp/0.116.0/.approved" ] \
     || fail "fr6-$tag did not write .approved marker"

@@ -183,7 +183,7 @@ def run(home):
                 send("T" if name=="opencode" else "t")
                 expect("OpenRouter · Ready")
             send("--enter")
-            screen=expect("· ready")
+            screen=expect("· ACP connected")
             if name=="opencode":
                 assert "Selected fixture" in screen, screen
             safe(bm("list").encode())

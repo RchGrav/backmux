@@ -88,8 +88,23 @@ fn joined_v1() -> Session {
     assert!(matches!(&done[0], TranscriptEntry::Styled(l) if l.to_string() == "earlier reply"));
     let joined = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
         "configOptions": options(), "_meta": {"backmux": {"role": "controller"}}}}));
-    assert_eq!(printed(&joined)[0], TranscriptEntry::Dim("fake · direct (harness login) · opus · ready".into()));
+    assert_eq!(printed(&joined)[0], TranscriptEntry::Dim("fake · ACP connected · direct (harness login) · opus · sign-in unverified".into()));
     s
+}
+
+#[test]
+fn only_current_auth_failures_request_signin() {
+    let mut s = joined_v1();
+    let error = json!({"message":"Request rejected","data":{"errorKind":"authentication_failed"}});
+    feed(&mut s, json!({"method":"_backmux/event","params":{"replayed":true,
+        "event":{"type":"turn_ended","stopReason":"error","error":error}}}));
+    assert!(!s.needs_signin);
+    s.prompt("first");
+    feed(&mut s, json!({"id":3,"error":{"code":-32000,"message":"turn already active"}}));
+    assert!(!s.needs_signin);
+    s.prompt("second");
+    feed(&mut s, json!({"id":4,"result":{"stopReason":"error","error":error}}));
+    assert!(s.needs_signin);
 }
 
 #[test]

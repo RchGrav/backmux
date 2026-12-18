@@ -69,7 +69,7 @@ impl Session {
                 use crate::acp::lifecycle::Transition;
                 match self.foreground.apply(update) {
                     Transition::Started => self.start_turn(),
-                    Transition::Ended => return self.finish_foreground(update),
+                    Transition::Ended => return self.finish_foreground(update, false),
                     Transition::Unchanged => {}
                 }
                 Vec::new()
@@ -153,15 +153,18 @@ impl Session {
             }
             return self.resolve_echo(result["messageId"].as_str());
         }
-        self.finish_foreground(result)
+        self.finish_foreground(result, false)
     }
 
-    fn finish_foreground(&mut self, event: &Value) -> Vec<Effect> {
+    fn finish_foreground(&mut self, event: &Value, replayed: bool) -> Vec<Effect> {
         self.agent_turn = false;
         let mut out = self.turn_ended(event["stopReason"].as_str().unwrap_or("end_turn"));
         let error = &event["error"];
         if !error.is_null() {
             let message = rpc_message(error);
+            if !replayed {
+                self.record_prompt_error(&message, error);
+            }
             if !self.streamed_error(&message) {
                 let code = error["code"].as_i64().or_else(|| event["code"].as_i64());
                 let routed = self.route().map(|r| r.provider.as_str());
@@ -266,7 +269,7 @@ impl Session {
                 if !replayed && (!active || self.prompts_running > 0) {
                     return Vec::new();
                 }
-                return self.finish_foreground(event);
+                return self.finish_foreground(event, replayed);
             }
             "controller_changed" if !replayed => {
                 let now = event["controller"].as_u64();
@@ -453,6 +456,7 @@ impl Session {
         if kind == Pending::Prompt {
             self.prompts_running = self.prompts_running.saturating_sub(1);
             out.extend(self.resolve_echo(None));
+            self.record_prompt_error(&message, err);
             if code == Some(-32800) && !self.is_turn_running() {
                 out.extend(self.turn_ended("cancelled"));
                 self.flush_queued_prompts(&mut out);

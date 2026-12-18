@@ -8,8 +8,7 @@ use super::selection::Selection;
 use super::access_picker::{AccessAction, AccessPicker};
 use super::agent_pane::AgentPane;
 use super::agent_pane_setup::PendingFirstRunSave;
-use super::agent_picker::{prepare_install_action, PickerAction};
-use super::agent_tasks::PendingTask;
+use super::agent_picker::prepare_install_action;
 use super::commands::TranscriptEntry;
 use crate::acp::harnesses::find_harness;
 use crate::acp::registry::{resolve_home_dir, InstallMethod, RegistryAgent};
@@ -84,9 +83,7 @@ impl AgentPane {
         self.ask_access(agent_id, &label, AccessThen::AgentCommand)
     }
 
-    /// Opens the access screen, then fetches or confirms the adapter on first
-    /// use and launches it. Verified SHA-256 binary downloads start at once;
-    /// entries without a SHA-256 digest open the confirmation box.
+    /// Show the adapter source and version before the first download.
     pub fn install_adapter_on_first_use(
         &mut self,
         agent: &RegistryAgent,
@@ -133,16 +130,7 @@ impl AgentPane {
                 return vec![TranscriptEntry::Notice(e)];
             }
         };
-        match prepare_install_action(agent, method, &home, allow_local) {
-            PickerAction::Prompt(prompt) => {
-                let name = agent.display_name().to_string();
-                self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
-                vec![TranscriptEntry::Notice(format!(
-                    "Fetching ACP adapter for {name}… (Esc to cancel)"
-                ))]
-            }
-            act => self.finish_picker_action(act),
-        }
+        self.finish_picker_action(prepare_install_action(agent, method, &home, allow_local))
     }
 
     /// Pastes text into the access screen when adding a folder.

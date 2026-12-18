@@ -63,7 +63,7 @@ impl Browser {
                 InstallSource::Path(_) => "System path",
                 InstallSource::ApprovedPackage => "Approved package",
             },
-            AgentAvailability::InstalledNeedsAdapter { .. } => "Downloads its adapter when started",
+            AgentAvailability::InstalledNeedsAdapter { .. } => "Review adapter before download",
             AgentAvailability::Available(m) => method(m),
             AgentAvailability::Unsupported(why) => why,
         };

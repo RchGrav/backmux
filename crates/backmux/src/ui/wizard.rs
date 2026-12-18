@@ -257,7 +257,7 @@ impl Wizard {
                     let tag = if a.id.starts_with("profile:") {
                         "global profile"
                     } else if a.needs_adapter {
-                        "installed · downloads its adapter when started"
+                        "installed · review adapter before download"
                     } else {
                         "installed"
                     };

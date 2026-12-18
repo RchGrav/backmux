@@ -252,7 +252,11 @@ default-agent, start, and wizard settings.
 Agent connections
   Open /agent. Select an agent with the arrow keys.
   Enter uses the agent's own sign-in or API key.
-  To select Venice or OpenRouter, press p. Choose a provider and press Enter.
+  Press p to check the account, sign in or select a compatible provider.
+  ACP connected means the agent opened a session. A prompt can still fail
+  if the login expired. On a local sign-in failure, choose a sign-in method.
+  For terminal login, review the command and press y. After success, send
+  your prompt again in the new session. Esc cancels before launch.
   Press c on an agent to review a saved choice or open the model list.
   Press / to search and Enter to apply. Press t to filter for tool support,
   s to sort by input price or r to refresh. Enter selects the model.
@@ -268,9 +272,9 @@ Agent connections
 
 Esc closes the selector. It groups agents into Installed, Available to
 install, and Unsupported. Selecting an available agent or a CLI without a cached
-adapter installs the adapter into ~/.cache/backmux/agents/<id>/<version>/ and
-starts its ACP (Agent Client Protocol) broker. Backmux prompts once when no
-SHA-256 digest is listed and refuses any mismatched digest.
+adapter shows the source and version. Enter approves installation under
+~/.cache/backmux/agents/<id>/<version>/ and starts the ACP broker. Esc cancels.
+Backmux reports a missing SHA-256 digest and refuses any mismatched digest.
 
 Run /agent default [<id>|none] to show, set, or clear default-agent. With
 agent-features on and default-agent set, submitting a prompt while detached

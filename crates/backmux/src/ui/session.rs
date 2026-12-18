@@ -160,7 +160,7 @@ impl Session {
     }
 
     fn ready_banner(&self) -> String {
-        let mut parts = vec![self.display_name().to_string()];
+        let mut parts = vec![self.display_name().to_string(), "ACP connected".into()];
         let conn = match self.route() {
             Some(r) if r.offline => "proxy: offline simulation".to_string(),
             Some(r) => format!("proxy: {}", r.provider),
@@ -175,7 +175,9 @@ impl Session {
         {
             parts.push(model);
         }
-        parts.push("ready".to_string());
+        if self.route().is_none() && self.key_provider.is_none() {
+            parts.push("sign-in unverified".into());
+        }
         parts.join(" · ")
     }
 

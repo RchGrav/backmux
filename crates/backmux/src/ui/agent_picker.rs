@@ -179,17 +179,7 @@ impl AgentPicker {
                         notice: registry_changed
                             .then(|| "registry changed; /agent to review".to_string()),
                     },
-                    AgentAvailability::InstalledNeedsAdapter { method, .. } => {
-                        match prepare_install_action(
-                            &entry.agent,
-                            &method,
-                            home,
-                            self.allow_local_archive,
-                        ) {
-                            PickerAction::Prompt(prompt) => PickerAction::InstallBackground(prompt),
-                            other => other,
-                        }
-                    }
+                    AgentAvailability::InstalledNeedsAdapter { method, .. } |
                     AgentAvailability::Available(method) => prepare_install_action(
                         &entry.agent,
                         &method,
@@ -288,7 +278,7 @@ impl InstallPrompt {
                 .confirm
                 .env
                 .iter()
-                .map(|(k, v)| format!("{}={}", sanitize_agent_text(k), sanitize_agent_text(v)))
+                .map(|(k, _)| sanitize_agent_text(k))
                 .collect();
             lines.push(Line::from(format!("  Env: {}", env_str.join(" "))));
         }

@@ -450,6 +450,26 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 
 ## 8. Sign-in and agent install
 
+**ACP connected** means the adapter opened a session. An account report can
+be stale. The first prompt can still fail if a login expired. When an agent
+started here rejects a prompt for authentication, the controlling interface
+opens sign-in for the local direct connection. Remote agents and proxy routes
+keep their own authentication paths. A replayed failure does not open sign-in.
+
+Select a method and press Enter. For [terminal authentication](https://agentclientprotocol.com/rfds/auth-methods),
+review the command and press **y** to run it or **Esc** to cancel. On success
+Backmux starts a new session. Send the prompt again yourself. If Claude offers
+no terminal method, run `claude auth login` in a shell, then choose Claude in
+`/agent` again. This does not renew a login silently.
+
+On 2026-12-18, an isolated initialization of [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp)
+0.115.1 returned Claude Subscription and Anthropic Console terminal methods
+with both v1 and v2 greetings. The [adapter](https://github.com/agentclientprotocol/claude-agent-acp/blob/main/src/auth-methods.ts)
+can vary the choices by environment. Backmux uses the methods returned at runtime.
+[The terminal test](../tests/test_agent_reauth.py) uses a local adapter and
+a simulated authorization prompt. It does not contact Anthropic.
+
+
 1. Open Providers with **p** in `/agent` to check the selected adapter.
    The check uses [ACP account status](https://agentclientprotocol.com/rfds/get-auth-state) when advertised.
    It creates no session. The wizard can try a session when status is inconclusive.

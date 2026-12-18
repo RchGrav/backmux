@@ -15,7 +15,7 @@ use ratatui::text::Line;
 use super::agent_conn::{ConnEvent, Connection};
 use super::agent_pane_setup::PendingFirstRunSave;
 use super::access_picker::AccessPicker;
-use super::agent_picker::{AgentPicker, InstallPrompt, PickerAction};
+use super::agent_picker::{AgentPicker, InstallPrompt};
 use super::agent_tasks::{PendingTask, StartOutcome, TaskFinished};
 use super::commands::TranscriptEntry;
 use super::config_picker::ConfigPicker;
@@ -214,10 +214,6 @@ impl AgentPane {
                     return Some(entries);
                 }
                 TaskFinished::Start(Ok(StartOutcome::NeedsInstall(act))) => {
-                    let act = match act {
-                        PickerAction::Prompt(prompt) => PickerAction::InstallBackground(prompt),
-                        other => other,
-                    };
                     return Some(self.finish_picker_action(act));
                 }
                 TaskFinished::Start(Err(msg)) => {
@@ -361,9 +357,12 @@ impl AgentPane {
                 extra_notices.push(TranscriptEntry::Plain(String::new()));
             }
         }
-        let sign_in = (ended && session.needs_signin && !session.is_joined()
+        let sign_in = ((ended || session.is_joined()) && session.needs_signin
             && self.owned_broker.as_deref() == Some(session.broker_id()))
-            .then(|| session.harness().to_owned());
+            .then(|| {
+                session.needs_signin = false;
+                (session.harness().to_owned(), session.is_joined())
+            });
         let mut out = self.apply(effects);
         if !ended {
             let on_join = self.apply_on_join_actions();
@@ -373,9 +372,6 @@ impl AgentPane {
         if ended {
             self.attached = None;
             self.sync_pane_broker_marker();
-            if let Some(id) = sign_in {
-                self.offer_signin(&id);
-            }
             self.pending_first_run_save = None;
             self.transcript_view.close();
             if let Some(note) = self.clear_deferred_prompts(
@@ -388,6 +384,9 @@ impl AgentPane {
             ) {
                 out.push(note);
             }
+        }
+        if let Some((id, rejected)) = sign_in {
+            self.offer_signin(&id, rejected);
         }
         Some(out)
     }

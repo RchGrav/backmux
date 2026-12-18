@@ -101,7 +101,7 @@ fn cli_on_path_without_adapter_shows_under_installed_in_picker() {
     let picker = AgentPicker::new(entries, None, false);
     let text = render(&picker, 140, 32);
     assert!(text.find("Claude Code").unwrap() < text.find("Other").unwrap(), "{text}");
-    assert!(text.contains("needs adapter") && text.contains("Downloads its adapter"), "{text}");
+    assert!(text.contains("needs adapter") && text.contains("Review adapter before download"), "{text}");
     assert!(!text.contains("Claude Agent"), "installed CLI should use harness name: {text}");
 }
 

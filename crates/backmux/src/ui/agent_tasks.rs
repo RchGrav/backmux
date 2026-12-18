@@ -319,20 +319,7 @@ pub fn resolve_registry_command(
                     });
                 if let Some(entry) = pos.map(|i| loaded.entries.swap_remove(i)) {
                     return match entry.availability {
-                        AgentAvailability::InstalledNeedsAdapter { method, .. } => {
-                            let act = match prepare_install_action(
-                                &entry.agent,
-                                &method,
-                                home,
-                                loaded.allow_local_archive,
-                            ) {
-                                PickerAction::Prompt(prompt) => {
-                                    PickerAction::InstallBackground(prompt)
-                                }
-                                other => other,
-                            };
-                            RegistryResolution::PickerAction(act)
-                        }
+                        AgentAvailability::InstalledNeedsAdapter { method, .. } |
                         AgentAvailability::Available(method) => RegistryResolution::PickerAction(
                             prepare_install_action(&entry.agent, &method, home, loaded.allow_local_archive),
                         ),

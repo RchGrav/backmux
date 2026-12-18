@@ -101,6 +101,11 @@ pub fn is_auth_required_rpc(code: Option<i64>, message: &str, data: Option<&Valu
         || msg.contains("not authenticated")
         || msg.contains("not signed in")
         || msg.contains("login required")
+        || msg.contains("login expired")
+        || msg.contains("login has expired")
+        || msg.contains("run /login")
+        || msg.contains("claude auth login")
+        || msg.contains("token has expired")
         || msg.contains("unauthorized")
         || msg.contains("sign in")
 }

@@ -35,6 +35,7 @@ impl Browser {
             return "Agent settings".into();
         };
         let state = match r.state {
+            AccountState::Authenticated if self.rejected => "Adapter reports signed in, prompt rejected",
             AccountState::Authenticated => "Signed in",
             AccountState::Unauthenticated => "Sign-in required",
             AccountState::NotRequired => "No sign-in required",
