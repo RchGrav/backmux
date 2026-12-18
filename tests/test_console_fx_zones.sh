@@ -32,17 +32,20 @@ trap cleanup EXIT
 "$BM" config set slide off
 "$BM" -dt --name zonetest --size 110 34 -- "$BM" shell /bin/sh
 "$BM" wait zonetest --match Records --timeout 5000
+# Start a storm, visit all the other zones and return to the same scene.
+"$BM" send zonetest -k C-Space e --keys 'Down Down Down Down Down Down Right Right'
+"$BM" wait zonetest --regex 'Screen effect +storm' --timeout 3000
+"$BM" send zonetest -k Escape
 for z in 2 3 4 5 6 7 8 9 1; do
  "$BM" send zonetest -k C-Space -k t
  "$BM" wait zonetest --match 'Terminal zones' --timeout 5000
  "$BM" send zonetest "$z"
- sleep 0.2
- "$BM" send zonetest -k Escape
- sleep 0.15
- "$BM" send zonetest -k C-Space -k t
- sleep 0.2
- "$BM" send zonetest -k C-Space e
+ "$BM" wait zonetest --match "Window Panel · zone $z" --timeout 5000
+ "$BM" send zonetest -k Escape -k C-Space t -k C-Space e
  "$BM" wait zonetest --match "Zone $z" --timeout 3000
+ scene=Off
+ if [[ $z == 1 ]]; then scene=storm; fi
+ "$BM" wait zonetest --regex "Screen effect +$scene" --timeout 3000
  "$BM" wait zonetest --regex "Animation speed +100%" --timeout 3000
  "$BM" send zonetest --keys 'Down Down Down Down Down Enter'
  "$BM" wait zonetest --regex 'Weather +Off' --timeout 3000
@@ -51,7 +54,6 @@ for z in 2 3 4 5 6 7 8 9 1; do
  "$BM" wait zonetest --regex "Animation speed +1[01][1-9]%" --timeout 3000
  test "$("$BM" config get "zone$z-fx-speed")" -gt 100
  "$BM" send zonetest -k Escape
- sleep 0.2
 done
 
 "$BM" send zonetest -k C-Space r

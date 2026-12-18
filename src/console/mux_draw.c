@@ -416,7 +416,7 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
  * Why: chat and the panels float over the terminal, not in it. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
-    bool fx_active = mux_fx_due_in(m) >= 0 || mux_fx_attaching(m);
+    bool fx_active = cap_mode == 1 && mux_fx_keeps_mux(m);
     if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
     if (cap_mode == 1 && fx_active) {
         struct backmux_snapshot panes_snap = {0};

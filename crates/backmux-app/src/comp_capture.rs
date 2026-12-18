@@ -34,8 +34,9 @@ static SESSION_MODE_OVERRIDE: AtomicI32 = AtomicI32::new(SESSION_UNSET);
 static SESSION_STREAM_PATH: Mutex<Option<String>> = Mutex::new(None);
 
 #[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CaptureMode {
+    #[default]
     Off = 0,
     GuiNoFx = 1,
     WholeWithFx = 2,
@@ -183,7 +184,8 @@ fn resolve_initial_mode(home: Option<&CStr>) -> CaptureMode {
             }
         }
     }
-    CaptureMode::Off
+    // Pane history runs independently. Screen capture requires an explicit choice.
+    CaptureMode::default()
 }
 
 impl CompositorCapture {
