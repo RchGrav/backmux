@@ -2,15 +2,9 @@
 
 ## Production verification
 
-The Linux test build at Backmux `31e2a40a` and libth `8ef5dc49` passes the
-17 checks that failed at `92dd2ed0`. The merged baseline used for the
-before and after comparison was `f5c81625` with libth `dfce0194`.
-
-The size advantage depends on the workload. **A screen that mostly redraws
-unchanged content can take much less space than the terminal output before
-compression.** A short spinner and plain text are counterexamples to a
-general guarantee. Count both files when estimating persistent history.
-Count live updates and the sealed chunk when estimating network traffic.
+The production tests use real Backmux PTYs. A separate group of encoder
+experiments below measures individual encodings in memory. Use the
+[complete file counts](#measure-the-production-pty-recorder) for storage estimates.
 
 ### Console output and screen recording
 
@@ -29,8 +23,8 @@ With libth `3ed3fa93`, the console test shows every step of both
 12-step spinners and every letter of a 12-character line at 0.001×.
 It checks immediate exit, a held process, pause and backward seeks.
 The Backmux and HTML tests also cover a backspace followed by a return.
-New recordings preserve the order of disjoint writes. Older recordings
-can lack this information.
+The longer test checks all 1,536 steps of both a repeating spinner and a
+seeded, irregular sequence through the native player and the exported page reader.
 
 ### Console storage experiment
 
@@ -47,14 +41,8 @@ A test splits a UTF-8 character across two nonempty beats.
 
 Times average 1,000 in-memory encodes on one Linux run. They exclude
 parsing, compression and I/O. The packet uses the libth level 12 packet
-compressor. These counts exclude archive framing and indexes. Production
-still uses THST version 4 for console text.
-
-In one production spinner recording, the two line indexes accounted for
-100,320 of 111,696 bytes. Each index stored 1,537 entries, including
-the line ending. The 1,536 glyph bytes occupied 21 compressed bytes.
-Writing the same glyph 1,536 times instead produced a 2,413-byte recording
-after the change to skip identical writes.
+compressor. These counts exclude archive framing and indexes. The production
+archive stores ordered changes and indexes in runs.
 
 ### Verify production paths
 
@@ -85,33 +73,39 @@ cargo test --locked -p libth --test rec6_ordered --test rec6_stream --test rec5_
 ### Measure the production PTY recorder
 
 The [storage probe](../experiments/terminal-history/storage.py) sends
-synthetic bytes to an 80 × 16 PTY. It disables newline expansion for
-the CRLF fixture. Each
-row is one separate run. Raw screen bytes include the file header, chunk
-headers, expanded chunk lengths and file index. The logical and span
-archive (`.thst`) is measured as stored. The combined column adds it to
-the stored `.th5`. The separate Backmux `.log` column shows the actual
-stored output log for comparison. The totals exclude snapshots, indexes
-outside the two history files and process metadata. File sizes can vary
-with read timing and beat alignment.
+synthetic bytes to an 80 × 16 PTY in a temporary home. It uses the system
+libzstd to decompress each screen chunk and each archive page, retaining
+all file headers, record framing, checksums, locators and indexes in the
+count. The format's own XOR and run encoding remains intact. Stored bytes
+are the sum of the two actual file lengths. The separate compressed output
+log and output index are outside both totals. This measurement excludes
+snapshots, filesystem allocation, live tails and network traffic.
 
-| Workload | PTY bytes | Raw .th5 | Stored .th5 | Stored .thst | Combined | Stored .log |
+One Linux run with the Backmux capture adapter at `8a888229` and libth
+`cfcb8e3` produced the following byte counts. Timing can change the totals.
+
+| Workload | PTY | Expanded .th5 | Expanded .thst | Expanded total | Stored total | Separate .log |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Plain lines | 6,400 | 36 | 36 | 12,649 | 12,685 | 353 |
-| Console spinner | 3,072 | 36 | 36 | 111,663 | 111,699 | 25 |
-| Repeated identical writes | 3,072 | 36 | 36 | 2,376 | 2,412 | 19 |
-| Screen spinner | 3,078 | 6,297 | 156 | 3,194 | 3,350 | 31 |
-| Mostly unchanged redraw | 177,024 | 9,902 | 493 | 3,194 | 3,687 | 17,411 |
-| Dense redraw | 177,024 | 142,174 | 3,144 | 3,194 | 6,338 | 24,515 |
+| Plain lines | 6,400 | 36 | 2,899 | 2,935 | 2,386 | 353 |
+| Console spinner | 3,072 | 36 | 2,506 | 2,542 | 2,205 | 25 |
+| Identical writes | 3,072 | 36 | 2,448 | 2,484 | 2,150 | 19 |
+| Screen spinner | 3,078 | 212 | 1,980 | 2,192 | 2,130 | 31 |
+| Irregular console writes | 3,072 | 36 | 4,037 | 4,073 | 3,615 | 1,719 |
+| Irregular screen writes | 3,078 | 1,700 | 1,980 | 3,680 | 3,539 | 1,726 |
+| Mostly unchanged redraw | 177,024 | 9,902 | 1,980 | 11,882 | 2,473 | 17,411 |
+| Dense redraw | 177,024 | 142,174 | 1,980 | 144,154 | 5,124 | 24,533 |
 
-The baseline used 12,805 bytes for plain lines and 3,471 for the screen spinner.
-The redraws used 4,839 and 8,203 bytes. Plain lines use the logical archive. The 36-byte screen file
-has no screen data. Two 128-entry index leaves alone account for 8,208
-payload bytes in this logical fixture. A short spatial run also pays for
-the initial logical span, span transitions, state records and commit
-locators. Closing an already published run now saves 120 bytes.
+The four-character spinner benefits from repeated XOR cycles. Irregular
+writes cost more than the input in both representations. The command
+`run.sh --capture --strict` runs the storage check as an unprivileged user.
+It requires both repeating spinners to fit below their PTY size before
+Zstandard compression. The control with identical writes must produce a
+single visible step. The native test advances a virtual clock at 0.001×
+with at least two samples per step in the active part of each beat. With
+Node.js installed, the HTML reader checks the same sequence forward and
+backward. The tests compare each visible transition with the source bytes.
 
-### Measure the encoder and transport
+### Earlier encoder and transport measurements
 
 The [libth example](../crates/libth/examples/ordered_cost.rs) generates
 128 beats at fixed timestamps. It submits single cells to the recorder,

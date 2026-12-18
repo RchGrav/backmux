@@ -15,10 +15,18 @@ A terminal has two useful histories. A line can survive reflow at a new width. A
 | Object | Contents and boundary | Source |
 | --- | --- | --- |
 | Log and output metadata | Output for ordinary logs and stream selection. Byte positions can advance across runs. | [runtime/indexed_log.c](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/runtime/indexed_log.c), [runtime/logs.c](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/runtime/logs.c) |
-| `.thst` | THST0001, version 4. Runs, spans, groups, pages, indexes and commits. The library also has a general spatial transaction engine. | [src/record.rs:12](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/src/record.rs#L12-L34), [src/writer_gop.rs](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/src/writer_gop.rs), [src/reader.rs](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/src/reader.rs) |
-| `.th5` | THREC005 envelope. The current encoder writes THK6 chunks. Readers also recognize THK5. The filename alone cannot select a decoder. | [src/rec/file.rs:31](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/src/rec/file.rs#L31), [src/rec/chunk.rs:33](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/src/rec/chunk.rs#L33-L87) |
+| `.thst` | THST0001 version 5. Runs, spans, line changes, indexes and commits. An empty screen anchor supplies geometry. | [Header](../../crates/libth/src/record.rs), [line writer](../../crates/libth/src/logical_write.rs), [line reader](../../crates/libth/src/logical.rs) |
+| `.th5` | THREC005 envelope with THK6 chunks. Sealed chunks can store repeated overwrites as XOR runs. Decoding restores the move offsets used in the live stream. | [Chunks](../../crates/libth/src/rec/chunk.rs), [ordered overwrites](../../crates/libth/src/rec/chunk/overwrites.rs) |
 | `.tail` and `.closing` | Growing uncompressed data and a closed chunk awaiting compression. The file index can be reconstructed from lead-ins. | [src/rec/save.rs](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/src/rec/save.rs), [src/rec/file_index.rs](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/src/rec/file_index.rs) |
 | Coverage and final frame | Log, line and screen gaps have separate limits. An ended target can still have a snapshot. | [core/capture.c](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/core/capture.c), [runtime/manager.c:34](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/runtime/manager.c#L34), [runtime/screen_cmds.c](https://github.com/RchGrav/backmux/blob/a9ad0ecb7763c12929b533cb0896361d9ef762af/src/runtime/screen_cmds.c) |
+
+The [recording adapter](../../src/console/record_archive.c) preserves an
+unsupported timeline and its companion recording files before a new run.
+The [pane](../../src/console/mux_play.c) and
+[Record Manager](../../src/viewer/archive_replay.c) read screen spans
+from the move stream. The timeline supplies text for logical spans.
+The [production size test](../terminal-history-benchmarks.md) counts both files.
+
 
 The library's transactional writer and move recorder answer different questions. Numbers from [tests/measure.rs](https://github.com/RchGrav/libth/blob/5a5a774c3414731e7072b08f5d5144b487bdb73c/tests/measure.rs) describe the transactional writer. The following measurements use `rec::recorder::Recorder` directly.
 

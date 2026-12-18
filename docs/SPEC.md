@@ -32,19 +32,15 @@ User-local layout, directly under the base:
 - beside each log of a terminal process: its last screen (`<64hex>.screen`) and its
   last full-screen frame (`<64hex>.altscreen`), both HSNAP3 (see
   [screen.md](screen.md)), and its delivered-message log (`<64hex>.msgs`);
-- beside each log of a terminal process: its screen recording (`<64hex>.thst`,
-  0600). The broker writes it from the moment the terminal starts, with
-  nothing asked for, so that any moment of the terminal can be played back.
-  It is libth's archive ([libth's SPEC.md](https://github.com/RchGrav/libth/blob/main/SPEC.md),
-  `crates/libth/SPEC.md` in a checkout):
-  which moments are a screen and which are lines of text, and the lines.
-  The screens are beside it in `<id>.th5` (mode 0600): terminal moves in
-  the order the program made them, in libth's recording format 5. While
-  a terminal runs, `<id>.th5.tail` and `<id>.th5.closing` hold the part
-  not yet compressed. A relaunch of the process goes
-  on in the same file as its next run. It is removed with the process, as
-  the log is. A program on pipes and a server have none: their text log is
-  their record;
+- a THST version 5 archive (`<id>.thst`, mode 0600) for the run timeline,
+  span boundaries and logical text. Screen spans use the ordered THK6 moves
+  in `<id>.th5` (mode 0600). The `.th5.tail` and `.th5.closing` files
+  can hold work in progress. See [libth's recording specification](../crates/libth/SPEC.md).
+  A relaunch appends a run to a compatible archive. If libth reports an
+  unsupported timeline, Backmux preserves the old recording files in a
+  private `<id>.thst.saved.XXXXXX` directory before starting fresh.
+  An unfinished remote replay with a nonzero saved offset cannot switch
+  archives. The output log and its index remain separate.
 - transient dot-files: `.<id>.reserve` while a process is being created, and
   `.<id>.exit.tmp` after an `--rm` process ends, so `backmux wait` can
   report its exit code; a later sweep removes notes older than one minute;

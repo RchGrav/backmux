@@ -591,3 +591,7 @@ The interactive interface and print mode gate `initial_query` dispatch on reques
 `backmux_proc_for_each_child` scans `/proc/<pid>/task/*/children` on Linux with child PID deduplication. `acp/records.rs` and `acp/connection/record.rs` verify `boot_id`, `pid_ns`, and `proc_starttime_ticks` before marking a record running, and `purge.c` cleans orphaned `.acp.sock` and `.acp.lock` files.
 
 `mux_copy_blit`, `mux_fx_apply_pane`, and `mux.c` freeze the active pane at mouse-down and pause effects while selecting. `holder.c` restricts its 250 ms loopback port scan to `SHIM_OAUTH_PORT` requests from `remote_agent.c`, while `oauth/tunnel.rs` and `acp/registry_net.rs` wait on `CancelPipe`, `poll`, `pidfd_open`, and `kqueue`. `help/search.rs` and `src/cli/specs.c` expand compound key terms and domain aliases for task discovery.
+
+### Recording format boundary
+
+`api/recording/source.rs` reports `unsupported_recording` for a timeline the current libth reader rejects as unsupported. A fresh run can preserve the old recording set under `<id>.thst.saved.XXXXXX`. References still identify the original run by start time. Verify the current PTY paths with [the production tests](../docs/terminal-history-benchmarks.md). A separate build-log checkpoint showed a trailing blank cursor row live and an extra line of earlier output at the top in `thst_text`. Check layout after the final newline.
