@@ -141,13 +141,15 @@ impl Application {
                 operator: true,
                 ..Default::default()
             };
-            let run = move |runner: &Runner<'_>| {
-                runner
-                    .operator_broker(&dir, launch)
-                    .map(|r| Reply::ok(json!(r)))
-            };
             let host = self.actions()?;
             host.refresh_output().map_err(|e| e.to_string())?;
+            let binding = Runner::new(&host.config, Some(&host.masker)).task_binding("agent.start");
+            let run = move |runner: &Runner<'_>| {
+                let reply = runner.operator_broker(&dir, launch)
+                    .map(|r| Reply::ok(json!(r)))
+                    .unwrap_or_else(|r| r);
+                Ok(super::tasks::finish(binding, "agent.start", reply))
+            };
             if background == Some(true) {
                 return host.background(run).map_err(|e| e.to_string());
             }

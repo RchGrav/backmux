@@ -15,24 +15,32 @@ pub(in crate::api) struct Binding {
     session: Option<String>,
 }
 
+fn placement(name: &str) -> bool {
+    matches!(
+        name,
+        "pane.open" | "shell.open" | "interface.open" | "viewer.open"
+    )
+}
+
 impl Runner<'_> {
     pub(in crate::api) fn task_binding(&self, name: &str) -> Result<Option<Binding>, Reply> {
-        if !matches!(
-            name,
-            "process.launch"
-                | "step"
-                | "process.start"
-                | "process.restart"
-                | "process.recall"
-                | "record.launch"
-                | "record.relaunch"
-                | "message.send"
-                | "agent.delegate"
-                | "agent.start"
-                | "agent.prompt"
-                | "agent.steer"
-        ) || !self.config.store_dir.join("tasks").is_dir()
-        {
+        let supported = placement(name)
+            || matches!(
+                name,
+                "process.launch"
+                    | "step"
+                    | "process.start"
+                    | "process.restart"
+                    | "process.recall"
+                    | "record.launch"
+                    | "record.relaunch"
+                    | "message.send"
+                    | "agent.delegate"
+                    | "agent.start"
+                    | "agent.prompt"
+                    | "agent.steer"
+            );
+        if !supported || !self.config.store_dir.join("tasks").is_dir() {
             return Ok(None);
         }
         let path = self.task_path()?;
@@ -84,6 +92,11 @@ pub(in crate::api) fn finish(
     name: &str,
     mut reply: Reply,
 ) -> Reply {
+    // A view of a running process can belong to a different task. Attribute
+    // only a confirmed launch, including one followed by a placement error.
+    if placement(name) && reply.body["data"]["launched"] != true {
+        return reply;
+    }
     match binding {
         Ok(None) => {}
         Err(error) => reply.body["task_error"] = error.body["error"].clone(),
@@ -104,6 +117,9 @@ impl Binding {
         // Keep stable references only. A launch may have succeeded even
         // when the following delivery failed. Never copy prompts or argv.
         let mut detail = json!({"since":self.since,"status":body["status"]});
+        if placement(name) {
+            detail["opened"] = data["opened"].clone();
+        }
         if let Some(source) = &self.session {
             detail["session"] = json!(source);
         }

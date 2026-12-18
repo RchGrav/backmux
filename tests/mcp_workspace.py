@@ -43,10 +43,13 @@ def cancel_pending_move(client):
 
 
 def open_panes(client, terminal):
+    task = client.action("task.create", title="Inspect pane launches", select=True)["data"]["task"]["id"]
     stale = terminal.split("-")[0] + "-0"
     client.action("pane.open", terminal=stale, argv=["cat"], name="stale-pane", expect="error")
     client.action("process.observe", target="stale-pane", expect="error")
-    opened = client.action("pane.open", terminal=terminal, argv=["cat"], name="right")["data"]
+    result = client.action("pane.open", terminal=terminal, argv=["cat"], name="right")
+    assert result["task"]["id"] == task, result
+    opened = result["data"]
     assert opened["terminal"] == terminal and opened["opened"] and opened["launched"], opened
     assert opened["active"] and opened["connected"] and opened["home"], opened
     assert opened["target"] == opened["pane_process"] == opened["execution"]["process"], opened
@@ -54,7 +57,9 @@ def open_panes(client, terminal):
     assert any(p["target"] == opened["pane_process"] for p in state["panes"]), state
     observed = client.linked_action("pane.open", {"data": opened}, "process.observe", "process")["data"]
     assert observed["execution"] == opened["execution"], observed
-    focused = client.action("pane.open", target="right")["data"]
+    focus = client.action("pane.open", target="right")
+    assert "task" not in focus, focus
+    focused = focus["data"]
     assert focused["home"] == opened["home"] and not focused["launched"], focused
     assert focused["execution"] == opened["execution"] and focused["connected"], focused
 
@@ -68,6 +73,7 @@ def open_panes(client, terminal):
         job = accepted["data"]["id"]
         event = client.action("operation.read", id=job, cursor="1", wait_ms=5000)
         assert event["data"]["events"] == [{"phase": "launching"}], event
+        client.action("task.leave", task=task)
         client.action("operation.cancel", id=job)
     finally:
         os.close(directory)
@@ -77,6 +83,15 @@ def open_panes(client, terminal):
     observed = client.action("process.observe", target="unplaced")["data"]
     assert observed["execution"] == failed["data"]["execution"], failed
     assert failed["next"]["action"] == "pane.list", failed
+    assert failed["task"]["id"] == task, failed
+    events = client.action("task.activity", task=task)["data"]["events"]
+    first, second = [e for e in events if e["action"] == "pane.open"]
+    assert first["seq"] == result["task"]["event"] and first["detail"]["opened"], first
+    assert first["detail"]["execution"] == opened["execution"]
+    assert second["seq"] == failed["task"]["event"] and not second["detail"]["opened"], second
+    assert second["detail"]["execution"] == observed["execution"]
+    assert second["detail"]["since"] == first["detail"]["since"]
+    assert second["detail"]["error"] == "cancelled"
 
 
 def short_program(client, terminal):

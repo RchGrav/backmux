@@ -84,6 +84,21 @@ def brokers(host):
         cli("end", broker)
 
 
+def connection():
+    task = local("task.create", title="Inspect a local broker", select=True)["task"]["id"]
+    request = dict(id="fixture-acp", route=dict(provider="venice", model="offline-test", offline=True))
+    reply = json.loads(cli("bmux", "bmux.connections.create", json.dumps(request)))
+    try:
+        events = local("task.activity", task=task)["events"]
+        event, = [e for e in events if e["action"] == "agent.start"]
+        assert event["detail"]["execution"] == reply["execution"]
+        assert event["detail"]["broker"] == reply["broker"]
+        assert "offline-test" not in str(event)
+    finally:
+        cli("end", reply["broker"])
+        local("task.leave", task=task)
+
+
 project = Path.home() / "peers"
 project.mkdir()
 os.chdir(project)
@@ -96,6 +111,7 @@ client = Client("--broker")
 try:
     terminals(client)
     brokers(client)
+    connection()
 finally:
     client.close()
 print("project peer identity checks passed")
