@@ -57,6 +57,14 @@ the target of wait after reconnecting. Check data.records_exit before
 expecting an exit code. Set track_exit to true for a service that needs
 one. A background launch returns its receipt in data.result.
 
+Coordinate project tasks
+
+Use access.self to check your project and participant.
+Use task.list to find work. Select a task with task.select.
+Use task.activity for receipts and task.link for local sessions.
+Search related sources with history.search and the task ID.
+Use task.leave to end your selection.
+
 Run a Monty script
 
 Use script.catalog to inspect available reads. Pass Python source and

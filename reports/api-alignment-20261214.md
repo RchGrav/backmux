@@ -12,6 +12,16 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Task participation and activity, December 17
+
+Read [Work on a shared project task](../docs/scripting.md#work-on-a-shared-project-task) for caller scopes, supported operations and gaps.
+The project history test now runs `tests/project_tasks.py` with isolated CLI, MCP and Monty clients.
+The process adapter reuses the message sender's ancestry scan. A socket peer or inherited label cannot establish task identity.
+`api/tasks/receipts.rs` binds the selection before background dispatch. The ACP prompt path binds its session segment while attached.
+Task search narrows local history to related sources. It does not establish per-line or per-turn authorship.
+The shared directory watcher moved from the file changes inbox to `events/directory.rs`.
+Keep exact evidence separate from source membership and reconcile effects before enabling scripted delivery or launch.
+
 ### Embedded Monty client, December 17
 
 Read [Run a Monty script](../docs/scripting.md#run-a-monty-script) for working examples and scope.
@@ -21,7 +31,7 @@ The CLI, interface and MCP expose the same script actions. The local client also
 Run `tests/test_project_history.sh` against the built binary. It checks CLI and MCP reads, restoration after worktree removal, recording expiry, changed caller scope and cancellation.
 Rust checkpoint tests cover tampering and changed permissions. Verify the submodule pin before running the recording tests.
 
-Remaining work includes authenticated participant and task attribution across clients, portable discovery of permissions and results, and reconciliation of delivery and launch receipts before enabling scripted mutations.
+Remaining work includes portable discovery of permissions and results and reconciliation of delivery and launch receipts before enabling scripted mutations.
 The current checkpoint holds one read suspended by explicit request. It cannot recover an interrupted mutation.
 Local record access extends beyond project history membership. A session label alone cannot establish participant identity.
 

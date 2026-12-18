@@ -1,7 +1,7 @@
 # Backmux scripting and agent orchestration
 
 Use the same operation names and structured arguments in local scripts, the native interface and the Model Context Protocol (MCP) broker.
-This document defines the scripting design. Backmux runs read-only Monty scripts. Task tracking and scripted mutations remain proposals.
+This document defines the scripting design. Backmux tracks project tasks and runs read-only Monty scripts. Scripted mutations remain a proposal.
 
 ## What a project should let people and agents do
 
@@ -198,6 +198,81 @@ Background counts can change while a run is being searched. Project search waits
 For interactive query edits on one recording, use the broker's `recording.search.open`, `recording.search.edit`, `recording.search.read` and `recording.search.close`.
 Legacy logs and snapshots provide text offsets only. Page limits restrict returned results. They do not restrict searches to recent lines.
 
+## Work on a shared project task
+
+1. Run `backmux bmux access.self` to check the participant and project.
+2. Run `backmux bmux task.list` to find existing work.
+3. Use `task.select` with the task ID or create a task with `select` enabled.
+4. Call `task.current` to check the selected task and the sequence where participation began.
+5. Pass the same ID to `task.leave` when you finish. A stale request cannot end a different selection.
+
+```sh
+backmux bmux task.create '{"title":"Verify terminal search","select":true}'
+backmux bmux task.current
+```
+
+Participation is optional. Selecting another task closes the previous interval in this project.
+Each selection event has a sequence number. The corresponding leave event records that number in `detail.since`.
+Repeating a selection leaves its interval intact. An open interval records the last selection. It cannot establish that the caller is still running.
+
+### Who selects the task
+
+The host supplies the participant. Requests cannot supply another participant's ID.
+
+| Caller | Selection scope |
+| --- | --- |
+| Managed caller identified through process ancestry | The nearest running user process record and its execution when available. Renaming a record preserves the selection. |
+| Local CLI or interface outside a managed process | The local account in this project. Independent outside shells share this selection. |
+| Outside MCP client | One connection. Two connections with the same broker label have separate selections. |
+| Monty | The invoking host. Scripts can read tasks and activity. Task changes require a direct client request. |
+
+A broker label or an inherited `BACKMUX_ID` cannot prove process ancestry. An independent daemon can fall outside the managed process tree.
+Task membership grants no process, message or recording privileges.
+The private task database uses the local history scope. Linked Git worktrees share tasks. Copying the project manifest cannot import them.
+
+### Review activity and follow work
+
+Use `task.activity` with `task` set to the task ID. Events are ordered by `seq`.
+Pass the last sequence as `after` to receive later events. To wait for new activity, set `wait_ms` to at most 60,000.
+Backmux waits for database changes or cancellation. An empty page at the deadline leaves the cursor unchanged.
+
+```sh
+backmux bmux script.run - <<'PY'
+current = task.current()
+events = []
+if current["task"]:
+    page = task.activity(task=current["task"]["id"], after=current["since"], wait_ms=1000)
+    events = page["events"]
+events
+PY
+```
+
+The application binds supported calls to the selection at submission, including background work.
+The final reply can include a top-level `task` with the task ID, selection sequence and event number.
+A `task_error` reports an attribution failure. Check the original operation result before considering another attempt.
+
+| Operation | Evidence recorded when available |
+| --- | --- |
+| `process.launch`, `process.start`, `process.restart`, `process.recall`, `record.launch`, `record.relaunch`, `agent.start` | Execution reference, broker ID and result status |
+| `agent.prompt`, `agent.steer` | Broker ID and the recorded session segment matching the attached session at submission |
+| `message.send`, `agent.delegate` | Delivery status, recipient record, store and message ID. Starting a broker can also produce a launch receipt. |
+
+The activity log omits prompt text, message bodies and command arguments.
+A delivery receipt confirms a delivery state. The recipient chooses its own task.
+These records cover local application actions. Raw commands, remote forwarding and work performed inside a harness can bypass this path.
+A host crash between an effect and its receipt can leave a gap.
+
+### Search related sources
+
+Use `task.link` with a task ID and a local `session` from `history.list` or `history.search`.
+Include a recording hit's `occurrence` to retain the exact screen reference in the event.
+Linking a source does not copy its contents or extend its lifetime.
+
+Pass `task` to `history.list` or `history.search` to restrict the results to related local sources.
+Backmux first checks project membership. It then considers explicit links, recorded prompt segments and process records associated through execution references.
+A process can have multiple recorded runs. A session can contain work for several tasks.
+Use the activity receipt or bookmarked occurrence for precise evidence. A source match alone cannot establish who wrote a line.
+
 ## Run a Monty script
 
 Use `backmux bmux script.catalog` to list the available operations.
@@ -261,6 +336,7 @@ Use `script.discard` with the same ID to remove the checkpoint when finished.
 The private Backmux store holds encrypted interpreter state, including inputs, earlier results and printed text.
 Keep secrets out of scripts. The encryption key lives in the same private directory. Protect the entire store.
 Restore requires the original project ID, local history scope, broker session label, access settings, vault revision and a compatible interpreter.
+Managed callers also need the original process and execution identity.
 A broker label identifies a configured session. It does not authenticate an agent across independent hosts.
 A changed scope or vault can leave an inaccessible checkpoint on disk. There is no automatic expiry.
 Automatic crash recovery and resuming a mutation remain open work.
@@ -294,16 +370,10 @@ Verify that the journal masks a synthetic secret split across writes while the p
 Exclude input, raw arguments and environment values from the journal.
 Then test slow storage and explicit loss reporting before measuring overhead. No execution journal flag is implemented yet.
 
-## Task coordination proposal
+## Further coordination work
 
-Keep the harness, agent profile, running agent, pane, conversation and task distinct.
-One profile may start multiple agents. A task can span agents, models, sessions and ordinary processes.
+The [task tests](../tests/project_tasks.py) cover caller identity, background submission, reassignment, event waits and recorded session changes.
+The [script tests](../tests/script_host.py) exercise read-only search, restore, unavailable recordings, cancellation and caller changes.
 
-1. Select or create a project task. Bind the authenticated caller and its execution to the task for a recorded interval.
-2. Associate new messages, launches and recording positions with that interval. Preserve the original process and session references.
-3. Delegate through the existing `agent.delegate` action. Record the delivery receipt separately from task completion.
-4. Let the recipient retrieve authorized context by task or project. Treat previous output as evidence and require current authorization for actions.
-5. On reassignment, close the prior interval. Keep earlier evidence searchable with its original attribution.
-
-Open questions include concurrent task assignments, retention after a recording expires and consent for sharing context between projects.
-The [integration tests](../tests/script_host.py) exercise read-only search, restore, unavailable recordings, cancellation and caller changes.
+Open work includes attributing individual messages and terminal positions, recovering interrupted effects, and carrying authorized context between machines.
+Keep an agent's messaging address independent of its profile, harness, model, conversation and pane.

@@ -21,6 +21,17 @@ The session methods also accept their shared action names. If the result
 includes next, use next.action and next.arguments for the next page.
 In the interface, use /bmux next when the result offers another page.
 
+Work on a project task
+  backmux bmux access.self
+  backmux bmux task.list
+  backmux bmux task.create '{"title":"Review changes","select":true}'
+  backmux bmux task.current
+
+Pass a task ID as task to task.select or task.leave.
+Use task.activity to review events. Set after to the last seq and
+wait_ms to the maximum wait in milliseconds. Use task.link to link a
+local session. Pass task to history.search to search related sources.
+
 Search project history
   backmux bmux history.list
   backmux bmux history.search '{"source":"recording","query":"failed"}'
