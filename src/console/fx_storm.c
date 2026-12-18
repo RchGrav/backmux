@@ -295,7 +295,6 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
         int x = fx_floor(d->x), row = fx_floor(d->y / 4);
         if (row < 0) continue;
         int target = f->rows - 1;
-        float surface = f->rows * 4;
         if (row < f->rows) {
             size_t i = (size_t)row * f->cols * 2 + x;
             if (s->solid[i / 2]) {
@@ -304,11 +303,10 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
                 if (!row || s->solid[i / 2 - f->cols]) continue;
                 if (s->solid[i / 2] != 2 &&
                     (d->layer != 2 || d->y - d->speed >= row * 4 || fx_randf(f) >= 0.60f)) continue;
-                surface = row * 4;
                 target = row - 1;
             } else {
                 if (d->layer != 2 && s->water.cover[i / 2] < 128) continue;
-                surface = row * 4 + 4 - s->water.depth[i];
+                float surface = row * 4 + 4 - s->water.depth[i];
                 if (d->y < surface) continue;
                 target = row;
             }
@@ -500,7 +498,6 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
             fx_star(f, out, y, x, &stars[i], fade * (1 - fx_clamp01(flash)));
         }
     }
-    if (f->world) obstacles(f, s, in);
 }
 
 bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {

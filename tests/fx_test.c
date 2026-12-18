@@ -560,10 +560,12 @@ static void test_clouds_across_stars(void) {
 }
 
 void test_storm_water(void);
+void test_effect_layers(void);
 
 int main(void) {
     test_clouds_across_stars();
     test_storm_water();
+    test_effect_layers();
     test_wet_resize_between_steps();
     test_drop_source();
     test_storm_bands();

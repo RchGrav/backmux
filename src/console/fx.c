@@ -46,7 +46,6 @@ struct fx *fx_new(enum fx_kind kind, uint32_t seed) {
 }
 
 void fx_world(struct fx *f, const uint8_t *borders, bool weather) {
-    f->world = true;
     f->weather = weather;
     f->borders = borders;
 }
@@ -179,17 +178,6 @@ static void advance(struct fx *f, const struct backmux_snapshot *in, int64_t now
     }
 }
 
-int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,
-                  const float *depth, struct backmux_snapshot *out, int64_t now) {
-    f->pool_depth = depth;
-    struct backmux_snapshot base = *terminal;
-    if (base.rows > sky->rows) base.rows = sky->rows;
-    f->world = true;
-    int rc = fx_draw(f, sky, &base, out, now);
-    f->pool_depth = NULL;
-    return rc;
-}
-
 static void paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
                   struct backmux_snapshot *out, int64_t now);
 
@@ -224,8 +212,9 @@ static void preserve_glyphs(const struct backmux_snapshot *in, struct backmux_sn
     }
 }
 
-int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
-            struct backmux_snapshot *out, int64_t now) {
+static int draw_over(struct fx *f, const struct backmux_snapshot *in,
+                     const struct backmux_snapshot *terminal, const struct backmux_snapshot *under,
+                     struct backmux_snapshot *out, int64_t now) {
     memset(out, 0, sizeof(*out));
     if (!in || (!in->cells && in->rows && in->cols)) return -1;
     size_t n = (size_t)in->rows * in->cols;
@@ -234,8 +223,27 @@ int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmu
     *out = *in;
     out->cells = cells;
     if (n) memcpy(cells, in->cells, n * sizeof(*cells));
-    if (n) paint(f, in, under, out, now);
+    if (n) paint(f, terminal, under, out, now);
     return 0;
+}
+
+int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
+            struct backmux_snapshot *out, int64_t now) {
+    return draw_over(f, in, in, under, out, now);
+}
+
+int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,
+                  const float *depth, struct backmux_snapshot *out, int64_t now) {
+    // Only the output inherits painted pixels. Every callback, including
+    // resize and first-frame setup, gets the original terminal geometry.
+    if (!terminal || !terminal->cells || !sky || terminal->cols != sky->cols || terminal->rows < sky->rows)
+        return -1;
+    struct backmux_snapshot base = *terminal;
+    base.rows = sky->rows;
+    f->pool_depth = depth;
+    int rc = draw_over(f, sky, &base, NULL, out, now);
+    f->pool_depth = NULL;
+    return rc;
 }
 
 static void paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
@@ -257,10 +265,7 @@ static void paint(struct fx *f, const struct backmux_snapshot *in, const struct 
         f->begun = true;
         f->clock = now;
     }
-    // Animated ink below a persistent scene has no collision surface.
-    const struct backmux_snapshot *base = f->world && under && under->cols == in->cols && under->rows >= in->rows
-                                             ? under : in;
-    advance(f, base, now);
+    advance(f, in, now);
     if (f->phase == FX_OFF) return;
     if (f->ops == &fx_storm_ops && f->weather) {
         weather_background(f, in, out, now);
@@ -269,6 +274,6 @@ static void paint(struct fx *f, const struct backmux_snapshot *in, const struct 
             fx_tint(f, &out->cells[i], (struct fx_rgb){20, 35, 77}, 0, 0.36f * (1 - f->sky.daylight));
     }
     if (f->ops->paint) f->ops->paint(f, in, under, out);
-    if (f->ops->cursor_shown) preserve_glyphs(base, out);
+    if (f->ops->cursor_shown) preserve_glyphs(in, out);
     fx_repair_wide(out);
 }

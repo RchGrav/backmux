@@ -96,8 +96,8 @@ static struct fx_rgb cell_kind_color(uint8_t kind, uint8_t tone, const struct fx
 
 static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
                         struct backmux_snapshot *out) {
-    const struct backmux_cell *base = under && under->cols == in->cols && under->rows >= in->rows
-                                         ? under->cells : in->cells;
+    (void)under;
+    const struct backmux_cell *base = in->cells;
     struct scene *s = f->st;
     size_t n = (size_t)f->rows * f->cols;
     if (s->rows != f->rows || s->cols != f->cols) {

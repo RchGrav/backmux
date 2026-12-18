@@ -36,6 +36,7 @@ struct Scene {
     h: usize,
     cells: Vec<Cell>,
     grains: Vec<u8>,
+    hops: Vec<(usize, u8)>,
     birds: Vec<boids::Boid>,
     leaves: Vec<air::Leaf>,
     life: bool,
@@ -206,7 +207,7 @@ impl Scene {
             for x in 0..w {
                 let i = y * w + x;
                 let tone = self.grains[i];
-                if tone == 0 {
+                if tone < 2 {
                     continue;
                 }
                 let random = self.random();
@@ -218,7 +219,8 @@ impl Scene {
                     if j < w || wall(j - w) || self.grains[j - w] != 0 {
                         continue;
                     }
-                    self.grains[j - w] = tone;
+                    self.grains[j - w] = 1;
+                    self.hops.push((j - w, tone));
                     continue;
                 }
                 let falling = y + 1 < h && !wall(i + w) && self.grains[i + w] == 0;
@@ -267,6 +269,7 @@ impl Scene {
                     // Wind-driven dune saltation: gusts hop exposed crest grains downwind!
                     if sand
                         && !wet
+                        && gust.abs() > 1.2
                         && j == i
                         && y > 1
                         && self.grains[i - w] == 0
@@ -290,6 +293,13 @@ impl Scene {
                 }
                 if j != i {
                     self.grains[i] = 0;
+                    if j < i {
+                        // Reserve an upward hop until the bottom-up sweep
+                        // finishes. Each grain moves once per step.
+                        self.grains[j] = 1;
+                        self.hops.push((j, tone));
+                        continue;
+                    }
                     self.grains[j] = tone;
                 }
                 if !falling && random.is_multiple_of(if sand { 1100 } else { 3200 }) {
@@ -312,6 +322,19 @@ impl Scene {
                 }
             }
         }
+        for k in 0..self.hops.len() {
+            let (j, tone) = self.hops[k];
+            self.grains[j] = tone;
+            if draw {
+                let (x, y) = (j % w, j / w);
+                if self.kind == SUN {
+                    self.cells[y / 4 * (w / 2) + x / 2].flakes |= DOT[y % 4 * 2 + x % 2];
+                } else {
+                    self.dot(x as i32, y as i32, tone);
+                }
+            }
+        }
+        self.hops.clear();
     }
 
     fn sun(&mut self, mask: &[u8], depth: &[f32]) {
@@ -368,6 +391,7 @@ extern "C" fn bm_scene_create(kind: i32, seed: u32) -> *mut Scene {
         sky: Sky::default(),
         cells: vec![],
         grains: vec![],
+        hops: vec![],
         birds: vec![],
         leaves: vec![],
         life: true,
