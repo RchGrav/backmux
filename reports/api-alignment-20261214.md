@@ -12,6 +12,17 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Project identity and shared history, December 17
+
+See the [scripting workflow](../docs/scripting.md) for the proposed sequence from project discovery to orchestration and native Monty.
+`project.current` and local history use the same checkout resolution. The portable ID and local history scope serve different purposes.
+`bm_project_scope` resolves membership for the native launcher. Process records retain `project_scope`.
+Local harness sessions acquire an association when Backmux discovers them. See the [membership limits](../docs/scripting.md#what-shares-history).
+
+Run `tests/test_project_history.sh` to check both clients, linked worktrees, broker working directories, removal, reconstruction and path reuse.
+The next proposal binds task participation to the host's caller and execution. Keep delegation receipts separate from task outcomes.
+Task selection, cross-project grants, script execution and per-run attribution for mixed recordings remain open.
+
 ### Project history update, December 17
 
 Use the [scripting design](../docs/scripting.md) and [current paths](../docs/internal-api.md#project-history-and-scripting).

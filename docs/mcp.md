@@ -112,7 +112,7 @@ For pagination, follow the reply's `next` instructions. Check `done` and `failed
 | `records` | Inspect records and runs, protect retained data, export files, search logs or read a frame with `recording.peek`. |
 | `agents` | Start an ACP broker, attach as controller, inspect options, prompt, steer, cancel, review events or changes, and release control. |
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
-| `history` | [Search project history](scripting.md#search-project-history) with `history.search`. Use `history.read` for messages or `recording.reconstruct` for occurrences. |
+| `history` | Use `project.current` to identify the project and local history scope. [Search project history](scripting.md#search-project-history) with `history.search`. Use `history.read` for messages or `recording.reconstruct` for occurrences. |
 | `messages` | Send a message, delegate a task, read a process’s message history or follow an outside sender’s inbox. |
 | `settings` | Read and change settings or register upstream MCP commands. Restart the broker to reload the upstream registry. |
 | `access` | Inspect the connection, manage permission policies, or list vault names and masked keys. |

@@ -49,6 +49,47 @@ A scripted operation should call the same Rust service as its interactive counte
 5. Extend attribution to supervised child output where available. Keep coverage gaps explicit.
    Coordinate any new recording interfaces with the libth maintainers.
 
+## Identify the current project
+
+Run `backmux bmux project.current` in a project directory.
+The operation takes no arguments. The host supplies the working directory.
+The result includes the project `id`, optional `name`, current checkout `root`, local history `scope`, `kind` and `manifest` path.
+
+A Git checkout works without configuration. To give the project a portable identity, commit a `.backmux/project.toml` file at its root.
+Choose an ID unique to your project. For example, a project called Example could use this definition.
+
+```toml
+id = "da018fdc-8d7f-4b61-ac53-ed51695e3fb8"
+name = "Example"
+```
+
+Use 1 to 128 ASCII letters, digits, periods, underscores or hyphens for `id`.
+The optional name accepts up to 160 UTF-8 bytes without control characters.
+Backmux reads a regular file of at most 64 KiB. Reading the definition starts no agents or scripts.
+
+Backmux uses the nearest ancestor with Git metadata or a project definition.
+A linked worktree without a definition can use the primary checkout's definition.
+Without a definition, `id` defaults to the local scope.
+Outside Git, a definition groups directories under its root. Otherwise each working directory has its own scope.
+
+### What shares history
+
+Linked Git worktrees in the same Backmux store share history through their common Git directory.
+Independent clones and submodules have separate local scopes, even with identical project IDs.
+Moving or replacing the common Git directory can change the scope.
+The scope controls project history discovery. Existing permissions for direct recording access still apply.
+
+| Source | How Backmux determines membership |
+| --- | --- |
+| New local process or broker | The process record stores the scope at launch. A broker can specify a different working directory. A retained record spanning different scopes stays out of project search. |
+| Older process record without a scope | Backmux checks the directory recorded for the process. A missing or reused path can lose or misattribute older evidence. |
+| Supported local harness history | On discovery, Backmux remembers the session's association in the local store under `projects/`. A later search still needs the original transcript or database. |
+| Adapter replay | The adapter chooses which sessions it reports for the requested directory. Backmux checks the returned paths against live project directories. |
+
+Search local harness history before removing a worktree. Backmux cannot recover a directory association it never observed.
+The local index stores hashes and scope associations. It also keeps matching Gemini directory paths because Gemini reports directory hashes.
+Deleting a source can leave its association in the index. The index contains no conversation text.
+
 ## Search project history
 
 Run these commands in the project directory. The default search reads local conversations and recordings without starting adapters.
@@ -60,7 +101,7 @@ backmux bmux history.search '{"query":"test failed","source":"recording"}'
 backmux bmux history.search '{"query":"migration","source":"conversation"}'
 ```
 
-Backmux matches the caller's working directory. Within a Git project it also accepts directories under the same project root.
+Backmux searches the [local project scope](#what-shares-history) of the caller.
 Use the full session ID returned by Backmux. A session ID selects a source within that project.
 
 | Source | What Backmux reads | Can start an adapter |
@@ -88,7 +129,7 @@ Check `data.warnings` for unavailable sources. A failed request or incomplete so
 | Need | Operation and result |
 | --- | --- |
 | Identify the source | `history.list` returns sessions ordered by update time. Use `data.sessions[].id`. |
-| Find a phrase | `history.search` returns `data.matches`. Each match includes the session ID, source, harness, role and snippet. |
+| Find a phrase | `history.search` returns `data.matches`. Each match includes the session ID, source, working directory, harness, role and snippet. |
 | Read nearby messages | Pass `session` and the zero-based `message` as `offset` to `history.read`. Decrease the offset for preceding context. |
 | Read recent messages | Pass `session` and an optional `limit` to `history.context`. |
 | See a recorded screen | Pass the complete `occurrence` object to `recording.reconstruct`. Use `data.lines` for the reconstructed text. |

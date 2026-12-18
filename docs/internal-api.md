@@ -11,6 +11,8 @@ The [scripting design](scripting.md) defines history operations and the proposed
 The local client and MCP broker share the schemas in `api/actions.json` and result links in `api/catalog/links.rs`.
 The paths below start under `crates/backmux/src/`.
 
+- `project.rs` resolves the host directory for `project.current` and the history catalog. It verifies Git worktree links without starting Git.
+- `history/bindings.rs` uses the recorded launch scope and remembers local harness associations. The scope is independent of portable project metadata.
 - `history/mod.rs` resolves sources in the caller's project. Opening history reads local data by default.
 - `api/history.rs` dispatches searches. `api/recording/history.rs` runs the recording player's worker for each indexed run.
 - `history/pages.rs` reads logical lines by offset. `recording.reconstruct` resolves historical versions and screen rows.
