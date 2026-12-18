@@ -63,7 +63,7 @@ impl Runner<'_> {
                     "execution":record.execution,"name":name,"store":record.store}));
             }
         }
-        if caller.local_account && std::env::var_os("BACKMUX_ID").is_none() {
+        if caller.local_account {
             return Ok(
                 json!({"kind":"account","id":format!("account:{}",unsafe{libc::geteuid()})}),
             );

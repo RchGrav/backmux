@@ -95,7 +95,7 @@ impl Store {
             .ok_or_else(denied)?;
         let project = crate::project::Project::resolve(&cwd).ok_or_else(denied)?;
         let identity = json!(project.describe().map_err(|_| denied())?);
-        let scope = serde_json::to_vec(&json!([
+        let mut scope = serde_json::to_vec(&json!([
             "backmux-script-v1-monty-1.7.0",
             identity["scope"],
             identity["id"],
@@ -107,6 +107,12 @@ impl Store {
             config.vault_revision()?
         ]))
         .map_err(unavailable)?;
+        // A session label can be inherited by another execution. Bind
+        // managed callers to the observed launch, even across reconnects.
+        let participant = super::Runner::new(config, None).participant()?;
+        if participant["kind"] == "process" {
+            scope.extend_from_slice(participant["id"].as_str().unwrap().as_bytes());
+        }
         Ok(Self { root, scope })
     }
 
