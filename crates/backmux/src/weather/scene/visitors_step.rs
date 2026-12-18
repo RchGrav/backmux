@@ -90,7 +90,7 @@ impl Scene {
             if !self.tick.is_multiple_of(120) {
                 return;
             }
-            let h = hash(self.seed ^ self.tick.wrapping_mul(0x45d9_f3b));
+            let h = hash(self.seed ^ self.tick.wrapping_mul(0x045d_9f3b));
             if (h & 3) != 0 {
                 return;
             }
@@ -213,7 +213,7 @@ impl Scene {
             if !self.tick.is_multiple_of(check_period) {
                 return;
             }
-            let h = hash(self.seed ^ self.tick.wrapping_mul(0x45d9_f3b).wrapping_add(slot as u32 * 911));
+            let h = hash(self.seed ^ self.tick.wrapping_mul(0x045d_9f3b).wrapping_add(slot as u32 * 911));
             if (h & 3) != 0 {
                 return;
             }

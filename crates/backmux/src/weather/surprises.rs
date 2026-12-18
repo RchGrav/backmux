@@ -383,20 +383,20 @@ mod tests {
         for x in 0..80 {
             calm.add(9, x, 10.0);
         }
-        let mut boat_start = None;
-        let mut boat_later = None;
+        let mut boat_start: Option<f32> = None;
+        let mut boat_later: Option<f32> = None;
         for _ in 0..1400 {
             // Keep duck inactive so paper boat slot can sail across the calm pool.
             calm.fowl.active = false;
             calm.step(80, 10, &open);
             if calm.boat.active && calm.fx_kind.contains(&WFX_BOAT) {
-                if boat_start.is_none() {
-                    boat_start = Some(calm.boat.x);
-                } else {
+                if let Some(start) = boat_start {
                     boat_later = Some(calm.boat.x);
-                    if (calm.boat.x - boat_start.unwrap()).abs() > 1.5 {
+                    if (calm.boat.x - start).abs() > 1.5 {
                         break;
                     }
+                } else {
+                    boat_start = Some(calm.boat.x);
                 }
             }
         }
