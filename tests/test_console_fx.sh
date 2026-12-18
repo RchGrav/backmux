@@ -239,9 +239,15 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 
 # 5. Click opposite ends of the seven-column outlet. The two maps
 # immediately before it stay in place while the label disappears.
+"$BM" config set zone1-fx-attach off >/dev/null
 "$BM" detach --name drainhost --size 120 30 -- "$BM" shell /bin/sh
 "$BM" wait drainhost --match Records --timeout 8000
-"$BM" send drainhost -k C-Space e
+bar=$("$BM" peek drainhost --ruler | tail -1)
+buttons=${bar#*|}
+before=${buttons%%Effects*}
+if [[ "$before" == "$buttons" ]]; then before=${buttons%%FX*}; fi
+[[ "$before" != "$buttons" ]] || fail "No Effects button"
+"$BM" send drainhost --mouse "click,${#before},29"
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
 "$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right'
 "$BM" wait drainhost --regex 'Screen effect +storm' --timeout 5000

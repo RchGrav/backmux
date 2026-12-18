@@ -125,6 +125,9 @@ static void draw_bar(struct mux *m, bool try_drain) {
         strcpy(b->full, d->unread ? " ! ALERT " : d->emergency ? " Alert * " : " Weather ");
         strcpy(b->brief, d->unread ? "!WX" : d->emergency ? "WX*" : " WX");
     }
+    b = ITEM(0, 6, m->fl == FL_FX ? &ST_BTN_ON : &ST_BTN_OFF, BA_EFFECTS);
+    strcpy(b->full, " Effects ");
+    strcpy(b->brief, "FX");
     /* Fit the controls first so changing the active process or starting
      * a recording cannot move the buttons. */
     struct bar_item *active = NULL, *recording = NULL;
@@ -267,6 +270,10 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
     m->help = false;
     m->dirty = true;
     switch (act) {
+    case BA_EFFECTS:
+        if (m->fl == FL_FX) m->fl = FL_NONE;
+        else mux_fx_menu_open(m, false);
+        return;
     case BA_WEATHER:
         if (m->fl == FL_WEATHER) m->fl = FL_NONE;
         else mux_weather_open(m);

@@ -2,6 +2,7 @@
 
 ## Storm controls
 
+Click Effects (FX on a narrow bar) or press Ctrl-Space e.
 Screen effect covers the active zone. Active pane adds an independent effect in the focused pane.
 Both rows offer ripple, storm, fog, breeze, snow, sand, sun and flock.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
@@ -58,7 +59,8 @@ The limit is 0.34 dots for small glyphs and 0.24 dots for other text and bars.
 The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
 Active pane adds a separate effect in one pane. A pane storm has its own pool.
-The drain button controls the visible storms together.
+The drain button controls the visible storms together. It shows OPEN while
+draining, even between drops. The funnel prefers a clear span away from a vertical split.
 A preview uses the active pane. Attach, detach, close and TUI transitions run once.
 Typing sends ripples through water and across the Ripple scene.
 A horizontal rule passes about half the peak wave height in either direction.

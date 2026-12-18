@@ -73,7 +73,8 @@ struct bm_water {
 };
 double bm_pool_volume(const struct bm_pool *);
 bool bm_pool_has_water(const struct bm_pool *);
-struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet);
+struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet,
+                                   const struct bm_divider *lines, size_t count);
 struct bm_pool *bm_pool_create(void);
 void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool life, float wind, int air,
                        float light, float rain);

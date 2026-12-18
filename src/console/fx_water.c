@@ -16,7 +16,8 @@ static int tracer(const struct bm_outlet *d, int lane) {
 void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH]) {
     static const uint8_t dots[2][4] = {{1, 2, 4, 64}, {8, 16, 32, 128}};
     const struct bm_outlet *d = &f->outlet;
-    bool open = d->left > 0 || (f->drain_mode != BM_DRAIN_MANUAL && d->flow > 0.01f);
+    bool open = d->left > 0 || f->drain_mode == BM_DRAIN_OPEN ||
+                (f->drain_mode == BM_DRAIN_OVERFLOW && d->opening > 0);
     for (int col = 0; col < BM_DRAIN_WIDTH; col++) {
         struct backmux_cell *c = &cells[col];
         *c = (struct backmux_cell){.ch = FX_DRAIN_LABEL[col], .width = 1};
@@ -24,6 +25,13 @@ void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH
             c->attrs = BACKMUX_ATTR_BOLD;
             fx_set_bg(c, DEEP);
             fx_set_fg(c, CREST);
+            continue;
+        }
+        // Preserve a visible control through pauses between discharges.
+        if (col >= 2 && col <= 5) {
+            c->ch = "OPEN"[col - 2];
+            fx_set_bg(c, ABYSS);
+            fx_set_fg(c, FOAM);
             continue;
         }
         unsigned bits = 0, total = 0;

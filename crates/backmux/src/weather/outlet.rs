@@ -2,6 +2,7 @@
 //! Physical drains open automatically at the deepest, clearest positions in each
 //! enclosed floor basin while aggregating discharge into the seven-cell bar button.
 use super::waterfall::WFX_STREAM;
+use super::dividers::Divider;
 use super::{DrainMode, FlowMode, Pool, FULL};
 
 const LANES: usize = 14;
@@ -174,12 +175,17 @@ impl Pool {
     }
 
     /// Find the most effective drain position in every wet floor basin.
-    fn select_drain_sites(&self, solid: &[u8], preferred_left: usize) -> Vec<DrainSite> {
+    fn select_drain_sites(&self, solid: &[u8], preferred_left: usize, lines: &[Divider]) -> Vec<DrainSite> {
         let cols = self.w / 2;
         let h = self.h;
         if cols == 0 || h == 0 {
             return Vec::new();
         }
+        // A permeable split still hides the throat under its handle.
+        // Prefer a visible funnel without changing the water collision mask.
+        let visible = |axis: usize| lines.iter().all(|d| {
+            d.vertical == 0 || (d.at as usize * 2 + 1).abs_diff(axis) > MIN_REACH
+        });
         let mut floors = Vec::with_capacity(4);
         floors.push(h - 1);
 
@@ -235,6 +241,7 @@ impl Pool {
                 if let Some(prev) = self.active_drains.iter().copied().find(|s| {
                     s.floor_y == floor_y
                         && s.width_cols == width_cols
+                        && visible(2 * s.left_col + width_cols)
                         && s.left_col >= span_l
                         && s.left_col + width_cols <= span_r
                         && (2 * s.left_col..2 * (s.left_col + width_cols))
@@ -306,7 +313,8 @@ impl Pool {
                         + 0.45 * v_reach as f32
                         + hysteresis
                         + 0.35 * center_bias
-                        + button_bias;
+                        + button_bias
+                        - if visible(axis) { 0. } else { 1000. };
 
                     if best.is_none_or(|b| score > b.score) {
                         best = Some(DrainSite {
@@ -363,7 +371,12 @@ impl Pool {
         }
     }
 
-    pub(super) fn discharge(&mut self, solid: &[u8], mut d: Outlet) -> Outlet {
+    #[cfg(test)]
+    pub(super) fn discharge(&mut self, solid: &[u8], d: Outlet) -> Outlet {
+        self.discharge_around(solid, d, &[])
+    }
+
+    fn discharge_around(&mut self, solid: &[u8], mut d: Outlet, lines: &[Divider]) -> Outlet {
         let auto = self.should_auto_drain(solid);
         if (d.left < 1 && !auto) || self.w < 4 || self.h == 0 {
             self.vortex = Vortex::default();
@@ -375,7 +388,7 @@ impl Pool {
         } else {
             (self.w / 4).saturating_sub(3)
         };
-        let sites = self.select_drain_sites(solid, pref_left);
+        let sites = self.select_drain_sites(solid, pref_left, lines);
         self.active_drains.clone_from(&sites);
         self.draining = true;
         if sites.is_empty() {
@@ -528,7 +541,32 @@ extern "C" fn bm_pool_has_water(pool: &Pool) -> bool {
 }
 
 #[no_mangle]
-unsafe extern "C" fn bm_pool_discharge(pool: &mut Pool, solid: *const u8, d: Outlet) -> Outlet {
+unsafe extern "C" fn bm_pool_discharge(
+    pool: &mut Pool, solid: *const u8, d: Outlet, lines: *const Divider, count: usize,
+) -> Outlet {
+    let lines = if count == 0 { &[] } else { std::slice::from_raw_parts(lines, count) };
     let solid = std::slice::from_raw_parts(solid, pool.w / 2 * pool.h);
-    pool.discharge(solid, d)
+    pool.discharge_around(solid, d, lines)
+}
+
+#[test]
+fn visible_whirlpool_beside_a_permeable_split() {
+    let mut p = Pool::default();
+    let solid = [0; 64 * 30];
+    p.step(128, 30, &solid);
+    for x in 0..128 { p.add(29, x, 72.); }
+    p.step(128, 30, &solid);
+    let mut d = Outlet { left: 29, ..Outlet::default() };
+    let split = Divider { at: 32, vertical: 1, from: 0, to: 30 };
+    let mut exposed = false;
+    for _ in 0..95 {
+        d = p.discharge_around(&solid, d, &[split]);
+        p.step(128, 30, &solid);
+        let axis = p.vortex.axis();
+        if axis > 0 {
+            assert!(axis.abs_diff(65) > MIN_REACH);
+            exposed |= p.depth[19 * 128 + axis] < 0.1 && d.flow > 0.;
+        }
+    }
+    assert!(exposed);
 }

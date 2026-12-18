@@ -318,9 +318,12 @@ Punctuation and bars can drip. Through text starts
 seepage immediately. Rain follows the reported intensity and wind.
 A west wind carries drops to the right.
 
+Click Effects (FX in a narrow console) on the bottom bar to open
+the Effects menu. Ctrl-Space e opens it from the keyboard.
+
 When rain stops, Manual keeps water in the console until you open DRAIN
 beside the two maps on the bottom bar. Click anywhere in that seven-column
-opening to close it and keep the remaining water. Auto-level drains excess
+opening marked OPEN to close it and keep the remaining water. Auto-level drains excess
 water automatically above 28% of basin height (at least two rows). Open
 drains standing water continuously. Backmux places an outlet at the
 deepest clear floor position in each enclosed basin without shifting items
