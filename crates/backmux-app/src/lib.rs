@@ -11,6 +11,7 @@ mod execution;
 mod fill;
 mod help;
 mod identity;
+mod message;
 #[cfg(not(test))]
 mod launch;
 #[cfg(not(test))]

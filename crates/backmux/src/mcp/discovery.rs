@@ -223,7 +223,7 @@ fn describe_backmux_task(task: &str) -> Option<&'static str> {
         "look" | "peek" => Some(r#"Inspect a terminal with backmux_call target=backmux args=["peek","<name>","--json"]."#),
         "assist" => Some("Use peek for a process screen. For a shared terminal, use backmux_view when available."),
         "test" => Some("Use process.launch with mode pty, a name and argv. Wait for output with wait."),
-        "backmux_msg" => Some("Use backmux_msg with target and text. Target :user sends a message to the user's chat."),
+        "backmux_msg" => Some("Use backmux_msg with text and either target or a targets array. Target :user sends a message to the user's chat."),
         "backmux_delegate" => Some("Use backmux_delegate with agent and message. Supply harness to start a new process."),
         "drive" | "send" => Some("Use step with target and events. Add when.match for expected output and observe.format for the screen. Check delivery before repeating input."),
         "list" | "ps" => Some(r#"List processes with backmux_call target=backmux args=["list"] or ["ps"]."#),
@@ -231,7 +231,7 @@ fn describe_backmux_task(task: &str) -> Option<&'static str> {
         "info" | "inspect" | "ports" | "stats" | "resize" | "help" =>
             Some(r#"Use backmux_call target=backmux args=["help","<command>"] for syntax, then args=["<command>", ...]."#),
         "delegate" => Some("Use backmux_delegate with agent, message and harness to launch a broker and open a pane."),
-        "reply" | "msg" => Some("Usage: backmux msg <agent> \"<message>\"\nSend a message to another agent or parent."),
+        "reply" | "msg" => Some("Usage: backmux msg <agent> \"<message>\"\nUse backmux msg --to agent1,agent2 TEXT for several recipients."),
         "replies" | "inbox" => Some("Usage: backmux inbox [--wait]\nRead or wait for unread agent messages."),
         "job" | "run" => Some("Usage: backmux run -d --name <name> <cmd...>\nStart a background job and inspect exit status via backmux wait."),
         "serve" | "server" => Some("Usage: backmux server --name <name> <cmd...>\nStart a long-running service."),

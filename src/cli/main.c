@@ -288,7 +288,11 @@ int backmux_cli_main(int argc, char **argv) {
         return cli_dispatch_launch(&lctx);
     }
     int rc = 0;
-    if (backmux_remote_forward(&user_store, canon, cmd_argc, cmd_argv, &rc)) { /* a target NAME@MACHINE: the command runs there */
+    if (!strcmp(canon, "msg") && cmd_argc &&
+        (!strcmp(cmd_argv[0], "--to") ||
+         (cmd_argc >= 3 && !strcmp(cmd_argv[0], "--as") && !strcmp(cmd_argv[2], "--to")))) {
+        rc = bm_msg_many(cmd_argc, (const char *const *)cmd_argv);
+    } else if (backmux_remote_forward(&user_store, canon, cmd_argc, cmd_argv, &rc)) { /* a target NAME@MACHINE: the command runs there */
     } else if (!strcmp(canon, "info")) {
         rc = backmux_cmd_info_action(&inv, &user_store, &system_store, cmd_argv[0], oo.json);
     } else if (!strcmp(canon, "recall")) {

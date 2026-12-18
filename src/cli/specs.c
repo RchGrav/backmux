@@ -116,6 +116,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"msg", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux msg <target> TEXT... [--stdin] [--no-enter] [-- TEXT...]\n"
      "                   [--wait-reply [--timeout MS]]\n"
+     "       backmux msg [--as PANE] --to NAME,NAME [--cc NAME,...] [--channel NAME] [--stdin] [-- TEXT...]\n"
      "       backmux msg [<target>] --received [ID]"},
     {"inbox", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux inbox [<name>] [--wait | --monitor] [--timeout <ms>]"},
     {"monitor", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux monitor [NAME] [--timeout MS]"},

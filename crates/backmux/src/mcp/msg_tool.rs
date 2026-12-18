@@ -37,7 +37,9 @@ pub(super) fn content(reply: Reply) -> Result<Value, McpError> {
         }
     }
     let failed = body["status"] != "ok";
-    if failed {
+    if data["deliveries"].is_array() {
+        push(data.to_string());
+    } else if failed {
         let message = body["error"]["message"]
             .as_str()
             .unwrap_or("Message delivery failed.")

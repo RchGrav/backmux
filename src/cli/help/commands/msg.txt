@@ -1,5 +1,7 @@
 usage: backmux msg <target> <text>... [--stdin] [--no-enter] [--as <pane>]
                    [--wait-reply [--timeout <ms>]] [-- <text>...]
+       backmux msg [--as <pane>] --to <target>,<target>... [--cc <targets>]
+                   [--channel <name>] [--stdin] [--] <text>...
        backmux msg [<target>] --received [<id>] [--as <pane>]
 
 Message a process or person
@@ -25,6 +27,21 @@ Use :user as the target to send to the user's active Backmux chat inbox.
 If the inbox is unavailable, delivery fails. Example:
 
   backmux msg :user "The build needs read access to the shared headers."
+
+MULTIPLE RECIPIENTS
+  backmux msg --to alex,sam "Keep the parser and change the picker."
+  backmux msg --to alex --cc sam,jo --channel ui "Check the picker."
+
+Use comma-separated names or IDs. All recipients see the To and Cc lists.
+Copies include a request to take no action or reply. Each copy still
+reaches the agent as input and can start a turn. A channel name labels
+the message. Supply the recipients on each send.
+
+List up to 64 distinct addresses. Use one address per agent. Backmux
+validates the list before sending, then attempts each delivery in order.
+The JSON result lists each delivery and the failure count. A failure
+returns a nonzero exit status. Check individual results before resending.
+Use --stdin to read the text once. Use -- before text starting with a dash.
 
 SEND OPTIONS
   --stdin          append text from stdin and trim its trailing CR and LF
