@@ -434,3 +434,48 @@ os.write(1, ("\033[H" + rows).encode())' >/dev/null || return 1
     node tests/check_html_scrollback.cjs "$page" --terminal || return 1
   fi
 }
+
+# The app repaints its bottom eight rows while the terminal owns scrollback.
+test_terminal_history_during_redraw() {
+  local b="$BACKMUX_TEST_BIN" i
+  cat >"$HOME/redraw.py" <<'PY'
+import os
+rows = os.get_terminal_size().lines
+step = os.path.expanduser('~/step')
+os.mkfifo(step)
+def frame(text):
+    os.write(1, ('\033[?2026h' + text + '\033[?2026l').encode())
+def line(n):
+    return 'LINE%03d scrolling output' % n
+frame('\033[2J\033[H' + '\n'.join(line(n) for n in range(rows + 44)))
+for i in range(1, 5):
+    with open(step) as f:
+        f.read()
+    frame(''.join('\033[%d;1H%s' % (y + 1, line(y + 44 + i))
+                  for y in range(rows - 8, rows)))
+with open(step) as f:
+    f.read()
+frame('\r\nRESUMED')
+input()
+PY
+  "$b" -dt --size 80 18 --name paintview -- "$BACKMUX_TEST_REAL_BIN" shell --name paintapp bash --norc </dev/null >/dev/null || return 1
+  "$b" wait paintview --match paintapp --timeout 5000 || return 1
+  "$b" send paintapp 'python3 ~/redraw.py' --enter || return 1
+  "$b" wait paintview --regex '^LINE059' --timeout 5000 || { "$b" peek paintview; return 1; }
+  for i in 60 61 62 63; do
+    echo next >"$HOME/step"
+    "$b" wait paintapp --regex "^LINE0$i" --timeout 5000 || return 1
+    if [ "$i" = 60 ]; then
+      "$b" wait paintview --regex '^LINE060' --timeout 5000 || return 1
+      "$b" send paintview --mouse scroll-up,5,5 || return 1
+      "$b" wait paintview --regex '^LINE041' --timeout 3000 || { "$b" peek paintview; return 1; }
+    fi
+    "$b" wait paintview --regex "^LINE0$((i-3))" --timeout 3000 || { "$b" peek paintview; return 1; }
+    "$b" peek paintview | awk '/^LINE041/{a=NR} /^LINE044/{b=NR} END {exit !(a && b==a+3)}' || return 1
+  done
+  echo next >"$HOME/step"
+  "$b" wait paintapp --regex '^RESUMED' --timeout 5000 || return 1
+  "$b" send paintview -k End || return 1
+  "$b" wait paintview --regex '^RESUMED' --timeout 5000 || return 1
+  "$b" end paintview paintapp >/dev/null 2>&1 || true
+}
