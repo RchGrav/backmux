@@ -114,8 +114,8 @@ impl Pool {
         }
     }
 
-    /// A glyph can hold a fresh puddle. Sustained contact or pressure
-    /// lets it drip through to the next open row. Only layout walls seal.
+    /// Shallow water runs off the ends of letters. Punctuation and rules
+    /// can drip after wetting. Open drains and porous flow bypass the wait.
     pub(super) fn seep_porous(&mut self, solid: &[u8]) {
         let (w, h) = (self.w, self.h);
         // Index from the floor so receding water drops the dry rows' ages.
@@ -155,7 +155,7 @@ impl Pool {
                     }
                 } else if s == 3 && head_above > 4.2 {
                     0.045 * (head_above - 4.2).min(6.)
-                } else if *age >= delay {
+                } else if *age >= delay && (s != 1 || pressure > 0.) {
                     0.012 + 0.003 * head_above + 0.045 * pressure
                 } else {
                     0.

@@ -248,7 +248,7 @@ void mux_fx_menu_draw(struct mux *m) {
                        ? "Pane borders hold water inside each pane separately."
                        : f->fx_flow == BM_FLOW_POROUS
                              ? "Water crosses panes and seeps through text immediately."
-                             : "Water crosses splits and slowly seeps through ledges.";
+                             : "Water pools on letters and spills off their edges.";
         } else if (f->menu_sel == FX_ROW_PREVIEW && selected_preview(f) == FX_DUST)
             hint = "Enter scatters the letters and brings them back.";
         mux_put(m, y + h - 2, x + 2, inner_w, hint, &ST_KEY);

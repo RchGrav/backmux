@@ -4,7 +4,8 @@
 
 One raindrop owns one Braille dot of water in every speed and brightness layer.
 A drop leaves the viewport through a side or transfers its unit once on impact.
-Text can hide a drop. The renderer never feeds its dots back into the solver.
+The two distant rain layers fall behind text. Foreground rain can land on letters and splash.
+A moving drop leaves a short trail. The renderer never feeds its dots back into the solver.
 Splashes, stream trails, foam, lightning and bubbles show motion and light. They carry no additional water.
 
 Each terminal cell holds two samples of four dots each.
@@ -24,7 +25,8 @@ Only the outlets remove water from an unsaturated viewport.
 Hiding a zone pauses its clock. Clearing the simulation ends its budget.
 
 The default flow crosses pane dividers. Per pane seals them.
-Punctuation wets sooner than ordinary text. Pressure accelerates seepage.
+Letters hold shallow puddles. Water spills around their edges onto the next line.
+Small punctuation and horizontal bars drip after a delay. Deep water can also seep through letters.
 An open drain bypasses the delay but limits seepage per half-column per step.
 The limit is 0.34 dots for small glyphs and 0.24 dots for other text and bars.
 

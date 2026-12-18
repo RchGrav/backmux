@@ -318,8 +318,8 @@ fn pressure_and_conservation() {
 }
 
 #[test]
-fn standing_water_seeps_through_stacked_glyphs_but_respects_pane_walls() {
-    for material in [1, 3, 4] {
+fn punctuation_and_rules_drip_through_stacked_glyphs_but_respect_pane_walls() {
+    for material in [3, 4] {
         let mut pool = Pool::default();
         let mut solid = [0; 60];
         solid[10..20].fill(material);
@@ -393,4 +393,31 @@ fn water_reaches_the_lower_pool_through_two_separate_bars() {
     let total = pool.depth.iter().sum::<f32>();
     assert!((total - initial).abs() < 0.2, "volume {total} of {initial}");
     assert!(lower > 0.99 * initial, "lower pool {lower} of {initial}");
+}
+
+#[test]
+fn letters_hold_a_bead_then_spill_onto_the_next_line() {
+    let (w, h) = (32, 9);
+    let mut p = Pool::default();
+    let mut mask = [0; 16 * 9];
+    mask[2 * 16 + 7] = 1;
+    mask[6 * 16..7 * 16].fill(1);
+    p.step(w, h, &mask);
+    p.impact(1, 14, 1., 2.6);
+    for _ in 0..40 {
+        p.step(w, h, &mask);
+        assert!((p.depth[w+14] + p.depth[w+15] - 1.).abs() < 0.001);
+    }
+    p.impact(1, 15, 3., 2.6);
+    let mut spilled = false;
+    for _ in 0..40 {
+        p.step(w, h, &mask);
+        spilled |= p.depth[5*w..6*w].iter().sum::<f32>() > 0.1;
+    }
+    assert!(spilled);
+    for _ in 0..600 {
+        p.step(w, h, &mask);
+    }
+    assert!((p.depth[5*w..6*w].iter().sum::<f32>() - 4.).abs() < 0.01);
+    assert_eq!(p.depth[7*w..].iter().sum::<f32>(), 0.);
 }

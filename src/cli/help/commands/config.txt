@@ -224,8 +224,8 @@ with status 1 and describes the default.
     Set how storm water moves across panes and text. Set zone to let
     water spill across panes and cascade down ledges. Backmux uses zone
     when fx-flow is unset. Set pane to contain water inside each pane.
-    Water seeps through text and bars after a delay. Deeper water
-    seeps through sooner. Set porous to start seepage immediately.
+    Water collects on letters and spills off their edges. Punctuation
+    and bars can drip. Set porous to start seepage immediately.
 
   fx-drain manual|overflow|open
     Set how floor outlets drain standing water. Set manual to drain only

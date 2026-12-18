@@ -282,7 +282,7 @@ impl Pool {
                             v_fall = next_v;
                             // Plot falling stream for substantial pours, or a single droplet
                             // for moderate drips; keep sub-pixel thin-film drainage invisible.
-                            if fall >= 0.45
+                            if fall > 1.0
                                 && dst_y + 1 < h
                                 && solid[(dst_i + w) / 2] == 0
                                 && self.depth[dst_i + w] < 1.5
@@ -378,8 +378,24 @@ impl Pool {
                         pressure += 1.15;
                     }
                 }
-                self.flux[i] = (0.95 * self.flux[i] + 0.38 * pressure)
+                let mut flow = (0.95 * self.flux[i] + 0.38 * pressure)
                     .clamp(-b.min(FULL - a), a.min(FULL - b));
+                // Surface tension holds a bead on a fresh letter. Excess
+                // water spills immediately. A wet edge releases the rest.
+                if y + 1 < h && !self.draining && self.drain_mode != DrainMode::Open
+                    && self.flow_mode != FlowMode::Porous
+                {
+                    let from = i + usize::from(flow < 0.);
+                    let to = i + usize::from(flow > 0.);
+                    if solid[(from + w) / 2] == 1 && solid[(to + w) / 2] == 0 {
+                        let age = self.wet_steps[(h - 2 - y) * w + from - base];
+                        if age < 64 {
+                            let excess = (self.depth[from] - 1.).max(0.);
+                            flow = flow.clamp(-excess, excess);
+                        }
+                    }
+                }
+                self.flux[i] = flow;
             }
             for i in base + 1..base + w - 1 {
                 let left = self.flux[i - 1];

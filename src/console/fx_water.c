@@ -124,17 +124,8 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             if (cov < 220 && !under && !has_text) fill *= 0.62f;
             submerge_at(f, &out->cells[i], wbg, fill);
 
-            /* Draw continuous waterfall streaks anywhere water falls across open air. */
-            if (y + 1 < f->rows && water->cover[i + f->cols] < 128 &&
-                !fx_has_text(&out->cells[i + f->cols])) {
-                for (int half = 0; half < 2; half++) {
-                    if (depth[half] < 0.08f) continue;
-                    int x = 2 * c + half;
-                    float k = fx_clamp01(depth[half] * 0.85f) * fade;
-                    fx_dot_line(dots, (float)x, (float)(4 * y), (float)x, (float)(4 * y + 3), CREST, 0.82f * k);
-                }
-            }
-
+            /* The solver draws each moving parcel along its path. Its parked
+             * volume alone does not imply a full-height falling stream. */
             if (cov == 255) {
                 dots->bits[i] = 0;
                 dots->level[i] = 0;

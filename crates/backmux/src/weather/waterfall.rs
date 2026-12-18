@@ -304,7 +304,7 @@ impl Pool {
             }
 
             let tone = (135. + (p.volume * 55.).min(115.)) as u8;
-            if p.volume >= 0.55 {
+            if p.volume > 1. {
                 self.plot_wfx_line(x0, y0, cur_x, cur_y, WFX_STREAM, tone);
             } else if p.volume >= 0.14 {
                 self.plot_wfx(cur_x.round() as i32, cur_y.round() as i32, WFX_STREAM, tone);

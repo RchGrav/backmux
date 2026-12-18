@@ -485,7 +485,6 @@ static void test_glyph_pixels(void) {
 
 static void test_drop_source(void) {
     struct backmux_snapshot in = make_snap(2, 8, ' ');
-    in.cells[9].attrs = BACKMUX_ATTR_REVERSE;
     for (int i = 0; i < 64; i++) {
         struct fx *f = fx_new(FX_STORM, 73u + i * 1234567u);
         fx_start(f, 0);

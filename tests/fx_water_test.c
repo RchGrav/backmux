@@ -447,7 +447,43 @@ static void particles_between_words(enum fx_kind kind) {
     fx_free(f);
 }
 
+/* Render the same storm with different numbers of simulation steps per
+ * frame. A continuous line of text must leave rain visible below it. */
+static void rain_across_text(void) {
+    enum { W = 86, H = 32 };
+    struct backmux_cell cells[H * W];
+    for (int i = 0; i < H * W; i++)
+        cells[i] = (struct backmux_cell){.width = 1, .ch = i/W == 4 || i/W == 8 ? 'x' : ' '};
+    struct backmux_snapshot in = {.cols = W, .rows = H, .cells = cells};
+    struct fx *slow = fx_new(FX_STORM, 77), *fast = fx_new(FX_STORM, 77);
+    fx_start(slow, 0);
+    fx_start(fast, 0);
+    fx_set_wind(slow, 0);
+    fx_set_wind(fast, 0);
+    int frames = 0;
+    for (int t = 0; t <= 240; t++) {
+        struct backmux_snapshot a = draw(slow, in, t);
+        if (t % 3 == 0) {
+            struct backmux_snapshot b = draw(fast, in, t);
+            int rain = 0;
+            for (int i = 0; i < W * H; i++) {
+                assert(a.cells[i].ch == b.cells[i].ch);
+                if (cells[i].ch == 'x') assert(a.cells[i].ch == 'x');
+                if (i/W >= 16 && i/W < 26 && a.cells[i].ch > 0x2800 && a.cells[i].ch <= 0x28ff)
+                    rain++;
+            }
+            if (t >= 120 && rain >= 10) frames++;
+            free(b.cells);
+        }
+        free(a.cells);
+    }
+    assert(frames >= 30);
+    fx_free(slow);
+    fx_free(fast);
+}
+
 void test_storm_water(void) {
+    rain_across_text();
     typing_bars();
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)
