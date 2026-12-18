@@ -21,7 +21,9 @@ Select Ocean in Screen effect or Active pane for a standing sea. Water fills the
 third and swells arrive from the right. Ocean uses daylight and wind. Its island
 squall is an animation, independent of local weather reports.
 Text passes in front of the island and swimmers without displacing them. Underwater
-keystrokes still make ripples. DRAIN empties the sea. Select another effect and return
+keystrokes still make ripples. In Ocean and Storm, bubbles slide left under
+B–M and right under N–Z, following the first consonant until a space,
+vowel or punctuation mark lets them through. Gulls fly above the crests. DRAIN empties the sea. Select another effect and return
 to Ocean to start a fresh sea. The automatic drain and soil settings apply to Storm.
 
 The island needs at least 31 columns and 13 rows, with room for the palm above the water.

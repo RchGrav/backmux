@@ -34,7 +34,7 @@ impl Scene {
         }
     }
 
-    pub(super) fn draw_wildlife(&mut self, mask: &[u8], t: f32) {
+    pub(super) fn draw_wildlife(&mut self, mask: &[u8], water: &[f32], t: f32) {
         // Only a visible bird on the ground can react to the next key.
         if matches!(self.sparrow, Sparrow::Ground { .. }) {
             self.sparrow = Sparrow::Absent;
@@ -76,7 +76,7 @@ impl Scene {
                 Air::Normal | Air::Haze | Air::Heat | Air::Wind
             )
         {
-            self.draw_gulls(t);
+            self.draw_gulls(water, t);
         }
 
         // 2. Dusk and dawn agile fluttering bats in the middle-upper sky.
@@ -109,7 +109,7 @@ impl Scene {
         }
     }
 
-    fn draw_gulls(&mut self, t: f32) {
+    fn draw_gulls(&mut self, water: &[f32], t: f32) {
         let (w, h) = (self.w as f32, self.h as f32);
         let count = (self.w * self.h / 5000).clamp(1, 9);
         let wind_drift = self.sky.wind * 3.5;
@@ -129,6 +129,22 @@ impl Scene {
             let flap = (cycle * 9.).sin() * (cycle.cos() * 2.).clamp(0., 1.);
             let tone = (110. + depth * 65.) as u8;
             let (x, y) = (x.round() as i32, y.round() as i32);
+            // Bank over crests before the wing tips enter a wet cell.
+            let mut y = y;
+            if !water.is_empty() {
+                let lo = (x - span - 5).max(0) as usize;
+                let hi = (x + span + 6).min(self.w as i32).max(0) as usize;
+                for (r, row) in water
+                    .chunks_exact(self.w)
+                    .take((y.max(0) as usize + 9) / 4 + 1)
+                    .enumerate()
+                {
+                    if lo < hi && row[lo..hi].iter().any(|v| *v > 0.1) {
+                        y = y.min(r as i32 * 4 - 6);
+                        break;
+                    }
+                }
+            }
             self.dot(x, y, tone);
             for side in [-1, 1] {
                 for d in 1..=span {
@@ -322,6 +338,20 @@ mod tests {
     }
 
     #[test]
+    fn gulls_clear_a_high_waterline() {
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 42)) };
+        s.size(160, 96);
+        let mut sea = vec![0.; 160 * 24];
+        sea[160 * 6..].fill(4.);
+        for t in 0..100 {
+            s.cells.fill(Default::default());
+            s.draw_gulls(&sea, t as f32 * 0.25);
+            assert!(s.cells[80 * 6..].iter().all(|cell| cell.dots == 0));
+            assert!(s.cells[..80 * 6].iter().any(|cell| cell.dots != 0));
+        }
+    }
+
+    #[test]
     fn navigation_lights_only_cross_clear_night_skies() {
         let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 42)) };
         s.size(160, 96);
@@ -330,7 +360,7 @@ mod tests {
             s.sky.air = air;
             s.life = life;
             s.cells.fill(Default::default());
-            s.draw_wildlife(&[], t);
+            s.draw_wildlife(&[], &[], t);
             s.cells
                 .iter()
                 .enumerate()

@@ -85,6 +85,7 @@ struct fx {
     int strikes;                      /* bolts asked for and not struck yet */
 };
 
+/* solid holds two consecutive rows * cols masks, obstacles then bubble paths. */
 void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *solid,
                    const struct backmux_snapshot *in);
 extern const struct fx_ops fx_ocean_ops, fx_ripple_ops, fx_storm_ops, fx_burn_ops, fx_vortex_ops, fx_crt_on_ops, fx_crt_off_ops,

@@ -97,7 +97,9 @@ double bm_pool_absorbed(const struct bm_pool *);
  * 0 open, 1 text, 2 layout wall, 3 punctuation, 4 reversed or box glyph. */
 void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count);
 void bm_pool_free(struct bm_pool *);
-struct bm_water bm_pool_step(struct bm_pool *, int rows, int cols, const uint8_t *solid);
+/* Both masks are borrowed for this step. Each contains rows * cols bytes. */
+struct bm_water bm_pool_step(struct bm_pool *, int rows, int cols, const uint8_t *solid,
+                             const uint8_t *bubble_path);
 void bm_pool_add(struct bm_pool *, int row, int dot_x, float volume);
 void bm_pool_impact(struct bm_pool *, int row, int dot_x, float volume, float speed);
 void bm_pool_disturb(struct bm_pool *, int row, int col, float strength, bool bubbles);

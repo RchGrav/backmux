@@ -126,14 +126,14 @@ impl Scene {
                     if draw {
                         let t = self.tick as f32 * 0.016;
                         self.draw_fog(1.0);
-                        self.draw_wildlife(mask, t);
+                        self.draw_wildlife(mask, depth, t);
                     }
                 }
                 BREEZE => {
                     self.step_breeze(mask, depth, draw, 1.0);
                     if draw {
                         let t = self.tick as f32 * 0.016;
-                        self.draw_wildlife(mask, t);
+                        self.draw_wildlife(mask, depth, t);
                     }
                 }
                 SUN => {
@@ -341,7 +341,7 @@ impl Scene {
         let t = self.tick as f32 * 0.016;
         self.sky_light(t);
         self.draw_atmosphere(mask, depth);
-        self.draw_wildlife(mask, t);
+        self.draw_wildlife(mask, depth, t);
     }
 }
 

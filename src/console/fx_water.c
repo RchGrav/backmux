@@ -21,11 +21,23 @@ static uint8_t classify_cell(const struct backmux_cell *c) {
     return 1;
 }
 
+/* Independent of the obstacle mask. These directions only steer bubbles. */
+static uint8_t bubble_path(uint32_t ch) {
+    if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    if (ch < 'a' || ch > 'z')
+        return (ch > ' ' && ch < 127 && (ch < '0' || ch > '9')) ||
+               ch == 0xb7 || (ch >= 0x2010 && ch <= 0x2027) ? 3 : 0;
+    if (ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u') return 3;
+    return ch <= 'm' ? 1 : 2;
+}
+
 void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *solid,
                    const struct backmux_snapshot *in) {
+    uint8_t *paths = solid + (size_t)f->rows * f->cols;
     bool draining = f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->outlet.flow > 0;
     for (size_t i = 0; i < (size_t)f->rows * f->cols; i++) {
         const struct backmux_cell *cell = &in->cells[i];
+        paths[i] = bubble_path(cell->ch);
         if (f->borders && f->borders[i])
             solid[i] = f->flow_mode == BM_FLOW_PANE ? 2 : 0;
         else if (f->ops == &fx_ocean_ops) solid[i] = 0;

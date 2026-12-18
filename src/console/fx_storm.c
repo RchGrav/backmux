@@ -105,7 +105,7 @@ static float cloud_rows(const struct fx *f) {
 static int cloud_alloc(struct storm *s, int rows, int cols) {
     s->pw = cols > 1 ? (cols + 1) / 2 : 1;
     size_t n = (size_t)s->pw * CLOUD_MAX * sizeof(*s->layers);
-    uint8_t *solid = realloc(s->solid, (size_t)rows * cols);
+    uint8_t *solid = realloc(s->solid, (size_t)rows * cols * 2);
     if (!solid) return -1;
     s->solid = solid;
     s->water = (struct bm_water){0};
@@ -246,14 +246,14 @@ static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_sna
     }
     fx_water_mask(f, &s->water, s->solid, in);
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
-    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
+    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid, s->solid + (size_t)f->rows * f->cols);
     return true;
 }
 
 static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapshot *in, float density) {
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
     fx_water_mask(f, &s->water, s->solid, in);
-    if (!s->water.depth) s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
+    if (!s->water.depth) s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid, s->solid + (size_t)f->rows * f->cols);
     if (f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->drain_mode == BM_DRAIN_OVERFLOW)
         f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet, f->lines, f->line_count);
     if (f->line_count) bm_pool_dividers(s->pool, s->solid, f->cols, f->rows, f->lines, f->line_count);
@@ -314,7 +314,7 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     s->collected += count;
     for (int k = 0; k < count; k++)
         bm_pool_impact(s->pool, hits[k].row, hits[k].x, 1, hits[k].speed);
-    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
+    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid, s->solid + (size_t)f->rows * f->cols);
     for (int i = 0; i < SPARKS; i++) {
         struct spark *p = &s->spark[i];
         if (p->life <= 0.0f) continue;
@@ -573,7 +573,7 @@ double fx_test_balance(struct fx *f) {
 void fx_test_fill_row(struct fx *f, int row, float depth) {
     struct storm *s = f->st;
     for (int i = 0; i < f->cols * 2; i++) bm_pool_add(s->pool, row, i, depth);
-    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
+    s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid, s->solid + (size_t)f->rows * f->cols);
 }
 
 void fx_test_fill(struct fx *f, float depth) {

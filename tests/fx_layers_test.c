@@ -193,6 +193,24 @@ static void ocean_behind_prompt(void) {
         free(out_b.cells);
     }
     assert(purple && fx_cursor_shown(a) && !fx_test_emitted(a));
+    const float *sea = fx_storm_depth(a, H, W);
+    double initial = 0;
+    for (int i = 0; i < H * W * 2; i++) initial += sea[i];
+    assert(fabs(initial - H*W*8./3.) < 0.02);
+    // Inhabitants drive a squall only after the fishing and beach routine.
+    fx_set_water_prefs(b, BM_FLOW_ZONE, BM_DRAIN_MANUAL, false);
+    for (int t = 344; t <= 3660; t += 4) {
+        struct backmux_snapshot out_a, out_b;
+        assert(!fx_draw(a, &blank, NULL, &out_a, t*FX_STEP_MS));
+        assert(!fx_draw(b, &text, NULL, &out_b, t*FX_STEP_MS));
+        free(out_a.cells);
+        free(out_b.cells);
+    }
+    assert(fx_test_emitted(a) > 100 && !fx_test_emitted(b));
+    sea = fx_storm_depth(a, H, W);
+    double after = 0;
+    for (int i = 0; i < H * W * 2; i++) after += sea[i];
+    assert(fabs(after - initial) < 0.04);
     fx_free(a);
     fx_free(b);
 }

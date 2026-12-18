@@ -31,6 +31,7 @@ pub(super) struct Bubble {
     pub vy: f32,
     pub phase: f32,
     pub life: u16,
+    slide: f32,
 }
 
 impl Pool {
@@ -433,52 +434,79 @@ impl Pool {
             vy,
             phase,
             life: 0,
+            slide: 0.,
         });
     }
 
-    pub(super) fn advance_bubbles(&mut self, solid: &[u8]) {
+    pub(super) fn advance_bubbles(&mut self, solid: &[u8], paths: &[u8]) {
         let (w, h) = (self.w, self.h);
         if w == 0 || h == 0 || self.bubbles.is_empty() {
             return;
         }
-        let mut live = Vec::with_capacity(self.bubbles.len());
-        for mut b in std::mem::take(&mut self.bubbles) {
+        let mut live = 0;
+        for index in 0..self.bubbles.len() {
+            let mut b = self.bubbles[index];
             b.life += 1;
             if b.life > 220 {
                 continue;
             }
             b.phase += 0.34;
-            let wobble = 0.22 * b.phase.sin() + self.wind * 0.04;
-            let mut nx = (b.x + wobble).clamp(0.4, w as f32 - 0.4);
             let mut ny = b.y - b.vy;
             if ny < 0.5 {
                 continue;
             }
-            let mut ix = (nx as usize).min(w - 1);
-            let iy = ((ny / 4.) as usize).min(h - 1);
-            let cell_i = iy * w + ix;
-
-            // Under a horizontal submerged text ceiling, slide sideways toward an edge!
-            if solid[cell_i / 2] != 0 {
+            let current = ((b.y / 4.) as usize).min(h - 1);
+            let next = ((ny / 4.) as usize).min(h - 1);
+            let cx = (b.x as usize).min(w - 1);
+            let here = (current * w + cx) / 2;
+            let above = (next * w + cx) / 2;
+            let route = paths.get(above).copied().unwrap_or(0);
+            let wall = matches!(solid[above], 2 | 4);
+            let gate = route == 3 && !wall;
+            let mut nx = b.x;
+            if next != current && !gate && (route != 0 || solid[above] != 0) {
+                // Latch the first consonant. Alternating letters must not
+                // bounce the bubble in place under a submerged word.
+                if b.slide == 0. {
+                    b.slide = if route == 1 || route == 0 && b.phase.cos() < 0. {
+                        -0.65
+                    } else {
+                        0.65
+                    };
+                }
                 ny = b.y;
-                let dir = if (b.phase.cos()) >= 0. { 0.65 } else { -0.65 };
-                let try_x = (b.x + dir).clamp(0.4, w as f32 - 0.4);
-                let try_ix = (try_x as usize).min(w - 1);
-                let cur_iy = ((b.y / 4.) as usize).min(h - 1);
-                if solid[(cur_iy * w + try_ix) / 2] == 0 {
-                    nx = try_x;
-                    ix = try_ix;
-                } else {
-                    continue;
+                for _ in 0..2 {
+                    let x = b.x + b.slide;
+                    if x >= 0.4 && x < w as f32 - 0.4 && solid[(current * w + x as usize) / 2] != 2
+                    {
+                        nx = x;
+                        break;
+                    }
+                    b.slide = -b.slide;
+                }
+            } else {
+                if next != current {
+                    b.slide = 0.;
+                }
+                if !gate && next == current && solid[here] == 0 && b.slide == 0. {
+                    let drift = 0.22 * b.phase.sin() + self.wind * 0.04;
+                    let x = (b.x + drift).clamp(0.4, w as f32 - 0.4);
+                    if solid[(current * w + x as usize) / 2] == 0 {
+                        nx = x;
+                    }
                 }
             }
-
+            let ix = nx as usize;
             let cur_iy = ((ny / 4.) as usize).min(h - 1);
             let ci = cur_iy * w + ix;
             let d = self.depth[ci];
             let surf_y = (cur_iy * 4) as f32 + (FULL - d.min(FULL));
-            // Pop at the free surface with a gentle outward capillary ring!
-            if d < 0.25 || ny <= surf_y + 0.35 && (cur_iy == 0 || self.depth[ci - w] < 0.1) {
+            let submerged = cur_iy > 0 && self.depth[ci - w] >= 0.1;
+            let passage = matches!(solid[ci / 2], 1 | 3)
+                && paths.get(ci / 2) == Some(&3)
+                && (submerged || cur_iy + 1 < h && self.depth[ci + w] > 0.1);
+            let ceiling = cur_iy > 0 && solid[(ci - w) / 2] != 0;
+            if !passage && (d < 0.25 || ny <= surf_y + 0.35 && !ceiling && !submerged) {
                 if ix > 0 {
                     self.add_impulse(ix - 1, -0.16);
                 }
@@ -492,8 +520,44 @@ impl Pool {
             b.x = nx;
             b.y = ny;
             self.plot_wfx(b.x as i32, b.y as i32, WFX_BUBBLE, 205);
-            live.push(b);
+            self.bubbles[live] = b;
+            live += 1;
         }
-        self.bubbles = live;
+        self.bubbles.truncate(live);
+    }
+}
+
+#[cfg(test)]
+mod bubble_tests {
+    use super::*;
+
+    #[test]
+    fn slide_follows_first_consonant_until_a_gap_even_under_reverse_letters() {
+        for (direction, gap) in [(1, 2), (2, 6)] {
+            for exit in [0, 3] {
+                let mut p = Pool::default();
+                let mut ceiling = [0; 9 * 6];
+                let mut paths = ceiling;
+                p.step(18, 6, &ceiling);
+                p.depth.fill(4.);
+                paths[18..27].fill(3 - direction);
+                paths[22] = direction;
+                paths[18 + gap] = exit;
+                if exit == 3 {
+                    ceiling[18 + gap] = 1;
+                    p.depth[36 + gap * 2..38 + gap * 2].fill(0.);
+                }
+                p.spawn_bubble(9., 12.1);
+                for _ in 0..20 {
+                    p.advance_bubbles(&ceiling, &paths);
+                    let b = p.bubbles[0];
+                    if b.y < 12. {
+                        assert_eq!(b.x as usize / 2, gap);
+                    }
+                    if b.y < 8. { break; }
+                }
+                assert!(p.bubbles[0].y < 8.);
+            }
+        }
     }
 }

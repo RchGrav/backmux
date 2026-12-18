@@ -217,7 +217,12 @@ impl Pool {
         self.startle_aquatic(hx as f32 + 1.0, (row * 4 + 2) as f32);
     }
 
+    #[cfg(test)]
     fn step(&mut self, w: usize, h: usize, solid: &[u8]) {
+        self.step_with_paths(w, h, solid, &[]);
+    }
+
+    fn step_with_paths(&mut self, w: usize, h: usize, solid: &[u8], paths: &[u8]) {
         let mut budget = self.volume();
         if self.w != w || self.h != h {
             self.resize(w, h);
@@ -468,7 +473,7 @@ impl Pool {
 
         // 7. Advance rising air bubbles and aquatic inhabitants.
         self.draw_vortex(solid);
-        self.advance_bubbles(solid);
+        self.advance_bubbles(solid, paths);
         self.advance_aquatic(solid);
 
         self.vortex.decay();
@@ -514,9 +519,11 @@ unsafe extern "C" fn bm_pool_step(
     rows: i32,
     cols: i32,
     solid: *const u8,
+    paths: *const u8,
 ) -> cover::Water {
     let solid = slice::from_raw_parts(solid, rows as usize * cols as usize);
-    pool.step(cols as usize * 2, rows as usize, solid);
+    let paths = slice::from_raw_parts(paths, solid.len());
+    pool.step_with_paths(cols as usize * 2, rows as usize, solid, paths);
     pool.frame(solid)
 }
 
