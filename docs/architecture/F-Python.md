@@ -1,6 +1,6 @@
 # F · Embedded Python and persistent scripting
 
-The [native Monty client](../scripting.md#run-a-monty-script) now supports read-only operations and explicit checkpoints. The investigation below predates that implementation. Reliable suspension across a mutating operation needs additional state outside the interpreter.
+The [native Monty client](../scripting.md#run-a-monty-script) now supports caller-approved requests and explicit checkpoints for reads. See [request recovery](../scripting.md#recover-a-local-request). The investigation below predates that implementation. Reliable suspension across a mutating operation needs additional state outside the interpreter.
 
 ## Earlier experiments
 

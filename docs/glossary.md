@@ -147,6 +147,7 @@ removal can stop a target found running on that later check.
 | **agent harness** | A program that runs an agent. Backmux recognizes built-in names, configured program names and cached registry entries. A registry match alone does not authorize terminal input. | `crates/backmux/src/acp/identity.rs`, `src/console/agents.c` |
 | **project task** | A shared record of work in a local history scope. Participants select tasks independently. | `crates/backmux/src/api/tasks/`, [Scripting](scripting.md) |
 | **participant** | Caller identity used to attribute task activity. Backmux uses a managed execution, a local account or a connection. | `crates/backmux/src/api/caller.rs` |
+| **request ID** | A caller-supplied identifier for one local submission. Keep the ID across reconnects to check the receipt. | `crates/backmux/src/api/requests.rs`, [Recovery](scripting.md#recover-a-local-request) |
 | **script checkpoint** | Saved Monty interpreter state at a pending read. Resume by ID in the original project and caller scope. | `crates/backmux/src/api/script/checkpoint.rs`, [Scripting](scripting.md) |
 | **project ID** | Portable identifier in `.backmux/project.toml`. Without a definition, Backmux uses the local history scope. | `crates/backmux/src/project.rs` |
 | **local history scope** | Identifier that groups history sources in one Backmux store. Linked Git worktrees share this identifier. | `crates/backmux/src/project.rs`, `crates/backmux/src/history/bindings.rs` |

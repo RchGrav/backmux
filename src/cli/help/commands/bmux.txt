@@ -51,6 +51,15 @@ Observe a process
 
 Pass the execution object as the target of wait to follow that launch.
 
+Recover a local request
+  backmux bmux request.id
+  backmux bmux bmux.help '{"method":"request.submit"}'
+
+Keep the ID before you submit a launch, step, message or delegation.
+Pass id, method and arguments to request.submit. For step, also pass
+the execution from process.observe. Check request.read with the same
+ID after a disconnect. An unknown outcome can include delivered input.
+
 Run a Monty script
   backmux bmux script.catalog
   backmux bmux script.run '{"source":"project.current()"}'
@@ -58,7 +67,11 @@ Run a Monty script
 
 Use named arguments. Pass inputs as a JSON object and allow as a list
 of permitted methods. Read value, stdout and calls in the result.
-Set pause_before to wait or recording.reconstruct to save a checkpoint.
+Scripts can read by default. To authorize a change, pass the exact
+request.submit object in requests and call request.submit(id=...) in
+Python. Include request.submit if you use allow.
+For scripts without requests, set pause_before to wait, request.read,
+task.activity or recording.reconstruct to save a checkpoint.
 Use the checkpoint ID with script.resume or script.discard in the same
 project and caller scope. A saved wait requires an execution object.
 

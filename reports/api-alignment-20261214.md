@@ -1,6 +1,6 @@
 # Backmux development handoff, December 14, 2026
 
-The current priority on `dev` is full alignment of the internal application programming interface (API). Defer broad interface and sandbox testing. Use focused checks for changed paths, unresolved defects and unknown behavior. Monty now consumes the read-only operations described below. Web services and remote orchestration remain future consumers.
+The current priority on `dev` is full alignment of the internal application programming interface (API). Defer broad interface and sandbox testing. Use focused checks for changed paths, unresolved defects and unknown behavior. Monty now supports reads and selected caller-approved local requests. Web services and remote orchestration remain future consumers.
 
 Rich plans to complete the v6 recording format and export tools separately. Leave libth, playback, recording and export adapters to that branch until integration. Earlier playback tests covered particular fixtures. They do not establish v6 format or exporter completeness.
 
@@ -11,6 +11,14 @@ Read the [implementation log](../docs/backmux_implementation_and_verification_20
 At `5fa4b5a0`, direct local paths already covered process launch receipts, execution-bound waits, terminal transactions, process queries, saved layout reads and workspace transactions. Recording search already supported incremental refinement, exclusions, regions, bookmarks and reconstruction. Preserve the isolated launch worker and durable broker.
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
+
+### Local request recovery, December 17
+
+See [Recover a local request](../docs/scripting.md#recover-a-local-request) and [Authorize a launch and wait](../docs/scripting.md#authorize-a-launch-and-wait).
+`api/requests.rs` shares local handlers with the CLI, interface, MCP and Monty. The parent binds the approved arguments before script execution.
+`tests/project_requests.py` covers concurrent launches, duplicate delivery, lost hosts, interrupted scripts and separate observers.
+A reservation with no receipt means the outcome is unknown. Remote recovery and resuming a mutation remain open.
+Use `request.read` for durable evidence. Keep `operation.read` for live progress on the original host.
 
 ### Task participation and activity, December 17
 

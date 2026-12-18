@@ -115,6 +115,7 @@ For pagination, follow the reply's `next` instructions. Check `done` and `failed
 | `agents` | Start an ACP broker, attach as controller, inspect options, prompt, steer, cancel, review events or changes, and release control. |
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
 | `tasks` | [Select a project task](scripting.md#work-on-a-shared-project-task), link a session or wait for events with `task.activity`. Check `access.self` for the participant. |
+| `requests` | [Recover a local request](scripting.md#recover-a-local-request). Generate an ID with `request.id` before `request.submit`. Check the receipt with `request.read`. |
 | `script` | Use `script.catalog` for the allowed reads. [Run a Monty script](scripting.md#run-a-monty-script) with `script.run`, then use `script.resume` or `script.discard` for a saved checkpoint. |
 | `history` | Use `project.current` to identify the project and local history scope. [Search project history](scripting.md#search-project-history) with `history.search`. Use `history.read` for messages or `recording.reconstruct` for occurrences. |
 | `messages` | Send a message, delegate a task, read a process’s message history or follow an outside sender’s inbox. |

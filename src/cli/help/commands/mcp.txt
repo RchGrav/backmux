@@ -65,10 +65,18 @@ Use task.activity for receipts and task.link for local sessions.
 Search related sources with history.search and the task ID.
 Use task.leave to end your selection.
 
+Recover a local request
+
+Use request.id before request.submit. Inspect argumentSchemas for the
+allowed methods. Keep the ID and use request.read after a disconnect.
+Check delivery even when a wait times out. An unknown outcome can
+include a completed action.
+
 Run a Monty script
 
 Use script.catalog to inspect available reads. Pass Python source and
-optional inputs to script.run. Set background for long waits.
+optional inputs to script.run. Supply exact request.submit objects in
+requests to authorize changes. Set background for long waits.
 Use operation.read for progress and operation.cancel to stop the script.
 Use script.resume or script.discard with a saved checkpoint ID.
 
