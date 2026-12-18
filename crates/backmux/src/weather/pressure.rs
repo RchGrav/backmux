@@ -113,45 +113,40 @@ impl Pool {
         }
     }
 
-    /// Head-driven Darcy seepage through porous text glyphs. Borders, dividers,
-    /// box-drawing dams, and reversed cells (`solid == 2`) remain watertight.
+    /// A glyph can hold a fresh puddle. Sustained contact or pressure
+    /// lets it drip through to the next open row. Only layout walls seal.
     pub(super) fn seep_porous(&mut self, solid: &[u8]) {
         let (w, h) = (self.w, self.h);
+        // Index from the floor so receding water drops the dry rows' ages.
+        self.wet_steps.resize(h.saturating_sub(self.first + 1) * w, 0);
         if self.first + 1 >= h {
             return;
         }
-        let porous_mode = self.flow_mode == FlowMode::Porous;
         for x in 0..w {
             let mut head_above = 0_f32;
-            for y in self.first..h {
-                let i = y * w + x;
-                let s = solid[i / 2];
-                if s == 0 {
-                    let d = self.depth[i];
-                    if d > 0.1 {
-                        head_above += d;
-                    } else {
-                        head_above = 0.;
-                    }
-                    continue;
-                }
-                if s == 2 || y == 0 || y + 1 >= h || head_above <= 0. {
+            for y in self.first..h - 1 {
+                let src = y * w + x;
+                let d = self.depth[src];
+                let s = solid[(src + w) / 2];
+                let age = &mut self.wet_steps[(h - 2 - y) * w + x];
+                if solid[src / 2] != 0 || d <= 0. {
+                    *age = 0;
                     head_above = 0.;
                     continue;
                 }
-                let src = i - w;
-                if solid[src / 2] != 0 || self.depth[src] <= 0.02 {
-                    head_above = 0.;
+                head_above += d;
+                if s == 0 || s == 2 {
+                    *age = 0;
                     continue;
                 }
-                // Determine permeability:
-                // - Draining or Porous mode: all text (`s == 1` or `3`) seeps smoothly.
-                // - Zone/Pane mode with closed drain: sparse punctuation (`s == 3`)
-                //   seeps above 1 row of head; dense text (`s == 1`) holds shallow
-                //   puddles tightly and begins dripping once > 3.5 rows of head build up.
+                // A newly moved bar needs time to wet before it can drip.
+                // Deep water saturates it faster. Stagger neighboring drips.
+                let pressure = (head_above - 3.5 * FULL).clamp(0., 6.);
+                *age = age.saturating_add(1 + (2. * pressure) as u8);
+                let delay = 96 + ((x * 37 + y * 13) % 64) as u8;
                 let rate = if self.draining {
                     if s == 3 { 0.34 } else { 0.24 }
-                } else if porous_mode {
+                } else if self.flow_mode == FlowMode::Porous {
                     if s == 3 {
                         0.22 + 0.015 * head_above
                     } else {
@@ -159,6 +154,8 @@ impl Pool {
                     }
                 } else if s == 3 && head_above > 4.2 {
                     0.045 * (head_above - 4.2).min(6.)
+                } else if *age >= delay {
+                    0.012 + 0.003 * head_above + 0.045 * pressure
                 } else {
                     0.
                 };
@@ -167,8 +164,8 @@ impl Pool {
                     continue;
                 }
                 // Find the underside of this contiguous porous text stack.
-                let mut dst_y = y + 1;
-                while dst_y < h && matches!(solid[(dst_y * w + x) / 2], 1 | 3) {
+                let mut dst_y = y + 2;
+                while dst_y < h && matches!(solid[(dst_y * w + x) / 2], 1 | 3 | 4) {
                     dst_y += 1;
                 }
                 if dst_y >= h || solid[(dst_y * w + x) / 2] != 0 {
@@ -177,7 +174,7 @@ impl Pool {
                 }
                 let dst = dst_y * w + x;
                 let seep = self.depth[src].min(rate).min((FULL - self.depth[dst]).max(0.));
-                if seep > 1e-4 {
+                if seep > 0. {
                     self.depth[src] -= seep;
                     // If open air extends below `dst_y`, detach a pendant drip parcel;
                     // otherwise wet `dst` directly.

@@ -83,7 +83,7 @@ fn a_moving_wall_launches_a_wave_across_still_water() {
 }
 
 #[test]
-fn text_stays_watertight_when_closed_and_seeps_gently_while_draining() {
+fn fresh_text_ledge_holds_shallow_water_until_draining() {
     let mut pool = Pool::default();
     let mut solid = [0; 40];
     solid[10..20].fill(1);
@@ -315,4 +315,82 @@ fn pressure_and_conservation() {
         assert!(d.flow > 0., "stopped at {tick}");
     }
     assert!(d.flow < first);
+}
+
+#[test]
+fn standing_water_seeps_through_stacked_glyphs_but_respects_pane_walls() {
+    for material in [1, 3, 4] {
+        let mut pool = Pool::default();
+        let mut solid = [0; 60];
+        solid[10..20].fill(material);
+        solid[20..30].fill(4);
+        solid[40..50].fill(2);
+        pool.step(20, 6, &solid);
+        for x in 0..20 {
+            pool.add(0, x, 2.);
+        }
+        for tick in 1..=600 {
+            pool.step(20, 6, &solid);
+            let held = pool.depth[..20].iter().sum::<f32>();
+            let fallen = pool.depth[60..80].iter().sum::<f32>();
+            assert!((held + fallen - 40.).abs() < 0.02, "{tick}: {held} + {fallen}");
+            if tick == 60 {
+                assert_eq!(fallen, 0.);
+            }
+            if tick == 150 {
+                assert!(fallen > 0. && held > 0.);
+            }
+        }
+        assert!(pool.depth[..20].iter().all(|&d| d < 0.001));
+    }
+}
+
+#[test]
+fn pressure_opens_a_fresh_bar_and_a_dry_interval_resets_seepage() {
+    let mut p = Pool::default();
+    let mut solid = [0; 60];
+    solid[40..50].fill(4);
+    p.step(20, 6, &solid);
+    p.depth[..80].fill(FULL);
+    p.first = 0;
+    p.step(20, 6, &solid);
+    assert_eq!(p.depth[100..].iter().sum::<f32>(), 0.);
+    for _ in 0..40 {
+        p.step(20, 6, &solid);
+    }
+    assert!(p.depth[100..].iter().sum::<f32>() > 1.);
+    for _ in 0..160 {
+        p.step(20, 6, &solid);
+    }
+    p.depth.fill(0.);
+    p.step(20, 6, &solid);
+    p.add(3, 0, 0.05);
+    p.step(20, 6, &solid);
+    assert_eq!(p.depth[100..].iter().sum::<f32>(), 0.);
+    for _ in 0..300 {
+        p.step(20, 6, &solid);
+    }
+    assert!((p.depth[100..].iter().sum::<f32>() - 0.05).abs() < 0.001);
+}
+
+#[test]
+fn water_reaches_the_lower_pool_through_two_separate_bars() {
+    let (w, h) = (96, 32);
+    let mut solid = vec![0; w * h / 2];
+    for y in [12, 14] {
+        solid[y * w / 2..(y + 1) * w / 2].fill(4);
+    }
+    let mut pool = Pool::default();
+    pool.step(w, h, &solid);
+    pool.depth[7 * w..12 * w].fill(FULL);
+    pool.depth[30 * w..].fill(FULL);
+    pool.first = 7;
+    let initial = pool.depth.iter().sum::<f32>();
+    for _ in 0..1200 {
+        pool.step(w, h, &solid);
+    }
+    let lower = pool.depth[24 * w..].iter().sum::<f32>();
+    let total = pool.depth.iter().sum::<f32>();
+    assert!((total - initial).abs() < 0.2, "volume {total} of {initial}");
+    assert!(lower > 0.99 * initial, "lower pool {lower} of {initial}");
 }

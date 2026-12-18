@@ -8,6 +8,7 @@
 
 float fx_test_ripple_height(const struct fx *, int row, int col);
 void fx_test_fill(struct fx *, float);
+void fx_test_fill_row(struct fx *, int row, float depth);
 
 enum { COLS = 40, ROWS = 12 };
 static const uint8_t BAR_BLUE[3] = {22, 55, 89};
@@ -269,6 +270,31 @@ static void typing_bars(void) {
     }
 }
 
+static void stacked_bars(struct backmux_snapshot in) {
+    for (int x = 0; x < COLS; x++) {
+        in.cells[4 * COLS + x].ch = 0x2500;
+        in.cells[6 * COLS + x].attrs = BACKMUX_ATTR_REVERSE;
+    }
+    struct fx *f = fill(in, 0);
+    fx_test_fill_row(f, 3, 4);
+    struct backmux_snapshot fresh = draw(f, in, 1);
+    assert(is_underwater_blue(fresh.cells[3 * COLS].bg));
+    assert(!is_underwater_blue(fresh.cells[11 * COLS].bg));
+    free(fresh.cells);
+    for (int tick = 2; tick < 850; tick++) free(draw(f, in, tick).cells);
+    struct backmux_snapshot settled = draw(f, in, 850);
+    int wet = 0;
+    for (int x = 0; x < COLS; x++) {
+        assert(!is_underwater_blue(settled.cells[3 * COLS + x].bg));
+        wet += is_underwater_blue(settled.cells[11 * COLS + x].bg);
+        in.cells[4 * COLS + x].ch = ' ';
+        in.cells[6 * COLS + x].attrs = 0;
+    }
+    assert(wet >= COLS * 3 / 4);
+    free(settled.cells);
+    fx_free(f);
+}
+
 void test_storm_water(void) {
     typing_bars();
     struct backmux_cell cells[ROWS * COLS];
@@ -278,6 +304,7 @@ void test_storm_water(void) {
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
     night_text(in);
+    stacked_bars(in);
     night_precipitation(in, FX_STORM);
     night_precipitation(in, FX_SNOW);
     atmosphere_and_effects(in);

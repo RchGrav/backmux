@@ -268,9 +268,10 @@ still follow the real clock.
 
 Across panes lets storm water spill over horizontal splits, arc off ledges
 in waterfalls and level across connected basins. Per pane contains storm
-water inside each pane. Through text lets water seep slowly through
-submerged text lines. Rain follows the reported intensity and wind. A west
-wind carries drops to the right.
+water inside each pane. Water seeps through text and horizontal bars
+after a delay. Deeper water seeps through sooner. Through text starts
+seepage immediately. Rain follows the reported intensity and wind.
+A west wind carries drops to the right.
 
 When rain stops, Manual keeps water in the console until you open DRAIN
 beside the two maps on the bottom bar. Click anywhere in that seven-column
