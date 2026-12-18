@@ -250,11 +250,25 @@ static inline bool fx_has_text(const struct backmux_cell *c) {
  * and reverse video applied. A palette color's RGB is resolved in the cell
  * (screen.h), so only the default colors need the theme. */
 static inline struct fx_rgb fx_raw_fg(const struct fx *f, const struct backmux_cell *c) {
-    return c->flags & BACKMUX_CELL_FG_DEFAULT ? f->theme_fg : (struct fx_rgb){c->fg[0], c->fg[1], c->fg[2]};
+    if (c->flags & BACKMUX_CELL_FG_DEFAULT) return f->theme_fg;
+    if ((c->flags & BACKMUX_CELL_FG_INDEXED) && !c->fg[0] && !c->fg[1] && !c->fg[2] &&
+        c->fg_idx != 0 && c->fg_idx != 16 && c->fg_idx != 232) {
+        uint8_t rgb[3];
+        backmux_palette_rgb(c->fg_idx, rgb);
+        return (struct fx_rgb){rgb[0], rgb[1], rgb[2]};
+    }
+    return (struct fx_rgb){c->fg[0], c->fg[1], c->fg[2]};
 }
 
 static inline struct fx_rgb fx_raw_bg(const struct fx *f, const struct backmux_cell *c) {
-    return c->flags & BACKMUX_CELL_BG_DEFAULT ? f->theme_bg : (struct fx_rgb){c->bg[0], c->bg[1], c->bg[2]};
+    if (c->flags & BACKMUX_CELL_BG_DEFAULT) return f->theme_bg;
+    if ((c->flags & BACKMUX_CELL_BG_INDEXED) && !c->bg[0] && !c->bg[1] && !c->bg[2] &&
+        c->bg_idx != 0 && c->bg_idx != 16 && c->bg_idx != 232) {
+        uint8_t rgb[3];
+        backmux_palette_rgb(c->bg_idx, rgb);
+        return (struct fx_rgb){rgb[0], rgb[1], rgb[2]};
+    }
+    return (struct fx_rgb){c->bg[0], c->bg[1], c->bg[2]};
 }
 
 static inline struct fx_rgb fx_fg_of(const struct fx *f, const struct backmux_cell *c) {

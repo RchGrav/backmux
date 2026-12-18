@@ -518,9 +518,13 @@ static int64_t frames_due(const struct mux *m) {
     if (mux_selecting(m)) return best;
     int64_t weather = slot_due(f->world, m->now);
     if (weather >= 0 && (best < 0 || weather < best)) best = weather;
-    if (!mux_sliding(m)) { /* pane effects pause during a view slide: never spin at 0 */
+    if (!mux_sliding(m)) { /* pane effects pause during a view slide or pane playback: never spin at 0 */
         for (int i = 0; i < MUX_FX_TOTAL; i++) {
-            int64_t d = slot_due(&f->panes[i], m->now);
+            const struct mux_fx_slot *s = &f->panes[i];
+            if (s->fx && !s->fixed_rect && s->role != MUX_FX_PREVIEW &&
+                m->active && mux_play_on(m, m->active) && !strcmp(s->pane_id, m->active->id))
+                continue;
+            int64_t d = slot_due(s, m->now);
             if (d >= 0 && (best < 0 || d < best)) best = d;
         }
     }

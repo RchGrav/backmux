@@ -181,7 +181,35 @@ static void atmosphere_and_effects(struct backmux_snapshot in) {
     }
 }
 
+static void indexed_background_art(void) {
+    /* 256-color background-only art (such as nyancat spaces from a recording
+     * snapshot) must retain vivid color under cloud tinting and translucent water. */
+    struct backmux_cell cells[ROWS * COLS];
+    for (int i = 0; i < ROWS * COLS; i++) {
+        uint8_t idx = (i / COLS) < 6 ? 196 : 214; /* bright red & orange 256-color spaces */
+        cells[i] = (struct backmux_cell){
+            .ch = ' ', .width = 1,
+            .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_INDEXED,
+            .bg_idx = idx,
+        };
+        backmux_palette_rgb(idx, cells[i].bg);
+    }
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+    struct fx *f = fill(in, 16);
+    fx_set_level(f, 0.8f);
+    struct backmux_snapshot out = draw(f, in, 12);
+    /* Upper row (under storm clouds) retains dominant red channel from index 196. */
+    assert(out.cells[2 * COLS + 10].bg[0] > 100);
+    assert(out.cells[2 * COLS + 10].bg[0] > out.cells[2 * COLS + 10].bg[2]);
+    /* Lower row (submerged in pool) blends index 214 orange with underwater blue instead of black/erasure. */
+    assert(out.cells[10 * COLS + 10].bg[0] > 70);
+    assert(out.cells[10 * COLS + 10].bg[2] > 30);
+    free(out.cells);
+    fx_free(f);
+}
+
 void test_storm_water(void) {
+    indexed_background_art();
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)
         cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};

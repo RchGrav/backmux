@@ -56,8 +56,9 @@ static struct fx_rgb depth_color(uint8_t sub_dots, float caustic, float foam) {
 
 static void submerge_at(const struct fx *f, struct backmux_cell *cell, struct fx_rgb water_bg, float fill) {
     if (fill < FX_LIGHT_MIN) return;
-    if (fill >= 1.0f && !(cell->attrs & BACKMUX_ATTR_REVERSE)) fx_set_bg(cell, water_bg);
-    else fx_tint(f, cell, water_bg, 0, fill);
+    bool explicit_bg = !(cell->flags & BACKMUX_CELL_BG_DEFAULT);
+    if (fill >= 1.0f && !(cell->attrs & BACKMUX_ATTR_REVERSE) && !explicit_bg) fx_set_bg(cell, water_bg);
+    else fx_tint(f, cell, water_bg, 0, explicit_bg ? fill * 0.58f : fill);
     if (!fx_has_text(cell)) return;
     struct fx_rgb fg = fx_fg_of(f, cell);
     if (2 * fg.r + 5 * fg.g + fg.b < 920) fx_tint(f, cell, WHITE, fill * 0.66f, 0);
