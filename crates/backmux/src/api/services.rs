@@ -234,7 +234,7 @@ pub(super) fn verify(name: &str, args: &Value) -> Result<(), Error> {
 
 pub(super) fn describe(config: &Config, name: &str) -> Result<Value, Error> {
     let mut spec = definition_for(config, name)?;
-    if let Some(links) = spec["resultLinks"].as_array_mut() {
+    if let Some(links) = spec.get_mut("resultLinks").and_then(Value::as_array_mut) {
         links.retain(|l| client_method(l["action"].as_str().unwrap()).is_some());
         if links.is_empty() {
             spec.as_object_mut().unwrap().remove("resultLinks");

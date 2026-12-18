@@ -85,11 +85,14 @@ impl Catalog {
         }
         let names = specs.keys().cloned().collect::<Vec<String>>();
         for spec in specs.values_mut() {
-            if let Some(links) = spec["resultLinks"].as_array_mut() {
+            if let Some(links) = spec.get_mut("resultLinks").and_then(Value::as_array_mut) {
                 links.retain_mut(|link| {
                     link.as_object_mut().unwrap().remove("optionalArguments");
                     names.iter().any(|n| link["action"] == *n)
                 });
+                if links.is_empty() {
+                    spec.as_object_mut().unwrap().remove("resultLinks");
+                }
             }
         }
         Ok(Self(specs))
