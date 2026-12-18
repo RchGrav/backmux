@@ -31,17 +31,27 @@ fn turn_result(result: Result<Value>, broker: &str, session: &Value, steering: b
     reply
 }
 
+impl Runner<'_> {
+    pub(super) fn agent_list(&self) -> Result<Reply> {
+        let store = &self.config.store_dir;
+        if store.as_os_str().is_empty() {
+            return Err(failed("No local broker store."));
+        }
+        let brokers = running_brokers(store);
+        let peers = peers::collect_peers(store, &brokers, self);
+        let mut data = json!({"brokers": brokers, "peers": peers});
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut data, mask);
+        }
+        Ok(Reply::ok(data))
+    }
+}
+
 impl Host {
     pub(super) fn agent_call(&mut self, name: &str, x: &Value, background: bool) -> Result<Reply> {
         let store = &self.config.store_dir;
         if store.as_os_str().is_empty() {
             return Err(failed("No local broker store."));
-        }
-        if name == "agent.list" {
-            let brokers = running_brokers(store);
-            let runner = Runner::new(&self.config, Some(&self.masker));
-            let peers = peers::collect_peers(store, &brokers, &runner);
-            return Ok(Reply::ok(json!({"brokers": brokers, "peers": peers})));
         }
         let broker = x["broker"].as_str().unwrap();
         if broker.starts_with('-') || broker.contains('@') {

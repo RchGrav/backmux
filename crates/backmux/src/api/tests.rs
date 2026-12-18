@@ -521,7 +521,7 @@ fn monty_bindings_require_explicit_review() {
         .map(|a| a["name"].as_str().unwrap()).collect();
     reads.sort_unstable();
     assert_eq!(reads, [
-        "access.self", "history.context", "history.list", "history.read", "history.search",
+        "access.self", "agent.list", "history.context", "history.list", "history.read", "history.search",
         "message.received", "peek", "process.list", "process.observe", "project.current",
         "recording.reconstruct", "request.read", "script.catalog", "task.activity",
         "task.current", "task.inbox", "task.list", "wait",

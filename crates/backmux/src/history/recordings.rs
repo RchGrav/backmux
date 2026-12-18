@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{modified, regular, Catalog, Source};
-use crate::acp::harnesses::find_harness;
 
 impl Catalog<'_> {
     pub(super) fn scan_recordings(&mut self, store: &Path) {
@@ -141,8 +140,8 @@ fn infer_record_harness(store: &Path, id: &str, rec: &Value, matcher: &AgentMatc
     ] {
         if let Some(arr) = rec.pointer(ptr).and_then(Value::as_array) {
             let argv: Vec<_> = arr.iter().filter_map(Value::as_str).collect();
-            if let Some(name) = matcher.identify(&argv) {
-                return find_harness(name).map_or(name, |h| h.name).to_string();
+            if let Some(name) = matcher.harness(&argv) {
+                return name.to_string();
             }
         }
     }

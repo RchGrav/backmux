@@ -6,7 +6,7 @@ import os
 from mcp_driver import Client, cli
 
 
-def local(method, **args):
+def local(method, /, **args):
     result = json.loads(cli("bmux", method, json.dumps(args)))
     assert result["status"] == "ok", result
     return result["data"]

@@ -200,6 +200,12 @@ impl AgentMatcher {
         Some(find_harness(label).map_or(label, |spec| spec.registry_id))
     }
 
+    /// Use the same short harness name for live peers and saved sessions.
+    pub(crate) fn harness(&self, argv: &[&str]) -> Option<&str> {
+        let id = self.identify(argv)?;
+        Some(find_harness(id).map_or(id, |spec| spec.name))
+    }
+
     /// Only built-in names and user choices qualify for automatic input.
     pub fn label(&self, argv: &[&str], allow_registry: bool) -> Option<&str> {
         let first = *argv.first()?;
@@ -230,6 +236,16 @@ impl AgentMatcher {
             executable.as_str(),
             "uvx" | "uv" | "npx" | "pnpx" | "bunx" | "pnpm" | "pipx" | "yarn"
         );
+        // Inline source and its positional arguments are not a program name.
+        if !runner
+            && executable != "env"
+            && argv[1..]
+                .iter()
+                .take_while(|a| a.starts_with('-') && **a != "--")
+                .any(|a| matches!(*a, "-c" | "-e" | "--eval" | "-p" | "--print"))
+        {
+            return None;
+        }
         if allow_registry && runner {
             if let Some(spec) = argv[1..].iter().find(|a| {
                 !a.starts_with('-') && !matches!(**a, "run" | "x" | "dlx" | "tool" | "exec")

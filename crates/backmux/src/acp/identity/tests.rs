@@ -48,6 +48,9 @@ fn runners_arguments_and_ambiguous_basenames_are_not_harnesses() {
     let m = matcher("");
     for args in [
         vec!["node", "app.js", "robot"],
+        vec!["python3", "-c", "robot"],
+        vec!["node", "--eval", "codex"],
+        vec!["python3", "-I", "-c", "foo=1", "robot"],
         vec!["npx", "--", "other", "robot"],
         vec!["echo", "codex"],
         vec!["python3", "/work/pi/foo.py"],
