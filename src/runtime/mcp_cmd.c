@@ -15,6 +15,7 @@ static const char mcp_usage[] =
     "usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control]\n"
     "       backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]... [--desc <text>] -- <cmd> [<args>...]\n"
     "       backmux mcp ls\n"
+    "       backmux mcp mode <name> direct|brokered|disabled\n"
     "       backmux mcp rm <name>\n";
 
 static int append_csv(char *dst, size_t cap, const char *item) {
@@ -117,6 +118,19 @@ static int cmd_mcp_rm(int argc, char **argv) {
 int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     if (argc >= 1 && (!strcmp(argv[0], "-h") || !strcmp(argv[0], "--help"))) return BACKMUX_RC_SHOW_HELP;
     if (argc >= 1 && !strcmp(argv[0], "add")) return cmd_mcp_add(argc, argv);
+    if (argc >= 1 && !strcmp(argv[0], "mode")) {
+        if (argc != 3) {
+            fputs(mcp_usage, stderr);
+            return BACKMUX_EXIT_USAGE;
+        }
+        char err[256] = "";
+        if (bm_mcp_registry_mode(argv[1], argv[2], err, sizeof(err)) != BM_OK) {
+            fprintf(stderr, "backmux: %s\n", *err ? err : "Cannot change the server mode.");
+            return 1;
+        }
+        printf("%s is %s for new agents. Running agents keep their settings.\n", argv[1], argv[2]);
+        return 0;
+    }
     if (argc >= 1 && !strcmp(argv[0], "ls")) return cmd_mcp_ls(argc);
     if (argc >= 1 && !strcmp(argv[0], "rm")) return cmd_mcp_rm(argc, argv);
 

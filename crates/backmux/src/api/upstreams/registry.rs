@@ -38,9 +38,31 @@ impl fmt::Display for McpError {
 
 impl std::error::Error for McpError {}
 
+/// How the agent learns about a registered server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerMode {
+    Direct,
+    #[default]
+    Brokered,
+    Disabled,
+}
+
+impl ServerMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Brokered => "brokered",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
 /// One registered upstream stdio MCP server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpServerEntry {
+    #[serde(default)]
+    pub mode: ServerMode,
     pub name: String,
     pub command: String,
     #[serde(default)]
@@ -81,6 +103,19 @@ fn registry_dir(path: &Path) -> Result<&Path, McpError> {
     fs::create_dir_all(parent)
         .map_err(|e| McpError::Io(format!("failed to create {}: {e}", parent.display())))?;
     Ok(parent)
+}
+
+impl McpServerEntry {
+    pub fn purpose(&self) -> String {
+        let text = self.description.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            "No purpose supplied".into()
+        } else if text.chars().count() > 120 {
+            text.chars().take(119).chain(['…']).collect()
+        } else {
+            text
+        }
+    }
 }
 
 impl McpRegistry {
@@ -130,7 +165,40 @@ impl McpRegistry {
     }
 
     pub fn register(path: &Path, entry: McpServerEntry) -> Result<(Self, bool), McpError> {
-        Self::edit(path, |registry| registry.replace(entry))
+        Self::edit(path, |registry| {
+            let mut entry = entry;
+            // Updating a command must never reactivate a disabled registration.
+            if let Some(old) = registry.get(&entry.name) {
+                entry.mode = old.mode;
+            }
+            registry.replace(entry)
+        })
+    }
+
+    pub fn set_mode(path: &Path, name: &str, mode: &str) -> Result<(), McpError> {
+        let mode = match mode {
+            "direct" => ServerMode::Direct,
+            "brokered" => ServerMode::Brokered,
+            "disabled" => ServerMode::Disabled,
+            _ => return Err(McpError::InvalidArg("Choose direct, brokered or disabled.".into())),
+        };
+        if mode == ServerMode::Direct && !Self::direct_name(name) {
+            return Err(McpError::InvalidArg(
+                "For direct access, use 1 to 40 letters, digits, underscores or hyphens.".into(),
+            ));
+        }
+        Self::edit(path, |registry| {
+            let entry = registry.servers.get_mut(name)
+                .ok_or_else(|| McpError::NotFound(name.into()))?;
+            let changed = entry.mode != mode;
+            entry.mode = mode;
+            Ok(changed)
+        }).map(|_| ())
+    }
+
+    pub(crate) fn direct_name(name: &str) -> bool {
+        (1..=40).contains(&name.len()) && !name.contains("__")
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     }
 
     pub fn unregister(path: &Path, name: &str) -> Result<(Self, bool), McpError> {
@@ -209,7 +277,7 @@ impl McpRegistry {
         }
         if entry.name.contains('/')
             || entry.name.contains("__")
-            || entry.name.chars().any(char::is_whitespace)
+            || entry.name.chars().any(|c| c.is_whitespace() || c.is_control())
         {
             return Err(McpError::InvalidArg(
                 "server name must not contain '/', '__', or whitespace".to_string(),
@@ -273,6 +341,7 @@ mod tests {
         let mut secret_refs = BTreeMap::new();
         secret_refs.insert("GITHUB_TOKEN".to_string(), "github-pat".to_string());
         reg.add(McpServerEntry {
+            mode: Default::default(),
             name: "github".to_string(),
             command: "npx".to_string(),
             args: vec![

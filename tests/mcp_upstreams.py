@@ -56,7 +56,7 @@ for line in sys.stdin:
     assert not first.action("mcp.add", **params)["data"]["changed"]
     listed = first.linked_action("mcp.add", added, "mcp.list", "registry")["data"]
     assert listed["stdout"] == cli("mcp", "ls", env=env), listed
-    assert listed["servers"] == [dict(**params, env_names=[], credential_names=[])], listed
+    assert listed["servers"] == [dict(**params, mode="brokered", env_names=[], credential_names=[])], listed
     assert listed["restart_required"] and not listed["loaded_names"]
     assert "Registry fixture" not in first.tool("backmux_catalog", tag="ci")
     second = Client("--control", env=env)

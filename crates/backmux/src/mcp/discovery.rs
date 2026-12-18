@@ -41,7 +41,7 @@ pub(super) fn tools_for(config: &crate::api::Config) -> Vec<Value> {
         }),
         json!({
             "name": "backmux_describe",
-            "description": "Get a task, a server/tool schema or a Backmux action with its example.",
+            "description": "Select a server by name for its instructions and tools. Get one tool schema with server/tool, or describe a Backmux task or action.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -116,17 +116,7 @@ pub fn render_catalog(session_id: &str, pool: &UpstreamPool, tag_filter: Option<
         out.push_str("  (none)\n");
     } else {
         for s in servers {
-            let tags = if s.tags.is_empty() {
-                String::new()
-            } else {
-                format!(" [{}]", s.tags.join(", "))
-            };
-            let desc = if s.description.is_empty() {
-                s.command.as_str()
-            } else {
-                s.description.as_str()
-            };
-            out.push_str(&format!("  {:<14} {}{}\n", s.name, desc, tags));
+            out.push_str(&format!("  {} — {}\n", s.name, s.purpose()));
         }
     }
     out.push_str("\nUse backmux_describe(target) for full schemas, or backmux_call(target, ...).");
@@ -142,10 +132,13 @@ pub fn handle_describe(
 ) -> Result<Value, McpError> {
     if let Some((server, tool_name)) = target.split_once('/') {
         let tools = pool.list_tools(server, vault, masker)?;
-        let found = tools
+        let mut found = tools
             .into_iter()
             .find(|t| t.get("name").and_then(Value::as_str) == Some(tool_name))
             .ok_or_else(|| McpError::NotFound(format!("{server}/{tool_name}")))?;
+        if let Some(text) = pool.instructions(server, vault, masker)? {
+            found["serverInstructions"] = json!(text);
+        }
         return Ok(text_result(
             &serde_json::to_string_pretty(&found).unwrap_or_default(),
         ));
@@ -153,7 +146,10 @@ pub fn handle_describe(
 
     if pool.registry().get(target).is_some() {
         let tools = pool.list_tools(target, vault, masker)?;
-        let payload = json!({ "server": target, "tools": tools });
+        let mut payload = json!({ "server": target, "tools": tools });
+        if let Some(text) = pool.instructions(target, vault, masker)? {
+            payload["instructions"] = json!(text);
+        }
         return Ok(text_result(
             &serde_json::to_string_pretty(&payload).unwrap_or_default(),
         ));

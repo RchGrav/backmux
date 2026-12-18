@@ -217,8 +217,8 @@ impl StdioClient {
         }
     }
 
-    pub(crate) fn initialize(&mut self) -> Result<(), McpError> {
-        self.handshake(MCP_PROTOCOL_VERSION).map(|_| ())
+    pub(crate) fn initialize(&mut self) -> Result<Value, McpError> {
+        self.handshake(MCP_PROTOCOL_VERSION)
     }
 
     pub(super) fn initialize_structured(&mut self, limit: usize) -> Result<(), McpError> {

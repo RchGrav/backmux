@@ -55,6 +55,7 @@ done
         let mut secret_refs = BTreeMap::new();
         secret_refs.insert("UPSTREAM_SECRET".to_string(), "github-pat".to_string());
         reg.add(McpServerEntry {
+            mode: Default::default(),
             name: "mockgh".to_string(),
             command: "sh".to_string(),
             args: vec!["-c".to_string(), mock_script.to_string()],
@@ -107,13 +108,14 @@ done
         assert_eq!(tools.len(), 5);
         assert!(tools.iter().any(|t| t["name"] == "backmux_msg"));
 
-        // 2. backmux_catalog includes session identity and registered server with tags.
+        // 2. backmux_catalog includes session identity and registered server with its purpose.
         let catalog_text = responses[2]["result"]["content"][0]["text"]
             .as_str()
             .unwrap();
         assert!(catalog_text.contains("Session ID: agent-42"));
         assert!(catalog_text.contains("mockgh"));
-        assert!(catalog_text.contains("[vcs]"));
+        assert!(catalog_text.contains("Mock GitHub MCP"));
+        assert!(!catalog_text.contains("[vcs]"));
 
         // 3. backmux_describe returns the full upstream tool schema.
         let desc_text = responses[3]["result"]["content"][0]["text"]

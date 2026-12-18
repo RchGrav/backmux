@@ -261,6 +261,7 @@ pub unsafe extern "C" fn bm_mcp_registry_add(
         };
 
         match McpRegistry::register(&path, McpServerEntry {
+            mode: Default::default(),
             name: name_str,
             command: cmd_str,
             args: arg_vec,
@@ -270,6 +271,29 @@ pub unsafe extern "C" fn bm_mcp_registry_add(
             description: desc,
         }) {
             Ok(_) => BM_OK,
+            Err(e) => {
+                write_error(err, err_cap, &e.to_string());
+                mcp_status(&e)
+            }
+        }
+    })
+}
+
+/// Change one saved server's routing without replacing its command or bindings.
+///
+/// # Safety
+/// Both input strings are borrowed for this call. The caller owns the error buffer.
+#[no_mangle]
+pub unsafe extern "C" fn bm_mcp_registry_mode(
+    name: *const c_char, mode: *const c_char, err: *mut c_char, err_cap: usize,
+) -> c_int {
+    ffi_catch_status(err, err_cap, || {
+        clear_error(err, err_cap);
+        let (Ok(name), Ok(mode)) = (cstr_to_str(name, "name"), cstr_to_str(mode, "mode")) else {
+            return BM_ERR_INVALID_ARG;
+        };
+        match McpRegistry::set_mode(&McpRegistry::default_path(), name, mode) {
+            Ok(()) => BM_OK,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());
                 mcp_status(&e)

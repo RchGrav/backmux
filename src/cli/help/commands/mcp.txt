@@ -2,6 +2,7 @@ usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control]
        backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]...
                        [--desc <text>] -- <cmd> [<args>...]
        backmux mcp ls
+       backmux mcp mode <name> direct|brokered|disabled
        backmux mcp rm <name>
 
 Serve commands to an agent
@@ -148,11 +149,22 @@ Restart the broker to load changes.
 Running brokers keep their original commands.
 
   add <name> ... -- <cmd> [<args>...]
-    Register or replace the whole entry.
+    Register or replace the command and bindings.
+    Replacements keep their mode.
     Repeat --tag for catalog filters.
     Use --desc for the catalog description.
     Use --secret ENV=SECRET for vault names.
     Include the bindings again on replacement.
+
+  mode <name> direct|brokered|disabled
+    Direct sends instructions and tools at startup.
+    Brokered lists the name and purpose in the index.
+    Selecting the server loads its instructions and tools.
+    New registrations use brokered mode.
+    Disabled keeps the registration out of Backmux tools.
+    A harness may load its own servers separately.
+    In the interface, /mcp shows the modes and purposes.
+    Use /mcp harness for an agent's own /mcp command.
 
   ls
     Print the saved JSON. A missing file

@@ -125,7 +125,7 @@ impl Connection {
     }
 
     pub(crate) fn initialize(&mut self) -> Result<(), super::McpError> {
-        self.0.initialize()
+        self.0.initialize().map(|_| ())
     }
 
     pub(crate) fn initialize_log_reader(

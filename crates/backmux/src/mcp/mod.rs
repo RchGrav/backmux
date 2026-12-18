@@ -27,7 +27,7 @@ use crate::mcp::discovery::{
     tools_for, exposed_tools, handle_describe, handle_exposed_call,
     render_catalog, text_result,
 };
-use crate::mcp::registry::{McpError, McpRegistry};
+use crate::mcp::registry::{McpError, McpRegistry, ServerMode};
 use crate::mcp::upstream::UpstreamPool;
 use crate::{read_bounded_line_recovering, BoundedLine, MAX_LINE_BYTES};
 use local::invalid;
@@ -85,6 +85,16 @@ impl McpServer {
         system_processes: bool,
     ) -> Result<Self, McpError> {
         let registry = Arc::new(McpRegistry::load(&config.registry_path)?);
+        // Keep the full snapshot for management. Only routed entries can be
+        // discovered or invoked, including by callers that already know a name.
+        let mut active = (*registry).clone();
+        active.servers.retain(|name, entry| {
+            name == &entry.name && if config.expose.is_empty() {
+                entry.mode == ServerMode::Brokered
+            } else {
+                entry.mode != ServerMode::Disabled && config.expose.contains(name)
+            }
+        });
         let host = api::Host::open(api::Config {
             upstream_registry: Some(api::upstreams::RegistrySnapshot::new(config.registry_path, registry.clone())),
             session_id: config.session_id,
@@ -99,7 +109,7 @@ impl McpServer {
         Ok(Self {
             host,
             expose: config.expose,
-            pool: UpstreamPool::from_snapshot(registry),
+            pool: UpstreamPool::new(active),
             structured: false,
         })
     }
@@ -233,6 +243,18 @@ impl McpServer {
         self.host.prepare_read(call["action"].as_str()?, args.clone()).ok()
     }
 
+    fn direct_instructions(&mut self) -> Result<String, McpError> {
+        self.host.refresh_output()?;
+        let mut messages = Vec::new();
+        for name in &self.expose {
+            if let Some(text) = self.pool.instructions(name, self.host.vault.as_ref(), &self.host.masker)? {
+                messages.push(format!("{name} (tool prefix {name}__):\n{text}"));
+            }
+        }
+        self.host.check_output()?;
+        Ok(messages.join("\n\n"))
+    }
+
     fn handle_request(&mut self, req: JsonRpcRequest) -> JsonRpcResponse {
         let id = req.id.clone();
         match req.method.as_str() {
@@ -241,15 +263,21 @@ impl McpServer {
                     .params
                     .as_ref()
                     .is_some_and(|p| p["protocolVersion"] == "2025-06-18");
+                let instructions = if self.expose.is_empty() {
+                    format!("{}\n\nUse backmux_catalog without arguments for the server index. Select a server with backmux_describe for its instructions and tools. Search actions with query. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX.as_str())
+                } else {
+                    match self.direct_instructions() {
+                        Ok(text) => text,
+                        Err(e) => return JsonRpcResponse::err(id, -32000, self.host.masker.mask_str(&e.to_string())),
+                    }
+                };
                 JsonRpcResponse::ok(
                     id,
                     json!({
                         "protocolVersion": if self.structured {"2025-06-18"} else {MCP_PROTOCOL_VERSION},
                         "capabilities": { "tools": {} },
                         "serverInfo": { "name": "backmux-mcp", "version": env!("CARGO_PKG_VERSION") },
-                        "instructions": if self.expose.is_empty() {
-                            format!("{}\n\nUse backmux_catalog with query to find actions and backmux_describe for schemas and examples. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX.as_str())
-                        } else {"Use tools/list to discover the selected upstream tools.".to_owned()}
+                        "instructions": instructions
                     }),
                 )
             }
