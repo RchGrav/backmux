@@ -132,6 +132,7 @@ RECIPIENT LIST
   Space           Toggle a recipient or load a group for editing
   Right           Toggle a copy for context. Copies can start agent turns.
   #               Name a channel. Enter accepts the name. Esc cancels.
+  Delete          Remove a channel or group. Enter confirms. Esc cancels.
   Enter           Choose checked recipients or the highlighted row
   Esc             Hide chat
 

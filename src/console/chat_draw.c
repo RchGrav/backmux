@@ -338,9 +338,11 @@ static void draw_picker(struct chat *c, const struct layout *L) {
     if (L->body_rows >= 4) {
         const struct pick_entry *e = chat_pick_at(c, c->pick_sel);
         const char *hint = c->naming ? "Letters, digits, dots, _ or -" :
+                           e && e->kind == TH_GROUP ? (width < 40 ? "Space Edit  Delete Remove" :
+                               c->searching ? "Tab List    Space Edit   Delete Remove" :
+                                              "Tab Search  Space Edit   Delete Remove") :
                            width < 44 ? "Space To  → Cc  # Channel" :
                            c->searching ? "Tab List   Space To   Right Cc   # Channel" :
-                           e && e->kind == TH_GROUP ? "Tab Search   Space Edit group" :
                            "Tab Search   Space To   Right Cc   # Channel";
         put(c, L->body_top + L->body_rows - 1, c->x + 1, width, hint, &ST_DIM);
     }
@@ -358,6 +360,18 @@ void chat_draw_window(struct chat *c) {
     /* title bar: the handle to drag, and the close control */
     const struct comp_style *ts = c->focused ? &ST_TITLE : &ST_TITLE_IDLE;
     comp_fill(c->comp, c->y, c->x, c->w, ts);
+    comp_put(c->comp, c->y, c->x + c->w - 2, 0xd7, ts);
+    c->cur_row = -1;
+    if (c->removing) {
+        int x = c->x + 1, width = c->w - 2;
+        const char *title = *bm_chat_name(c->removing->group) ? "Remove channel" : "Remove group";
+        put(c, c->y, x, width - 3, title, ts);
+        if (L.body_rows > 0) put_label(c, L.body_top, x, width, c->removing->label, &ST_PEER);
+        if (L.body_rows > 1) put(c, L.body_top + 1, x, width, "Remove from this terminal?", &ST_BODY);
+        if (L.input_rows) put(c, L.input_top, x, width, "Discard history and draft", &ST_BAD);
+        if (L.footer >= 0) put(c, L.footer, x, width, "Enter Remove  Esc Cancel", &ST_BODY);
+        return;
+    }
     /* "<you> chat -> <them>": both ends of the conversation, and the way
      * your messages go. Why: the title is the one line always in view, and
      * it is where you look to learn your own name (the one others reply to). */
@@ -382,9 +396,7 @@ void chat_draw_window(struct chat *c) {
         snprintf(more, sizeof(more), "  +%d new", others);
         put(c, c->y, c->x + 1 + used, room - used, more, ts);
     }
-    comp_put(c->comp, c->y, c->x + c->w - 2, 0xd7, ts);
 
-    c->cur_row = -1;
     if (c->picking) draw_picker(c, &L);
     else if (c->current) draw_history(c, &L);
     else if (L.body_rows > 0) put(c, L.body_top, c->x + 1, c->w - 2, "Tab: select recipient", &ST_DIM);

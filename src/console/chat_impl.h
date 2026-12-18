@@ -113,6 +113,7 @@ struct chat {
     int nthreads;
     struct chat_thread *current;
     struct chat_thread *previous;
+    struct chat_thread *removing; /* Group awaiting confirmation, independent of the row order. */
     struct bm_audience *selection;
     unsigned group_id;
     bool searching, naming, pick_assist;
@@ -205,6 +206,7 @@ void chat_show_thread(struct chat *c, struct chat_thread *t);
 void chat_start_picking(struct chat *c);
 void chat_pick_toggle(struct chat *c, bool copy);
 void chat_pick_confirm(struct chat *c);
+void chat_pick_remove(struct chat *c);
 
 /* chat_delivery.c */
 void chat_self_label(const struct chat *c, char *out, size_t n);

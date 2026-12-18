@@ -117,6 +117,7 @@ in the window.
 | Toggle a recipient | Space or click the checkbox |
 | Toggle a copy for context | Right arrow |
 | Name a channel | # then the name, followed by Enter |
+| Remove a channel or group | Highlight its row, press Delete, then press Enter |
 | Confirm the checked names | Enter |
 | Send the draft | Enter |
 | Insert a newline | Alt-Enter or Ctrl-J |
@@ -153,6 +154,11 @@ to accept the name, then Enter to open the channel. Esc cancels name editing.
 The picker lists groups and channels with `[+]`. Press Enter on a group
 to reopen it. Press Space on a group to load its members for editing.
 Press Space or Right on a member to change who should act.
+
+To remove a channel or group, highlight its `[+]` row and press Delete.
+Press Enter to confirm or Esc to cancel. Removal discards the conversation
+history and draft in this terminal. Recipients keep their messages.
+If a send is in progress, wait for delivery to finish.
 
 Channels and groups belong to the current terminal. A channel keeps its
 conversation when you change its recipients. Each message shows who it

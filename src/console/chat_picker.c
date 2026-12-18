@@ -183,14 +183,20 @@ int chat_pick_count(const struct chat *c) {
 }
 
 void chat_show_thread(struct chat *c, struct chat_thread *t) {
-    if (c->current && c->current != t) {
-        struct chat_thread *old = c->current;
-        c->previous = old;
-        old->draft = c->input;
-        old->draft_len = c->in_len;
-        old->draft_cur = c->in_cur;
-        old->draft_cap = c->in_cap;
-        old->draft_assist = c->assist;
+    c->removing = NULL;
+    if (c->current != t && (c->current || t->draft)) {
+        if (c->current) {
+            struct chat_thread *old = c->current;
+            c->previous = old;
+            old->draft = c->input;
+            old->draft_len = c->in_len;
+            old->draft_cur = c->in_cur;
+            old->draft_cap = c->in_cap;
+            old->draft_assist = c->assist;
+        } else {
+            /* The previous conversation was removed. Restore this one's saved draft. */
+            free(c->input);
+        }
         c->input = t->draft;
         c->in_len = t->draft_len;
         c->in_cur = t->draft_cur;
@@ -212,6 +218,7 @@ void chat_show_thread(struct chat *c, struct chat_thread *t) {
 }
 
 void chat_start_picking(struct chat *c) {
+    c->removing = NULL;
     c->picking = true;
     c->filter_len = 0;
     c->filter[0] = '\0';
@@ -228,6 +235,55 @@ void chat_start_picking(struct chat *c) {
             break;
         }
     c->dirty = true;
+}
+
+/* Only groups live entirely in this terminal. Direct rows belong to the
+ * process or inbox, and the picker refreshes them from those records. */
+void chat_pick_remove(struct chat *c) {
+    const struct pick_entry *e = chat_pick_at(c, c->pick_sel);
+    struct chat_thread *pending = c->removing;
+    c->removing = NULL;
+    c->dirty = true;
+    if (!e || e->kind != TH_GROUP) {
+        chat_set_notice(c, "Select a channel or group to remove.");
+        return;
+    }
+    if (c->h < CHAT_MIN_H || c->w < CHAT_MIN_W) {
+        chat_set_notice(c, "Enlarge chat to remove a group.");
+        return;
+    }
+    for (int i = 0; i < c->nthreads; i++) {
+        struct chat_thread *t = c->threads[i];
+        if (!t->group || strcmp(t->key, e->key)) continue;
+        if (chat_thread_busy(c, t)) {
+            chat_set_notice(c, "Wait for delivery to finish.");
+            return;
+        }
+        c->notice[0] = 0;
+        if (!pending) {
+            c->removing = t;
+            return;
+        }
+        if (pending != t) return;
+        if (c->current == t) {
+            c->current = NULL;
+            chat_set_draft(c, "", 0);
+            c->assist = false;
+        }
+        if (c->previous == t) c->previous = NULL;
+        if (bm_chat_same(c->selection, t->group)) {
+            bm_chat_assign(c->selection, NULL);
+            c->channel[0] = 0;
+        }
+        chat_free_thread(t);
+        c->threads[i] = c->threads[--c->nthreads];
+        c->filter[0] = 0;
+        c->filter_len = 0;
+        c->searching = false;
+        chat_refresh_picks(c);
+        if (c->pick_sel >= c->npicks) c->pick_sel = c->npicks ? c->npicks - 1 : 0;
+        return;
+    }
 }
 
 void chat_pick_toggle(struct chat *c, bool copy) {

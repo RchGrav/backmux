@@ -57,6 +57,32 @@ test_chat_recipients() {
   chat_expect_text alpha 'one unavailable' || return 1
   "$b" send term -k Escape || return 1
   chat_expect_text term 'Select recipient' || return 1
+  "$b" send term --text picker || return 1
+  chat_expect_text term 'Delete Remove' || return 1
+  "$b" send term -k Delete || return 1
+  chat_expect_text term 'Enter Remove  Esc Cancel' || return 1
+  "$b" send term -k Escape || return 1
+  chat_expect_text term 'Delete Remove' || return 1
+  "$b" send term -k Enter --text 'keep-me' -k Tab --text picker -k Delete || return 1
+  chat_expect_text term 'Discard history and draft' || return 1
+  "$b" send term -k Escape || return 1
+  chat_expect_text term 'Delete Remove' || return 1
+  "$b" send term -k Enter || return 1
+  chat_expect_text term '> keep-me' || return 1
+  "$b" send term -k Tab --text picker -k Delete -k Enter || return 1
+  chat_expect_text term 'Search:' || return 1
+  wait_gone term '#picker' || return 1
+  "$b" send term --text bravo -k Delete || return 1
+  chat_expect_text term 'Select a channel or group' || return 1
+  "$b" send term -k Enter || return 1
+  chat_expect_text term '> draft2' || return 1
+  "$b" send term -k Tab --text alpha --text ' ' --text delta --text ' ' -k Enter || return 1
+  chat_expect_text term 'To: alpha, delta' || return 1
+  "$b" send term -k Tab --text delta -k End -k Delete || return 1
+  chat_expect_text term 'Enter Remove  Esc Cancel' || return 1
+  "$b" send term -k Enter || return 1
+  wait_gone term 'alpha, delta' || return 1
+  chat_expect_text term 'Search:' || return 1
   "$b" send term -k Escape || return 1
   wait_gone term 'chat ->' || return 1
   "$b" end alpha bravo delta plainapp term >/dev/null 2>&1 || true

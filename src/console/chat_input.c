@@ -61,7 +61,10 @@ static void input_delete(struct chat *c, size_t from, size_t to) {
 }
 
 static void esc_key(struct chat *c) {
-    if (c->picking && c->naming) {
+    if (c->removing) {
+        c->removing = NULL;
+        c->dirty = true;
+    } else if (c->picking && c->naming) {
         c->naming = false;
         snprintf(c->channel, sizeof(c->channel), "%s", bm_chat_name(c->selection));
         c->dirty = true;
@@ -81,7 +84,11 @@ enum edit_key { K_UP, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_DELETE, K_PGUP, 
 
 static void edit_key(struct chat *c, enum edit_key k) {
     if (c->picking) {
-        if (c->naming) return;
+        if (c->naming || c->removing) return;
+        if (k == K_DELETE) {
+            chat_pick_remove(c);
+            return;
+        }
         int n = chat_pick_count(c);
         if (k == K_RIGHT) chat_pick_toggle(c, true);
         if (k == K_HOME) c->pick_sel = 0;
@@ -109,6 +116,7 @@ static void edit_key(struct chat *c, enum edit_key k) {
 }
 
 static void chat_char(struct chat *c, uint32_t cp) {
+    if (c->removing) return;
     char u[4];
     size_t n = backmux_utf8_encode(cp, u, sizeof(u));
     if (c->picking) {
@@ -148,6 +156,10 @@ static void toggle_assist(struct chat *c) {
 
 static void chat_ctrl(struct chat *c, unsigned char b) {
     c->dirty = true;
+    if (c->removing) {
+        if (b == '\r') chat_pick_remove(c);
+        return;
+    }
     if (b == 0x13) toggle_assist(c);
     if (c->picking) {
         if (c->naming) {
@@ -232,6 +244,8 @@ static void window_press(struct chat *c, int row, int col) {
         }
     } else if (row == c->y + c->h - 1 && col >= c->x + c->w - 2) {
         c->grab = GRAB_RESIZE;
+    } else if (c->removing) {
+        return;
     } else if (c->picking && row == L.input_top && !c->naming) {
         chat_pick_confirm(c);
     } else if (!c->picking && row == L.rule) {

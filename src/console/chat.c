@@ -177,6 +177,7 @@ void chat_inbound(struct chat *c, const char *sender_id, const char *label, bool
 void chat_hide(struct chat *c) {
     c->visible = c->focused = false;
     chat_stop_aside(c);
+    c->removing = NULL;
     c->picking = false;
     c->notice[0] = '\0';
     set_tip(c, "chat hidden", "open chat");
@@ -193,6 +194,7 @@ void chat_set_focus(struct chat *c, bool chat) {
         if (c->notice_tip) c->notice[0] = '\0';
         if (c->current && !c->picking) c->current->unread = 0;
     } else if (c->visible) {
+        c->removing = NULL;
         set_tip(c, c->host.program ? "program has keyboard focus" : "shell has keyboard focus", "focus chat");
     }
     c->dirty = true;
