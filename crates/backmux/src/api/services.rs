@@ -199,6 +199,8 @@ pub(super) const MACHINE_METHODS: &[&str] = &[
 pub(super) const SHARED_METHODS: &[&str] = &[
     "script.catalog",
     "script.run",
+    "script.resume",
+    "script.discard",
     "project.current",
     "history.list",
     "history.search",

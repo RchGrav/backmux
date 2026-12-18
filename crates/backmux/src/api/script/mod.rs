@@ -18,12 +18,40 @@ pub fn install_worker(start: Worker) -> Result<(), Worker> {
     START.set(start)
 }
 
+use base64::prelude::*;
+
+#[derive(Serialize, Deserialize)]
+pub struct Snapshot(String);
+
+impl Snapshot {
+    pub fn encode(dump: &[u8]) -> Self {
+        Self(BASE64_STANDARD.encode(dump))
+    }
+    pub fn decode(&self) -> Result<Vec<u8>, String> {
+        BASE64_STANDARD.decode(&self.0).map_err(|e| e.to_string())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum Frame {
     Start {
         source: String,
         inputs: Value,
         methods: Vec<String>,
+        pause_before: Option<String>,
+    },
+    Restore {
+        snapshot: Snapshot,
+        stdout: String,
+        method: String,
+        call_id: u32,
+    },
+    Paused {
+        method: String,
+        args: Value,
+        snapshot: Snapshot,
+        stdout: String,
+        call_id: u32,
     },
     Call {
         method: String,
@@ -68,9 +96,11 @@ impl Frame {
 }
 
 mod catalog;
+mod checkpoint;
 use self::catalog::Catalog;
 use super::{native::Runner, Reply};
 use crate::vault::mask::mask_json_value;
+use checkpoint::{Saved, Store};
 use serde_json::json;
 use std::{
     process::{Child, ChildStdin, ChildStdout, Stdio},
@@ -141,18 +171,55 @@ impl Interpreter {
 
 impl Runner<'_> {
     pub(super) fn script(&self, name: &str, args: &Value) -> Result<Reply, Reply> {
-        let catalog = Catalog::new(self.config, &args["allow"])?;
-        if name == "script.catalog" {
-            return catalog.describe(args);
-        }
-        let mut worker = Interpreter::start()?;
-        let mut calls = Vec::new();
-        let mut next = Frame::Start {
-            source: args["source"].as_str().unwrap().into(),
-            inputs: args.get("inputs").cloned().unwrap_or_else(|| json!({})),
-            methods: catalog.methods(),
-        };
         let revision = self.config.vault_revision()?;
+        let (catalog, mut calls, mut next) = match name {
+            "script.catalog" => return Catalog::new(self.config, &Value::Null)?.describe(args),
+            "script.discard" => {
+                Store::open(self.config)?.discard(args["checkpoint"].as_str().unwrap())?;
+                return Ok(Reply::ok(json!({"discarded":true})));
+            }
+            "script.resume" => {
+                let saved = Store::open(self.config)?.load(args["checkpoint"].as_str().unwrap())?;
+                let catalog = Catalog::new(self.config, &json!(saved.methods))?;
+                (
+                    catalog,
+                    saved.calls,
+                    Frame::Restore {
+                        snapshot: saved.snapshot,
+                        stdout: saved.stdout,
+                        method: saved.method,
+                        call_id: saved.call_id,
+                    },
+                )
+            }
+            "script.run" => {
+                let catalog = Catalog::new(self.config, &args["allow"])?;
+                if args.get("pause_before").is_some() {
+                    if let Some(mask) = self.masker {
+                        let mut masked = args.clone();
+                        mask_json_value(&mut masked, mask);
+                        if masked != *args {
+                            return Err(Reply::fail("sensitive_checkpoint", "Remove vault credentials from the source and inputs before saving a checkpoint.", "script"));
+                        }
+                    }
+                }
+                let start = Frame::Start {
+                    source: args["source"].as_str().unwrap().into(),
+                    inputs: args.get("inputs").cloned().unwrap_or_else(|| json!({})),
+                    methods: catalog.methods(),
+                    pause_before: args["pause_before"].as_str().map(str::to_owned),
+                };
+                (catalog, vec![], start)
+            }
+            _ => {
+                return Err(Reply::fail(
+                    "script_unavailable",
+                    "Unknown script operation.",
+                    "script",
+                ))
+            }
+        };
+        let mut worker = Interpreter::start()?;
         let result = loop {
             let reply = worker.exchange(self, next)?;
             revision.check(self.config)?;
@@ -164,6 +231,39 @@ impl Runner<'_> {
                 }
                 Frame::Failed(message) => {
                     break Err(Reply::fail("script_error", &message, "script"))
+                }
+                Frame::Paused {
+                    method,
+                    args,
+                    snapshot,
+                    stdout,
+                    call_id,
+                } => {
+                    catalog.validate(self.config, &method, &args)?;
+                    if calls.len() >= MAX_CALLS
+                        || !(method == "recording.reconstruct"
+                            || method == "wait" && args["target"].is_object())
+                    {
+                        return Err(Reply::fail(
+                            "invalid_checkpoint",
+                            "Pause before reconstruction or a wait using an execution reference.",
+                            "script",
+                        ));
+                    }
+                    let store = Store::open(self.config)?;
+                    revision.check(self.config)?;
+                    let saved = Saved {
+                        methods: catalog.methods(),
+                        calls,
+                        snapshot,
+                        stdout,
+                        method,
+                        call_id,
+                    };
+                    let checkpoint = store.save(&saved)?;
+                    break Ok(Reply::ok(
+                        json!({"checkpoint":checkpoint,"pending":saved.method,"call_id":call_id,"calls":saved.calls}),
+                    ));
                 }
                 Frame::Call { method, args } => {
                     if calls.len() >= MAX_CALLS {

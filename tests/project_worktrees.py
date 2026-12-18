@@ -66,6 +66,10 @@ try:
     launched = client.action("process.launch", mode="pty", name="sharedhistory",
                              argv=[sys.executable, "-c", f"print('{marker}')"], cols=80, rows=24)
     cli("wait", launched["data"]["target"], "--exit", "--timeout", "15000")
+    saved = local("script.run", source='project = project.current()["scope"]\n'
+                                      'done = wait(target=inputs["execution"])\n'
+                                      '[project, done["execution"]]',
+                  inputs={"execution": launched["data"]["execution"]}, pause_before="wait")
 finally:
     client.close()
 
@@ -92,6 +96,9 @@ assert info["scope"] == other["scope"] and other["root"] == str(main), other
 before = local("history.search", query=marker, source="conversation")
 assert {hit["session"] for hit in before["matches"]} == {"gemini:linked", "codex:linked"}, before
 git(main, "worktree", "remove", topic)
+resumed = local("script.resume", checkpoint=saved["checkpoint"])
+assert resumed["value"] == [info["scope"], launched["data"]["execution"]], resumed
+local("script.discard", checkpoint=saved["checkpoint"])
 events = local("history.search", query="brokerworktree", session=f"backmux:{broker}:1")
 assert events["matches"] and events["matches"][0]["process"] == broker, events
 hits = search()

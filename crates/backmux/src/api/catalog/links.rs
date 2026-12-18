@@ -22,6 +22,11 @@ impl Config {
             }
         };
         match name {
+            "script.run" => {
+                for action in ["script.resume", "script.discard"] {
+                    link(action, "checkpoint", json!({"checkpoint":"data.checkpoint"}));
+                }
+            }
             "mcp.add" | "mcp.rm" => link("mcp.list", "registry", json!({})),
             "agent.install" => link(
                 "agent.auth",

@@ -2,7 +2,7 @@
 //! permissions and supplies only JSON values to this worker.
 mod values;
 
-use backmux::api::script::{Frame, MAX_CALLS, WORKER};
+use backmux::api::script::{Frame, Snapshot, MAX_CALLS, WORKER};
 use monty::{MontyRepl, ReplProgress};
 use monty_types::{
     CompileOptions, MontyObject as Object, MontyUuid, NamedValues, PrintWriter, ResourceLimits,
@@ -71,25 +71,66 @@ fn print(text: &mut String) -> PrintWriter<'_> {
 
 fn interpret(mut input: impl io::Read, mut output: impl io::Write) -> Result<Frame, String> {
     let read_error = |e: io::Error| e.to_string();
-    let Frame::Start {
-        source,
-        inputs,
-        methods,
-    } = Frame::read(&mut input).map_err(read_error)?
-    else {
-        return Err("Expected a script request.".into());
+    let (mut result, mut stdout, pause_before) = match Frame::read(&mut input)
+        .map_err(read_error)?
+    {
+        Frame::Start {
+            source,
+            inputs,
+            methods,
+            pause_before,
+        } => {
+            let tracker = ResourceTracker::new(ResourceLimits {
+                max_feed_duration: Some(Duration::from_secs(2)),
+                max_recursion_depth: 64,
+                max_suspensions: MAX_CALLS,
+                ..Default::default()
+            });
+            let mut stdout = String::new();
+            let repl = MontyRepl::new("backmux.py", tracker, CompileOptions::default());
+            let result = repl.feed_start(&source, bindings(inputs, methods), print(&mut stdout));
+            (result, stdout, pause_before)
+        }
+        Frame::Restore {
+            snapshot,
+            stdout,
+            method,
+            call_id,
+        } => {
+            // The parent authenticates the private snapshot before starting this worker.
+            let dump = monty::Dump::load(&snapshot.decode()?).map_err(|e| e.to_string())?;
+            let monty::Session::Suspended(state) = dump.state else {
+                return Err("Expected a suspended script.".into());
+            };
+            if !matches!(&*state,ReplProgress::FunctionCall(call) if call.function_name==method && call.call_id==call_id)
+            {
+                return Err("The pending call does not match the checkpoint.".into());
+            }
+            (Ok(*state), stdout, None)
+        }
+        _ => return Err("Expected a script request.".into()),
     };
-    let tracker = ResourceTracker::new(ResourceLimits {
-        max_feed_duration: Some(Duration::from_secs(2)),
-        max_recursion_depth: 64,
-        max_suspensions: MAX_CALLS,
-        ..Default::default()
-    });
-    let mut stdout = String::new();
-    let repl = MontyRepl::new("backmux.py", tracker, CompileOptions::default());
-    let mut result = repl.feed_start(&source, bindings(inputs, methods), print(&mut stdout));
     loop {
-        match result.map_err(|e| e.error.to_string())? {
+        let state = result.map_err(|e| e.error.to_string())?;
+        if let ReplProgress::FunctionCall(call) = &state {
+            if pause_before.as_ref() == Some(&call.function_name) {
+                let bytes = monty::dump(
+                    "backmux.py",
+                    None,
+                    &[],
+                    monty::SessionRef::Suspended(&state),
+                )
+                .map_err(|e| e.to_string())?;
+                return Ok(Frame::Paused {
+                    method: call.function_name.clone(),
+                    args: values::arguments(&call.args)?,
+                    call_id: call.call_id,
+                    snapshot: Snapshot::encode(&bytes),
+                    stdout,
+                });
+            }
+        }
+        match state {
             ReplProgress::Complete { value, .. } => {
                 return Ok(Frame::Done {
                     value: values::result(&value)?,

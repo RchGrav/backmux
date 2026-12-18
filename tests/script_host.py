@@ -22,6 +22,41 @@ recording.reconstruct(occurrence=page["matches"][0]["occurrence"])
     result = client.action("script.run", **request)["data"]
     assert result == dict(value=frame, stdout="[]\n", calls=request["allow"]), result
     assert local("script.run", **request) == result
+    # Save the actual interpreter before reconstruction. A fresh host
+    # must finish with the original occurrence and the earlier print.
+    paused = client.action("script.run", pause_before="recording.reconstruct", **request)["data"]
+    assert paused["pending"] == "recording.reconstruct" and paused["calls"] == ["history.search"]
+    checkpoint = paused["checkpoint"]
+    other = Client("--session", "other")
+    try:
+        denied = other.action("script.resume", checkpoint=checkpoint, expect="error")
+        assert denied["error"]["code"] == "checkpoint_denied", denied
+    finally:
+        other.close()
+    cwd = Path.cwd()
+    os.chdir(Path.home())
+    other = Client("--broker")
+    try:
+        denied = other.action("script.resume", checkpoint=checkpoint, expect="error")
+        assert denied["error"]["code"] == "checkpoint_denied", denied
+    finally:
+        other.close()
+        os.chdir(cwd)
+    restored = Client("--broker")
+    try:
+        assert restored.action("script.resume", checkpoint=checkpoint)["data"] == result
+        path, = Path.home().rglob(frame["recording"]["process"] + ".thst")
+        hidden = path.with_suffix(".hidden")
+        path.rename(hidden)
+        try:
+            missing = restored.action("script.resume", checkpoint=checkpoint, expect="error")
+            assert missing["error"]["code"] == "not_found", missing
+        finally:
+            hidden.rename(path)
+        restored.action("script.discard", checkpoint=checkpoint)
+        restored.action("script.resume", checkpoint=checkpoint, expect="error")
+    finally:
+        restored.close()
     bad = dict(occurrence=frame["occurrence"] + "z")
     failure = client.action("recording.reconstruct", **bad, expect="error")
     reply = client.action("script.run", source='recording.reconstruct(occurrence=inputs["occurrence"])',
@@ -69,6 +104,9 @@ def waiting(client):
     client.action("operation.cancel", id=job)
     assert client.follow(job)["status"] == "cancelled"
     assert client.action("process.observe", target=target)["data"]["state"] == "running"
+    saved = local("script.run", pause_before="wait", **request)
+    assert saved["pending"] == "wait"
     gate.write_text("done\n")
-    result = local("script.run", **request)["value"]
+    result = local("script.resume", checkpoint=saved["checkpoint"])["value"]
+    assert local("script.discard", checkpoint=saved["checkpoint"]) == {"discarded": True}
     assert result["execution"] == ref and result["exit_code"] == 37, result

@@ -60,6 +60,7 @@ impl Job {
                 | "history.list"
                 | "history.search"
                 | "script.run"
+                | "script.resume"
                 | "history.read"
                 | "history.context"
                 | "remote.check"
