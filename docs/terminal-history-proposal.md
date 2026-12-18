@@ -152,6 +152,8 @@ The format needs an explicit ordering rule for bursts of synthetic actions that 
 
 ## Experiment results
 
+See the [recording benchmarks](terminal-history-benchmarks.md) for terminal capture, slow playback, scroll regions and compressed size comparisons.
+
 Run from the Backmux repository root.
 
 ```sh

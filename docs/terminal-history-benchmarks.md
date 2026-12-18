@@ -1,0 +1,184 @@
+# Terminal history benchmarks
+
+Backmux grouped a 12-character line into one playback step. The same terminal preserved all 12 spinner ticks in the complete beat.
+Splitting a scrolling redraw into four batches also split one region into four overlapping regions.
+
+These measurements use Backmux `e80a2145` and libth `dfce0194` on Linux.
+The [proposal](terminal-history-proposal.md) describes the intended behavior.
+The experiments leave the production format and readers unchanged.
+
+## Reproduce the measurements
+
+Run these commands from the Backmux repository root with the pinned libth submodule initialized.
+
+```sh
+git submodule status
+backmux --version
+experiments/terminal-history/run.sh
+experiments/terminal-history/run.sh --capture
+experiments/terminal-history/run.sh --capture --strict
+```
+
+The default run builds libth and exercises deterministic fixtures.
+The optional `--capture` run also starts short-lived processes in isolated Backmux stores.
+It requires Python 3 and uses `BACKMUX_TEST_BIN` or the `backmux` on the search path.
+The script removes its temporary recordings on exit.
+
+The default run reports differences from the proposal. Failed round trips, unexpected final cells and inconsistent backward seeks fail the experiment.
+Add `--strict` to fail on missing intermediate states, pause differences or missing wrap flags.
+On the measured build, strict mode reports eight cases without terminal capture and 17 with capture.
+Several cases expose the same behavior. An explicitly grouped update serves as a control and does not count toward that total.
+
+## Distinguish recording from playback
+
+The [playback experiment](../experiments/terminal-history/playback.rs) writes each terminal sequence in one system call.
+It positions the cursor explicitly to exercise screen recording. The spinner repeats `|/-\` three times, with no delay between writes.
+The program either exits immediately or stays open for 150 milliseconds after the last write.
+The operating system can split a write across pseudoterminal (PTY) reads.
+
+The experiment compares the following views of each recording.
+
+1. Sample [Recording::seek_spread](../crates/libth/src/rec/file.rs) through the full final beat at 256 intervals per beat.
+   This exposes the intermediate states available to a reader, even beyond an early exit.
+2. Advance [NativePlayer](../crates/libth/src/rec/native_player.rs) at 0.001× using virtual 16-millisecond ticks.
+   Each tick advances the recording by 16 microseconds. Compare the watched cells against the expected state after each write.
+3. Seek backward to every observed transition. Verify that the same cells appear again.
+4. Pause at the first transition before the recording ends. Check whether the displayed glyphs stay in place.
+
+| Input | Expected states | Full beat | Native playback | Complete screen file |
+|---|---:|---:|---:|---:|
+| Carriage return spinner, held open | 12 | 12 | 12 | 156 B |
+| Backspace spinner, held open | 12 | 12 | 12 | 156 B |
+| Carriage return spinner, immediate exit | 12 | 12 | 2 | 156 B |
+| Twelve adjacent letters, held open | 12 | 1 | 1 | 152 B |
+| Writes to rows 5, 1 and 3, held open | 3 | 1 | 1 | 154 B |
+| Direct recorder, one change per tick, two beats long | 12 | 12 | 12 | 144 B |
+| Direct recorder, one change per tick, quarter-beat duration | 12 | 12 | 3 | 144 B |
+| Direct recorder, one explicit group for all ticks | 12 | 1 | 1 | 128 B |
+
+Immediate exit produced one to three visible spinner states across runs. Process duration varies.
+The direct quarter-beat case fixes the duration at 15.625 milliseconds.
+All rows measure the spatial `.th5` recording. The logical `.thst` archive, browser and rendered Backmux pane require separate tests.
+
+### Three independent causes
+
+- **Grouping.** [read_batch_touch](../src/console/record_moves.c) starts a change for disjoint writes and ends it before a repeated destination.
+  [MotionStage::commit](../crates/libth/src/rec/motion_stage.rs) visits dirty rows in screen order.
+  [walk_beat](../crates/libth/src/rec/play.rs) counts the entire `OP_ONE` group as one step, as specified in libth A26.
+  The spinner forces overlap. The letters and separate rows do not.
+- **Short final beat.** The reader spreads steps over 62.5 milliseconds. The native player reaches the file's end earlier and displays the final state.
+  The trial divides the available interval among retained cell mutations. It recovered each tested state for full and quarter beats.
+- **Pause.** The native player's `refresh_state` requires active playback for a partial beat.
+  Pausing the held spinner at its first tick displayed the final glyph.
+  The [Backmux pane](../src/console/mux_play.c) uses a different condition based on the playhead position.
+  The native pause result applies only to that player.
+
+The XOR trial feeds the same bytes at every fixed batch size from one byte through the full input.
+It checks byte equality, each mutation in arrival order, the final cursor and reverse reconstruction.
+Its small parser recognizes only the fixture controls. Individual cell times remain estimates.
+
+## Scroll regions and soft wrap
+
+The [scroll experiment](../experiments/terminal-history/scroll.rs) redraws a 32-column, 16-row band of deterministic letters.
+Each row advances by one row except where specified. Both snapshots round-trip through the packed production chunk.
+Update bytes exclude the initial drawing. Chunk sizes include it, the keyframe, framing and scroll index.
+The final column uses libth's level 12 compression.
+
+| Redraw | Inferred regions | Raw update | Raw chunk | Packed chunk |
+|---|---:|---:|---:|---:|
+| All rows together | 1 | 42 B | 674 B | 490 B |
+| Four rows per change | 4 | 174 B | 836 B | 549 B |
+| One row per change | 0 | 562 B | 1,181 B | 521 B |
+| All rows with three stationary reverse-video bars | 1 | 258 B | 902 B | 532 B |
+| Two 32-column panes with independent shifts | 2 | 1,109 B | 2,283 B | 618 B |
+| Seven-cell shift in continuously wrapped text | 0 | 535 B | 1,154 B | 507 B |
+
+The four batches yielded inclusive row ranges 0–4, 4–8, 8–12 and 12–15.
+This reproduces fragmentation without reverse video. It does not establish the cause of a particular earlier recording.
+
+For the wrap test, the program writes 129 letters across 32 columns and scrolls three rows upward.
+Three single-row scrolls preserved all three wrap flags (`111`). One three-row scroll preserved only the last flag (`100`).
+[record_moves_rows](../src/console/record_moves.c) checks only the first surviving row and sets bit `up - 1`.
+A direct [scroll_rows](../crates/libth/src/rec/recorder.rs) call preserved the supplied mixed mask `101` after packing and decoding.
+
+### Trial for a known region
+
+The trial samples the left, middle and right columns across eight rows.
+It checks offsets up to half the band and compares every overlapping glyph before accepting a unique match.
+A non-row offset requires continuous wrapping. The checks reject an intervening hard break, an unsampled edit, ambiguous periodic text and unchanged input.
+
+The patch carries a two-byte shift, new glyphs and attribute XOR runs.
+A one-row shift used 34 bytes. Fixed reverse-video bars increased that to 49 bytes. A seven-cell shift used nine bytes.
+These sizes exclude region discovery, wrap metadata, timing, displaced history and framing.
+The patch reconstructs the final band only. Replacing an ordered redraw with this patch alone would lose intermediate writes.
+
+## Size comparisons
+
+The following trials use one in-memory [stream packet](../crates/libth/src/rec/stream/wire.rs) per payload.
+The harness requests level 12 compression and checks that each decoded packet matches the original.
+Raw counts exclude packet framing. Packed counts include framing.
+These are synthetic payload comparisons. They cannot predict complete recording sizes.
+
+### Ordered glyph updates
+
+The [redraw experiment](../experiments/terminal-history/redraw.rs) starts both encoders from the same initial line.
+It excludes initialization, keyframes and atomic grouping. It verifies the same cursor and glyphs after every redraw.
+A gap separates two changing letters with unchanged cells.
+
+| Workload | Format 6 raw | XOR raw | Format 6 packed | XOR packed |
+|---|---:|---:|---:|---:|
+| 1,000 identical redraws | 0 B | 0 B | No packet | No packet |
+| 1,024 spinner replacements | 4,096 B | 4,096 B | 53 B | 53 B |
+| 256 redraws, no gap | 1,280 B | 1,280 B | 206 B | 126 B |
+| 256 redraws, one unchanged cell | 1,536 B | 2,048 B | 211 B | 133 B |
+| 256 redraws, two unchanged cells | 1,792 B | 2,048 B | 218 B | 130 B |
+| 256 redraws, three unchanged cells | 2,048 B | 2,048 B | 225 B | 133 B |
+| 256 alternating runs of 64 identical letters | 1,536 B | 17,152 B | 48 B | 46 B |
+
+The [Format 6 writer](../crates/libth/src/rec/moves.rs) may repeat up to two unchanged cells between mutations to avoid a jump.
+The trial skips them and emits a jump when needed.
+A trial three-byte repeat instruction reduced the alternating runs to 1,536 raw bytes and 42 packed bytes.
+Expansion restores every original XOR in order. Escaping a single `0xff` costs two additional bytes.
+
+The earlier 66-byte spinner result included two grouping bytes per replacement.
+Direct writes removed that difference. A separate direct test preserved six foreground, background and style transitions while omitting one identical redraw.
+
+### Longest-up glyph map
+
+The [map trial](../experiments/terminal-history/glyphs.rs) replaces one entry in a full 160-entry map at each of 256 boundaries.
+Each update retains the surviving order and translates both screens before applying the next glyph XOR.
+The test reconstructs six positions from the initial map, including backward seeks.
+The comparison excludes the shared initial map and the cell XORs.
+
+| Trial representation | Raw | Packed |
+|---|---:|---:|
+| Send every complete map | 164,352 B | 2,004 B |
+| Send removal and addition only | 1,792 B | 329 B |
+
+Both rows use the trial map encoding. Production libth also has inline glyph definitions and dependent chunks.
+Overflow beyond 160 live custom glyphs remains open.
+
+### Truecolor allocation
+
+The [color trial](../experiments/terminal-history/color.rs) allocates a literal color plane on a complete truecolor selection.
+The sparse variant writes the mask and one exact red, green and blue triple per set bit.
+A selection followed by a reset still produces the mask. The earlier 76-byte indexed frame needs no literal plane.
+
+Each test packs 64 keyframes of one 64-cell layer together. All dense payloads contain 17,664 bytes.
+Each restored sparse layer must match the dense layer, including its pen and default mask.
+
+| Literal cells per frame | Sparse raw | Dense packed | Sparse packed |
+|---:|---:|---:|---:|
+| 0 | 5,376 B | 110 B | 106 B |
+| 1 | 5,568 B | 901 B | 588 B |
+| 8 | 6,912 B | 2,467 B | 1,714 B |
+| 32 | 11,520 B | 6,216 B | 5,484 B |
+| 64 | 17,664 B | 9,443 B | 9,443 B |
+
+## Proposed next experiment
+
+Keep the ordered mutation stream independent of motion detection.
+Accumulate motion evidence across ordinary read boundaries while retaining the exact write sequence.
+Test the same redraw at multiple read sizes against both the intermediate states and the displaced rows.
+Require a seek to reproduce the cursor, glyphs, colors, attributes and wrap flags at each step.
+Measure the resulting complete chunks before selecting any new production representation.
