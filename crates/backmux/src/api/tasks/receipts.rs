@@ -116,15 +116,7 @@ impl Binding {
         if let Some(broker) = data.get("broker").filter(|s| s.is_string()) {
             detail["broker"] = broker.clone();
         }
-        if let Some(delivery) = data.get("delivery").filter(|d| d.is_object()) {
-            let mut receipt = json!({});
-            for key in ["status", "process", "store", "id"] {
-                if let Some(value) = delivery.get(key) {
-                    receipt[key] = value.clone();
-                }
-            }
-            detail["delivery"] = receipt;
-        }
+        super::super::collaboration::delivery_evidence(data, &mut detail);
         Journal::open(&self.path, false)?.event(&self.task, &self.participant, name, &detail)
     }
 }

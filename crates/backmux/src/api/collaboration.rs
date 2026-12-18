@@ -218,6 +218,34 @@ fn parse_queued_position(stderr: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
+// Project activity and request recovery retain the same delivery evidence.
+// Preserve order for addressed sends. Never copy nicknames or diagnostic text.
+pub(super) fn delivery_evidence(data: &Value, out: &mut Value) {
+    fn one(delivery: &Value) -> Value {
+        let mut item = json!({});
+        for key in ["status", "process", "store", "id", "role"] {
+            if let Some(value) = delivery.get(key) {
+                item[key] = value.clone();
+            }
+        }
+        if let Some(code) = delivery["error"].get("code") {
+            item["error"] = json!({"code":code});
+        }
+        item
+    }
+    if let Some(delivery) = data.get("delivery") {
+        out["delivery"] = if delivery.is_string() {
+            delivery.clone()
+        } else {
+            one(delivery)
+        };
+    }
+    if let Some(rows) = data["deliveries"].as_array() {
+        out["deliveries"] = Value::Array(rows.iter().map(one).collect());
+        out["failed"] = data["failed"].clone();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

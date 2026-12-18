@@ -58,6 +58,22 @@ def messages(host):
             rows.append(delivery["id"])
             replay = host.action("request.submit", expect="error", **req)
             assert replay["error"]["code"] == "already_submitted"
+        group = request("message.send", targets=[broker], cc=["unknown-cc"], text="private group")
+        invalid = request("message.send", targets=[broker], cc=["recipient@remote"], text="rejected")
+        err = host.action("request.submit", expect="error", **invalid)
+        assert err["error"]["code"] == "invalid_request", err
+        task = host.action("task.create", title="Check copies", select=True)["data"]["task"]["id"]
+        failed = host.action("request.submit", expect="error", **group)
+        rows.append(failed["data"]["deliveries"][0]["id"])
+        result = host.action("request.read", id=group["id"])["data"]["result"]
+        sent, copy = result["data"]["deliveries"]
+        assert sent["role"] == "to" and sent["id"] == rows[-1] and sent["process"] == broker
+        assert copy["role"] == "cc" and copy["status"] == "failed" and result["data"]["failed"] == 1
+        assert "private group" not in str(result) and "unknown-cc" not in str(result)
+        activity = host.action("task.activity", task=task)["data"]["events"][-1]["detail"]
+        assert activity["deliveries"] == [sent, copy]
+        host.action("task.leave", task=task)
+        assert host.action("request.submit", expect="error", **group)["error"]["code"] == "already_submitted"
         recorded = host.action("message.received", target=broker)["data"]["messages"]
         assert sorted(row["id"] for row in recorded) == sorted(rows), recorded
     finally:

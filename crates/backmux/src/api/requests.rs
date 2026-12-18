@@ -162,7 +162,14 @@ impl Runner<'_> {
             .or_else(|| args["agent"].as_str())
             .unwrap_or("")
             .trim();
-        if args.get("machine").is_some()
+        let nonlocal = ["targets", "cc"]
+            .iter()
+            .filter_map(|key| args[key].as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|target| self.local_processes(target.trim()).is_none());
+        if nonlocal
+            || args.get("machine").is_some()
             || args.get("host").is_some()
             || target.contains('@')
             || self.local_processes(target).is_none()
@@ -333,16 +340,6 @@ fn receipt(body: &Value) -> Value {
             result["data"][key] = value.clone();
         }
     }
-    if let Some(delivery) = data.get("delivery") {
-        if delivery.is_string() {
-            result["data"]["delivery"] = delivery.clone();
-        } else {
-            for key in ["status", "process", "store", "id"] {
-                if let Some(value) = delivery.get(key) {
-                    result["data"]["delivery"][key] = value.clone();
-                }
-            }
-        }
-    }
+    super::collaboration::delivery_evidence(data, &mut result["data"]);
     result
 }
