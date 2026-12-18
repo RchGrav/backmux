@@ -400,4 +400,52 @@ mod tests {
         );
         assert!((pool.depth.iter().sum::<f32>() - initial_vol).abs() < 0.1);
     }
+
+    #[test]
+    fn ridges_on_sealed_shelves_settle_without_losing_water() {
+        let (w, h) = (180, 62);
+        let mut solid = vec![0; w * h / 2];
+        for shelf in [22, 45] {
+            solid[shelf * w / 2..(shelf + 1) * w / 2].fill(2);
+        }
+        for bottom in [true, false] {
+            let mut pool = Pool::default();
+            pool.step(w, h, &solid);
+            if bottom {
+                pool.depth[(h - 5) * w..].fill(FULL);
+            }
+            for x in 0..w {
+                let ridge = 5 + (x % 60).abs_diff(30) / 4;
+                let step = if x < w / 2 { 5 } else { 12 };
+                for (shelf, height) in [(22, ridge), (45, step)] {
+                    for y in shelf - height..shelf {
+                        pool.depth[y * w + x] = FULL;
+                    }
+                }
+            }
+            pool.first = 10;
+            let profile = |p: &Pool, shelf: usize| {
+                let mut low = f32::MAX;
+                let mut high = 0_f32;
+                let mut total = 0.;
+                for x in 0..w {
+                    let rows = (shelf - 22..shelf).map(|y| p.depth[y * w + x]).sum::<f32>() / FULL;
+                    low = low.min(rows);
+                    high = high.max(rows);
+                    total += rows;
+                }
+                (total, high - low)
+            };
+            let before = [22, 45].map(|y| profile(&pool, y));
+            for _ in 0..120 {
+                pool.step(w, h, &solid);
+            }
+            for (shelf, (initial, range)) in [22, 45].into_iter().zip(before) {
+                let (total, spread) = profile(&pool, shelf);
+                assert_eq!(range, 7.);
+                assert!((total - initial).abs() < 0.1);
+                assert!(spread < 0.5, "floor={bottom}, shelf {shelf}, spread {spread}");
+            }
+        }
+    }
 }
