@@ -40,9 +40,11 @@ static int flush_line(struct text_rec *t, th_line_ending ending) {
             const struct text_glyph *g = &t->glyphs[start + i];
             t->edit[i] = (th_glyph){.utf8 = g->utf8, .utf8_len = g->len, .display_width = g->width, .style = g->style};
         }
+        struct backmux_recorder *r = t->recorder;
+        if (!r->theme_id && th_register_theme(r->w, &r->initial_theme, &r->theme_id) != TH_OK) return -1;
         th_text_edit edit = {.start_glyph = start, .removed_glyphs = t->stored - start - suffix,
                              .inserted_glyphs = count ? t->edit : NULL, .inserted_count = count,
-                             .theme_id = t->theme, .cursor_glyph = cursor};
+                             .theme_id = r->theme_id, .cursor_glyph = cursor};
         if (th_edit_line(t->writer, t->now, t->line, &edit) != TH_OK) return -1;
         t->dirty = SIZE_MAX;
         t->stored = t->len;
@@ -289,7 +291,7 @@ static const VTermParserCallbacks parser = {
     .text = parse_text, .control = parse_control, .escape = parse_escape, .csi = parse_csi,
 };
 
-static int text_init(struct backmux_recorder *r, struct text_rec *t, th_line_source source, uint32_t theme) {
+static int text_init(struct backmux_recorder *r, struct text_rec *t, th_line_source source) {
     t->parser = vterm_new(1, 1);
     if (!t->parser) return -1;
     vterm_set_utf8(t->parser, 1);
@@ -297,7 +299,6 @@ static int text_init(struct backmux_recorder *r, struct text_rec *t, th_line_sou
     t->recorder = r;
     t->writer = r->w;
     t->source = source;
-    t->theme = theme;
     t->dirty = SIZE_MAX;
     t->written_lo = SIZE_MAX;
     return 0;
@@ -305,14 +306,14 @@ static int text_init(struct backmux_recorder *r, struct text_rec *t, th_line_sou
 
 int text_start(struct backmux_recorder *r, uint64_t now) {
     if (!r->text.parser) {
-        th_theme theme = {0};
-        uint32_t theme_id;
+        /* Preserve the original palette even if the terminal changes it.
+         * A screen-only run needs no theme in the line archive. */
+        th_theme *theme = &r->initial_theme;
         th_line_source source = r->pty ? TH_SOURCE_PTY : r->split_output ? TH_SOURCE_STDOUT : TH_SOURCE_MERGED;
-        backmux_screen_palette(r->screen, theme.fg_rgb, theme.bg_rgb, (uint8_t(*)[3])theme.palette_rgb);
-        memcpy(theme.cursor_rgb, theme.fg_rgb, 3);
-        if (th_register_theme(r->w, &theme, &theme_id) != TH_OK ||
-            text_init(r, &r->text, source, theme_id) != 0 ||
-            (r->split_output && text_init(r, &r->stderr_text, TH_SOURCE_STDERR, theme_id) != 0)) return -1;
+        backmux_screen_palette(r->screen, theme->fg_rgb, theme->bg_rgb, (uint8_t(*)[3])theme->palette_rgb);
+        memcpy(theme->cursor_rgb, theme->fg_rgb, 3);
+        if (text_init(r, &r->text, source) != 0 ||
+            (r->split_output && text_init(r, &r->stderr_text, TH_SOURCE_STDERR) != 0)) return -1;
     }
     if (th_begin_logical_span(r->w, now, NULL) != TH_OK) return -1;
     r->lines_ns = now;

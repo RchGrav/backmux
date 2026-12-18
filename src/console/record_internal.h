@@ -23,7 +23,6 @@ struct text_rec {
     VTerm *parser;
     bool active, failed, alternate, spatial;
     th_line_source source;
-    uint32_t theme;
     struct backmux_recorder *recorder;
     th_writer *writer;
     th_style style;
@@ -46,6 +45,8 @@ struct backmux_recorder {
     void *calls_ctx;
     struct backmux_screen *screen;
     bool pty, split_output;
+    th_theme initial_theme;
+    uint32_t theme_id; /* shared by both line streams, zero before the first edit */
     th_state *state;        /* an empty screen of the terminal's size: what a screen span in the archive starts from */
     int rows, cols;
     struct th_rec *moves;   /* record_moves.c: the screen as terminal moves, in NAME.th5; NULL when it failed */

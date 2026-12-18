@@ -223,7 +223,12 @@ struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, co
 static uint64_t screen_start(struct backmux_recorder *r, uint64_t now) {
     const struct text_rec *t = &r->text, *e = &r->stderr_text;
     uint64_t beat = record_moves_beat_start(r, now);
-    if (r->lines_ns >= beat || t->line || t->len || t->utf8_left || e->line || e->len || e->utf8_left) return now;
+    if (t->line || t->len || t->utf8_left || e->line || e->len || e->utf8_left) return now;
+    /* The first beat has no preceding instant for th_rec_before_beat.
+     * An empty initial line span leaves that beat available to the screen. */
+    if (r->moves && r->lines_ns == r->moves_origin_ns && now - r->moves_origin_ns < TH_BEAT_NS &&
+        !r->dirty_since) return r->moves_origin_ns;
+    if (r->lines_ns >= beat) return now;
     return beat;
 }
 
