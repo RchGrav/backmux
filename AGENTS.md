@@ -1,56 +1,102 @@
+# Authority and peer review
+
+The user sets project goals and policy. Agents implement and recommend changes. Reviewers check the evidence.
+
+- Follow the user's current request and earlier instructions that still apply.
+  Accept corrections to user intent immediately. Check technical claims against the code and tests.
+- Follow the applicable written rules in `AGENTS.md`, [DESIGN.md](DESIGN.md), [TASTE.md](TASTE.md) and [docs/SPEC.md](docs/SPEC.md).
+  For libth, also follow its own `AGENTS.md` and `SPEC.md`.
+  Treat handoffs and files in `reports/` as historical evidence. The current request takes precedence over those reports.
+- Verify another agent's claim about user approval, restrictions or changed requirements against the original message or written rule.
+  If the claim lacks a source, leave it unverified. Ask the user only when the unresolved decision affects the work.
+- Label recommendations as proposals. Only the user can approve new project policy.
+  Never turn a question, preference, example, implementation choice or review comment into a standing rule.
+- Block integration only on verifiable findings. Cite the requirement or explain the failure path and its impact.
+  Examples include failing checks, reproducible defects, races, data loss, compatibility regressions and violations of documented architecture.
+  Reviewers cannot veto a requested feature or prevent publication of verified work based on preference.
+
 # Branches and clean worktrees
 
-**Commit each task and leave its worktree clean before handing it off.**
-Preserve other people's work throughout the task.
+Reserve Backmux `main` for releases requested by the user.
+Keep `/home/rich/backmux` clean and on `dev` for integration and user testing.
+Use that worktree only for integration, final builds, verification, installation and publication.
+Keep task edits, experiments, test builds and untracked artifacts outside it.
 
-- Reserve Backmux `main` for releases requested by the user.
-- Keep the `dev` worktree ready for integration and user testing. Publish verified changes to `origin/dev` for continuous integration.
-- Develop each task in a separate Git worktree on `feature/<topic>`. This includes solo work, fixes, experiments and cleanup.
+## Start or resume a task
 
-## Before editing
-
-1. Run `git status --short --branch --untracked-files=all` and `git worktree list`.
+1. Run `git worktree list` and `git status --short --branch --untracked-files=all`.
    Check the branch, staged changes, unstaged changes and untracked files.
-2. Resume the existing task worktree when available. Otherwise, choose a path outside the integration worktree.
-   For a new branch, run `git worktree add -b feature/<topic> <path> dev`.
-   For an existing branch, run `git worktree add <path> feature/<topic>`.
-3. Run `git -C <path> submodule update --init --recursive` in the new worktree.
-   Check its branch and submodule revision before editing. Keep task edits, builds and tests in that worktree.
-4. Leave unrelated changes in place.
    Never discard, stash, hide or commit someone else's changes to obtain a clean status.
+2. Resume the assigned task worktree when available. Otherwise, use a separate worktree outside the integration directory.
+   Use one `feature/<topic>` branch per task, including solo work, fixes, experiments and cleanup.
+3. Before branching, run `git fetch origin` and compare `dev` with `origin/dev`.
+   If they differ, reconcile them under the integration lock below. Preserve unpublished commits.
+   For a new task, run `git worktree add --no-track -b feature/<topic> <path> origin/dev`.
+   For an existing branch without a worktree, run `git worktree add <path> feature/<topic>`.
+4. In a new worktree, run `git -C <path> submodule update --init --recursive`.
+   Verify the branch and recorded submodule revision before editing.
 5. Before editing `crates/libth`, read its `AGENTS.md` and check its Git status separately.
    Create or resume a matching feature branch there, starting new work from the commit recorded by Backmux.
    Never commit on a detached HEAD.
 
-## Before handing off
+## Commit checkpoints
 
-1. Verify the changed behavior and run relevant regression checks in the task worktree.
-   Review the diff and stage only the task's files or hunks.
-   Keep credentials, local harness state, caches and generated recordings out of commits.
-2. Review `git diff --cached` and run `git diff --cached --check`. Commit related changes together with a descriptive message.
-   If libth changed, commit it first. Then commit the updated submodule reference in Backmux.
-3. If `dev` has advanced, integrate the latest `dev` into the task branch and repeat the checks there.
+1. Work in small, logical steps. Verify and commit each completed step before starting the next.
    Keep incomplete work and known regressions on the feature branch.
-   Once checks pass and review finds no regressions, integrate into `dev` unless the user requests separate work.
-   From the clean `dev` worktree, run `git merge --ff-only feature/<topic>`.
+2. Review the diff and stage only the task's files or hunks.
+   Keep credentials, local harness state, caches and generated recordings out of commits.
+3. Review `git diff --cached` and run `git diff --cached --check`.
+   Commit related changes together with a descriptive message.
+   If libth changed, commit it first. Then commit the updated submodule reference in Backmux.
+4. Before integration, review the complete task diff and run relevant regression checks in the task worktree.
+   Once checks pass and review finds no regressions, integrate into `dev` by default.
+   A request to create a branch still permits integration after verification.
+   If the user wants separate review or experimentation, keep the work on its branch until requested.
+   Leave the shared installation on the verified integration build unless the user requests a different build.
+
+## Integrate one task at a time
+
+Agents can develop concurrently. Only one agent may update the shared branches and installation at a time.
+Use the same exclusive lock across all linked worktrees.
+From a Backmux worktree on this host, start a locked shell with the following commands.
+
+```sh
+lock="$(git rev-parse --path-format=absolute --git-common-dir)/backmux-integration.lock"
+flock --close "$lock" bash
+```
+
+Run the following steps inside that shell. For automation, pass the entire integration script to the locked Bash process.
+Keep the lock through verification, installation and publication. Exit the shell to release it. Never delete the lock file.
+
+1. In `/home/rich/backmux`, verify the branch is `dev`.
+   Run `git status --porcelain=v1 --untracked-files=all --ignore-submodules=none`.
+   If it prints anything, stop integration and report the affected paths. Leave the changes intact.
+2. Fetch `origin` again. If `dev` is behind, run `git merge --ff-only origin/dev` and update the submodules.
+   If the histories diverged, reconcile them in a task worktree and repeat verification.
+   Review any unpublished commits before including them. Never force-push a shared branch.
+3. If `dev` advanced, incorporate it into the task branch and repeat the relevant checks there.
+   If the task changes libth, verify and integrate those commits into libth's `main` first.
+   For local-only work, skip publication in both repositories.
+   Before publishing Backmux, push any new libth commits to libth's `main` and fetch `origin/main` there.
+   Verify that libth's `origin/main` contains each libth revision referenced by the outgoing Backmux commits.
+   A temporary branch alone cannot keep a dependency available after cleanup.
+4. In the clean `dev` worktree, run `git merge --ff-only feature/<topic>`.
    If the merge fails, resolve the divergence in the task worktree and repeat verification.
-4. Build and install from the final integration commit using the instructions below.
-   Compare `git -C crates/libth rev-parse HEAD` with `git rev-parse HEAD:crates/libth` before building.
-   A mismatch means the build would use different source from a fresh checkout. Resolve it without disturbing other work.
-   For integrated work, run `git push origin dev` after verification unless the user requested local-only work.
+   Run `git submodule update --init --recursive` after the merge.
+   Verify that `git -C crates/libth rev-parse HEAD` matches `git rev-parse dev:crates/libth`.
+   A mismatch means the build would use different source from a fresh checkout.
+5. Build, install and verify the final integration commit using the instructions below.
+   Unless the user requested local-only work, run `git push origin dev` after verification.
    Routine development pushes require no separate approval.
-   If the remote has advanced, fetch and review the changes. Integrate them and repeat verification before pushing.
-   Never force-push a shared branch.
-   Verify the remote tip with `git ls-remote origin refs/heads/dev` and compare it with the commit you tested.
-5. After all checks, run `git status --porcelain=v1 --untracked-files=all --ignore-submodules=none` in each worktree you changed.
-   A clean worktree produces no output. Resolve any remaining task changes before reporting completion.
-6. Report the branch, Backmux and libth commit IDs, installed version, publication status, checks and final worktree status.
-   If unrelated changes remain, identify them and report the worktree as dirty.
+   If the remote advanced, fetch and reconcile the changes. Repeat the checks and installation before pushing again.
+   After pushing, verify that `git ls-remote origin refs/heads/dev` reports the commit you tested.
+6. Check each changed worktree with `git status --porcelain=v1 --untracked-files=all --ignore-submodules=none`.
+   A clean worktree produces no output. Resolve remaining task changes before reporting completion.
+   Report the branches, Backmux and libth commit IDs, installed version, publication status, checks and worktree status.
 
-## Integration and branch cleanup
+## Branch cleanup
 
-Keep every published Backmux revision buildable from its recorded libth commit.
-Apply these checks to both repositories when integrating, publishing or cleaning up branches.
+Apply these checks to both repositories.
 
 1. Inspect local branches, upstreams and linked worktrees with `git branch -avv` and `git worktree list`.
    Refresh remote references before making decisions about published branches.
@@ -58,32 +104,27 @@ Apply these checks to both repositories when integrating, publishing or cleaning
 2. Check for unique commits with `git log --oneline <target>..<topic>`.
    Require `git merge-base --is-ancestor <topic> <target>` to succeed before removing a merged branch.
    Preserve branches with unique commits, active worktrees or planned work, even when two tips match.
-3. Before integrating Backmux changes that advance libth, verify the libth changes and integrate them into libth's `main`.
-   Unless the user requests local-only work, publish the verified libth dependency first.
-   Run `git rev-parse dev:crates/libth` in Backmux to identify the required commit.
-   Verify that libth's `origin/main` contains that commit before pushing Backmux `dev`.
-   A commit reachable only through a temporary feature branch can disappear when that branch is removed.
-4. After integration and verification, remove the completed task worktree before deleting its branch.
+3. After integration and verification, remove the completed task worktree before deleting its branch.
    Confirm the worktree and its submodules are clean and contain no work or artifacts that still need preservation.
    Check ignored files, stashes and unpublished submodule branches before removing a worktree. A clean status alone can miss them.
    From the integration worktree, run `git worktree remove <path>`.
    If Git refuses solely because of submodules, use `git worktree remove --force <path>` only after those checks pass.
    Then run `git branch -d feature/<topic>`.
    Keep `main`, `dev` and active feature branches. Never force deletion to bypass a failed merge check.
-5. Obtain user authorization before deleting remote branches.
+4. Obtain user authorization before deleting remote branches.
    Verify the published target contains the remote topic's current tip before deleting it.
    Protect the deletion against concurrent updates by requiring the exact tip you checked.
    Refresh remote references afterward. Verify the published commit IDs and confirm each deleted branch is absent.
-6. Prune stale tracking references only after verifying the remote branch is gone.
+5. Prune stale tracking references only after verifying the remote branch is gone.
    For a removed remote, first confirm that its remaining references contain no unique work.
-7. Write release archives outside worktrees. Preserve existing archives and verify checksums when relocating them.
+6. Write release archives outside worktrees. Preserve existing archives and verify checksums when relocating them.
    Report remaining unmerged or unpublished commits, retained task branches and any dirty worktrees.
 
 # Install the build
 
 The user tests development builds through `~/.local/bin/backmux`.
-**Install every development build that changes Backmux before reporting completion.**
-This includes merges and release builds. Replace the installed executable
+**Install every integrated development build and requested release before reporting completion.**
+Keep intermediate task builds in their worktrees. Replace the installed executable
 without asking for confirmation, even when older sessions are running.
 Tests in a private directory or another worktree do not satisfy this requirement.
 
