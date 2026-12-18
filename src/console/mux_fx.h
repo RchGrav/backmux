@@ -7,6 +7,7 @@
 
 #include "backmux/types.h"
 #include "fx.h"
+#include "mux_map.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -16,7 +17,7 @@ struct mux;
 struct pane;
 struct comp_want;
 
-#define MUX_FX_SLOTS 8
+#define MUX_FX_SLOTS (MUX_VIEW_CELLS + 1) /* one per quad plus a closing pane */
 #define MUX_FX_PREVIEW_SLOT MUX_FX_SLOTS
 /* The preview and persistent screen layers span all visible panes. */
 #define MUX_FX_WORLD_SLOT (MUX_FX_PREVIEW_SLOT + 1)
@@ -40,6 +41,7 @@ struct mux_fx_slot {
     enum fx_kind kind;
     enum mux_fx_role role;
     char pane_id[ID_STR_LEN]; /* pane targeted, or "" for closed-pane rect / screen */
+    bool hidden;
     bool fixed_rect;          /* true: use rect_* (closed pane) rather than live pane geometry */
     int rect_row, rect_col, rect_rows, rect_cols;
     int64_t real_anchor;

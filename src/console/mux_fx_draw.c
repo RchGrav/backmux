@@ -27,7 +27,7 @@ static struct pane *find_pane_by_id(const struct mux *m, const char *pane_id) {
     if (!pane_id || !pane_id[0]) return NULL;
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
-        if (p && !p->ended && !strcmp(p->id, pane_id)) return p->visible ? p : NULL;
+        if (p && !p->ended && !strcmp(p->id, pane_id)) return p;
     }
     return NULL;
 }
@@ -77,7 +77,7 @@ static const float *layer_depth(struct mux *m, bool local, int r, int c, int row
         const struct mux_fx_slot *s = &f->slots[k];
         if (s->role != MUX_FX_PANE || !fx_is_water(s->kind)) continue;
         struct pane *p = find_pane_by_id(m, s->pane_id);
-        if (!p || p->row < 0 || p->col < 0 || p->row + p->rows > rows || p->col + p->cols > cols) continue;
+        if (!p || !p->visible || p->row < 0 || p->col < 0 || p->row + p->rows > rows || p->col + p->cols > cols) continue;
         const float *pool = fx_view_depth(s->fx, p->rows, p->cols);
         if (!pool) continue;
         if (!buf) {
@@ -128,7 +128,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
                     struct mux_fx_slot *layer = &f->slots[k];
                     if (layer->role != MUX_FX_PANE || !fx_is_water(layer->kind) || layer->kind == s->kind) continue;
                     struct pane *p = find_pane_by_id(m, layer->pane_id);
-                    if (!p || p->cols <= 0 || p->rows <= 0) continue;
+                    if (!p || !p->visible || p->cols <= 0 || p->rows <= 0) continue;
                     areas[nareas++] = (struct fx_rain_area){p->row, p->col, p->rows, p->cols,
                                                             layer->kind == FX_OCEAN ? layer->fx : NULL};
                 }
@@ -142,7 +142,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             r0 = s->rect_row, c0 = s->rect_col, rows = s->rect_rows, cols = s->rect_cols;
         } else {
             struct pane *p = find_pane_by_id(m, s->pane_id);
-            if (!p) {
+            if (!p || !p->visible) {
                 mux_fx_slot_clear(s);
                 return;
             }
@@ -280,14 +280,31 @@ void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
      * a selection. Copying still reads the pane's unmodified snapshot. */
     struct backmux_snapshot terminal = {0};
     bool local = false;
-    for (int i = 0; i < MUX_FX_SLOTS; i++) local |= f->slots[i].role == MUX_FX_PANE && !mux_fx_rain_on_sea(f, &f->slots[i]);
+    // A zoom or window change can hide a live pane. Stop its clock
+    // until the pane returns. Only release it when the pane is gone.
+    for (int i = 0; i < MUX_FX_SLOTS; i++) {
+        struct mux_fx_slot *s = &f->slots[i];
+        if (s->role != MUX_FX_PANE) continue;
+        struct pane *p = find_pane_by_id(m, s->pane_id);
+        if (!p) {
+            mux_fx_slot_clear(s);
+            continue;
+        }
+        bool hidden = !p->visible || p->rows <= 0 || p->cols <= 0;
+        if (s->hidden != hidden) {
+            s->virt_anchor = mux_fx_virt_now(s, m->now);
+            s->real_anchor = m->now;
+            s->hidden = hidden;
+        }
+        local |= !hidden && !mux_fx_rain_on_sea(f, s);
+    }
     if ((f->world->fx || local) && !take_or_clear(m, f->slots, MUX_FX_TOTAL, true, &terminal)) return;
     if (f->world->fx) apply_slot(m, f->world, true, want, &terminal, NULL);
     if (local) {
         const struct backmux_snapshot *back = &terminal;
         if (f->world->fx && take_or_clear(m, f->slots, MUX_FX_SLOTS, true, &frame)) back = &frame;
         for (int i = 0; i < MUX_FX_SLOTS; i++)
-            if (f->slots[i].role == MUX_FX_PANE && !mux_fx_rain_on_sea(f, &f->slots[i]))
+            if (!f->slots[i].hidden && f->slots[i].role == MUX_FX_PANE && !mux_fx_rain_on_sea(f, &f->slots[i]))
                 apply_slot(m, &f->slots[i], true, want, back, back == &terminal ? NULL : &terminal);
         if (back == &frame) free(frame.cells);
     }

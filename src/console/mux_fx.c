@@ -22,6 +22,7 @@ static void prepare_exit_stdin(void) {
 }
 
 int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now) {
+    if (s->hidden) return s->virt_anchor;
     int64_t dt = real_now - s->real_anchor;
     if (dt < 0) dt = 0;
     return s->virt_anchor + dt * g_motion_percent / 100;
@@ -415,7 +416,7 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save) {
 bool mux_fx_has_water_scene(const struct mux *m, bool rain_only) {
     if (!m || !m->fx) return false;
     for (int i = 0; i < MUX_FX_TOTAL; i++)
-        if (m->fx->slots[i].fx && (m->fx->slots[i].kind == FX_STORM ||
+        if (m->fx->slots[i].fx && !m->fx->slots[i].hidden && (m->fx->slots[i].kind == FX_STORM ||
                                   (!rain_only && m->fx->slots[i].kind == FX_OCEAN))) return true;
     return false;
 }
@@ -495,7 +496,7 @@ bool mux_fx_keeps_mux(const struct mux *m) {
 }
 
 static int64_t slot_due(const struct mux_fx_slot *s, int64_t now) {
-    if (!s->fx) return -1;
+    if (!s->fx || s->hidden) return -1;
     int64_t due = fx_due_in(s->fx, mux_fx_virt_now(s, now));
     if (due > 0) {
         due = (due * 100 + g_motion_percent - 1) / g_motion_percent;

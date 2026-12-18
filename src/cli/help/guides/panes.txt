@@ -84,7 +84,8 @@ starts move mode. Use the arrows until Enter, Esc or another key ends
 the mode. Ctrl-Space 1-9 shows the numbered pane in the current zone.
 
 Ctrl-Space z zooms the active process or shell. Zoom follows selection.
-Resizing the terminal keeps the zoomed pane in view.
+Resizing the terminal keeps the zoomed pane in view. Effects on hidden
+panes pause until you return to the split.
 
 Ctrl-Space Z opens the zoom bar to show more or fewer panes. Left and
 Right change the width. Up and Down change the height. Changing the

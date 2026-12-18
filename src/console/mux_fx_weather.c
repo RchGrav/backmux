@@ -76,7 +76,7 @@ int64_t mux_fx_weather_due(const struct mux *m) {
     bool visible = f->fx_enabled && f->fx_weather;
     bool manual = f->scene->fx || f->world->role == MUX_FX_SCENE;
     if (!manual && f->fx_enabled)
-        for (int i = 0; i < MUX_FX_SLOTS; i++) manual |= f->slots[i].role == MUX_FX_PANE;
+        for (int i = 0; i < MUX_FX_SLOTS; i++) manual |= f->slots[i].role == MUX_FX_PANE && !f->slots[i].hidden;
     if (!visible && !manual && !f->monitoring && m->fl != FL_WEATHER) return -1;
     if (!f->sky_at) return 0;
     int64_t interval = visible || f->details.unread || m->fl == FL_WEATHER ? SKY_TICK_MS : 60000;
