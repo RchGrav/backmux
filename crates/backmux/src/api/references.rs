@@ -10,6 +10,15 @@ use th::search::Hit;
 #[serde(try_from = "String", into = "String")]
 pub struct ProcessRef(String);
 
+/// A name or ID resolves the current process record. An execution
+/// reference also requires the selected store and launch to match.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ProcessTarget {
+    Process(String),
+    Execution(super::ExecutionRef),
+}
+
 impl ProcessRef {
     pub fn id(&self) -> &str {
         &self.0

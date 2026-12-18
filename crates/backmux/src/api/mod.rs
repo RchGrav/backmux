@@ -92,7 +92,7 @@ pub use recording::{
 pub use records::{
     install_layout_list, install_layout_reader, LayoutEntry, LayoutList, LayoutReader,
 };
-pub use references::{OccurrenceRef, ProcessRef, RunRef, SessionRef};
+pub use references::{OccurrenceRef, ProcessRef, ProcessTarget, RunRef, SessionRef};
 pub use remote_agent::{install_transport_resolver, TransportResolver};
 pub use removal::{Removal, RemovalReceipt, RemovedRecord};
 pub use reply::Reply;

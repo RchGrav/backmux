@@ -115,12 +115,13 @@ def replaced_execution(host):
         result = host.action("script.run", source=method+'(target=inputs["job"])',
                              inputs={"job": wanted})["data"]["value"]
         assert result == reply["data"], result
-        for ref in (started["execution"], dict(wanted, store="f" * 16)):
+        for ref, code in [(started["execution"], "run_changed"),
+                          (dict(wanted, store="f" * 16), "store_changed")]:
             stale = host.action(method, target=ref, expect="error")
-            assert stale["error"]["code"] == "run_changed" and "SECOND" not in str(stale), stale
+            assert stale["error"]["code"] == code and "SECOND" not in str(stale), stale
             stale = host.action("script.run", source=method+'(target=inputs["job"])',
                                 inputs={"job": ref}, expect="error")
-            assert stale["error"]["code"] == "run_changed" and "SECOND" not in str(stale), stale
+            assert stale["error"]["code"] == code and "SECOND" not in str(stale), stale
         host.invalid(action=method, arguments={"target": {"process": target}})
         bad = host.action(method, target=dict(wanted, id="bad"), expect="error")
         assert bad["error"]["code"] == "invalid_target", bad

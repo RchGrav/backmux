@@ -27,7 +27,7 @@ def peer_reads(client, env):
     for method in ("logs.read", "logs.search"):
         stale = action(method, machine="box", target=dict(data["execution"], store=local["store"]),
                        expect="error")
-        assert stale["error"]["code"] == "run_changed" and "owner\n" not in str(stale), stale
+        assert stale["error"]["code"] == "store_changed" and "owner\n" not in str(stale), stale
     job = action("logs.read", target="samejob@box", background=True, expect="accepted")
     assert client.follow(job["data"]["id"]) == remote
     page = action("logs.search", target="samejob@box", query="owner")["data"]

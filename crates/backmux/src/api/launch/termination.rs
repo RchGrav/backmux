@@ -1,6 +1,6 @@
 //! Resolve once, then send a store and execution identity to the native worker.
 use super::*;
-use crate::api::{process::error, ExecutionId, ProcessObservation};
+use crate::api::{ExecutionId, ProcessObservation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(i32)]
@@ -27,12 +27,7 @@ impl Termination {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum TerminationTarget {
-    Process(String),
-    Execution(ExecutionRef),
-}
+pub use crate::api::ProcessTarget as TerminationTarget;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -171,24 +166,7 @@ impl Runner<'_> {
             }
             TerminationTarget::Execution(wanted) => wanted,
         };
-        self.authorize_process(verb, wanted.process.id())?;
-        let source = self
-            .local_processes(wanted.process.id())
-            .ok_or_else(|| Reply::fail("unavailable", "No local process source.", phase))?;
-        let (dir, system) = self.process_scope(source, &wanted.store)?;
-        if source.store_id(&dir).map_err(error)? != wanted.store {
-            let mut err = Reply::fail(
-                "store_changed",
-                "The execution belongs to a different process store.",
-                phase,
-            );
-            err.body["error"]["cli_status"] = json!(5);
-            return Err(err);
-        }
-        let record = source
-            .read(&dir, wanted.process.id())
-            .map_err(error)?
-            .observed;
+        let (record, system) = self.execution_record(verb, phase, wanted)?;
         if record.execution.as_ref() != Some(wanted) {
             return Err(changed(phase, wanted));
         }
