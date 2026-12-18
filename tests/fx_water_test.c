@@ -410,17 +410,40 @@ static void conserved_rain(struct backmux_snapshot in) {
     fx_free(f);
 }
 
-static void spaces_between_words(struct backmux_snapshot in) {
-    struct fx *f = fx_new(FX_STORM, 123);
-    fx_start(f, 0);
-    for (int i = 1; i < COLS - 1; i += 3) in.cells[3 * COLS + i].ch = 'a';
-    for (int tick = 0; tick < 240; tick++) {
-        struct backmux_snapshot out = draw(f, in, tick);
-        for (int i = 1; i < COLS - 2; i++)
-            assert(out.cells[3 * COLS + i].ch == in.cells[3 * COLS + i].ch);
-        free(out.cells);
+/* Compare the same animation over open space and gaps in Braille art and text. */
+static void particles_between_words(enum fx_kind kind) {
+    struct backmux_cell blank[ROWS * COLS], text[ROWS * COLS];
+    const uint32_t pattern[] = {0x28ff, ' ', 0x28ff, 'A', ' ', ' ', 'B', 'C'};
+    for (int i = 0; i < ROWS * COLS; i++) {
+        blank[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_BG_DEFAULT};
+        text[i] = blank[i];
+        text[i].ch = pattern[i % 8];
     }
-    for (int i = 1; i < COLS - 1; i += 3) in.cells[3 * COLS + i].ch = ' ';
+    struct backmux_snapshot empty = {.rows = ROWS, .cols = COLS, .cells = blank};
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = text};
+    struct fx *f = fx_new(kind, 77);
+    fx_start(f, 0);
+    bool art = false, words = false;
+    for (int t = 0; t < 180; t++) {
+        struct backmux_snapshot sky = draw(f, empty, t);
+        struct backmux_snapshot frame = draw(f, in, t);
+        for (int i = 0; i < ROWS * COLS; i++) {
+            const struct backmux_cell *c = &frame.cells[i], *open = &sky.cells[i];
+            if (text[i].ch != ' ') {
+                assert(c->ch == text[i].ch);
+                continue;
+            }
+            assert(c->ch == open->ch);
+            assert(c->flags == open->flags && !memcmp(c->bg, open->bg, 3));
+            if (open->ch != ' ') {
+                art |= i % 8 == 1;
+                words |= i % 8 == 4 || i % 8 == 5;
+            }
+        }
+        free(frame.cells);
+        free(sky.cells);
+    }
+    assert(art && words);
     fx_free(f);
 }
 
@@ -432,7 +455,8 @@ void test_storm_water(void) {
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
-    spaces_between_words(in);
+    const enum fx_kind particles[] = {FX_STORM, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_FOG, FX_BREEZE};
+    for (size_t i = 0; i < sizeof(particles) / sizeof(particles[0]); i++) particles_between_words(particles[i]);
     conserved_rain(in);
     background_behind_text(FX_FOG);
     background_behind_text(FX_SUN);
@@ -448,7 +472,9 @@ void test_storm_water(void) {
     cells[9 * COLS + 24].ch = ' ';
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
+    cells[9 * COLS + 18].ch = 'X'; /* The full water cell between X and x must remain solid. */
     submerged(in);
+    cells[9 * COLS + 18].ch = ' ';
     full_pool(in);
     assert(cells[9 * COLS + 21].attrs == BACKMUX_ATTR_REVERSE);
     assert(cells[9 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT);

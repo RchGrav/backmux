@@ -214,20 +214,13 @@ static void weather_background(struct fx *f, const struct backmux_snapshot *in,
     bg->pool_depth = NULL;
 }
 
-/* Keep particles out of program text and the spaces between words.
- * A change in lighting alone must never discard the painted background. */
+/* A blank cell can show the effect even between adjacent words. */
 static void preserve_glyphs(const struct backmux_snapshot *in, struct backmux_snapshot *out) {
     for (size_t i = 0; i < (size_t)out->rows * out->cols; i++) {
         const struct backmux_cell *src = &in->cells[i];
         struct backmux_cell *dst = &out->cells[i];
-        if (src->ch == dst->ch) continue;
-        if (!fx_has_text(src) && src->width && !(src->attrs & BACKMUX_ATTR_CONCEAL)) {
-            size_t x = i % out->cols;
-            bool left = x && (fx_has_text(src - 1) || (x > 1 && fx_has_text(src - 2)));
-            bool right = x + 1 < out->cols && (fx_has_text(src + 1) || (x + 2 < out->cols && fx_has_text(src + 2)));
-            if (!left || !right) continue;
-        }
-        *dst = *src;
+        if (src->ch != dst->ch && (fx_has_text(src) || !src->width || (src->attrs & BACKMUX_ATTR_CONCEAL)))
+            *dst = *src;
     }
 }
 
