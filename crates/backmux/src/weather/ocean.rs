@@ -27,6 +27,8 @@ pub(super) struct Island {
     cast: u32,
     pub lure: Option<(f32, f32)>,
     tug: u32,
+    nibble: u8,
+    pull_side: f32,
     shoreline: f32,
     beach_row: i32,
     pub visitor: bool,
@@ -137,7 +139,11 @@ impl Island {
         let resting = self.routine.advance(self.cast == 379, active && !rescue);
         let fishing = active && !resting && !rescue;
         self.cast = if fishing { (self.cast + 1) % 380 } else { 0 };
-        let pull = self.tug > 0;
+        if !fishing || self.cast < 52 || self.cast > 332 {
+            self.nibble = 0;
+        }
+        self.nibble = self.nibble.saturating_sub(1);
+        let pull = self.tug > 0 || (20..=28).contains(&self.nibble);
         let cast = self.cast as f32;
         let out = ((cast - 12.) / 40.).clamp(0., 1.);
         let reel = ((380. - cast) / 48.).min(1.);
@@ -241,10 +247,16 @@ impl Island {
             return;
         };
         let sub = (depth * 0.48).min(11.) + (p.tick as f32 * 0.07).sin();
-        let end = (
+        let mut end = (
             tip.0 + (tx - tip.0) * length + 16. * out * (1. - out),
             tip.1 + length * (surface + sub - tip.1) - 27. * out * (1. - out),
         );
+        if self.nibble > 0 {
+            let age = f32::from(36 - self.nibble);
+            let twitch = (-0.087 * age).exp() * (age * 0.45).sin();
+            end.0 += self.pull_side * 3.5 * twitch;
+            end.1 += 2. * twitch;
+        }
         let start = if length == 1. {
             (tx, (top + 15) as f32)
         } else {
@@ -270,7 +282,18 @@ impl Island {
         }
     }
 
+    // One fish at a time. The octopus can still pull the line away.
+    pub(super) fn bite(&mut self, side: f32) -> bool {
+        if self.nibble != 0 || self.visitor || !(82..280).contains(&self.cast) {
+            return false;
+        }
+        self.nibble = 36;
+        self.pull_side = side;
+        true
+    }
+
     pub(super) fn tug(&mut self) {
+        self.nibble = 0;
         self.tug = 34;
         self.cast = 332;
         self.visitor = true;
@@ -285,4 +308,35 @@ fn island_color_map_covers_only_the_original_ink() {
             assert_eq!(ch == '⠀', *key == b'.');
         }
     }
+}
+
+#[test]
+fn a_minnow_approaches_the_hook_and_tugs_the_line_before_retreating() {
+    use super::aquatic::Fish;
+    let mut p = Pool::default();
+    let mask = [0; 64 * 24];
+    bm_pool_ocean(&mut p);
+    for _ in 0..90 {
+        p.step(128, 24, &mask);
+    }
+    let (x, y) = p.fishing_spot().unwrap();
+    p.fish = vec![Fish {
+        x: x - 5., y, dx: 1., speed: 0.25, cooldown: 60, ..Fish::default()
+    }];
+    let mut bit = false;
+    let mut bent = false;
+    for _ in 0..100 {
+        p.step(128, 24, &mask);
+        if p.ocean.as_ref().unwrap().nibble == 36 {
+            assert!(!bit);
+            assert!(p.fish[0].dx < 0.);
+            assert!(p.bubbles.len() >= 2);
+            bit = true;
+        }
+        if let Some((tip, _)) = p.fishing_spot() {
+            bent |= (tip - x).abs() > 1.;
+        }
+    }
+    assert!(bit && bent);
+    assert_eq!(p.ocean.as_ref().unwrap().nibble, 0);
 }

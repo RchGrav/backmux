@@ -214,11 +214,29 @@ impl Pool {
             }
 
             if let Some((x, y)) = self.fishing_spot() {
-                let d = (x - f.x).hypot(y - f.y);
-                if d < 44. && d > 0.1 {
-                    let sign = if d < 4. { -0.23 } else { 0.12 };
-                    ax += sign * (x - f.x) / d;
-                    ay += sign * (y - f.y) / d;
+                let (rx, ry) = (x - f.x, y - f.y);
+                let d = rx.hypot(ry);
+                if d < 44. && d > 0.1 && !self.draining {
+                    // Slow on approach. Only a fish facing the bait can
+                    // take a nip. Its retreat pulls the line sideways.
+                    let facing = f.dx * rx + f.dy * ry > 0.;
+                    let side = if rx > 0. { -1. } else { 1. };
+                    if facing && d < 2.8 && self.ocean.as_mut().is_some_and(|o| o.bite(side)) {
+                        self.spawn_bubble(f.x, f.y - 1.);
+                        self.spawn_bubble(f.x + side * 2., f.y);
+                        f.dx = side;
+                        f.dy = 0.3;
+                        f.speed = 0.76;
+                        f.cooldown = 32;
+                    } else if facing && d < 12. {
+                        let approach = (d / 12.).max(0.25);
+                        f.speed = f.speed.min(0.28 * approach);
+                        f.dx = f.dx * 0.72 + 0.28 * rx / d;
+                        f.dy = f.dy * 0.72 + 0.28 * ry / d;
+                    } else if d >= 12. {
+                        ax += 0.12 * rx / d;
+                        ay += 0.12 * ry / d;
+                    }
                 }
             }
             // Look ahead for solid text obstacles or pane edges.

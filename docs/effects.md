@@ -44,7 +44,8 @@ to pan. Esc holds the view and A resumes tracking. The camera holds still
 while draining. Panning needs at least 40 columns and 13 rows.
 
 The island needs at least 31 columns and 13 rows, with room for the palm above the water.
-With Inhabitants on, the angler casts and reels in. Fish investigate the lure.
+With Inhabitants on, the angler casts and reels in. A minnow approaching
+the lure can tug the line, release bubbles and dart away.
 After two casts the angler sets down the rod, paces, looks for ships and
 throws a bottle into the sea. He digs in the sand, dives to spear a passing
 fish, rests and returns to the rod. The bottle floats with the waves.
