@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.8
+
+### Agents and credentials
+
+- Choose a compatible provider in `/agent`. Add or replace a masked key in the picker and reuse it across compatible clients.
+- Inspect advertised client settings and eligible Models.dev routes. Check the provider and model before connecting.
+- Review the adapter source and version before downloading. Backmux reports an adapter connection separately from sign-in.
+- Use the offered sign-in method after a login expires. Adapters that support terminal authentication can reconnect after authorization.
+
+### Terminals, recordings and automation
+
+- Open playback paused with Ctrl-Space then comma. Check the direction and speed in the playback bar. Press Esc to return to live input.
+- Select text across scrollback and copy Unicode text from WSL to Windows.
+- Record the compositor on request and choose whether to include effects. Check the Effects menu for the weather display requirements.
+- Track project tasks and activity. Run Monty scripts with `backmux bmux script.run` and inspect available operations with `backmux bmux script.catalog`.
+
+### Installation
+
+Install the prebuilt release on Linux, macOS or inside WSL.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.8/install.sh | sh
+```
+
+To build from source, use the guided installer. It checks for Rust 1.98 or newer and asks before adding a compiler through rustup.
+
+```sh
+curl -fsSL https://github.com/RchGrav/backmux/releases/download/v0.6.8/install-source.sh | sh
+```
+
 ## 0.6.7
 
 The 0.6.6 build stopped before publication because bare `backmux mcp` accepted
