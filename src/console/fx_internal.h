@@ -75,7 +75,7 @@ struct fx {
     struct bm_outlet outlet;
     const struct bm_divider *lines;
     size_t line_count;
-    int flow_mode, drain_mode;
+    int flow_mode, drain_mode, aurora_mode;
     bool life_on;
     float level;                      /* fx_set_level, 0 to 1; 1 until set */
     float wind;                       /* fx_set_wind, -1 to 1 */
@@ -394,6 +394,9 @@ void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill);
 void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
                     struct backmux_snapshot *out, const float *glow, float flash, float fade);
 void fx_rainbow_paint(const struct fx *f, struct backmux_snapshot *out, bool has_water, float rain_rate, float fade);
+void fx_aurora_paint_sky(const struct fx *f, struct backmux_snapshot *out, const uint8_t *submerged, float t,
+                         float strength);
+const uint8_t *fx_storm_water_cover(const struct fx *f);
 
 int fx_dots_init(struct fx_dots *d, int rows, int cols);
 void fx_dots_free(struct fx_dots *d);

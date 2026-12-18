@@ -573,7 +573,6 @@ int main(void) {
     test_names();
     test_self_ending(FX_CRT_ON);
     test_self_ending(FX_DECRYPT);
-    test_self_ending(FX_AURORA);
     test_self_ending(FX_DUST);
     test_transition(FX_CRT_OFF, false);
     test_transition(FX_MELT, false);

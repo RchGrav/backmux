@@ -5,6 +5,7 @@
 //! smart floor drains, and aquatic inhabitants.
 use std::slice;
 
+mod alerts;
 mod aquatic;
 mod basin;
 mod cover;
@@ -98,6 +99,10 @@ pub struct Pool {
     life_enabled: bool,
     wind: f32,
     air: u8,
+    temp_c: f32,
+    temp_known: bool,
+    raining: bool,
+    ice_cover: f32,
     rng: u32,
     tick: u32,
 }
@@ -142,6 +147,10 @@ impl Default for Pool {
             life_enabled: true,
             wind: 0.,
             air: 0,
+            temp_c: 15.,
+            temp_known: false,
+            raining: false,
+            ice_cover: 0.,
             rng: 0x9e37_79b9,
             tick: 0,
         }
@@ -442,7 +451,8 @@ impl Pool {
         // 7. Park remaining airborne parcel volumes into `self.depth` for conservation.
         self.park_parcels(solid);
 
-        // 8. Nucleate cavitation micro-bubbles, advance rising bubbles & aquatic life.
+        // 8. Thermal surface freeze/thaw/evaporation, cavitation micro-bubbles, bubbles & life.
+        self.step_thermal(solid);
         self.step_cavitation(solid);
         self.advance_bubbles(solid);
         self.advance_aquatic(solid);
@@ -478,6 +488,15 @@ extern "C" fn bm_pool_configure(
     pool.life_enabled = life;
     pool.wind = wind.clamp(-1.5, 1.5);
     pool.air = air.clamp(0, 255) as u8;
+}
+
+#[no_mangle]
+extern "C" fn bm_pool_set_thermal(pool: &mut Pool, temp_c: f32, temp_known: bool, raining: bool) {
+    if temp_c.is_finite() {
+        pool.temp_c = temp_c.clamp(-85.0, 65.0);
+    }
+    pool.temp_known = temp_known;
+    pool.raining = raining;
 }
 
 #[no_mangle]

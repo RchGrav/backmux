@@ -7,10 +7,16 @@ enum bm_air { BM_NORMAL, BM_FOG, BM_HAZE, BM_SMOKE, BM_DUST_AIR, BM_HEAT, BM_COL
               BM_ICE, BM_SLEET, BM_TORNADO, BM_HURRICANE, BM_TROPICAL, BM_WIND };
 enum bm_flow_mode { BM_FLOW_ZONE = 0, BM_FLOW_PANE = 1, BM_FLOW_POROUS = 2 };
 enum bm_drain_mode { BM_DRAIN_MANUAL = 0, BM_DRAIN_OVERFLOW = 1, BM_DRAIN_OPEN = 2 };
+enum bm_aurora_mode { BM_AURORA_AUTO = 0, BM_AURORA_ON = 1, BM_AURORA_OFF = 2 };
+enum bm_alert_level { BM_ALERT_NONE = 0, BM_ALERT_ADVISORY = 1, BM_ALERT_WATCH = 2, BM_ALERT_WARNING = 3 };
 
 struct bm_sky {
     float arc, daylight, cloud, wind, rain, latitude, sidereal, moon;
+    float temp_c, gust, aurora;
     uint8_t snow, thunder, source, air;
+    uint8_t temp_known, alert_level, pad[2];
+    char alert_event[40];
+    char alert_headline[96];
 };
 /* Borrow the configured coordinates for this call. Fetches run asynchronously. */
 struct bm_sky bm_local_sky(const char *location);
@@ -66,6 +72,7 @@ bool bm_pool_has_water(const struct bm_pool *);
 struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet);
 struct bm_pool *bm_pool_create(void);
 void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool life, float wind, int air);
+void bm_pool_set_thermal(struct bm_pool *, float temp_c, bool temp_known, bool raining);
 /* The solver borrows and updates the obstacle mask before each step. */
 void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count);
 void bm_pool_free(struct bm_pool *);

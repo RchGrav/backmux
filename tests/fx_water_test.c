@@ -255,7 +255,57 @@ static void water_conservation_budget(void) {
     fx_free(f);
 }
 
+static void persistent_horizontal_aurora(void) {
+    struct backmux_cell cells[ROWS * COLS];
+    for (int i = 0; i < ROWS * COLS; i++)
+        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
+    cells[2 * COLS + 10].ch = 'H';
+    cells[10 * COLS + 10].ch = 'F';
+    struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+
+    /* 1. Standalone aurora runs persistently across the horizontal upper sky until stopped. */
+    struct fx *a = fx_new(FX_AURORA, 91);
+    fx_start(a, 0);
+    for (int tick = 0; tick < 200; tick++) free(draw(a, in, tick).cells);
+    struct backmux_snapshot sky_frame = draw(a, in, 200);
+    assert(fx_phase(a) == FX_RUNNING);
+    assert(sky_frame.cells[2 * COLS + 10].ch == 'H' && sky_frame.cells[10 * COLS + 10].ch == 'F');
+    /* Upper sky is lit horizontally across left, middle, and right columns; lower floor stays unlit. */
+    assert(!(sky_frame.cells[2 * COLS + 4].flags & BACKMUX_CELL_BG_DEFAULT));
+    assert(!(sky_frame.cells[2 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT));
+    assert(!(sky_frame.cells[2 * COLS + 35].flags & BACKMUX_CELL_BG_DEFAULT));
+    assert(sky_frame.cells[10 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT);
+    free(sky_frame.cells);
+
+    fx_stop(a, 200 * FX_STEP_MS);
+    assert(fx_phase(a) == FX_ENDING);
+    for (int tick = 201; tick <= 250 && fx_phase(a) != FX_OFF; tick++) free(draw(a, in, tick).cells);
+    assert(fx_phase(a) == FX_OFF);
+    fx_free(a);
+
+    /* 2. Weather overlay: auto-lights horizontal aurora when sky.aurora > 0, suppressed when BM_AURORA_OFF. */
+    struct fx *w_auto = fx_new(FX_STORM, 91), *w_off = fx_new(FX_STORM, 91);
+    struct bm_sky aur_sky = {.daylight = 0.0f, .aurora = 0.85f, .latitude = 1.13f};
+    fx_world(w_auto, NULL, true);
+    fx_world(w_off, NULL, true);
+    fx_set_level(w_auto, 0.0f);
+    fx_set_level(w_off, 0.0f);
+    fx_set_sky(w_auto, aur_sky, NULL, 0);
+    fx_set_sky(w_off, aur_sky, NULL, 0);
+    fx_set_aurora_mode(w_auto, BM_AURORA_AUTO);
+    fx_set_aurora_mode(w_off, BM_AURORA_OFF);
+    fx_start(w_auto, 0);
+    fx_start(w_off, 0);
+    struct backmux_snapshot fa = draw(w_auto, in, 30), fo = draw(w_off, in, 30);
+    assert(fa.cells[2 * COLS + 20].bg[1] > fo.cells[2 * COLS + 20].bg[1] + 15);
+    free(fa.cells);
+    free(fo.cells);
+    fx_free(w_auto);
+    fx_free(w_off);
+}
+
 void test_storm_water(void) {
+    persistent_horizontal_aurora();
     water_conservation_budget();
     indexed_background_art();
     struct backmux_cell cells[ROWS * COLS];

@@ -104,6 +104,7 @@ static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_sna
     }
     obstacles(f, s, in);
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air);
+    bm_pool_set_thermal(s->pool, f->sky.temp_c, f->sky.temp_known != 0, f->level > 0.01f && !s->stopping);
     s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
     if (f->rows > 0 && f->cols > 0) {
         float x_scale = old_cols > 0 ? (float)f->cols / (float)old_cols : 1.0f;
@@ -133,6 +134,7 @@ static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_sna
 
 static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapshot *in, float density) {
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air);
+    bm_pool_set_thermal(s->pool, f->sky.temp_c, f->sky.temp_known != 0, density > 0.01f);
     obstacles(f, s, in);
     if (f->borders && f->flow_mode == BM_FLOW_PANE) {
         for (int i = 0; i < f->cols * f->rows; i++)
@@ -268,7 +270,7 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     if (s->rings.moving && (++s->wave_step % 4)) fx_rings_step(&s->rings, s->solid, f->cols, 1);
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
     float gust = (fx_noise3(0x77u, f->t * 0.35f, 0.0f, 0.0f) - 0.35f) * 1.4f;
-    gust *= 0.55f + 0.45f * s->surge;
+    gust *= 0.55f + 0.45f * s->surge + 0.45f * f->sky.gust;
     s->wind = f->wind_set ? f->wind * (1.3f + gust * 0.35f) : gust;
     s->drift += s->wind * 0.03f;
     float density = s->stopping ? 0.0f : fx_smoothstep(0.0f, BUILD_S, f->t) * f->level;
@@ -376,6 +378,12 @@ bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
     }
     if (state) *state = f->outlet;
     return true;
+}
+
+const uint8_t *fx_storm_water_cover(const struct fx *f) {
+    if (!f || !f->begun || f->ops != &fx_storm_ops) return NULL;
+    const struct storm *s = f->st;
+    return s ? s->water.cover : NULL;
 }
 
 const struct fx_ops fx_storm_ops = {

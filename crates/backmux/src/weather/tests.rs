@@ -452,3 +452,42 @@ fn cupped_glyph_retains_meniscus_and_cavity_glyph_nucleates_bubbles() {
     }
     assert!(saw_bubble, "submerged GLYPH_CAVITY should release cavitation bubbles");
 }
+
+#[test]
+fn thermal_freeze_thaw_and_evaporation_conserve_accounted_water() {
+    use super::waterfall::WFX_ICE;
+    let empty = vec![0_u8; 16 * 8];
+    let mut p = Pool::default();
+    p.step(32, 8, &empty);
+    for x in 0..32 {
+        p.add(7, x, 3.0);
+    }
+    p.step(32, 8, &empty);
+    let initial = p.accounted_water();
+
+    // 1. Sub-freezing outside temperature (-8 C) forms surface rime ice (`WFX_ICE`).
+    super::bm_pool_set_thermal(&mut p, -8.0, true, false);
+    for _ in 0..30 {
+        p.step(32, 8, &empty);
+    }
+    assert!(p.ice_cover > 0.25);
+    assert!(p.fx_kind.contains(&WFX_ICE));
+    assert!((p.accounted_water() - initial).abs() < 1e-3);
+
+    // 2. Warming to +12 C thaws surface ice smoothly.
+    super::bm_pool_set_thermal(&mut p, 12.0, true, false);
+    for _ in 0..80 {
+        p.step(32, 8, &empty);
+    }
+    assert_eq!(p.ice_cover, 0.0);
+    assert!(!p.fx_kind.contains(&WFX_ICE));
+
+    // 3. Hot dry air (+38 C, not raining) evaporates surface film into `evaporated_dots`
+    //    while `accounted_water` stays strictly conserved!
+    super::bm_pool_set_thermal(&mut p, 38.0, true, false);
+    for _ in 0..50 {
+        p.step(32, 8, &empty);
+    }
+    assert!(p.evaporated_dots > 0.5, "expected evaporation, got {}", p.evaporated_dots);
+    assert!((p.accounted_water() - initial).abs() < 1e-3);
+}

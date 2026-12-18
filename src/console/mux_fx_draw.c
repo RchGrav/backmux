@@ -100,6 +100,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     }
     const struct backmux_snapshot *live = scoped ? &sub_live : &full_live;
     fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain, f->fx_life);
+    fx_set_aurora_mode(s->fx, f->fx_aurora);
     int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);
     const struct backmux_snapshot *in = live, *under = NULL;
@@ -120,6 +121,10 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         return;
     }
     enum fx_phase after = fx_phase(s->fx);
+    if (s->role == MUX_FX_PREVIEW && s->kind == FX_AURORA && after == FX_RUNNING && fx_elapsed(s->fx) >= 0.85f) {
+        fx_stop(s->fx, vnow);
+        after = fx_phase(s->fx);
+    }
     if (after == FX_OFF) {
         bool was_detach = !scoped && s->role == MUX_FX_DETACH;
         mux_fx_slot_clear(s);

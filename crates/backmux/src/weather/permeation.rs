@@ -326,6 +326,80 @@ impl Pool {
             }
         }
     }
+
+    /// Couple outside temperature into standing pools: sub-freezing air forms
+    /// crystalline surface rime (`WFX_ICE`) and damps waves; warming thaws rime;
+    /// hot post-rain air gently evaporates thin surface films into `evaporated_dots`.
+    pub(super) fn step_thermal(&mut self, solid: &[u8]) {
+        let (w, h) = (self.w, self.h);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let eff_temp = if self.temp_known {
+            self.temp_c
+        } else {
+            match self.air {
+                6 | 7 => -6.0, // Cold | Blizzard
+                8 => -3.5,     // Ice
+                9 => -0.8,     // Sleet
+                5 => 36.0,     // Heat
+                _ => 15.0,
+            }
+        };
+
+        if eff_temp <= -0.5 {
+            let target = ((-0.5 - eff_temp) / 7.5).clamp(0.12, 1.0);
+            self.ice_cover += 0.045 * (target - self.ice_cover);
+        } else {
+            self.ice_cover *= if eff_temp > 2.0 { 0.88 } else { 0.95 };
+            if self.ice_cover < 0.01 {
+                self.ice_cover = 0.0;
+            }
+        }
+
+        if self.ice_cover > 0.04 && self.first < h {
+            let damp = 1.0 - 0.16 * self.ice_cover;
+            for s in &mut self.surface {
+                s.flow *= damp;
+            }
+            let thresh = (self.ice_cover * 235.0) as u32;
+            let tone = (160.0 + 92.0 * self.ice_cover) as u8;
+            for x in 0..w {
+                for y in self.first..h {
+                    let i = y * w + x;
+                    if solid[i / 2] != GLYPH_OPEN {
+                        continue;
+                    }
+                    let d = self.depth[i];
+                    if d < 0.45 {
+                        continue;
+                    }
+                    let hval = super::scene::hash((x as u32).wrapping_mul(73) ^ (y as u32).wrapping_mul(191));
+                    if (hval & 255) <= thresh {
+                        let dot_y = y * 4 + (4 - (d.round() as usize).clamp(1, 4));
+                        self.plot_wfx(x as i32, dot_y as i32, super::waterfall::WFX_ICE, tone);
+                    }
+                    break;
+                }
+            }
+        }
+
+        if eff_temp >= 30.0 && !self.raining && self.first < h {
+            let rate = ((eff_temp - 29.0) * 0.00022).clamp(0.0001, 0.003);
+            for x in 0..w {
+                for y in self.first..h {
+                    let i = y * w + x;
+                    if solid[i / 2] != GLYPH_OPEN || self.depth[i] <= 0.0 {
+                        continue;
+                    }
+                    let evap = self.depth[i].min(rate);
+                    self.depth[i] -= evap;
+                    self.evaporated_dots += evap as f64;
+                    break;
+                }
+            }
+        }
+    }
 }
 
 #[no_mangle]
