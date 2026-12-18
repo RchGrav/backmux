@@ -317,6 +317,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_agent_registry.sh
 	@BACKMUX_TEST_BIN=./backmux-test python3 tests/test_agent_providers.py
 	@BACKMUX_TEST_BIN=./backmux-test python3 tests/test_proxy_providers.py
+	@BACKMUX_TEST_BIN=./backmux-test python3 tests/test_terminal_browser.py
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_acp_msg.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_first_run_edge.sh

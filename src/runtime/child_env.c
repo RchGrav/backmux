@@ -57,6 +57,7 @@ static struct {
     char parent[ALIAS_MAX_LEN + 1];
     bool set;
     bool tty;
+    char browser[BACKMUX_PATH_MAX + 24];
 } g_child_identity;
 
 void backmux_child_identity_prepare(const char *id, const char *name, bool tty) {
@@ -69,6 +70,12 @@ void backmux_child_identity_prepare(const char *id, const char *name, bool tty) 
         snprintf(g_child_identity.parent, sizeof(g_child_identity.parent), "%s", parent);
     g_child_identity.set = g_child_identity.id[0] != '\0';
     g_child_identity.tty = tty;
+    /* Browser launchers split BROWSER on colons and whitespace. Keep
+     * the program path a single literal argument even for shell clients. */
+    char exe[BACKMUX_PATH_MAX];
+    if (tty && backmux_resolve_self_executable_path(NULL, exe, sizeof(exe)) == 0 &&
+        exe[0] == '/' && exe[strspn(exe, "/-._abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")] == '\0')
+        snprintf(g_child_identity.browser, sizeof(g_child_identity.browser), "%s _open-url %%s", exe);
     account_home_prepare();
 }
 
@@ -104,6 +111,8 @@ static int apply_default_term(void) {
     };
     for (size_t i = 0; i < sizeof(launcher_terminal) / sizeof(launcher_terminal[0]); i++)
         if (unsetenv(launcher_terminal[i]) != 0) return -1;
+    if (g_child_identity.browser[0] && !getenv("BACKMUX_OAUTH_NO_BROWSER") &&
+        setenv("BROWSER", g_child_identity.browser, 0) != 0) return -1;
     return setenv("TERM", "xterm-256color", 1);
 }
 
