@@ -68,13 +68,14 @@ impl Browser {
             return "No key".into();
         };
         let Some((_, preview)) = self.keys.iter().find(|(k, _)| k == name) else {
-            return format!("Missing · {name}");
+            return "Missing credential".into();
         };
         let source = if ep.credential.as_deref() == Some(name) {
             " · default"
         } else {
             ""
         };
+        let name=crate::acp::provider_keys::by_name(name).map_or("Custom key",|k|k.label);
         let remaining = width.saturating_sub(display_width(name) + display_width(source) + 2);
         if remaining < 6 {
             return format!("{name}{source}");

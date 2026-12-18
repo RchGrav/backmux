@@ -46,7 +46,7 @@ enum Page {
     Help,
 }
 enum Reply {
-    Checked(credentials::Check),
+    Checked(Vec<credentials::Check>),
     Account(crate::acp::probe::AccountReport),
     Catalog(Result<(Vec<Model>, Option<String>), String>),
     Test(Value),
@@ -59,6 +59,8 @@ pub struct Browser {
     checks: Vec<credentials::Check>,
     client: String,
     previous_index: usize,
+    provider_filter: String,
+    filtering: bool,
     account: Option<crate::acp::probe::AccountReport>,
     page: Page,
     store: PathBuf,
@@ -66,6 +68,7 @@ pub struct Browser {
     providers: Vec<Endpoint>,
     provider: usize,
     keys: Vec<(String, String)>,
+    invalid_keys: std::collections::HashSet<String>,
     models: Vec<Model>,
     index: usize,
     history: Vec<Value>,
@@ -226,6 +229,9 @@ impl Browser {
         if matches!(self.page, Page::Key | Page::Terminal) {
             return Some(self.signin_key(k, entry?, wake));
         }
+        if self.page == Page::Providers && self.filter_providers(k) {
+            return Some(PickerAction::Stay);
+        }
         if self.page == Page::Inventory {
             self.inventory_key(k);
             return Some(PickerAction::Stay);
@@ -324,6 +330,7 @@ impl Browser {
         match (self.page, k) {
             (_, Char('?')) => self.page = Page::Help,
             (_, Char('p' | 'P')) => {
+                self.provider_filter.clear();
                 self.client = entry.map(|e|e.agent.id.clone()).unwrap_or_default();
                 self.page = Page::Providers;
                 self.index = 0;
@@ -372,6 +379,7 @@ impl Browser {
                 self.field = 0
             }
             (Page::Providers, Char('r')) => self.check_account(entry?, wake),
+            (Page::Providers, Char('T')) => self.check_saved(entry?,wake),
             (Page::Providers, Char('i')) => {
                 self.refresh_keys();
                 self.previous_index = self.index;
@@ -388,11 +396,14 @@ impl Browser {
                     }
                     Some(choice) if k==Enter => return Some(self.select_signin(entry?,choice,wake)),
                     Some(signin::Choice::Key(binding,name,saved)) => {
-                        if k==Char('t') && saved {
+                        if k==Char('t') && saved && !self.invalid_keys.contains(&name) {
                             self.check_key(entry?, binding,name,wake);
                         } else {
                             self.edit_key(binding,name,saved,true);
                         }
+                    }
+                    None if k==Char('k') && self.index-offset < self.proxy_count() => {
+                        self.proxy_editor(self.index-offset)
                     }
                     None if k==Enter && self.index-offset < self.proxy_count() => {
                         self.provider = self.index-offset;
@@ -501,7 +512,7 @@ impl Browser {
                             .position(|p| p.id == ep.id)
                             .unwrap_or(0);
                         self.provider = self.index;
-                        self.index += 1;
+                        self.index += self.choices().len();
                         self.page = Page::Providers;
                         self.note.clear()
                     }

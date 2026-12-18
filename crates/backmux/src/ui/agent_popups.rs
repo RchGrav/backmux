@@ -81,7 +81,12 @@ impl AgentPane {
                 Vec::new()
             }
             PickerAction::Key(id, var, name, token) => {
-                self.launch_with_key(&id, &[crate::acp::auth::KEY.into(), token], None, Some((var, name)))
+                let label=crate::acp::provider_keys::by_name(&name).map(|k|k.label.to_owned());
+                let entries=self.launch_with_key(&id, &[crate::acp::auth::KEY.into(), token], None, Some((var, name)));
+                if let Some((session,_))=&mut self.attached {
+                    if self.owned_broker.as_deref()==Some(session.broker_id()) {session.key_provider=label}
+                }
+                entries
             }
             PickerAction::Routed(id, route) => self.launch_broker(&id, &route.command(), None),
             PickerAction::Resume => self.open_resume_picker(),

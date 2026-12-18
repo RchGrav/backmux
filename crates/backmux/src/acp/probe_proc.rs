@@ -29,7 +29,8 @@ pub fn spawn_isolated_probe(
     argv: &[String],
     env: &[(String, String)],
     cwd: &Path,
+    provider: bool,
 ) -> io::Result<(ProbeGuard, File, File)> {
-    let (proc, stdin, stdout) = spawn_probe(argv, env, cwd)?;
+    let (proc, stdin, stdout) = spawn_probe(argv, env, cwd, provider)?;
     Ok((ProbeGuard { _proc: proc }, stdin, stdout))
 }

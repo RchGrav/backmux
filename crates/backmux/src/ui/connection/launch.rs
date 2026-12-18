@@ -9,11 +9,22 @@ impl Browser {
     }
 
     pub(super) fn refresh_keys(&mut self) {
-        match providers::credentials(&self.store) {
-            Ok(keys) => self.keys = keys,
-            Err(message) => {
+        use crate::acp::provider_keys::{by_name,usable};
+        self.invalid_keys.clear();
+        match crate::vault::Vault::open(self.store.join("vault")) {
+            Ok(vault) => {
+                self.keys=vault.previews();
+                for (name,_) in &self.keys {
+                    if let Some(k)=by_name(name) {
+                        if !vault.get(name).is_some_and(|v|usable(k,v)) {
+                            self.invalid_keys.insert(name.clone());
+                        }
+                    }
+                }
+            }
+            Err(_) => {
                 self.keys.clear();
-                self.note = message;
+                self.note = "Cannot open the vault.".into();
             }
         }
     }
@@ -28,7 +39,7 @@ impl Browser {
             .keys
             .iter()
             .map(|(name, _)| name)
-            .filter(|name| Some(*name) != default);
+            .filter(|name| Some(*name) != default && self.providers[self.provider].accepts(name));
         let current = route
             .credential
             .as_ref()
@@ -41,7 +52,7 @@ impl Browser {
         let from_default = current.is_none();
         route.credential = choices.next().cloned();
         if from_default && route.credential.is_none() && self.note.is_empty() {
-            self.note = "No other keys. Use /secret set <name>.".into();
+            self.note = "No other compatible keys. Press p to manage keys.".into();
         }
         self.save();
     }
@@ -90,8 +101,9 @@ impl Browser {
                 return Err("Provider changed. Reopen /agent list.".into());
             }
             if let Some(name) = route.credential_for(&ep) {
+                if !ep.accepts(name) {return Err("Choose a compatible key with k.".into())}
                 if !self.keys.iter().any(|(key, _)| key == name) {
-                    return Err(format!("Key missing. Press k or use /secret set {name}."));
+                    return Err("Key missing. Press p to manage keys.".into());
                 }
             }
             if action == 'l' && ep.current(&self.store) {

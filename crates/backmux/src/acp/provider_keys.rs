@@ -1,5 +1,7 @@
 //! Local key bindings. A provider's vault names are independent of the
 //! variable a particular adapter reads. Never infer the recipient from a key.
+mod catalog;
+use catalog::{CATALOG,CLINE,OPENCODE,PI};
 use super::harnesses::find_harness;
 use crate::vault::Vault;
 
@@ -42,20 +44,37 @@ pub(crate) const KEYS: &[Key] = &[
     Key { provider:"perplexity", label:"Perplexity", variable:"PERPLEXITY_API_KEY", legacy:"perplexity" },
 ];
 
+fn catalog_key(provider:&'static str,variable:&'static str)->Key {
+    let base=KEYS.iter().find(|k|k.variable==variable);
+    let label=match provider {
+        "openai-native"=>"OpenAI",
+        "gemini"=>"Gemini",
+        "together"=>"Together",
+        "fireworks"=>"Fireworks",
+        "moonshot"=>"Moonshot",
+        _=>base.filter(|k|k.provider==provider).map_or(provider,|k|k.label),
+    };
+    Key{provider,variable,label,legacy:base.map_or(variable,|k|k.legacy)}
+}
+
 pub(crate) fn by_name(name: &str) -> Option<Key> {
-    KEYS.iter().copied().find(|k| k.matches(name))
+    KEYS.iter().copied().find(|k|k.matches(name)).or_else(||{
+        CATALOG.iter().find(|(_,v,_)|*v==name).map(|&(id,v,_)|catalog_key(id,v))
+    })
 }
 
 pub(crate) fn direct(harness: &str) -> impl Iterator<Item = Key> + '_ {
-    KEYS.iter().copied().filter(move |key| match harness {
-        "cline" => matches!(key.provider, "openrouter" | "anthropic" | "cerebras" |
-            "deepseek" | "groq" | "minimax" | "mistral" | "xai"),
-        "opencode" => key.provider != "google",
-        "pi-acp" => !matches!(key.provider, "venice" | "cohere" | "perplexity"),
-        _ => find_harness(harness).is_some_and(|spec| {
+    let client=match harness {
+        "cline"=>CLINE,
+        "opencode"=>OPENCODE,
+        "pi-acp"=>PI,
+        _=>0,
+    };
+    CATALOG.iter().filter(move |(_,_,flags)| flags & client!=0)
+        .map(|&(id,v,_)|catalog_key(id,v))
+        .chain(KEYS.iter().copied().filter(move |key|client==0 && find_harness(harness).is_some_and(|spec| {
             spec.secret_mappings.iter().any(|(var, _)| *var == key.variable)
-        }),
-    })
+        })))
 }
 
 /// Keep an existing default when both names are present. Explicit overrides
@@ -76,8 +95,13 @@ pub(crate) fn prefix(value: &str) -> Option<&'static str> {
         .into_iter().find_map(|(pattern, id)| value.starts_with(pattern).then_some(id))
 }
 
+pub(crate) fn usable(key: Key,value:&str)->bool {
+    value.len() >= crate::vault::mask::MIN_SECRET_LEN
+        && value.bytes().all(|b|b.is_ascii_graphic()) && check_prefix(key,value).is_ok()
+}
+
 pub(crate) fn check_prefix(key: Key, value: &str) -> Result<(), String> {
-    if let Some(other) = prefix(value).filter(|id| *id != key.provider) {
+    if let Some(other) = prefix(value).filter(|id| !KEYS.iter().any(|k|k.provider==*id && k.variable==key.variable)) {
         return Err(format!("The key prefix suggests {other}. Check the provider."));
     }
     Ok(())

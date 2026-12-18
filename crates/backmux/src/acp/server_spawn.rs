@@ -272,6 +272,7 @@ pub(crate) fn run_with_credentials(
     };
     if login.is_some() || direct_provider.is_some() {
         let home = super::registry::resolve_home_dir().map_err(AcpError::Protocol)?;
+        super::auth::adapter_path(config.harness.as_deref().unwrap_or(""), &home,&mut env_pairs);
         argv = super::auth::installed_argv(config.harness.as_deref().unwrap_or(""), &home, &argv)
             .ok_or_else(|| AcpError::Protocol("Prepare the installed adapter before signing in.".into()))?;
     }

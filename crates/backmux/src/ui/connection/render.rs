@@ -252,7 +252,15 @@ impl Browser {
             }
             Page::Review => return self.review_lines(entry.copied(), width.into(), height),
             Page::Providers => {
-                head.push(title(&format!("Sign-in and providers · {}", clean(id))));
+                let source=match &self.account {
+                    Some(r) if r.discovered=>" · ACP discovery",
+                    Some(r) if !r.bindings.is_empty()=>" · Client settings",
+                    _=>"",
+                };
+                head.push(title(&format!("Sign-in and providers · {}{source}", clean(id))));
+                if self.filtering || !self.provider_filter.is_empty() {
+                    head.push(hint(&format!("Find provider · {}", self.provider_filter)));
+                }
                 index = self.index;
                 let choices = self.choices();
                 let offset = choices.len();
@@ -260,7 +268,12 @@ impl Browser {
                     body.push(mark_row(label.clone(), index == i));
                 }
                 for (i, p) in self.providers.iter().take(self.proxy_count()).enumerate() {
-                    body.push(mark_row(format!("Proxy · {:<14} {}", clean(&p.name), clean(&p.base)), index == i + offset))
+                    let status=match p.credential.as_ref() {
+                        Some(name) if self.keys.iter().any(|(k,_)|k==name && p.accepts(k) && !self.invalid_keys.contains(k))=>"Saved",
+                        Some(_)=>"Missing key",
+                        None=>"No key required",
+                    };
+                    body.push(mark_row(format!("Proxy · {} · {status} · {}",clean(&p.name),clean(&p.base)), index==i+offset))
                 }
                 if self.pending.is_none() {
                     match choices.get(index).map(|(_,c)|c) {
@@ -274,14 +287,19 @@ impl Browser {
                             let detail = if b.slot.is_some() { b.setting(id) }
                                 else { format!("{} · {}",b.variable(id),b.setting(id)) };
                             foot.push(hint(&detail));
-                            foot.push(hint(if !saved { "Enter Add key" }
+                            foot.push(hint(if self.invalid_keys.contains(name) {"Enter Replace incompatible key"} else if !saved { "Enter Add key" }
                                 else if self.checked(b,name)==Some(true) { "Enter Start   t Check again   k Replace" }
                                 else { "Enter Review   t Check ACP   k Replace" }));
                         }
                         Some(_) => foot.push(hint("Enter Select   r Check again")),
-                        None => foot.push(hint("Enter Show proxy models")),
+                        None if self.proxy_count()>0 => {
+                            if harness::verified_proxy(id) && index-offset<2 {
+                                foot.push(hint("Enter Show proxy models   k Add or replace key"));
+                            } else {foot.push(hint("Enter Show proxy models"))}
+                        }
+                        None => foot.push(hint("Esc Clear search")),
                     }
-                    foot.push(hint("i All keys   r Refresh   a Add endpoint   Esc Agents"))
+                    foot.push(hint("/ Find   i All keys   T Check saved   r Refresh   a Add endpoint   Esc Back"))
                 }
             }
             Page::Inventory => {
@@ -293,7 +311,7 @@ impl Browser {
                 foot.push(hint("↑↓ Scroll   Esc Providers"))
             }
             Page::Key => {
-                head.push(title(&format!("Direct key · {}", clean(id))));
+                head.push(title(&format!("{} key · {}", if self.proxy_form() {"Proxy"} else {"Direct"}, clean(id))));
                 let (lines,help)=self.key_lines(id);
                 body.extend(lines.into_iter().map(|s| Line::from(format!(" {s}"))));
                 foot.push(hint(help));
@@ -410,6 +428,9 @@ impl Browser {
                 }
                 foot.push(hint("Esc Back to agents"));
             }
+        }
+        if self.filtering {
+            foot = vec![hint("Enter Select   ↑↓ Navigate   Esc Clear")];
         }
         if self.editing {
             foot = vec![hint("Enter Apply   Esc Clear")]

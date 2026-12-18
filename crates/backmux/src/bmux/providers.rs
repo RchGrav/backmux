@@ -153,17 +153,23 @@ impl Endpoint {
         endpoint.check()?;
         Ok(endpoint)
     }
+    pub(crate) fn accepts(&self,name:&str)->bool {
+        match self.id.as_str() {
+            "openrouter" | "venice" => crate::acp::provider_keys::by_name(name).is_some_and(|k|k.provider == self.id),
+            _ => crate::acp::provider_keys::by_name(name).is_none(),
+        }
+    }
     pub(super) fn key(&self, store: &Path) -> Result<Option<zeroize::Zeroizing<String>>> {
         let Some(name) = self.credential.as_deref() else {
             return Ok(None);
         };
         let v = Vault::open(store.join("vault")).map_err(|_| "Cannot open the vault.")?;
-        Ok(Some(zeroize::Zeroizing::new(
-            v.get(name)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| format!("Set the {name} vault credential first."))?
-                .to_owned(),
-        )))
+        if !self.accepts(name) {return Err("Choose a credential for this endpoint.".into())}
+        let value=v.get(name).filter(|s| !s.is_empty()).ok_or("Set the provider credential first.")?;
+        if let Some(key)=crate::acp::provider_keys::by_name(name) {
+            crate::acp::provider_keys::check_prefix(key,value)?;
+        }
+        Ok(Some(zeroize::Zeroizing::new(value.to_owned())))
     }
     fn download(&self, store: &Path) -> Result<Vec<Model>> {
         let mut req =

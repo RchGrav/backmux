@@ -88,7 +88,7 @@ impl Binding {
         self.slot
             .as_ref()
             .map(|id| format!("{:x}", Sha256::digest(id.as_bytes())))
-            .unwrap_or_else(|| "direct".into())
+            .unwrap_or_else(|| format!("direct:{}", self.key.provider))
     }
     pub fn variable(&self, id: &str) -> &'static str {
         if self.slot.is_some() {
@@ -106,7 +106,7 @@ impl Binding {
             )
         } else if id == "cline" {
             format!("CLINE_PROVIDER={}", self.key.provider)
-        } else if id == "opencode" {
+        } else if matches!(id, "opencode" | "pi-acp") {
             format!("Model · {}/…", self.key.provider)
         } else {
             "Adapter environment".into()
@@ -150,14 +150,20 @@ impl Setup {
         value: &str,
         env: &mut Vec<(String, String)>,
     ) -> Result<Self, AcpError> {
-        let key = provider_keys::by_name(name).ok_or_else(invalid)?;
-        if value.len() < crate::vault::mask::MIN_SECRET_LEN || !value.bytes().all(|b| b.is_ascii_graphic()) {
+        let key = if let Some(provider) = token.strip_prefix("direct:") {
+            provider_keys::direct(id)
+                .find(|k| k.provider == provider && k.matches(name))
+                .ok_or_else(invalid)?
+        } else {
+            provider_keys::by_name(name).ok_or_else(invalid)?
+        };
+        if !provider_keys::usable(key,value) {
             return Err(invalid());
         }
-        provider_keys::check_prefix(key, value).map_err(AcpError::Protocol)?;
+
         env.retain(|(k, _)| !private_env(k));
-        if token == "direct" {
-            if !provider_keys::direct(id).any(|k| k == key) || key.target(id) != var {
+        if token.starts_with("direct:") {
+            if key.target(id) != var {
                 return Err(invalid());
             }
             env.push((var.into(), value.into()));
@@ -184,13 +190,13 @@ impl Setup {
         mut rpc: impl FnMut(&str, Value) -> Result<Value, AcpError>,
     ) -> Result<(), AcpError> {
         if !advertised(init) {
-            return if self.token == "direct" {
+            return if self.token.starts_with("direct:") {
                 Ok(())
             } else {
                 Err(invalid())
             };
         }
-        if self.token == "direct" {
+        if self.token.starts_with("direct:") {
             return Err(invalid());
         }
         let list = rpc("providers/list", json!({}))?;
@@ -224,7 +230,7 @@ impl Setup {
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or_else(invalid)?;
-        if self.token != "direct" {
+        if !self.token.starts_with("direct:") {
             return Ok(());
         }
         let opts = session["configOptions"]
@@ -237,7 +243,17 @@ impl Setup {
         {
             return Err(invalid());
         }
-        if self.id == "opencode" {
+        if self.id == "cline"
+            && !(opts.iter().any(|o| o["id"] == "provider")
+                && opts.iter().any(|o| {
+                    o["id"] == "model"
+                        && o["currentValue"].as_str().is_some_and(|v| !v.is_empty())
+                        && o["options"].as_array().is_some_and(|a| !a.is_empty())
+                }))
+        {
+            return Err(invalid());
+        }
+        if matches!(self.id.as_str(), "opencode" | "pi-acp") {
             let prefix = format!("{}/", self.key.provider);
             let model = opts
                 .iter()
@@ -291,6 +307,7 @@ pub(crate) fn check(
     let argv = super::auth::installed_argv(id, &home, argv).ok_or_else(invalid)?;
     let vault = super::discover::open_store_vault(Some(store)).ok_or_else(invalid)?;
     let mut env = env.clone();
+    super::auth::adapter_path(id,&home,&mut env);
     let setup = Setup::resolve(
         id,
         &binding.token(),
@@ -300,11 +317,20 @@ pub(crate) fn check(
         &mut env,
     )?;
     let (_guard, input, output) =
-        super::probe_proc::spawn_isolated_probe(&argv, &env, cwd).map_err(|_| invalid())?;
+        super::probe_proc::spawn_isolated_probe(&argv, &env, cwd, true).map_err(|_| invalid())?;
     let mut session = Session::new(input, output, cancel, Scope::Provider);
     let init = session.initialize(15).map_err(|_| invalid())?;
     let mut rpc = |m: &str, p| session.call(m, p, 15, |_| {}).map_err(|_| invalid());
     setup.configure(&init, &mut rpc)?;
+    if super::auth::supports_auth_status(&init) {
+        let result = rpc("auth/status", json!({}))?;
+        if !matches!(
+            super::auth::parse_auth_status_result(&result, &[]),
+            Some(super::probe::SignInState::SignedIn | super::probe::SignInState::NotRequired)
+        ) {
+            return Err(invalid());
+        }
+    }
     let mut result = rpc("session/new", json!({"cwd":cwd,"mcpServers":[]}))?;
     setup.select(&mut result, rpc)
 }
@@ -365,7 +391,8 @@ mod tests {
                 ("opencode", "OPENROUTER_API_KEY"),
             ] {
                 let mut env = vec![("OPENAI_API_KEY".into(), "discard".into())];
-                let s = Setup::resolve(id, "direct", var, name, "placeholder", &mut env).unwrap();
+                let s = Setup::resolve(id, "direct:openrouter", var, name, "placeholder", &mut env)
+                    .unwrap();
                 assert!(env.iter().any(|(k, v)| k == var && v == "placeholder"));
                 assert_eq!(
                     env.contains(&("CLINE_PROVIDER".into(), "openrouter".into())),
@@ -375,14 +402,19 @@ mod tests {
                 assert!(s
                     .configure(&json!({"capabilities":{"providers":{}}}), |_, _| panic!())
                     .is_err());
-                assert!(
-                    Setup::resolve("unknown", "direct", var, name, "placeholder", &mut vec![])
-                        .is_err()
-                );
+                assert!(Setup::resolve(
+                    "unknown",
+                    "direct:openrouter",
+                    var,
+                    name,
+                    "placeholder",
+                    &mut vec![]
+                )
+                .is_err());
             }
             assert!(Setup::resolve(
                 "cline",
-                "direct",
+                "direct:openrouter",
                 "OPENROUTER_API_KEY",
                 name,
                 "placeholder",

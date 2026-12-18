@@ -168,6 +168,18 @@ pub(crate) fn installed_argv(
     (!command.is_empty() && !super::discover::is_package_runner_argv(&command)).then_some(command)
 }
 
+/// A prepared Pi ACP wrapper starts the Pi CLI as a separate process.
+pub(crate) fn adapter_path(id:&str,home:&std::path::Path,env:&mut Vec<(String,String)>) {
+    if id!="pi-acp" {return}
+    let root=home.join(".cache/backmux/eval/pi-acp/pi/node_modules");
+    let bin=root.join(".bin");
+    let path=std::env::var("PATH").unwrap_or_default();
+    if super::registry::find_on_path(&path,"pi").is_none()
+        && bin.join("pi").canonicalize().is_ok_and(|exe|exe.starts_with(&root) && super::registry::is_executable(&exe)) {
+        env.push(("PATH".into(),format!("{path}:{}",bin.display())));
+    }
+}
+
 pub(crate) fn login_rpc(version: u32) -> &'static str {
     if version == 2 { "auth/login" } else { "authenticate" }
 }

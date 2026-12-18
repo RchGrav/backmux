@@ -139,6 +139,7 @@ pub fn spawn_probe(
     argv: &[String],
     env: &[(String, String)],
     cwd: &Path,
+    provider: bool,
 ) -> io::Result<(ProbeProcess, File, File)> {
     let program = argv
         .first()
@@ -149,7 +150,7 @@ pub fn spawn_probe(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    crate::acp::provider_setup::clear_inherited(&mut cmd);
+    if provider {crate::acp::provider_setup::clear_inherited(&mut cmd);}
     for (k, v) in env {
         cmd.env(k, v);
     }

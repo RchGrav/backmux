@@ -35,6 +35,15 @@ impl Browser {
             ];
         }
         let mut rows = self.provider_rows(report);
+        if !self.provider_filter.is_empty() {
+            let q = self.provider_filter.to_ascii_lowercase();
+            rows.retain(|(label, _)| label.to_ascii_lowercase().contains(&q));
+            return rows;
+        }
+        // Keep native sign-in and advertised methods in view even for
+        // adapters with hundreds of providers.
+        let saved = rows.iter().take_while(|(_,choice)|matches!(choice,Choice::Key(_,_,true))).count();
+        let rest = rows.split_off(saved.max(1).min(rows.len()));
         rows.push(native);
         for (i, method) in report.choices.iter().enumerate() {
             let label = clean(&method.name);
@@ -45,6 +54,7 @@ impl Browser {
             }
         }
 
+        rows.extend(rest);
         rows
     }
 
@@ -58,12 +68,16 @@ impl Browser {
         match choice {
             Choice::Prepare => {
                 let entry = entry.clone();
+                let (store,cwd)=(self.store.clone(),self.cwd.clone());
+                let cancel=CancelPipe::new_or_unarmed();
+                self.cancel=Some(cancel.clone());
                 self.note = "Preparing adapter…".into();
                 self.spawn(wake, move || {
                     if let Err(err) = crate::bmux::package::prepare(&entry) {
                         return Reply::Prepared(Err(err));
                     }
-                    Reply::Prepared(Ok(()))
+                    let Ok(home)=resolve_home_dir() else {return Reply::Prepared(Err("Cannot find the adapter.".into()))};
+                    Reply::Account(crate::acp::probe::agent_accounts(&entry,&store,&cwd,&home,&cancel))
                 });
             }
             Choice::Agent(i) => {

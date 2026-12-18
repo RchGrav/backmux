@@ -451,7 +451,7 @@ impl AgentPane {
                             .unwrap_or(false);
                         if !has_key {
                             let mut out = vec![TranscriptEntry::Notice(format!(
-                                "Vault credential '{cred_name}' is not set for provider '{provider}'. Run `backmux secret set {cred_name}` and try again."
+                                "Missing key for {provider}. Open /agent and press p to manage keys."
                             ))];
                             if let Some(note) = self.restore_initial_query("Initial query was not sent and was restored to the input.") {
                                 out.push(note);

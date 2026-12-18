@@ -31,6 +31,7 @@ impl Client {
             cwd,
             Instant::now() + Duration::from_secs(10),
             &cancel,
+            false,
         )
         .map_err(|_| "Cannot start the adapter.")?;
         let mut session = Connection::new(stdin, stdout, cancel, Scope::History);

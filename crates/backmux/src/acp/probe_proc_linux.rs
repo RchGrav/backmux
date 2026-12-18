@@ -73,9 +73,9 @@ fn resolve_executable(program: &str, path_override: Option<&OsStr>) -> io::Resul
     Err(io::Error::from_raw_os_error(libc::ENOENT))
 }
 
-fn build_envp(overrides: &[(String, String)]) -> io::Result<(Vec<CString>, Option<OsString>)> {
+fn build_envp(provider:bool, overrides: &[(String, String)]) -> io::Result<(Vec<CString>, Option<OsString>)> {
     let mut map: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
-    map.retain(|name,_| !name.to_str().is_some_and(crate::acp::provider_setup::private_env));
+    map.retain(|name,_| !provider || !name.to_str().is_some_and(crate::acp::provider_setup::private_env));
     let mut path_override = None;
     for (k, v) in overrides {
         if k == "PATH" {
@@ -266,11 +266,12 @@ pub fn spawn_probe(
     argv: &[String],
     env: &[(String, String)],
     cwd: &Path,
+    provider: bool,
 ) -> io::Result<(ProbeProcess, File, File)> {
     let program = argv
         .first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
-    let (envp_c, path_override) = build_envp(env)?;
+    let (envp_c, path_override) = build_envp(provider, env)?;
     let resolved = resolve_executable(program, path_override.as_deref())?;
     let prog_c = CString::new(resolved.as_os_str().as_bytes())
         .map_err(|_| io::Error::from_raw_os_error(libc::EINVAL))?;

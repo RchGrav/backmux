@@ -70,7 +70,7 @@ fn review_uses_the_effective_credential_and_checks_before_live_confirmation() {
     b.review(None);
     let text = lines(&b, 64, 16).join("\n");
     assert!(
-        text.contains("team · default") && !text.contains("private-"),
+        text.contains("Custom key · default") && !text.contains("private-"),
         "{text}"
     );
     b.change_key();
@@ -220,4 +220,59 @@ fn advertised_signin_precedes_proxies_and_selects_by_id() {
     b.key(KeyCode::Down, Some(&e), None);
     assert!(matches!(b.key(Enter, Some(&e), None),
         Some(PickerAction::Login(id, method, _)) if id == "opencode" && method == "custom-id"));
+}
+
+#[test]
+fn direct_keys_filter_by_client_variable_and_hide_unrecognized_names() {
+    use crate::acp::{probe::AccountReport,provider_setup::fallback};
+    let dir=tempfile::tempdir().unwrap();
+    let mut vault=Vault::open(dir.path().join("vault")).unwrap();
+    vault.set("openrouter","legacy-12345").unwrap();
+    vault.set("OPENROUTER_API_KEY","second-67890").unwrap();
+    vault.set("venice","another-34567").unwrap();
+    vault.set("private-name","unknown-00000").unwrap();
+    let mut b=browser(dir.path());
+    let mut e=agent();
+    e.agent.id="cline".into();
+    b.key(Char('P'),Some(&e),None);
+    b.account=Some(AccountReport{bindings:fallback("cline"),..Default::default()});
+    let labels=||b.choices().into_iter().map(|r|r.0).collect::<Vec<_>>();
+    assert!(labels()[..2].iter().all(|s|s.starts_with("OpenRouter · Saved")));
+    assert!(labels().iter().any(|s|s.contains("Anthropic · Add key")));
+    assert!(labels().iter().all(|s|!s.contains("Venice")));
+    let audit=b.inventory().join(" ");
+    assert!(audit.contains("*12345") && audit.contains("*67890"));
+    assert!(!audit.contains("legacy-") && !audit.contains("private-name"));
+    assert!(audit.contains("No direct binding"));
+    for c in "/gemini".chars() {b.key(Char(c),Some(&e),None);}
+    b.key(Enter,Some(&e),None);
+    let (lines,_)=b.key_lines("cline");
+    let text=lines.join(" ");
+    assert!(text.contains("CLINE_PROVIDER=gemini") && text.contains("GEMINI_API_KEY"));
+    assert!(b.key_paste("sk-or-v1-wrong-provider"));
+    b.key(Enter,Some(&e),None);
+    assert!(b.note.contains("prefix"));
+    assert!(!b.key_lines("cline").0.join(" ").contains("wrong-provider"));
+    b.key(Esc,Some(&e),None);
+    assert!(b.key_form.is_none());
+    assert!(Vault::open(dir.path().join("vault")).unwrap().get("GEMINI_API_KEY").is_none());
+}
+
+#[test]
+fn proxy_editor_never_delivers_keys_directly_or_overwrites_an_unseen_entry() {
+    let dir=tempfile::tempdir().unwrap();
+    let mut b=browser(dir.path());
+    let e=agent();
+    b.key(Char('P'),Some(&e),None);
+    b.key(KeyCode::Down,Some(&e),None);
+    b.key(Char('k'),Some(&e),None);
+    assert!(b.proxy_form());
+    let mut vault=Vault::open(dir.path().join("vault")).unwrap();
+    vault.set("VENICE_API_KEY","concurrent-12345").unwrap();
+    assert!(b.key_paste("example-replacement"));
+    b.key(Enter,Some(&e),None);
+    assert!(b.note.contains("Could not save"));
+    assert!(Vault::open(dir.path().join("vault")).unwrap().get("VENICE_API_KEY")==Some("concurrent-12345"));
+    assert!(!b.providers[0].accepts("openrouter"));
+    assert!(!b.providers[2].accepts("OPENROUTER_API_KEY"));
 }

@@ -63,6 +63,7 @@ pub struct Session {
     pub(super) clean_exit: bool,
     pub(super) startup_error_shown: bool,
     pub(super) needs_signin: bool,
+    pub(super) key_provider: Option<String>,
     next_id: u64,
     pub(super) pending: HashMap<u64, Pending>,
     pub(super) setup_rpc_failed: bool,
@@ -115,6 +116,7 @@ impl Session {
             clean_exit: false,
             startup_error_shown: false,
             needs_signin: false,
+            key_provider: None,
             next_id: 1,
             pending: HashMap::new(),
             setup_rpc_failed: false,
@@ -162,7 +164,7 @@ impl Session {
         let conn = match self.route() {
             Some(r) if r.offline => "proxy: offline simulation".to_string(),
             Some(r) => format!("proxy: {}", r.provider),
-            None => "direct (harness login)".to_string(),
+            None => self.key_provider.as_ref().map_or_else(||"direct (harness login)".into(),|p|format!("direct · {p}")),
         };
         parts.push(conn);
         if let Some(model) = self

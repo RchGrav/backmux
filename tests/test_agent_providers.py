@@ -65,7 +65,7 @@ for line in sys.stdin:
             if name=="opencode":
                 result["configOptions"]=options("different/model")
             if name=="cline":
-                result["configOptions"]=[{"id":"provider","type":"select","name":"Provider","currentValue":"openrouter","options":[]}]
+                result["configOptions"]=options(model)+[{"id":"provider","type":"select","name":"Provider","currentValue":"openrouter","options":[]}]
     elif m=="session/set_config_option":
         assert name=="opencode" and p["configId"]=="model" and p["value"]==model
         result={"configOptions":options(model)}
@@ -73,6 +73,8 @@ for line in sys.stdin:
         raise SystemExit(4)
     with open(Path.home()/"calls","a") as f:
         print(name,m,"configured" if key else "empty",file=f)
+        if name=="cline" and m=="session/new" and key and key.endswith("12345"):
+            print("legacy credential",file=f)
     reply={"error":error} if error else {"result":result}
     print(json.dumps(dict(jsonrpc="2.0",id=r["id"],**reply)),flush=True)
 '''
@@ -105,10 +107,10 @@ def run(home):
     bm("config","set","wizard","done")
     bm("secret","set","venice",data=VENICE)
     try:
-        for i,name in enumerate(["cline","opencode","dynamic","broken","unknown"]):
+        for i,name in enumerate(["cline","opencode","dynamic","broken","unknown","cline"]):
             pane=f"test{i}"
             install=home/".cache/backmux/agents"/name/"1.0.0"
-            install.mkdir(parents=True)
+            install.mkdir(parents=True, exist_ok=True)
             exe=install/"adapter"
             exe.write_text(ADAPTER)
             exe.chmod(0o700)
@@ -117,7 +119,7 @@ def run(home):
             bm("detach","--name",pane,"--size","112","32","-e","PATH="+env["PATH"],
                "-e","BACKMUX_ACP_REGISTRY_FILE="+str(registry),"--",str(BM),"interface")
             expect("idle · no agent")
-            if name=="cline":
+            if i==0:
                 send("/agent cline","--enter")
                 screen=expect("OpenRouter · Add key")
                 assert "Venice · Add key" not in screen
@@ -139,6 +141,8 @@ def run(home):
                 send("-k","Escape")
                 expect("OpenRouter · Ready")
             else:
+                if i==5:
+                    bm("secret","set","openrouter",data=FIRST)
                 send("/agent list","--enter")
                 expect("Sign-in")
                 send("p")
@@ -148,17 +152,22 @@ def run(home):
                     send("i")
                     assert "No direct binding" in expect("Vault keys")
                     continue
-                screen=expect("OpenRouter · Saved")
-                assert "*67890" in screen
-                send("t")
+                screen=expect("▸ OpenRouter · Saved")
+                assert "*67890" in screen, (name,screen)
+                if i==5:
+                    assert "*12345" in screen
+                    if "*12345" not in next(s for s in screen.splitlines() if "▸ " in s):
+                        send("-k","Down")
+                send("T" if name=="opencode" else "t")
                 expect("OpenRouter · Ready")
             send("--enter")
             screen=expect("· ready")
             if name=="opencode":
-                assert "Selected fixture" in screen
+                assert "Selected fixture" in screen, screen
             safe(bm("list").encode())
         calls=(home/"calls").read_text()
         assert "cline session/new empty" in calls
+        assert calls.count("legacy credential")>=3
         for name in ["cline","opencode","dynamic"]:
             assert calls.count(name+" session/new configured")>=2
         assert calls.count("dynamic providers/set configured")==2

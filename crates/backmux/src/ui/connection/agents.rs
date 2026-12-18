@@ -234,7 +234,7 @@ impl Browser {
                 }
             }
             foot.push(hint(if w >= 74 {
-                "↑↓ Select   p Sign-in   Tab Models   / Search   ? Help   Esc Close"
+                "↑↓ Select   p Sign-in and keys   Tab Models   / Search   ? Help   Esc Close"
             } else if w >= 44 {
                 "p Sign-in   / Search   ? Help   Esc Close"
             } else {

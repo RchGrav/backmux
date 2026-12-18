@@ -78,7 +78,7 @@ impl Session {
         let provider = match self.route() {
             Some(r) if r.offline => Some("proxy:offline".into()),
             Some(r) => Some(format!("proxy:{}", r.provider)),
-            None => Some("direct".into()),
+            None => Some(self.key_provider.as_ref().map_or_else(||"direct".into(),|p|format!("direct · {p}"))),
         };
         super::status::AgentStatus {
             harness: self.target.harness.clone(),

@@ -19,6 +19,7 @@ pub(super) struct KeyForm {
     saved: bool,
     edit: bool,
     replace: bool,
+    proxy: bool,
     value: Zeroizing<String>,
 }
 
@@ -43,7 +44,44 @@ fn mask(preview: &str) -> String {
 }
 
 impl Browser {
+    pub(super) fn filter_providers(&mut self, k: KeyCode) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        if self.filtering {
+            match k {
+                Char(c) if !c.is_control() && self.provider_filter.len() < 64 => {
+                    self.provider_filter.push(c)
+                }
+                Backspace => {
+                    self.provider_filter.pop();
+                }
+                Esc => {
+                    self.provider_filter.clear();
+                    self.filtering = false;
+                }
+                Enter | Down | Up => {
+                    self.filtering = false;
+                    return false;
+                }
+                _ => {}
+            }
+        } else if k == Char('/') {
+            self.filtering = true;
+            self.provider_filter.clear();
+        } else if k == Esc && !self.provider_filter.is_empty() {
+            self.provider_filter.clear();
+        } else {
+            return false;
+        }
+        self.index = 0;
+        self.note.clear();
+        true
+    }
     pub(super) fn proxy_count(&self) -> usize {
+        if !self.provider_filter.is_empty() || self.pending.is_some() {
+            return 0;
+        }
         if self.account.is_none() || harness::verified_proxy(&self.client) {
             self.providers.len()
         } else {
@@ -81,6 +119,7 @@ impl Browser {
             for (name, preview) in self.keys.iter().filter(|(k, _)| key.matches(k)) {
                 saved = true;
                 let (rank, status) = match self.checked(b, name) {
+                    _ if self.invalid_keys.contains(name)=>(2,"Check key · Replace"),
                     Some(true) => (0, "Ready · ACP"),
                     None => (1, "Saved"),
                     Some(false) => (2, "Check failed"),
@@ -107,12 +146,32 @@ impl Browser {
         self.page = Page::Key;
         self.key_form = Some(KeyForm {
             binding,
-            name,
             saved,
-            edit: !saved || replace,
+            edit: !saved || replace || self.invalid_keys.contains(&name),
+            name,
             replace: false,
+            proxy: false,
             value: Zeroizing::new(String::with_capacity(4096)),
         });
+    }
+    pub(super) fn proxy_editor(&mut self, index: usize) {
+        let ep = &self.providers[index];
+        if !harness::verified_proxy(&self.client)
+            || !matches!(ep.id.as_str(), "venice" | "openrouter")
+        {
+            return;
+        }
+        let key = provider_keys::by_name(&ep.id).unwrap();
+        let existing = ep
+            .credential
+            .as_ref()
+            .filter(|name| self.keys.iter().any(|(n, _)| *name == n));
+        let name = existing.cloned().unwrap_or_else(|| key.variable.into());
+        self.edit_key(Binding { key, slot: None }, name, existing.is_some(), true);
+        self.key_form.as_mut().unwrap().proxy = true;
+    }
+    pub(super) fn proxy_form(&self) -> bool {
+        self.key_form.as_ref().is_some_and(|f| f.proxy)
     }
     pub fn key_page(&self) -> bool {
         self.page == Page::Key
@@ -147,7 +206,26 @@ impl Browser {
         name: String,
         wake: Option<WakeSender>,
     ) {
-        if self.client != entry.agent.id {
+        self.check_many(entry, vec![(binding, name)], wake)
+    }
+    pub(super) fn check_saved(&mut self, entry: &AgentEntry, wake: Option<WakeSender>) {
+        let keys = self
+            .choices()
+            .into_iter()
+            .filter_map(|(_, c)| match c {
+                Choice::Key(b, n, true) if !self.invalid_keys.contains(&n) => Some((b, n)),
+                _ => None,
+            })
+            .collect();
+        self.check_many(entry, keys, wake)
+    }
+    fn check_many(
+        &mut self,
+        entry: &AgentEntry,
+        keys: Vec<(Binding, String)>,
+        wake: Option<WakeSender>,
+    ) {
+        if self.client != entry.agent.id || keys.is_empty() {
             return;
         }
         let Ok(cancel) = CancelPipe::new() else {
@@ -155,27 +233,56 @@ impl Browser {
             return;
         };
         self.cancel = Some(cancel.clone());
-        let mut result = Check {
-            client: self.client.clone(),
-            binding,
-            name,
-            version: self.version(),
-            ok: false,
-        };
+        let version = self.version();
         let (store, cwd, entry) = (self.store.clone(), self.cwd.clone(), entry.clone());
         self.page = Page::Providers;
         self.note = format!(
-            "Checking {} · ACP session…   Esc Cancel",
-            result.binding.key.label
+            "Checking {} saved key(s) with {}…   Esc Cancel",
+            keys.len(),
+            crate::ui::format_ui::sanitize_agent_text(&self.client)
         );
         self.spawn(wake, move || {
-            result.ok =
-                provider_setup::check(&entry, &store, &cwd, &result.binding, &result.name, cancel)
-                    .is_ok();
-            Reply::Checked(result)
+            let mut results = vec![];
+            for (binding, name) in keys {
+                if cancel.is_cancelled() {
+                    break;
+                }
+                let ok =
+                    provider_setup::check(&entry, &store, &cwd, &binding, &name, cancel.clone())
+                        .is_ok();
+                results.push(Check {
+                    client: entry.agent.id.clone(),
+                    binding,
+                    name,
+                    version,
+                    ok,
+                });
+            }
+            Reply::Checked(results)
         })
     }
-    pub(super) fn checked_reply(&mut self, result: Check) {
+    pub(super) fn checked_reply(&mut self, mut results: Vec<Check>) {
+        if results.len() != 1 {
+            let ready = results
+                .iter()
+                .filter(|c| c.ok && c.version == self.version())
+                .count();
+            self.note = format!(
+                "{} of {} ACP sessions ready · No inference request sent.",
+                ready,
+                results.len()
+            );
+            self.checks.retain(|c| {
+                !results
+                    .iter()
+                    .any(|r| c.client == r.client && c.binding == r.binding && c.name == r.name)
+            });
+            self.checks.extend(results);
+            self.index = 0;
+            self.refresh_keys();
+            return;
+        }
+        let result = results.pop().unwrap();
         self.refresh_keys();
         self.note = if result.version != self.version() {
             "Vault changed. Check again."
@@ -237,7 +344,7 @@ impl Browser {
                     f.replace = true;
                 } else {
                     if Vault::open(self.store.join("vault"))
-                        .and_then(|mut v| v.set(&f.name, &f.value))
+                        .and_then(|mut v| v.set_from_picker(&f.name, &f.value, f.saved))
                         .is_err()
                     {
                         self.note = "Could not save the key in the vault.".into();
@@ -246,7 +353,18 @@ impl Browser {
                     let f = self.key_form.take().unwrap();
                     self.refresh_keys();
                     self.providers = Endpoint::list(&self.store);
-                    self.check_key(entry, f.binding, f.name, wake);
+                    if f.proxy {
+                        self.page = Page::Providers;
+                        self.index = self.choices().len()
+                            + self
+                                .providers
+                                .iter()
+                                .position(|e| e.id == f.binding.key.provider)
+                                .unwrap_or(0);
+                        self.note = "Key saved. Press Enter to choose a proxy model.".into();
+                    } else {
+                        self.check_key(entry, f.binding, f.name, wake);
+                    }
                 }
             } else {
                 match k {
@@ -268,21 +386,32 @@ impl Browser {
             format!("Provider    {}", b.key.label),
             format!("Vault       {}", f.name),
         ];
-        if b.slot.is_none() {
+        if f.proxy {
+            lines.push(format!("Backmux proxy · {}", harness::method(id)));
+            lines.push("Backmux keeps the key out of the adapter environment.".into());
+        } else if b.slot.is_none() {
             lines.push(format!("Variable    {}", b.variable(id)))
         }
-        lines.push(b.setting(id));
+        if !f.proxy {
+            lines.push(b.setting(id));
+        }
         if let Some((_, p)) = self.keys.iter().find(|(n, _)| n == &f.name) {
             lines.push(format!("Saved       {}", mask(p)));
         }
-        lines.push(format!(
-            "{} receives the key during the ACP check or start.",
-            crate::ui::format_ui::sanitize_agent_text(id)
-        ));
+        if !f.proxy {
+            lines.push(format!(
+                "{} receives the key during the ACP check or start.",
+                crate::ui::format_ui::sanitize_agent_text(id)
+            ));
+        }
         let hint = if !f.edit {
             "Enter Check   y Start   k Replace   Esc Cancel"
         } else if f.replace {
-            "y Replace shared key and check   Esc Cancel"
+            if f.proxy {
+                "y Replace shared key   Esc Cancel"
+            } else {
+                "y Replace shared key and check   Esc Cancel"
+            }
         } else {
             lines.push(format!(
                 "{} key    {}",
@@ -292,7 +421,11 @@ impl Browser {
             if f.saved {
                 "Enter Review replacement   Del Clear   Esc Cancel"
             } else {
-                "Enter Save and check   Del Clear   Esc Cancel"
+                if f.proxy {
+                    "Enter Save key   Del Clear   Esc Cancel"
+                } else {
+                    "Enter Save and check   Del Clear   Esc Cancel"
+                }
             }
         };
         (lines, hint)
@@ -308,12 +441,12 @@ impl Browser {
                 let available = self
                     .account
                     .as_ref()
-                    .is_some_and(|r| r.bindings.iter().any(|b| b.key == key));
+                    .is_some_and(|r| r.bindings.iter().any(|b| b.key.matches(name)));
                 format!(
                     "{} · {} · {} · {name}",
                     key.label,
                     mask(p),
-                    if available {
+                    if self.invalid_keys.contains(name) { "Check key" } else if available {
                         "Compatible"
                     } else {
                         "No direct binding"

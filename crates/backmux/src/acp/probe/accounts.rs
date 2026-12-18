@@ -106,6 +106,7 @@ pub fn agent_accounts(
         return report;
     }
     let mut env = env.clone();
+    crate::acp::auth::adapter_path(&entry.agent.id,home,&mut env);
     env.retain(|(k,_)| !crate::acp::provider_setup::private_env(k));
     let state = run_probe(
         &argv,

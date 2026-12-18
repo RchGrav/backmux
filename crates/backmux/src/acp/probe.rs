@@ -188,7 +188,7 @@ fn inspect(probe: &mut Probe<'_>, login_only: bool) -> SignInState {
     if argv.is_empty() {
         return SignInState::Unknown("empty command".into());
     }
-    let (_guard, mut stdin, stdout) = match spawn_probe_guarded(argv, env, cwd, deadline, cancel) {
+    let (_guard, mut stdin, stdout) = match spawn_probe_guarded(argv, env, cwd, deadline, cancel, report.is_some()) {
         Ok(parts) => parts,
         Err(state) => return state,
     };
@@ -423,6 +423,7 @@ pub(crate) fn spawn_probe_guarded(
     cwd: &Path,
     deadline: Instant,
     cancel: &CancelPipe,
+    provider: bool,
 ) -> Result<(ProbeGuard, std::fs::File, std::fs::File), SignInState> {
     let _gate = acquire_spawn_gate(deadline, cancel)?;
     if cancel.is_cancelled() {
@@ -431,6 +432,6 @@ pub(crate) fn spawn_probe_guarded(
     if Instant::now() >= deadline {
         return Err(SignInState::TimedOut);
     }
-    spawn_isolated_probe(argv, env, cwd)
+    spawn_isolated_probe(argv, env, cwd, provider)
         .map_err(|e| SignInState::Unknown(format!("cannot start probe: {e}")))
 }
