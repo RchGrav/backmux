@@ -16,6 +16,8 @@ mod ground;
 mod local;
 mod location;
 mod nws;
+mod ocean;
+mod octopus;
 mod outlet;
 mod pressure;
 mod rain;
@@ -72,6 +74,8 @@ pub struct Pool {
     remainder: f64,
     spilled: f64,
     ground: ground::Ground,
+    ocean: Option<ocean::Island>,
+    octopus: Option<octopus::Octopus>,
     cover: Vec<u8>,
     foam: Vec<u8>,
     sub_depth: Vec<u8>,
@@ -116,6 +120,8 @@ impl Default for Pool {
             remainder: 0.,
             spilled: 0.,
             ground: ground::Ground::default(),
+            ocean: None,
+            octopus: None,
             cover: Vec::new(),
             foam: Vec::new(),
             sub_depth: Vec::new(),
@@ -212,13 +218,20 @@ impl Pool {
     }
 
     fn step(&mut self, w: usize, h: usize, solid: &[u8]) {
-        let budget = self.volume();
+        let mut budget = self.volume();
         if self.w != w || self.h != h {
             self.resize(w, h);
         }
         if w == 0 || h == 0 {
             self.spilled += budget;
             return;
+        }
+        if self.ocean.is_some() {
+            if self.tick == 0 {
+                self.fill_sea(solid);
+                budget = self.volume();
+            }
+            self.swell();
         }
         self.tick = self.tick.wrapping_add(1);
         self.visited.resize(w * h, 0);

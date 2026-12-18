@@ -261,7 +261,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
 }
 
 void mux_draw_bar(struct mux *m, bool effects) {
-    draw_bar(m, effects && mux_fx_has_storm(m));
+    draw_bar(m, effects && mux_fx_has_water_scene(m, false));
 }
 
 /* A button on the bar: what its key does. */

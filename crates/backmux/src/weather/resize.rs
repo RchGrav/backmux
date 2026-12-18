@@ -19,6 +19,7 @@ impl Pool {
             rng: self.rng,
             tick: self.tick,
             spilled: self.spilled,
+            ocean: self.ocean.take(),
             ground: std::mem::take(&mut self.ground),
             auto_draining: self.auto_draining,
             ..Self::default()

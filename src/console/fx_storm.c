@@ -204,6 +204,11 @@ static int storm_begin(struct fx *f, const struct backmux_snapshot *in) {
     s->next_pulse = fx_randr(f, 1.0f, 2.5f);
     s->pulse_at = -10.0f;
     s->pool = bm_pool_create();
+    if (f->ops == &fx_ocean_ops) {
+        bm_pool_ocean(s->pool);
+        f->strikes_driven = true;
+        f->level = 0;
+    }
     s->surge = s->target = 1.0f;
     s->next_band = 6;
     if (cloud_alloc(s, f->rows, f->cols) || fx_dots_init(&s->dots, f->rows, f->cols)) {
@@ -232,31 +237,6 @@ static void storm_end(struct fx *f) {
     fx_set_phase(f, FX_ENDING);
 }
 
-static uint8_t classify_cell(const struct backmux_cell *c) {
-    if (c->attrs & BACKMUX_ATTR_REVERSE) return 4;
-    if (!c->width) return 1;
-    if (!fx_has_text(c)) return 0;
-    uint32_t ch = c->ch;
-    if (ch >= 0x2500u && ch <= 0x259Fu) return 4;
-    if (ch == '!' || ch == '.' || ch == ',' || ch == '\'' || ch == '`' || ch == '-' ||
-        ch == ':' || ch == ';' || ch == '~' || ch == 0x00B7u)
-        return 3;
-    return 1;
-}
-
-static void obstacles(struct fx *f, struct storm *s, const struct backmux_snapshot *in) {
-    bool draining = f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->outlet.flow > 0;
-    for (size_t i = 0; i < (size_t)f->rows * f->cols; i++) {
-        const struct backmux_cell *cell = &in->cells[i];
-        if (f->borders && f->borders[i])
-            s->solid[i] = f->flow_mode == BM_FLOW_PANE ? 2 : 0;
-        else if (draining && fx_horizontal_rule(cell->ch) && s->water.cover &&
-                 (s->water.cover[i] || (i >= (size_t)f->cols && s->water.cover[i - f->cols] > 160)))
-            s->solid[i] = 0;
-        else s->solid[i] = classify_cell(cell);
-    }
-}
-
 static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_snapshot *in) {
     fx_dots_free(&s->dots);
     s->nbolt = 0;
@@ -264,7 +244,7 @@ static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_sna
         fx_set_phase(f, FX_OFF);
         return false;
     }
-    obstacles(f, s, in);
+    fx_water_mask(f, &s->water, s->solid, in);
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
     s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
     return true;
@@ -272,7 +252,7 @@ static bool resize_storm(struct fx *f, struct storm *s, const struct backmux_sna
 
 static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapshot *in, float density) {
     bm_pool_configure(s->pool, f->flow_mode, f->drain_mode, f->life_on, s->wind, f->sky.air, f->sky.daylight, f->level);
-    obstacles(f, s, in);
+    fx_water_mask(f, &s->water, s->solid, in);
     if (!s->water.depth) s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid);
     if (f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->drain_mode == BM_DRAIN_OVERFLOW)
         f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet, f->lines, f->line_count);
@@ -364,6 +344,12 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     if (s->rings.now && (s->rings.h != 2 * f->rows || s->rings.w != f->cols)) fx_rings_free(&s->rings);
     if (s->rings.moving && (++s->wave_step % 4)) fx_rings_step(&s->rings, f, in, 1);
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
+    if (f->ops == &fx_ocean_ops) {
+        s->wind = 0.1f + f->sky.wind * 0.35f;
+        rain_step(f, s, in, 0);
+        if (s->stopping && f->t > s->stopped_at + CLEAR_S) fx_set_phase(f, FX_OFF);
+        return;
+    }
     float gust = (fx_noise3(0x77u, f->t * 0.35f, 0.0f, 0.0f) - 0.35f) * 1.4f;
     gust *= 0.55f + 0.45f * s->surge;
     s->wind = f->wind_set ? f->wind * (1.3f + gust * 0.35f) : gust;
@@ -469,7 +455,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     fx_dots_clear(&s->dots);
     if (f->weather && f->t < s->rainbow_until && !f->sky.snow && !f->sky.thunder && f->sky.air == BM_NORMAL)
         fx_rainbow_paint(f, out, bm_pool_has_water(s->pool), f->level, fade);
-    clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
+    if (f->ops != &fx_ocean_ops) clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
     static const float level[] = {0.47f, 0.73f, 1.0f}, length[] = {1.5f, 3.0f, 5.5f};
     for (int i = 0; i < s->live; i++) {
         const struct drop *d = &s->drop[i];
@@ -499,12 +485,12 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
             fx_dot_line(&s->dots, g->x0, g->y0, g->x1, g->y1, c, lv);
         }
     }
-    fx_water_paint(f, &s->water, &s->dots, out, s->glow, flash, fade);
+    fx_water_paint(f, &s->water, &s->dots, in, out, s->glow, flash, fade);
     fx_rings_paint(f, &s->rings, in, out, s->water.cover, fade);
     for (size_t i = 0; i < (size_t)f->rows * f->cols; i++)
         if (in->cells[i].attrs & BACKMUX_ATTR_REVERSE) s->dots.bits[i] = 0;
     fx_dots_paint(f, &s->dots, out, 0.0f, 1.01f);
-    const struct bm_sky_cell *stars = f->weather || f->sky.thunder ? NULL : fx_stars(f);
+    const struct bm_sky_cell *stars = f->ops == &fx_ocean_ops || f->weather || f->sky.thunder ? NULL : fx_stars(f);
     for (int y = 0; stars && y < (f->rows + 1) / 2; y++) {
         for (int x = 0; x < f->cols; x++) {
             size_t i = (size_t)y * f->cols + x;
@@ -516,7 +502,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
 }
 
 bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
-    if (!f || !f->begun || f->ops != &fx_storm_ops) return false;
+    if (!f || !f->begun || (f->ops != &fx_storm_ops && f->ops != &fx_ocean_ops)) return false;
     if (toggle && left < 1) left = 1;
     struct storm *s = f->st;
     bool has = f->level > 0 || s->live || bm_pool_has_water(s->pool);
@@ -537,6 +523,12 @@ bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
     return true;
 }
 
+const struct fx_ops fx_ocean_ops = {
+    .name = "ocean", .state_size = sizeof(struct storm), .cursor_shown = true,
+    .begin = storm_begin, .end = storm_end, .step = storm_step,
+    .paint = storm_paint, .key = storm_key, .release = storm_release,
+};
+
 const struct fx_ops fx_storm_ops = {
     .name = "storm",
     .state_size = sizeof(struct storm),
@@ -550,7 +542,7 @@ const struct fx_ops fx_storm_ops = {
 };
 
 const float *fx_storm_depth(const struct fx *f, int rows, int cols) {
-    if (!f || f->ops != &fx_storm_ops || !f->begun) return NULL;
+    if (!f || (f->ops != &fx_storm_ops && f->ops != &fx_ocean_ops) || !f->begun) return NULL;
     const struct storm *s = f->st;
     return s->dots.rows == rows && s->dots.cols == cols && bm_pool_has_water(s->pool) ? s->water.depth : NULL;
 }

@@ -161,7 +161,60 @@ static void rain_on_soil(void) {
     fx_free(f);
 }
 
+/* A foreground prompt must neither dam Ocean nor knock wildlife out of
+ * alignment. Compare every half-column during the cast and first tug. */
+static void ocean_behind_prompt(void) {
+    struct backmux_cell clear[W*H], busy[W*H];
+    struct backmux_snapshot blank = {.rows = H, .cols = W, .cells = clear}, text = blank;
+    text.cells = busy;
+    struct fx *a = start(FX_OCEAN), *b = start(FX_OCEAN);
+    for (int i = 0; i < W * H; i++)
+        clear[i] = busy[i] = (struct backmux_cell){.ch = ' ', .width = 1, .fg = {220,220,220}};
+    fx_set_water_prefs(a, BM_FLOW_ZONE, BM_DRAIN_SOIL, true);
+    fx_set_water_prefs(b, BM_FLOW_ZONE, BM_DRAIN_OPEN, true);
+    bool purple = false;
+    for (int t=0; t<=340; t+=2) {
+        int row = (t/4)%H;
+        for (int i=0; i<W*H; i++) busy[i].ch = i/W == row ? 'x' : ' ';
+        struct backmux_snapshot out_a, out_b;
+        assert(!fx_draw(a, &blank, NULL, &out_a, t*FX_STEP_MS));
+        assert(!fx_draw(b, &text, NULL, &out_b, t*FX_STEP_MS));
+        if (t) {
+            const float *da = fx_storm_depth(a,H,W), *db = fx_storm_depth(b,H,W);
+            assert(da && db && !memcmp(da, db, W*H*2*sizeof(float)));
+        }
+        for (int i=0; i<W*H; i++) {
+            struct backmux_cell c = out_a.cells[i];
+            if (i/W == row) assert(out_b.cells[i].ch == 'x');
+            else assert(c.ch == out_b.cells[i].ch);
+            purple |= c.ch > 0x2800 && c.fg[2] > c.fg[0] && c.fg[0] > c.fg[1]+30;
+        }
+        free(out_a.cells);
+        free(out_b.cells);
+    }
+    assert(purple && fx_cursor_shown(a) && !fx_test_emitted(a));
+    fx_free(a);
+    fx_free(b);
+}
+
+static void steady_drain_button(void) {
+    struct backmux_cell cells[W * H] = {0}, bar[BM_DRAIN_WIDTH];
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out;
+    struct fx *f = start(FX_STORM);
+    fx_set_rain(f, bm_rain_index("drizzle"));
+    for (int t=0;t<=330;t+=3) {
+        assert(!fx_draw(f, &in, NULL, &out, t*FX_STEP_MS));
+        assert(fx_drain(f, 12, t == 3, NULL));
+        fx_drain_cells(f, bar);
+        assert(bar[2].ch == (t ? 'O' : 'R'));
+        free(out.cells);
+    }
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
+    steady_drain_button();
+    ocean_behind_prompt();
     rain_on_soil();
     reported_rainfall();
     drain_under_prompt_rules();

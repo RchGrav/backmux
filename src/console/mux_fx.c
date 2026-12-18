@@ -293,7 +293,7 @@ void mux_fx_on_close(struct mux *m, struct pane *p) {
 int mux_fx_scene_kind(const struct mux *m) {
     const struct mux_fx *f = m ? m->fx : NULL;
     if (!f) return -1;
-    if (f->world->role == MUX_FX_SCENE) return FX_STORM;
+    if (f->world->role == MUX_FX_SCENE) return f->world->kind;
     return f->scene->fx ? (int)f->scene->kind : -1;
 }
 
@@ -328,8 +328,9 @@ void mux_fx_start_scene(struct mux *m, int kind) {
     }
     /* Storm shares the weather layer so switching to rain keeps the water. */
     struct mux_fx_slot *world = f->world;
-    if (kind == FX_STORM) {
-        if (!world->fx && !mux_fx_slot_start(m, world, FX_STORM, MUX_FX_SCENE)) return;
+    if (fx_is_water(kind)) {
+        if ((!world->fx || (int)world->kind != kind) &&
+            !mux_fx_slot_start(m, world, (enum fx_kind)kind, MUX_FX_SCENE)) return;
         mux_fx_slot_clear(f->scene);
         world->role = MUX_FX_SCENE;
         f->sky_at = 0;
@@ -337,7 +338,7 @@ void mux_fx_start_scene(struct mux *m, int kind) {
         if (kind < 0) mux_fx_slot_clear(f->scene);
         else if (!mux_fx_slot_start(m, f->scene, (enum fx_kind)kind, MUX_FX_SCENE)) return;
         if (world->role == MUX_FX_SCENE) {
-            if (f->fx_weather) world->role = MUX_FX_WEATHER;
+            if (f->fx_weather && world->kind == FX_STORM) world->role = MUX_FX_WEATHER;
             else mux_fx_slot_clear(world);
             f->sky_at = 0;
         }
@@ -405,10 +406,11 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save) {
     m->dirty = true;
 }
 
-bool mux_fx_has_storm(const struct mux *m) {
+bool mux_fx_has_water_scene(const struct mux *m, bool rain_only) {
     if (!m || !m->fx) return false;
     for (int i = 0; i < MUX_FX_TOTAL; i++)
-        if (m->fx->slots[i].fx && m->fx->slots[i].kind == FX_STORM) return true;
+        if (m->fx->slots[i].fx && (m->fx->slots[i].kind == FX_STORM ||
+                                  (!rain_only && m->fx->slots[i].kind == FX_OCEAN))) return true;
     return false;
 }
 

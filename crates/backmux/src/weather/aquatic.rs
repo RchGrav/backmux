@@ -50,7 +50,7 @@ impl Pool {
         }
     }
 
-    fn surface_dot_y(&self, solid: &[u8], ix: usize) -> Option<(f32, f32)> {
+    pub(super) fn surface_dot_y(&self, solid: &[u8], ix: usize) -> Option<(f32, f32)> {
         let (w, h) = (self.w, self.h);
         if ix >= w || self.first >= h {
             return None;
@@ -89,6 +89,7 @@ impl Pool {
         if w < 16 || h < 4 || self.first >= h {
             self.fish.clear();
             self.fowl.active = false;
+            self.octopus = None;
             return;
         }
 
@@ -104,14 +105,17 @@ impl Pool {
             }
         }
 
+        self.island(solid);
         if !self.life_enabled || matches!(self.air, 6 | 7 | 8 | 10 | 11) {
             self.fish.clear();
             self.fowl.active = false;
+            self.octopus = None;
             return;
         }
 
         self.step_minnows(solid);
-        self.step_waterfowl(solid);
+        if self.ocean.is_none() { self.step_waterfowl(solid); }
+        self.step_octopus(solid);
     }
 
     fn step_minnows(&mut self, solid: &[u8]) {
@@ -154,10 +158,11 @@ impl Pool {
             return;
         }
 
-        let snap = self.fish.clone();
-        let mut kept = Vec::with_capacity(snap.len());
-
-        for (idx, mut f) in snap.into_iter().enumerate() {
+        let mut snap = [Fish::default(); MAX_FISH];
+        let count = self.fish.len();
+        snap[..count].copy_from_slice(&self.fish);
+        self.fish.clear();
+        for (idx, mut f) in snap[..count].iter().copied().enumerate() {
             let ix = (f.x as usize).min(w - 1);
             let iy = ((f.y / 4.) as usize).min(h - 1);
             if solid[(iy * w + ix) / 2] != 0 || self.depth[iy * w + ix] < 2.2 {
@@ -174,7 +179,7 @@ impl Pool {
 
             // Schooling forces + burst-and-coast tail flicks.
             let (mut ax, mut ay) = (0_f32, 0_f32);
-            for (j, other) in self.fish.iter().enumerate() {
+            for (j, other) in snap[..count].iter().enumerate() {
                 if j == idx {
                     continue;
                 }
@@ -208,6 +213,14 @@ impl Pool {
                 }
             }
 
+            if let Some((x, y)) = self.fishing_spot() {
+                let d = (x - f.x).hypot(y - f.y);
+                if d < 44. && d > 0.1 {
+                    let sign = if d < 4. { -0.23 } else { 0.12 };
+                    ax += sign * (x - f.x) / d;
+                    ay += sign * (y - f.y) / d;
+                }
+            }
             // Look ahead for solid text obstacles or pane edges.
             let look_x = (f.x + f.dx * 6.0).clamp(1.0, w as f32 - 2.0) as usize;
             let look_y = ((f.y + f.dy * 4.0).clamp(1.0, (h * 4) as f32 - 2.0) / 4.) as usize;
@@ -295,9 +308,8 @@ impl Pool {
             self.plot_wfx(cx + dir, cy, WFX_FISH, 220);
             self.plot_wfx(cx, cy, WFX_FISH, 200);
             self.plot_wfx(cx - dir, cy + tail_wag, WFX_FISH, 165);
-            kept.push(f);
+            self.fish.push(f);
         }
-        self.fish = kept;
     }
 
     fn step_waterfowl(&mut self, solid: &[u8]) {

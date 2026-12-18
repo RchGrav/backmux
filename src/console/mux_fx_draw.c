@@ -75,7 +75,7 @@ static const float *layer_depth(struct mux *m, bool local, int r, int c, int row
     float *buf = NULL;
     for (int k = 0; k < MUX_FX_SLOTS; k++) {
         const struct mux_fx_slot *s = &f->slots[k];
-        if (s->role != MUX_FX_PANE || s->kind != FX_STORM) continue;
+        if (s->role != MUX_FX_PANE || !fx_is_water(s->kind)) continue;
         struct pane *p = find_pane_by_id(m, s->pane_id);
         if (!p || p->row < 0 || p->col < 0 || p->row + p->rows > rows || p->col + p->cols > cols) continue;
         const float *pool = fx_storm_depth(s->fx, p->rows, p->cols);
@@ -150,7 +150,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     struct backmux_snapshot original = {0};
     if (local) {
         struct bm_sky sky = f->sky;
-        if ((s->kind == FX_STORM || f->world->role == MUX_FX_SCENE) && f->fx_rain != BM_RAIN_REPORT) sky.thunder = 1;
+        if ((s->kind == FX_STORM || (f->world->role == MUX_FX_SCENE && f->world->kind == FX_STORM)) && f->fx_rain != BM_RAIN_REPORT) sky.thunder = 1;
         fx_set_sky(s->fx, sky, NULL, 0);
         if (terminal) {
             if (!crop_snap(terminal, r0, c0, rows, cols, &original)) {
@@ -160,7 +160,9 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             }
             // A local storm obscures clear-sky stars and wildlife. Retain
             // the shared water beneath it and leave the terminal untouched.
-            if (s->kind == FX_STORM && f->world->role == MUX_FX_WEATHER && !sky.rain) {
+            if (s->kind == FX_OCEAN) {
+                memcpy(sub_live.cells, original.cells, (size_t)rows * cols * sizeof(*original.cells));
+            } else if (s->kind == FX_STORM && f->world->role == MUX_FX_WEATHER && !sky.rain) {
                 const float *pool = layer_depth(m, true, r0, c0, rows, cols);
                 for (size_t i = 0; i < (size_t)rows * cols; i++)
                     if (!pool || (!pool[2 * i] && !pool[2 * i + 1])) sub_live.cells[i] = original.cells[i];
@@ -171,7 +173,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     if (s->kind == FX_STORM)
         fx_set_rain(s->fx, s->role == MUX_FX_WEATHER ? BM_RAIN_REPORT : f->fx_rain);
     fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain,
-                       f->fx_life && (!f->world->fx || !terminal || s->kind == FX_STORM));
+                       f->fx_life && (!f->world->fx || !terminal || fx_is_water(s->kind)));
     int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);
     const struct backmux_snapshot *in = live, *under = NULL;
@@ -183,7 +185,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             under = (!scoped && f->close_hold) || s->kind == FX_CRT_OFF ? NULL : live;
         }
     }
-    const float *depth = terminal && s->kind != FX_STORM ? layer_depth(m, local, r0, c0, rows, cols) : NULL;
+    const float *depth = terminal && !fx_is_water(s->kind) ? layer_depth(m, local, r0, c0, rows, cols) : NULL;
     int rc = terminal ? fx_draw_layer(s->fx, in, terminal, depth, &out, vnow)
                       : fx_draw(s->fx, in, under, &out, vnow);
     free(original.cells);

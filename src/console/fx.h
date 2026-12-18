@@ -24,6 +24,7 @@
  *   vortex   switching views: a black hole swallows the frame; after
  *            fx_stop the frame it is given bursts out of it.
  *   ripple   while typing: each fx_key drops a pebble in water.
+ *   ocean    a standing sea with swells, an island and aquatic life.
  *   storm    drifting clouds, lightning and rain that collects on text.
  *   snow and sand settle on text and fall through gaps.
  *   sun and flock animate birds across the screen.
@@ -44,7 +45,9 @@
 #define FX_STEP_MS 16
 
 enum fx_kind { FX_RIPPLE, FX_STORM, FX_BURN, FX_VORTEX, FX_CRT_ON, FX_CRT_OFF, FX_DECRYPT, FX_MELT, FX_AURORA,
-               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_FOG, FX_BREEZE, FX_KINDS };
+               FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_DUST, FX_FOG, FX_BREEZE, FX_OCEAN, FX_KINDS };
+
+static inline bool fx_is_water(int kind) { return kind == FX_STORM || kind == FX_OCEAN; }
 
 enum fx_phase {
     FX_OFF,     /* not running: fx_draw copies the frame unchanged */

@@ -144,13 +144,13 @@ if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wr
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
 "$BM" wait fxhost --since "$seq" --regex 'Screen effect[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Screen effect did not switch to ripple"; }
-for effect in storm fog breeze snow sand sun flock Off ripple; do
+for effect in storm fog breeze snow sand sun flock ocean Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
   "$BM" wait fxhost --since "$seq" --regex "Screen effect[[:space:]]+$effect" --timeout 5000 >/dev/null ||
     fail "Screen effect did not switch to $effect"
 done
 "$BM" send fxhost -k Down
-for effect in ripple storm fog breeze snow sand sun flock Off; do
+for effect in ripple storm fog breeze snow sand sun flock ocean Off; do
   seq=$("$BM" send fxhost --seq -k Right)
   "$BM" wait fxhost --since "$seq" --regex "Active pane +$effect" --timeout 5000 >/dev/null ||
     fail "Active pane did not switch to $effect"

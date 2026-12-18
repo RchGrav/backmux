@@ -61,6 +61,15 @@ enum bm_water_fx {
     BM_WFX_ICE = 5,
     BM_WFX_GRASS = 6,
     BM_WFX_CRICKET = 7,
+    BM_WFX_OCTOPUS = 8,
+    BM_WFX_SAND = 9,
+    BM_WFX_PALM = 10,
+    BM_WFX_ANGLER = 11,
+    BM_WFX_LURE = 12,
+    BM_WFX_TRUNK = 13,
+    BM_WFX_ROD = 14,
+    BM_WFX_SURF = 15,
+    BM_WFX_LINE = 16,
 };
 struct bm_water {
     const float *depth;
@@ -76,6 +85,7 @@ bool bm_pool_has_water(const struct bm_pool *);
 struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet,
                                    const struct bm_divider *lines, size_t count);
 struct bm_pool *bm_pool_create(void);
+void bm_pool_ocean(struct bm_pool *);
 void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool life, float wind, int air,
                        float light, float rain);
 double bm_pool_absorbed(const struct bm_pool *);

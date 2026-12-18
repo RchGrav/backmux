@@ -25,7 +25,7 @@ enum fx_menu_row {
     FX_ROW_COUNT,
 };
 
-static const int scene_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
+static const int scene_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK, FX_OCEAN};
 static const int flow_opts[] = {BM_FLOW_ZONE, BM_FLOW_PANE, BM_FLOW_POROUS};
 static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN, BM_DRAIN_SOIL};
 static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF, FX_DUST};
@@ -220,7 +220,7 @@ void mux_fx_menu_draw(struct mux *m) {
         "Choose a separate effect for the focused pane.",
         "Sets rain for Storm. Weather follows reports.",
         "Choose pane boundaries or immediate seepage.",
-        "Soil absorbs rain. Heavy rain forms puddles.",
+        "Storm only. Soil absorbs rain. Puddles can form.",
         "Show wildlife and grass on soil.",
         "Left/Right selects an effect. Enter plays it.",
         "Drag or use Left/Right. 20% to 500%, center 100%.",
@@ -248,6 +248,7 @@ void mux_fx_menu_draw(struct mux *m) {
                            ? "Rain spans the screen. Each pane holds its water."
                            : "Storm spans all panes. Move a split for waves.";
                 break;
+            case FX_OCEAN:  hint = "Watch the island. DRAIN empties the sea."; break;
             case FX_FOG:    hint = "Valley mist drifts near the ground and over text."; break;
             case FX_BREEZE: hint = "Leaves ride gusts and rest briefly on ledges."; break;
             case FX_SNOW:   hint = "Snow settles on text and reversed spaces."; break;

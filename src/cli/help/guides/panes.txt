@@ -221,17 +221,21 @@ Select Special effects and press Enter to enable them. Use Up and Down
 to select a row. Use Left and Right to change the setting.
 
   Screen effect Choose ripple, storm, fog, breeze, snow, sand, sun,
-                flock or Off.
+                flock, ocean or Off.
   Active pane   Choose any of the same effects for the focused pane.
   Storm intensity
                 Choose Varying, Weather report, Drizzle, Light,
                 Moderate, Heavy or Torrential for manual storms.
   Water flow    Choose Across panes, Per pane or Through text.
-  Drain         Choose Manual, Auto-level, Open or Soil.
+  Drain         Choose Manual, Auto-level, Open or Soil for Storm.
   Inhabitants   Toggle wildlife and grass.
   Preview       Press Enter to play the selected effect once.
   Weather       Toggle automatic weather for this zone.
   Weather here  Check the light, conditions and data source.
+
+Ocean starts with a standing sea. Text passes in front of the island
+and swimmers. Inhabitants adds an angler, fish and an octopus. DRAIN
+empties the sea. Switch away and back to Ocean to refill it.
 
 Use the wheel to select a row. Click a setting to change it.
 Click < or > to change the preview. Click its name to play it.

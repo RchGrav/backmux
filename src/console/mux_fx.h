@@ -161,7 +161,7 @@ int64_t mux_fx_virt_now(const struct mux_fx_slot *s, int64_t real_now);
 void mux_fx_set_speed(struct mux *m, int percent, bool save);
 void mux_fx_set_flow(struct mux *m, int flow_mode, bool save);
 void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save);
-bool mux_fx_has_storm(const struct mux *m);
+bool mux_fx_has_water_scene(const struct mux *m, bool rain_only);
 bool mux_fx_drain(struct mux *m, int left, bool toggle);
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]);
 int mux_fx_active_pane_kind(const struct mux *m);

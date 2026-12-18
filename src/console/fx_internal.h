@@ -85,7 +85,9 @@ struct fx {
     int strikes;                      /* bolts asked for and not struck yet */
 };
 
-extern const struct fx_ops fx_ripple_ops, fx_storm_ops, fx_burn_ops, fx_vortex_ops, fx_crt_on_ops, fx_crt_off_ops,
+void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *solid,
+                   const struct backmux_snapshot *in);
+extern const struct fx_ops fx_ocean_ops, fx_ripple_ops, fx_storm_ops, fx_burn_ops, fx_vortex_ops, fx_crt_on_ops, fx_crt_off_ops,
     fx_decrypt_ops, fx_melt_ops, fx_aurora_ops, fx_snow_ops, fx_sand_ops, fx_sun_ops, fx_flock_ops, fx_dust_ops,
     fx_fog_ops, fx_breeze_ops;
 
@@ -395,7 +397,8 @@ void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct bac
 struct bm_water;
 void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill);
 void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
-                    struct backmux_snapshot *out, const float *glow, float flash, float fade);
+                    const struct backmux_snapshot *in, struct backmux_snapshot *out,
+                    const float *glow, float flash, float fade);
 void fx_rainbow_paint(const struct fx *f, struct backmux_snapshot *out, bool has_water, float rain_rate, float fade);
 
 int fx_dots_init(struct fx_dots *d, int rows, int cols);

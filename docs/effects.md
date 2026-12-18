@@ -4,7 +4,7 @@
 
 Click Effects (FX on a narrow bar) or press Ctrl-Space e.
 Screen effect covers the active zone. Active pane adds an independent effect in the focused pane.
-Both rows offer ripple, storm, fog, breeze, snow, sand, sun and flock.
+Both rows offer ripple, storm, fog, breeze, snow, sand, sun, flock and ocean.
 Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
 The compositor paints the result on a copy. Pane recordings keep the original program output.
 
@@ -14,6 +14,20 @@ or select Weather report to follow the most recent observation or current hourly
 Weather always follows the report. Location off, missing data and expired reports produce no automatic rain.
 The controls use relative rates for display. They do not measure local rainfall or predict flooding.
 The zone shares one intensity preference across manual screen and pane storms.
+
+## Ocean
+
+Select Ocean in Screen effect or Active pane for a standing sea. It starts about three-fifths
+full and sends swells from the right edge. Ocean uses daylight and wind. It has no rain.
+Text passes in front of the island and swimmers without displacing them. Underwater
+keystrokes still make ripples. DRAIN empties the sea. Select another effect and return
+to Ocean to start a fresh sea. The automatic drain and soil settings apply to Storm.
+
+The island needs at least 31 columns and 13 rows, with room for the palm above the water.
+With Inhabitants on, the angler casts and reels in. Fish investigate the lure.
+An octopus can tug the line or turn tentacles first to catch a fish. After a catch
+it releases two bubbles. A drain startles the angler and sends the swimmers away.
+The octopus can also visit a storm pool at least nine cells deep with space to swim.
 
 ## Water budget
 

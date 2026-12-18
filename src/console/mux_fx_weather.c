@@ -117,7 +117,7 @@ void mux_fx_weather_tick(struct mux *m) {
     struct mux_fx *f = m->fx;
     f->sky_at = m->now;
     bool visible = f->fx_enabled && f->fx_weather;
-    bool reported = f->fx_enabled && f->fx_rain == BM_RAIN_REPORT && mux_fx_has_storm(m);
+    bool reported = f->fx_enabled && f->fx_rain == BM_RAIN_REPORT && mux_fx_has_water_scene(m, true);
     if ((visible || reported) && strcmp(f->location, "off")) f->monitoring = true;
     f->sky = bm_local_sky(f->monitoring ? f->location : "off", &f->details);
     m->dirty = true;

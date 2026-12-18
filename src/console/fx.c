@@ -11,6 +11,7 @@
 
 static const struct fx_ops *const kinds[FX_KINDS] = {
     [FX_RIPPLE] = &fx_ripple_ops,
+    [FX_OCEAN] = &fx_ocean_ops,
     [FX_STORM] = &fx_storm_ops,
     [FX_BURN] = &fx_burn_ops,
     [FX_VORTEX] = &fx_vortex_ops,
@@ -55,6 +56,10 @@ void fx_set_level(struct fx *f, float level) {
 }
 
 void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines, size_t count) {
+    if (f->ops == &fx_ocean_ops) {
+        sky.rain = sky.snow = sky.thunder = 0;
+        sky.air = BM_NORMAL;
+    }
     f->sky = sky;
     f->lines = lines;
     f->line_count = count;
@@ -64,7 +69,7 @@ void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines,
 void fx_set_water_prefs(struct fx *f, int flow_mode, int drain_mode, bool life) {
     if (!f) return;
     f->flow_mode = flow_mode;
-    f->drain_mode = drain_mode;
+    f->drain_mode = f->ops == &fx_ocean_ops ? BM_DRAIN_MANUAL : drain_mode;
     f->life_on = life;
 }
 
@@ -277,7 +282,7 @@ static void paint(struct fx *f, const struct backmux_snapshot *in, const struct 
     }
     advance(f, in, now);
     if (f->phase == FX_OFF) return;
-    if (f->ops == &fx_storm_ops && f->weather) {
+    if ((f->ops == &fx_storm_ops && f->weather) || f->ops == &fx_ocean_ops) {
         weather_background(f, in, out, now);
     } else if (f->sky.daylight < 1 && (f->ops == &fx_storm_ops || f->ops == &fx_snow_ops)) {
         for (size_t i = 0; i < (size_t)in->rows * in->cols; i++)
