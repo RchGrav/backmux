@@ -148,6 +148,7 @@ impl Browser {
             .fg(Color::Cyan)
             .add_modifier(Modifier::BOLD);
         let selected_style = accent.add_modifier(Modifier::REVERSED);
+        let typing=self.page==Page::Key||self.filtering;
         let mut head = vec![];
         let mut body = vec![];
         let mut foot = vec![];
@@ -186,7 +187,7 @@ impl Browser {
                     if let Some(ep)=self.providers.get(self.provider) {
                         let info=self.proxy_info(ep);
                         head.extend(description(info.description.clone().unwrap_or_else(||proxies::about(ep))).into_iter().take(2));
-                        let links=links::links(&info);
+                        let links=links::links(&info,typing);
                         if !links.is_empty(){head.push(hint(&links))}
                     }
                 }
@@ -259,7 +260,7 @@ impl Browser {
                     head.push(title(&format!("Sign-in and providers · {}{source}{count}", clean(id))));
                 }
                 if self.filtering || !self.provider_filter.is_empty() {
-                    head.push(hint(&format!("Find provider · {}", self.provider_filter)));
+                    head.push(hint(&format!("Find provider · {}", if self.provider_filter.is_empty(){"Type a name or key variable"}else{&self.provider_filter})));
                 }
                 index = self.index;
                 let choices = self.choices();
@@ -278,6 +279,9 @@ impl Browser {
                 }
                 if self.pending.is_none() {
                     match choices.get(index).map(|(_,c)|c) {
+                        Some(signin::Choice::Find) => {
+                            foot.push(hint("Enter Search by provider name or key variable"));
+                        }
                         Some(signin::Choice::Native) => {
                             for account in self.account_lines().into_iter().take(height.saturating_sub(6)) {
                                 foot.push(Line::styled(account, Color::Gray));
@@ -310,7 +314,7 @@ impl Browser {
                         }
                     }
                     if let Some(info)=self.selected_info(){
-                        let links=links::links(&info);
+                        let links=links::links(&info,typing);
                         if !links.is_empty(){foot.push(hint(&links))}
                     }
                     foot.push(hint(if self.proxy_only {"/ Find   r Refresh   i All keys   a Add endpoint   p Sign-in   Esc Agents"}
@@ -333,6 +337,10 @@ impl Browser {
                     body.extend(description(line));
                 }
                 index=body.len().saturating_sub(1);
+                if let Some(info)=self.selected_info(){
+                    let labels=links::links(&info,typing);
+                    if !labels.is_empty(){foot.push(hint(&labels))}
+                }
                 foot.push(hint(help));
             }
             Page::Terminal => {
@@ -449,7 +457,12 @@ impl Browser {
             }
         }
         if self.filtering {
-            foot.truncate(2);foot.push(hint("Enter Select   ↑↓ Navigate   Esc Clear"));
+            foot.truncate(2);
+            if let Some(info)=self.selected_info(){
+                let labels=links::links(&info,typing);
+                if !labels.is_empty() && !foot.iter().any(|l|l.to_string().trim()==labels){foot.push(hint(&labels))}
+            }
+            foot.push(hint("Enter Select   ↑↓ Navigate   Esc Clear"));
         }
         if self.editing {
             foot = vec![hint("Enter Apply   Esc Clear")]
@@ -473,9 +486,9 @@ impl Browser {
         head.resize(height.saturating_sub(foot.len()), Line::default());
         head.extend(foot);
         *self.link_row.borrow_mut()=None;
-        if matches!(self.page,Page::Models|Page::Providers) && self.pending.is_none() && !self.editing && !self.filtering {
+        if matches!(self.page,Page::Models|Page::Providers|Page::Key) && self.pending.is_none() && !self.editing {
             if let Some(info)=self.selected_info(){
-                let labels=links::links(&info);
+                let labels=links::links(&info,typing);
                 if !labels.is_empty(){
                     if let Some(row)=head.iter().position(|line|line.to_string().trim()==labels){
                         *self.link_row.borrow_mut()=Some((row,labels));

@@ -183,6 +183,12 @@ impl Browser {
         });
         self.page = Page::Key;
     }
+    pub(super) fn form_info(&self) -> Option<crate::bmux::provider_info::Info> {
+        Some(match &self.key_form.as_ref()?.target {
+            Target::Direct(b) => self.direct_info(b),
+            Target::Proxy(ep) => self.proxy_info(ep),
+        })
+    }
     pub(super) fn proxy_form(&self) -> bool {
         self.key_form
             .as_ref()
@@ -302,7 +308,7 @@ impl Browser {
         self.note = if result.version != self.version() {
             "Vault changed. Check again."
         } else if result.ok {
-            "ACP session ready · No inference request sent."
+            "ACP session ready · Provider access untested."
         } else {
             "ACP check failed. Press k to replace the key or t to retry."
         }
@@ -466,7 +472,11 @@ impl Browser {
             lines.push(format!(
                 "{} key    {}",
                 if f.saved { "Replace" } else { "Add" },
-                "*".repeat(f.value.len().min(42))
+                if f.value.is_empty() {
+                    "Type or paste your key here".into()
+                } else {
+                    "*".repeat(f.value.len().min(42))
+                }
             ));
             if f.saved {
                 "Enter Review replacement   Del Clear   Esc Cancel"

@@ -4,6 +4,11 @@ The current priority on `dev` is full alignment of the internal application prog
 
 Rich plans to complete the v6 recording format and export tools separately. Leave libth, playback, recording and export adapters to that branch until integration. Earlier playback tests covered particular fixtures. They do not establish v6 format or exporter completeness.
 
+## Provider selection update, 18 December 2026
+
+The local agent inspector reads installed provider settings. The provider list accepts `details` and `refresh`.
+See [provider sources](../docs/provider-sources.md) for the separate ACP, proxy and vault checks.
+
 ## Resume here
 
 Read the [implementation log](../docs/backmux_implementation_and_verification_20261214.md) and [API consolidation record](../docs/internal-api.md) before selecting work. Check changes since the last recorded checkpoint. Preserve completed observations across sessions.

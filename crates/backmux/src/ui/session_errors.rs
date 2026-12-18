@@ -184,7 +184,10 @@ pub(super) fn format_agent_error_with_context(
         } else {
             let hint = login_hint_for_harness(harness);
             if find_harness(harness).is_some() {
-                format!("{label} needs sign-in ({detail}{code_tag}). Open /agent and press p for sign-in options. {hint}")
+                return vec![TranscriptEntry::Notice(format!("{label} needs sign-in ({detail}{code_tag}).")),
+                    TranscriptEntry::Notice(hint)];
+            } else if matches!(ctx,ErrorContext::Startup){
+                format!("{label} requested sign-in at startup.")
             } else {
                 format!("{label} needs sign-in. {hint}")
             }

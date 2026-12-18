@@ -136,10 +136,15 @@ def run(home):
             expect("idle · no agent")
             if i==0:
                 send("/agent cline","--enter")
+                expect("Find a provider and add an API key")
+                send("--enter")
+                expect("Type a name or key variable")
+                send("openrouter")
                 screen=expect("OpenRouter · Add key")
                 assert "Venice · Add key" not in screen
                 send("--enter")
                 form=expect("Save and check")
+                assert "Type or paste your key here" in form
                 assert "CLINE_PROVIDER=openrouter" in form
                 assert mapping["openrouter"]["description"] in form
                 send("--paste","-",data=FIRST)

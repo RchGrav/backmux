@@ -5,6 +5,12 @@
 The native launch commands (`call`, `agent`, `detach`, `server`, and `shell`)
 and the flag form `backmux [flags] <cmd> [args...]` start managed processes. The launcher reserves a process ID, creates the log, forks, confirms the program started, and writes the record. Then it either prints the ID and returns (`-d`) or stays in the foreground.
 
+For a new terminal, Backmux supplies a default `BROWSER` command that passes a URL to the platform opener.
+An inherited browser setting or an explicit `-e BROWSER=...` takes precedence.
+On WSL the opener uses Windows interop. On macOS it uses `open` and on other Linux systems it uses `xdg-open`.
+Backmux skips the default if the executable path requires quoting or the launcher sets `BACKMUX_OAUTH_NO_BROWSER`.
+Restart the terminal and applications in it to inherit a new default.
+
 Every managed process starts in a separate session and process group.
 Detaching or losing the terminal leaves it running; SIGTERM sent to an
 attached launch is forwarded to its program. `-d` selects a detached launch.

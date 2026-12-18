@@ -21,6 +21,7 @@ pub(super) enum Choice {
     Key(Binding, String, bool),
     Prepare,
     Browse,
+    Find,
 }
 
 impl Browser {
@@ -39,7 +40,7 @@ impl Browser {
             ];
         }
         let mut rows = self.provider_rows(report);
-        if !self.provider_filter.is_empty() {
+        if self.filtering || !self.provider_filter.is_empty() {
             let q = self.provider_filter.to_ascii_lowercase();
             rows.retain(|(_, c)| {
                 matches!(c, Choice::Key(b,_,_) if
@@ -54,7 +55,10 @@ impl Browser {
             .iter()
             .take_while(|(_, choice)| matches!(choice, Choice::Key(_, _, true)))
             .count();
-        let rest = rows.split_off(saved.max(1).min(rows.len()));
+        let rest=rows.split_off(saved);
+        if !report.bindings.is_empty(){
+            rows.push(("Find a provider and add an API key".into(),Choice::Find));
+        }
         rows.push(native);
         for (i, method) in report.choices.iter().enumerate() {
             let label = clean(&method.name);
@@ -80,6 +84,11 @@ impl Browser {
     ) -> PickerAction {
         let id = entry.agent.id.clone();
         match choice {
+            Choice::Find => {
+                self.filtering=true;
+                self.provider_filter.clear();
+                self.index=0;
+            }
             Choice::Browse => self.browse_proxies(entry, false, wake),
             Choice::Prepare => {
                 let entry = entry.clone();

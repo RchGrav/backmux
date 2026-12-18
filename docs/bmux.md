@@ -23,16 +23,38 @@ If the adapter omits account details, Backmux cannot identify which credential i
 After startup, use `/options` to inspect the settings the harness exposes.
 For routed sessions, `/model` shows the Backmux provider and model.
 
-## Select a provider
+## Sign in with a provider key
 
-1. Store a credential with `backmux secret set venice` or `backmux secret set openrouter`.
-2. Open `/agent list`. Select an installed agent with the arrow keys.
-3. Press Tab to browse provider models. Press t to filter for advertised tool support.
-4. Press s to sort by input price. Use / to search and Enter to apply the search.
-5. Press Enter on a model. Check the agent, provider, credential and project directory.
-6. Press k to cycle through vault names. Only the final five characters of a longer key are visible.
-7. For an approved package missing from the local cache, press i to prepare its dependencies.
-8. Press t to run a simulated test, or o to start a simulated session.
+When an agent requests authentication, choose a method in the picker. You can also open **Sign-in** with **p**.
+The selected row shows the client setting, key variable and available links.
+Click a site or documentation link, or use the key beside it.
+Choose **Find a provider and add an API key** or press **/** to search by name or variable. Press **Enter** to add a missing key.
+Type or paste it into the masked field and press **Enter** to save it in the encrypted vault and check the connection.
+To replace a saved key, press **k**, enter the replacement and confirm with **y**.
+Replacement affects every client using that entry. **Esc** cancels before saving.
+
+**Saved** means the picker found a matching credential. Press **t** to check it with the selected agent
+or **T** to check the listed saved keys. Each check passes one credential to the selected adapter.
+**Ready** means it opened an ACP session with the selected configuration. The check sends no model prompt.
+Ready entries appear first. Press **Enter** to start. The upstream service can still reject a request.
+Press **i** for the key inventory. Longer keys show their final five characters.
+Unknown vault names stay hidden. A prefix mismatch prompts replacement.
+
+## Select a proxy provider
+
+1. Select an installed agent in `/agent list`. Press **g** or **Tab** to browse proxy providers.
+2. Search with **/**. Providers with saved keys appear first. Press **k** to add or replace a key.
+3. Press **Enter** on the provider to see models. Press **t** to filter for tool support or **s** to sort by input price.
+4. Select a model and press **Enter**. Review the agent, provider, credential and project directory.
+5. Press **i** to prepare missing dependencies for an approved package.
+6. Press **t** to run a simulated test or **o** to start a simulated session.
+
+Backmux checks Models.dev when you open Proxy providers and the last successful download is at least 24 hours old.
+Press **r** to refresh immediately. The heading shows the catalog age and the number of compatible entries.
+If the update fails, Backmux keeps the previous catalog and marks stale data.
+Without a cached catalog, only built-in and configured endpoints remain available.
+Review the URL and key variable before confirming a live route. A change to either requires new approval.
+See [provider sources and verification](provider-sources.md) for compatibility rules and source dates.
 
 A live test can spend account credit. Press b to edit its USD budget. Press l to review the test and y to start.
 Backmux sends several prompts. The test asks the agent to read and edit files in a disposable project.
@@ -119,10 +141,10 @@ The typed `Snapshot::query` supports agent and model searches without network ac
 
 | Operations under `bmux.` | Arguments and effect |
 | --- | --- |
-| `agents.list`, `agents.inspect` | Optional `search` for list. Inspect requires `id`. |
+| `agents.list`, `agents.inspect` | Optional `search` for list. Inspect requires `id` and includes installed provider settings and proxy support. |
 | `agents.install`, `agents.prepare` | Install by `id`. Review any confirmation request before setting `confirmed`. Prepare downloads approved package dependencies on Linux. |
-| `providers.list`, `providers.inspect`, `providers.configure` | Inspect by `provider`. Configure takes an `endpoint` with `id`, `name`, `base` and optional `credential`, `responses`, `messages`. |
-| `providers.test` | Send a billable direct check to a built-in `provider` and `model` with `confirmed`. Uses the default vault name. |
+| `providers.list`, `providers.inspect`, `providers.configure` | List accepts `refresh` and `details` for source, age and warnings. Inspect by `provider`. Configure takes an `endpoint` with `id`, `name`, `base` and optional `credential`, `responses`, `messages`. |
+| `providers.test` | Send a billable direct check to a `provider` and `model` with `confirmed`. For a Models.dev entry, include the inspected `base` URL. |
 | `models.list`, `models.refresh`, `models.inspect` | Supply `provider`. Filter with `search`, `tools` and `sort` set to `price`. Inspect requires `model`. |
 | `credentials.list` | List vault names and masked previews. |
 | `connections.list`, `connections.inspect` | Read saved route records, newest first. Inspect requires the exact `broker` ID. The saved broker ID must match the file name. |

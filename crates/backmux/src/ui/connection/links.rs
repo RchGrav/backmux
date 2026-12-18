@@ -57,6 +57,9 @@ impl Browser {
     }
 
     pub(super) fn selected_info(&self) -> Option<Info> {
+        if self.page == Page::Key {
+            return self.form_info();
+        }
         if self.page == Page::Models {
             return self
                 .providers
@@ -108,11 +111,14 @@ impl Browser {
     }
 }
 
-pub(super) fn links(info: &Info) -> String {
+pub(super) fn links(info: &Info, typing: bool) -> String {
     [
-        ("w Site", &info.home),
-        ("b Website", &info.website),
-        ("d Docs", &info.docs),
+        (if typing { "F2 Site" } else { "w Site" }, &info.home),
+        (
+            if typing { "F3 Website" } else { "b Website" },
+            &info.website,
+        ),
+        (if typing { "F4 Docs" } else { "d Docs" }, &info.docs),
     ]
     .into_iter()
     .filter_map(|(label, url)| {
@@ -128,9 +134,8 @@ impl Browser {
         let hit = self.link_row.borrow();
         let (y, labels) = hit.as_ref()?;
         if row != *y
-            || !matches!(self.page, Page::Providers | Page::Models)
+            || !matches!(self.page, Page::Providers | Page::Models | Page::Key)
             || self.editing
-            || self.filtering
         {
             return None;
         }
@@ -138,7 +143,12 @@ impl Browser {
         for part in labels.split("   ") {
             let right = left + part.len(); // URL hosts use ASCII.
             if (left..right).contains(&col) {
-                return part.chars().next().map(KeyCode::Char);
+                return match part.split_once(' ')?.0 {
+                    "F2" => Some(KeyCode::F(2)),
+                    "F3" => Some(KeyCode::F(3)),
+                    "F4" => Some(KeyCode::F(4)),
+                    key => key.chars().next().map(KeyCode::Char),
+                };
             }
             left = right + 3;
         }

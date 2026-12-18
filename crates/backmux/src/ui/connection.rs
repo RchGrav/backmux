@@ -245,6 +245,12 @@ impl Browser {
     ) -> Option<PickerAction> {
         use KeyCode::*;
 
+        if matches!(self.page,Page::Key|Page::Providers|Page::Models) && self.pending.is_none(){
+            if let F(i @ 2..=4)=k {
+                self.open_link(['w','b','d'][(i-2) as usize],wake);
+                return Some(PickerAction::Stay)
+            }
+        }
         if matches!(self.page, Page::Key | Page::Terminal) {
             return Some(self.signin_key(k, entry?, wake));
         }
