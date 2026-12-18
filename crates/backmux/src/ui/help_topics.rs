@@ -144,6 +144,7 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         usage: "/bmux [<operation> ['<json>']]",
         details: &[
             "Use /bmux to list operations. Some change saved state or spend provider credit.",
+            r#"Find operations  /bmux bmux.help '{"query":"handoff wait_ms"}'"#,
             r#"Show arguments  /bmux bmux.help '{"method":"bmux.sessions.changes"}'"#,
             r#"Read events  /bmux agent.events '{"broker":"reviewer","limit":10}'"#,
             "Use /bmux next when a session list or event summary offers another page.",

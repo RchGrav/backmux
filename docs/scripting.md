@@ -49,6 +49,24 @@ A scripted operation should call the same Rust service as its interactive counte
 5. Extend attribution to supervised child output where available. Keep coverage gaps explicit.
    Coordinate any new recording interfaces with the libth maintainers.
 
+## Find an operation
+
+Start with `access.self` to identify the participant and project. Use `task.current` for the active selection.
+Search with the same words in each client. For example, find the operation that waits for a handoff response.
+
+| Client | Search | Inspect the arguments |
+| --- | --- | --- |
+| Local command | `backmux bmux bmux.help '{"query":"handoff wait_ms"}'` | `backmux bmux bmux.help '{"method":"task.activity"}'` |
+| Interface | `/bmux bmux.help '{"query":"handoff wait_ms"}'` | `/bmux bmux.help '{"method":"task.activity"}'` |
+| MCP broker | `backmux_catalog` with `{"query":"handoff wait_ms"}` | `backmux_describe` with `{"action":"task.activity"}` |
+| Monty | `script.catalog(query="handoff wait_ms")` | `script.catalog(method="task.activity")` |
+
+Each word must match part of the group, name, description or an input field name. Case and word order do not matter.
+A query can contain up to 256 characters. Supply either `method` or `query` to the local and Monty catalogs.
+Monty sees only the bindings enabled for that invocation. Include `script.catalog` in an explicit allowlist to search from a script.
+A result link shows how to reuse a value. The destination checks permissions when called.
+For example, local `peek` accepts text, ruler or JSON output. The MCP broker can also return a PNG attachment.
+
 ## Identify the current project
 
 Run `backmux bmux project.current` in a project directory.

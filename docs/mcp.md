@@ -56,6 +56,11 @@ Send one JSON-RPC message per line over standard input. Start with `initialize`,
 3. Call `backmux_describe` with `{"target":"backmux","action":"step"}` for the event schema.
 4. Call `backmux_call` with the action and its arguments.
 
+Pass `{"query":"handoff wait_ms"}` to `backmux_catalog` to find `task.activity`.
+The search checks every word against available action names, groups, descriptions and input field names.
+Add `group` to narrow the results. Native commands require `group: "cli"` and match by name.
+Use `script.catalog` for the [operations available to Monty](scripting.md#find-an-operation).
+
 The following example requires `--control` and a running terminal process named `editor`. It sends one key, waits for quiet after new output and requests a PNG.
 
 ```json

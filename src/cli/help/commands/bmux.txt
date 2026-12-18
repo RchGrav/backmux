@@ -7,11 +7,27 @@ Run backmux bmux to list operation names and descriptions.
 Pass one JSON object as the second argument. The default object is {}.
 Backmux prints the result as JSON.
 
+Find an operation
+  backmux bmux bmux.help '{"query":"handoff wait_ms"}'
+  backmux bmux script.catalog '{"query":"handoff wait_ms"}'
+
+Each word must match the group, name, description or input fields.
+Use script.catalog for the operations available to Monty.
+
 Check the arguments for one operation
   backmux bmux bmux.help '{"method":"bmux.sessions.changes"}'
 
 Read inputSchema for the accepted fields. Use example to check the syntax.
 A field outside the schema causes an error before the operation runs.
+
+Inspect a process
+  backmux bmux process.observe '{"target":"editor"}'
+  backmux bmux peek '{"target":"editor","format":"ruler"}'
+  backmux bmux logs.search '{"target":"build","query":"failed"}'
+
+Use process.info, process.inspect, process.ports or process.stats for
+details. Use peek for a terminal screen and logs.read for a snapshot of
+captured output. For PNG images or live log readers, use the MCP broker.
 
 Read saved sessions
   backmux bmux agent.history '{"broker":"reviewer"}'

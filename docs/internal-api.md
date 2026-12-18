@@ -11,6 +11,8 @@ The [scripting design](scripting.md) defines history operations and the [Monty c
 The local client and MCP broker share the schemas in `api/actions.json` and result links in `api/catalog/links.rs`.
 The paths below start under `crates/backmux/src/`.
 
+- `api/actions.json` uses `bmux` and `monty` to opt actions into the local command and script catalogs. Local services and session aliases live in `api/services.rs`. The script host adds `request.submit` only for caller-supplied requests.
+- `api/catalog/query.rs` searches the visible schemas. `Config::json_action` excludes PNG attachments and live log subscriptions from single JSON replies.
 - `api/caller.rs` derives participation from the managed process, local account or connection. The native adapter checks ancestry and matches the observed execution.
 - `api/tasks/` owns task selection, receipts, linked sources and event reads. `events/directory.rs` supplies the directory watcher for task activity and the file changes inbox.
 - `api/tasks/store/handoffs.rs` matches delegation receipts to the observed process and store. [Responses](scripting.md#follow-a-delegation) use the previous event number to detect a concurrent change.
