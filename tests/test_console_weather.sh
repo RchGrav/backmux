@@ -21,7 +21,14 @@ done
 "$bm" detach --size 150 26 --name host -- "$bm" shell /bin/sh
 see Records
 if "$bm" peek host | grep -Eq 'Weather| WX |ALERT'; then exit 1; fi
-send -k C-Space e -k Enter -k Escape
+send -k C-Space e
+see 'Weather +On .*needs Special effects'
+send --keys 'Down Down Down Down Down'
+see 'Weather appears when Special effects is on'
+send --keys 'Up Up Up Up Up Enter'
+see 'Special effects +On'
+if "$bm" peek host | grep -q 'needs Special effects'; then exit 1; fi
+send -k Escape
 see ' Weather '
 left=$("$bm" peek host --ruler | tail -1)
 left=${left#*|}

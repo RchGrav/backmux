@@ -196,7 +196,7 @@ link_recordings_steps() {
   grep -Eq '^[0-9]+ [1-9][0-9]*$' "$have" || { echo "no bytes of the recording were copied here" >&2; cat "$have" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws q || return 1
   "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k ',' || return 1
-  wait_screen lrcws '◀◀  ▶   ▶▶' || { echo "playback of the pane from there did not start" >&2; return 1; }
+  wait_screen lrcws 'Esc Live' || { echo "playback of the pane from there did not start" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws -k End || return 1
   wait_screen lrcws FAR-LINE-150 || { "$BACKMUX_TEST_BIN" peek lrcws >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws q || return 1

@@ -10,6 +10,7 @@ enum play_bar_part {
 };
 
 struct play_bar {
+    bool pane; /* Esc returns to the live pane. */
     bool playing;
     int dir;      /* -1 backward, +1 forward, while playing */
     double speed; /* a multiple of real time, while playing */

@@ -39,7 +39,6 @@ struct mux_play {
     bool start_at_first, start_search, initial_enter;
     unsigned char initial_query[512];
     size_t initial_len;
-    bool start_paused; /* a key came before the recording was read: no rewind on its own */
 };
 
 static const struct comp_style ST_PLAY_BIG = {0, 231, -1};
@@ -127,8 +126,6 @@ static void load_playback(struct mux *m) {
         if (pl->initial_len) play_search_key(&pl->search, pl->initial_query, pl->initial_len);
         if (pl->initial_enter) pl->search.pending_enter = true;
     }
-    /* Opened at the end, there is only the past to see: it starts going back at 1x. */
-    if (!pl->start_at_first && !pl->start_paused) pl->vcr = (vcr_transport){.mode = VCR_PLAYING, .dir = -1, .v = VCR_V0};
     m->dirty = true;
 }
 
@@ -244,7 +241,7 @@ void mux_play_find(struct mux *m) {
     struct mux_play *p = m->play;
     if (!p) return;
     if (p->pending.deadline) {
-        p->start_paused = p->start_search = true;
+        p->start_search = true;
         return;
     }
     vcr_stop(&p->vcr);
@@ -296,7 +293,7 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         return true;
     }
     if (n == 1 && k[0] == 'f' && pl->pending.deadline) {
-        pl->start_search = pl->start_paused = true;
+        pl->start_search = true;
         return true;
     }
     if (n == 1 && k[0] == 'f') {
@@ -329,7 +326,6 @@ bool mux_play_key(struct mux *m, const unsigned char *k, size_t n) {
         return true;
     }
     if (pl->pending.deadline && k[0] != 0x1b && k[0] != 'q' && k[0] != '\r' && k[0] != '\n') {
-        pl->start_paused = k[0] == ' '; /* Space before it has opened: open paused */
         return true;
     }
     switch (k[0]) {
@@ -502,7 +498,7 @@ bool mux_play_blit(struct mux *m, const struct pane *p) {
     comp_blit(m->comp, &pl->frame, p->row, p->col, p->rows, p->cols);
     play_scrollbar(m->comp, p->row, p->col + p->cols - 1, content_rows(p), pl->moves.history_rows, pl->moves.history_up);
     if (pl->big_clock) draw_big_clock(m, pl, p->row, p->col, p->rows, p->cols);
-    struct play_bar bar = {.playing = pl->vcr.mode == VCR_PLAYING, .dir = pl->vcr.dir, .speed = pl->vcr.v,
+    struct play_bar bar = {.pane = true, .playing = pl->vcr.mode == VCR_PLAYING, .dir = pl->vcr.dir, .speed = pl->vcr.v,
                            .done_ns = pl->at_ns - pl->first_ns, .total_ns = pl->bar_end_ns - pl->first_ns,
                            .remaining = pl->remaining};
     play_bar_draw(m->comp, p->row + p->rows - 1, p->col, p->cols, &bar, &pl->hit);

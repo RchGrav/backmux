@@ -130,7 +130,7 @@ test_pane_playback_shows_a_beat_across_the_beat() {
     "$BACKMUX_TEST_BIN" wait "$name" --match 'steps ⠧' --timeout 5000 >/dev/null || return 1
     wait_ms "$name" 3500 # a second is written two seconds after it ends
     start_term "$name-view" "$name" 40 8 || return 1
-    "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' ' ' || return 1
+    "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
     # From the first moment, forward at 1/1000x, then 15 steps up: about
     # 1/36x, so a beat takes about 2 s.

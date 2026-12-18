@@ -416,7 +416,7 @@ test_scrollback_holds_and_playback_buttons() {
   out_has '^held-1$' "$BACKMUX_TEST_BIN" peek holdterm || { echo "the scrollback moved while the program printed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send holdterm --text $'\033[<65;5;5M\033[<65;5;5M' || return 1
   "$BACKMUX_TEST_BIN" wait holdterm --regex '^held-12$' --timeout 5000 >/dev/null || { echo "the wheel did not scroll while the program printed" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send holdterm -k End -k C-Space -k , ' ' && "$BACKMUX_TEST_BIN" wait holdterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send holdterm -k End -k C-Space -k , && "$BACKMUX_TEST_BIN" wait holdterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
   local row=$(($("$BACKMUX_TEST_BIN" peek holdterm | grep -n PAUSED | cut -d: -f1) - 1))
   "$BACKMUX_TEST_BIN" send holdterm --mouse "click,2,$row" || return 1
   "$BACKMUX_TEST_BIN" wait holdterm --regex '\|\|  ▶▶  ◀ ' --timeout 5000 >/dev/null || { echo "Rewind did not play backward" >&2; return 1; }

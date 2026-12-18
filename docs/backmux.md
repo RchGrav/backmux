@@ -200,8 +200,9 @@ while the export continues.
 See `backmux help manager` for CLI operations and export formats.
 
 Press Ctrl-Space followed by `,` to open playback at the end of the active
-pane's recording. It starts in reverse at 1×, because only the past is left
-to see from the end. Space pauses, or plays forward at 1× from a pause.
+pane's recording. Playback opens paused. Press comma again to rewind at
+1×. Space pauses or plays forward at 1×. At the end, Space plays from the
+beginning. Esc returns to the live pane.
 
 `,` plays in reverse and `.` plays forward, in the speeds 1/8×, 1/4×, 1/2×,
 1×, 2×, 4× and so on to 256×. From a pause the key starts at 1× in its

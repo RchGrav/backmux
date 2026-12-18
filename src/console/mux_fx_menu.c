@@ -138,7 +138,10 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_DETACH:  snprintf(buf, n, "%s", f->fx_detach ? "On" : "Off"); break;
     case FX_ROW_KILL:    snprintf(buf, n, "%s", f->fx_kill ? "On" : "Off"); break;
     case FX_ROW_TUI:     snprintf(buf, n, "%s", f->fx_tui ? "On" : "Off"); break;
-    case FX_ROW_WEATHER: snprintf(buf, n, "%s", f->fx_weather ? "On" : "Off"); break;
+    case FX_ROW_WEATHER:
+        snprintf(buf, n, "%s", !f->fx_weather ? "Off" : f->fx_enabled ? "On" :
+                 m->tcols >= 50 ? "On (needs Special effects)" : "On (inactive)");
+        break;
     case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
     case FX_ROW_SCENE:   snprintf(buf, n, "%s", kind_label(mux_fx_scene_kind(m))); break;
     case FX_ROW_FLOW:    snprintf(buf, n, "%s", flow_label(f->fx_flow, narrow)); break;
@@ -220,7 +223,9 @@ void mux_fx_menu_draw(struct mux *m) {
     if (box.extra && f->menu_sel < FX_ROW_SKY) {
         bool needs_fx = !f->fx_enabled && (f->menu_sel == FX_ROW_SCENE || f->menu_sel == FX_ROW_PANE || f->menu_sel == FX_ROW_PREVIEW);
         const char *hint = help[f->menu_sel];
-        if (needs_fx) hint = "Turn on Special effects to play this effect.";
+        if (f->menu_sel == FX_ROW_WEATHER && !f->fx_enabled && f->fx_weather)
+            hint = "Weather appears when Special effects is on.";
+        else if (needs_fx) hint = "Turn on Special effects to play this effect.";
         else if (f->menu_sel == FX_ROW_WEATHER && (!f->location[0] || !strcmp(f->location, "auto")))
             hint = "Location uses your public IP. Press w to change.";
         else if (f->menu_sel == FX_ROW_SCENE) {

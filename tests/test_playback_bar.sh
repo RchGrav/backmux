@@ -15,12 +15,12 @@
 played_cursor() {
   local term="$1" kind="$3" col row x f want seen=" " n=0
   start_term "$term" "$2" 96 22 || return 1
-  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k ',' ' ' || return 1
+  "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k ',' || return 1
   "$BACKMUX_TEST_BIN" wait "$term" --match PAUSED --timeout 5000 >/dev/null || return 1
   read -r col row < <(screen_pos "$term" PAUSED) || return 1
   col=$((col + 22)) # the progress bar starts 22 columns after PAUSED, on its row
   wait_mouse "$term" || return 1
-  for x in 1 2 3 4 5 6 8 10 13 16 21 26 34 42 50; do
+  for x in 1 2 3 4 5 6 8 10 13 16 21 26 34 38 41; do
     "$BACKMUX_TEST_BIN" send "$term" --mouse "press,$((col + x)),$row" --mouse "release,$((col + x)),$row" || return 1
     "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 5000 >/dev/null || return 1
     f=$("$BACKMUX_TEST_BIN" peek "$term" | awk '/PAUSED/ {sub(/.*PAUSED */, ""); split($1, t, ":"); print ((t[1] * 60 + t[2]) * 60 + t[3]) * 60 + t[4]; exit}')
@@ -50,8 +50,7 @@ test_playback_bar_keeps_its_end() {
   "$BACKMUX_TEST_BIN" send pg 'while :; do date +%N; sleep 0.1; done' -k Enter || return 1
   wait_ms pg 4000
   start_term pgterm pg 90 20 || return 1
-  "$BACKMUX_TEST_BIN" send pgterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pgterm --match '◀ 1.00×' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send pgterm ' ' && "$BACKMUX_TEST_BIN" wait pgterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send pgterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pgterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
   before=$("$BACKMUX_TEST_BIN" peek pgterm | tail -1)
   wait_ms pgterm 2500
   after=$("$BACKMUX_TEST_BIN" peek pgterm | tail -1)

@@ -66,6 +66,15 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
     backmux_timecode(shown / 1000, code + 1);
     if (bar->run_count > 1) snprintf(run, sizeof(run), "Run %llu/%llu", (unsigned long long)bar->run, (unsigned long long)bar->run_count);
 
+    /* Keep the seek target the same size when the direction changes. */
+    if (bar->pane && width >= SPEED_W + 10) {
+        int hint_w = width >= 61 ? 18 : 10;
+        width -= hint_w;
+        if (hint_w == 18)
+            put(comp, row, col + width, 8, !bar->playing ? " , Back" : bar->dir < 0 ? " Reverse" : " Forward", state);
+        put(comp, row, col + width + hint_w - 10, 10, "  Esc Live", &ST_CODE);
+    }
+
     /* What fits, in the order it is given up: the run label, the buttons
      * (their keys still work), the speed, the timecode. The progress bar
      * takes what is left. */
@@ -73,8 +82,12 @@ void play_bar_draw(struct compositor *comp, int row, int col, int width, const s
     int buttons_w = 3 * BUTTON_W + 1, speed_w = SPEED_W + 1;
     if (width < buttons_w + speed_w + time_w + run_w + BAR_MIN) run_w = 0;
     if (width < buttons_w + speed_w + time_w + BAR_MIN) buttons_w = 0;
-    if (width < speed_w + time_w + BAR_MIN) speed_w = 0;
+    if (width < speed_w + time_w + BAR_MIN) {
+        if (bar->pane) time_w = 0;
+        else speed_w = 0;
+    }
     if (width < time_w + BAR_MIN) time_w = 0;
+    if (width < speed_w) speed_w = width;
 
     int x = col;
     if (buttons_w) {
