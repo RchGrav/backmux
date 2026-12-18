@@ -15,6 +15,7 @@ The paths below start under `crates/backmux/src/`.
 - `api/catalog/query.rs` searches the visible schemas. `Config::json_action` excludes PNG attachments and live log subscriptions from single JSON replies.
 - `api/caller.rs` derives participation from the managed process, local account or connection. The native adapter checks ancestry and matches the observed execution.
 - `api/tasks/` owns task selection, receipts, linked sources and event reads. `events/directory.rs` supplies the directory watcher for task activity and the file changes inbox.
+- `api/tasks/receipts.rs` binds the participant and selection before a launch. Native launch methods record their own receipts. The typed dispatcher records the outer action once, including a launch followed by failed pane placement.
 - `api/tasks/store/handoffs.rs` matches delegation receipts to the observed process and store. [Responses](scripting.md#follow-a-delegation) use the previous event number to detect a concurrent change.
 - `api/requests.rs` reserves IDs and saves selected outcome fields. [Recovery](scripting.md#recover-a-local-request) works across hosts in the same scope.
 - `api/script/catalog.rs` narrows the caller's schemas and result links. The parent routes each call through the same Rust handlers used by MCP.
@@ -63,6 +64,8 @@ A method count alone cannot measure process launches.
 | 4. Launch and wait | Creation returns a record identity. Local launch, start, restart, recall and broker creation return execution references. Exit waits use record and process events. | Verify remote recovery and mixed store selection for brokers. |
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
 | 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
+| 7. Monty | The installed executable hosts Python calls through a separate Monty worker. The action catalog supplies scoped input schemas, examples and result links. Caller-approved requests support local effects. | The worker has no PNG channel or interactive session controller. |
+| 8. Restore | Authenticated checkpoints retain pending reads. The request journal reserves an ID before delivery and records known outcomes. | A missing receipt after reservation can leave delivery uncertain. Reconnecting to a different machine requires a new access decision. |
 
 ## Process inspection
 
@@ -546,19 +549,15 @@ The store ID selects no path and grants no permissions.
 The caller must supply the original store context and pass the current access checks.
 A removal receipt can expire even if a client still has the reference.
 
-## Future consumers
+## Interpreter and remote clients
 
-A persistent interpreter could save a reference and a pending wait beside its serialized interpreter state.
-On restore, reopen the host with the current caller's authority.
-Resolve the reference before deciding whether to continue waiting.
-Treat an unavailable status as a distinct outcome.
-Keep descriptors, native pointers, temporary operation IDs and credentials out of the serialized state.
+The embedded Monty worker serializes a suspended read. The parent authenticates the saved state, checks the current caller and resolves the reference again.
+A checkpoint cannot restore a live descriptor or a connection-local operation. See [script recovery](scripting.md#run-a-monty-script).
 
 A future remote controller needs an authenticated machine binding in addition to the local reference.
 A browser or view-only session needs a separate access decision for each operation and event stream.
 A client that cannot confirm input delivery must inspect the terminal before deciding whether to repeat it.
-These are design constraints for future consumers.
-This checkpoint does not start a web server or embed an interpreter.
+The local scripting host does not start a web server.
 
 ## Removed features
 

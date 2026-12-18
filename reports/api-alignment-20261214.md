@@ -12,6 +12,13 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Launch attribution, December 17
+
+`tests/mcp_workspace.py` checks task changes during launch, cancellation after publication and a second view of a running process.
+`tests/project_peers.py` checks an offline provider connection and the print interface with a simulated ACP harness.
+The public Rust launch methods use the caller's selection. The interface resolves its account or managed process in the supplied project.
+A compositor without a verified participant or selected task cannot infer the original user's selection. Raw commands can bypass attribution.
+
 ### Agent discovery, December 17
 
 See [agent discovery](../docs/scripting.md#find-agents-and-harnesses) and `tests/project_peers.py`.

@@ -67,6 +67,11 @@ Use task.activity for receipts and task.link for local sessions.
 Search related sources with history.search and the task ID.
 Use task.leave to end your selection.
 
+Check a pane launch
+
+When pane.open launches a process, the active task records the execution.
+If placement fails, check data.execution before starting another process.
+
 Follow a delegation
 
 Use agent.delegate with a task selected. Pass task.id as task and

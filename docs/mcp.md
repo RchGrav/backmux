@@ -139,6 +139,8 @@ Use `data.process` for the requested process and `data.pane_process` for the pro
 If `data.opened` is true, `data.home` identifies the pane at the time of the reply.
 If a new program finishes before placement, the terminal can report `ended: true` and `opened: false`.
 Use `wait` with `data.execution` to retrieve the exit status.
+When a task is selected, a confirmed new launch records its execution in task activity even if placement fails.
+Focusing an existing process leaves task activity unchanged.
 If placement fails after launch, check `pane.list` and `process.observe` before starting another program.
 Older terminals can return only the process ID.
 

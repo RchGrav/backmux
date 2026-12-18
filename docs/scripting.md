@@ -285,10 +285,13 @@ A `task_error` reports an attribution failure. Check the original operation resu
 | Operation | Evidence recorded when available |
 | --- | --- |
 | `process.launch`, `process.start`, `process.restart`, `process.recall`, `record.launch`, `record.relaunch`, `agent.start` | Execution reference, broker ID and result status |
+| `pane.open`, `shell.open`, `interface.open`, `viewer.open` | Execution and placement status when the reply confirms a new launch. Focusing an existing process adds no receipt. |
 | `agent.prompt`, `agent.steer` | Broker ID and the recorded session segment matching the attached session at submission |
 | `step` | Execution reference and status. Use `request.read` for delivery evidence after a disconnect. |
 | `message.send`, `agent.delegate` | Delivery status, recipient record, store and message ID. Starting a broker can also produce a launch receipt. |
 
+A local provider connection or a new interface broker records an `agent.start` event when the caller has selected a task.
+For a pane launch, check `detail.execution` even when `detail.opened` is false. Placement can fail after the program starts.
 The activity log omits prompt text, message bodies and command arguments.
 A delivery receipt confirms a delivery state. The recipient chooses its own task.
 These records cover local application actions. Raw commands, remote forwarding and work performed inside a harness can bypass this path.
