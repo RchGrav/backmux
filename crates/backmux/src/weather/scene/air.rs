@@ -70,16 +70,21 @@ impl Scene {
                 let veil = smooth_noise(0xf062, x * 0.075 - t * wind * 0.65, y * 0.19 - t * 0.045);
                 let density = 0.7 * base + 0.3 * veil;
                 let light = (density * density * vertical * intensity * 170.).round() as u8;
-                if light > self.cells[i].light {
-                    self.cells[i].tint = TINT_FOG;
-                    self.cells[i].light = light;
-                }
+                let cell = &mut self.cells[i];
+                cell.tint = TINT_FOG;
+                cell.light = light.saturating_add(cell.light / 3);
             }
         }
     }
 
     /// Step wind-carried leaves and drifting seeds (`breeze` effect and `Air::Wind`).
-    pub(super) fn step_breeze(&mut self, mask: &[u8], draw: bool, density_scale: f32) {
+    pub(super) fn step_breeze(
+        &mut self,
+        mask: &[u8],
+        depth: &[f32],
+        draw: bool,
+        density_scale: f32,
+    ) {
         let (w, h) = (self.w, self.h);
         let (cols, rows) = (w / 2, h / 4);
         if cols == 0 || rows == 0 {
@@ -128,7 +133,8 @@ impl Scene {
                 let flutter_y = 0.09 * (lf.spin * 1.7).sin();
 
                 // Lift aerodynamically ahead of solid text blocks!
-                let look_x = ((lf.x + gust.signum() * 4.) as isize).clamp(0, w as isize - 1) as usize;
+                let look_x =
+                    ((lf.x + gust.signum() * 4.) as isize).clamp(0, w as isize - 1) as usize;
                 let cur_r = ((lf.y as usize) / 4).min(rows - 1);
                 let obstacle_ahead = !mask.is_empty() && mask[cur_r * cols + look_x / 2] != 0;
                 let lift = if obstacle_ahead { -0.18 } else { 0.024 };
@@ -177,6 +183,13 @@ impl Scene {
                 lf.x = nx;
                 lf.y = ny;
             }
+            let surface = self.surface(depth, lf.x as usize);
+            if surface < h as f32 && lf.y >= surface - 1. {
+                lf.y = surface - 1.;
+                lf.vy = 0.;
+                lf.vx = gust * 0.24;
+                lf.resting = 0;
+            }
             self.leaves[idx] = lf;
 
             if draw {
@@ -200,7 +213,7 @@ impl Scene {
     }
 
     /// Overlay real-world NWS atmospheric conditions (`Air::*`) on top of `SUN`/weather sky.
-    pub(super) fn draw_atmosphere(&mut self, mask: &[u8]) {
+    pub(super) fn draw_atmosphere(&mut self, mask: &[u8], depth: &[f32]) {
         let (cols, rows) = (self.w / 2, self.h / 4);
         if cols == 0 || rows == 0 {
             return;
@@ -209,7 +222,7 @@ impl Scene {
         match self.sky.air {
             Air::Normal | Air::Blizzard | Air::Sleet => {}
             Air::Fog => self.draw_fog(0.92),
-            Air::Wind => self.step_breeze(mask, true, 0.75),
+            Air::Wind => self.step_breeze(mask, depth, true, 0.75),
             Air::Haze => {
                 for r in 0..rows {
                     let v = (r as f32 + 0.5) / rows as f32;
@@ -240,7 +253,11 @@ impl Scene {
                 }
             }
             Air::Dust => {
-                let wind = if self.sky.wind.abs() < 0.1 { 0.7 } else { self.sky.wind };
+                let wind = if self.sky.wind.abs() < 0.1 {
+                    0.7
+                } else {
+                    self.sky.wind
+                };
                 for r in (rows / 3)..rows {
                     let v = (r - rows / 3) as f32 / (rows - rows / 3).max(1) as f32;
                     let strength = (40. + 135. * v * v) as u8;
@@ -250,7 +267,8 @@ impl Scene {
                         self.cells[i].light = self.cells[i].light.max(strength);
                         if mask.is_empty() || mask[i] == 0 {
                             let streak = hash(
-                                0xd057 ^ ((c as i32 - (t * wind * 22.) as i32) as u32)
+                                0xd057
+                                    ^ ((c as i32 - (t * wind * 22.) as i32) as u32)
                                     ^ (r as u32 * 313),
                             );
                             if (streak & 15) == 0 {
@@ -269,7 +287,8 @@ impl Scene {
                 for r in start_r..rows {
                     let v = (r - start_r) as f32 / (rows - start_r).max(1) as f32;
                     for c in 0..cols {
-                        let shimmer = 0.5 + 0.5 * (c as f32 * 0.35 + t * 4.2 - r as f32 * 0.9).sin();
+                        let shimmer =
+                            0.5 + 0.5 * (c as f32 * 0.35 + t * 4.2 - r as f32 * 0.9).sin();
                         let glow = (v * v * (55. + 75. * shimmer)) as u8;
                         if glow > 10 {
                             let cell = &mut self.cells[r * cols + c];
@@ -296,10 +315,16 @@ impl Scene {
                         // Frost rime on the ground and atop text ledges; tiny icicles below ledges!
                         let on_ground = r + 1 == rows;
                         let on_ledge = r + 1 < rows && !mask.is_empty() && mask[i + cols] != 0;
-                        let under_ledge = icicles && r > 0 && !mask.is_empty() && mask[i - cols] != 0;
+                        let under_ledge =
+                            icicles && r > 0 && !mask.is_empty() && mask[i - cols] != 0;
                         let h = hash(0xc01d ^ c as u32 ^ (r as u32 * 193));
                         if (on_ground || on_ledge) && (h & 1) == 0 {
-                            self.dot_kind(c as i32 * 2 + (h as i32 & 1), r as i32 * 4 + 3, 215, CELL_FROST);
+                            self.dot_kind(
+                                c as i32 * 2 + (h as i32 & 1),
+                                r as i32 * 4 + 3,
+                                215,
+                                CELL_FROST,
+                            );
                         }
                         if under_ledge && (h & 3) == 0 {
                             let dx = c as i32 * 2 + ((h >> 3) as i32 & 1);
@@ -312,7 +337,11 @@ impl Scene {
                 }
             }
             Air::Hurricane | Air::Tropical => {
-                let speed = if self.sky.air == Air::Hurricane { 38. } else { 24. };
+                let speed = if self.sky.air == Air::Hurricane {
+                    38.
+                } else {
+                    24.
+                };
                 let dir = if self.sky.wind >= 0. { 1. } else { -1. };
                 for r in (rows / 3)..rows {
                     for c in 0..cols {
@@ -321,7 +350,9 @@ impl Scene {
                             continue;
                         }
                         let h = hash(
-                            0x8022 ^ ((c as i32 - (t * dir * speed) as i32) as u32) ^ (r as u32 * 521),
+                            0x8022
+                                ^ ((c as i32 - (t * dir * speed) as i32) as u32)
+                                ^ (r as u32 * 521),
                         );
                         if (h & 19) == 0 {
                             let dy = r as i32 * 4 + ((h >> 5) & 3) as i32;
@@ -351,7 +382,8 @@ impl Scene {
                     for dx in -half_w..=half_w {
                         let spin = hash((dy as u32 * 37) ^ ((dx + 16) as u32) ^ (self.tick / 2));
                         if (spin & 1) == 0 || dx.abs() == half_w {
-                            let tone = (135. + 95. * (1. - dx.abs() as f32 / (half_w + 1) as f32)) as u8;
+                            let tone =
+                                (135. + 95. * (1. - dx.abs() as f32 / (half_w + 1) as f32)) as u8;
                             self.dot_kind(cx.round() as i32 + dx, dy, tone, CELL_FUNNEL);
                         }
                     }

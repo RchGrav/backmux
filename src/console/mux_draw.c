@@ -455,7 +455,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
                               want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
     /* Capture unpressed motion over every pane and dialog. mux_handle_mouse
      * still filters reports according to each program's own mouse mode. */
-    if (cap_mode || mux_fx_scene_kind(m) == FX_SAND) want->mouse = BACKMUX_MOUSE_MOVE;
+    if (cap_mode) want->mouse = BACKMUX_MOUSE_MOVE;
     if (comp_flush(m->comp, want, &buf, &len, &cap) == 0 && len) (void)backmux_write_all(STDOUT_FILENO, buf, len);
     free(buf);
 }

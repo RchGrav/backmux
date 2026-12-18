@@ -487,7 +487,9 @@ impl Pool {
     }
 
     pub(super) fn has_water(&self) -> bool {
-        self.depth.iter().any(|&amount| amount >= 0.01)
+        self.depth[self.first.min(self.h) * self.w..]
+            .iter()
+            .any(|&amount| amount >= 0.01)
     }
 }
 

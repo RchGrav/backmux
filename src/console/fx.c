@@ -179,6 +179,20 @@ static void advance(struct fx *f, const struct backmux_snapshot *in, int64_t now
     }
 }
 
+int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,
+                  const struct fx *world, struct backmux_snapshot *out, int64_t now) {
+    f->pool_depth = fx_storm_depth(world, sky->rows, sky->cols);
+    struct backmux_snapshot base = *terminal;
+    if (base.rows > sky->rows) base.rows = sky->rows;
+    f->world = true;
+    int rc = fx_draw(f, sky, &base, out, now);
+    f->pool_depth = NULL;
+    return rc;
+}
+
+static void paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
+                  struct backmux_snapshot *out, int64_t now);
+
 /* After rain, keep the pool and change only the sky behind it. The
  * physics still reads the original frame, so stars never dam the water. */
 static void weather_background(struct fx *f, const struct backmux_snapshot *in,
@@ -194,11 +208,10 @@ static void weather_background(struct fx *f, const struct backmux_snapshot *in,
     bg->theme_bg = f->theme_bg;
     bg->life_on = f->life_on;
     fx_set_sky(bg, f->sky, NULL, 0);
-    struct backmux_snapshot sky;
-    if (fx_draw(bg, in, NULL, &sky, now) == 0) {
-        free(out->cells);
-        *out = sky;
-    }
+    bg->borders = f->borders;
+    bg->pool_depth = fx_storm_depth(f, in->rows, in->cols);
+    paint(bg, in, NULL, out, now);
+    bg->pool_depth = NULL;
 }
 
 static int text_contrast(const struct fx *f, const struct backmux_cell *cell) {
@@ -212,7 +225,16 @@ static void protect_text(const struct fx *f, const struct backmux_snapshot *in, 
     for (size_t i = 0; i < (size_t)out->rows * out->cols; i++) {
         const struct backmux_cell *src = &in->cells[i];
         struct backmux_cell *dst = &out->cells[i];
-        if (!fx_has_text(src)) continue;
+        if (!fx_has_text(src)) {
+            // Preserve word spacing even when a star or a drop crosses it.
+            if (src->ch != dst->ch) {
+                size_t x = i % out->cols;
+                bool left = x && (fx_has_text(src-1) || (x > 1 && fx_has_text(src-2)));
+                bool right = x+1 < out->cols && (fx_has_text(src+1) || (x+2 < out->cols && fx_has_text(src+2)));
+                if ((left && right) || !src->width || (src->attrs & BACKMUX_ATTR_CONCEAL)) *dst = *src;
+            }
+            continue;
+        }
         int gap = text_contrast(f, dst);
         if (dst->ch != src->ch || (gap < 960 && gap < text_contrast(f, src))) *dst = *src;
     }
@@ -228,12 +250,17 @@ int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmu
     *out = *in;
     out->cells = cells;
     if (n) memcpy(cells, in->cells, n * sizeof(*cells));
-    if (f->phase == FX_OFF || !n) return 0;
+    if (n) paint(f, in, under, out, now);
+    return 0;
+}
 
+static void paint(struct fx *f, const struct backmux_snapshot *in, const struct backmux_snapshot *under,
+                  struct backmux_snapshot *out, int64_t now) {
+    if (f->phase == FX_OFF) return;
     if (f->begun && (in->rows != f->rows || in->cols != f->cols)) {
         if (f->ops->per_cell) { /* its cells are no longer the frame's */
             fx_set_phase(f, FX_OFF);
-            return 0;
+            return;
         }
         f->rows = in->rows, f->cols = in->cols;
     }
@@ -241,7 +268,7 @@ int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmu
         f->rows = in->rows, f->cols = in->cols;
         if (f->ops->begin && f->ops->begin(f, in) != 0) {
             fx_set_phase(f, FX_OFF); /* no room for it: the frame is shown as it is */
-            return 0;
+            return;
         }
         f->begun = true;
         f->clock = now;
@@ -250,15 +277,14 @@ int fx_draw(struct fx *f, const struct backmux_snapshot *in, const struct backmu
     const struct backmux_snapshot *base = f->world && under && under->cols == in->cols && under->rows >= in->rows
                                              ? under : in;
     advance(f, base, now);
-    if (f->phase == FX_OFF) return 0;
+    if (f->phase == FX_OFF) return;
     if (f->ops == &fx_storm_ops && f->weather) {
         weather_background(f, in, out, now);
     } else if (f->sky.daylight < 1 && (f->ops == &fx_storm_ops || f->ops == &fx_snow_ops)) {
-        for (size_t i = 0; i < n; i++)
-            fx_tint(f, &cells[i], (struct fx_rgb){20, 35, 77}, 0, 0.36f * (1 - f->sky.daylight));
+        for (size_t i = 0; i < (size_t)in->rows * in->cols; i++)
+            fx_tint(f, &out->cells[i], (struct fx_rgb){20, 35, 77}, 0, 0.36f * (1 - f->sky.daylight));
     }
     if (f->ops->paint) f->ops->paint(f, in, under, out);
     if (f->ops->cursor_shown) protect_text(f, base, out);
     fx_repair_wide(out);
-    return 0;
 }

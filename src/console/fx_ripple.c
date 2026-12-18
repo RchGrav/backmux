@@ -88,7 +88,8 @@ static enum ripple_barrier typing_barrier(const struct backmux_cell *row, int x)
     return ch >= 0x2500 && ch <= 0x259f ? WAVE_WALL : WAVE_OPEN;
 }
 
-static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid, float level);
+static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid,
+                      const uint8_t *borders, float level);
 
 static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
     struct ripple *s = f->st;
@@ -100,21 +101,23 @@ static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
         if (f->phase == FX_ENDING) fx_set_phase(f, FX_OFF);
         return;
     }
-    step_wave(s, in->cells, NULL, f->level);
+    step_wave(s, in->cells, NULL, f->flow_mode == BM_FLOW_PANE ? NULL : f->borders, f->level);
 }
 
 void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level) {
-    step_wave(s, NULL, cols == s->w ? solid : NULL, level);
+    step_wave(s, NULL, cols == s->w ? solid : NULL, NULL, level);
 }
 
-static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid, float level) {
+static void step_wave(struct ripple *s, const struct backmux_cell *cells, const uint8_t *solid,
+                      const uint8_t *borders, float level) {
     float most = 0.0f, damping = DAMPING - (1.0f - level) * 0.02f;
     int w = s->w, h = s->h;
     for (int y = 1; y < h - 1; y++) {
         size_t row = (size_t)(y / 2) * w;
         for (int x = 1; x < w - 1; x++) {
             size_t i = (size_t)y * w + x;
-            enum ripple_barrier barrier = cells ? typing_barrier(cells + row, x) : WAVE_OPEN;
+            enum ripple_barrier barrier = cells && !(borders && borders[row+x])
+                                              ? typing_barrier(cells + row, x) : WAVE_OPEN;
             if (barrier == WAVE_WALL || (solid && solid[row + x] >= 2)) {
                 s->was[i] = 0.0f;
                 continue;

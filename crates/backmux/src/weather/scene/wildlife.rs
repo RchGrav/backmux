@@ -7,10 +7,12 @@ use super::{hash, Scene};
 pub(super) const CELL_FIREFLY: u8 = 3;
 pub(super) const CELL_BAT: u8 = 4;
 pub(super) const CELL_SPARROW: u8 = 5;
+const PORT: u8 = 11;
+const STARBOARD: u8 = 12;
 
 impl Scene {
     pub(super) fn draw_wildlife(&mut self, mask: &[u8], t: f32) {
-        if !self.life || self.w < 24 || self.h < 16 {
+        if !self.life || self.sky.thunder != 0 || self.w < 24 || self.h < 16 {
             return;
         }
         // Extreme storms shelter all aerial and ground wildlife.
@@ -21,12 +23,31 @@ impl Scene {
             return;
         }
 
-        // 1. Daytime soaring gulls in the upper sky.
+        if self.kind == super::SUN
+            && self.sky.daylight < 0.08
+            && self.sky.cloud < 0.25
+            && self.sky.air == Air::Normal
+            && self.sky.wind.abs() < 0.55
+            && self.sky.rain == 0.
+            && self.sky.snow == 0
+        {
+            // A single high crossing every two minutes. No fuselage or trail.
+            let x = ((t - 18.).rem_euclid(120.) * 14.) as i32;
+            let y = (self.h / 8) as i32;
+            if x < self.w as i32 {
+                self.dot_kind(x, y - 2, 190, PORT);
+                self.dot_kind(x, y + 2, 190, STARBOARD);
+            }
+        }
+
         if self.sky.daylight >= 0.5
             && self.sky.cloud <= 0.9
             && self.sky.rain == 0.
             && self.sky.snow == 0
-            && matches!(self.sky.air, Air::Normal | Air::Haze | Air::Heat | Air::Wind)
+            && matches!(
+                self.sky.air,
+                Air::Normal | Air::Haze | Air::Heat | Air::Wind
+            )
         {
             self.draw_gulls(t);
         }
@@ -141,8 +162,8 @@ impl Scene {
                 continue;
             }
             // Hover in the lower 38% of the screen near the ground and meadow/waterline.
-            let cx = (p0 * w + 11. * (t * 0.28 + p1 * 6.2).sin() + t * self.sky.wind * 3.)
-                .rem_euclid(w);
+            let cx =
+                (p0 * w + 11. * (t * 0.28 + p1 * 6.2).sin() + t * self.sky.wind * 3.).rem_euclid(w);
             let cy = h * (0.62 + 0.33 * p1 + 0.03 * (t * 0.75 + p0 * 9.).cos());
             let (dx, dy) = (cx.round() as i32, cy.round() as i32);
             let (col, row) = ((dx as usize) / 2, (dy as usize) / 4);
@@ -173,13 +194,15 @@ impl Scene {
         let hopping = (hop_idx as i32 % 3) == 1 && hop_frac < 0.55;
         let completed_hops = ((hop_idx as i32 + 1) / 3) as f32;
         let hop_prog = if hopping { hop_frac / 0.55 } else { 0. };
-        let mut bx = (home_x + dir * (completed_hops + hop_prog) * 3.0)
-            .clamp(4., self.w as f32 - 5.);
-        let mut by = self.h as f32 - 1.2 - if hopping {
-            2.4 * (hop_prog * std::f32::consts::PI).sin()
-        } else {
-            0.
-        };
+        let mut bx =
+            (home_x + dir * (completed_hops + hop_prog) * 3.0).clamp(4., self.w as f32 - 5.);
+        let mut by = self.h as f32
+            - 1.2
+            - if hopping {
+                2.4 * (hop_prog * std::f32::consts::PI).sin()
+            } else {
+                0.
+            };
 
         // Flutter upward into the sky if a keystroke recently disturbed nearby!
         if self.disturb_tick > 0 && self.tick >= self.disturb_tick {
@@ -211,5 +234,36 @@ impl Scene {
         } else {
             self.dot_kind(cx + face, cy - 1, 225, CELL_SPARROW);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{bm_scene_create, SUN};
+    use super::*;
+
+    #[test]
+    fn navigation_lights_only_cross_clear_night_skies() {
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SUN, 42)) };
+        s.size(160, 96);
+        s.sky.daylight = 0.;
+        let mut lights = |air, t, life| {
+            s.sky.air = air;
+            s.life = life;
+            s.cells.fill(Default::default());
+            s.draw_wildlife(&[], t);
+            s.cells
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| matches!(c.kind, PORT | STARBOARD))
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        };
+        let start = lights(Air::Normal, 19., true);
+        assert_eq!(start.len(), 2);
+        assert_eq!(lights(Air::Normal, 20., true)[0], start[0] + 7);
+        assert!(lights(Air::Fog, 20., true).is_empty());
+        assert!(lights(Air::Normal, 20., false).is_empty());
+        assert!(lights(Air::Normal, 50., true).is_empty());
     }
 }

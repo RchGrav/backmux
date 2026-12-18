@@ -55,13 +55,17 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     struct mux_fx *f = m->fx;
     if (!s->fx) return;
     struct backmux_snapshot sub_live = {0}, out;
-    const struct backmux_snapshot full_live = *frame;
+    struct backmux_snapshot full_live = *frame;
     int r0 = 0, c0 = 0, rows = full_live.rows, cols = full_live.cols;
     bool world = s == f->world || s == f->scene;
     struct bm_divider lines[MUX_VIEW_CELLS];
     if (scoped) {
         if (world) {
-            rows = m->arows;
+            if (m->arows <= 0 || m->arows > rows) {
+                mux_fx_slot_clear(s);
+                return;
+            }
+            rows = full_live.rows = m->arows;
             struct bm_sky sky = f->sky;
             if (s == f->world && s->role == MUX_FX_SCENE) sky.thunder = 1;
             size_t count = 0;
@@ -82,7 +86,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             }
             r0 = p->row, c0 = p->col, rows = p->rows, cols = p->cols;
         }
-        if (!crop_snap(&full_live, r0, c0, rows, cols, &sub_live)) {
+        if (!world && !crop_snap(&full_live, r0, c0, rows, cols, &sub_live)) {
             mux_fx_slot_clear(s);
             return;
         }
@@ -93,8 +97,8 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         free(sub_live.cells);
         return;
     }
-    const struct backmux_snapshot *live = scoped ? &sub_live : &full_live;
-    fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain, f->fx_life);
+    const struct backmux_snapshot *live = scoped && !world ? &sub_live : &full_live;
+    fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain, f->fx_life && !terminal);
     int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);
     const struct backmux_snapshot *in = live, *under = NULL;
@@ -127,11 +131,19 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         return;
     }
     /* Keep pane names, controls and split handles legible above the scene. */
-    if (world && m->borders.w == cols && m->borders.h == rows && m->borders.cell) {
-        for (size_t i = 0; i < (size_t)rows * cols; i++)
-            if (m->borders.cell[i]) out.cells[i] = live->cells[i];
+    if (world) {
+        bool selecting = mux_selecting(m);
+        const uint8_t *border = m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL;
+        if (selecting || border)
+            for (size_t i = 0; i < (size_t)rows * cols; i++)
+                if ((border && border[i]) || (selecting && (live->cells[i].attrs & BACKMUX_ATTR_REVERSE)))
+                    out.cells[i] = live->cells[i];
+        if (want->cursor_visible && (unsigned)want->cursor_row < (unsigned)rows &&
+            (unsigned)want->cursor_col < (unsigned)cols) {
+            size_t i = (size_t)want->cursor_row * cols + want->cursor_col;
+            out.cells[i] = live->cells[i];
+        }
     }
-    if (!fx_cursor_shown(s->fx)) want->cursor_visible = false;
     if (scoped) comp_blit(m->comp, &out, r0, c0, out.rows, out.cols);
     else comp_begin(m->comp, &out);
 
@@ -175,7 +187,7 @@ void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
     struct backmux_snapshot terminal = {0};
     if (f->world->fx && take_or_clear(m, f->world, 1, true, &terminal))
         apply_slot(m, f->world, true, want, &terminal, NULL);
-    if (f->scene->fx && take_or_clear(m, f->scene, 1, true, &frame)) {
+    if (f->scene->fx && !mux_fx_shared_sun(f) && take_or_clear(m, f->scene, 1, true, &frame)) {
         apply_slot(m, f->scene, true, want, &frame, terminal.cells ? &terminal : NULL);
         free(frame.cells);
     }

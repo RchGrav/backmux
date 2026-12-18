@@ -44,8 +44,8 @@ struct storm {
     struct bm_water water;
     struct ripple rings;
     unsigned wave_step;
-    bool sheet;
-    float surge, target, next_band, strength;
+    bool sheet, airborne;
+    float surge, target, next_band, strength, rainbow_until;
     struct drop drop[DROPS];
     uint64_t emitted, escaped, collected;
     struct splash splash[SPLASHES];
@@ -283,6 +283,7 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
 
     struct { int x, row; float speed; } hits[DROPS];
     int count = 0;
+    s->airborne = false;
     bool sleet = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
     static const float speed[] = {0.9f, 1.6f, 2.6f};
     for (int i = 0; i < DROPS; i++) {
@@ -292,10 +293,12 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
             uint8_t layer = (uint8_t)(i % 3);
             float sp = speed[layer] * (sleet ? 1.25f : 1.0f) * fx_randr(f, 0.85f, 1.15f);
             s->emitted++;
+            s->airborne = true;
             *d = (struct drop){fx_randr(f, 0, (float)f->cols * 2.0f),
                                fx_randr(f, -12.0f, 0.0f), sp, layer, true};
             continue;
         }
+        s->airborne = true;
         d->y += d->speed;
         d->x += s->wind * d->speed * 0.45f;
         int x = fx_floor(d->x), row = fx_floor(d->y / 4);
@@ -336,6 +339,7 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     for (int i = 0; i < SPLASHES; i++) {
         struct splash *p = &s->splash[i];
         if (p->life <= 0.0f) continue;
+        s->airborne = true;
         p->x += p->vx, p->y += p->vy;
         p->vy += p->spark ? 0.12f : 0.09f;
         p->life -= FX_STEP_S;
@@ -372,14 +376,16 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
         s->next_band = f->t + fx_randr(f, 4, 13);
     }
     s->surge += 0.012f * (s->target - s->surge);
-    rain_step(f, s, in, density * s->surge);
+    if (density > 0 && f->sky.air != BM_ICE && f->sky.air != BM_SLEET) s->rainbow_until = f->t + 20;
+    if (density > 0 || !s->water.depth || s->airborne || f->outlet.flow || bm_pool_has_water(s->pool))
+        rain_step(f, s, in, density * s->surge);
     if (f->strikes_driven) s->next_bolt = 1e9f;
     else if (s->next_bolt == 1e9f) s->next_bolt = f->t + 2;
     if (!s->stopping && (f->t >= s->next_bolt || f->strikes > 0)) {
         if (f->strikes > 0) f->strikes--;
         strike(f, s);
     }
-    if (!s->stopping && f->t >= s->next_pulse) {
+    if (!s->stopping && !f->strikes_driven && f->t >= s->next_pulse) {
         s->pulse_at = f->t;
         s->pulse_x = fx_randr(f, 0.0f, (float)s->pw);
         s->pulse_y = fx_randr(f, 0.0f, cloud_rows(f) * 0.7f);
@@ -445,6 +451,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     if ((in->rows != s->dots.rows || in->cols != s->dots.cols) && !resize_storm(f, s, in)) return;
     float cov = cover(f, s), flash = stroke(s, f->t) * s->strength, since = f->t - s->bolt_at;
     float ember = !s->sheet && s->nbolt && since > 0.1f ? 1.0f - fx_clamp01((since - 0.1f) / SCORCH_S) : 0.0f;
+    if (!s->airborne && !f->level && !s->nbolt && !bm_pool_has_water(s->pool)) return;
     bool bolt = flash != 0.0f || ember > 0.0f;
     for (int r = 0; bolt && r < f->rows; r++)
         for (int c = 0; c < f->cols; c++) {
@@ -461,7 +468,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
             if (glow > 0.0f && fx_has_text(d)) fx_tint(f, d, EMBER, 0.9f * glow, 0.0f);
         }
     fx_dots_clear(&s->dots);
-    if (f->weather)
+    if (f->weather && f->t < s->rainbow_until && !f->sky.snow && !f->sky.thunder && f->sky.air == BM_NORMAL)
         fx_rainbow_paint(f, out, bm_pool_has_water(s->pool), f->level, fade);
     clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
     static const float level[] = {0.38f, 0.64f, 0.94f};
@@ -493,7 +500,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
     for (size_t i = 0; i < (size_t)f->rows * f->cols; i++)
         if (in->cells[i].attrs & BACKMUX_ATTR_REVERSE) s->dots.bits[i] = 0;
     fx_dots_paint(f, &s->dots, out, 0.0f, 1.01f);
-    const struct bm_sky_cell *stars = f->weather && !f->level ? NULL : fx_stars(f);
+    const struct bm_sky_cell *stars = f->weather || f->sky.thunder ? NULL : fx_stars(f);
     for (int y = 0; stars && y < (f->rows + 1) / 2; y++) {
         for (int x = 0; x < f->cols; x++) {
             size_t i = (size_t)y * f->cols + x;
@@ -539,18 +546,10 @@ const struct fx_ops fx_storm_ops = {
     .release = storm_release,
 };
 
-int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,
-                  const struct fx *world, struct backmux_snapshot *out, int64_t now) {
-    if (world && world->ops == &fx_storm_ops && world->begun) {
-        const struct storm *s = world->st;
-        if (s->dots.rows == sky->rows && s->dots.cols == sky->cols) f->pool_depth = s->water.depth;
-    }
-    struct backmux_snapshot base = *terminal;
-    if (base.rows > sky->rows) base.rows = sky->rows;
-    f->world = true;
-    int rc = fx_draw(f, sky, &base, out, now);
-    f->pool_depth = NULL;
-    return rc;
+const float *fx_storm_depth(const struct fx *f, int rows, int cols) {
+    if (!f || f->ops != &fx_storm_ops || !f->begun) return NULL;
+    const struct storm *s = f->st;
+    return s->dots.rows == rows && s->dots.cols == cols && bm_pool_has_water(s->pool) ? s->water.depth : NULL;
 }
 
 #ifdef BACKMUX_TESTING

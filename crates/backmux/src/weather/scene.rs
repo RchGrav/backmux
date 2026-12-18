@@ -121,7 +121,7 @@ impl Scene {
             let draw = k + 1 == steps;
             match self.kind {
                 SNOW | SAND => self.granular(mask, depth, draw),
-                FLOCK => self.fly(draw),
+                FLOCK => self.fly(depth, draw),
                 FOG => {
                     if draw {
                         let t = self.tick as f32 * 0.016;
@@ -130,7 +130,7 @@ impl Scene {
                     }
                 }
                 BREEZE => {
-                    self.step_breeze(mask, draw, 1.0);
+                    self.step_breeze(mask, depth, draw, 1.0);
                     if draw {
                         let t = self.tick as f32 * 0.016;
                         self.draw_wildlife(mask, t);
@@ -138,7 +138,7 @@ impl Scene {
                 }
                 SUN => {
                     if draw {
-                        self.sun(mask);
+                        self.sun(mask, depth);
                     }
                     if self.sky.snow != 0 || !self.grains.is_empty() {
                         if self.grains.is_empty() {
@@ -150,6 +150,26 @@ impl Scene {
                 _ => {}
             }
         }
+    }
+
+    // Find the top of the first continuous pool below this column.
+    // Ignore thin films and airborne parcels when steering above the water.
+    fn surface(&self, depth: &[f32], x: usize) -> f32 {
+        if depth.is_empty() {
+            return self.h as f32;
+        }
+        let mut y = self.h as f32;
+        for row in depth.rchunks_exact(self.w) {
+            let d = row[x.min(self.w - 1)];
+            if d < 0.5 {
+                break;
+            }
+            y -= d;
+            if d < 3.5 {
+                break;
+            }
+        }
+        y
     }
 
     fn granular(&mut self, mask: &[u8], depth: &[f32], draw: bool) {
@@ -210,7 +230,12 @@ impl Scene {
                 }
                 let falling = y + 1 < h && !wall(i + w) && self.grains[i + w] == 0;
                 // The pool stores two depths per cell, measured up from the bottom.
-                let wet = sand && !depth.is_empty() && depth[y / 4 * w + x] > 3.5 - (y % 4) as f32;
+                let wet = !depth.is_empty() && depth[y / 4 * w + x] > 3.5 - (y % 4) as f32;
+                if wet && !sand {
+                    // Snow leaves the frozen layer on contact. Only rain feeds the pool.
+                    self.grains[i] = 0;
+                    continue;
+                }
                 if wet && falling {
                     if self.tick.is_multiple_of(3) {
                         j = i + w;
@@ -263,6 +288,13 @@ impl Scene {
                         }
                     }
                 }
+                if !sand
+                    && !depth.is_empty()
+                    && depth[j / w / 4 * w + j % w] > 3.5 - (j / w % 4) as f32
+                {
+                    self.grains[i] = 0;
+                    continue;
+                }
                 if j != i {
                     self.grains[i] = 0;
                     self.grains[j] = tone;
@@ -289,10 +321,10 @@ impl Scene {
         }
     }
 
-    fn sun(&mut self, mask: &[u8]) {
+    fn sun(&mut self, mask: &[u8], depth: &[f32]) {
         let t = self.tick as f32 * 0.016;
         self.sky_light(t);
-        self.draw_atmosphere(mask);
+        self.draw_atmosphere(mask, depth);
         self.draw_wildlife(mask, t);
     }
 }
@@ -426,6 +458,23 @@ mod tests {
         assert!(s.grains[47 * 80..47 * 80 + 16].iter().any(|&g| g > 0));
         s.size(12, 8);
         s.advance(&[], 2);
+    }
+
+    #[test]
+    fn snow_melts_and_leaves_drift_at_the_waterline() {
+        let mut depth = [0.; 80 * 12];
+        depth[6 * 80..].fill(4.);
+        let mut s = unsafe { Box::from_raw(bm_scene_create(SNOW, 42)) };
+        s.size(80, 48);
+        s.grains[28 * 80] = 250;
+        s.advance_over(&[], &depth, 200);
+        assert!(s.grains[..24 * 80].iter().any(|&g| g != 0));
+        assert!(s.grains[24 * 80..].iter().all(|&g| g == 0));
+        let mut b = unsafe { Box::from_raw(bm_scene_create(BREEZE, 42)) };
+        b.size(80, 48);
+        b.advance_over(&[], &depth, 200);
+        assert!(b.leaves.iter().all(|l| l.y < 24.));
+        assert!(b.leaves.iter().any(|l| l.y >= 22. && l.vx != 0.));
     }
 
     #[test]

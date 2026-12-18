@@ -61,7 +61,17 @@ impl Scene {
                 self.cells[i].tint = tint;
             }
         }
-        if sky.daylight < 1. && sky.rain == 0. {
+        if sky.daylight < 1.
+            && sky.rain == 0.
+            && sky.snow == 0
+            && sky.thunder == 0
+            && matches!(
+                sky.air,
+                super::super::nws::Air::Normal
+                    | super::super::nws::Air::Cold
+                    | super::super::nws::Air::Wind
+            )
+        {
             self.stars(t);
             if sky.daylight < 0.42 && sky.cloud < 0.85 && h >= 10 && w >= 24 {
                 self.moon();
@@ -227,6 +237,9 @@ mod tests {
         s.sky.cloud = 0.1;
         s.sky.moon = 0.5;
         s.sky_light(1.);
-        assert!(s.cells.iter().any(|c| c.kind == super::CELL_MOON && c.dots != 0));
+        assert!(s
+            .cells
+            .iter()
+            .any(|c| c.kind == super::CELL_MOON && c.dots != 0));
     }
 }

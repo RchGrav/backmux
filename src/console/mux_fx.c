@@ -393,17 +393,17 @@ void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]
 void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_fx *f = m->fx;
     if (!f || !m->active || !m->active->visible) return;
-    struct mux_fx_slot *s = f->scene->fx ? f->scene : f->world;
-    if (!s->fx) return;
-    if (s->kind != FX_RIPPLE && s->kind != FX_STORM && s->kind != FX_SUN &&
-        s->kind != FX_FOG && s->kind != FX_BREEZE) return;
-    if (fx_phase(s->fx) != FX_RUNNING) return;
+    if (!f->scene->fx && !f->world->fx) return;
     bool printable = (n == 1 && k[0] >= 0x20 && k[0] < 0x7f) || (n > 1 && k[0] >= 0xc0);
     if (!printable) return;
     int row, col;
     backmux_screen_cursor(m->active->scr, &row, &col);
-    fx_key(s->fx, row + m->active->row, col + m->active->col);
-    m->dirty = true;
+    for (int i = MUX_FX_WORLD_SLOT; i < MUX_FX_TOTAL; i++) {
+        struct mux_fx_slot *s = &f->slots[i];
+        if (!s->fx || s->kind == FX_SAND || fx_phase(s->fx) != FX_RUNNING) continue;
+        fx_key(s->fx, row + m->active->row, col + m->active->col);
+        m->dirty = true;
+    }
 }
 
 /* Non-blocking transitions skip on input while passing every key through. */
@@ -451,6 +451,7 @@ static int64_t frames_due(const struct mux *m) {
     int64_t best = slot_due(&f->screen, m->now);
     int first = mux_sliding(m) || mux_selecting(m) ? MUX_FX_WORLD_SLOT : 0;
     for (int i = first; i < MUX_FX_TOTAL; i++) {
+        if (i == MUX_FX_SCENE_SLOT && mux_fx_shared_sun(f)) continue;
         int64_t d = slot_due(&f->slots[i], m->now);
         if (d >= 0 && (best < 0 || d < best)) best = d;
     }

@@ -87,6 +87,8 @@ static struct fx_rgb cell_kind_color(uint8_t kind, uint8_t tone, const struct fx
     case BM_CELL_FROST:     return fx_lerp((struct fx_rgb){135, 196, 238}, (struct fx_rgb){232, 250, 255}, t);
     case BM_CELL_MIST:      return fx_lerp((struct fx_rgb){124, 142, 164}, (struct fx_rgb){204, 218, 232}, t);
     case BM_CELL_DUST_MOTE: return fx_lerp((struct fx_rgb){132, 102, 68}, (struct fx_rgb){218, 178, 118}, t);
+    case BM_CELL_PORT:      return (struct fx_rgb){222, 74, 66};
+    case BM_CELL_STARBOARD: return (struct fx_rgb){60, 196, 126};
     case BM_CELL_FUNNEL:    return fx_lerp((struct fx_rgb){84, 98, 94}, (struct fx_rgb){176, 192, 186}, t);
     default:                return fx_lerp(default_ramp[0], default_ramp[1], t);
     }
@@ -148,6 +150,8 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
             size_t i = (size_t)y * f->cols + x;
             struct backmux_cell *c = &out->cells[i];
             const struct bm_sky_cell *p = &s->cells[i];
+            if (s->kind != BM_SAND && f->pool_depth &&
+                f->pool_depth[2*i] + f->pool_depth[2*i+1] >= 4) continue;
             if (p->light && !(c->attrs & BACKMUX_ATTR_REVERSE)) {
                 struct fx_rgb bg_hue = tint_palette(p->tint, sky, f->sky.daylight);
                 float scale = p->tint == BM_TINT_FOG ? 0.00125f : 0.0017f;

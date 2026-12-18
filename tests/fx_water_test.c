@@ -363,6 +363,20 @@ static void conserved_rain(struct backmux_snapshot in) {
     fx_free(f);
 }
 
+static void spaces_between_words(struct backmux_snapshot in) {
+    struct fx *f = fx_new(FX_STORM, 123);
+    fx_start(f, 0);
+    for (int i = 1; i < COLS - 1; i += 3) in.cells[3 * COLS + i].ch = 'a';
+    for (int tick = 0; tick < 240; tick++) {
+        struct backmux_snapshot out = draw(f, in, tick);
+        for (int i = 1; i < COLS - 2; i++)
+            assert(out.cells[3 * COLS + i].ch == in.cells[3 * COLS + i].ch);
+        free(out.cells);
+    }
+    for (int i = 1; i < COLS - 1; i += 3) in.cells[3 * COLS + i].ch = ' ';
+    fx_free(f);
+}
+
 void test_storm_water(void) {
     typing_bars();
     struct backmux_cell cells[ROWS * COLS];
@@ -371,6 +385,7 @@ void test_storm_water(void) {
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+    spaces_between_words(in);
     conserved_rain(in);
     night_text(in);
     stacked_bars(in);

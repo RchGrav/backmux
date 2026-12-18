@@ -27,3 +27,32 @@ The default flow crosses pane dividers. Per pane seals them.
 Punctuation wets sooner than ordinary text. Pressure accelerates seepage.
 An open drain bypasses the delay but limits seepage per half-column per step.
 The limit is 0.34 dots for small glyphs and 0.24 dots for other text and bars.
+
+## Shared surfaces and light
+
+The active zone draws weather and its screen effect across the workspace.
+Pane controls, the bottom bar and floating windows stay accessible.
+A preview uses the active pane. Attach, detach, close and TUI transitions run once.
+Ripple rests between keystrokes. Sand responds to pointer reports that the console
+already receives, including clicks and drags.
+
+Sand sinks through water and settles on the floor or on terminal text.
+Snow melts out of the snow layer on contact with the pool. It adds no rain units.
+Leaves drift on the surface. The flock banks above the water and drifts with the wind.
+The weather layer supplies one sky and one population when a screen effect runs over it.
+A rainbow can appear in sunlight during light rain and for up to 20 simulation seconds
+after rain. Clear nights can show a meteor or a passing pair of navigation lights.
+
+## Local weather
+
+Press Ctrl-Space e, then W to open Local weather. Press L to enter a US city, ZIP code,
+coordinates, auto or off. Enter saves the location for all zones. Auto uses an IP location
+estimate. Off stops requests and uses the local clock for light.
+The report distinguishes an observation from an hourly forecast and labels unavailable
+or expired data. Alert checks can continue after you turn off the visuals.
+
+The bottom bar shows Weather or WX while weather effects run. An urgent warning
+or an urgent severe or extreme alert also shows a flashing button when effects are off.
+Esc closes the pane and leaves the alert unread. A acknowledges the displayed alert.
+The button stays marked until the alert ends. Each new alert needs its own acknowledgment.
+Use weather.gov for official updates and safety instructions.

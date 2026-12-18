@@ -115,8 +115,8 @@ enum fx_phase fx_phase(const struct fx *f);
  * or -1 when nothing moves (stopped, still water, a transition waiting in
  * FX_COVERED). */
 int64_t fx_due_in(const struct fx *f, int64_t now);
-/* Whether the host should show the terminal's cursor while the effect runs:
- * yes for ripple and storm, which leave the frame in place. */
+/* Whether an effect keeps the live frame in place at the cursor.
+ * The compositor retains the program's cursor settings in both cases. */
 bool fx_cursor_shown(const struct fx *f);
 
 /* Paint over a sky using the original terminal cells as obstacles. Borrow

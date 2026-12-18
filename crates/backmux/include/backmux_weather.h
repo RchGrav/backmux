@@ -31,7 +31,8 @@ struct bm_divider { int at, from, to, vertical; };
 
 /* One pane or zone owns each simulation from create to free. The solid mask is
  * borrowed for the call only. Returned pointers in bm_water are borrowed from
- * the pool until the next pool mutation or bm_pool_free. Depths are in Braille
+ * the pool until the next bm_pool_step or bm_pool_free. Discharge and divider
+ * flow update the depths in place. Read between calls only. Depths are in Braille
  * dots (0..4), two horizontal samples per terminal cell, row major. */
 struct bm_pool;
 /* The bar button spans seven cells. Physical floor outlets open automatically at
@@ -89,6 +90,8 @@ enum bm_cell_kind {
     BM_CELL_MIST = 8,
     BM_CELL_DUST_MOTE = 9,
     BM_CELL_FUNNEL = 10,
+    BM_CELL_PORT = 11,
+    BM_CELL_STARBOARD = 12,
 };
 enum bm_cell_tint {
     BM_TINT_SKY = 0,

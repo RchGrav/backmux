@@ -30,9 +30,18 @@ assert got == want, (got, want)
 PY
 }
 "$bm" config set wizard skipped
-"$bm" config set fx off
+effects=${1:-off}
+"$bm" config set fx "$effects"
+"$bm" config set fx-location off
+"$bm" config set fx-attach off
 "$bm" detach --size 80 18 --name host -- "$bm" shell --name primary /bin/bash --norc
 see 'bash-'
+if [[ $effects == on ]]; then
+    send -k C-Space e --keys 'Down Down Down Down Down Down Right Right'
+    see 'Screen effect +storm'
+    send -k Escape
+    see 'bash-'
+fi
 send "python3 -c 'print(\"\033[2J\033[HREADY\"); input(); print(\"\033[?2026h\" + \"\\n\".join(\"ROW%03d\" % i for i in range(60)) + \"\033[?2026l\"); input()'" --enter
 see '^READY'
 send -k Enter
@@ -59,4 +68,4 @@ for step in {1..7}; do send --mouse scroll-down,5,12; done
 see ROW059
 send --mouse release,5,12
 check 27 56
-echo 'Scroll selection passed'
+echo "Scroll selection passed with effects $effects"

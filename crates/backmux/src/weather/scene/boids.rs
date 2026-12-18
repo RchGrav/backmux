@@ -188,7 +188,7 @@ impl Scene {
         }
     }
 
-    pub(super) fn fly(&mut self, draw: bool) {
+    pub(super) fn fly(&mut self, depth: &[f32], draw: bool) {
         let mut snapshot = [Boid::default(); MAX];
         let n = self.birds.len();
         snapshot[..n].copy_from_slice(&self.birds);
@@ -198,7 +198,12 @@ impl Scene {
             if b.phase > std::f32::consts::TAU {
                 b.phase -= std::f32::consts::TAU;
             }
-            let b = b.steer(i, &snapshot[..n], self.w as f32, self.h as f32);
+            let ahead = (b.x + b.dx * 8.) as usize;
+            let ceiling = self
+                .surface(depth, ahead)
+                .min(self.surface(depth, b.x as usize));
+            let mut b = b.steer(i, &snapshot[..n], self.w as f32, ceiling.max(1.));
+            b.x = (b.x + self.sky.wind * 0.085).clamp(0., (self.w - 1) as f32);
             self.birds[i] = b;
             if draw {
                 let tone = 130 + (i * 37 % 120) as u8;
@@ -271,7 +276,7 @@ mod tests {
         let mut together = 0;
         let mut spread = 0.;
         for step in 0..1800 {
-            s.fly(false);
+            s.fly(&[], false);
             if step < 300 || step % 30 != 0 {
                 continue;
             }

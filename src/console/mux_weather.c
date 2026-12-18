@@ -103,6 +103,7 @@ void mux_weather_key(struct mux *m, const unsigned char *seq, size_t n) {
                 return;
             }
             strcpy(f->location, value);
+            f->details = (struct bm_weather_details){0};
             f->monitoring = strcmp(value, "off") != 0;
             f->editing = false;
             f->sky_at = 0;
