@@ -1,7 +1,7 @@
 # Backmux scripting and agent orchestration
 
 Use the same operation names and structured arguments in local scripts, the native interface and the Model Context Protocol (MCP) broker.
-This document defines the scripting design. The history operations below work today. Embedded Python and task tracking remain proposals.
+This document defines the scripting design. Backmux runs read-only Monty scripts. Task tracking and scripted mutations remain proposals.
 
 ## What a project should let people and agents do
 
@@ -198,33 +198,73 @@ Background counts can change while a run is being searched. Project search waits
 For interactive query edits on one recording, use the broker's `recording.search.open`, `recording.search.edit`, `recording.search.read` and `recording.search.close`.
 Legacy logs and snapshots provide text offsets only. Page limits restrict returned results. They do not restrict searches to recent lines.
 
-## Embedded command design
+## Run a Monty script
 
-The proposed Monty host will expose selected [application operations](internal-api.md) as Python calls.
-The Rust application owns dispatch, validation, authorization, cancellation and event delivery.
-Keep operation names, schemas, examples and result links in the [action catalog](../crates/backmux/src/api/actions.json).
-The script host must expose only the operations granted to its caller. The script cannot grant itself access by supplying another agent's ID.
+Use `backmux bmux script.catalog` to list the available operations.
+Pass `{"method":"history.search"}` to inspect one operation's arguments, example and result links.
+The interface accepts the same JSON through `/bmux`. In MCP, use `backmux_call` with the action and its arguments.
 
-The following syntax illustrates the proposed binding. Backmux does not yet run this code.
+The CLI also accepts Python on standard input. This example returns the first matching screen or null.
+It passes the search phrase as data so quotes and newlines cannot change the Python program.
 
-```python
-page = history.search(source="recording", query="test failed")
+```sh
+backmux bmux script.run - '{"inputs":{"phrase":"test failed"},"allow":["history.search","recording.reconstruct"]}' <<'PY'
+page = history.search(source="recording", query=inputs["phrase"])
+print(page["warnings"])
+screen = None
 for hit in page["matches"]:
     if "occurrence" in hit:
         screen = recording.reconstruct(occurrence=hit["occurrence"])
         break
+screen
+PY
 ```
 
-1. Resolve the operation against the caller's catalog. Validate named arguments before dispatch.
-2. Return structured data for success. Preserve warnings and return distinct errors for cancellation, expiry, denial and timeout.
-3. Suspend on pending work. Resume on an event from its owner. Closing a view must leave independent processes running.
-4. Save the project, caller, script version, pending call ID and durable references with a suspended script.
-5. Recheck access and reference lifetimes on restore. Reopen retained recordings by occurrence and resolve executions by their execution references.
-6. If a launch or delivery outcome is unknown, reconcile it with the owner before retrying. Never replay a mutation solely because the interpreter restarted.
+For JSON clients, put the Python text in `source`.
+Pass named arguments to application calls. Each successful call returns the operation's `data` directly.
+The last expression becomes `data.value`. The reply also includes `stdout` and the ordered list of completed `calls`.
+An application failure stops the script and preserves its status and error.
+Use `background: true` on the MCP request for long waits. Follow progress with `operation.read`.
+Cancelling the operation stops the script and requests cancellation of its active read. The observed process continues.
 
-Search handles, operation handles and attached controllers belong to live connections.
-Exclude credentials, file descriptors and native pointers from saved scripts.
-The [Monty investigation](architecture/F-Python.md) records the interpreter experiments and remaining recovery work.
+### Access and limits
+
+The caller selects the script. Project discovery runs no scripts.
+The optional `allow` array restricts the operations available for this invocation. An empty list allows computation alone.
+When omitted, all available script reads are enabled. A script can inspect its own subset with `script.catalog()` if allowed.
+The parent checks the caller's permissions and validates each call against the script schema and the application schema.
+
+- `project.current` and `history.list`, `history.search`, `history.read` and `history.context` use the caller's project. Scripts cannot start an ACP history adapter.
+- `process.list`, `process.observe`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
+- Remote machine selection, PNG output, arbitrary operating system calls, process launches, input delivery and delegation are unavailable in scripts.
+- Each invocation uses an isolated interpreter in the Backmux executable. The host allows 64 application calls, 64 KiB of printed output and 4 MiB per interpreter message. The Monty execution limit is two seconds excluding time suspended in application calls. The worker also requests a five-second CPU limit and a 512 MiB address space limit.
+
+### Resume an execution wait or screen lookup
+
+Set `pause_before` to `wait` or `recording.reconstruct` on `script.run`.
+Backmux saves the interpreter at the first matching call, before performing that read.
+A wait requires the execution object from `process.observe` or `process.launch`.
+For example, replace `build` with a tracked process name.
+
+```sh
+backmux bmux script.run - '{"pause_before":"wait"}' <<'PY'
+record = process.observe(target="build")
+wait(target=record["execution"], when={"timeout_ms": 30000})
+PY
+```
+
+Pass the returned `data.checkpoint` as `checkpoint` to `script.resume`. A fresh host can finish the pending operation and continue the script.
+Each resume reissues the pending read. Earlier calls stay in the saved interpreter state.
+A missing recording or unavailable execution returns the underlying operation error. Backmux never substitutes the latest run.
+Use `script.discard` with the same ID to remove the checkpoint when finished.
+
+The private Backmux store holds encrypted interpreter state, including inputs, earlier results and printed text.
+Keep secrets out of scripts. The encryption key lives in the same private directory. Protect the entire store.
+Restore requires the original project ID, local history scope, broker session label, access settings, vault revision and a compatible interpreter.
+A broker label identifies a configured session. It does not authenticate an agent across independent hosts.
+A changed scope or vault can leave an inaccessible checkpoint on disk. There is no automatic expiry.
+Automatic crash recovery and resuming a mutation remain open work.
+The [Monty investigation](architecture/F-Python.md) records the earlier experiments.
 
 ## Execution journal proposal
 
@@ -266,5 +306,4 @@ One profile may start multiple agents. A task can span agents, models, sessions 
 5. On reassignment, close the prior interval. Keep earlier evidence searchable with its original attribution.
 
 Open questions include concurrent task assignments, retention after a recording expires and consent for sharing context between projects.
-The first embedded milestone is a read-only search followed by reconstruction.
-Its acceptance test must cover a restored script, an expired recording, cancellation and a change in caller access.
+The [integration tests](../tests/script_host.py) exercise read-only search, restore, unavailable recordings, cancellation and caller changes.

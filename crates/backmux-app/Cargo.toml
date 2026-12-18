@@ -12,3 +12,5 @@ backmux = { path = "../backmux" }
 libc = "0.2"
 serde_json = "1"
 unicode-width = "0.2"
+monty = "=1.7.0"
+monty-types = "=1.7.0"

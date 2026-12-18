@@ -57,6 +57,13 @@ the target of wait after reconnecting. Check data.records_exit before
 expecting an exit code. Set track_exit to true for a service that needs
 one. A background launch returns its receipt in data.result.
 
+Run a Monty script
+
+Use script.catalog to inspect available reads. Pass Python source and
+optional inputs to script.run. Set background for long waits.
+Use operation.read for progress and operation.cancel to stop the script.
+Use script.resume or script.discard with a saved checkpoint ID.
+
 Search project history
 
 Use history.list or history.search to find local conversations and

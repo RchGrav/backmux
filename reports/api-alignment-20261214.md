@@ -1,6 +1,6 @@
 # Backmux development handoff, December 14, 2026
 
-The current priority on `dev` is full alignment of the internal application programming interface (API). Defer broad interface and sandbox testing. Use focused checks for changed paths, unresolved defects and unknown behavior. Keep Monty, web services and remote orchestration as future consumers.
+The current priority on `dev` is full alignment of the internal application programming interface (API). Defer broad interface and sandbox testing. Use focused checks for changed paths, unresolved defects and unknown behavior. Monty now consumes the read-only operations described below. Web services and remote orchestration remain future consumers.
 
 Rich plans to complete the v6 recording format and export tools separately. Leave libth, playback, recording and export adapters to that branch until integration. Earlier playback tests covered particular fixtures. They do not establish v6 format or exporter completeness.
 
@@ -11,6 +11,19 @@ Read the [implementation log](../docs/backmux_implementation_and_verification_20
 At `5fa4b5a0`, direct local paths already covered process launch receipts, execution-bound waits, terminal transactions, process queries, saved layout reads and workspace transactions. Recording search already supported incremental refinement, exclusions, regions, bookmarks and reconstruction. Preserve the isolated launch worker and durable broker.
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
+
+### Embedded Monty client, December 17
+
+Read [Run a Monty script](../docs/scripting.md#run-a-monty-script) for working examples and scope.
+The host in `api/script` uses the caller's narrowed action catalog and existing operation callbacks.
+The isolated interpreter in `crates/backmux-app/src/script` has no application handles.
+The CLI, interface and MCP expose the same script actions. The local client also exposes process listing, observation and waits.
+Run `tests/test_project_history.sh` against the built binary. It checks CLI and MCP reads, restoration after worktree removal, recording expiry, changed caller scope and cancellation.
+Rust checkpoint tests cover tampering and changed permissions. Verify the submodule pin before running the recording tests.
+
+Remaining work includes authenticated participant and task attribution across clients, portable discovery of permissions and results, and reconciliation of delivery and launch receipts before enabling scripted mutations.
+The current checkpoint holds one read suspended by explicit request. It cannot recover an interrupted mutation.
+Local record access extends beyond project history membership. A session label alone cannot establish participant identity.
 
 ### Project identity and shared history, December 17
 
