@@ -3,6 +3,7 @@ mod address;
 mod color;
 mod glyphs;
 mod playback;
+mod redraw;
 mod scroll;
 use address::Grid;
 use th::rec::recorder::{CellIn, Recorder};
@@ -191,6 +192,7 @@ fn main() {
     address::run();
     check_cursor();
     spinner();
+    redraw::run();
     glyphs::run();
     color::run();
     scroll::run();
