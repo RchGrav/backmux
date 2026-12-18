@@ -59,13 +59,18 @@ A method count alone cannot measure process launches.
 | --- | --- | --- |
 | 0. Adapter contracts | Shell tests cover native and Docker syntax. MCP tests compare process details, acceptance, cancellation and restored waits across direct and broker connections. | Compare foreground and remote launches, including tool errors, stdout, stderr and stored effects. |
 | 1. Caller and identity | The host supplies the process store. A copied observation distinguishes a process record from an execution. A restored wait checks current access. | Check remote reconnects, public rows and old records. Exercise different state directories for the process and provider stores. |
-| 2. Discovery | The action catalog supplies schemas, examples and descriptions. Selected actions describe result lifetimes and [related calls](mcp.md#reuse-a-result). Session aliases inherit those links. Accepted operations include the next read request. | Describe additional result variants and permissions. Repeat the discovery measurements. |
+| 2. Discovery | The action catalog supplies schemas, examples and descriptions. Selected actions describe result lifetimes and [related calls](mcp.md#reuse-a-result). Session aliases inherit those links. Accepted operations include the next read request. | Describe additional result variants and permissions. Measure discovery traffic for common tasks. |
 | 3. Console transaction | Local step, input, screen waits, capture and resize use the broker directly. The CLI and the service share saved screen matching and rendering. | Move the remaining CLI request encoding into the same service. Check older brokers, public records and reconnects. |
 | 4. Launch and wait | Creation returns a record identity. Local launch, start, restart, recall and broker creation return execution references. Exit waits use record and process events. | Verify remote recovery and mixed store selection for brokers. |
 | 5. Sessions and inference | The Rust host calls shared session actions without starting a private MCP server. The durable agent broker owns the session. | Compare requested and observed routes across session replacement. Verify installation, authentication and routing with each harness. |
 | 6. Completion and recovery | An operation belongs to one host. A saved execution reference can resume a wait in a different host. Recording searches have separate handles and bookmarks. | Check interruptions before publication, between delivery and acknowledgement, and during event replay. Keep separate retention rules for each source. |
 | 7. Monty | The installed executable hosts Python calls through a separate Monty worker. The action catalog supplies scoped input schemas, examples and result links. Caller-approved requests support local effects. | The worker has no PNG channel or interactive session controller. |
-| 8. Restore | Authenticated checkpoints retain pending reads. The request journal reserves an ID before delivery and records known outcomes. | A missing receipt after reservation can leave delivery uncertain. Reconnecting to a different machine requires a new access decision. |
+| 8. Restore | Authenticated checkpoints retain pending reads, including those after all approved requests succeed. Resuming restores no permission to submit. The request journal reserves an ID before delivery and records known outcomes. | A missing receipt after reservation can leave delivery uncertain. Reconnecting to a different machine requires a new access decision. |
+
+[The catalog test](../tests/project_catalog.py) checks the descriptions and result links of the running clients.
+On December 17 the unrestricted broker described all 143 registered actions. The local client exposed 59 of those actions including session aliases, plus 20 local services.
+An unmanaged caller saw 18 Monty reads. A managed process can also read its task inbox and received messages.
+These counts measure discovery. The sections below identify which operations still use command adapters.
 
 ## Process inspection
 

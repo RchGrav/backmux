@@ -95,6 +95,9 @@ Use script.catalog to inspect available reads. Pass Python source and
 optional inputs to script.run. Supply exact request.submit objects in
 requests to authorize changes. Set background for long waits.
 Use operation.read for progress and operation.cancel to stop the script.
+Set pause_before to save a pending read in a script without requests.
+With requests, set pause_after_requests to the read to save after all
+submissions succeed. A resumed script can only read.
 Use script.resume or script.discard with a saved checkpoint ID.
 
 Search project history

@@ -107,6 +107,9 @@ request.submit object in requests and call request.submit(id=...) in
 Python. Include request.submit if you use allow.
 For scripts without requests, set pause_before to wait, request.read,
 task.activity, task.inbox or recording.reconstruct to save a checkpoint.
+With requests, use pause_after_requests with the same read names.
+Backmux saves the next matching read after all submissions succeed.
+A resumed script can only read.
 Use the checkpoint ID with script.resume or script.discard in the same
 project and caller scope. A saved wait requires an execution object.
 
