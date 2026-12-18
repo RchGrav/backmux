@@ -324,7 +324,7 @@ void backmux_export_speed_format(char *out, size_t size, double speed) {
 void backmux_export_prefs_load(const char *home, struct backmux_export_prefs *out) {
     memset(out, 0, sizeof(*out));
     out->speed = 1.0;
-    out->font_size = 32;
+    out->font_size = 0; /* Fit */
     out->controls = 0x7fu;
     out->crt = backmux_export_crt_default(home);
     if (!home || !*home) return;

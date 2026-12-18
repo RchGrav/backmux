@@ -108,9 +108,9 @@ chmod +x "$TEST_ROOT/bin/fakeagent"
 "$BM" detach --name agentrec --size 80 24 -- "$TEST_ROOT/bin/fakeagent" >/dev/null || fail "start agentrec"
 "$BM" wait agentrec --exit --timeout 10000 >/dev/null || fail "wait agentrec"
 
-# 4. CLI default HTML export keeps font size 14 and neutral metadata.
+# 4. CLI default HTML export uses Fit and neutral metadata.
 "$BM" manager export plainrec html "$TEST_ROOT/cli-default.html" || fail "cli default html export"
-grep -q '"font":14' "$TEST_ROOT/cli-default.html" || fail "CLI default font size was not 14"
+grep -q '"font":"fit"' "$TEST_ROOT/cli-default.html" || fail "expected Fit for CLI export"
 grep -q 'data-agent-harness="no"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-agent-harness=no"
 grep -q 'data-mouse-reporting="off"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-mouse-reporting=off"
 

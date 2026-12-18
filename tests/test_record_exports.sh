@@ -86,9 +86,9 @@ SH
   "$BACKMUX_TEST_BIN" wait term --match 'Choose another name.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-u && "$BACKMUX_TEST_BIN" send term "$dest/from manager.html" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Export complete' --timeout 5000 >/dev/null || return 1
-  # The dialog's font default is 32; the CLI's is 14 (otherwise the same).
-  "$BACKMUX_TEST_BIN" manager export editor html "$dest/cli 32.html" 1 --font-size 32 || return 1
-  cmp "$dest/cli 32.html" "$dest/from manager.html" || return 1
+  # The dialog and CLI both start at Fit.
+  "$BACKMUX_TEST_BIN" manager export editor html "$dest/cli.html" 1 || return 1
+  cmp "$dest/cli.html" "$dest/from manager.html" || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term x -k Enter -k Down -k Enter || return 1

@@ -441,7 +441,7 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         if (k > 0) {
             struct mux_fx_pre_feed pre;
             mux_fx_before_feed(m, p, buf, (size_t)k, &pre);
-            backmux_screen_feed(p->scr, buf, (size_t)k);
+            mux_scroll_feed(m, p, buf, (size_t)k);
             mux_fx_after_feed(m, p, &pre);
             mux_pane_sync_scan(p, buf, (size_t)k, m->now);
             backmux_screen_discard_output(p->scr); /* its broker answers queries */

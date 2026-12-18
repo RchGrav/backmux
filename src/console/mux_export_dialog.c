@@ -141,7 +141,7 @@ static void trigger_save(struct mux *m, const struct backmux_session_item *item)
     struct export_dialog *dlg = &g->export_dlg;
     enum export_kind kind = g->export_kind;
     double speed = 1.0;
-    uint16_t font = 32;
+    uint16_t font = 0;
     if (kind == EXPORT_HTML) {
         if (!parse_speed(dlg->speed_text, &speed)) {
             if (mux_export_dialog_layout(m).compact)

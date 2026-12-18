@@ -55,10 +55,15 @@ switches between the whole monitor and a close-up of the glass. Settings
 offers finer adjustments. With WebGL disabled, the monitor keeps its
 shape and uses simpler screen effects.
 
-Recorded screens keep their grid and fit inside the glass. Logical lines
+Recorded screens keep their grid. In primary terminal history, a full-width
+scroll from the first row with mouse reporting off fits the columns to the
+display width. Click the grid and scroll up to read earlier rows. Alternate
+screens and programs with mouse reporting keep the entire grid visible.
+
+Logical lines
 reflow as the window or font size changes. In Settings choose 8 to 128 px
 or Fit, which uses the recorded terminal width or the widest line when no
-width is recorded. The CLI starts at 14 px and the dialog at 32 px.
+width is recorded. The CLI and Save Export default to Fit. Save Export remembers your choice.
 The jog slider pauses at center. Move just off center for 0.0001×.
 Halfway to either end gives 1×. The ends give 100× in reverse or forward. HTML exports also support separate control visibility, speed,
 autoplay, loop and terminal behavior metadata (`data-agent-harness` and

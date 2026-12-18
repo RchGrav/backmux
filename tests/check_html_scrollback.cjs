@@ -36,6 +36,44 @@ async function check() {
             }, text, {timeout: 5000});
             await page.evaluate(() => { painted.length = 0; });
         }
+        if (process.argv[3] === '--terminal') {
+            const inspect = () => page.evaluate(() => {
+                const p = THPlayer.first(), r = p.getRegions()[0];
+                const width = name => p.element.querySelector(name).clientWidth;
+                return {rows:r.bottom + 1, top:p.getRowText(0).slice(0,7), last:p.getRowText(r.bottom).slice(0,7),
+                    frame:width('[data-frame]'), stage:width('[data-stage]')};
+            });
+            await page.setViewportSize({width:1200,height:600});
+            await page.waitForFunction(() => THPlayer.first().getRegions()[0].bottom < 79);
+            const short = await inspect();
+            assert.equal(short.frame, short.stage);
+            assert.equal(short.last, 'ROW 149');
+            assert(short.rows > 1 && short.rows < 80);
+            await page.locator('[data-frame]').click();
+            await page.mouse.wheel(0, -100);
+            await page.waitForFunction(() => THPlayer.first().getRegions()[0].up === 3);
+            assert.equal((await inspect()).last, 'ROW 146');
+            const top = await page.evaluate(() => {
+                const p = THPlayer.first();
+                const toGridTop = 80 - (p.getRegions()[0].bottom + 1) - 3;
+                return [toGridTop, 1, 69, -150].map(delta => {
+                    p.scrollAt(0, 0, delta);
+                    return p.getRowText(0).slice(0,7);
+                });
+            });
+            assert.deepEqual(top, ['ROW 070','ROW 069','ROW 000', short.top]);
+            await page.setViewportSize({width:1200,height:900});
+            await page.waitForFunction(n => THPlayer.first().getRegions()[0].bottom + 1 > n, short.rows);
+            const tall = await inspect();
+            assert.equal(tall.last, 'ROW 149');
+            assert.equal(tall.frame, short.frame);
+            await page.evaluate(() => THPlayer.first().setCrt(true));
+            await page.waitForFunction(() => THPlayer.first().getState().crt);
+            const tube = await inspect();
+            assert(tube.rows < 80 && tube.last === 'ROW 149');
+            assert.deepEqual(errors, []);
+            return;
+        }
         if (process.argv[3] === '--adjacent') {
             const frame = await page.locator('[data-frame]').boundingBox();
             const wheel = async (column, delta, expected) => {
