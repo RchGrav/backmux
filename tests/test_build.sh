@@ -2,7 +2,7 @@
 # tree independently of archive timestamps and any existing build.
 test_build_nested_rust_sources() {
   local expected="$TEST_ROOT/expected" actual="$TEST_ROOT/actual"
-  find crates/libth/build.rs crates/libth/src crates/backmux/src crates/backmux-app/src -type f -name '*.rs' |
+  find crates/libth/build.rs crates/backmux/build.rs crates/libth/src crates/backmux/src crates/backmux-app/src -type f -name '*.rs' |
     LC_ALL=C sort >"$expected" || return 1
   MAKEFLAGS= make -s --no-print-directory -f Makefile -f - print-rust-inputs <<'MAKE' >"$actual.raw" || return 1
 print-rust-inputs:
@@ -33,4 +33,17 @@ test_build_artifact_coexistence() {
     EXTRA_CPPFLAGS=-DBACKMUX_TESTING VERSION=test TH_LIB="$PWD/target/release/libth.a" TH_SRCS= \
     APP_LIB="$PWD/target/release/libbackmux_app.a" APP_SRCS= >/dev/null || return 1
   [ -x "$src/backmux" ] && [ -x "$src/backmux-dynamic" ] && [ -x "$src/backmux-test" ]
+}
+
+test_build_rust_minimum() {
+  local mock="$TEST_ROOT/rustc" output
+  printf '%s\n' '#!/bin/sh' 'echo "rustc $MOCK_VERSION (fixture)"' >"$mock" || return 1
+  chmod +x "$mock" || return 1
+  if output=$(MAKEFLAGS= RUSTC="$mock" MOCK_VERSION=1.96.0 make -s backmux 2>&1); then
+    echo "An unsupported compiler reached the build" >&2
+    return 1
+  fi
+  [[ "$output" == *'Rust 1.98 or newer'*'1.96.0'* ]] || return 1
+  MAKEFLAGS= RUSTC="$mock" MOCK_VERSION=1.98.0 make -s check-rust || return 1
+  MAKEFLAGS= RUSTC="$mock" MOCK_VERSION=1.100.1 make -s check-rust
 }

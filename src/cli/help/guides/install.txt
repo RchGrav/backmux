@@ -13,5 +13,9 @@ Follow the printed PATH instructions if your shell cannot find backmux.
   backmux --version                     Check the installed version
   backmux help all                      List commands and help topics
 
+Development builds require Rust 1.98 or newer. Clone with
+--recurse-submodules to fetch libth. The first build downloads dependencies.
+Run make check-rust in the checkout to check the compiler version.
+
 For pinned versions, custom directories, uninstalling, and source builds, see
 https://github.com/RchGrav/backmux/blob/main/docs/install.md

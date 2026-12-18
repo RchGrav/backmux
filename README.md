@@ -36,6 +36,27 @@ backmux help
 [Build and install from source](docs/install.md#manual-build) ·
 [Download release archives](https://github.com/RchGrav/backmux/releases)
 
+Source builds on `dev` require **Rust 1.98 or newer** and a recursive clone for libth. Cargo downloads dependencies on the first build.
+
+## Try two shells and replay a command
+
+Start in a terminal outside Backmux. Each shortcut below starts with **Ctrl-Space**. Release both keys before pressing the next key.
+
+1. Run `backmux shell`. Press **Ctrl-Space Enter** for a second shell. Press **Ctrl-Space n**, type `practice`, then press **Enter**.
+2. Run `echo hello`. Press **Ctrl-Space z** to zoom the active shell. Press it again to see both shells.
+3. Press **Ctrl-Space ]** to detach `practice`. It keeps running. In the first shell, press **Ctrl-Space r** for Record Manager. On **Running**, select `practice` and press **Enter**. Look for `hello` in the reattached shell.
+4. Press **Ctrl-Space ,**. The recording opens **PAUSED**. Press **Home** to seek to the start, then **Space** to play. Press **Esc** to return to live input. Press **Ctrl-Space ?** for shortcuts or **?** during playback for its controls.
+5. Type `exit` in each practice shell when finished.
+
+```text
+Terminal zone         Pane 1
+  1  2  3              A  B
+  4  5  6              C  D
+  7  8  9
+```
+
+A **terminal zone** holds nine numbered **panes**. Each pane has four quarters called **subquads**. In an empty zone the two shells normally start at 1A and 1D and share the space. The **window** is the part of the zone you can see. **Ctrl-Space w** shows its outline. See `backmux help panes` for the map and controls.
+
 ## Inspect a terminal
 
 1. Start a detached terminal and send it a command.
@@ -69,7 +90,7 @@ Use `backmux peek demo --image demo.png` to capture a color PNG snapshot with ze
 Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens one from inside a managed process). Press **Ctrl-Space**, then **Enter** to open another shell pane. Press **Ctrl-Space**, then **?** to see available controls.
 
 - **Window Panel** — Press **Ctrl-Space w** to move or resize the window within a zone. Press **Ctrl-Space t** to open Terminal zones.
-- **Playback and export:** Press **Ctrl-Space**, then **,** to open playback paused for the active pane. Drag on the progress bar to seek, trim an export range, or export standalone HTML (with reflowing Agent split-screen scrollback) or MP4 video (requires FFmpeg with `libx264`).
+- **Playback and export:** Press **Ctrl-Space**, then **,** to open playback paused for the active pane. Drag the progress bar to seek or press **,** again to rewind. **Esc** returns to the live pane. In Record Manager, press **x** to select a clip and export standalone HTML or MP4 video (requires FFmpeg with `libx264`).
 - **Record Manager and logs:** Press **Ctrl-Space**, then **r**, or run `backmux manager`, to browse Running, Ended, Saved, Layouts, and Remotes tabs, edit records on live-validated editor pages, and play or export runs. Run `backmux logs --view TARGET` to filter logs interactively.
 - **Links:** Hold **Ctrl** and click a web address or OSC 8 link in a pane to open it in your browser (including Windows interop on WSL).
 

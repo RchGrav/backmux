@@ -185,21 +185,29 @@ The archive must hold the `backmux` executable at its root. The installer reject
 
 ## Manual build
 
-Build from source with a C11 compiler, GNU Make, Bash, and a stable Rust
-toolchain with Cargo. Cargo downloads the locked dependencies on the first
-build.
+Install a C11 compiler, GNU Make, Bash, Git and **Rust 1.98 or newer**
+with Cargo. Check `rustc --version` before building. The locked Monty
+dependencies require 1.98. If you use rustup, run `rustup update stable`
+and check the version again in the checkout.
+
+Allow network access for the recursive clone and first build. Git fetches
+[libth](https://github.com/RchGrav/libth), the terminal history library,
+at the revision Backmux records. Cargo downloads dependencies pinned by
+`Cargo.lock` into its local cache. The first build compiles those dependencies
+as well as Backmux.
 
 ```sh
-git clone --recurse-submodules --branch v1.0.0 https://github.com/RchGrav/backmux.git
+git clone --recurse-submodules --branch dev https://github.com/RchGrav/backmux.git
 cd backmux
 make
 ./backmux --version
 ```
 
-The terminal history library, libth, is its own repository
-([RchGrav/libth](https://github.com/RchGrav/libth)), checked out at
-`crates/libth` as a git submodule. If you cloned without
-`--recurse-submodules`, run `git submodule update --init` before `make`.
+These commands build the development branch. To build a release, replace
+`dev` with its tag. In an existing checkout with an empty `crates/libth`,
+run `git submodule update --init --recursive` before `make`.
+Run `make check-rust` to check the submodule manifest and compiler version
+without compiling.
 
 Install the binary into your user directory with `make install PREFIX="$HOME/.local"`.
 Add `$HOME/.local/bin` to `PATH` if your shell cannot find `backmux`.

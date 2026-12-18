@@ -6979,6 +6979,7 @@ run_test "attach exits 8 when the process ended, 10 without a console" test_atta
 run_test "msg prints the delivered message's id" test_msg_prints_its_id
 run_test "end acts on each target; the worst code is returned" test_end_acts_on_each_target
 run_test "restarts back off without --restart-delay" test_restart_backs_off_by_default
+run_test "source builds reject an old Rust compiler before compilation" test_build_rust_minimum
 run_test "nested Rust modules reach the application build" test_build_nested_rust_sources
 run_test "build artifacts for static and dynamic coexist" test_build_artifact_coexistence 4
 run_test "concurrent starts produce unique ids" test_concurrent_unique_ids

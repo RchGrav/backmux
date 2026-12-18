@@ -142,8 +142,18 @@ all: backmux
 # A clone made without --recurse-submodules has an empty crates/libth, and
 # cargo's error (a missing manifest) does not say why.
 crates/libth/Cargo.toml:
-	@echo 'backmux: crates/libth is empty. libth is a git submodule: run "git submodule update --init".' >&2
+	@echo 'backmux: crates/libth is empty. libth is a git submodule: run "git submodule update --init --recursive".' >&2
 	@exit 1
+
+.PHONY: check-rust
+check-rust: crates/libth/Cargo.toml
+	@sh scripts/check_rust.sh $(filter +%,$(CARGO))
+
+# Fail before compiling the application. Archive-only test builds supply
+# their own libraries without Cargo manifests.
+ifneq ($(strip $(APP_SRCS)),)
+$(sort $(OBJS) $(TEST_OBJS) $(SHIM_OBJS)) $(APP_LIB).started $(TH_LIB).started: | check-rust
+endif
 
 # Cargo shares GNU Make's jobserver. The + prefix keeps its descriptors open.
 # Keep -n, -q and -t from starting Cargo when only inspecting the build.
