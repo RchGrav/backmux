@@ -1,5 +1,7 @@
 //! The host supplies both project membership and the participant. Action
 //! arguments can name a task but can never assign work to another caller.
+mod evidence;
+mod receipts;
 mod store;
 use self::store::Journal;
 use super::{native::Runner, Reply};
@@ -38,6 +40,9 @@ impl Runner<'_> {
         let path = self.task_path()?;
         let participant = self.participant()?;
         let actor = participant["id"].as_str().unwrap();
+        if name == "task.link" {
+            return self.link(x, actor);
+        }
         let db = Journal::open(&path, name == "task.create")?;
         let task = x["task"].as_str().unwrap_or_default();
         let mut data = match name {

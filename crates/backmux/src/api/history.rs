@@ -72,12 +72,22 @@ impl Runner<'_> {
         let mut history =
             Catalog::open(&self.config.store_dir, &cwd, &cancel).map_err(|s| err(&s))?;
         let id = x["session"].as_str();
+        let selected = if let Some(task) = x["task"].as_str() {
+            if matches!(x["source"].as_str(), Some("acp" | "all")) || id.is_some_and(|s|s.starts_with("acp:")) {
+                return Err(err("Task history uses local recordings and saved conversations."));
+            }
+            Some(self.task_sources(task)?)
+        } else {None};
         history.scan_source(
             &self.config.store_dir,
             x["harness"].as_str(),
             id,
             x["source"].as_str(),
         );
+        if let Some(sources) = selected {
+            history.sessions.retain(|s| sources.contains(&s.id) ||
+                s.process.as_ref().is_some_and(|p|sources.contains(&format!("process:{p}"))));
+        }
         let offset = x["offset"].as_u64().unwrap_or(0) as usize;
         let limit = x["limit"].as_u64().unwrap_or(20) as usize;
         let character = x["character"].as_u64().unwrap_or(0) as usize;

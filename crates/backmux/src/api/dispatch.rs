@@ -318,16 +318,17 @@ impl Host {
                 Err(err) => return Ok(err),
             }
         }
+        let binding = Runner::new(&self.config, Some(&self.masker)).task_binding(name);
         if name == "message.monitor"
             || args["follow"] == true
             || background.unwrap_or(name == "agent.auth")
         {
-            return self.background(move |job| job.typed(action, &args));
+            return self.background(move |job| job.with_task(action, &args, binding));
         }
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         runner.stream_masker = Some(&self.masker);
         runner.allow_condition_time(&args);
-        Ok(runner.typed(action, &args).unwrap_or_else(|r| r))
+        Ok(runner.with_task(action, &args, binding).unwrap_or_else(|r| r))
     }
 
     pub(super) fn background(

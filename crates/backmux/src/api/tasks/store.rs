@@ -187,6 +187,38 @@ impl Journal {
         Ok(())
     }
 
+    pub fn sources(&self, task: &str) -> Result<Vec<String>, Reply> {
+        self.task(task)?;
+        let mut query = self
+            .db
+            .prepare(
+                "SELECT DISTINCT json_extract(detail,'$.session') FROM events
+             WHERE task=?1 AND action='task.link'",
+            )
+            .map_err(failure)?;
+        let mut result = query
+            .query_map([task], |r| r.get::<_, String>(0))
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?;
+        // A process can have multiple executions and several conversations.
+        // These IDs identify related sources, never a per-line author.
+        let mut query = self
+            .db
+            .prepare(
+                "SELECT DISTINCT json_extract(detail,'$.execution.process')
+            FROM events WHERE task=?1 AND json_type(detail,'$.execution.process')='text'",
+            )
+            .map_err(failure)?;
+        for row in query
+            .query_map([task], |r| r.get::<_, String>(0))
+            .map_err(failure)?
+        {
+            result.push(format!("process:{}", row.map_err(failure)?));
+        }
+        Ok(result)
+    }
+
     pub fn page(&self, task: Option<&str>, args: &Value) -> Result<Value, Reply> {
         let cursor = args["after"].as_i64().unwrap_or(0);
         let limit = args["limit"].as_i64().unwrap_or(20);

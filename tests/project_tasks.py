@@ -1,6 +1,7 @@
 """Task identity belongs to a managed execution or an outside caller."""
 import json
 import os
+import sys
 from pathlib import Path
 from mcp_driver import Client, binary, cli
 from script_host import local
@@ -71,6 +72,41 @@ def selections(client):
         os.chdir(project)
 
 
+def receipts(client):
+    first = client.action("task.current")["data"]["task"]["id"]
+    second = local("task.list")["tasks"][0]["id"]
+    marker = "task-recording-unique"
+    job = client.action("process.launch", mode="pty", name="tasklaunch",
+                        argv=[sys.executable, "-c", f"print('{marker}')"], cols=80, rows=24,
+                        background=True, expect="accepted")["data"]["id"]
+    client.action("task.select", task=second)
+    launch = client.follow(job)
+    assert launch["task"]["id"] == first, launch
+    cli("wait", launch["data"]["target"], "--exit", "--timeout", "5s")
+    activity = local("task.activity", task=first)
+    event, = [e for e in activity["events"] if e["action"] == "process.launch"]
+    assert event["seq"] == launch["task"]["event"]
+    assert event["detail"]["execution"] == launch["data"]["execution"]
+    assert marker not in str(activity)
+    hits = local("history.search", task=first, query=marker)["matches"]
+    assert hits and hits[0]["process"] == launch["data"]["target"], hits
+    assert not local("history.list", task=second)["sessions"]
+    hit = hits[0]
+    client.action("task.link", task=second, session=hit["session"], occurrence=hit["occurrence"])
+    data = client.action("script.run", inputs={"id": second, "q": marker},
+                         source='history.search(task=inputs["id"], query=inputs["q"])')["data"]
+    assert data["value"]["matches"] == hits, data
+    bad = client.action("task.link", task=first, session="acp:codex-acp:not-local", expect="error")
+    assert bad["error"]["code"] == "invalid_source", bad
+    assert not Path("calls").exists()
+    broken = client.action("message.send", target="no-such-agent", text="private message",
+                           expect="error")
+    assert broken["task"]["id"] == second, broken
+    activity = local("task.activity", task=second)
+    assert "private message" not in str(activity)
+    assert activity["events"][-1]["detail"]["error"] == broken["error"]["code"]
+
+
 project = Path.home() / "tasks"
 project.mkdir()
 os.chdir(project)
@@ -78,6 +114,7 @@ host = Client("--broker")
 try:
     identity(host)
     selections(host)
+    receipts(host)
 finally:
     host.close()
 print("project task checks passed")

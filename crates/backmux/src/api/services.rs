@@ -203,6 +203,7 @@ pub(super) const SHARED_METHODS: &[&str] = &[
     "task.leave",
     "task.list",
     "task.activity",
+    "task.link",
     "access.self",
     "process.list",
     "process.observe",
