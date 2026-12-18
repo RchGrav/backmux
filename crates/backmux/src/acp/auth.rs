@@ -150,3 +150,27 @@ pub(super) fn redact_identity(msg: &mut Value) {
         _ => {}
     }
 }
+
+/// Use a cached executable for sign-in. A package installer must never see
+/// the selected key or interpret arguments supplied by a terminal method.
+pub(crate) fn installed_argv(
+    id: &str,
+    home: &std::path::Path,
+    argv: &[String],
+) -> Option<Vec<String>> {
+    let mut command = argv.to_vec();
+    if super::discover::is_package_runner_argv(argv) {
+        let cache = home.join(".cache/backmux/eval").join(id);
+        super::prepared::resolve_package(id, &cache, &cache, &mut command)
+            .or_else(|_| super::prepared::resolve_package(id, home, home, &mut command))
+            .ok()?;
+    }
+    (!command.is_empty() && !super::discover::is_package_runner_argv(&command)).then_some(command)
+}
+
+pub(crate) fn login_rpc(version: u32) -> &'static str {
+    if version == 2 { "auth/login" } else { "authenticate" }
+}
+
+pub(crate) const LOGIN: &str = "@backmux-login";
+pub(crate) const KEY: &str = "@backmux-key";

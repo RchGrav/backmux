@@ -186,6 +186,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     cwd: &str,
     custom: Option<&str>,
     role: Option<&str>,
+    login: Option<&str>,
 ) -> Result<HandshakeResult, AcpError> {
     let prev_session = EventLog::last_session_info(event_log.path())?;
     let mut requests = Requests {
@@ -228,6 +229,21 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     };
     let support = super::lifecycle::Support::from_init(&init_result).map_err(AcpError::Protocol)?;
     let protocol_version = support.version;
+    // A login can be connection-scoped. Use the same connection for
+    // session/new and never repeat an interactive login on recovery.
+    if let Some(id) = login.filter(|_| prev_session.is_none()) {
+        let methods = super::auth::parse_auth_methods(&init_result);
+        let mut selected = methods.iter().filter(|m| m.id == id);
+        if !selected.next().is_some_and(|m| m.kind == "agent") || selected.next().is_some() {
+            return Err(AcpError::Protocol(
+                "The agent changed its sign-in methods. Open /agent and press p to check again.".into(),
+            ));
+        }
+        send_rpc(
+            agent_in, agent_out, event_log, masker, &mut requests,
+            super::auth::login_rpc(protocol_version), json!({"methodId": id}),
+        )?;
+    }
 
     let mcp_servers = if support.stdio {
         build_mcp_servers(configured_bin, host, broker_id, role)
@@ -359,4 +375,59 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         mcp_servers,
         is_new_session: true,
     })
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+
+    fn exchange(init: Value, response: Value, ok: bool) -> Vec<Value> {
+        let dir = tempfile::tempdir().unwrap();
+        let masker = Arc::new(SecretMasker::from_pairs([("key", "private-value")]).unwrap());
+        let mut log = EventLog::open_latest_segment(&dir.path().join("login.acp"), masker.clone()).unwrap();
+        let input = format!(
+            "{}\n{}\n{}\n",
+            json!({"jsonrpc":"2.0","id":1,"result":init}),
+            response,
+            json!({"jsonrpc":"2.0","id":3,"result":{"sessionId":"session"}})
+        );
+        let mut out = Vec::new();
+        let result = run_initial_handshake(
+            &mut input.as_bytes(), &mut out, &mut log, &masker, None, None,
+            "abcdef123456", "/tmp", None, None, Some("chosen"),
+        );
+        assert_eq!(result.is_ok(), ok, "{:?}", result.err());
+        String::from_utf8(out).unwrap().lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect()
+    }
+
+    #[test]
+    fn only_the_selected_method_id_precedes_session_creation() {
+        for (version, descriptor, rpc) in [
+            (1, json!({"id":"chosen","name":"Browser"}), "authenticate"),
+            (2, json!({"methodId":"chosen","name":"Browser","type":"agent"}), "auth/login"),
+        ] {
+            let init = json!({"protocolVersion":version,"capabilities":{"session":{}},
+                "authMethods":[{"id":"other"},descriptor]});
+            let sent = exchange(init.clone(), json!({"jsonrpc":"2.0","id":2,"result":{}}), true);
+            assert_eq!(sent[1]["method"], rpc);
+            assert_eq!(sent[1]["params"], json!({"methodId":"chosen"}));
+            assert_eq!(sent[2]["method"], "session/new");
+            let error = json!({"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Rejected"}});
+            assert_eq!(exchange(init, error, false).len(), 2);
+        }
+    }
+
+    #[test]
+    fn changed_terminal_and_ambiguous_methods_never_trigger_login() {
+        for methods in [
+            json!([{"id":"other"}]),
+            json!([{"id":"chosen","type":"terminal"}]),
+            json!([{"id":"chosen","type":"_custom"}]),
+            json!([{"id":"chosen"},{"id":"chosen"}]),
+        ] {
+            let init = json!({"protocolVersion":1,"authMethods":methods});
+            assert_eq!(exchange(init, Value::Null, false).len(), 1);
+        }
+    }
 }

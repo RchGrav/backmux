@@ -372,7 +372,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
                 "The agent did not advertise '{method_id}' for protocol sign-in."
             )));
         }
-        let method = if self.support.version == 2 { "auth/login" } else { "authenticate" };
+        let method = super::auth::login_rpc(self.support.version);
         self.call_simple(method, &AuthenticateParams { method_id: method_id.to_string() }, None)
     }
 

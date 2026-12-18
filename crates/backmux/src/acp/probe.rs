@@ -147,13 +147,14 @@ fn run_probe(
     if probe.downgraded
         && !cancel.is_cancelled()
         && Instant::now() < deadline
-        && matches!(
-            &state,
-            SignInState::SignedOut { auth_methods } if !auth_methods.iter().any(|m| m.kind == "terminal")
-        )
+        && match &state {
+            SignInState::SignedOut { auth_methods } => !auth_methods.iter().any(|m| m.kind == "terminal"),
+            SignInState::NotChecked => probe.report.as_ref().is_some_and(|r| r.choices.is_empty()),
+            _ => false,
+        }
     {
         if let SignInState::SignedOut { auth_methods } = inspect(&mut probe, true) {
-            if !auth_methods.is_empty() {
+            if !auth_methods.is_empty() && matches!(state, SignInState::SignedOut { .. }) {
                 return SignInState::SignedOut { auth_methods };
             }
         }
@@ -274,6 +275,7 @@ fn inspect(probe: &mut Probe<'_>, login_only: bool) -> SignInState {
         r.supported = Some(supports_auth_status(init_res));
         r.logout = super::auth::logout_method(init_res, support.version);
         r.methods = auth_methods.iter().map(|m| m.name.clone()).collect();
+        r.choices.clone_from(&auth_methods);
     }
     if login_only {
         drop(stdin);

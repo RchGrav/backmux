@@ -235,7 +235,32 @@ pub(crate) fn run_with_credentials(
     } else {
         None
     };
-    let (mut argv, mut env_pairs) = if route.is_some() {
+    let mut login = None;
+    let mut direct_provider = None;
+    match config.command.first().map(String::as_str) {
+        Some(super::auth::LOGIN | super::auth::KEY) => {
+            let invalid = || AcpError::Protocol("Invalid local sign-in selection.".into());
+            if config.host.is_some() || config.command.len() != 2 {
+                return Err(invalid());
+            }
+            let choice = &config.command[1];
+            if config.command[0] == super::auth::LOGIN {
+                if !refs.is_empty() || choice.is_empty() || choice.chars().any(char::is_control) {
+                    return Err(invalid());
+                }
+                login = Some(choice.clone());
+            } else {
+                if refs.len() != 1 || !(choice == "env" || (choice == "openrouter"
+                    && config.harness.as_deref() == Some("cline")
+                    && refs[0].starts_with("CLINE_API_KEY="))) {
+                    return Err(invalid());
+                }
+                direct_provider = Some(choice);
+            }
+        }
+        _ => {}
+    }
+    let (mut argv, mut env_pairs) = if route.is_some() || login.is_some() || direct_provider.is_some() {
         let home = crate::acp::registry::resolve_home_dir().map_err(AcpError::Protocol)?;
         crate::acp::registry::resolve_installed_agent(
             config.harness.as_deref().unwrap_or(""),
@@ -246,6 +271,14 @@ pub(crate) fn run_with_credentials(
     } else {
         resolve_target(&broker_cfg, vault)?
     };
+    if login.is_some() || direct_provider.is_some() {
+        let home = super::registry::resolve_home_dir().map_err(AcpError::Protocol)?;
+        argv = super::auth::installed_argv(config.harness.as_deref().unwrap_or(""), &home, &argv)
+            .ok_or_else(|| AcpError::Protocol("Prepare the installed adapter before signing in.".into()))?;
+        if direct_provider.is_some_and(|p| p == "openrouter") {
+            env_pairs.push(("CLINE_PROVIDER".into(), "openrouter".into()));
+        }
+    }
     for mapping in refs {
         let (key, name) = mapping
             .split_once('=')
@@ -422,14 +455,14 @@ pub(crate) fn run_with_credentials(
     let monitor = route.zip(gateway.as_ref()).map(|(route, g)| {
         crate::bmux::gateway::monitor::Monitor::new(route, Arc::clone(&g.stats))
     });
-    let res = super::server::run_with_gateway(
+    let res = super::server::run_with_startup(
         BufReader::new(agent_stdout),
         agent_stdin,
         (listener, sock_path),
         event_log,
         masker,
         opts,
-        monitor,
+        super::server::Startup { gateway: monitor, login },
     );
     #[cfg(unix)]
     drop(sig_guard);

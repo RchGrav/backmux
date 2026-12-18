@@ -3,7 +3,7 @@ use super::{probe_timeout, run_probe, CancelPipe, SignInState};
 use crate::acp::{
     discover::{is_package_runner_argv, open_store_vault},
     harnesses::find_harness,
-    prepared::resolve_package,
+    auth::installed_argv,
     registry::{AgentAvailability, AgentEntry, InstallSource},
 };
 use serde::Serialize;
@@ -40,6 +40,9 @@ pub struct AccountReport {
     pub logout: Option<&'static str>,
     pub accounts: Vec<Account>,
     pub methods: Vec<String>,
+    // Only the local picker needs command arguments and method IDs.
+    #[serde(skip)]
+    pub(crate) choices: Vec<super::AuthMethodInfo>,
 }
 
 impl AccountReport {
@@ -84,17 +87,15 @@ pub fn agent_accounts(
         report.state = AccountState::NeedsAdapter;
         return report;
     };
-    let mut argv = argv.clone();
-    if is_package_runner_argv(&argv) {
-        let cache = home.join(".cache/backmux/eval").join(&entry.agent.id);
-        if *source != InstallSource::ApprovedPackage
-            || resolve_package(&entry.agent.id, &cache, &cache, &mut argv).is_err()
-            || is_package_runner_argv(&argv)
-        {
-            report.state = AccountState::NeedsAdapter;
-            return report;
-        }
-    }
+    let installed = if is_package_runner_argv(argv) && *source != InstallSource::ApprovedPackage {
+        None
+    } else {
+        installed_argv(&entry.agent.id, home, argv)
+    };
+    let Some(argv) = installed else {
+        report.state = AccountState::NeedsAdapter;
+        return report;
+    };
     let vault = open_store_vault(Some(store));
     let masker = vault.as_ref().and_then(|v| v.masker().ok());
     if masker.is_none() && store.join("vault").exists() {
@@ -128,6 +129,28 @@ pub fn agent_accounts(
         SignInState::TimedOut => AccountState::TimedOut,
         _ => AccountState::Failed,
     };
+    report.choices.retain_mut(|m| {
+        let unchanged = |s: &str| {
+            !s.chars().any(char::is_control)
+                && masker.as_ref().is_none_or(|mask| mask.mask_str(s) == s)
+        };
+        if !unchanged(&m.id) || m.id.is_empty() || m.id.len() > 256 || !unchanged(&m.name) {
+            return false;
+        }
+        match m.kind.as_str() {
+            "agent" => {
+                m.args.clear();
+                m.env.clear();
+                true
+            }
+            "terminal" => {
+                m.args.iter().all(|a| unchanged(a))
+                    && m.env.iter().all(|(k, v)| unchanged(k) && unchanged(v))
+                    && crate::acp::registry::validate_registry_env(&m.env.iter().cloned().collect()).is_ok()
+            }
+            _ => false,
+        }
+    });
     for label in report
         .methods
         .iter_mut()

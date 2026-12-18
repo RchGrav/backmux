@@ -208,17 +208,23 @@ where
     R: BufRead + Send + 'static,
     W: AgentStdinWrite,
 {
-    run_with_gateway(agent_in, agent_out, (listener, socket_path), event_log, masker, opts, None)
+    run_with_startup(agent_in, agent_out, (listener, socket_path), event_log, masker, opts, Startup::default())
 }
 
-pub(super) fn run_with_gateway<R, W>(
+#[derive(Default)]
+pub(super) struct Startup {
+    pub gateway: Option<crate::bmux::gateway::monitor::Monitor>,
+    pub login: Option<String>,
+}
+
+pub(super) fn run_with_startup<R, W>(
     mut agent_in: R,
     mut agent_out: W,
     socket: (UnixListener, PathBuf),
     mut event_log: EventLog,
     masker: Arc<SecretMasker>,
     mut opts: BrokerStreamOptions,
-    gateway: Option<crate::bmux::gateway::monitor::Monitor>,
+    startup: Startup,
 ) -> Result<(), AcpError>
 where
     R: BufRead + Send + 'static,
@@ -262,6 +268,7 @@ where
             &hs_cwd,
             hs_prompt.as_deref(),
             hs_role.as_deref(),
+            startup.login.as_deref(),
         ) {
             Ok(hs) => {
                 *hs_slot_bg.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -431,7 +438,7 @@ where
             shared_policy: opts.shared_policy,
         },
     );
-    state.gateway = gateway;
+    state.gateway = startup.gateway;
     if let Some(snapshot) = hs.state {
         state.observe_foreground(&snapshot);
     }
