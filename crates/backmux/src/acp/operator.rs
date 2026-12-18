@@ -115,8 +115,17 @@ pub(super) fn rewrite_stdio_client_line(
         *primer_pending = method == "session/new" && is_operator_role(role);
         if let (Some(bin), Some(sid)) = (backmux_bin.filter(|b| !b.is_empty()), session_id) {
             if let Some(params) = val.get_mut("params") {
-                let cfg = negotiation.mcp.server(bin, sid, role);
-                inject_backmux_mcp_server(params, &cfg);
+                if negotiation.no_stdio {
+                    return stripped.to_string();
+                }
+                for cfg in negotiation.mcp.servers(bin, sid, role, !negotiation.remote) {
+                    inject_backmux_mcp_server(params, &cfg);
+                }
+                if let Some(meta) = negotiation.mcp.meta(true) {
+                    if params.is_object() && params.get("_meta").is_none() {
+                        params["_meta"] = meta;
+                    }
+                }
                 if negotiation.enabled {
                     super::system_prompt::prepend(params);
                 }

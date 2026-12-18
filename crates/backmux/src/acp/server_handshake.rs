@@ -131,7 +131,7 @@ fn build_mcp_servers(
     role: Option<&str>,
 ) -> Vec<McpServerConfig> {
     match resolve_backmux_bin(configured_bin, host) {
-        Some(abs_bin) => vec![namespace.server(&abs_bin, broker_id, role)],
+        Some(abs_bin) => namespace.servers(&abs_bin, broker_id, role, host.is_none()),
         None => {
             eprintln!(
                 "backmux: warning: could not resolve an absolute path for backmux; \
@@ -277,6 +277,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
             let params = SessionResumeParams {
                 session_id: old_sid.clone(),
                 cwd: cwd.to_string(),
+                meta: support.mcp.meta(has_backmux_mcp),
                 mcp_servers: mcp_servers.clone(),
                 system_prompt: system_prompt.clone(),
             };
@@ -319,6 +320,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         event_log.start_next_segment()?;
         let new_params = SessionNewParams {
             cwd: cwd.to_string(),
+            meta: support.mcp.meta(has_backmux_mcp),
             mcp_servers: mcp_servers.clone(),
             system_prompt: system_prompt.clone(),
         };
@@ -360,6 +362,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     // Fresh start: create a new session and persist its sessionId.
     let new_params = SessionNewParams {
         cwd: cwd.to_string(),
+        meta: support.mcp.meta(has_backmux_mcp),
         mcp_servers: mcp_servers.clone(),
         system_prompt: system_prompt.clone(),
     };

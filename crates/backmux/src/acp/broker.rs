@@ -88,6 +88,7 @@ pub fn run_proxy_streams_ex<CR, CW, AR, AW>(
     session_id: Option<String>,
     role: Option<String>,
     location: String,
+    remote: bool,
     masker: Arc<SecretMasker>,
 ) -> Result<(), AcpError>
 where
@@ -98,6 +99,7 @@ where
 {
     let client_out = Arc::new(Mutex::new(client_out));
     let negotiation = Arc::new(Mutex::new(super::system_prompt::Negotiation::default()));
+    negotiation.lock().unwrap_or_else(|e| e.into_inner()).remote = remote;
     let requests = Arc::clone(&negotiation);
     let client_out_c2a = Arc::clone(&client_out);
     let c2a = thread::spawn(move || -> Result<(), AcpError> {
@@ -300,6 +302,7 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
         config.backmux_session_id.clone(),
         config.role.clone(),
         location,
+        config.host.is_some(),
         masker,
     );
 

@@ -44,7 +44,9 @@ impl AcpChildClient {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        Self::from_command(cmd)
+        let mut remote = Self::from_command(cmd)?;
+        remote.client.remote = true;
+        Ok(remote)
     }
 
     fn from_command(mut cmd: Command) -> Result<Self, AcpError> {

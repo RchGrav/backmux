@@ -1,4 +1,4 @@
-"""Exercise the MCP registry through two ACP sessions and a real stdio upstream."""
+"""Exercise the MCP registry through three ACP sessions and a real stdio upstream."""
 import json
 import os
 from pathlib import Path
@@ -106,9 +106,10 @@ def exercise(home):
             name="backmux_call", arguments=dict(target="shared/ping", arguments={})))
         for name, flags, banner, done in [
             ("cline", "", "idle · controller", "MCP_CALL_DONE"),
+            ("claude", " --as-claude", "Claude Code · ACP connected", "CLAUDE_CALL_DONE"),
             ("codex", " --as-codex", "Codex · ACP connected", "CODEX_CALL_DONE"),
         ]:
-            send(f'/agent {name} -- python3 "{agent}"{flags}')
+            send(f'/agent {name} -- python3 "{agent}" --test-modes{flags}')
             expect(banner)
             assert "already in use" not in run("peek", "pane")
             send(f"mcp-call {name} " + json.dumps(request))

@@ -72,6 +72,7 @@ pub struct AcpClient<R: BufRead, W: Write> {
     writer: Arc<Mutex<W>>,
     next_id: i64,
     backmux_bin: String,
+    pub(super) remote: bool,
     permission_policy: PermissionPolicy,
     support: Support,
     steering_supported: bool,
@@ -89,6 +90,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             writer: Arc::new(Mutex::new(writer)),
             next_id: 1,
             backmux_bin: "backmux".to_string(),
+            remote: false,
             permission_policy: PermissionPolicy::Ask,
             support: Support::default(),
             steering_supported: false,
@@ -394,14 +396,19 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         backmux_session_id: &str,
         mut extra_mcp_servers: Vec<McpServerConfig>,
     ) -> Result<SessionNewResult, AcpError> {
-        let bm_cfg = self.support.mcp.server(&self.backmux_bin, backmux_session_id, None);
-        if !extra_mcp_servers.iter().any(|s| s.name == bm_cfg.name) {
-            extra_mcp_servers.push(bm_cfg);
+        if self.support.stdio {
+            let cfg = self.support.mcp.servers(&self.backmux_bin, backmux_session_id, None, !self.remote);
+            for server in cfg {
+                if !extra_mcp_servers.iter().any(|s| s.name == server.name) {
+                    extra_mcp_servers.push(server);
+                }
+            }
         }
         let params = SessionNewParams {
             cwd: cwd.to_string(),
+            meta: self.support.mcp.meta(self.support.stdio),
             mcp_servers: extra_mcp_servers,
-            system_prompt: super::system_prompt::session(self.system_prompt_supported, true, None),
+            system_prompt: super::system_prompt::session(self.system_prompt_supported, self.support.stdio, None),
         };
         let raw = self.call_simple("session/new", &params, None)?;
         serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))
@@ -456,9 +463,13 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         backmux_session_id: &str,
         mut extra_mcp_servers: Vec<McpServerConfig>,
     ) -> Result<Value, AcpError> {
-        let bm_cfg = self.support.mcp.server(&self.backmux_bin, backmux_session_id, None);
-        if !extra_mcp_servers.iter().any(|s| s.name == bm_cfg.name) {
-            extra_mcp_servers.push(bm_cfg);
+        if self.support.stdio {
+            let cfg = self.support.mcp.servers(&self.backmux_bin, backmux_session_id, None, !self.remote);
+            for server in cfg {
+                if !extra_mcp_servers.iter().any(|s| s.name == server.name) {
+                    extra_mcp_servers.push(server);
+                }
+            }
         }
         if !self.support.resume {
             return Err(AcpError::Protocol("The agent does not support session/resume.".into()));
@@ -466,8 +477,9 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         let params = SessionResumeParams {
             session_id: session_id.to_string(),
             cwd: cwd.to_string(),
+            meta: self.support.mcp.meta(self.support.stdio),
             mcp_servers: extra_mcp_servers,
-            system_prompt: super::system_prompt::session(self.system_prompt_supported, true, None),
+            system_prompt: super::system_prompt::session(self.system_prompt_supported, self.support.stdio, None),
         };
         self.call_simple("session/resume", &params, Some(session_id))
     }

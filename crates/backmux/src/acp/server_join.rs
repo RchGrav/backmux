@@ -215,6 +215,8 @@ impl BrokerState {
             let new_params = SessionNewParams {
                 cwd: self.session_cwd.clone(),
                 mcp_servers: self.mcp_servers.clone(),
+                meta: super::protocol::McpNamespace::from_init(&self.cached_init_result)
+                    .meta(self.has_backmux_mcp),
                 system_prompt: super::system_prompt::session(
                     super::system_prompt::supported(&self.cached_init_result),
                     self.has_backmux_mcp,
