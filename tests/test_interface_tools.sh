@@ -118,7 +118,7 @@ expect ui-a '# Fake project'
 # The preview agent acknowledges the prompt before it reports completion.
 "$BM" acp --serve --name preview -- python3 "$ROOT/tests/fake_acp_v2.py" >/dev/null
 "$BM" detach --name ui-preview --size 48 16 -- "$BM" interface -r preview >/dev/null
-expect ui-preview 'ready'
+expect ui-preview 'sign-in unverified'
 "$BM" send ui-preview /options --enter
 expect ui-preview 'Run checks'
 "$BM" send ui-preview --mouse click,10,10

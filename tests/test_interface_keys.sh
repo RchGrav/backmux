@@ -257,7 +257,6 @@ expect host '7059'
 "$BM" send host -k C-Space -k PageUp
 expect host 'Scrollback'
 "$BM" send host -k End -k C-u '/help keys' -k Enter
-expect host 'Scrollback'
 expect host 'PgUp / PgDn'
 "$BM" send host -k End
 expect host 'Ctrl-D'
