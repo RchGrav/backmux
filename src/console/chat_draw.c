@@ -339,10 +339,10 @@ static void draw_picker(struct chat *c, const struct layout *L) {
         const struct pick_entry *e = chat_pick_at(c, c->pick_sel);
         const char *hint = c->naming ? "Letters, digits, dots, _ or -" :
                            e && e->kind == TH_GROUP ? (width < 40 ? "Space Edit  Delete Remove" :
-                               c->searching ? "Tab List    Space Edit   Delete Remove" :
-                                              "Tab Search  Space Edit   Delete Remove") :
+                               c->searching ? "Tab List     Space Edit  Delete Remove" :
+                                              "Tab Search   Space Edit  Delete Remove") :
                            width < 44 ? "Space To  → Cc  # Channel" :
-                           c->searching ? "Tab List   Space To   Right Cc   # Channel" :
+                           c->searching ? "Tab List     Space To   Right Cc   # Channel" :
                            "Tab Search   Space To   Right Cc   # Channel";
         put(c, L->body_top + L->body_rows - 1, c->x + 1, width, hint, &ST_DIM);
     }
@@ -376,13 +376,15 @@ void chat_draw_window(struct chat *c) {
      * your messages go. Why: the title is the one line always in view, and
      * it is where you look to learn your own name (the one others reply to). */
     int room = c->w - 5, used = 0;
-    if (c->self[0]) {
+    const char *picker_title = "chat -> Select recipient";
+    bool show_self = !c->picking || text_cols(c->self) + 1 + text_cols(picker_title) <= room;
+    if (c->picking && room < text_cols(picker_title)) picker_title = "Select recipient";
+    if (c->self[0] && show_self) {
         used += put(c, c->y, c->x + 1, room, c->self, ts);
         used += put(c, c->y, c->x + 1 + used, room - used, " ", ts);
     }
-    used += put(c, c->y, c->x + 1 + used, room - used, "chat", ts);
-    if (c->picking) used += put(c, c->y, c->x + 1 + used, room - used, " -> Select recipient", ts);
-    else if (c->current) {
+    used += put(c, c->y, c->x + 1 + used, room - used, c->picking ? picker_title : "chat", ts);
+    if (!c->picking && c->current) {
         used += put(c, c->y, c->x + 1 + used, room - used, " -> ", ts);
         used += put(c, c->y, c->x + 1 + used, room - used, c->current->label, ts);
         if (c->current->agent[0]) {
@@ -436,7 +438,7 @@ void chat_draw_window(struct chat *c) {
         snprintf(line, sizeof(line), "%s%s%sTo: %s", *c->channel ? "#" : "", c->channel,
                  *c->channel ? "  " : "", summary);
         comp_fill(c->comp, L.input_top, c->x, c->w, &ST_INPUT);
-        put(c, L.input_top, c->x + 1, c->w - 2, line, &ST_INPUT);
+        put_label(c, L.input_top, c->x + 1, c->w - 2, line, &ST_INPUT);
     }
 
     /* the message line(s) */
