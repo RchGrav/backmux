@@ -152,8 +152,8 @@ times. Use the exact record ID, seconds for FROM and TO, or two empty
 strings for the whole run. PATH is a Format 6 screen file. A blank NAME
 gives the chapter a number.
 
-CLI HTML exports default to Fit for logical text, speed 1, autoplay off, loop off,
-all controls visible, and CRT from export-crt (on by default).
+CLI HTML exports default to Fit for logical text, speed 1, autoplay off,
+loop off, all controls visible, and CRT from export-crt (on by default).
 Pass --speed, --font-size,
 --autoplay/--no-autoplay, --loop/--no-loop, or --controls to override. Valid
 --controls names and bit values are playback (1), scrub (2), speed (4),
