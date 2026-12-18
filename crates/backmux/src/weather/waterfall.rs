@@ -5,7 +5,8 @@ use super::{Pool, FULL};
 
 const MAX_PARCELS: usize = 384;
 const MAX_BUBBLES: usize = 160;
-const FALL_GRAVITY: f32 = 0.24; // dots per step^2 (~250 dots/s^2)
+const FALL_GRAVITY: f32 = 0.24;
+const FLIGHT_DT: f32 = 0.48;
 const MAX_FALL_VY: f32 = 3.85;
 
 pub(super) const WFX_STREAM: u8 = 1;
@@ -246,13 +247,13 @@ impl Pool {
                 continue;
             }
             let (x0, y0) = (p.x, p.y);
-            p.vy = (p.vy + FALL_GRAVITY).min(MAX_FALL_VY);
+            p.vy = (p.vy + FLIGHT_DT * FALL_GRAVITY).min(MAX_FALL_VY);
             if p.vx.abs() > 0.01 || wind.abs() > 0.05 {
-                p.vx += 0.035 * (wind * 1.35 - p.vx);
+                p.vx += FLIGHT_DT * 0.035 * (wind * 1.35 - p.vx);
             }
-            let steps = (p.vx.abs().max(p.vy.abs()).ceil() as usize).clamp(1, 6);
-            let dx = p.vx / steps as f32;
-            let dy = p.vy / steps as f32;
+            let steps = (FLIGHT_DT * p.vx.abs().max(p.vy.abs())).ceil().clamp(1., 6.) as usize;
+            let dx = FLIGHT_DT * p.vx / steps as f32;
+            let dy = FLIGHT_DT * p.vy / steps as f32;
             let mut landed = false;
             let mut cur_x = x0;
             let mut cur_y = y0;
@@ -328,7 +329,11 @@ impl Pool {
             p.age = p.age.saturating_add(1);
             let brightness = 65. + 90. * p.volume.min(1.) + 150. / (1. + 0.22 * f32::from(p.age));
             let tone = if landed { 255 } else { brightness as u8 };
-            self.plot_wfx(cur_x as i32, cur_y as i32, WFX_STREAM, tone);
+            // Keep the mass of a fine spray, but fade the smallest
+            // fragments after the crown instead of drawing a solid jet.
+            if p.volume >= 0.14 || p.age <= 16 || landed {
+                self.plot_wfx(cur_x as i32, cur_y as i32, WFX_STREAM, tone);
+            }
 
             if !landed {
                 p.x = cur_x;

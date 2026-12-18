@@ -1,5 +1,5 @@
 /* Keep simulation inputs independent of painted cells in stacked effects. */
-#include "fx.h"
+#include "fx_rain.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <math.h>
@@ -95,6 +95,7 @@ static void drain_under_prompt_rules(void) {
 
 
 uint64_t fx_test_emitted(struct fx *);
+double fx_test_volume(struct fx *);
 double fx_test_balance(struct fx *);
 
 static uint64_t rainfall(int source, int option, float level, int rows) {
@@ -207,6 +208,14 @@ static void ocean_behind_prompt(void) {
         free(out_b.cells);
     }
     assert(fx_test_emitted(a) > 100 && !fx_test_emitted(b));
+    // Include the droplets still in flight, then check the settled sea.
+    assert(fabs(fx_test_volume(a) - initial) < 0.04);
+    fx_set_water_prefs(a, BM_FLOW_ZONE, BM_DRAIN_MANUAL, false);
+    for (int t = 3664; t <= 4020; t += 4) {
+        struct backmux_snapshot out;
+        assert(!fx_draw(a, &blank, NULL, &out, t*FX_STEP_MS));
+        free(out.cells);
+    }
     sea = fx_storm_depth(a, H, W);
     double after = 0;
     for (int i = 0; i < H * W * 2; i++) after += sea[i];
@@ -276,7 +285,51 @@ static void pan_behind_text(void) {
     fx_free(f);
 }
 
+void fx_test_fill_row(struct fx *, int, float);
+
+static void thin_water_on_letters(void) {
+    struct backmux_cell cells[W * H];
+    for (int i=0; i<W*H; i++)
+        cells[i] = (struct backmux_cell){.ch = i/W == 12 ? 'x' : ' ', .width = 1, .bg = {26,27,28}};
+    struct backmux_snapshot in = {.rows=H, .cols=W, .cells=cells}, out;
+    struct fx *f = start(FX_STORM);
+    fx_set_level(f, 0);
+    assert(!fx_draw(f, &in, NULL, &out, 0));
+    free(out.cells);
+    assert(!fx_draw(f, &in, NULL, &out, FX_STEP_MS));
+    free(out.cells);
+    const float additions[] = {0.5f, 1.5f, 1.f, 1.f};
+    unsigned blue = 28;
+    for (int j=0; j<4; j++) {
+        fx_test_fill_row(f, 11, additions[j]);
+        assert(!fx_draw(f, &in, NULL, &out, FX_STEP_MS));
+        int i = 11 * W + W / 2;
+        struct backmux_cell c = out.cells[i];
+        assert(out.cells[i+W].ch == 'x');
+        if (!j) assert(c.ch == 0x2840 || c.ch == 0x2880);
+        if (j < 2) assert(!memcmp(c.bg, cells[i].bg, 3));
+        else assert(c.bg[2] > blue);
+        blue = c.bg[2];
+        free(out.cells);
+    }
+    fx_free(f);
+}
+
+static void drop_accelerates_and_responds_to_wind(void) {
+    struct fx_drop d = {.vy = 1, .terminal = 2.55f};
+    for (int i=0; i<120; i++) {
+        float before = d.y, vy = d.vy;
+        fx_fall(&d, i < 60 ? 1 : -1);
+        assert(d.y > before && d.y - before < 1);
+        assert(d.vy >= vy && d.vy <= d.terminal);
+        if (i == 60) assert(d.vx > 0);
+    }
+    assert(d.vy > 2.5f && d.vx < 0);
+}
+
 void test_effect_layers(void) {
+    thin_water_on_letters();
+    drop_accelerates_and_responds_to_wind();
     pan_behind_text();
     steady_drain_button();
     ocean_behind_prompt();

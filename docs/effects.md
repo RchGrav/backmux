@@ -58,11 +58,14 @@ The octopus can also visit a storm pool at least nine cells deep with space to s
 One raindrop owns one Braille dot of water in every speed and brightness layer.
 Wind carries drops across the side edges. Each drop transfers its unit once on impact.
 The two distant rain layers fall behind text. Foreground rain can land on letters and splash.
-A moving drop leaves a short trail. The renderer never feeds its dots back into the solver.
+Drops accelerate under gravity toward a terminal speed. Wind changes their
+horizontal velocity gradually. A moving drop leaves a short trail. The renderer never feeds its dots back into the solver.
 A fast impact sends up two small droplets using part of the incoming water.
 Foam, lightning, bubbles and trails carry no additional water.
 
 Each terminal cell holds two samples of four dots each.
+Thin films on letters use dots against the existing background. The color
+deepens as both halves of the cell fill.
 Full cells use a solid background so bubbles and wildlife remain visible.
 Text retains its glyph and shows depth through its background.
 

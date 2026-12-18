@@ -171,6 +171,9 @@ int64_t fx_due_in(const struct fx *f, int64_t now) {
     if (!f->begun) return 0; /* it takes its size from the first frame */
     if (f->ops->busy && !f->ops->busy(f)) return -1;
     int64_t d = f->clock + FX_STEP_MS - now;
+    // Show the in-between positions at low animation speeds without
+    // advancing the solver more often or scheduling frames for dry air.
+    if (f->interpolate_rain && d > FX_STEP_MS / 4) d = FX_STEP_MS / 4;
     return d < 0 ? 0 : d;
 }
 
@@ -284,6 +287,7 @@ static void paint(struct fx *f, const struct backmux_snapshot *in, const struct 
         f->clock = now;
     }
     advance(f, in, now);
+    f->fraction = fx_clamp01((now - f->clock) / (float)FX_STEP_MS);
     if (f->phase == FX_OFF) return;
     if ((f->ops == &fx_storm_ops && f->weather) || f->ops == &fx_ocean_ops) {
         weather_background(f, in, out, now);

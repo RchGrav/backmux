@@ -70,6 +70,7 @@ struct fx {
     bool begun;     /* begin ran for this start, at rows x cols */
     int rows, cols; /* the frame size the effect runs at */
     int64_t clock;  /* the time the effect has stepped up to, in ms */
+    float fraction; /* fraction of a fixed step since the last integration */
     float t;        /* seconds stepped since the start */
     uint32_t rng;
     struct fx_rgb theme_fg, theme_bg; /* what the terminal's default colors are taken to be */
@@ -82,7 +83,7 @@ struct fx {
     struct fx *background;
     const uint8_t *borders;
     const float *pool_depth; /* borrowed only while drawing a second layer */
-    bool weather, steady_rain;
+    bool weather, steady_rain, interpolate_rain;
     struct bm_outlet outlet;
     const struct bm_divider *lines;
     size_t line_count;

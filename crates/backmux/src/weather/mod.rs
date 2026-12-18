@@ -284,9 +284,19 @@ impl Pool {
                     continue;
                 }
 
-                // Accelerating free-fall through open air columns:
-                // Step 1 of unsupported fall moves 1 row; subsequent steps accelerate
-                // up to two rows per step. Paint only the final position.
+                // A thin bead losing its support falls from its actual
+                // height. Bulk water still compacts into the basin below.
+                if amount <= 1. && amount > 0.01 && !self.draining && self.ocean.is_none()
+                    && y + 2 < h && solid[(i + w) / 2] == 0 && self.depth[i + w] == 0.
+                    && (y == 0 || self.depth[i - w] == 0.)
+                    && self.spawn_parcel(x as f32 + 0.5, (4 * y + 4) as f32 - amount,
+                                         self.flux[i] * 0.3, 0.35, amount)
+                {
+                    self.depth[i] = 0.;
+                    self.fall_speed[i] = 0.;
+                    self.flux[i] = 0.;
+                    continue;
+                }
                 let mut v_fall = self.fall_speed[i];
                 self.fall_speed[i] = 0.;
                 if y + 1 < h && solid[(i + w) / 2] == 0 {
@@ -404,8 +414,17 @@ impl Pool {
                 {
                     let from = i + usize::from(flow < 0.);
                     let to = i + usize::from(flow > 0.);
+                    let age = self.wet_steps.get((h - 2 - y) * w + from - base).copied().unwrap_or(0);
+                    // On a letter, a thin film flows downhill without
+                    // bouncing back and forth across the entire word.
+                    if solid[(from + w) / 2] == 1 && solid[(to + w) / 2] == 1
+                        && age < 64 && a.max(b) < 2.5
+                    {
+                        let cap = 0.18 * (a + b).min(1.);
+                        flow = (0.65 * self.flux[i] + 0.14 * pressure)
+                            .clamp(-cap.min(b), cap.min(a));
+                    }
                     if solid[(from + w) / 2] == 1 && solid[(to + w) / 2] == 0 {
-                        let age = self.wet_steps.get((h - 2 - y) * w + from - base).copied().unwrap_or(0);
                         if age < 64 {
                             let excess = (self.depth[from] - 1.).max(0.);
                             flow = flow.clamp(-excess, excess);

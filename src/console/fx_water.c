@@ -192,8 +192,13 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             bool under = y && water->cover[i - f->cols] > 32;
             float fill = fade * (cov / 255.0f);
 
-            /* Keep dry air above a thin text-free waterline less muddy while filling wet dots. */
-            if (cov < 220 && !under && !has_text) fill *= 0.62f;
+            // A bead on a glyph or a falling sample has no submerged
+            // body. Both half-columns must fill before the cell takes
+            // on the color of the water. Leave the basin surface alone.
+            bool film = !under && y + 1 < f->rows && f->ops != &fx_ocean_ops &&
+                        (fx_has_text(&in->cells[i + f->cols]) || water->cover[i + f->cols] < 32);
+            if (film) fill *= fx_smoothstep(2.5f, 4.f, fminf(depth[0], depth[1]));
+            else if (cov < 220 && !under && !has_text) fill *= 0.62f;
             if (under && sub < 20 && water->sub_depth && c > 0 && c + 1 < f->cols) {
                 // Reflections follow the slope of the passing wave and fade with depth.
                 float tilt = (float)water->sub_depth[i + 1] - water->sub_depth[i - 1];
@@ -228,11 +233,22 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             if (under) continue;
 
             int a = fx_round(depth[0]), b = fx_round(depth[1]);
+            if (film) {
+                // Round the volume once. Two half-drops make one dot.
+                int total = fx_round(depth[0] + depth[1]);
+                if (a + b < total) {
+                    if (depth[0] - a > depth[1] - b) a++;
+                    else b++;
+                } else if (a + b > total) {
+                    if (a - depth[0] > b - depth[1]) a--;
+                    else b--;
+                }
+            }
             if (!(a || b)) continue;
 
             float shine = flash * glow[(size_t)y * pw + c / 2];
             float whitecap = fx_clamp01(foam * 1.15f + (slope > 1.1f ? (slope - 1.1f) * 0.35f : 0.0f));
-            if (shine > 0 || whitecap > 0.15f)
+            if (!film && (shine > 0 || whitecap > 0.15f))
                 fx_light(f, &out->cells[i], WHITE, 0, (shine * 0.32f + whitecap * 0.22f) * fade);
 
             struct fx_rgb tint = fx_lerp(CREST, FOAM, fx_clamp01(shine + whitecap * 0.85f));

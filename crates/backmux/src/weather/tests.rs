@@ -473,3 +473,26 @@ fn one_drop_splashes_on_a_letter_without_painting_a_column() {
     assert!(rose && fell);
     assert!(p.depth[17 * 40..].iter().sum::<f32>() > 0.99);
 }
+
+#[test]
+fn unsupported_bead_falls_in_dots_without_a_column_of_water() {
+    let mut pool = Pool::default();
+    let mask = [0; 10 * 15];
+    pool.step(20, 15, &mask);
+    pool.add(2, 8, 0.8);
+    let mut last = 11.2;
+    let mut positions = 0;
+    for _ in 0..80 {
+        pool.step(20, 15, &mask);
+        pool.frame(&mask);
+        assert!((stored(&pool) - 0.8).abs() < 0.001);
+        if let Some(drop) = pool.parcels.first() {
+            assert!(drop.y > last && drop.y - last < 2.);
+            assert!(pool.cover.iter().all(|&c| c == 0));
+            last = drop.y;
+            positions += 1;
+        }
+    }
+    assert!(positions > 24);
+    assert!(pool.depth[14 * 20..].iter().sum::<f32>() > 0.79);
+}
