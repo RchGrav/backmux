@@ -75,6 +75,7 @@ enum bm_cell_kind {
     BM_CELL_MIST = 8,
     BM_CELL_DUST_MOTE = 9,
     BM_CELL_FUNNEL = 10,
+    BM_CELL_CRICKET = 11,
 };
 enum bm_cell_tint {
     BM_TINT_SKY = 0,
