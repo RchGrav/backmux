@@ -189,6 +189,10 @@ impl Browser {
                 head.push(self.search_line(width.into()));
             }
         }
+        let description = |text: String| {
+            crate::ui::input_wrap::wrap_styled_lines(
+                &[Line::styled(format!(" {text}"), Color::White)], width.max(1))
+        };
         let mark_row = |s: String, on: bool| {
             Line::styled(
                 format!("{}{}", if on { "▸ " } else { "  " }, s),
@@ -198,6 +202,12 @@ impl Browser {
         match self.page {
             Page::Agents => unreachable!("agent list has its own layout"),
             Page::Models => {
+                if height>=14 {
+                    if let Some(key)=self.providers.get(self.provider)
+                        .and_then(|p|crate::acp::provider_keys::by_name(&p.id)) {
+                        head.extend(description(key.description()).into_iter().take(2));
+                    }
+                }
                 index = self.index;
                 let rows = self.rows();
                 if let Some(m) = rows.get(index) {
@@ -257,7 +267,9 @@ impl Browser {
                     Some(r) if !r.bindings.is_empty()=>" · Client settings",
                     _=>"",
                 };
-                head.push(title(&format!("Sign-in and providers · {}{source}", clean(id))));
+                let count=self.account.as_ref().filter(|r|!r.bindings.is_empty())
+                    .map(|r|format!(" ({})",r.bindings.len())).unwrap_or_default();
+                head.push(title(&format!("Sign-in and providers · {}{source}{count}", clean(id))));
                 if self.filtering || !self.provider_filter.is_empty() {
                     head.push(hint(&format!("Find provider · {}", self.provider_filter)));
                 }
@@ -284,6 +296,9 @@ impl Browser {
                             foot.push(hint("Enter Native start   r Check account"));
                         }
                         Some(signin::Choice::Key(b,name,saved)) => {
+                            if height>=10 {
+                                foot.extend(description(b.key.description()).into_iter().take(2));
+                            }
                             let detail = if b.slot.is_some() { b.setting(id) }
                                 else { format!("{} · {}",b.variable(id),b.setting(id)) };
                             foot.push(hint(&detail));
@@ -293,6 +308,10 @@ impl Browser {
                         }
                         Some(_) => foot.push(hint("Enter Select   r Check again")),
                         None if self.proxy_count()>0 => {
+                            if let Some(key)=self.providers.get(index-offset)
+                                .and_then(|p|crate::acp::provider_keys::by_name(&p.id)) {
+                                foot.extend(description(key.description()).into_iter().take(2));
+                            }
                             if harness::verified_proxy(id) && index-offset<2 {
                                 foot.push(hint("Enter Show proxy models   k Add or replace key"));
                             } else {foot.push(hint("Enter Show proxy models"))}
@@ -313,7 +332,10 @@ impl Browser {
             Page::Key => {
                 head.push(title(&format!("{} key · {}", if self.proxy_form() {"Proxy"} else {"Direct"}, clean(id))));
                 let (lines,help)=self.key_lines(id);
-                body.extend(lines.into_iter().map(|s| Line::from(format!(" {s}"))));
+                for line in lines {
+                    body.extend(description(line));
+                }
+                index=body.len().saturating_sub(1);
                 foot.push(hint(help));
             }
             Page::Terminal => {

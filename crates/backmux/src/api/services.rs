@@ -15,7 +15,7 @@ pub const BMUX_CATALOG: &[(&str, &str)] = &[
     ),
     (
         "bmux.agents.inspect",
-        "Inspect an agent by its registry ID.",
+        "Inspect an agent, its direct provider mappings and proxy support without starting it.",
     ),
     (
         "bmux.agents.install",

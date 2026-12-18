@@ -384,6 +384,7 @@ impl Browser {
         let b = &f.binding;
         let mut lines = vec![
             format!("Provider    {}", b.key.label),
+            b.key.description(),
             format!("Vault       {}", f.name),
         ];
         if f.proxy {

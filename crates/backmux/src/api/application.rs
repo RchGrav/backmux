@@ -241,7 +241,24 @@ impl Application {
             "bmux.agents.list" => json!(crate::bmux::agents(&evaluation::entries()?, search)),
             "bmux.agents.inspect" => {
                 let e = agent()?;
-                json!({"agent":crate::bmux::agents(std::slice::from_ref(&e),"")[0],"method":crate::bmux::gateway::harness::method(&e.agent.id),"description":e.agent.description})
+                // Inspection is metadata-only. Live discovery requires the
+                // selected installed adapter and runs in the local picker.
+                let id = &e.agent.id;
+                let providers = crate::acp::provider_setup::fallback(id)
+                    .into_iter()
+                    .map(|b| json!({
+                        "id": b.key.provider, "name": b.key.label,
+                        "vault_variable": b.key.variable, "variable": b.variable(id),
+                        "setting": b.setting(id), "description": b.key.description()
+                    }))
+                    .collect::<Vec<_>>();
+                json!({
+                    "agent": crate::bmux::agents(std::slice::from_ref(&e), "")[0],
+                    "method": crate::bmux::gateway::harness::method(id),
+                    "description": e.agent.description,
+                    "provider_fallbacks": providers,
+                    "proxy_verified": crate::bmux::gateway::harness::verified_proxy(id)
+                })
             }
             "bmux.agents.install" => {
                 let e = agent()?;

@@ -116,6 +116,13 @@ def run(home):
             exe.chmod(0o700)
             (install/".approved").write_text(json.dumps(dict(argv=[str(exe)],env={},host="fixture.invalid")))
             registry.write_text(json.dumps({"agents":[dict(id=name,name=name,version="1.0.0")]}))
+            info=json.loads(bm("bmux","bmux.agents.inspect",json.dumps({"id":name})))
+            mapping={r["id"]:r for r in info["provider_fallbacks"]}
+            if name in ("opencode","cline"):
+                assert mapping["openrouter"]["variable"]==("CLINE_API_KEY" if name=="cline" else "OPENROUTER_API_KEY")
+                assert ("venice" in mapping)==(name=="opencode")
+            else:
+                assert not mapping
             bm("detach","--name",pane,"--size","112","32","-e","PATH="+env["PATH"],
                "-e","BACKMUX_ACP_REGISTRY_FILE="+str(registry),"--",str(BM),"interface")
             expect("idle · no agent")
@@ -124,7 +131,9 @@ def run(home):
                 screen=expect("OpenRouter · Add key")
                 assert "Venice · Add key" not in screen
                 send("--enter")
-                assert "CLINE_PROVIDER=openrouter" in expect("Save and check")
+                form=expect("Save and check")
+                assert "CLINE_PROVIDER=openrouter" in form
+                assert mapping["openrouter"]["description"] in form
                 send("--paste","-",data=FIRST)
                 assert "*12345" not in expect("********")
                 send("--enter")

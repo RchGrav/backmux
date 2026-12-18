@@ -27,7 +27,11 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         usage: "/agent [--policy <name>] [harness|id]",
         details: &[
             "Use /agent or /agent list to choose an agent. Enter uses the agent's own sign-in or API key.",
-            "Press p for providers. Choose Venice or OpenRouter and press Enter to browse models.",
+            "Press p for providers and sign-in. Press / to find a provider or variable.",
+            "Press Enter to add or review a key, k to replace it or i to review masked keys.",
+            "Press t to check one saved key or T to check the listed keys with this agent.",
+            "Ready means the agent opened an ACP session. Provider requests can still fail.",
+            "Choose a Proxy row and press Enter to browse models.",
             "Press c to review a saved choice or open the model list. Press ? for controls.",
             "In connection review, t tests offline. The live test and live sessions can spend provider credit.",
             "Use /agent <id> to attach to a running session.",

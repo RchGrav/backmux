@@ -37,7 +37,9 @@ impl Browser {
         let mut rows = self.provider_rows(report);
         if !self.provider_filter.is_empty() {
             let q = self.provider_filter.to_ascii_lowercase();
-            rows.retain(|(label, _)| label.to_ascii_lowercase().contains(&q));
+            rows.retain(|(_, c)| matches!(c, Choice::Key(b,_,_) if
+                [b.key.provider, b.key.label, b.key.variable, b.variable(&self.client)]
+                    .iter().any(|s| s.to_ascii_lowercase().contains(&q))));
             return rows;
         }
         // Keep native sign-in and advertised methods in view even for
