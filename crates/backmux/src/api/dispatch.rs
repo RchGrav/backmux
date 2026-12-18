@@ -212,6 +212,28 @@ impl Host {
         args: Value,
         background: Option<bool>,
     ) -> Result<Reply, Error> {
+        if name == "script.run" && args.get("requests").is_some() && background == Some(true) {
+            // Capture the task and terminal execution before acknowledging
+            // the script, even when its first call waits on another event.
+            let runner = Runner::new(&self.config, Some(&self.masker));
+            let requests = match runner.plan_script(&args) {
+                Ok(plans) => plans,
+                Err(reply) => return Ok(reply),
+            };
+            return self.background(move |job| job.run_script("script.run", &args, requests));
+        }
+        if name == "request.submit" {
+            let mut runner = Runner::new(&self.config, Some(&self.masker));
+            runner.stream_masker = Some(&self.masker);
+            let plan = match runner.plan_request(&args) {
+                Ok(plan) => plan,
+                Err(reply) => return Ok(reply),
+            };
+            if background == Some(true) {
+                return self.background(move |job| job.submit(plan));
+            }
+            return Ok(runner.submit(plan).unwrap_or_else(|r| r));
+        }
         if name.starts_with("recording.search.") {
             if name == "recording.search.read" {
                 return self
@@ -313,21 +335,31 @@ impl Host {
         if action["group"] == "tui" && background == Some(true) && args["target"].is_string() {
             let runner = Runner::new(&self.config, Some(&self.masker));
             match runner.local_plan(name, &args) {
-                Ok(Some(plan)) => return self.background(move |job| job.execute_terminal(plan)),
+                Ok(Some(plan)) => {
+                    let binding = runner.task_binding(name);
+                    let method = action["name"].as_str().unwrap();
+                    return self.background(move |job| {
+                        let reply = job.execute_terminal(plan).unwrap_or_else(|r| r);
+                        Ok(super::tasks::finish(binding, method, reply))
+                    });
+                }
                 Ok(None) => {}
                 Err(err) => return Ok(err),
             }
         }
+        let binding = Runner::new(&self.config, Some(&self.masker)).task_binding(name);
         if name == "message.monitor"
             || args["follow"] == true
             || background.unwrap_or(name == "agent.auth")
         {
-            return self.background(move |job| job.typed(action, &args));
+            return self.background(move |job| job.with_task(action, &args, binding));
         }
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         runner.stream_masker = Some(&self.masker);
         runner.allow_condition_time(&args);
-        Ok(runner.typed(action, &args).unwrap_or_else(|r| r))
+        Ok(runner
+            .with_task(action, &args, binding)
+            .unwrap_or_else(|r| r))
     }
 
     pub(super) fn background(

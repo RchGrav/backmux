@@ -139,7 +139,7 @@ fn registry_examples_match_the_served_schemas() {
     fn check(schema: &Value) {
         for (k, value) in schema.as_object().unwrap() {
             match k.as_str() {
-                "type" | "required" | "dependentRequired" | "enum" | "minItems" | "minLength"
+                "type" | "required" | "dependentRequired" | "enum" | "minItems" | "maxItems" | "minLength"
                 | "maxLength" | "minimum" | "maximum" | "description" => {}
                 "oneOf" | "anyOf" => value.as_array().unwrap().iter().for_each(check),
                 "properties" => value.as_object().unwrap().values().for_each(check),

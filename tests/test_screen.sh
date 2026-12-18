@@ -417,10 +417,7 @@ test_new_terminal_after_reinstall() {
   "$BACKMUX_TEST_BIN" end "$names" rs1 rterm >/dev/null 2>&1 || true
 }
 
-# The recipient picker before a first choice. Ctrl-S ticks the Assist box
-# there, as the footer says and as a click on the box does. Tab chooses the
-# selected agent, as Enter does: there is no conversation yet to go back to.
-# Once there is one, Tab in the picker goes back to it and chooses nothing.
+# Tab moves between search and the list. Enter confirms the highlighted agent.
 test_chat_picker_assist_and_first_tab() {
   fake_harness gemini || return 1
   "$BACKMUX_TEST_BIN" detach --name g1 -- "$TEST_ROOT/bin/gemini" >/dev/null || return 1
@@ -433,16 +430,14 @@ test_chat_picker_assist_and_first_tab() {
   "$BACKMUX_TEST_BIN" send term -k C-s || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[x] Assist' --timeout 5000 >/dev/null || { echo "Ctrl-S did not tick Assist in the picker" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
   out_has 'Select recipient' "$BACKMUX_TEST_BIN" peek term || { echo "Ctrl-S closed the picker" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # Down to g2, the second listed, then Tab: chosen
-  "$BACKMUX_TEST_BIN" send term -k Down || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '▸ g2  gemini' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k Down -k Tab || return 1
+  chat_expect_text term 'Tab List' || return 1
+  chat_expect_text term '▸ g2  gemini' || return 1
   "$BACKMUX_TEST_BIN" send term -k Tab || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'chat -> g2 · gemini' --timeout 5000 >/dev/null || { echo "Tab did not choose the selected agent" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  # with a conversation: Tab opens the picker (g1 selected), Tab again goes back to g2
-  "$BACKMUX_TEST_BIN" send term -k Tab || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '▸ g1  gemini' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send term -k Tab || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'chat -> g2 · gemini' --timeout 5000 >/dev/null || { echo "Tab did not go back to the conversation" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  chat_expect_text term 'Tab Search' || return 1
+  "$BACKMUX_TEST_BIN" send term -k Enter || return 1
+  chat_expect_text term 'chat -> g2 · gemini' || return 1
+  chat_expect_text term '[x] Assist' || return 1
   "$BACKMUX_TEST_BIN" end g1 g2 plainapp term >/dev/null 2>&1 || true
 }
 

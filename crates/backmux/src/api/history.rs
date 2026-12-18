@@ -52,6 +52,18 @@ impl Runner<'_> {
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .ok_or_else(|| err("Cannot resolve the working directory."))?;
+        if name == "project.current" {
+            let project = crate::project::Project::resolve(&cwd)
+                .ok_or_else(|| err("Cannot resolve the project folder."))?;
+            let info = project
+                .describe()
+                .map_err(|s| Reply::fail("invalid_project", s, "project"))?;
+            let mut data = json!(info);
+            if let Some(masker) = self.masker {
+                mask_json_value(&mut data, masker);
+            }
+            return Ok(Reply::ok(data));
+        }
         let cancel = CancelPipe::new().map_err(|_| err("Cannot create a history request."))?;
         if let Some(op) = self.operation {
             let flag = cancel.clone();
@@ -60,12 +72,22 @@ impl Runner<'_> {
         let mut history =
             Catalog::open(&self.config.store_dir, &cwd, &cancel).map_err(|s| err(&s))?;
         let id = x["session"].as_str();
+        let selected = if let Some(task) = x["task"].as_str() {
+            if matches!(x["source"].as_str(), Some("acp" | "all")) || id.is_some_and(|s|s.starts_with("acp:")) {
+                return Err(err("Task history uses local recordings and saved conversations."));
+            }
+            Some(self.task_sources(task)?)
+        } else {None};
         history.scan_source(
             &self.config.store_dir,
             x["harness"].as_str(),
             id,
             x["source"].as_str(),
         );
+        if let Some(sources) = selected {
+            history.sessions.retain(|s| sources.contains(&s.id) ||
+                s.process.as_ref().is_some_and(|p|sources.contains(&format!("process:{p}"))));
+        }
         let offset = x["offset"].as_u64().unwrap_or(0) as usize;
         let limit = x["limit"].as_u64().unwrap_or(20) as usize;
         let character = x["character"].as_u64().unwrap_or(0) as usize;
@@ -208,6 +230,7 @@ impl Match<'_> {
             "session":session.id, "harness":session.harness, "title":session.title,
             "role":self.role, "snippet":self.preview(query), "source":session.source
         });
+        row["cwd"] = json!(session.cwd);
         if let Some(id) = &session.process {
             row["process"] = json!(id);
         }

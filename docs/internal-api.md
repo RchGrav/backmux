@@ -7,10 +7,18 @@ The sections below identify those cases and the evidence needed to replace them.
 
 ## Project history and scripting
 
-The [scripting design](scripting.md) defines history operations and the proposed Monty bindings.
+The [scripting design](scripting.md) defines history operations and the [Monty client](scripting.md#run-a-monty-script).
 The local client and MCP broker share the schemas in `api/actions.json` and result links in `api/catalog/links.rs`.
 The paths below start under `crates/backmux/src/`.
 
+- `api/caller.rs` derives participation from the managed process, local account or connection. The native adapter checks ancestry and matches the observed execution.
+- `api/tasks/` owns task selection, receipts, linked sources and event reads. `events/directory.rs` supplies the directory watcher for task activity and the file changes inbox.
+- `api/tasks/store/handoffs.rs` matches delegation receipts to the observed process and store. [Responses](scripting.md#follow-a-delegation) use the previous event number to detect a concurrent change.
+- `api/requests.rs` reserves IDs and saves selected outcome fields. [Recovery](scripting.md#recover-a-local-request) works across hosts in the same scope.
+- `api/script/catalog.rs` narrows the caller's schemas and result links. The parent routes each call through the same Rust handlers used by MCP.
+- `api/script/checkpoint.rs` authenticates suspended reads before the [isolated Monty worker](../crates/backmux-app/src/script/mod.rs) restores interpreter state.
+- `project.rs` resolves the host directory for `project.current` and the history catalog. It verifies Git worktree links without starting Git.
+- `history/bindings.rs` uses the recorded launch scope and remembers local harness associations. The scope is independent of portable project metadata.
 - `history/mod.rs` resolves sources in the caller's project. Opening history reads local data by default.
 - `api/history.rs` dispatches searches. `api/recording/history.rs` runs the recording player's worker for each indexed run.
 - `history/pages.rs` reads logical lines by offset. `recording.reconstruct` resolves historical versions and screen rows.

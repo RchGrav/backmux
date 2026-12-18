@@ -35,7 +35,10 @@ impl Application {
     }
 
     pub(crate) fn local_client(store: PathBuf) -> Self {
-        Self::with_local_commands(store, &["remote"])
+        let mut app =
+            Self::with_local_commands(store, &["remote", "run", "detach", "server", "send"]);
+        app.config.caller.local_account = true;
+        app
     }
 
     /// The embedding application supplies additional local command verbs.
@@ -222,7 +225,10 @@ impl Application {
                 Some(name) => services::describe(&self.config, name).map_err(|e| e.to_string())?,
                 None => {
                     let mut methods = BMUX_CATALOG.to_vec();
-                    for &name in services::MACHINE_METHODS.iter().chain(services::HISTORY_METHODS) {
+                    for &name in services::MACHINE_METHODS
+                        .iter()
+                        .chain(services::SHARED_METHODS)
+                    {
                         if let Ok(action) = self.config.action(name) {
                             methods.push((name, action["description"].as_str().unwrap()));
                         }

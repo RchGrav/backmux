@@ -65,10 +65,37 @@ pub fn cli(args: &[String]) -> Result<i32> {
     if command == "acp" && args.get(1).is_some_and(|x| x == "test") {
         return run_tests(&args[2..], &store);
     }
-    let request = parse(args)?;
+    let request = if command == "bmux"
+        && args.get(1).is_some_and(|s| s == "script.run")
+        && args.get(2).is_some_and(|s| s == "-")
+    {
+        use std::io::Read;
+        let mut options = args.to_vec();
+        options.remove(2);
+        let mut request = parse(&options)?;
+        let params = request
+            .params
+            .as_object_mut()
+            .ok_or("Provide a JSON object with script options.")?;
+        if params.contains_key("source") {
+            return Err("Use either standard input or the source argument.".into());
+        }
+        let mut source = String::new();
+        std::io::stdin()
+            .take(65536 * 4 + 1)
+            .read_to_string(&mut source)
+            .map_err(|e| e.to_string())?;
+        params.insert("source".into(), Value::String(source));
+        request
+    } else {
+        parse(args)?
+    };
     let output = Host::local_client(store).call(&request.method, request.params)?;
     println!("{}", serde_json::to_string_pretty(&output).unwrap());
-    if output.get("status").and_then(Value::as_str) == Some("error") {
+    if matches!(
+        output.get("status").and_then(Value::as_str),
+        Some("error" | "timeout" | "cancelled")
+    ) {
         return Ok(1);
     }
     Ok(0)

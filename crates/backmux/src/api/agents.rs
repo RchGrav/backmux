@@ -179,13 +179,17 @@ impl Host {
             }
             "agent.configure" => client.configure(x["key"].as_str().unwrap(),&x["value"])?,
             "agent.prompt" | "agent.steer" => {
+                let binding = runner.bind_turn(name, id, &sid);
                 let params = json!({"sessionId":sid,"prompt":[{"type":"text","text":x["text"]}]});
                 let steering = name == "agent.steer";
                 if steering && client.support.version==1 {
                     if !steering_advertised_in(&client.init) {
                         return Err(failed("The harness did not advertise steering."));
                     }
-                    client.call("_session/steering",params)?
+                    let response = client.call("_session/steering",params)
+                        .map(|result|Reply::ok(json!({"broker":id,"session":sid,"result":result})))
+                        .unwrap_or_else(|r|r);
+                    return Ok(super::tasks::finish(binding, name, response));
                 } else {
                     if !steering && client.busy(){
                         return Err(failed("The session is busy. Wait for completion or use agent.steer if supported."));
@@ -194,9 +198,14 @@ impl Host {
                     let request=client.request("session/prompt",params,!steering)?;
                     if background {
                         let owner=id.to_owned();
-                        return self.start_operation(move |op|turn_result(request.wait(Some(op)), &owner,&sid,steering)).map_err(failed);
+                        let action = if steering { "agent.steer" } else { "agent.prompt" };
+                        return self.start_operation(move |op| {
+                            let reply = turn_result(request.wait(Some(op)), &owner,&sid,steering);
+                            super::tasks::finish(binding, action, reply)
+                        }).map_err(failed);
                     }
-                    return Ok(turn_result(request.wait(None),id,&sid,steering));
+                    let reply = turn_result(request.wait(None),id,&sid,steering);
+                    return Ok(super::tasks::finish(binding, name, reply));
                 }
             }
             _ => return Err(failed("Unknown ACP operation.")),

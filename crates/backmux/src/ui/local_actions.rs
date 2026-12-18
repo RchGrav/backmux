@@ -3,6 +3,7 @@
 mod history;
 mod machines;
 mod sessions;
+mod tasks;
 
 use super::{
     agent_pane::AgentPane,
@@ -59,6 +60,13 @@ impl Job {
                 | "bmux.sessions.steer"
                 | "history.list"
                 | "history.search"
+                | "wait"
+                | "request.submit"
+                | "request.read"
+                | "task.inbox"
+                | "task.activity"
+                | "script.run"
+                | "script.resume"
                 | "history.read"
                 | "history.context"
                 | "remote.check"
@@ -87,6 +95,7 @@ impl Job {
                 let method = &self.request.method;
                 let mut entries = display(&self.verb, method, &value);
                 next = history::continuation(&self.request, &value)
+                    .or_else(|| tasks::continuation(&self.request, &value))
                     .or_else(|| sessions::continuation(method, &value));
                 if next.is_some() {
                     entries.push(Entry::Dim("Next page · /bmux next".into()));
@@ -290,6 +299,10 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
         }
         _ if matches!(method, "remote.list" | "remote.check" | "remote.link") => {
             return machines::display(method, value)
+        }
+        _ if matches!(method, "task.list" | "task.activity" | "task.inbox")
+            && value["status"]=="ok" => {
+            tasks::display(&mut out,method,&value["data"]);
         }
         _ if method.starts_with("history.") && value["status"] == "ok" => {
             history::display(&mut out, method, &value["data"]);

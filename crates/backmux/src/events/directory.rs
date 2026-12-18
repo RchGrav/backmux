@@ -1,10 +1,4 @@
-//! Event-driven directory watcher (`inotify` on Linux, `kqueue` `EVFILT_VNODE`
-//! on macOS) for ACP `.acp` logs and tracked workspace file parent directories.
-//! Zero polling: the returned file descriptor blocks in the compositor's `poll()`.
-
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-
+//! File changes for application clients on Linux and macOS.
 #[cfg(target_os = "linux")]
 mod imp {
     use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +25,12 @@ mod imp {
         }
 
         pub fn sync_dirs(&mut self, wanted: &BTreeSet<PathBuf>) -> Vec<PathBuf> {
+            self.register(wanted, libc::IN_CLOSE_WRITE)
+        }
+
+        // SQLite readers can open a writable descriptor. Closing that
+        // descriptor must not wake another reader of the same database.
+        pub(super) fn register(&mut self, wanted: &BTreeSet<PathBuf>, extra: u32) -> Vec<PathBuf> {
             if self.fd < 0 {
                 return Vec::new();
             }
@@ -47,7 +47,7 @@ mod imp {
                     }
                 }
             }
-            let mask = libc::IN_CLOSE_WRITE
+            let mask = extra
                 | libc::IN_MOVED_TO
                 | libc::IN_MOVED_FROM
                 | libc::IN_CREATE
@@ -78,9 +78,7 @@ mod imp {
             let mut fired = false;
             let mut buf = [0u8; 4096];
             loop {
-                let n = unsafe {
-                    libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len())
-                };
+                let n = unsafe { libc::read(self.fd, buf.as_mut_ptr().cast(), buf.len()) };
                 if n > 0 {
                     fired = true;
                 } else {
@@ -179,9 +177,7 @@ mod imp {
                     tv_sec: 0,
                     tv_nsec: 0,
                 };
-                let rc = unsafe {
-                    libc::kevent(self.kq, &kev, 1, std::ptr::null_mut(), 0, &zero)
-                };
+                let rc = unsafe { libc::kevent(self.kq, &kev, 1, std::ptr::null_mut(), 0, &zero) };
                 if rc == 0 {
                     self.vnodes.insert(dir.clone(), vfd);
                     added.push(dir.clone());
@@ -264,10 +260,20 @@ mod imp {
 }
 
 pub use imp::DirWatcher;
-let_unused_check!();
-macro_rules! let_unused_check {
-    () => {
-        const _: Option<BTreeMap<u8, BTreeSet<PathBuf>>> = None;
-    };
+
+impl DirWatcher {
+    pub(crate) fn database(path: &std::path::Path) -> std::io::Result<Self> {
+        let mut watcher = Self::new();
+        let dirs = std::collections::BTreeSet::from([path.to_path_buf()]);
+        #[cfg(target_os = "linux")]
+        let added = watcher.register(&dirs, 0);
+        #[cfg(not(target_os = "linux"))]
+        let added = watcher.sync_dirs(&dirs);
+        if added.is_empty() {
+            return Err(std::io::Error::other(
+                "Cannot watch the database directory.",
+            ));
+        }
+        Ok(watcher)
+    }
 }
-use let_unused_check;

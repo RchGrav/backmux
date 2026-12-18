@@ -43,6 +43,9 @@ Pass it to `agent.attach` as `broker` to take control and obtain the harness ses
 Attaching can transfer control from another client.
 
 When `agent.delegate` starts a broker, check the broker and pane results even if message delivery fails.
+For a [task handoff](scripting.md#follow-a-delegation), select a project task before delegating.
+Use `task.activity` with `handoff` set to the delegation’s `task.event` to follow replies.
+The receiving process uses `task.inbox` and `task.respond`. A session label alone cannot identify a recipient.
 
 ## Discover and call actions
 
@@ -91,6 +94,8 @@ For `data.layouts[].name`, choose one array entry. Skip the link if any required
 | `execution` | Across connections while the store retains evidence for that execution. |
 | `process` | While the process record exists in the same store. A later start can replace its execution. |
 | `history` | In the same project while the source remains accessible. An `acp:` session ID can reopen its adapter. |
+| `project` | In the same store and verified project history scope. |
+| `checkpoint` | Across compatible hosts in the same project, caller scope and store until discarded. |
 | `recording` | Across connections while the referenced recording remains available. |
 | `session` | While the broker's recorded session segment remains available. |
 | `terminal` | Until the selected compositor exits. |
@@ -112,7 +117,10 @@ For pagination, follow the reply's `next` instructions. Check `done` and `failed
 | `records` | Inspect records and runs, protect retained data, export files, search logs or read a frame with `recording.peek`. |
 | `agents` | Start an ACP broker, attach as controller, inspect options, prompt, steer, cancel, review events or changes, and release control. |
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
-| `history` | [Search project history](scripting.md#search-project-history) with `history.search`. Use `history.read` for messages or `recording.reconstruct` for occurrences. |
+| `tasks` | [Select a project task](scripting.md#work-on-a-shared-project-task), link a session or wait for events with `task.activity`. Check `access.self` for the participant. |
+| `requests` | [Recover a local request](scripting.md#recover-a-local-request). Generate an ID with `request.id` before `request.submit`. Check the receipt with `request.read`. |
+| `script` | Use `script.catalog` for the allowed reads. [Run a Monty script](scripting.md#run-a-monty-script) with `script.run`, then use `script.resume` or `script.discard` for a saved checkpoint. |
+| `history` | Use `project.current` to identify the project and local history scope. [Search project history](scripting.md#search-project-history) with `history.search`. Use `history.read` for messages or `recording.reconstruct` for occurrences. |
 | `messages` | Send a message, delegate a task, read a process’s message history or follow an outside sender’s inbox. |
 | `settings` | Read and change settings or register upstream MCP commands. Restart the broker to reload the upstream registry. |
 | `access` | Inspect the connection, manage permission policies, or list vault names and masked keys. |
@@ -139,6 +147,20 @@ Omit `from` and `as`.
 | --- | --- | --- |
 | `message.send` | `backmux_msg` | `{"target":"reviewer","text":"Check the test results."}` |
 | `agent.delegate` | `backmux_delegate` | `{"agent":"reviewer","message":"Review the changes.","harness":"agy"}` |
+
+For a shared message, replace `target` with `targets`. Both `message.send`
+and `backmux_msg` accept the same fields.
+
+```json
+{"targets":["alex","sam"],"cc":["jo"],"channel":"ui","text":"Review the picker."}
+```
+
+Each recipient sees both lists. A copy asks Jo to take no action or reply.
+Copies can start agent turns. Supply all recipients on each send, even
+when reusing a channel name. Use up to 64 distinct addresses and one
+address per recipient. The typed action returns `data.deliveries` and
+`data.failed`. The compact tool returns `deliveries` and `failed`.
+If any delivery fails, check the individual results before retrying.
 
 Omit `harness` to send the task to an existing recipient.
 Specifying a harness starts a separate broker and requests an interface pane.

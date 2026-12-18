@@ -452,14 +452,28 @@ fn local_client_methods_share_descriptions_and_respect_the_embedding_scope() {
     let listing = app.call("bmux.help", json!({})).unwrap();
     let mut limited = Application::new(dir.path().into());
     let restricted = limited.call("bmux.help", json!({})).unwrap();
-    for &name in services::MACHINE_METHODS.iter().chain(services::HISTORY_METHODS) {
+    for &name in services::MACHINE_METHODS.iter().chain(services::SHARED_METHODS) {
         let spec = app.describe(name).unwrap();
         assert_eq!(app.call("bmux.help", json!({"method":name})).unwrap(), spec);
         let row = json!([name, spec["description"]]);
         assert!(listing.as_array().unwrap().contains(&row));
-        if services::HISTORY_METHODS.contains(&name) {
+        if services::SHARED_METHODS.contains(&name) {
             assert!(restricted.as_array().unwrap().contains(&row));
-            assert_eq!(limited.call("bmux.help", json!({"method":name})).unwrap(), spec);
+            let limited_spec=limited.call("bmux.help", json!({"method":name})).unwrap();
+            assert_eq!(limited_spec,limited.describe(name).unwrap());
+            if name == "request.submit" {
+                for (description, full) in [(&spec,true),(&limited_spec,false)] {
+                    let args=&description["argumentSchemas"];
+                    for method in ["step","process.launch"] {
+                        assert_eq!(args[method].is_object(),full);
+                        assert_eq!(description["inputSchema"]["properties"]["method"]["enum"]
+                            .as_array().unwrap().contains(&json!(method)),full);
+                    }
+                    assert!(args["agent.delegate"]["properties"].get("host").is_none());
+                }
+            } else {
+                assert_eq!(limited_spec,spec);
+            }
             continue;
         }
         assert!(!restricted.as_array().unwrap().contains(&row));

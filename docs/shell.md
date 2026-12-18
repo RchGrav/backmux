@@ -84,8 +84,8 @@ A conversation with something else that has unread messages is listed too,
 so a message is never hidden. Senders outside any process (an agent's
 inbox) are listed as agents.
 
-While attached to your shell, press **Ctrl-Space c**, then **Tab** to select
-`helper`. Type a message and press Enter. The receiver sees a header with
+Press **Ctrl-Space c** to open chat. If a conversation opens, press Tab.
+Type `helper` and press Enter. Type a message and press Enter. The receiver sees a header with
 your chat inbox name and the reply command:
 
 ```text
@@ -108,8 +108,16 @@ in the window.
 | Task | Control |
 | --- | --- |
 | Open chat or give it keyboard focus | Ctrl-Space c |
-| Hide chat | Esc, Ctrl-Space c, the close control, or your name on the bar |
-| Choose a recipient | Tab; type to filter, then select a result |
+| Hide chat | Esc in the recipient list, Ctrl-Space c while focused, or the close control |
+| Open the recipient list | Tab or Esc in a conversation |
+| Return to the previous conversation | Tab then Enter, when the previous conversation is available |
+| Move between search and the list | Tab in the list or search |
+| Filter recipients | Type a name or ID prefix |
+| Choose the highlighted recipient | Enter with no checkmarks |
+| Toggle a recipient | Space or click the checkbox |
+| Toggle a copy for context | Right arrow |
+| Name a channel | # then the name, followed by Enter |
+| Confirm the checked names | Enter |
 | Send the draft | Enter |
 | Insert a newline | Alt-Enter or Ctrl-J |
 | Ask for help with the app on screen (Assist) | Ctrl-S, or the Assist checkbox |
@@ -120,12 +128,40 @@ in the window.
 | Move the window off a pane | Click in a pane that the window covers |
 | Bring the window back | Click the window |
 
-Esc hides chat. Why: chat must work from the keyboard alone, and Esc is the
-key every window closes with. The prefix command remains available while
-editing a draft. Hiding the window retains the draft while that compositor
-is active. Opening the pane list or the Record Manager hides chat. The map
-panels open beside it, and the floating window pressed last is drawn on
-top.
+Chat keeps each conversation’s draft and scroll position while you switch.
+Opening the pane list or the Record Manager hides chat.
+
+## Send the same message to several agents
+
+1. Open the recipient list.
+2. Type a name to filter the list.
+3. Press Space to mark the agent with `[x]`. The filter clears.
+4. Repeat for the other recipients.
+5. Press Enter to review the recipients in the conversation.
+6. Type the message.
+7. Press Enter to send it once to each recipient.
+
+Right arrow marks a recipient with `[c]` for a copy. Everyone sees the
+To and Cc names. A copy asks the recipient to take no action and send no
+reply. **Copies can still start agent turns.** Assist applies only to To
+recipients. Each delivery has its own status.
+
+### Project channels
+
+After marking the recipients, press # and type a channel name. Press Enter
+to accept the name, then Enter to open the channel. Esc cancels name editing.
+The picker lists groups and channels with `[+]`. Press Enter on a group
+to reopen it. Press Space on a group to load its members for editing.
+Press Space or Right on a member to change who should act.
+
+Channels and groups belong to the current terminal. A channel keeps its
+conversation when you change its recipients. Each message shows who it
+addresses. Agents can reply in the channel by naming it and explicitly
+addressing the people who should see the reply. For example, to answer
+the user and copy Sam, run `backmux msg --to :user --cc sam --channel ui "Done"`.
+A matching channel displays incoming messages from its members inline.
+Ordinary replies stay in the sender’s direct conversation. Backmux does
+not forward those replies to the other members.
 
 Assist asks the agent for help with the app on screen - the pane last in
 focus that is not an agent. Ticked (for one send), the message is your text,
@@ -172,8 +208,9 @@ to that sender's inbox.
 
 The compositor checks its inbox and active-chat ownership every 250 ms.
 Opening the same chat identity in another terminal, on this machine or a
-linked one, hides the window in the previous one and moves its unsent
-draft: the previous compositor writes it
+linked one, hides the previous window. Group drafts and inactive drafts
+stay in their original terminal. For an active direct conversation, the
+previous compositor writes its draft
 to `<store>/chat/<name>.draft`, and the new one puts it before any text
 typed there. Sent and received conversation entries are appended to
 `<store>/chat/<name>.log` and replayed when chat first opens in a compositor.

@@ -13,6 +13,7 @@ Replies to your messages wait in your inbox: backmux help replies.
 
   backmux msg :user "text"               send to the user's active chat inbox
   backmux msg NAME "text"                send to an inbox, terminal, or broker
+  backmux msg --to A,B "text"            send once to each named recipient
   backmux msg NAME --no-enter "text"     typed in, without Enter
   backmux msg NAME --stdin < notes.txt   the text from a file
 [inside]

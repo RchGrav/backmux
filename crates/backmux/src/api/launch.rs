@@ -89,7 +89,7 @@ impl LaunchPlan {
         }
     }
 
-    fn validate(&self) -> Result<(), Reply> {
+    pub(super) fn validate(&self) -> Result<(), Reply> {
         if self.argv.first().is_none_or(String::is_empty) {
             return Err(invalid("Provide a program name or path."));
         }

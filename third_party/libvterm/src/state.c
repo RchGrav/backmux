@@ -102,6 +102,8 @@ static VTermState *vterm_state_new(VTerm *vt)
 INTERNAL void vterm_state_free(VTermState *state)
 {
   vterm_allocator_free(state->vt, state->tabstops);
+  if(state->displaced_more)
+    vterm_allocator_free(state->vt, state->displaced_more);
   vterm_allocator_free(state->vt, state->lineinfos[BUFIDX_PRIMARY]);
   if(state->lineinfos[BUFIDX_ALTSCREEN])
     vterm_allocator_free(state->vt, state->lineinfos[BUFIDX_ALTSCREEN]);
@@ -126,11 +128,30 @@ static void scroll(VTermState *state, VTermRect rect, int downward, int rightwar
   else if(rightward < -cols)
     rightward = -cols;
 
+  // A continuation belongs to the next row. Save it before that row moves.
+  state->displaced_first = 0;
   // Update lineinfo if full line
   if(rect.start_col == 0 && rect.end_col == state->cols && rightward == 0) {
     int height = rect.end_row - rect.start_row - abs(downward);
 
     if(downward > 0) {
+      int words = (downward - 1) / 64;
+      if(words > state->displaced_capacity) {
+        if(state->displaced_more)
+          vterm_allocator_free(state->vt, state->displaced_more);
+        state->displaced_more = vterm_allocator_malloc(state->vt, words * sizeof(uint64_t));
+        state->displaced_capacity = state->displaced_more ? words : 0;
+      }
+      if(words && state->displaced_more)
+        memset(state->displaced_more, 0, words * sizeof(uint64_t));
+      for(int i = 0; i < downward && i + 1 < rows; i++) {
+        if(!state->lineinfo[rect.start_row + i + 1].continuation)
+          continue;
+        if(i < 64)
+          state->displaced_first |= UINT64_C(1) << i;
+        else if(state->displaced_more)
+          state->displaced_more[i / 64 - 1] |= UINT64_C(1) << (i % 64);
+      }
       memmove(state->lineinfo + rect.start_row,
               state->lineinfo + rect.start_row + downward,
               height * sizeof(state->lineinfo[0]));

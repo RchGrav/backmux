@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub(super) struct VaultRevision(Option<(u64, u64, i64, i64)>);
 
 fn unavailable() -> Reply {

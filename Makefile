@@ -283,6 +283,7 @@ $(STREAM_PROBE): $(TH_SRCS) crates/libth/examples/stream_probe.rs
 
 test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
 	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux
+	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" experiments/terminal-history/run.sh --capture --strict
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh

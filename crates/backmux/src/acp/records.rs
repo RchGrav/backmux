@@ -12,7 +12,7 @@ use super::{
     event_log::{latest_segment, segment_path, EventDir, EventLog},
     sock::{broker_event_log_path, broker_socket_path, connect_unix_socket},
 };
-use crate::agent_text::sanitize_agent_text;
+use crate::{agent_text::sanitize_agent_text, api::current_boot_id};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -150,6 +150,13 @@ pub(crate) fn list_project_sessions(
     store: &Path,
     matches: impl Fn(&Path) -> bool,
 ) -> Vec<FolderSession> {
+    list_scoped_sessions(store, |dir, _| matches(dir))
+}
+
+pub(crate) fn list_scoped_sessions(
+    store: &Path,
+    matches: impl Fn(&Path, &Value) -> bool,
+) -> Vec<FolderSession> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for dir in [store.join("runs"), store.to_path_buf()] {
@@ -184,7 +191,7 @@ pub(crate) fn list_project_sessions(
 fn parse_broker_session(
     store: &Path,
     rec: &Value,
-    matches: &impl Fn(&Path) -> bool,
+    matches: &impl Fn(&Path, &Value) -> bool,
 ) -> Option<FolderSession> {
     let BrokerRecord {
         id,
@@ -193,7 +200,7 @@ fn parse_broker_session(
         cwd,
     } = broker_record(rec)?;
     let cwd = cwd?;
-    if !matches(Path::new(&cwd)) {
+    if !matches(Path::new(&cwd), rec) {
         return None;
     }
     let sock_live = broker_socket_path(store, &id)
@@ -235,24 +242,6 @@ fn parse_record_ts_ms(val: &Value) -> Option<u64> {
         return Some(n.saturating_mul(1000));
     }
     parse_rfc3339_ms(val.as_str()?)
-}
-
-fn current_boot_id() -> Option<String> {
-    if let Some(p) = std::env::var_os("BACKMUX_BOOT_ID_PATH").filter(|s| !s.is_empty()) {
-        return fs::read_to_string(p)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        return fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-    }
-    #[cfg(not(target_os = "linux"))]
-    None
 }
 
 #[cfg(target_os = "linux")]

@@ -14,7 +14,6 @@
 mod archive;
 use std::ffi::CStr;
 use std::fs;
-use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -24,7 +23,7 @@ use backmux::th::rec::mouse::MouseStep;
 use backmux::th::rec::recorder::CellIn;
 use backmux::th::rec::save::FileRecorder;
 use backmux::th::rec::stream::{
-    encode_packet, MouseLink, StreamHost, StreamPacket, Subscriber, CAP_COMPOSITOR,
+    encode_packet, MouseLink, StreamHost, Subscriber, CAP_COMPOSITOR,
     CAP_COMPOSITOR_NO_FX, CAP_INPUT_KEYS, CAP_INPUT_MOUSE, CAP_RESIZE,
 };
 use backmux::th::SECOND_NS;
@@ -304,16 +303,20 @@ impl CompositorCapture {
 
     fn stop_active(&mut self) {
         let now = self.now_ns();
-        if let Some(fr) = self.file_rec.take() {
-            let _ = fr.finish(now);
+        if let Some(mut fr) = self.file_rec.take() {
+            // FileRecorder::finish normally consumes the last chunk privately.
+            // Publish it through the same tap as every earlier chunk.
+            if !self.clients.is_empty() {
+                if fr.recorder().finish().is_ok() {
+                    self.flush_and_broadcast(&mut fr);
+                } else {
+                    self.clients.clear();
+                }
+            }
+            if fr.finish(now).is_err() { self.clients.clear(); }
         }
         if let Some(index) = self.index.take() { index.finish(now); }
-        let end_pkt = encode_packet(&StreamPacket::End { end_ns: now, exit_code: 0 }, None).ok();
-        for cli in &mut self.clients {
-            if let Some(ref bytes) = end_pkt {
-                let _ = cli.stream.write_all(bytes);
-            }
-        }
+        net::finish_clients(&mut self.clients, now);
         self.clients.clear();
         if self.listener.take().is_some() {
             let _ = fs::remove_file(&self.sock_path);
@@ -430,23 +433,7 @@ impl CompositorCapture {
             self.prev_title.push_str(title);
         }
 
-        let host = &mut self.host;
-        let _ = fr.flush_tap(|sealed| host.record_sealed_chunks(&[sealed.to_vec()]));
-
-        for cli in &mut self.clients {
-            if cli.closed {
-                continue;
-            }
-            if let Ok(pkts) = host.poll_subscriber(fr.recorder(), &mut cli.sub) {
-                for pkt in pkts {
-                    if let Ok(wire) = encode_packet(&pkt, Some(1)) {
-                        cli.out_buf.extend_from_slice(&wire);
-                    }
-                }
-            }
-            flush_client_out(cli);
-        }
-        self.clients.retain(|c| !c.closed);
+        self.flush_and_broadcast(&mut fr);
         self.file_rec = Some(fr);
     }
 
@@ -467,17 +454,24 @@ impl CompositorCapture {
 
     fn flush_and_broadcast(&mut self, fr: &mut FileRecorder) {
         let host = &mut self.host;
-        let _ = fr.flush_tap(|sealed| host.record_sealed_chunks(&[sealed.to_vec()]));
+        if fr.flush_tap(|sealed| host.record_sealed_chunks(&[sealed.to_vec()])).is_err() {
+            self.clients.clear();
+            return;
+        }
         for cli in &mut self.clients {
             if cli.closed {
                 continue;
             }
-            if let Ok(pkts) = host.poll_subscriber(fr.recorder(), &mut cli.sub) {
-                for pkt in pkts {
-                    if let Ok(wire) = encode_packet(&pkt, Some(1)) {
-                        cli.out_buf.extend_from_slice(&wire);
-                    }
-                }
+            let Ok(pkts) = host.poll_subscriber(fr.recorder(), &mut cli.sub) else {
+                cli.closed = true;
+                continue;
+            };
+            for pkt in pkts {
+                let Ok(wire) = encode_packet(&pkt, Some(1)) else {
+                    cli.closed = true;
+                    break;
+                };
+                cli.out_buf.extend_from_slice(&wire);
             }
             flush_client_out(cli);
         }

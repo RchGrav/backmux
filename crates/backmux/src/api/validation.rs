@@ -225,7 +225,7 @@ fn check<'a>(s: &'a Value, v: &Value) -> Check<'a> {
         }
         Some("array") => {
             let items = v.as_array().ok_or_else(|| expected("an array"))?;
-            bounds(items.len() as u64, &s["minItems"], &Value::Null, " items")?;
+            bounds(items.len() as u64, &s["minItems"], &s["maxItems"], " items")?;
             for (i, item) in items.iter().enumerate() {
                 check(&s["items"], item).map_err(|err| err.at(Part::Index(i)))?;
             }

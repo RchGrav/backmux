@@ -123,6 +123,8 @@ struct backmux_screen_move {
     bool alternate; /* the screen the rows moved on */
     int left, right; /* inclusive column bounds */
     int dest_top, src_top, count; /* count rows from src_top to dest_top */
+    uint64_t wraps; /* bit i indicates that displaced row i wraps into the next row */
+    const uint64_t *more_wraps; /* rows 64 and later, borrowed during moverows */
 };
 struct backmux_screen_change {
     int rows, cols; /* the screen's size at this moment */

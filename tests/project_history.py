@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 from mcp_driver import Client, cli
+import script_host
 
 
 def local(action, **args):
@@ -34,6 +35,7 @@ def recording(client):
     assert match["message"] == 0 and match["kind"] == "logical", match
     frame = client.linked_action("history.search", reply, "recording.reconstruct", "recording")
     assert "boundary FIRST" in str(frame["data"]["lines"]), frame
+    script_host.recording(client, args, frame["data"])
     assert local("history.search", **args) == reply["data"]
     assert local("recording.reconstruct", occurrence=match["occurrence"]) == frame["data"]
     page = local("history.search", query="boundary", source="recording", limit=1)
@@ -84,10 +86,12 @@ project.mkdir()
 os.chdir(project)
 client = Client("--broker")
 try:
+    script_host.discovery(client)
     recording(client)
     os.chdir(project)
     conversation(client)
     adapter(client)
+    script_host.waiting(client)
 finally:
     client.close()
 print("project history checks passed")

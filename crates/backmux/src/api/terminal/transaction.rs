@@ -18,7 +18,7 @@ mod screen;
 
 pub(in crate::api) struct Plan {
     request: Step,
-    target: ProcessObservation,
+    pub(in crate::api) target: ProcessObservation,
     resize: Option<(u16, u16)>,
     input: Option<String>,
     canonical: bool,

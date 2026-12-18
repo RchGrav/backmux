@@ -1,5 +1,6 @@
 //! The host verifies sender identity before delivering to a local recipient.
 //! Linked transports and hosts without native bindings use the command adapter.
+pub mod audience;
 pub mod delivery;
 pub mod inbox;
 pub mod received;
@@ -24,8 +25,11 @@ fn fields(name: &str) -> (&'static str, &'static str) {
 impl Config {
     pub(super) fn validate_delivery(&self, name: &str, x: &Value) -> Result<(), Error> {
         let (recipient, text) = fields(name);
-        let target = x[recipient].as_str().unwrap().trim();
-        if target.is_empty() || target.starts_with('-') {
+        if name == "message.send" {
+            audience::validate(x)?;
+        }
+        let target = x[recipient].as_str().unwrap_or_default().trim();
+        if x.get("targets").is_none() && (target.is_empty() || target.starts_with('-')) {
             return Err(invalid(format!(
                 "Invalid {recipient}. Specify a recipient without a leading hyphen."
             )));
@@ -97,6 +101,9 @@ impl Runner<'_> {
     }
 
     pub(super) fn collaborate(&self, name: &str, x: &Value) -> Result<Reply, Reply> {
+        if name == "message.send" && x.get("targets").is_some() {
+            return self.send_addressed(x);
+        }
         let (recipient, text) = fields(name);
         let target = x[recipient].as_str().unwrap().trim();
         let message = x[text].as_str().unwrap();
@@ -209,6 +216,34 @@ fn parse_queued_position(stderr: &str) -> Option<u64> {
         return None;
     }
     digits.parse::<u64>().ok()
+}
+
+// Project activity and request recovery retain the same delivery evidence.
+// Preserve order for addressed sends. Never copy nicknames or diagnostic text.
+pub(super) fn delivery_evidence(data: &Value, out: &mut Value) {
+    fn one(delivery: &Value) -> Value {
+        let mut item = json!({});
+        for key in ["status", "process", "store", "id", "role"] {
+            if let Some(value) = delivery.get(key) {
+                item[key] = value.clone();
+            }
+        }
+        if let Some(code) = delivery["error"].get("code") {
+            item["error"] = json!({"code":code});
+        }
+        item
+    }
+    if let Some(delivery) = data.get("delivery") {
+        out["delivery"] = if delivery.is_string() {
+            delivery.clone()
+        } else {
+            one(delivery)
+        };
+    }
+    if let Some(rows) = data["deliveries"].as_array() {
+        out["deliveries"] = Value::Array(rows.iter().map(one).collect());
+        out["failed"] = data["failed"].clone();
+    }
 }
 
 #[cfg(test)]

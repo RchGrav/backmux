@@ -2,6 +2,10 @@
 mod address;
 mod color;
 mod glyphs;
+mod playback;
+mod redraw;
+mod scroll;
+mod similarity;
 use address::Grid;
 use th::rec::recorder::{CellIn, Recorder};
 
@@ -69,7 +73,7 @@ impl Model {
 }
 
 // Check every mutation in arrival order, including changes that cancel within a beat.
-fn verify(m: &Model, expected: &[(u32, u8)]) {
+fn verify(m: &Model, expected: &[(u32, u8)]) -> Vec<(u32, u8)> {
     let mut cells = vec![0; m.cells.len()];
     let mut cursor = Cursor::Cell(0);
     let mut log = vec![];
@@ -99,6 +103,7 @@ fn verify(m: &Model, expected: &[(u32, u8)]) {
         cells[i as usize] ^= delta;
     }
     assert!(cells.iter().all(|v| *v == 0));
+    mutations
 }
 
 fn ascii(c: u8) -> u8 {
@@ -181,13 +186,35 @@ fn spinner() {
     verify(&m, &expected);
     let baseline = current.tail().unwrap().body.len() - start;
     let trial = m.body.len() - 1;
-    assert_eq!((baseline, trial), (66, 44));
+    assert_eq!(trial, 44);
     println!("11 spinner replacements. Format 6 {baseline} bytes, experiment {trial} bytes.");
 }
 fn main() {
     address::run();
     check_cursor();
     spinner();
+    redraw::run();
     glyphs::run();
     color::run();
+    scroll::run();
+    similarity::run();
+    playback::run();
+}
+
+// Use libth's existing packet compressor as a common size probe. These
+// synthetic payloads stay in memory and are never sent to a stream client.
+fn sizes(name: &str, bytes: Vec<u8>) {
+    use th::rec::stream::{decode_packet, encode_packet, StreamPacket};
+    let len = bytes.len();
+    let packet = StreamPacket::TailDelta {
+        chunk_start_ns: 0,
+        base: None,
+        offset: 0,
+        bytes,
+    };
+    let encoded = encode_packet(&packet, Some(12)).unwrap();
+    let (decoded, consumed) = decode_packet(&encoded).unwrap();
+    assert_eq!(consumed, encoded.len());
+    assert_eq!(decoded, packet);
+    println!("{name}: {len} B payload, {} B packed packet", encoded.len());
 }

@@ -27,6 +27,7 @@ pub mod ffi_ui;
 pub mod ffi_util;
 pub mod ffi_vault;
 mod history;
+pub mod project;
 pub mod mcp;
 pub mod oauth;
 mod settings;

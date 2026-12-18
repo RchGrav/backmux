@@ -1,4 +1,5 @@
 usage: backmux bmux [<operation> [<json>]]
+       backmux bmux script.run - [<json>]
 
 Run a local API operation
 
@@ -20,6 +21,17 @@ The session methods also accept their shared action names. If the result
 includes next, use next.action and next.arguments for the next page.
 In the interface, use /bmux next when the result offers another page.
 
+Work on a project task
+  backmux bmux access.self
+  backmux bmux task.list
+  backmux bmux task.create '{"title":"Review changes","select":true}'
+  backmux bmux task.current
+
+Pass a task ID as task to task.select or task.leave.
+Use task.activity to review events. Set after to the last seq and
+wait_ms to the maximum wait in milliseconds. Use task.link to link a
+local session. Pass task to history.search to search related sources.
+
 Search project history
   backmux bmux history.list
   backmux bmux history.search '{"source":"recording","query":"failed"}'
@@ -32,6 +44,48 @@ adapters. A session ID starting with acp: can reopen an adapter.
 Pass a match's occurrence to recording.reconstruct for the recorded
 screen. If the match includes message, use it as the history.read
 offset with the same session. Use /bmux next in the interface.
+
+Observe a process
+  backmux bmux process.list
+  backmux bmux process.observe '{"target":"build"}'
+
+Pass the execution object as the target of wait to follow that launch.
+
+Follow a delegation
+
+Use request.submit with agent.delegate and a task selected.
+Pass task.id as task and task.event as handoff to task.activity
+to follow responses.
+From the receiving process, use task.inbox to find the task.
+Use /bmux next in the interface when another page is available.
+To respond, pass task.id as task, seq as handoff, revision and status
+to task.respond. Select the task first unless declining.
+Use accepted, blocked, completed or declined as the status.
+Completed and declined close this delegation.
+
+Recover a local request
+  backmux bmux request.id
+  backmux bmux bmux.help '{"method":"request.submit"}'
+
+Keep the ID before you submit a launch, step, message or delegation.
+Pass id, method and arguments to request.submit. For step, also pass
+the execution from process.observe. Check request.read with the same
+ID after a disconnect. An unknown outcome can include delivered input.
+
+Run a Monty script
+  backmux bmux script.catalog
+  backmux bmux script.run '{"source":"project.current()"}'
+  backmux bmux script.run - < report.py
+
+Use named arguments. Pass inputs as a JSON object and allow as a list
+of permitted methods. Read value, stdout and calls in the result.
+Scripts can read by default. To authorize a change, pass the exact
+request.submit object in requests and call request.submit(id=...) in
+Python. Include request.submit if you use allow.
+For scripts without requests, set pause_before to wait, request.read,
+task.activity, task.inbox or recording.reconstruct to save a checkpoint.
+Use the checkpoint ID with script.resume or script.discard in the same
+project and caller scope. A saved wait requires an execution object.
 
 Check a saved machine
   backmux bmux remote.list

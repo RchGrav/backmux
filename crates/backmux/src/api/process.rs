@@ -100,6 +100,16 @@ pub struct ProcessSummary {
 /// Native bindings for a host-selected store. A watch listens for record
 /// changes, process exit and the caller's cancellation descriptor.
 pub trait ProcessSource: Sync + super::RecordSource {
+    /// Use the same boot identity as the process record writer.
+    fn boot_id(&self) -> Option<String> {
+        platform_boot_id()
+    }
+
+    /// Resolve the current host through process ancestry, without a caller-supplied ID.
+    fn caller(&self, _dir: &Path) -> io::Result<Option<ProcessObservation>> {
+        Ok(None)
+    }
+
     /// Only the privileged application adapter can select the system store.
     fn system_directory(&self) -> Option<PathBuf> {
         None
@@ -193,6 +203,24 @@ pub trait ProcessSource: Sync + super::RecordSource {
         pid: i32,
         cancel: BorrowedFd<'a>,
     ) -> io::Result<Box<dyn ProcessWatch + 'a>>;
+}
+
+fn platform_boot_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+pub(crate) fn current_boot_id() -> Option<String> {
+    SOURCE
+        .get()
+        .map_or_else(platform_boot_id, |source| source.boot_id())
 }
 
 static SOURCE: OnceLock<&'static dyn ProcessSource> = OnceLock::new();

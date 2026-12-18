@@ -119,11 +119,20 @@ EDITOR PAGE (e in the Record Manager)
   Esc             Close without saving
 
 CHAT (Ctrl-Space c)
-  Tab             Pick the recipient; type to filter
-  Enter           Send
+  Tab or Esc      Open the recipient list
+  Tab then Enter  Return to the previous conversation when available
+  Enter           Send the draft
   Ctrl-J          New line
-  Ctrl-S          Toggle Assist: ask the agent about the app on screen
-  Up/Down         Scroll; PageUp/PageDown by a page
+  Ctrl-S          Toggle Assist for the next message
+  Up/Down         Scroll one line or use PageUp/PageDown for a page
+
+RECIPIENT LIST
+  Up/Down         Move the highlight
+  Tab             Move between the list and search. Type to filter.
+  Space           Toggle a recipient or load a group for editing
+  Right           Toggle a copy for context. Copies can start agent turns.
+  #               Name a channel. Enter accepts the name. Esc cancels.
+  Enter           Choose checked recipients or the highlighted row
   Esc             Hide chat
 
 RENAMING (Ctrl-Space n, or click the name on a name bar)

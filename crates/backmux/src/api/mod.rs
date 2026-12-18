@@ -16,6 +16,7 @@ mod console;
 mod dispatch;
 mod execution;
 mod history;
+pub mod script;
 pub mod launch;
 mod layout;
 mod logs;
@@ -25,7 +26,9 @@ pub(crate) mod native;
 mod operations;
 mod pane;
 mod peer;
+mod private;
 mod process;
+mod requests;
 mod purge;
 mod record_edit;
 mod record_failure;
@@ -39,6 +42,7 @@ mod retention;
 mod screen;
 mod services;
 pub(crate) mod settings;
+mod tasks;
 pub mod terminal;
 pub mod upstreams;
 mod validation;
@@ -52,6 +56,7 @@ pub use crate::bmux::journal::{HistoryCursor, HistoryPage, InferenceHistory};
 pub use application::Application;
 pub use caller::CallerScope;
 pub use catalog::{install_command_help, CommandHelp};
+pub use collaboration::audience::{addressed_text, message_channel};
 pub use collaboration::delivery::{DeliveryStatus, MessageReceipt, MessageRoute};
 pub use collaboration::inbox::{InboxFailure, InboxMessage, InboxReceipt, InboxSink};
 pub use collaboration::received::{
@@ -71,6 +76,7 @@ pub use machines::{
 pub use operations::OperationHandle;
 pub use pane::{install_linked_holder, LinkedHolder, PaneAttachment, PanePlacement, PanePlan};
 pub use peer::{install_peer_resolver, PeerResolver};
+pub(crate) use process::current_boot_id;
 pub use process::{
     install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessRow,
     ProcessRows, ProcessScope, ProcessSource, ProcessState, ProcessSummary, ProcessTree,

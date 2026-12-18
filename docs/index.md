@@ -21,6 +21,7 @@ New to Backmux? [Install it](install.md), then run the
 | Run a service or CI job, check it, and clean up | `backmux help service` | [Run in the background](../src/cli/help/guides/service.txt) |
 | Play or export recordings | `backmux help manager` | [Terminal recordings](terminal_history_library.md) |
 | Search a recording or region | `backmux help manager` | [Recording search](search/README.md) |
+| Search project conversations and recordings | `backmux bmux bmux.help '{"method":"history.search"}'` | [Project history and scripting design](scripting.md) |
 | Run a program on another machine | `backmux help remote` | [Remote machines](remote.md) |
 
 ## Look up a command

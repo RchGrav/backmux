@@ -215,6 +215,12 @@ impl Config {
                 .unwrap()
                 .remove("machine");
         }
+        if a["name"] == "request.submit" {
+            schema["properties"]["method"]["enum"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|m| self.action(m.as_str().unwrap()).is_ok());
+        }
         if a["name"] == "agent.start" && !self.control {
             schema["properties"]
                 .as_object_mut()
@@ -228,6 +234,10 @@ impl Config {
         }
         let mut spec = json!({"name":a["name"],"group":a["group"],"description":a["description"],
                "inputSchema":schema,"example":a["example"],"returns":a["returns"]});
+        if a["name"] == "request.submit" {
+            spec["argumentSchemas"] =
+                self.request_arguments(&spec["inputSchema"]["properties"]["method"]["enum"]);
+        }
         let links = self.result_links(a);
         if !links.is_empty() {
             spec["resultLinks"] = Value::Array(links);

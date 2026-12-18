@@ -196,7 +196,29 @@ pub(super) const MACHINE_METHODS: &[&str] = &[
 
 // These actions are stateless across calls. Interactive recording search
 // handles still require a persistent host.
-pub(super) const HISTORY_METHODS: &[&str] = &[
+pub(super) const SHARED_METHODS: &[&str] = &[
+    "request.id",
+    "request.read",
+    "request.submit",
+    "task.create",
+    "task.current",
+    "task.select",
+    "task.leave",
+    "task.list",
+    "task.inbox",
+    "task.respond",
+    "message.received",
+    "task.activity",
+    "task.link",
+    "access.self",
+    "process.list",
+    "process.observe",
+    "wait",
+    "script.catalog",
+    "script.run",
+    "script.resume",
+    "script.discard",
+    "project.current",
     "history.list",
     "history.search",
     "history.read",
@@ -205,7 +227,7 @@ pub(super) const HISTORY_METHODS: &[&str] = &[
 ];
 
 fn client_action(name: &str) -> bool {
-    MACHINE_METHODS.contains(&name) || HISTORY_METHODS.contains(&name)
+    MACHINE_METHODS.contains(&name) || SHARED_METHODS.contains(&name)
 }
 
 pub(crate) fn client_method(name: &str) -> Option<&str> {

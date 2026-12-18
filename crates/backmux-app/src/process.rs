@@ -53,6 +53,8 @@ struct Fields {
 }
 
 extern "C" {
+    fn backmux_current_boot_id(buf: *mut c_char, n: usize) -> bool;
+    fn bm_caller_record(directory: *const c_char, id: *mut c_char, n: usize, execution: *mut c_char) -> c_int;
     fn bm_process_ports(
         snapshot: *mut c_void,
         items: *mut *const *const c_char,
@@ -168,6 +170,37 @@ unsafe extern "C" fn admission(context: *mut c_void) -> bool {
 }
 
 impl ProcessSource for Processes {
+    fn boot_id(&self) -> Option<String> {
+        let mut buf = [0 as c_char; 128];
+        // The platform routine terminates the caller-owned buffer on success.
+        if !unsafe { backmux_current_boot_id(buf.as_mut_ptr(), buf.len()) } {
+            return None;
+        }
+        unsafe { CStr::from_ptr(buf.as_ptr()) }
+            .to_str()
+            .ok()
+            .map(str::to_owned)
+    }
+
+    fn caller(&self, dir: &Path) -> io::Result<Option<ProcessObservation>> {
+        let path = CString::new(dir.as_os_str().as_bytes())?;
+        let mut bytes = [0; 65];
+        let mut launch = [0; 33];
+        ok(unsafe { bm_caller_record(path.as_ptr(), bytes.as_mut_ptr(), bytes.len(), launch.as_mut_ptr()) })?;
+        let id = unsafe { CStr::from_ptr(bytes.as_ptr()) }.to_str().map_err(invalid)?;
+        if id.is_empty() {
+            return Ok(None);
+        }
+        let current = self.read(dir, id)?.observed;
+        let execution = unsafe { CStr::from_ptr(launch.as_ptr()) }.to_str().map_err(invalid)?;
+        if current.state != ProcessState::Running || current.id.id() != id
+            || current.execution.as_ref().map_or("", |e| e.id.id()) != execution
+        {
+            return Err(invalid(()));
+        }
+        Ok(Some(current))
+    }
+
     fn list(
         &self,
         dir: &Path,

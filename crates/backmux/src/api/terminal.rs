@@ -6,7 +6,7 @@ use std::{io, os::fd::BorrowedFd, sync::Arc, time::Duration};
 
 mod protocol;
 mod result;
-mod transaction;
+pub(super) mod transaction;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

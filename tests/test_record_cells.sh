@@ -278,3 +278,36 @@ test_recording_follows_every_scroll() {
   diff "$TEST_ROOT/scrolls.live" "$TEST_ROOT/scrolls.recorded" >&2 ||
     { echo "the recording's last screen differs from the terminal's" >&2; return 1; }
 }
+
+# Immediate exit closes a partial beat. Check each intermediate screen
+# through the same JS reader and span mapping as the exported player.
+test_v6_ordered_early_exit() {
+  command -v node >/dev/null || { skip "node is not installed"; return; }
+  local page="$(actor_dir)/ordered.html"
+  "$BACKMUX_TEST_BIN" detach --size 32 6 --name ordered -- python3 -c '
+import os
+os.write(1, b"\033[5;1Habc\033[1;1Hx\033[3;1H" + b"\r".join(bytes([c]) for c in b"|/-\\|/-\\|/-\\"))
+' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait ordered --exit --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --name ordered-view --size 80 10 -- "$BACKMUX_TEST_REAL_BIN" manager play ordered >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
+  # Right from pause selects 0.001×. Pause on an incomplete line.
+  "$BACKMUX_TEST_BIN" send ordered-view -k Home -k Right || return 1
+  "$BACKMUX_TEST_BIN" wait ordered-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send ordered-view ' ' || return 1
+  "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" peek ordered-view | grep -q '^ab *$' || return 1
+  "$BACKMUX_TEST_BIN" send ordered-view q || return 1
+  "$BACKMUX_TEST_BIN" manager export ordered html "$page" || return 1
+  node - "$page" "$LIBTH_WEB" <<'JS'
+const page = require('./tests/html_page.js')(process.argv[2], process.argv[3]);
+const seen = [];
+for (let i=0; i<=1024; i++) {
+    const {f, glyphs} = page.show(page.head.from + (page.head.to-page.head.from)*i/1024, i<1024);
+    const cell = (r,c=0) => glyphs[f.s[f.active][0][r*f.cols+c]] || ' ';
+    const s = [cell(4),cell(4,1),cell(4,2),cell(0),cell(2)].join('').trimEnd();
+    if (s && s !== seen.at(-1)) seen.push(s);
+}
+require('assert').deepStrictEqual(seen,['a','ab','abc','abcx',...[...'|/-\\'.repeat(3)].map(c=>'abcx'+c)]);
+JS
+}

@@ -30,6 +30,11 @@ def check_tools(client, *, control):
         result = client.request("tools/call", name="backmux_msg", arguments=args)
         assert result["error"]["code"] == -32602, result
         client.invalid(action="message.send", arguments=args)
+    for args in (dict(targets=[]), dict(targets=["a", "a"]), dict(targets=["a", " "]),
+                 dict(targets=["a", "--help"]), dict(targets=["a"], cc=["a"]),
+                 dict(targets=["a"], target="b"), dict(target="b", cc=["a"]),
+                 dict(targets=["a"], channel="bad channel")):
+        client.invalid(action="message.send", arguments=dict(text="test", **args))
     assert "invalid-task" not in cli("list", "all")
     for message_id in ("abc", "ABCDEF", "nogood"):
         client.invalid(action="message.received", arguments=dict(target="invalid-task", id=message_id))
@@ -86,6 +91,21 @@ def messages(client, broker):
     legacy = json.loads(client.tool("backmux_msg", target=broker, text="third task"))
     assert legacy["status"] in ("sent", "queued") and len(legacy["id"]) == 6
     assert cli("msg", "--received", legacy["id"], broker).endswith("\n\nthird task")
+
+    # Even if one target fails, the other recipients keep their receipts.
+    result = client.action("message.send", targets=["missing-receiver", broker], cc=[inbox],
+                           channel="picker", text="review", expect="error")["data"]
+    missing, sent, copied = result["deliveries"]
+    assert result["failed"] == 1 and missing["status"] == "failed", result
+    assert sent["process"] == broker and sent["role"] == "to", result
+    assert copied["role"] == "cc" and copied["status"] == "inbox", result
+    body = cli("msg", broker, "--received", sent["id"])
+    assert f"[#picker | To: missing-receiver, {broker} | Cc: {inbox}] review" in body, body
+    partial = json.loads(client.tool("backmux_msg", targets=[broker, "missing-receiver"], text="check"))
+    assert client.error and partial["failed"] == 1 and partial["deliveries"][0]["id"], partial
+    batch = json.loads(cli("msg", "--to", f"{broker},{inbox}", "--stdin", input="shared text\n"))
+    assert batch["failed"] == 0 and len(batch["deliveries"]) == 2, batch
+    assert cli("msg", broker, "--received", batch["deliveries"][0]["id"]).endswith("] shared text")
 
 
 def stopped_history(client, broker):

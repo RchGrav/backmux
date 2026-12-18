@@ -1,6 +1,6 @@
 # Backmux development handoff, December 14, 2026
 
-The current priority on `dev` is full alignment of the internal application programming interface (API). Defer broad interface and sandbox testing. Use focused checks for changed paths, unresolved defects and unknown behavior. Keep Monty, web services and remote orchestration as future consumers.
+The current priority on `dev` is full alignment of the internal application programming interface (API). Defer broad interface and sandbox testing. Use focused checks for changed paths, unresolved defects and unknown behavior. Monty now supports reads and selected caller-approved local requests. Web services and remote orchestration remain future consumers.
 
 Rich plans to complete the v6 recording format and export tools separately. Leave libth, playback, recording and export adapters to that branch until integration. Earlier playback tests covered particular fixtures. They do not establish v6 format or exporter completeness.
 
@@ -11,6 +11,59 @@ Read the [implementation log](../docs/backmux_implementation_and_verification_20
 At `5fa4b5a0`, direct local paths already covered process launch receipts, execution-bound waits, terminal transactions, process queries, saved layout reads and workspace transactions. Recording search already supported incremental refinement, exclusions, regions, bookmarks and reconstruction. Preserve the isolated launch worker and durable broker.
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
+
+### Task handoffs, December 17
+
+See [Follow a delegation](../docs/scripting.md#follow-a-delegation). The sender and recipient use the same private project event log.
+`tests/project_handoffs.py` exercises Monty submission, receipt recovery and a filtered wait. The simulated ACP harness calls its injected MCP server.
+The ACP record reader now uses the installed process source for boot identity.
+A test override previously affected production ACP reads while the native record writer ignored it.
+Use the production executable for the project suites. The MCP removal fixture needs the test build to inject an unlink failure.
+The inbox follows a process record. Each response identifies its participant. A terminal's ordinary messages remain separate.
+Monty reads the managed caller's messages. Selection and task responses require direct calls.
+`tests/project_requests.py` also checks a failed copy alongside a successful primary delivery.
+
+### Local request recovery, December 17
+
+See [Recover a local request](../docs/scripting.md#recover-a-local-request) and [Authorize a launch and wait](../docs/scripting.md#authorize-a-launch-and-wait).
+`api/requests.rs` shares local handlers with the CLI, interface, MCP and Monty. The parent binds the approved arguments before script execution.
+`tests/project_requests.py` covers concurrent launches, duplicate delivery, lost hosts, interrupted scripts and separate observers.
+A reservation with no receipt means the outcome is unknown. Remote recovery and resuming a mutation remain open.
+Use `request.read` for durable evidence. Keep `operation.read` for live progress on the original host.
+
+### Task participation and activity, December 17
+
+Read [Work on a shared project task](../docs/scripting.md#work-on-a-shared-project-task) for caller scopes, supported operations and gaps.
+The project history test now runs `tests/project_tasks.py` with isolated CLI, MCP and Monty clients.
+The process adapter reuses the message sender's ancestry scan. A socket peer or inherited label cannot establish task identity.
+`api/tasks/receipts.rs` binds the selection before background dispatch. The ACP prompt path binds its session segment while attached.
+Task search narrows local history to related sources. It does not establish per-line or per-turn authorship.
+The shared directory watcher moved from the file changes inbox to `events/directory.rs`.
+Keep exact evidence separate from source membership and reconcile effects before enabling scripted delivery or launch.
+
+### Embedded Monty client, December 17
+
+Read [Run a Monty script](../docs/scripting.md#run-a-monty-script) for working examples and scope.
+The host in `api/script` uses the caller's narrowed action catalog and existing operation callbacks.
+The isolated interpreter in `crates/backmux-app/src/script` has no application handles.
+The CLI, interface and MCP expose the same script actions. The local client also exposes process listing, observation and waits.
+Run `tests/test_project_history.sh` against the built binary. It checks CLI and MCP reads, restoration after worktree removal, recording expiry, changed caller scope and cancellation.
+Rust checkpoint tests cover tampering and changed permissions. Verify the submodule pin before running the recording tests.
+
+Remaining work includes portable discovery of permissions and results and reconciliation of delivery and launch receipts before enabling scripted mutations.
+The current checkpoint holds one read suspended by explicit request. It cannot recover an interrupted mutation.
+Local record access extends beyond project history membership. A session label alone cannot establish participant identity.
+
+### Project identity and shared history, December 17
+
+See the [scripting workflow](../docs/scripting.md) for the proposed sequence from project discovery to orchestration and native Monty.
+`project.current` and local history use the same checkout resolution. The portable ID and local history scope serve different purposes.
+`bm_project_scope` resolves membership for the native launcher. Process records retain `project_scope`.
+Local harness sessions acquire an association when Backmux discovers them. See the [membership limits](../docs/scripting.md#what-shares-history).
+
+Run `tests/test_project_history.sh` to check both clients, linked worktrees, broker working directories, removal, reconstruction and path reuse.
+The next proposal binds task participation to the host's caller and execution. Keep delegation receipts separate from task outcomes.
+Task selection, cross-project grants, script execution and per-run attribution for mixed recordings remain open.
 
 ### Project history update, December 17
 
