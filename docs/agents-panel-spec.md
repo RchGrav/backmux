@@ -14,6 +14,8 @@ Use the same floating window controls as Record Manager. Support moving, resizin
 Closing the panel must leave the agents running.
 
 - Select **Agents** to see the agents and their status.
+- Drag the title bar to move the panel. Click a visible pane to type there
+  while the panel stays open. Click the title bar to resume editing in the panel.
 - With an agent active, press `Ctrl-Space d` to review that agent's changes.
 - With another program active, use the same shortcut to review changes across agents.
 - Show new file activity on the bar even when the panel is closed and the agent has no visible pane.

@@ -19,7 +19,7 @@ struct comp_style;
 
 /* Zero is none, so a terminal starts with no panel open, pressed, or
  * holding the keyboard. */
-enum { PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
+enum { PANEL_AGENTS = -1, PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
 
 /* The bodies, under the title bar. The Window Panel: 3 by 3 windows, each
  * 2 by 2 quads of 2 rows by 7 columns, with a line between and around. The
@@ -35,7 +35,7 @@ enum { PANEL_NONE, PANEL_WINDOWS, PANEL_ZONES, PANEL_ZOOM, PANELS };
 struct mux_panels {
     struct float_win f[PANELS]; /* by panel; f[PANEL_NONE] is never open */
     int top;                    /* the panel drawn over the other: the one pressed last */
-    int keys;                   /* the panel with the keyboard (1-9 and Esc), or PANEL_NONE */
+    int keys;                   /* keyboard owner, including PANEL_AGENTS outside the map array */
     int held;                   /* the panel a held button was pressed on, or PANEL_NONE */
     bool chat_top; /* chat is drawn over the panels: it was pressed last */
     /* a drag from the Window Panel: a pane, or a whole window (zone * 9 + window) */
