@@ -468,6 +468,10 @@ void backmux_recorder_commit(struct backmux_recorder **rp) {
     struct backmux_recorder *r = *rp;
     if (!r) return;
     uint64_t now = record_now(r);
+    if (r->moves_until_ns) {
+        record_moves_end_read(r);
+        record_moves_settle(r, r->screen, now);
+    }
     bool idle = r->text.active ? !r->dirty_since : now >= r->settle_until_ns;
     if (idle) {
         if (th_publish_idle_time(r->w, now) != TH_OK) record_stop(rp);

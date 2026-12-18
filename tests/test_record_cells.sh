@@ -289,6 +289,15 @@ import os
 os.write(1, b"\033[5;1Habc\033[1;1Hx\033[3;1H" + b"\r".join(bytes([c]) for c in b"|/-\\|/-\\|/-\\"))
 ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait ordered --exit --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --name ordered-view --size 80 10 -- "$BACKMUX_TEST_REAL_BIN" manager play ordered >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
+  # Right from pause selects 0.001×. Pause on an incomplete line.
+  "$BACKMUX_TEST_BIN" send ordered-view -k Home -k Right || return 1
+  "$BACKMUX_TEST_BIN" wait ordered-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send ordered-view ' ' || return 1
+  "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" peek ordered-view | grep -q '^ab *$' || return 1
+  "$BACKMUX_TEST_BIN" send ordered-view q || return 1
   "$BACKMUX_TEST_BIN" manager export ordered html "$page" || return 1
   node - "$page" "$LIBTH_WEB" <<'JS'
 const page = require('./tests/html_page.js')(process.argv[2], process.argv[3]);

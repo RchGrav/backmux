@@ -21,6 +21,9 @@ def draw_frame(top_l, top_r, status):
         out.append(f"\033[{row};1H{ltxt}│{rtxt}")
     out.append(f"\033[12;1H──────────────────────────────────────────────────────────")
     out.append(f"\033[13;1HSTATUS: {status.ljust(48)}")
+    # Force the two halves through separate 4096-byte broker reads.
+    # NUL is ignored by the terminal and changes no visible cell.
+    out.insert(6, "\0" * 4096)
     sys.stdout.write("".join(out))
     sys.stdout.flush()
 
