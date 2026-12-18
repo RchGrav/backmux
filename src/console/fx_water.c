@@ -19,6 +19,8 @@ static uint8_t classify_cell(const struct backmux_cell *c) {
          (ch > 'Z' && ch < 'a') || ch > 'z')) || ch == 0x00B7u ||
         (ch >= 0x2010 && ch <= 0x2027))
         return 3;
+    if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    if (ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u') return 5;
     return 1;
 }
 
@@ -55,17 +57,21 @@ static void ocean_ledges(const struct fx *f, const struct bm_water *water, uint8
 
 void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *solid,
                    const struct backmux_snapshot *in) {
-    uint8_t *paths = solid + (size_t)f->rows * f->cols;
+    size_t n = (size_t)f->rows * f->cols;
+    uint8_t *paths = solid + n, *bypass = paths + n;
     bool draining = f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->outlet.flow > 0;
     for (size_t i = 0; i < (size_t)f->rows * f->cols; i++) {
         const struct backmux_cell *cell = &in->cells[i];
         paths[i] = bubble_path(cell->ch);
+        // Once submerged, keep the rule open as the vortex draws in
+        // air. Reclosing it over the funnel would cut off the discharge.
+        bypass[i] = draining && water->cover && i + 2 * f->cols < n &&
+                    fx_horizontal_rule(cell->ch) && (water->cover[i + 2 * f->cols] > 192 ||
+                    (bypass[i] && (water->cover[i] || water->cover[i + f->cols] || f->outlet.head > 0)));
         if (f->borders && f->borders[i])
             solid[i] = f->flow_mode == BM_FLOW_PANE ? 2 : 0;
         else if (f->ops == &fx_ocean_ops) solid[i] = 0;
-        else if (draining && fx_horizontal_rule(cell->ch) && water->cover &&
-                 (water->cover[i] || (i >= (size_t)f->cols && water->cover[i - f->cols] > 160)))
-            solid[i] = 0;
+        else if (bypass[i]) solid[i] = 0;
         else solid[i] = classify_cell(cell);
     }
     if (f->ops == &fx_ocean_ops) {

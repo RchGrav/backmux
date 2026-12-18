@@ -408,23 +408,8 @@ impl Pool {
                 }
                 let mut flow = (0.95 * self.flux[i] + 0.38 * pressure)
                     .clamp(-b.min(FULL - a), a.min(FULL - b));
-                // Spread water along a ledge. Only water above its lip
-                // can run off the end, regardless of the age of the film.
-                if y + 1 < h && !self.draining && self.drain_mode != DrainMode::Open
-                    && self.flow_mode != FlowMode::Porous
-                {
-                    let from = i + usize::from(flow < 0.);
-                    let to = i + usize::from(flow > 0.);
-                    if matches!(solid[(from + w) / 2], 1 | 3 | 4) {
-                        if solid[(to + w) / 2] == 0 {
-                            let excess = (self.depth[from] - 2.5).max(0.);
-                            flow = flow.clamp(-excess, excess);
-                        } else {
-                            let inertia = 1. + 0.55 * (a.max(b) - 2.).max(0.);
-                            flow = ((0.68 * self.flux[i] + 0.18 * pressure) / inertia)
-                                .clamp(-b.min(FULL - a), a.min(FULL - b));
-                        }
-                    }
+                if y + 1 < h {
+                    flow = self.ledge_flux(i, solid, flow, pressure);
                 }
                 self.flux[i] = flow;
             }

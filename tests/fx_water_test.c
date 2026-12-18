@@ -432,8 +432,17 @@ static void stacked_bars(struct backmux_snapshot in) {
         assert(!is_underwater_blue(settled.cells[3 * COLS + x].bg));
     }
     free(settled.cells);
+    struct bm_outlet outlet;
+    assert(fx_drain(f, 12, true, &outlet));
+    free(draw(f, in, 851).cells);
+    depth = fx_storm_depth(f, ROWS, COLS);
+    assert(depth);
+    float held = 0;
+    for (int x = 0; x < 2 * COLS; x++) held += depth[8 * COLS + x];
+    assert(held > 0.9f * 8 * COLS);
+    assert(fx_drain(f, 12, true, &outlet));
     fx_set_water_prefs(f, BM_FLOW_POROUS, BM_DRAIN_MANUAL, false);
-    for (int tick = 851; tick < 1000; tick++) free(draw(f, in, tick).cells);
+    for (int tick = 852; tick < 1000; tick++) free(draw(f, in, tick).cells);
     struct backmux_snapshot runoff = draw(f, in, 1000);
     int wet = 0;
     for (int x = 0; x < COLS; x++) {

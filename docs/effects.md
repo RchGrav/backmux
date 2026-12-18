@@ -105,8 +105,9 @@ Water can flow sideways and overflow immediately. After 60 simulation seconds,
 each retained dot has a chance to seep through once per simulation second.
 The chance is 30% on punctuation, 10% on ordinary text and 5% on bars.
 Through text bypasses the wait.
-An open drain bypasses the delay but limits seepage per half-column per step.
-The limit is 0.34 dots for small glyphs and 0.24 dots for other text and bars.
+Opening DRAIN lets individual drops pass through sooner. Water runs toward
+these openings. Vowels and punctuation release drops more often than
+consonants and solid bars. A pane wall stays closed.
 
 ## Shared surfaces and light
 

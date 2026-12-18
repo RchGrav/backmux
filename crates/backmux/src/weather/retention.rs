@@ -11,7 +11,49 @@ pub(super) struct Beads {
     material: u8,
 }
 
+pub(super) fn glyph(material: u8) -> bool {
+    matches!(material, 1 | 3..=5)
+}
+
 impl Pool {
+    // Let a bead grow before it detaches. A continuous leak of tiny
+    // fractions would draw a full column of dots below the same edge.
+    pub(super) fn ledge_flux(&self, i: usize, solid: &[u8], flow: f32, pressure: f32) -> f32 {
+        let from = i + usize::from(flow < 0.);
+        let to = i + usize::from(flow > 0.);
+        if !glyph(solid[(from + self.w) / 2]) || self.flow_mode == FlowMode::Porous {
+            return flow;
+        }
+        if solid[(to + self.w) / 2] == 0 {
+            let excess = self.depth[from] - 2.3;
+            return if excess < 0.30 {
+                0.
+            } else {
+                flow.clamp(-excess, excess)
+            };
+        }
+        let (a, b) = (self.depth[i], self.depth[i + 1]);
+        let inertia = 1. + 0.35 * (a.max(b) - 2.).max(0.);
+        ((0.68 * self.flux[i] + 0.18 * pressure) / inertia).clamp(-b.min(FULL - a), a.min(FULL - b))
+    }
+
+    fn drain_drip(&mut self, material: u8) -> f32 {
+        // One opening per successful trial. Adjacent water runs
+        // toward the emptied space, preferentially feeding vowels
+        // and punctuation. Even uninterrupted rules eventually dry.
+        let chance = match material {
+            3 => 100,
+            5 => 75,
+            4 => 14,
+            _ => 30,
+        };
+        if self.next_rand() % 1000 < chance {
+            1.
+        } else {
+            0.
+        }
+    }
+
     fn retained_drip(&mut self, slot: usize, material: u8, depth: f32, room: f32) -> f32 {
         let percent = match material {
             3 => 30,
@@ -71,14 +113,14 @@ impl Pool {
                     continue;
                 }
                 head += d;
-                if !matches!(s, 1 | 3 | 4) {
+                if !glyph(s) {
                     self.wet_steps[slot] = Beads::default();
                     continue;
                 }
                 let pressure = head;
                 head = 0.;
                 let mut row = y + 2;
-                while row < h && matches!(solid[(row * w + x) / 2], 1 | 3 | 4) {
+                while row < h && glyph(solid[(row * w + x) / 2]) {
                     row += 1;
                 }
                 let dst = row * w + x;
@@ -90,8 +132,7 @@ impl Pool {
                 let seep = if drain || porous {
                     self.wet_steps[slot] = Beads::default();
                     let rate = match (drain, s) {
-                        (true, 3) => 0.34,
-                        (true, _) => 0.24,
+                        (true, _) => self.drain_drip(s),
                         (_, 3) => 0.22 + 0.015 * pressure,
                         _ => 0.08 + 0.012 * pressure,
                     };
@@ -103,8 +144,7 @@ impl Pool {
                     continue;
                 }
                 self.depth[src] -= seep;
-                if !drain
-                    && row + 1 < h
+                if row + 1 < h
                     && solid[(dst + w) / 2] == 0
                     && self.depth[dst] < 0.15
                     && self.depth[dst + w] < 0.25
@@ -147,5 +187,26 @@ mod tests {
             assert!((drops * 100).abs_diff(N * percent) < 2 * N);
             assert!((0..N).any(|slot| pool.retained_drip(slot, material, 1., FULL) > 0.));
         }
+    }
+
+    #[test]
+    fn slow_overflow_releases_separated_drops_from_the_lip() {
+        let mut p = Pool::default();
+        let mut mask = [0; 16 * 20];
+        mask[2 * 16..2 * 16 + 6].fill(1);
+        p.step(32, 20, &mask);
+        p.first = 1;
+        p.depth[32..44].fill(2.5);
+        let mut releases = 0;
+        for _ in 0..480 {
+            p.depth[32] += 0.02;
+            p.step(32, 20, &mask);
+            releases += p.parcels.iter().filter(|drop| drop.age == 1).count();
+        }
+        assert!(
+            (6..=24).contains(&releases),
+            "{releases} releases for 9.6 dots"
+        );
+        assert!((p.volume() - 39.6).abs() < 0.001);
     }
 }

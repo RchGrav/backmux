@@ -100,12 +100,17 @@ fn fresh_text_ledge_holds_shallow_water_until_draining() {
         pool.step(20, 4, &solid);
     }
     assert_eq!(pool.depth[40..].iter().sum::<f32>(), 0.);
-    pool.draining = true;
-    pool.step(20, 4, &solid);
-    let first_step = pool.depth[40..].iter().sum::<f32>();
-    assert!(first_step > 2. && first_step < 6., "drain-only seep: {first_step}");
-    pool.step(20, 4, &solid);
-    assert!((pool.depth[40..].iter().sum::<f32>() - first_step).abs() < 0.01);
+    for _ in 0..32 {
+        pool.draining = true;
+        pool.step(20, 4, &solid);
+        assert!((stored(&pool) - 40.).abs() < 0.001);
+    }
+    let remaining = pool.depth[..20].iter().sum::<f32>();
+    assert!((2.0..38.).contains(&remaining));
+    for _ in 0..60 {
+        pool.step(20, 4, &solid);
+    }
+    assert!((pool.depth[..20].iter().sum::<f32>() - remaining).abs() < 0.01);
 }
 
 #[test]

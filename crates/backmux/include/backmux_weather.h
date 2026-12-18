@@ -104,7 +104,7 @@ void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool lif
                        float light, float rain);
 double bm_pool_absorbed(const struct bm_pool *);
 /* The solver borrows and updates the obstacle mask before each step.
- * 0 open, 1 text, 2 layout wall, 3 punctuation, 4 reversed or box glyph. */
+ * 0 open, 1 text, 2 layout wall, 3 punctuation, 4 reversed or box glyph, 5 vowel. */
 void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count,
                       int view_x, int view_y);
 void bm_pool_free(struct bm_pool *);

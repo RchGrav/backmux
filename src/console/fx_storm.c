@@ -106,8 +106,10 @@ static float cloud_rows(const struct fx *f) {
 static int cloud_alloc(struct storm *s, int rows, int cols) {
     s->pw = cols > 1 ? (cols + 1) / 2 : 1;
     size_t n = (size_t)s->pw * CLOUD_MAX * sizeof(*s->layers);
-    uint8_t *solid = realloc(s->solid, (size_t)rows * cols * 2);
+    uint8_t *solid = realloc(s->solid, (size_t)rows * cols * 3);
     if (!solid) return -1;
+    // Obstacles, bubble paths and submerged rules bypassed by the drain.
+    memset(solid + (size_t)rows * cols * 2, 0, (size_t)rows * cols);
     s->solid = solid;
     s->water = (struct bm_water){0};
     size_t sky = (size_t)s->pw * rows * sizeof(float);

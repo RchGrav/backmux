@@ -110,7 +110,10 @@ mod tests {
         };
         assert_eq!(through(3, false, 90), 0.);
         assert_eq!(through(1, false, 90), 0.);
-        assert!((1.0..24.).contains(&through(1, true, 1)));
-        assert!(through(3, true, 1) > through(1, true, 1));
+        let letters = through(1, true, 16);
+        assert!((0.0..24.).contains(&letters));
+        assert!(through(3, true, 16) > letters);
+        assert!(through(5, true, 16) > letters);
+        assert!(through(4, true, 16) < letters);
     }
 }

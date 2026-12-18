@@ -22,7 +22,7 @@ pub(super) struct Parcel {
     pub vx: f32,
     pub vy: f32,
     pub volume: f32,
-    age: u8,
+    pub(super) age: u8,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -515,7 +515,7 @@ impl Pool {
             let d = self.depth[ci];
             let surf_y = (cur_iy * 4) as f32 + (FULL - d.min(FULL));
             let submerged = cur_iy > 0 && self.depth[ci - w] >= 0.1;
-            let passage = matches!(solid[ci / 2], 1 | 3)
+            let passage = matches!(solid[ci / 2], 1 | 3 | 5)
                 && paths.get(ci / 2) == Some(&3)
                 && (submerged || cur_iy + 1 < h && self.depth[ci + w] > 0.1);
             let ceiling = cur_iy > 0 && solid[(ci - w) / 2] != 0;
