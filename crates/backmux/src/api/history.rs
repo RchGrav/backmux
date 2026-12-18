@@ -52,6 +52,12 @@ impl Runner<'_> {
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .ok_or_else(|| err("Cannot resolve the working directory."))?;
+        if name == "project.current" {
+            let project = crate::project::Project::resolve(&cwd)
+                .ok_or_else(|| err("Cannot resolve the project folder."))?;
+            let info = project.describe().map_err(|s| Reply::fail("invalid_project", s, "project"))?;
+            return Ok(Reply::ok(json!(info)));
+        }
         let cancel = CancelPipe::new().map_err(|_| err("Cannot create a history request."))?;
         if let Some(op) = self.operation {
             let flag = cancel.clone();
