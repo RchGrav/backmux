@@ -180,8 +180,8 @@ static void advance(struct fx *f, const struct backmux_snapshot *in, int64_t now
 }
 
 int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,
-                  const struct fx *world, struct backmux_snapshot *out, int64_t now) {
-    f->pool_depth = fx_storm_depth(world, sky->rows, sky->cols);
+                  const float *depth, struct backmux_snapshot *out, int64_t now) {
+    f->pool_depth = depth;
     struct backmux_snapshot base = *terminal;
     if (base.rows > sky->rows) base.rows = sky->rows;
     f->world = true;

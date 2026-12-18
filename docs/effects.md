@@ -32,6 +32,8 @@ The limit is 0.34 dots for small glyphs and 0.24 dots for other text and bars.
 
 The active zone draws weather and its screen effect across the workspace.
 Pane controls, the bottom bar and floating windows stay accessible.
+Active pane adds a separate effect in one pane. A pane storm has its own pool.
+The drain button controls the visible storms together.
 A preview uses the active pane. Attach, detach, close and TUI transitions run once.
 Ripple rests between keystrokes. Sand responds to pointer reports that the console
 already receives, including clicks and drags.

@@ -30,6 +30,7 @@ enum mux_fx_role {
     MUX_FX_CLOSE,
     MUX_FX_TUI,
     MUX_FX_SCENE,
+    MUX_FX_PANE,
     MUX_FX_PREVIEW,
     MUX_FX_WEATHER, /* the weather's rain, lightning and puddles (mux_fx_weather.c) */
 };
@@ -72,6 +73,8 @@ struct mux_fx {
     struct mux_fx_zone zones[MUX_ZONES];
     struct mux_fx_slot *slots, *world, *scene; /* borrowed from the active zone */
     struct mux_fx_slot screen;
+    float *depth;
+    size_t depth_capacity;
 
     /* Visual hold flags (never delay end/kill delivery). */
     bool detach_ready;
@@ -160,6 +163,8 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save);
 bool mux_fx_has_storm(const struct mux *m);
 bool mux_fx_drain(struct mux *m, int left, bool toggle);
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]);
+int mux_fx_active_pane_kind(const struct mux *m);
+void mux_fx_start_pane_effect(struct mux *m, int kind);
 void mux_fx_start_scene(struct mux *m, int kind);
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind);
 void mux_fx_stop_all(struct mux *m);

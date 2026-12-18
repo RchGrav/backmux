@@ -242,7 +242,7 @@ static void sand_through_weather(struct backmux_snapshot in) {
     bool sunk = false;
     for (int tick = 1; tick <= 120; tick++) {
         struct backmux_snapshot out;
-        assert(fx_draw_layer(sand, &sky, &in, world, &out, tick * FX_STEP_MS) == 0);
+        assert(fx_draw_layer(sand, &sky, &in, fx_storm_depth(world, ROWS, COLS), &out, tick * FX_STEP_MS) == 0);
         for (int x = 0; x < 12; x++) {
             int i = (ROWS - 1) * COLS + x;
             sunk |= out.cells[i].ch > 0x2800 && out.cells[i].ch != sky.cells[i].ch;

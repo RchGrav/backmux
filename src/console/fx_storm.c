@@ -514,14 +514,14 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
 
 bool fx_drain(struct fx *f, int left, bool toggle, struct bm_outlet *state) {
     if (!f || !f->begun || f->ops != &fx_storm_ops) return false;
-    if (left < 1) left = 1;
+    if (toggle && left < 1) left = 1;
     struct storm *s = f->st;
     bool has = bm_pool_has_water(s->pool);
     if (!f->outlet.left && !has && f->drain_mode == BM_DRAIN_MANUAL) return false;
     if (toggle) {
         if (f->outlet.left) f->outlet = (struct bm_outlet){0};
         else f->outlet.left = left;
-    } else if (f->outlet.left) {
+    } else if (left > 0 && f->outlet.left) {
         /* Keep an active drain open even when bar layout shifts the button column. */
         f->outlet.left = left;
     }

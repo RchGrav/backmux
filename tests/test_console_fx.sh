@@ -268,10 +268,14 @@ seq=$("$BM" send drainhost --seq --mouse drag,28,12)
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
 "$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right Right Right Right'
 "$BM" wait drainhost --regex 'Screen effect +sun' --timeout 5000 || fail "Sun did not start"
+# Add a separate effect to the left pane. Keep the screen selection.
+"$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right Right'
+"$BM" wait drainhost --regex 'Active pane +fog' --timeout 5000 || fail "Pane fog did not start"
 "$BM" send drainhost -k Escape
 "$BM" send drainhost --mouse click,90,12
 seq=$("$BM" send drainhost --seq -k C-Space e)
 "$BM" wait drainhost --since "$seq" --regex 'Screen effect +sun' --timeout 5000 || fail "Focus changed the effect"
+"$BM" wait drainhost --regex 'Active pane +Off' --timeout 3000 || fail "Fog followed focus"
 "$BM" send drainhost -k Escape
 if [ -n "$split_pane" ]; then
   "$BM" end "$split_pane" >/dev/null || fail "end split_pane failed"

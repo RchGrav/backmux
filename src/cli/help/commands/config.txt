@@ -188,7 +188,7 @@ with status 1 and describes the default.
   fx on|off
     Whether special console visual effects are enabled (off when unset).
     Ctrl-Space e opens the Effects menu to toggle fx, its triggers,
-    screen effects, and previews.
+    screen and pane effects, and previews.
 
   fx-speed 20..500
     Set animation speed as a percentage from 20 to 500 (default 100).

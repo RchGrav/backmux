@@ -48,6 +48,53 @@ bool mux_fx_capture_rect(struct mux *m, bool scoped, int r0, int c0, int rows, i
     return ok;
 }
 
+/* Only overlapping simulations need a depth copy. Keep one scratch
+ * buffer for the sequential pane crops and the combined screen surface. */
+static float *depth_buffer(struct mux_fx *f, size_t n) {
+    if (n > f->depth_capacity) {
+        float *buf = realloc(f->depth, n * sizeof(*buf));
+        if (!buf) return NULL;
+        f->depth = buf;
+        f->depth_capacity = n;
+    }
+    return f->depth;
+}
+
+static const float *layer_depth(struct mux *m, bool local, int r, int c, int rows, int cols) {
+    struct mux_fx *f = m->fx;
+    const float *water = fx_storm_depth(f->world->fx, m->arows, m->tcols);
+    size_t n = (size_t)rows * cols * 2;
+    if (local) {
+        if (!water || r < 0 || c < 0 || r + rows > m->arows || c + cols > m->tcols) return NULL;
+        float *buf = depth_buffer(f, n);
+        if (!buf) return NULL;
+        for (int y = 0; y < rows; y++)
+            memcpy(buf + 2 * y * cols, water + 2 * ((y + r) * m->tcols + c), 2 * cols * sizeof(*buf));
+        return buf;
+    }
+    float *buf = NULL;
+    for (int k = 0; k < MUX_FX_SLOTS; k++) {
+        const struct mux_fx_slot *s = &f->slots[k];
+        if (s->role != MUX_FX_PANE || s->kind != FX_STORM) continue;
+        struct pane *p = find_pane_by_id(m, s->pane_id);
+        if (!p || p->row < 0 || p->col < 0 || p->row + p->rows > rows || p->col + p->cols > cols) continue;
+        const float *pool = fx_storm_depth(s->fx, p->rows, p->cols);
+        if (!pool) continue;
+        if (!buf) {
+            buf = depth_buffer(f, n);
+            if (!buf) return water;
+            if (water) memcpy(buf, water, n * sizeof(*buf));
+            else memset(buf, 0, n * sizeof(*buf));
+        }
+        for (int y = 0; y < p->rows; y++) {
+            float *dst = buf + 2 * ((p->row + y) * cols + p->col);
+            for (int x = 0; x < 2 * p->cols; x++, pool++)
+                if (*pool > dst[x]) dst[x] = *pool;
+        }
+    }
+    return buf ? buf : water;
+}
+
 /* frame is the frame as composed before any effect of this pass drew:
  * panes do not overlap, so one copy serves every pane's effect. */
 static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct comp_want *want,
@@ -57,6 +104,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     struct backmux_snapshot sub_live = {0}, out;
     struct backmux_snapshot full_live = *frame;
     int r0 = 0, c0 = 0, rows = full_live.rows, cols = full_live.cols;
+    bool local = s->role == MUX_FX_PANE;
     bool world = s == f->world || s == f->scene;
     struct bm_divider lines[MUX_VIEW_CELLS];
     if (scoped) {
@@ -98,7 +146,29 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         return;
     }
     const struct backmux_snapshot *live = scoped && !world ? &sub_live : &full_live;
-    fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain, f->fx_life && !terminal);
+    struct backmux_snapshot original = {0};
+    if (local) {
+        struct bm_sky sky = f->sky;
+        if (s->kind == FX_STORM || f->world->role == MUX_FX_SCENE) sky.thunder = 1;
+        fx_set_sky(s->fx, sky, NULL, 0);
+        if (terminal) {
+            if (!crop_snap(terminal, r0, c0, rows, cols, &original)) {
+                free(sub_live.cells);
+                mux_fx_slot_clear(s);
+                return;
+            }
+            // A local storm obscures clear-sky stars and wildlife. Retain
+            // the shared water beneath it and leave the terminal untouched.
+            if (s->kind == FX_STORM && f->world->role == MUX_FX_WEATHER && !sky.rain) {
+                const float *pool = layer_depth(m, true, r0, c0, rows, cols);
+                for (size_t i = 0; i < (size_t)rows * cols; i++)
+                    if (!pool || (!pool[2 * i] && !pool[2 * i + 1])) sub_live.cells[i] = original.cells[i];
+            }
+            terminal = &original;
+        }
+    }
+    fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain,
+                       f->fx_life && (!f->world->fx || !terminal || s->kind == FX_STORM));
     int64_t vnow = mux_fx_virt_now(s, m->now);
     enum fx_phase before = fx_phase(s->fx);
     const struct backmux_snapshot *in = live, *under = NULL;
@@ -110,8 +180,10 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             under = (!scoped && f->close_hold) || s->kind == FX_CRT_OFF ? NULL : live;
         }
     }
-    int rc = terminal ? fx_draw_layer(s->fx, in, terminal, f->world->fx, &out, vnow)
+    const float *depth = terminal && s->kind != FX_STORM ? layer_depth(m, local, r0, c0, rows, cols) : NULL;
+    int rc = terminal ? fx_draw_layer(s->fx, in, terminal, depth, &out, vnow)
                       : fx_draw(s->fx, in, under, &out, vnow);
+    free(original.cells);
     if (rc != 0) {
         bool was_detach = !scoped && s->role == MUX_FX_DETACH;
         mux_fx_slot_clear(s);
@@ -131,16 +203,16 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         return;
     }
     /* Keep pane names, controls and split handles legible above the scene. */
-    if (world) {
+    if (world || local) {
         bool selecting = mux_selecting(m);
-        const uint8_t *border = m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL;
+        const uint8_t *border = world && m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL;
         if (selecting || border)
             for (size_t i = 0; i < (size_t)rows * cols; i++)
                 if ((border && border[i]) || (selecting && (live->cells[i].attrs & BACKMUX_ATTR_REVERSE)))
                     out.cells[i] = live->cells[i];
-        if (want->cursor_visible && (unsigned)want->cursor_row < (unsigned)rows &&
-            (unsigned)want->cursor_col < (unsigned)cols) {
-            size_t i = (size_t)want->cursor_row * cols + want->cursor_col;
+        int cy = want->cursor_row - r0, cx = want->cursor_col - c0;
+        if (want->cursor_visible && (unsigned)cy < (unsigned)rows && (unsigned)cx < (unsigned)cols) {
+            size_t i = (size_t)cy * cols + cx;
             out.cells[i] = live->cells[i];
         }
     }
@@ -185,8 +257,18 @@ void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
     /* Each persistent layer sees the entire workspace, including during
      * a selection. Copying still reads the pane's unmodified snapshot. */
     struct backmux_snapshot terminal = {0};
-    if (f->world->fx && take_or_clear(m, f->world, 1, true, &terminal))
-        apply_slot(m, f->world, true, want, &terminal, NULL);
+    bool local = false;
+    for (int i = 0; i < MUX_FX_SLOTS; i++) local |= f->slots[i].role == MUX_FX_PANE;
+    if ((f->world->fx || local) && !take_or_clear(m, f->slots, MUX_FX_TOTAL, true, &terminal)) return;
+    if (f->world->fx) apply_slot(m, f->world, true, want, &terminal, NULL);
+    if (local) {
+        const struct backmux_snapshot *back = &terminal;
+        if (f->world->fx && take_or_clear(m, f->slots, MUX_FX_SLOTS, true, &frame)) back = &frame;
+        for (int i = 0; i < MUX_FX_SLOTS; i++)
+            if (f->slots[i].role == MUX_FX_PANE)
+                apply_slot(m, &f->slots[i], true, want, back, back == &terminal ? NULL : &terminal);
+        if (back == &frame) free(frame.cells);
+    }
     if (f->scene->fx && !mux_fx_shared_sun(f) && take_or_clear(m, f->scene, 1, true, &frame)) {
         apply_slot(m, f->scene, true, want, &frame, terminal.cells ? &terminal : NULL);
         free(frame.cells);
@@ -194,10 +276,10 @@ void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
     free(terminal.cells);
     if (mux_sliding(m) || mux_selecting(m)) return;
     bool any = false;
-    for (int i = 0; i < MUX_FX_WORLD_SLOT; i++) any |= f->slots[i].fx != NULL;
+    for (int i = 0; i < MUX_FX_WORLD_SLOT; i++) any |= f->slots[i].fx && f->slots[i].role != MUX_FX_PANE;
     if (!any || !take_or_clear(m, f->slots, MUX_FX_WORLD_SLOT, true, &frame)) return;
     for (int i = 0; i < MUX_FX_WORLD_SLOT; i++)
-        if (f->slots[i].fx) apply_slot(m, &f->slots[i], true, want, &frame, NULL);
+        if (f->slots[i].fx && f->slots[i].role != MUX_FX_PANE) apply_slot(m, &f->slots[i], true, want, &frame, NULL);
     free(frame.cells);
 }
 

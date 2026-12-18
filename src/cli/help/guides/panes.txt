@@ -209,6 +209,7 @@ to select a row. Use Left and Right to change the setting.
 
   Screen effect Choose ripple, storm, fog, breeze, snow, sand, sun,
                 flock or Off.
+  Active pane   Choose an effect for just the focused pane.
   Water flow    Choose Across panes, Per pane or Through text.
   Drain         Choose Manual, Auto-level or Open.
   Inhabitants   Toggle fish, ducks, birds, bats and fireflies.

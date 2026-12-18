@@ -392,8 +392,6 @@ void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level
 void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct backmux_snapshot *in,
                     struct backmux_snapshot *out, const uint8_t *cover, float fade);
 struct bm_water;
-/* Borrow until the next storm update. A resize can precede that update. */
-const float *fx_storm_depth(const struct fx *f, int rows, int cols);
 void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill);
 void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
                     struct backmux_snapshot *out, const float *glow, float flash, float fade);
