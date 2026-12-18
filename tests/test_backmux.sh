@@ -7080,6 +7080,7 @@ run_test "export: the clip from the keyboard: Space switches the end, Up and Dow
 run_test "exec works in sh, leaves no hook in the shell's environment, and refuses a line that holds text" test_exec_leaves_no_hook
 run_test "exec passes input larger than a pipe, and keys a foreground program reads do not mark the shell's line" test_exec_big_input_and_foreground_keys
 run_test "a terminal opened with Ctrl-Space Enter inherits none of the terminal's temporary files" test_new_terminal_inherits_no_workspace_file
+run_test "wheel and Shift-PgUp open history in the focused pane" test_scroll_focus
 run_test "the scrollback: Shift-PgUp shows a pane's text reflowed, the wheel scrolls it" test_scrollback_of_a_pane
 run_test "primary screen history stays in the application during live and recorded playback" test_primary_scrollback_wheel
 run_test "the prompt scrolls away with terminal history" test_terminal_owned_prompt_scrollback

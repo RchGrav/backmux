@@ -237,11 +237,13 @@ static void opened(struct mux *m) {
 /* rows_up < 0 is a page. */
 void mux_scroll_enter(struct mux *m, int rows_up) {
     struct pane *p = m->active;
-    if (!p || m->scroll || mux_play_on(m, p)) return;
+    if (!p || mux_scroll_on(m, p) || mux_play_on(m, p)) return;
     if (p->interface) {
         mux_pane_send(p, "\033[5~", 4);
         return;
     }
+    /* Transfer the history view only when another pane requests it. */
+    if (m->scroll) mux_scroll_leave(m);
     struct mux_scroll *s = calloc(1, sizeof(*s));
     if (!s) return;
     s->pane = p;
@@ -425,7 +427,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
  * asked for the mouse, or Shift is held, or the pane is scrolled back. */
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up) {
     if (p != m->active) return false;
-    if (!m->scroll) {
+    if (!mux_scroll_on(m, p)) {
         /* The interface keeps its own transcript. Forward wheel events
          * without enabling mouse capture, so dragging still selects text. */
         if (p->interface) {

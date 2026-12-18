@@ -219,7 +219,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         mux_prompt_key(m, k, n);
     } else if (m->fl != FL_NONE) {
         mux_floater_key(m, k, n);
-    } else if (mux_changes_open(m)) {
+    } else if (m->pn.keys == PANEL_AGENTS) {
         mux_changes_key(m, k, n);
     } else if (m->mode != MODE_NONE && mux_mode_key(m, k, n)) {
         /* the arrows select or move: this was one of their keys */
@@ -283,7 +283,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
 static bool codex_paste(struct mux *m) {
     struct pane *p = m->active;
     if (!p || !p->visible || p->machine[0] || m->prompt != PROMPT_NONE || m->fl != FL_NONE ||
-        m->help || m->pn.menu.on || mux_changes_open(m) || m->copying.pane ||
+        m->help || m->pn.menu.on || m->pn.keys == PANEL_AGENTS || m->copying.pane ||
         mux_play_on(m, p) || mux_scroll_on(m, p) || (m->chat && chat_has_keyboard(m->chat))) return false;
     struct backmux_screen_modes modes;
     backmux_screen_modes(p->scr, &modes);
@@ -457,7 +457,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             /* Only the local editor needs whole characters. A pane's raw
              * input may be binary and must be forwarded immediately. */
             if (m->fl != FL_NONE || m->prompt != PROMPT_NONE || m->pn.choice.owner ||
-                (m->chat && chat_has_keyboard(m->chat))) {
+                m->pn.keys == PANEL_AGENTS || (m->chat && chat_has_keyboard(m->chat))) {
                 m->esc_len = total - i;
                 memcpy(m->esc, all + i, m->esc_len);
                 break;

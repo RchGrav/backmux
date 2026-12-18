@@ -60,12 +60,27 @@ bool mux_changes_open(const struct mux *m) {
     return m && m->changes && m->changes_win.open && bm_changes_bar(m->changes).open;
 }
 
-void mux_changes_hide(struct mux *m) {
-    if (!m) return;
+static void focus_changes(struct mux *m, bool focus) {
+    if (focus) {
+        m->pn.keys = PANEL_AGENTS;
+        if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    } else if (m->pn.keys == PANEL_AGENTS) {
+        m->pn.keys = PANEL_NONE;
+    } else return;
+    m->dirty = true;
+}
+
+static void close_window(struct mux *m) {
+    focus_changes(m, false);
     m->changes_win.open = false;
     m->changes_win.grab = FW_NONE;
-    if (m->changes) bm_changes_hide(m->changes);
     m->dirty = true;
+}
+
+void mux_changes_hide(struct mux *m) {
+    if (!m) return;
+    close_window(m);
+    if (m->changes) bm_changes_hide(m->changes);
 }
 
 static void open_panel_tab(struct mux *m, bool open_agents) {
@@ -75,12 +90,9 @@ static void open_panel_tab(struct mux *m, bool open_agents) {
     const char *active_broker = (m->active && m->active->broker[0]) ? m->active->broker : NULL;
     m->fl = FL_NONE;
     m->help = false;
-    if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
     bm_changes_toggle_tab(m->changes, active_broker, open_agents ? 1 : 0);
     if (!bm_changes_bar(m->changes).open) {
-        m->changes_win.open = false;
-        m->changes_win.grab = FW_NONE;
-        m->dirty = true;
+        close_window(m);
         return;
     }
     int w = 80, h = 22;
@@ -91,7 +103,7 @@ static void open_panel_tab(struct mux *m, bool open_agents) {
     if (y < 0) y = 0;
     float_open(&m->changes_win, x, y, w, h);
     float_fit(&m->changes_win, w, h, m->arows, m->tcols);
-    m->dirty = true;
+    focus_changes(m, true);
 }
 
 void mux_changes_toggle(struct mux *m) {
@@ -162,8 +174,7 @@ static void apply_outcome(struct mux *m, struct bm_changes_outcome out) {
         if (out.notice && out.notice[0]) mux_notice(m, "%s", out.notice);
         m->dirty = true;
     } else if (out.kind == BM_CHANGES_EDIT) {
-        m->changes_win.open = false;
-        m->changes_win.grab = FW_NONE;
+        close_window(m);
         launch_editor_pane(m, &out);
         m->dirty = true;
     } else if (out.kind == BM_CHANGES_REDRAW) {
@@ -179,9 +190,15 @@ void mux_changes_key(struct mux *m, const unsigned char *k, size_t n) {
 }
 
 bool mux_changes_mouse(struct mux *m, int b, int row, int col, bool release) {
-    if (!mux_changes_open(m)) return false;
+    if (m->fl != FL_NONE || !mux_changes_open(m)) return false;
+    if (m->changes_win.grab == FW_NONE &&
+        (m->pn.held != PANEL_NONE || (m->chat && chat_dragging(m->chat)) ||
+         (mux_selecting(m) && (release || (b & 32))))) return false;
     /* Let bottom-bar clicks pass through unless dragging the window's title bar. */
     if (m->changes_win.grab == FW_NONE && mux_bar_on(m) && row == m->trows - 1) return false;
+
+    if (!release && (b & 99) == 0)
+        focus_changes(m, float_part_at(&m->changes_win, row, col) != FP_NONE);
 
     enum float_event fe = float_pointer(&m->changes_win, b, row, col, release, m->arows, m->tcols);
     if (fe == FE_CLOSED) {
@@ -212,7 +229,8 @@ void mux_changes_draw(struct mux *m, struct comp_want *want) {
     int body_rows = f->h > 1 ? f->h - 1 : 1;
     struct bm_changes_frame frame = bm_changes_render(m->changes, body_rows, f->w);
 
-    float_draw_title(f, m->comp, frame.title ? frame.title : "Agents", true);
+    bool focused = m->pn.keys == PANEL_AGENTS;
+    float_draw_title(f, m->comp, frame.title ? frame.title : "Agents", focused);
     for (int r = 0; r < body_rows; r++) {
         comp_fill(m->comp, f->y + 1 + r, f->x, f->w, &ST_BOX);
     }
@@ -235,5 +253,6 @@ void mux_changes_draw(struct mux *m, struct comp_want *want) {
         int put = comp_text(m->comp, f->y + 1 + r, f->x + col_off, f->w - col_off, sp->text, sp->len, st);
         col_off += put;
     }
-    want->cursor_visible = false;
+    if (focused || float_part_at(f, want->cursor_row, want->cursor_col) != FP_NONE)
+        want->cursor_visible = false;
 }

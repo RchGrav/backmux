@@ -410,3 +410,23 @@ test_archive_viewer_searches_both_ends() {
   "$BACKMUX_TEST_BIN" wait raw-viewer --match 'No matching lines' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send raw-viewer -k Escape
 }
+
+test_scroll_focus() {
+  local b="$BACKMUX_TEST_BIN"
+  "$b" detach --name left --size 100 18 -- sh -c 'read x; seq -f LEFT%03g 60; exec cat' >/dev/null || return 1
+  "$b" detach --name right --size 50 16 -- sh -c 'read x; seq -f RIGHT%03g 60; exec cat' >/dev/null || return 1
+  start_term term left 100 18 || return 1
+  add_pane term RIGHT || return 1
+  "$b" send left --enter || return 1
+  "$b" send right --enter || return 1
+  "$b" wait term --regex 'LEFT060.*RIGHT060' --timeout 5000 || { "$b" peek term --ruler; return 1; }
+  "$b" send term --mouse click,10,4 --mouse scroll-up,10,4 || return 1
+  "$b" wait term --match LEFT043 --timeout 3000 || { "$b" peek term --ruler; return 1; }
+  "$b" send term --mouse click,75,4 --mouse scroll-up,75,4 || return 1
+  "$b" wait term --match RIGHT043 --timeout 3000 || { "$b" peek term --ruler; return 1; }
+  out_has LEFT060 "$b" peek term || return 1
+  "$b" send term --mouse click,10,4 -k S-PageUp -k Home || return 1
+  "$b" wait term --match LEFT001 --timeout 3000 || { "$b" peek term --ruler; return 1; }
+  out_has RIGHT060 "$b" peek term || return 1
+  "$b" end term left right >/dev/null 2>&1 || true
+}

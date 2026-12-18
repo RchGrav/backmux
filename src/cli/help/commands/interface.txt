@@ -104,7 +104,9 @@ Agent, configuration, and process selectors
   In the resume selector, typing filters the sessions.
 
 Agents panel
-  Press Ctrl-Space A to open Agents. Click a row to select it.
+  Press Ctrl-Space A to open Agents. Drag the title bar to move the panel.
+  Click a visible pane to type there while Agents stays open. Click the
+  title bar to return to Agents, or click a row to select it.
   Press e on a running agent to copy its launch settings into a profile.
   Press s to save without launching. Esc cancels the edit.
   Profiles store the harness, connection, working folder and launch policy.

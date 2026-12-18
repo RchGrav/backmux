@@ -48,6 +48,16 @@ global_is() { test "$("$bm" config get default-agent)" = "$1"; }
 "$bm" config set default-agent antigravity-acp
 "$bm" detach --name host --size 120 40 -- "$bm" shell --name starter /bin/sh
 expect starter
+send -k C-Space A
+expect 'Global agent antigravity-acp'
+# Move Agents, click the exposed shell, then move the pointer back over
+# the panel. Only a click should return the keyboard to Agents.
+send --mouse press,20,4 --mouse drag,28,7 --mouse release,28,7
+send --mouse click,4,2 --mouse move,30,12
+send 'echo focus-$((40+2))' -k Enter
+expect 'focus-42'
+expect 'Global agent antigravity-acp'
+send --mouse click,28,7 -k Escape
 send -k C-Space /
 expect 'idle · controller'
 send -k C-Space w
@@ -60,7 +70,11 @@ expect 'Global agent antigravity-acp'
 send e
 expect 'Save profile from'
 expect 'Launch policy   default'
-send -k Enter -k C-u reviewer -k Enter s
+# Keep a partially edited profile while the shell has the keyboard.
+send -k Enter -k C-u review
+send --mouse click,4,2 'echo draft-$((40+3))' -k Enter
+expect 'draft-43' starter
+send --mouse click,28,7 er -k Enter s
 expect "Saved profile 'reviewer'"
 global_is antigravity-acp
 send g
