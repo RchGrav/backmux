@@ -76,6 +76,7 @@ pub use machines::{
 pub use operations::OperationHandle;
 pub use pane::{install_linked_holder, LinkedHolder, PaneAttachment, PanePlacement, PanePlan};
 pub use peer::{install_peer_resolver, PeerResolver};
+pub(crate) use process::current_boot_id;
 pub use process::{
     install_process_source, ExecutionExit, ProcessObservation, ProcessRecord, ProcessRow,
     ProcessRows, ProcessScope, ProcessSource, ProcessState, ProcessSummary, ProcessTree,

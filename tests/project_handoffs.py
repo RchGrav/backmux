@@ -120,7 +120,8 @@ task.activity(task=selection["id"], handoff=selection["event"], wait_ms=5000)
 
 def agent(host):
     fixture = Path(__file__).with_name("fake_acp_agent.py").resolve()
-    broker = cli("acp", "--serve", "--cwd", str(project), "--", sys.executable, str(fixture))
+    broker = host.action("agent.start", cwd=str(project),
+                         command=[sys.executable, str(fixture)])["data"]["broker"]
     def call(action, **args):
         path = project / "answer"
         path.unlink(missing_ok=True)
@@ -162,6 +163,11 @@ else:
     project = Path.home() / "handoff"
     project.mkdir()
     os.chdir(project)
+    # The test build uses this boot ID for both record publication and
+    # broker attachment. The production build ignores the override in both.
+    boot = project / "boot"
+    boot.write_text("handoff-test-boot\n")
+    os.environ["BACKMUX_BOOT_ID_PATH"] = str(boot)
     client = Client("--broker")
     try:
         send(client)

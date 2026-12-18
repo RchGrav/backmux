@@ -16,6 +16,9 @@ The next work is to share typed requests, identity resolution, results, errors a
 
 See [Follow a delegation](../docs/scripting.md#follow-a-delegation). The sender and recipient use the same private project event log.
 `tests/project_handoffs.py` exercises Monty submission, receipt recovery and a filtered wait. The simulated ACP harness calls its injected MCP server.
+The ACP record reader now uses the installed process source for boot identity.
+A test override previously affected production ACP reads while the native record writer ignored it.
+Use the production executable for the project suites. The MCP removal fixture needs the test build to inject an unlink failure.
 The inbox follows a process record. Each response identifies its participant. A terminal's ordinary messages remain separate.
 Monty reads the managed caller's messages. Selection and task responses require direct calls.
 `tests/project_requests.py` also checks a failed copy alongside a successful primary delivery.

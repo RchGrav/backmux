@@ -12,7 +12,7 @@ use super::{
     event_log::{latest_segment, segment_path, EventDir, EventLog},
     sock::{broker_event_log_path, broker_socket_path, connect_unix_socket},
 };
-use crate::agent_text::sanitize_agent_text;
+use crate::{agent_text::sanitize_agent_text, api::current_boot_id};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -242,24 +242,6 @@ fn parse_record_ts_ms(val: &Value) -> Option<u64> {
         return Some(n.saturating_mul(1000));
     }
     parse_rfc3339_ms(val.as_str()?)
-}
-
-fn current_boot_id() -> Option<String> {
-    if let Some(p) = std::env::var_os("BACKMUX_BOOT_ID_PATH").filter(|s| !s.is_empty()) {
-        return fs::read_to_string(p)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        return fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-    }
-    #[cfg(not(target_os = "linux"))]
-    None
 }
 
 #[cfg(target_os = "linux")]
