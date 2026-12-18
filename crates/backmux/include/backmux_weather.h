@@ -72,7 +72,6 @@ enum bm_water_fx {
     BM_WFX_LINE = 16,
     BM_WFX_GLASS = 17,
     BM_WFX_BALL = 18,
-    BM_WFX_PRINT = 19,
 };
 struct bm_water {
     const float *depth;

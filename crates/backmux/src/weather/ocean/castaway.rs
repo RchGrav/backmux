@@ -4,7 +4,6 @@ use super::{Pool, ANGLER, ROD, SAND};
 
 const GLASS: u8 = 17;
 const BALL: u8 = 18;
-const PRINT: u8 = 19;
 const PACE: u32 = 42;
 const SCAN: u32 = PACE + 170;
 const THROW: u32 = SCAN + 164;
@@ -59,7 +58,7 @@ fn splash(p: &mut Pool, x: usize, y: f32, strength: f32) {
     }
 }
 
-// Align the red print on two whole color cells, clear of the palm and rod.
+// Keep both cells clear of the palm and the resting rod.
 pub(super) fn volleyball(p: &mut Pool, x: i32, y: i32) {
     for (i, cell) in "⢾⡷".chars().enumerate() {
         for (bit, mask) in super::super::scene::DOT.iter().enumerate() {
@@ -67,17 +66,16 @@ pub(super) fn volleyball(p: &mut Pool, x: i32, y: i32) {
                 p.plot_wfx(
                     x + (2 * i + bit % 2) as i32,
                     y + (bit / 2) as i32,
-                    PRINT,
+                    BALL,
                     255,
                 );
             }
         }
     }
-    for d in [1, 2] {
-        for edge in [-1, 4] {
-            p.plot_wfx(x + d, y + edge, BALL, 248);
-            p.plot_wfx(x + edge, y + d, BALL, 248);
-        }
+    // Raise the sloping edge of the beach to meet the ball.
+    for dx in 1..=4 {
+        p.plot_wfx(x + dx, y + 4, SAND, 235);
+        p.plot_wfx(x + dx, y + 5, SAND, 220);
     }
 }
 
@@ -335,17 +333,17 @@ mod tests {
     use crate::weather::aquatic::Fish;
 
     #[test]
-    fn volleyball_keeps_the_red_print_clear_of_the_island() {
+    fn volleyball_keeps_its_round_silhouette() {
         let mut p = Pool::default();
         super::super::bm_pool_ocean(&mut p);
         let solid = [0; 36 * 18];
         for _ in 0..1900 {
             p.step(72, 18, &solid);
-            let start = p.fx_kind.iter().position(|v| *v == PRINT).unwrap();
-            assert_eq!(&p.fx_kind[start..start + 2], &[PRINT, PRINT]);
+            let start = p.fx_kind.iter().position(|v| *v == BALL).unwrap();
+            assert_eq!(&p.fx_kind[start..start + 2], &[BALL, BALL]);
             assert_eq!(&p.fx_dots[start..start + 2], &['⢾' as u8, '⡷' as u8]);
-            assert_eq!(p.fx_kind[start - 1], BALL);
-            assert_eq!(p.fx_kind[start + 2], BALL);
+            assert_ne!(p.fx_kind[start - 1], BALL);
+            assert_ne!(p.fx_kind[start + 2], BALL);
         }
     }
 
