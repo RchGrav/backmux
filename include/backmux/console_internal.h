@@ -201,12 +201,12 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
 struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, const void *data, size_t len), void *ctx,
                                                      const char *th5, struct backmux_screen *screen,
                                                      uint64_t not_before_ns);
-/* The archive at path (NAME.thst) opened to go on writing it, for a host
- * that writes it from another machine's call log (runtime/shim_apply.c):
- * *through is the moment it already reaches. *fd must stay where it is
- * while the writer is open. */
+/* Open NAME.thst for local capture or remote replay. Keep *fd at its
+ * address until the writer closes. Return 1 after preserving an unsupported
+ * recording, 0 for a normal open and -1 on failure. A relay resuming a
+ * partially applied run cannot start a new archive at its saved offset. */
 struct th_writer;
-int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through);
+int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through, bool new_run);
 /* The Zstandard level of a closed Format 6 chunk (NAME.th5): high, since a
  * chunk is compressed once, on a thread of its own. */
 #define BACKMUX_MOVES_LEVEL 12

@@ -21,47 +21,6 @@ static uint64_t idle_marker_interval(void) {
     return 3600 * TH_SECOND_NS;
 }
 
-static int io_append(void *ctx, const void *data, size_t len, uint64_t *offset_out) {
-    int fd = *(int *)ctx;
-    off_t at = lseek(fd, 0, SEEK_END);
-    if (at < 0 || backmux_write_all(fd, data, len) != 0) return -1;
-    *offset_out = (uint64_t)at;
-    return 0;
-}
-
-static int io_read_at(void *ctx, uint64_t offset, void *data, size_t len) {
-    int fd = *(int *)ctx;
-    size_t got = 0;
-    while (got < len) {
-        ssize_t n = pread(fd, (char *)data + got, len - got, (off_t)(offset + got));
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return -1; /* a short read is a failure: the bytes asked for are not there */
-        got += (size_t)n;
-    }
-    return 0;
-}
-
-static int io_truncate(void *ctx, uint64_t new_size) { return ftruncate(*(int *)ctx, (off_t)new_size); }
-
-static int io_size(void *ctx, uint64_t *size_out) {
-    struct stat st;
-    if (fstat(*(int *)ctx, &st) != 0) return -1;
-    *size_out = (uint64_t)st.st_size;
-    return 0;
-}
-
-static int io_flush(void *ctx) {
-    (void)ctx; /* every append is a write(): nothing is held back here */
-    return 0;
-}
-
-static int io_sync(void *ctx) { return fsync(*(int *)ctx); }
-
-static th_io io_of(int *fd) {
-    return (th_io){.ctx = fd, .append = io_append, .read_at = io_read_at, .truncate = io_truncate,
-                   .size = io_size, .flush = io_flush, .sync = io_sync};
-}
-
 static uint64_t clock_ns(clockid_t id) {
     struct timespec ts;
     return clock_gettime(id, &ts) == 0 ? (uint64_t)ts.tv_sec * TH_SECOND_NS + (uint64_t)ts.tv_nsec : 0;
@@ -150,31 +109,6 @@ static void record_stop(struct backmux_recorder **rp) {
     *rp = NULL;
 }
 
-/* The moment up to which an archive already there is whole; 0 for a new or
- * unreadable one. A new run must not start before it. */
-static uint64_t archive_through(int *fd) {
-    th_io io = io_of(fd);
-    th_reader *reader = NULL;
-    uint64_t first = 0, through = 0;
-    if (th_reader_open(&reader, &io) != TH_OK) return 0;
-    if (th_reader_time_range(reader, &first, &through) != TH_OK) through = 0;
-    th_reader_close(reader);
-    return through;
-}
-
-int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through) {
-    struct stat st;
-    *fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (*fd < 0 || fstat(*fd, &st) != 0 || !S_ISREG(st.st_mode)) goto fail;
-    *through = archive_through(fd);
-    th_io io = io_of(fd);
-    if (th_writer_open(w, &io, NULL) == TH_OK) return 0;
-fail:
-    if (*fd >= 0) close(*fd);
-    *fd = -1;
-    return -1;
-}
-
 /* The call log's frames go to the host (backmux_recorder_open_spool). */
 static int calls_append(void *ctx, const void *data, size_t len, uint64_t *offset_out) {
     struct backmux_recorder *r = ctx;
@@ -250,19 +184,13 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
         return NULL;
     }
     memcpy(r->log_path, log_path, ll + 1);
-    r->fd = open(path, O_RDWR | O_NONBLOCK | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    struct stat archive_stat;
-    if (r->fd < 0 || fstat(r->fd, &archive_stat) != 0 || !S_ISREG(archive_stat.st_mode)) goto fail;
+    if (backmux_record_archive_open(path, &r->fd, &r->w, &r->archive_through, true) < 0) goto fail;
     /* Under sudo the archive in a person's store stays that person's, as
      * the log beside it does. */
     struct stat st;
     if (geteuid() == 0 && logfd >= 0 && fstat(logfd, &st) == 0 && st.st_uid != 0)
         if (fchown(r->fd, st.st_uid, st.st_gid) != 0) { /* best effort: the file stays root's */ }
-    /* A relaunch begins no earlier than the archive already reaches. */
-    uint64_t through = archive_through(&r->fd);
-    r->archive_through = through;
-    th_io io = io_of(&r->fd);
-    if (th_writer_open(&r->w, &io, NULL) != TH_OK || recorder_start(r, through, th5, false) != 0) goto fail;
+    if (recorder_start(r, r->archive_through, th5, false) != 0) goto fail;
     return r;
 fail:
     (void)backmux_capture_gap(log_path, ".thst", r->archive_through);

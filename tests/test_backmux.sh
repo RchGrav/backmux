@@ -7065,6 +7065,7 @@ run_test "a program that writes lines of text is recorded as lines, and the page
 run_test "a full-screen program that ends goes back to the lines, without the restored screen" test_page_leaves_a_screen_for_the_lines
 run_test "a recording follows scroll regions, reverse scrolls, inserted lines and the alternate screen" test_recording_follows_every_scroll
 run_test "partial line edits retain the unchanged suffix" test_compact_edits
+run_test "relaunch preserves an incompatible recording separately" test_compact_relaunch
 run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home

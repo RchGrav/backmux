@@ -118,3 +118,47 @@ PYTEST
   "$BACKMUX_TEST_BIN" purge all >/dev/null || return 1
   if "$BACKMUX_TEST_BIN" manager show editor >/dev/null 2>&1; then return 1; fi
 }
+
+# The writer must never mix a new run with an incompatible archive.
+test_compact_relaunch() {
+  local b="$BACKMUX_TEST_BIN" file
+  "$b" detach --name separate -- sh -c 'printf "\033[Hnew screen"; read x' >/dev/null || return 1
+  "$b" wait separate --match 'new screen' --timeout 5000 || return 1
+  "$b" send separate --enter || return 1
+  "$b" wait separate --exit --timeout 5000 >/dev/null || return 1
+  file=$(recording_of separate) || return 1
+  python3 - "$file" "$TEST_ROOT/before" <<'PY' || return 1
+import pathlib, sys
+archive = pathlib.Path(sys.argv[1])
+old = pathlib.Path(sys.argv[2])
+old.mkdir()
+with archive.open('r+b') as stream:
+    stream.seek(8)
+    assert stream.read(2) == b'\x05\0'
+    stream.seek(8)
+    stream.write(b'\x04\0')
+for ext in ('.th5.tail', '.th5.closing', '.th5.gap', '.thst.gap'):
+    archive.with_suffix(ext).write_bytes(ext.encode())
+for f in archive.parent.glob(archive.stem + '.th*'):
+    (old / f.name).write_bytes(f.read_bytes())
+assert len(list(old.iterdir())) == 6
+PY
+  if "$b" manager export separate html "$TEST_ROOT/rejected.html" 1 >/dev/null 2>&1; then return 1; fi
+  if "$b" manager runs separate --json >/dev/null 2>&1; then return 1; fi
+  "$b" manager relaunch separate >/dev/null || return 1
+  "$b" wait separate --match 'new screen' --timeout 5000 || return 1
+  "$b" send separate --enter || return 1
+  "$b" wait separate --exit --timeout 5000 >/dev/null || return 1
+  python3 - "$file" "$TEST_ROOT/before" <<'PY' || return 1
+import pathlib, sys
+archive = pathlib.Path(sys.argv[1])
+saved, = archive.parent.glob(archive.name + '.saved.*')
+assert saved.stat().st_mode & 0o077 == 0
+for f in pathlib.Path(sys.argv[2]).iterdir():
+    assert (saved / f.name).read_bytes() == f.read_bytes(), f
+assert archive.read_bytes()[8:10] == b'\x05\0'
+assert archive.with_suffix('.th5').read_bytes()[16:20] == b'THK6'
+PY
+  "$b" manager runs separate --json | python3 -c 'import json,sys; assert [r["run"] for r in json.load(sys.stdin)] == [1]' || return 1
+  "$THST_TEXT" "$file" --when 'new screen' >/dev/null || return 1
+}

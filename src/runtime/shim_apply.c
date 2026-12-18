@@ -78,8 +78,10 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
         if (applied && (lstat(a->thst, &pos) || !S_ISREG(pos.st_mode)))
             return fail(a, "missing line archive for the relay position");
     }
-    if (backmux_record_archive_open(a->thst, &a->thst_fd, &a->w, &through) != 0 || th_calls_open(&a->calls) != TH_OK)
+    int opened = backmux_record_archive_open(a->thst, &a->thst_fd, &a->w, &through, !applied || a->had_exit);
+    if (opened < 0 || th_calls_open(&a->calls) != TH_OK)
         return fail(a, "cannot open the recording");
+    if (opened > 0) a->has_screens = a->has_tail = false;
     /* A run starts no earlier than the recording already reaches. */
     a->archive_ns = through;
     th_play *p = NULL;
