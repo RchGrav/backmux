@@ -59,6 +59,28 @@ fn splash(p: &mut Pool, x: usize, y: f32, strength: f32) {
     }
 }
 
+// Align the red print on two whole color cells, clear of the palm and rod.
+pub(super) fn volleyball(p: &mut Pool, x: i32, y: i32) {
+    for (i, cell) in "⢾⡷".chars().enumerate() {
+        for (bit, mask) in super::super::scene::DOT.iter().enumerate() {
+            if cell as u8 & mask != 0 {
+                p.plot_wfx(
+                    x + (2 * i + bit % 2) as i32,
+                    y + (bit / 2) as i32,
+                    PRINT,
+                    255,
+                );
+            }
+        }
+    }
+    for d in [1, 2] {
+        for edge in [-1, 4] {
+            p.plot_wfx(x + d, y + edge, BALL, 248);
+            p.plot_wfx(x + edge, y + d, BALL, 248);
+        }
+    }
+}
+
 impl Routine {
     pub(super) fn advance(&mut self, reeled: bool, active: bool) -> bool {
         if !active {
@@ -107,24 +129,6 @@ impl Routine {
             ),
             ROD,
         );
-
-        // The handprint occupies one color cell inside the light rim.
-        let bx = left + 6;
-        for (dx, dy) in [
-            (0, -3),
-            (1, -3),
-            (-1, -2),
-            (2, -2),
-            (-1, -1),
-            (2, -1),
-            (0, 0),
-            (1, 0),
-        ] {
-            p.plot_wfx(bx + dx, y + dy, BALL, 225);
-        }
-        for (dx, dy) in [(0, -2), (1, -2), (1, -1)] {
-            p.plot_wfx(bx + dx, y + dy, PRINT, 247);
-        }
 
         if t >= THROW {
             self.float_bottle(p, solid);
@@ -329,6 +333,21 @@ impl Routine {
 mod tests {
     use super::*;
     use crate::weather::aquatic::Fish;
+
+    #[test]
+    fn volleyball_keeps_the_red_print_clear_of_the_island() {
+        let mut p = Pool::default();
+        super::super::bm_pool_ocean(&mut p);
+        let solid = [0; 36 * 18];
+        for _ in 0..1900 {
+            p.step(72, 18, &solid);
+            let start = p.fx_kind.iter().position(|v| *v == PRINT).unwrap();
+            assert_eq!(&p.fx_kind[start..start + 2], &[PRINT, PRINT]);
+            assert_eq!(&p.fx_dots[start..start + 2], &['⢾' as u8, '⡷' as u8]);
+            assert_eq!(p.fx_kind[start - 1], BALL);
+            assert_eq!(p.fx_kind[start + 2], BALL);
+        }
+    }
 
     #[test]
     fn beach_break_returns_to_fishing_and_conserves_splash_water() {

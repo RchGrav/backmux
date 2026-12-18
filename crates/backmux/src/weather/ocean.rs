@@ -137,6 +137,9 @@ impl Island {
                 }
             }
         }
+        if p.life_enabled {
+            castaway::volleyball(p, left + 2, top + 8);
+        }
         if resting {
             self.routine.beach(p, solid, left, top);
             return;
