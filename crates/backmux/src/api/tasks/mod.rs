@@ -3,7 +3,7 @@
 mod activity;
 mod evidence;
 mod receipts;
-pub(super) use receipts::finish;
+pub(super) use receipts::{finish, Binding};
 mod store;
 use self::store::Journal;
 use super::{native::Runner, Reply};

@@ -22,6 +22,7 @@ impl Config {
             }
         };
         match name {
+            "request.submit" => link("request.read","request",json!({"id":"request.id"})),
             "task.create" | "task.current" | "task.select" | "task.list" | "task.activity" => {
                 let id = if name == "task.list" { "data.tasks[].id" } else { "data.task.id" };
                 for action in ["task.select", "task.activity", "task.leave"] {

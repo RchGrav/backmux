@@ -58,6 +58,9 @@ impl Runner<'_> {
         if name == "recording.reconstruct" {
             return self.reconstruct(x);
         }
+        if name == "request.read" {
+            return self.read_request(x);
+        }
         if a["group"] == "tasks" {
             return self.task(name, x);
         }

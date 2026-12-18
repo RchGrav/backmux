@@ -20,6 +20,7 @@ impl Runner<'_> {
         if !matches!(
             name,
             "process.launch"
+                | "step"
                 | "process.start"
                 | "process.restart"
                 | "process.recall"

@@ -2,7 +2,10 @@
 //! and the client only receive an ID. Authenticate the snapshot and its
 //! original access scope before passing any bytes to Monty.
 use super::{
-    super::{Config, Reply},
+    super::{
+        private::{file, persist},
+        Config, Reply,
+    },
     Snapshot, MAX_FRAME,
 };
 use chacha20poly1305::{
@@ -13,10 +16,10 @@ use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
-    fs::{self, File},
-    io::{self, Read, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    fs,
+    io::{self, Read},
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::PathBuf,
 };
 use zeroize::Zeroizing;
 
@@ -49,27 +52,6 @@ fn denied() -> Reply {
         "The checkpoint is missing, damaged or unavailable in this project and caller scope.",
         "script",
     )
-}
-
-fn file(path: &Path) -> io::Result<File> {
-    let f = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let m = f.metadata()?;
-    if !m.is_file() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(f)
-}
-
-fn persist(root: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    let mut tmp = tempfile::NamedTempFile::new_in(root)?;
-    tmp.write_all(bytes)?;
-    tmp.as_file().sync_all()?;
-    tmp.persist_noclobber(root.join(name))
-        .map_err(|e| e.error)?;
-    File::open(root)?.sync_all()
 }
 
 impl Store {
