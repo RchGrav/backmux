@@ -17,6 +17,7 @@ mod location;
 mod nws;
 mod outlet;
 mod pressure;
+mod rain;
 mod resize;
 mod scene;
 mod waterfall;

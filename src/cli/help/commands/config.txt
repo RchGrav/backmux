@@ -12,6 +12,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           export-controls 0..127, fx on|off, fx-speed 20..500,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
+          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
           fx-drain manual|overflow|open, fx-life on|off,
           fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
 
@@ -62,6 +63,7 @@ with status 1 and describes the default.
           export-controls 0..127, fx on|off, fx-speed 20..500,
           fx-attach on|off, fx-detach on|off, fx-kill on|off,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
+          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
           fx-drain manual|overflow|open, fx-life on|off,
           fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
 
@@ -179,7 +181,7 @@ with status 1 and describes the default.
 
   Zone settings
     Prefix slide, fx, fx-speed, fx-attach, fx-detach, fx-kill, fx-tui,
-    fx-weather, fx-flow, fx-drain or fx-life with zone1- through zone9-
+    fx-weather, fx-rain, fx-flow, fx-drain or fx-life with zone1- through zone9-
     to override the shared setting. For example, backmux config set
     zone3-fx-weather off turns off automatic weather in zone 3. The menu
     saves changes for this zone. Use backmux config unset
@@ -219,6 +221,12 @@ with status 1 and describes the default.
   fx-weather on|off
     Show one sky across the console while fx is on. Weather defaults
     to on. The Effects menu shows the light and weather conditions.
+
+  fx-rain bands|report|drizzle|light|moderate|heavy|torrent
+    Set Storm intensity for screen and pane storms. The default, bands,
+    varies the rain. Choose report to follow current local conditions.
+    Without a current report, report mode stops adding rain. The Weather
+    effect always follows the report regardless of this setting.
 
   fx-flow zone|pane|porous
     Set how storm water moves across panes and text. Set zone to let

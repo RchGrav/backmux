@@ -73,7 +73,7 @@ struct fx {
     struct fx *background;
     const uint8_t *borders;
     const float *pool_depth; /* borrowed only while drawing a second layer */
-    bool weather;
+    bool weather, steady_rain;
     struct bm_outlet outlet;
     const struct bm_divider *lines;
     size_t line_count;

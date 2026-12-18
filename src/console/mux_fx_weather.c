@@ -117,14 +117,14 @@ void mux_fx_weather_tick(struct mux *m) {
     struct mux_fx *f = m->fx;
     f->sky_at = m->now;
     bool visible = f->fx_enabled && f->fx_weather;
-    if (visible && strcmp(f->location, "off")) f->monitoring = true;
+    bool reported = f->fx_enabled && f->fx_rain == BM_RAIN_REPORT && mux_fx_has_storm(m);
+    if ((visible || reported) && strcmp(f->location, "off")) f->monitoring = true;
     f->sky = bm_local_sky(f->monitoring ? f->location : "off", &f->details);
     m->dirty = true;
     if (!visible) return;
     struct mux_fx_slot *s = f->world;
     if (s->role == MUX_FX_SCENE) return;
     if (!s->fx && !mux_fx_slot_start(m, s, FX_STORM, MUX_FX_WEATHER)) return;
-    fx_set_level(s->fx, f->sky.rain);
-    fx_set_wind(s->fx, f->sky.wind);
+
     m->dirty = true;
 }

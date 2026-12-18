@@ -8,6 +8,13 @@ enum bm_air { BM_NORMAL, BM_FOG, BM_HAZE, BM_SMOKE, BM_DUST_AIR, BM_HEAT, BM_COL
 enum bm_flow_mode { BM_FLOW_ZONE = 0, BM_FLOW_PANE = 1, BM_FLOW_POROUS = 2 };
 enum bm_drain_mode { BM_DRAIN_MANUAL = 0, BM_DRAIN_OVERFLOW = 1, BM_DRAIN_OPEN = 2 };
 
+/* Names and labels are static. The parser borrows a non-null C string. */
+enum { BM_RAIN_BANDS, BM_RAIN_REPORT };
+struct bm_rain { const char *name, *label; float level; };
+int bm_rain_index(const char *name);
+int bm_rain_count(void);
+struct bm_rain bm_rain_option(int index);
+
 struct bm_sky {
     float arc, daylight, cloud, wind, rain, latitude, sidereal, moon;
     uint8_t snow, thunder, source, air;

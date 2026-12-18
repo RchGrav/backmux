@@ -10,8 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DROPS 180
-#define SPARKS 320
+#define DROPS 2048
+#define SPARKS 96
 #define BOLT_MAX 720
 #define BUILD_S 2.5f
 #define CLEAR_S 1.2f
@@ -27,7 +27,6 @@ static const struct fx_rgb RAIN = {0x8a, 0xa4, 0xc8}, SKY = {0x05, 0x08, 0x12}, 
 struct drop {
     float x, y, speed;
     uint8_t layer;
-    bool live;
 };
 struct spark {
     float x, y, vx, vy, life;
@@ -46,6 +45,8 @@ struct storm {
     bool sheet, airborne;
     float surge, target, next_band, strength, rainbow_until;
     struct drop drop[DROPS];
+    int live;
+    float source;
     uint64_t emitted, collected;
     struct spark spark[SPARKS];
     struct seg bolt[BOLT_MAX];
@@ -282,19 +283,13 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     s->airborne = false;
     bool sleet = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
     static const float speed[] = {0.9f, 1.6f, 2.6f};
-    for (int i = 0; i < DROPS; i++) {
+    // Integrate a source per column. A long fall or a tall terminal
+    // must not reduce rainfall by tying up the emitter.
+    s->source += density * f->cols * 0.044f;
+    int release = (int)s->source;
+    s->source -= release;
+    for (int i = 0; i < s->live; i++) {
         struct drop *d = &s->drop[i];
-        if (!d->live) {
-            if (fx_randf(f) >= density * 0.08f) continue;
-            uint8_t layer = (uint8_t)(i % 3);
-            float sp = speed[layer] * (sleet ? 1.25f : 1.0f) * fx_randr(f, 0.85f, 1.15f);
-            s->emitted++;
-            s->airborne = true;
-            *d = (struct drop){fx_randr(f, 0, (float)f->cols * 2.0f),
-                               fx_randr(f, -12.0f, 0.0f), sp, layer, true};
-            continue;
-        }
-        s->airborne = true;
         d->y += d->speed;
         d->x += s->wind * d->speed * 0.45f;
         float width = f->cols * 2.f;
@@ -318,11 +313,20 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
                 target = row;
             }
         }
-        d->live = false;
+        float speed_hit = d->speed;
+        *d = s->drop[--s->live];
+        i--;
         hits[count].x = x;
         hits[count].row = target;
-        hits[count++].speed = d->speed;
+        hits[count++].speed = speed_hit;
     }
+    while (release-- > 0 && s->live < DROPS) {
+        uint8_t layer = (uint8_t)(s->emitted++ % 3);
+        float sp = speed[layer] * (sleet ? 1.25f : 1.0f) * fx_randr(f, 0.85f, 1.15f);
+        s->drop[s->live++] = (struct drop){fx_randr(f, 0, (float)f->cols * 2.0f),
+                                          fx_randr(f, -12.0f, 0.0f), sp, layer};
+    }
+    s->airborne = s->live > 0;
     // Rust divides this fixed volume between the surface and the splash.
     s->collected += count;
     for (int k = 0; k < count; k++)
@@ -362,9 +366,9 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
     s->wind = f->wind_set ? f->wind * (1.3f + gust * 0.35f) : gust;
     s->drift += s->wind * 0.03f;
     float density = s->stopping ? 0.0f : fx_smoothstep(0.0f, BUILD_S, f->t) * f->level;
-    if (f->t >= s->next_band) {
+    if (f->steady_rain || f->weather) s->surge = s->target = 1;
+    else if (f->t >= s->next_band) {
         s->target = fx_randf(f) < 0.35f ? fx_randr(f, 0.04f, 0.22f) : fx_randr(f, 0.45f, 1.45f);
-        if (f->weather) s->target = fx_randr(f, 0.9f, 1.1f);
         s->next_band = f->t + fx_randr(f, 4, 13);
     }
     s->surge += 0.012f * (s->target - s->surge);
@@ -384,8 +388,7 @@ static void storm_step(struct fx *f, const struct backmux_snapshot *in) {
         s->next_pulse = f->t + fx_randr(f, 1.2f, 4.5f) / (0.5f + f->level);
     }
     if (s->stopping && f->t > s->stopped_at + CLEAR_S) {
-        bool any = false;
-        for (int i = 0; i < DROPS && !any; i++) any = s->drop[i].live;
+        bool any = s->live > 0;
         for (int i = 0; i < SPARKS && !any; i++) any = s->spark[i].life > 0.0f;
         if (!any) fx_set_phase(f, FX_OFF);
     }
@@ -464,12 +467,11 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
         fx_rainbow_paint(f, out, bm_pool_has_water(s->pool), f->level, fade);
     clouds(f, s, out, f->weather && !f->level ? 0 : cov, flash);
     static const float level[] = {0.47f, 0.73f, 1.0f}, length[] = {1.5f, 3.0f, 5.5f};
-    for (int i = 0; i < DROPS; i++) {
+    for (int i = 0; i < s->live; i++) {
         const struct drop *d = &s->drop[i];
-        if (!d->live) continue;
         bool ice = f->sky.air == BM_ICE || f->sky.air == BM_SLEET;
         float len = length[d->layer] * (0.52f + 0.48f * s->surge);
-        if (f->weather) len *= 0.45f + 0.9f * f->level;
+        if (f->steady_rain || f->weather) len *= 0.24f + 0.65f * f->level;
         if (ice) len *= 0.4f;
         fx_dot_line(&s->dots, d->x, d->y, d->x - s->wind * len * 0.45f, d->y - len,
                     fx_lerp(SKY, ice ? BOLT : RAIN, level[d->layer] + flash * 0.3f), level[d->layer] * 0.72f);
@@ -553,11 +555,11 @@ float fx_test_storm_height(const struct fx *f, int row, int col) {
     return r->now ? r->now[row * 2 * r->w + col] : 0;
 }
 
+uint64_t fx_test_emitted(struct fx *f) { return ((struct storm *)f->st)->emitted; }
+
 double fx_test_balance(struct fx *f) {
     struct storm *s = f->st;
-    int flying = 0;
-    for (int i = 0; i < DROPS; i++) flying += s->drop[i].live;
-    if (s->emitted != s->collected + flying) return -1;
+    if (s->emitted != s->collected + s->live) return -1;
     return s->collected - bm_pool_volume(s->pool);
 }
 
@@ -582,7 +584,7 @@ float fx_test_impact(struct fx *f, const struct backmux_snapshot *in, int layer,
     rain_step(f, s, in, 0);
     if (full)
         for (int i = 0; i < SPARKS; i++) s->spark[i] = (struct spark){.life = 1};
-    s->drop[0] = (struct drop){2, f->rows * 4 - 1, 2, (uint8_t)layer, true};
+    s->drop[s->live++] = (struct drop){2, f->rows * 4 - 1, 2, (uint8_t)layer};
     rain_step(f, s, in, 0);
     float total = (float)bm_pool_volume(s->pool);
     return total;

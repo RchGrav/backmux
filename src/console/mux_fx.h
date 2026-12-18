@@ -66,6 +66,7 @@ struct mux_fx {
     bool fx_tui;     /* fx-tui: on|off (default on when fx is on) */
     bool fx_weather; /* fx-weather: on|off (default on when fx is on) */
     bool fx_life;    /* fx-life: on|off (default on) */
+    int fx_rain;    /* Storm intensity for this zone. */
     int fx_flow;     /* fx-flow: BM_FLOW_ZONE|BM_FLOW_PANE|BM_FLOW_POROUS */
     int fx_drain;    /* fx-drain: BM_DRAIN_MANUAL|BM_DRAIN_OVERFLOW|BM_DRAIN_OPEN */
 

@@ -1,5 +1,19 @@
 # Screen effects
 
+## Storm controls
+
+Screen effect covers the active zone. Active pane adds an independent effect in the focused pane.
+Both rows offer ripple, storm, fog, breeze, snow, sand, sun and flock.
+Each layer reads the original terminal cells. Sand reads water depth directly and sinks through the pool.
+The compositor paints the result on a copy. Pane recordings keep the original program output.
+
+Storm intensity changes the number of drops entering each column per simulation step.
+Varying alternates quiet and heavy rain. Choose a steady intensity from Drizzle to Torrential,
+or select Weather report to follow the most recent observation or current hourly forecast.
+Weather always follows the report. Location off, missing data and expired reports produce no automatic rain.
+The controls use relative rates for display. They do not measure local rainfall or predict flooding.
+The zone shares one intensity preference across manual screen and pane storms.
+
 ## Water budget
 
 One raindrop owns one Braille dot of water in every speed and brightness layer.

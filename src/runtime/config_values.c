@@ -25,6 +25,7 @@ const char backmux_config_usage[] =
     "          export-controls 0..127, fx on|off, fx-speed 20..500,\n"
     "          fx-attach on|off, fx-detach on|off, fx-kill on|off,\n"
     "          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,\n"
+    "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
     "          fx-drain manual|overflow|open, fx-life on|off,\n"
     "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
     "          record-compositor on|off\n";
@@ -268,6 +269,15 @@ static int parse_fx_weather_value(int argc, char **argv, char *out, size_t n, FI
     return parse_one_of("fx-weather", "on", "off", argc, argv, out, n, diagnostics);
 }
 
+static int parse_fx_rain_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1 || bm_rain_index(argv[0]) < 0) {
+        fprintf(diagnostics, "backmux: fx-rain requires bands, report, drizzle, light, moderate, heavy or torrent\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
 static int parse_fx_flow_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     if (argc != 1 || (strcmp(argv[0], "zone") && strcmp(argv[0], "pane") && strcmp(argv[0], "porous"))) {
         fprintf(diagnostics, "backmux: error: fx-flow is zone, pane or porous\n");
@@ -423,6 +433,7 @@ static const struct config_setting settings[] = {
     {"fx-kill", parse_fx_kill_value, "fx-kill is unset: kill effect (vortex) runs when fx is on"},
     {"fx-tui", parse_fx_tui_value, "fx-tui is unset: burn and melt on full-screen program start/end run when fx is on"},
     {"fx-weather", parse_fx_weather_value, "fx-weather is unset: weather runs when fx is on"},
+    {"fx-rain", parse_fx_rain_value, "fx-rain is unset: manual storms vary in intensity (bands)"},
     {"fx-flow", parse_fx_flow_value, "fx-flow is unset: rainwater flows across panes in the zone (zone)"},
     {"fx-drain", parse_fx_drain_value, "fx-drain is unset: water drains manually when DRAIN is opened (manual)"},
     {"fx-life", parse_fx_life_value, "fx-life is unset: natural wildlife inhabitants appear when conditions fit"},
@@ -436,7 +447,7 @@ const struct config_setting *backmux_config_setting(const char *name) {
         name += 6;
         if (strcmp(name, "slide") && strcmp(name, "fx") && strcmp(name, "fx-speed") &&
             strcmp(name, "fx-weather") && strcmp(name, "fx-flow") && strcmp(name, "fx-drain") &&
-            strcmp(name, "fx-life") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
+            strcmp(name, "fx-rain") && strcmp(name, "fx-life") && strcmp(name, "fx-attach") && strcmp(name, "fx-detach") &&
             strcmp(name, "fx-kill") && strcmp(name, "fx-tui")) return NULL;
     }
     for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++)

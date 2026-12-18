@@ -98,6 +98,8 @@ void fx_drain_cells(const struct fx *f, struct backmux_cell cells[BM_DRAIN_WIDTH
  * is, softer falling sooner and faster. For sun, flock, sand and snow,
  * the level controls opacity. */
 void fx_set_level(struct fx *f, float level);
+/* Select the report or a manual storm after supplying the current sky. */
+void fx_set_rain(struct fx *f, int option);
 /* Borrow the divider array through the next draw only. */
 void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines, size_t count);
 /* Configure water flow containment (BM_FLOW_*), drain policy (BM_DRAIN_*),

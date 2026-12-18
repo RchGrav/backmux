@@ -96,6 +96,8 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
     f->fx_tui = enabled(f, home, "fx-tui", true);
     f->fx_weather = enabled(f, home, "fx-weather", true);
     f->fx_life = enabled(f, home, "fx-life", true);
+    f->fx_rain = preference(f, home, "fx-rain", v, sizeof(v)) ? bm_rain_index(v) : BM_RAIN_BANDS;
+    if (f->fx_rain < 0) f->fx_rain = BM_RAIN_BANDS;
     f->fx_flow = preference(f, home, "fx-flow", v, sizeof(v))
                      ? (!strcmp(v, "pane") ? BM_FLOW_PANE : !strcmp(v, "porous") ? BM_FLOW_POROUS : BM_FLOW_ZONE)
                      : BM_FLOW_ZONE;
@@ -329,7 +331,7 @@ void mux_fx_start_scene(struct mux *m, int kind) {
         if (!world->fx && !mux_fx_slot_start(m, world, FX_STORM, MUX_FX_SCENE)) return;
         mux_fx_slot_clear(f->scene);
         world->role = MUX_FX_SCENE;
-        fx_set_level(world->fx, 1);
+        f->sky_at = 0;
     } else {
         if (kind < 0) mux_fx_slot_clear(f->scene);
         else if (!mux_fx_slot_start(m, f->scene, (enum fx_kind)kind, MUX_FX_SCENE)) return;

@@ -14,12 +14,13 @@ enum fx_menu_row {
     FX_ROW_TUI,
     FX_ROW_WEATHER,
     FX_ROW_SCENE,
+    FX_ROW_PANE,
+    FX_ROW_RAIN,
     FX_ROW_FLOW,
     FX_ROW_DRAIN,
     FX_ROW_LIFE,
     FX_ROW_PREVIEW,
     FX_ROW_SPEED,
-    FX_ROW_PANE,
     FX_ROW_SKY, /* Click or press w to open the report. */
     FX_ROW_COUNT,
 };
@@ -85,7 +86,7 @@ static const char *drain_label(int mode, bool compact) {
 static const char *row_label(int row, int width) {
     static const char *const compact[] = {
         "Effects", "Attach", "Detach", "End", "Program", "Weather",
-        "Screen", "Flow", "Drain", "Life", "Preview", "Speed", "Pane", "Local (w)"
+        "Screen", "Pane", "Storm rain", "Flow", "Drain", "Life", "Preview", "Speed", "Local (w)"
     };
     if (row == FX_ROW_PREVIEW && width < 8) return "Play";
     if (width < 19) return compact[row];
@@ -98,6 +99,7 @@ static const char *row_label(int row, int width) {
     case FX_ROW_WEATHER: return "Weather";
     case FX_ROW_PANE:    return "Active pane";
     case FX_ROW_SCENE:   return "Screen effect";
+    case FX_ROW_RAIN:    return "Storm intensity";
     case FX_ROW_FLOW:    return "Water flow";
     case FX_ROW_DRAIN:   return "Drain";
     case FX_ROW_LIFE:    return "Inhabitants";
@@ -113,7 +115,9 @@ static void sky_value(const struct mux *m, const struct mux_fx *f, char *buf, si
     const char *source[] = {"clock", "loading", "offline", "NWS", "forecast", "cached"};
     const char *phase = sky->daylight < 0.5f ? "Night" : sky->arc < 0.08f ? "Dawn" :
                         sky->arc > 0.92f ? "Dusk" : "Day";
-    const char *weather = sky->thunder ? "thunder" : sky->snow ? "snow" : sky->rain > 0 ? "rain" :
+    const char *rain = sky->rain <= 0.1f ? "drizzle" : sky->rain <= 0.25f ? "light rain" :
+                       sky->rain < 0.75f ? "rain" : sky->rain < 1 ? "heavy rain" : "torrential rain";
+    const char *weather = sky->thunder ? "thunder" : sky->snow ? "snow" : sky->rain > 0 ? rain :
                           sky->cloud > 0.65f ? "cloudy" : sky->cloud > 0.1f ? "partly cloudy" : "clear";
     static const char *air[] = {NULL, "fog", "haze", "smoke", "dust", "heat", "cold", "blizzard",
                                 "ice", "sleet", "tornado", "hurricane", "tropical storm", "wind"};
@@ -144,6 +148,12 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
         break;
     case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
     case FX_ROW_SCENE:   snprintf(buf, n, "%s", kind_label(mux_fx_scene_kind(m))); break;
+    case FX_ROW_RAIN: {
+        const char *label = bm_rain_option(f->fx_rain).label;
+        if (f->fx_rain == BM_RAIN_REPORT && narrow) label = "Report";
+        snprintf(buf, n, "%s", label);
+        break;
+    }
     case FX_ROW_FLOW:    snprintf(buf, n, "%s", flow_label(f->fx_flow, narrow)); break;
     case FX_ROW_DRAIN:   snprintf(buf, n, "%s", drain_label(f->fx_drain, narrow)); break;
     case FX_ROW_LIFE:    snprintf(buf, n, "%s", f->fx_life ? "On" : "Off"); break;
@@ -206,12 +216,13 @@ void mux_fx_menu_draw(struct mux *m) {
         "Use burn and melt for full-screen programs.",
         "Press w for local weather, alerts and location.",
         "Off  ripple  storm  fog  breeze  snow  sand  sun  flock",
+        "Choose a separate effect for the focused pane.",
+        "Sets rain for Storm. Weather follows reports.",
         "Choose pane boundaries or immediate seepage.",
         "Manual DRAIN button, automatic low level, or open.",
         "Show fish, birds, bats and fireflies when conditions fit.",
         "Left/Right selects an effect. Enter plays it.",
         "Drag or use Left/Right. 20% to 500%, center 100%.",
-        "Choose an effect for this pane. Storm pools locally.",
     };
     struct menu_layout box = menu_layout(m);
     int x = box.x, y = box.y, w = box.w, h = box.h, inner_w = w - 4;
@@ -243,6 +254,10 @@ void mux_fx_menu_draw(struct mux *m) {
             case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
             case FX_FLOCK:  hint = "Arrowheads turn and regroup with nearby birds."; break;
             }
+        } else if (f->menu_sel == FX_ROW_RAIN && f->fx_rain == BM_RAIN_REPORT) {
+            hint = f->sky.source == 3 || f->sky.source == 4
+                ? "Storm follows the report. Press w for details."
+                : "No current report. Press w to check location.";
         } else if (f->menu_sel == FX_ROW_FLOW) {
             hint = f->fx_flow == BM_FLOW_PANE
                        ? "Pane borders hold water inside each pane separately."
@@ -319,6 +334,11 @@ static void change_row(struct mux *m, int dir, bool activate) {
         mux_fx_start_scene(m, next);
         break;
     }
+    case FX_ROW_RAIN:
+        f->fx_rain = (f->fx_rain + dir + bm_rain_count()) % bm_rain_count();
+        f->sky_at = 0;
+        mux_fx_save_key(m, "fx-rain", bm_rain_option(f->fx_rain).name);
+        break;
     case FX_ROW_FLOW: {
         int next = cycle_int(f->fx_flow, flow_opts, sizeof(flow_opts) / sizeof(flow_opts[0]), dir);
         mux_fx_set_flow(m, next, true);

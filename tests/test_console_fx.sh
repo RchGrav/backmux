@@ -69,7 +69,7 @@ for life in off on; do
 done
 "$BM" config unset fx-life >/dev/null
 
-for point in 91,0 30,181 30 nan,42; do
+for point in 91,0 30,191 30 nan,42; do
   if "$BM" config set fx-location "$point" >/dev/null 2>&1; then fail "Accepted $point"; fi
 done
 "$BM" config set fx-location 40,-75 >/dev/null
@@ -97,20 +97,20 @@ grep -qx 'fx-speed 10' "$HOME/.config/backmux/config" || fail "Reading the speed
 for value in 0 9 10 19 501 -1 25.5; do
   if "$BM" config set fx-speed "$value" >/dev/null 2>&1; then fail "fx-speed accepted $value"; fi
 done
-"$BM" send fxhost -k C-Space p --mouse click,75,18
+"$BM" send fxhost -k C-Space p --mouse click,75,19
 "$BM" wait fxhost --regex 'Animation speed +500%' --timeout 5000 >/dev/null || fail "Click during menu opening"
-"$BM" send fxhost --mouse click,62,18
+"$BM" send fxhost --mouse click,62,19
 "$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Missing speed slider"
-"$BM" send fxhost --mouse click,75,18 -k Right
+"$BM" send fxhost --mouse click,75,19 -k Right
 "$BM" wait fxhost --match '500% ━━━━━━━━━━━━━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Maximum speed"
 [ "$("$BM" config get zone1-fx-speed)" = 500 ] || fail "Maximum speed did not persist"
-"$BM" send fxhost --mouse press,62,18 --mouse release,62,18
+"$BM" send fxhost --mouse press,62,19 --mouse release,62,19
 "$BM" wait fxhost --regex 'Animation speed +100%' --timeout 5000 >/dev/null || fail "Logarithmic midpoint"
 "$BM" send fxhost -k Right
 "$BM" wait fxhost --match '113% ━━━━━━━━━━━━━━●' --timeout 5000 >/dev/null || fail "Step above the midpoint"
 "$BM" send fxhost -k Left
 "$BM" wait fxhost --match '100% ━━━━━━━━━━━━━●─────────────' --timeout 5000 >/dev/null || fail "Midpoint knob"
-"$BM" send fxhost --mouse press,75,18 --mouse drag,49,18 --mouse release,49,18
+"$BM" send fxhost --mouse press,75,19 --mouse drag,49,19 --mouse release,49,19
 "$BM" wait fxhost --regex 'Animation speed +20%' --timeout 5000 >/dev/null || fail "Speed slider drag"
 [ "$("$BM" config get zone1-fx-speed)" = 20 ] || fail "Speed drag did not persist"
 "$BM" send fxhost --keys 'Left Right Right Right'
@@ -148,6 +148,19 @@ for effect in storm fog breeze snow sand sun flock Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
   "$BM" wait fxhost --since "$seq" --regex "Screen effect[[:space:]]+$effect" --timeout 5000 >/dev/null ||
     fail "Screen effect did not switch to $effect"
+done
+"$BM" send fxhost -k Down
+for effect in ripple storm fog breeze snow sand sun flock Off; do
+  seq=$("$BM" send fxhost --seq -k Right)
+  "$BM" wait fxhost --since "$seq" --regex "Active pane +$effect" --timeout 5000 >/dev/null ||
+    fail "Active pane did not switch to $effect"
+done
+"$BM" send fxhost -k Down
+for opt in report:Weather drizzle:Drizzle light:Light moderate:Moderate heavy:Heavy torrent:Torrential bands:Varying; do
+  seq=$("$BM" send fxhost --seq -k Right)
+  "$BM" wait fxhost --since "$seq" --regex "Storm intensity +${opt#*:}" --timeout 5000 >/dev/null ||
+    fail "Storm intensity did not switch to $opt"
+  test "$("$BM" config get zone1-fx-rain)" = "${opt%:*}"
 done
 seq="$("$BM" send fxhost --seq --keys "Down Right")"
 "$BM" wait fxhost --since "$seq" --regex 'Water flow[[:space:]]+Per pane' --timeout 5000 >/dev/null || fail "Water flow Per pane"
@@ -249,7 +262,7 @@ seq=$("$BM" send drainhost --seq -k C-Space -k Enter)
 split_pane=$(comm -13 <(printf '%s\n' "$before_split") <("$BM" ps -q | sort))
 "$BM" send drainhost -k C-Space e
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
-"$BM" send drainhost --keys 'Down Down Down Down Down Down Down Right'
+"$BM" send drainhost --keys 'Down Down Down Down Down Down Down Down Down Right'
 "$BM" wait drainhost --regex 'Water flow +Per pane' --timeout 5000 || fail "Per pane mode did not activate"
 "$BM" send drainhost -k Escape
 "$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain in Per pane mode"
@@ -269,7 +282,7 @@ seq=$("$BM" send drainhost --seq --mouse drag,28,12)
 "$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right Right Right Right'
 "$BM" wait drainhost --regex 'Screen effect +sun' --timeout 5000 || fail "Sun did not start"
 # Add a separate effect to the left pane. Keep the screen selection.
-"$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right Right'
+"$BM" send drainhost --keys 'Down Right Right Right'
 "$BM" wait drainhost --regex 'Active pane +fog' --timeout 5000 || fail "Pane fog did not start"
 "$BM" send drainhost -k Escape
 "$BM" send drainhost --mouse click,90,12

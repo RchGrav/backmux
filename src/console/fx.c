@@ -73,6 +73,16 @@ void fx_set_wind(struct fx *f, float wind) {
     f->wind_set = true;
 }
 
+void fx_set_rain(struct fx *f, int option) {
+    bool report = option == BM_RAIN_REPORT;
+    f->steady_rain = option != BM_RAIN_BANDS;
+    bool current = f->sky.source == 3 || f->sky.source == 4;
+    fx_set_level(f, report ? (current ? f->sky.rain : 0) : bm_rain_option(option).level);
+    f->wind_set = false;
+    if (current || report) fx_set_wind(f, current ? f->sky.wind : 0);
+    f->strikes_driven = report ? !current || !f->sky.thunder : f->level < 0.5f;
+}
+
 void fx_strike(struct fx *f) {
     f->strikes_driven = true;
     if (f->phase == FX_RUNNING && f->strikes < 4) f->strikes++;

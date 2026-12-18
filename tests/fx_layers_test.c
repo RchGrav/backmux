@@ -2,6 +2,7 @@
 #include "fx.h"
 #include <assert.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 enum { W = 68, H = 22 };
@@ -92,7 +93,46 @@ static void drain_under_prompt_rules(void) {
     fx_free(f);
 }
 
+
+uint64_t fx_test_emitted(struct fx *);
+double fx_test_balance(struct fx *);
+
+static uint64_t rainfall(int source, int option, float level, int rows) {
+    struct backmux_cell cells[W * 2 * H];
+    for (int i = 0; i < W * rows; i++) cells[i] = (struct backmux_cell){.ch = ' ', .width = 1};
+    struct backmux_snapshot in = {.rows = rows, .cols = W, .cells = cells}, out;
+    struct fx *f = start(FX_STORM);
+    fx_world(f, NULL, true);
+    fx_set_sky(f, (struct bm_sky){.source = source, .rain = level, .daylight = 1}, NULL, 0);
+    fx_set_rain(f, option);
+    for (int t = 0; t <= 330; t += 3) {
+        assert(!fx_draw(f, &in, NULL, &out, t * FX_STEP_MS));
+        free(out.cells);
+    }
+    assert(fabs(fx_test_balance(f)) < 0.001);
+    uint64_t count = fx_test_emitted(f);
+    fx_free(f);
+    return count;
+}
+
+static void reported_rainfall(void) {
+    uint64_t last = 0;
+    for (int i = 2; i < bm_rain_count(); i++) {
+        struct bm_rain opt = bm_rain_option(i);
+        assert(bm_rain_index(opt.name) == i);
+        uint64_t count = rainfall(3, BM_RAIN_REPORT, opt.level, H);
+        assert(count > last);
+        assert(count == rainfall(4, BM_RAIN_REPORT, opt.level, 2 * H));
+        assert(count == rainfall(0, i, 0, H));
+        last = count;
+    }
+    for (int source = 0; source <= 5; source++) {
+        if (source != 3 && source != 4) assert(!rainfall(source, BM_RAIN_REPORT, 1, H));
+    }
+}
+
 void test_effect_layers(void) {
+    reported_rainfall();
     drain_under_prompt_rules();
     independent_layers(FX_SAND);
     independent_layers(FX_STORM);

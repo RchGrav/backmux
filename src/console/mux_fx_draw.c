@@ -115,7 +115,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             }
             rows = full_live.rows = m->arows;
             struct bm_sky sky = f->sky;
-            if (s == f->world && s->role == MUX_FX_SCENE) sky.thunder = 1;
+            if (s == f->world && s->role == MUX_FX_SCENE && f->fx_rain != BM_RAIN_REPORT) sky.thunder = 1;
             size_t count = 0;
             for (int i = 0; !m->zoom && i < m->ndiv && count < MUX_VIEW_CELLS; i++) {
                 const struct mux_divider *d = &m->div[i];
@@ -149,7 +149,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     struct backmux_snapshot original = {0};
     if (local) {
         struct bm_sky sky = f->sky;
-        if (s->kind == FX_STORM || f->world->role == MUX_FX_SCENE) sky.thunder = 1;
+        if ((s->kind == FX_STORM || f->world->role == MUX_FX_SCENE) && f->fx_rain != BM_RAIN_REPORT) sky.thunder = 1;
         fx_set_sky(s->fx, sky, NULL, 0);
         if (terminal) {
             if (!crop_snap(terminal, r0, c0, rows, cols, &original)) {
@@ -167,6 +167,8 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             terminal = &original;
         }
     }
+    if (s->kind == FX_STORM)
+        fx_set_rain(s->fx, s->role == MUX_FX_WEATHER ? BM_RAIN_REPORT : f->fx_rain);
     fx_set_water_prefs(s->fx, f->fx_flow, f->fx_drain,
                        f->fx_life && (!f->world->fx || !terminal || s->kind == FX_STORM));
     int64_t vnow = mux_fx_virt_now(s, m->now);

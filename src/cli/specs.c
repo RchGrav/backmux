@@ -135,6 +135,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "          fx on|off, fx-speed 20..500, fx-attach on|off,\n"
      "          fx-detach on|off, fx-kill on|off, fx-tui on|off,\n"
      "          fx-weather on|off, fx-flow zone|pane|porous,\n"
+     "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
      "          fx-drain manual|overflow|open, fx-life on|off,\n"
      "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
      "          record-compositor on|off"},

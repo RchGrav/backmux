@@ -1,4 +1,5 @@
 //! National Weather Service observations, with the current forecast hour as fallback.
+use super::rain;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -94,19 +95,16 @@ fn rain_intensity(p: &Value, forecast: bool, wet: bool) -> f32 {
     if let Some(items) = p["presentWeather"].as_array() {
         for item in items {
             if item["weather"] == "drizzle" {
-                return 0.08;
+                return rain::DRIZZLE;
             }
             if item["weather"] == "rain" {
                 return match item["intensity"].as_str() {
-                    Some("light") => 0.2,
-                    Some("heavy") => 1.,
-                    _ => 0.55,
+                    Some("light") => rain::LIGHT,
+                    Some("heavy") => rain::HEAVY,
+                    _ => rain::MODERATE,
                 };
             }
         }
-    }
-    if !wet {
-        return 0.;
     }
     let label = if forecast {
         "shortForecast"
@@ -114,14 +112,20 @@ fn rain_intensity(p: &Value, forecast: bool, wet: bool) -> f32 {
         "textDescription"
     };
     let desc = p[label].as_str().unwrap_or_default().to_ascii_lowercase();
-    if desc.contains("heavy") || desc.contains("torrential") {
-        1.
+    if desc.contains("no rain") || desc.contains("rain-free") {
+        0.
     } else if desc.contains("drizzle") {
-        0.08
+        rain::DRIZZLE
+    } else if !wet && !desc.contains("rain") && !desc.contains("sprinkle") {
+        0.
+    } else if desc.contains("torrential") || desc.contains("downpour") {
+        rain::TORRENT
+    } else if desc.contains("heavy") {
+        rain::HEAVY
     } else if desc.contains("light rain") || desc.contains("sprinkle") {
-        0.2
+        rain::LIGHT
     } else {
-        0.55
+        rain::MODERATE
     }
 }
 
@@ -141,17 +145,19 @@ fn parse(p: &Value, now: i64, forecast: bool) -> Option<Report> {
     if expires <= now {
         return None;
     }
-    let path = p["icon"].as_str()?.split('?').next()?;
+    let path = p["icon"].as_str().unwrap_or_default().split('?').next()?;
     let code = path
         .split("/day/")
         .nth(1)
-        .or_else(|| path.split("/night/").nth(1))?
+        .or_else(|| path.split("/night/").nth(1))
+        .or_else(|| p["presentWeather"].as_array().filter(|v| !v.is_empty()).map(|_| ""))?
         .split([',', '/'])
         .next()?;
     let windy = code.starts_with("wind_");
     let code = code.strip_prefix("wind_").unwrap_or(code);
     let air = atmosphere(code, windy, p);
-    let storm_icon = code.starts_with("tsra");
+    let storm_icon = code.starts_with("tsra") || p["presentWeather"].as_array()
+        .is_some_and(|items| items.iter().any(|item| item["weather"] == "thunderstorm"));
     let thunder = storm_icon
         && (!forecast
             || p["shortForecast"]
@@ -334,7 +340,7 @@ mod tests {
     #[test]
     fn rain_strength_and_direction() {
         for (angle, side) in [(90, -1.), (270, 1.), (0, 0.), (180, 0.)] {
-            for (kind, level) in [("light", 0.2), ("moderate", 0.55), ("heavy", 1.)] {
+            for (kind, level) in [("light", 0.2), ("moderate", 0.55), ("heavy", 0.8)] {
                 let p = serde_json::json!({"timestamp":"2026-01-01T12:00:00Z","icon":"/night/rain",
                 "windDirection":{"value":angle},"windSpeed":{"value":20},
                 "presentWeather":[{"weather":"rain","intensity":kind}]});
@@ -350,6 +356,26 @@ mod tests {
         assert_eq!(r.rain, 0.2);
         assert!((r.wind - 0.402).abs() < 0.001);
     }
+    #[test]
+    fn observed_drizzle_and_forecast_downpour_have_distinct_rates() {
+        let p = serde_json::json!({"timestamp":"2026-01-01T12:00:00Z",
+            "presentWeather":[{"weather":"drizzle"}]});
+        let now = timestamp(&p["timestamp"]).unwrap();
+        assert_eq!(parse(&p, now, false).unwrap().rain, rain::DRIZZLE);
+        for (description, level) in [
+            ("No rain", 0.),
+            ("Light Rain", rain::LIGHT),
+            ("Rain", rain::MODERATE),
+            ("Heavy Rain", rain::HEAVY),
+            ("Torrential Rain", rain::TORRENT),
+        ] {
+            let p = serde_json::json!({"startTime":"2026-01-01T12:00:00Z",
+                "endTime":"2026-01-01T13:00:00Z","icon":"/day/rain,90",
+                "shortForecast":description});
+            assert_eq!(parse(&p, now, true).unwrap().rain, level);
+        }
+    }
+
     #[test]
     fn observation_and_forecast() {
         let p = serde_json::json!({"timestamp":"2026-01-01T12:00:00+00:00","icon":"https://api.weather.gov/icons/land/night/tsra?size=medium","windDirection":{"value":270},"windSpeed":{"value":20}});
