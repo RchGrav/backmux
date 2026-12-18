@@ -43,6 +43,9 @@ Pass it to `agent.attach` as `broker` to take control and obtain the harness ses
 Attaching can transfer control from another client.
 
 When `agent.delegate` starts a broker, check the broker and pane results even if message delivery fails.
+For a [task handoff](scripting.md#follow-a-delegation), select a project task before delegating.
+Use `task.activity` with `handoff` set to the delegation’s `task.event` to follow replies.
+The receiving process uses `task.inbox` and `task.respond`. A session label alone cannot identify a recipient.
 
 ## Discover and call actions
 

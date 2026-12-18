@@ -12,6 +12,14 @@ At `5fa4b5a0`, direct local paths already covered process launch receipts, execu
 
 The next work is to share typed requests, identity resolution, results, errors and event delivery across consumers. Keep externally visible command and protocol behavior. Test cancellation before and after publication, recovery and access checks. Record which compatibility paths remain and why.
 
+### Task handoffs, December 17
+
+See [Follow a delegation](../docs/scripting.md#follow-a-delegation). The sender and recipient use the same private project event log.
+`tests/project_handoffs.py` exercises Monty submission, receipt recovery and a filtered wait. The simulated ACP harness calls its injected MCP server.
+The inbox follows a process record. Each response identifies its participant. A terminal's ordinary messages remain separate.
+Monty reads the managed caller's messages. Selection and task responses require direct calls.
+`tests/project_requests.py` also checks a failed copy alongside a successful primary delivery.
+
 ### Local request recovery, December 17
 
 See [Recover a local request](../docs/scripting.md#recover-a-local-request) and [Authorize a launch and wait](../docs/scripting.md#authorize-a-launch-and-wait).

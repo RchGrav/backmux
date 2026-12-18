@@ -77,7 +77,19 @@ def send(host):
         finally:
             forged.close()
         host.action("message.send", target=target, text="ordinary message")
-        sent = host.action("agent.delegate", agent=target, message="private handoff")
+        key = host.action("request.id")["data"]["id"]
+        grant = dict(id=key, method="agent.delegate", arguments=dict(agent=target, message="private handoff"))
+        source = """
+request.submit(id=inputs["id"])
+receipt = request.read(id=inputs["id"])["result"]
+selection = receipt["task"]
+task.activity(task=selection["id"], handoff=selection["event"], wait_ms=5000)
+"""
+        job = host.action("script.run", source=source, requests=[grant], inputs={"id": key},
+                          allow=["request.submit","request.read","task.activity"],
+                          background=True, expect="accepted")
+        result = host.follow(job["data"]["id"])
+        sent = host.action("request.read", id=key)["data"]["result"]
         rc = cli("wait", target, "--exit", "--timeout", "8s")
         assert rc == "0", cli("peek", target)
         page = json.loads(Path("receipt").read_text())
@@ -86,6 +98,7 @@ def send(host):
         assert row["detail"]["delivery"]["id"] == sent["data"]["delivery"]["id"]
         activity = host.linked_action("agent.delegate", sent, "task.activity", "project")
         first, final = activity["data"]["events"]
+        assert result["status"] == "ok" and result["data"]["value"]["events"][0] == first, result
         events = local("task.activity", task=task["id"], after=row["seq"])["events"]
         event, = [e for e in events if e["action"] == "task.select"]
         bad = host.action("task.activity", task=task["id"], handoff=event["seq"], expect="error")

@@ -65,6 +65,16 @@ Use task.activity for receipts and task.link for local sessions.
 Search related sources with history.search and the task ID.
 Use task.leave to end your selection.
 
+Follow a delegation
+
+Use agent.delegate with a task selected. Pass task.id as task and
+task.event as handoff to task.activity to follow responses.
+From the receiving process, use task.inbox to find the task.
+To respond, pass task.id as task, seq as handoff, revision and status
+to task.respond. Select the task first unless declining.
+Use accepted, blocked, completed or declined as the status.
+Completed and declined close this delegation.
+
 Recover a local request
 
 Use request.id before request.submit. Inspect argumentSchemas for the

@@ -263,6 +263,43 @@ A delivery receipt confirms a delivery state. The recipient chooses its own task
 These records cover local application actions. Raw commands, remote forwarding and work performed inside a harness can bypass this path.
 A host crash between an effect and its receipt can leave a gap.
 
+### Follow a delegation
+
+Select a project task before calling `agent.delegate`. Use a recipient process in the same local project and store.
+Check the reply for `task.id`, `task.event` and `data.delivery.id`.
+The event number identifies this handoff within the project. The message ID locates the text in the recipient’s history.
+
+| Caller | Operation |
+| --- | --- |
+| Sender | Call `task.activity` with `task` set to `task.id` and `handoff` set to `task.event`. This filter returns only responses to that delegation. |
+| Recipient | Call `task.inbox` from the receiving process. Read `events[].task`, `seq`, `revision`, `response` and `detail.delivery`. |
+| Recipient | Pass the delivery’s `process` as `target` and its `id` to `message.received` to check message state and text. |
+| Recipient | Call `task.select` with the task ID before accepting or reporting work. A decline requires no selection. |
+| Recipient | Call `task.respond` with `task`, `handoff` from `seq`, the latest `revision` and `status`. Keep the returned revision for your next response. |
+
+Use `accepted`, `blocked`, `completed` or `declined` for `status`. The last two close this delegation. A response leaves task selection unchanged.
+A repeated identical response from the same participant with the same prior revision returns its existing receipt while it remains current.
+After `handoff_changed`, refresh `task.inbox` before deciding whether to respond.
+The inbox follows the recipient process record across executions. Responses identify the participant who reported them.
+Backmux cannot independently establish whether the reported work succeeded.
+
+Use `after` and `wait_ms` on `task.inbox` to wait for newer deliveries. Use `task.activity` to wait for responses to an existing handoff.
+Pass `next` as `after` for more results. In the interface, use `/bmux next`.
+A recorded delegation can outlive the message or its place in a queue.
+A queued or withdrawn message can still have a delegation record. Ordinary messages and outside chat inboxes produce no task handoffs.
+
+For a script, supply one approved `agent.delegate` request and its ID in `inputs.id`.
+Allow `request.submit`, `request.read` and `task.activity`. This example waits up to five seconds for a response.
+
+```python
+request.submit(id=inputs["id"])
+receipt = request.read(id=inputs["id"])["result"]
+selection = receipt["task"]
+task.activity(task=selection["id"], handoff=selection["event"], wait_ms=5000)
+```
+
+This example assumes successful submission and task attribution. After a failure, check `request.read` before taking further action.
+
 ### Search related sources
 
 Use `task.link` with a task ID and a local `session` from `history.list` or `history.search`.
@@ -297,6 +334,7 @@ The request ID identifies an attempt. The execution reference identifies a launc
 
 Backmux publishes a private marker before dispatch. It records selected references, delivery evidence and status in a separate receipt.
 Arguments, prompts, terminal frames and error messages stay out of these files. The original process or broker can retain its own history.
+For addressed messages, `result.data.deliveries` follows the supplied recipient order, then the copy order. Check each status even when the request failed.
 The store keeps the reservation indefinitely. Removing the files or switching stores loses duplicate protection.
 Reads require the original local project scope, session label, caller type and access settings. Managed callers also need the same execution.
 An outside MCP connection can reconnect with the same settings and ID. Keep request IDs private.
@@ -364,6 +402,7 @@ The optional `allow` array restricts the operations available for this invocatio
 When omitted, all available script reads are enabled. A script can inspect its own subset with `script.catalog()` if allowed.
 The parent checks the caller's permissions and validates each call against the script schema and the application schema.
 
+- Managed processes can use `task.inbox` for project delegations and `message.received` for their own process history across executions. Message history can include other projects.
 - `project.current` and `history.list`, `history.search`, `history.read` and `history.context` use the caller's project. Scripts cannot start an ACP history adapter.
 - `process.list`, `process.observe`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
 - Scripts cannot select remote machines, request PNG output or call the operating system directly. A caller-approved launch can run a program with the caller’s permissions.
@@ -371,7 +410,7 @@ The parent checks the caller's permissions and validates each call against the s
 
 ### Resume an execution wait or screen lookup
 
-Set `pause_before` to `wait`, `request.read`, `task.activity` or `recording.reconstruct` on `script.run`.
+Set `pause_before` to `wait`, `request.read`, `task.activity`, `task.inbox` or `recording.reconstruct` on `script.run`.
 Backmux saves the interpreter at the first matching call, before performing that read.
 A wait requires the execution object from `process.observe` or `process.launch`.
 For example, replace `build` with a tracked process name.
@@ -429,6 +468,7 @@ Then test slow storage and explicit loss reporting before measuring overhead. No
 
 ## Further coordination work
 
+The [handoff tests](../tests/project_handoffs.py) cover a managed terminal, a simulated ACP harness and the MCP server supplied to it.
 The [request tests](../tests/project_requests.py) exercise concurrent submissions, script failures, lost hosts and receipt recovery.
 The [task tests](../tests/project_tasks.py) cover caller identity, background submission, reassignment, event waits and recorded session changes.
 The [script tests](../tests/script_host.py) exercise read-only search, restore, unavailable recordings, cancellation and caller changes.

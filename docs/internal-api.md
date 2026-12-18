@@ -13,6 +13,7 @@ The paths below start under `crates/backmux/src/`.
 
 - `api/caller.rs` derives participation from the managed process, local account or connection. The native adapter checks ancestry and matches the observed execution.
 - `api/tasks/` owns task selection, receipts, linked sources and event reads. `events/directory.rs` supplies the directory watcher for task activity and the file changes inbox.
+- `api/tasks/store/handoffs.rs` matches delegation receipts to the observed process and store. [Responses](scripting.md#follow-a-delegation) use the previous event number to detect a concurrent change.
 - `api/requests.rs` reserves IDs and saves selected outcome fields. [Recovery](scripting.md#recover-a-local-request) works across hosts in the same scope.
 - `api/script/catalog.rs` narrows the caller's schemas and result links. The parent routes each call through the same Rust handlers used by MCP.
 - `api/script/checkpoint.rs` authenticates suspended reads before the [isolated Monty worker](../crates/backmux-app/src/script/mod.rs) restores interpreter state.

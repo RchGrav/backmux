@@ -51,6 +51,18 @@ Observe a process
 
 Pass the execution object as the target of wait to follow that launch.
 
+Follow a delegation
+
+Use request.submit with agent.delegate and a task selected.
+Pass task.id as task and task.event as handoff to task.activity
+to follow responses.
+From the receiving process, use task.inbox to find the task.
+Use /bmux next in the interface when another page is available.
+To respond, pass task.id as task, seq as handoff, revision and status
+to task.respond. Select the task first unless declining.
+Use accepted, blocked, completed or declined as the status.
+Completed and declined close this delegation.
+
 Recover a local request
   backmux bmux request.id
   backmux bmux bmux.help '{"method":"request.submit"}'
@@ -71,7 +83,7 @@ Scripts can read by default. To authorize a change, pass the exact
 request.submit object in requests and call request.submit(id=...) in
 Python. Include request.submit if you use allow.
 For scripts without requests, set pause_before to wait, request.read,
-task.activity or recording.reconstruct to save a checkpoint.
+task.activity, task.inbox or recording.reconstruct to save a checkpoint.
 Use the checkpoint ID with script.resume or script.discard in the same
 project and caller scope. A saved wait requires an execution object.
 
