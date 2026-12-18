@@ -59,7 +59,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         bool open = chat_visible(m->chat);
         int unread = open ? 0 : chat_unread(m->chat);
         b = ITEM(0, 10, open ? &ST_BTN_CHAT : unread ? &ST_BTN_UNREAD : &ST_BTN_OFF, BA_CHAT);
-        b->brief_rank = 9;
+        b->brief_rank = strlen(m->me) > 9 ? 5 : 9;
         if (unread) {
             snprintf(b->full, sizeof(b->full), " %s \xe2\x97\x8f%d ", m->me, unread);
             snprintf(b->brief, sizeof(b->brief), " %.8s \xe2\x97\x8f%d ", m->me, unread);
