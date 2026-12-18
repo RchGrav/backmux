@@ -229,7 +229,7 @@ impl Model {
         }
         let vault = Vault::open(path).map_err(|_| "Cannot open the Backmux vault.")?;
         let key = vault
-            .get(name)
+            .get(crate::acp::provider_keys::default_name(&vault, name))
             .filter(|k| !k.is_empty())
             .ok_or_else(missing)?;
         self.send_check(http(), self.provider.base(), key)

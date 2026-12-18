@@ -250,9 +250,10 @@ pub(crate) fn run_with_credentials(
                 }
                 login = Some(choice.clone());
             } else {
-                if refs.len() != 1 || !(choice == "env" || (choice == "openrouter"
-                    && config.harness.as_deref() == Some("cline")
-                    && refs[0].starts_with("CLINE_API_KEY="))) {
+                let cline = config.harness.as_deref() == Some("cline")
+                    && super::provider_keys::direct("cline").any(|k| k.provider == choice)
+                    && refs.first().is_some_and(|r| r.starts_with("CLINE_API_KEY="));
+                if refs.len() != 1 || !(choice == "env" || cline) {
                     return Err(invalid());
                 }
                 direct_provider = Some(choice);
@@ -275,8 +276,8 @@ pub(crate) fn run_with_credentials(
         let home = super::registry::resolve_home_dir().map_err(AcpError::Protocol)?;
         argv = super::auth::installed_argv(config.harness.as_deref().unwrap_or(""), &home, &argv)
             .ok_or_else(|| AcpError::Protocol("Prepare the installed adapter before signing in.".into()))?;
-        if direct_provider.is_some_and(|p| p == "openrouter") {
-            env_pairs.push(("CLINE_PROVIDER".into(), "openrouter".into()));
+        if let Some(provider) = direct_provider.filter(|p| *p != "env") {
+            env_pairs.push(("CLINE_PROVIDER".into(), provider.clone()));
         }
     }
     for mapping in refs {
@@ -294,6 +295,11 @@ pub(crate) fn run_with_credentials(
         let value = vault
             .and_then(|v| v.get(name))
             .ok_or_else(|| AcpError::Protocol(format!("No vault credential for {key}.")))?;
+        if direct_provider.is_some() {
+            if let Some(binding) = super::provider_keys::by_name(name) {
+                super::provider_keys::check_prefix(binding, value).map_err(AcpError::Protocol)?;
+            }
+        }
         env_pairs.retain(|(var, _)| var != key);
         env_pairs.push((key.to_owned(), value.to_owned()));
     }

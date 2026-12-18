@@ -37,6 +37,7 @@ pub mod protocol;
 pub mod queue;
 pub(crate) mod queue_watch;
 pub(crate) mod prepared;
+pub(crate) mod provider_keys;
 pub mod records;
 pub mod registry;
 pub mod registry_detect;

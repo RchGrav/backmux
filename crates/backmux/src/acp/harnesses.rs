@@ -217,7 +217,7 @@ impl HarnessSpec {
 
         if let Some(v) = vault {
             for (env_var, secret_name) in self.secret_mappings {
-                if let Some(secret_val) = v.get(secret_name) {
+                if let Some(secret_val) = v.get(super::provider_keys::default_name(v, secret_name)) {
                     out.push(((*env_var).to_string(), secret_val.to_string()));
                 }
             }

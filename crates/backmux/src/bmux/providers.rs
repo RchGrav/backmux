@@ -108,10 +108,22 @@ impl Endpoint {
             self,
         )
     }
+    fn builtin_for(p: Provider, vault: Option<&Vault>) -> Self {
+        let mut ep = Self::builtin(p);
+        if let Some(v) = vault {
+            ep.credential = Some(crate::acp::provider_keys::default_name(v, p.secret()).into());
+        }
+        ep
+    }
+    fn existing_vault(store: &Path) -> Option<Vault> {
+        let path = store.join("vault");
+        path.exists().then(|| Vault::open(path).ok()).flatten()
+    }
     pub fn list(store: &Path) -> Vec<Self> {
+        let vault = Self::existing_vault(store);
         let mut out = vec![
-            Self::builtin(Provider::Venice),
-            Self::builtin(Provider::OpenRouter),
+            Self::builtin_for(Provider::Venice, vault.as_ref()),
+            Self::builtin_for(Provider::OpenRouter, vault.as_ref()),
         ];
         if let Ok(ids) = super::saved::ids(&store.join("inference/providers")) {
             out.extend(ids.filter_map(|id| Self::custom(store, &id).ok()));
@@ -121,8 +133,8 @@ impl Endpoint {
     }
     pub fn get(store: &Path, id: &str) -> Result<Self> {
         match id {
-            "venice" => Ok(Self::builtin(Provider::Venice)),
-            "openrouter" => Ok(Self::builtin(Provider::OpenRouter)),
+            "venice" => Ok(Self::builtin_for(Provider::Venice, Self::existing_vault(store).as_ref())),
+            "openrouter" => Ok(Self::builtin_for(Provider::OpenRouter, Self::existing_vault(store).as_ref())),
             _ => Self::custom(store, id),
         }
     }
