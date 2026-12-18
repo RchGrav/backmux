@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Keep the pointer down across wheel events. Check the actual clipboard bytes.
+set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
+bm="$(realpath "${BACKMUX_TEST_BIN:-./backmux-test}")"
+root="$(mktemp -d)"
+export HOME="$root" XDG_RUNTIME_DIR="$root/run" XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/config"
+export BACKMUX_TEST_SYSTEM_STATE_DIR="$root/sys" BACKMUX_TEST_CLIPBOARD=1
+export DISPLAY=:99 WAYLAND_DISPLAY="" PATH="$root/bin:/usr/bin:/bin"
+unset WSL_DISTRO_NAME WSL_INTEROP
+mkdir -p "$root"/{bin,run,sys}
+trap '"$bm" purge all >/dev/null || true; rm -rf "$root"' EXIT
+mkfifo "$root/clip"
+cat >"$root/bin/xclip" <<'CLIP'
+#!/bin/sh
+cat >"$HOME/clip"
+CLIP
+chmod +x "$root/bin/xclip"
+cp "$root/bin/xclip" "$root/bin/pbcopy"
+send() { "$bm" send host "$@"; }
+see() { "$bm" wait host --regex "$1" --timeout 5000 || { "$bm" peek host --ruler; exit 1; }; }
+check() {
+    python3 - "$root/clip" "$1" "$2" <<'PY'
+import signal, sys
+signal.alarm(5)
+with open(sys.argv[1]) as f:
+    got = f.read()
+want = "\n".join("ROW%03d" % n for n in range(int(sys.argv[2]), int(sys.argv[3]) + 1))
+assert got == want, (got, want)
+PY
+}
+"$bm" config set wizard skipped
+"$bm" config set fx off
+"$bm" detach --size 80 18 --name host -- "$bm" shell --name primary /bin/bash --norc
+see 'bash-'
+send "python3 -c 'print(\"\033[2J\033[HREADY\"); input(); print(\"\033[?2026h\" + \"\\n\".join(\"ROW%03d\" % i for i in range(60)) + \"\033[?2026l\"); input()'" --enter
+see '^READY'
+send -k Enter
+see ROW059
+send --mouse scroll-up,5,5 --mouse scroll-up,5,5
+see ROW039
+send --mouse press,0,5 --mouse drag,5,9 --mouse scroll-down,5,9
+see ROW057
+send --mouse release,5,9
+check 43 50
+
+# Start in the live grid and drag up until the anchor leaves the viewport.
+send -k End
+see ROW059
+send --mouse press,5,12 --mouse drag,0,5
+for step in {1..7}; do send --mouse scroll-up,0,5; done
+see ROW024
+send --mouse release,0,5
+check 28 56
+
+# Keep the drag through the last wheel step back to live output.
+send --mouse press,0,4 --mouse drag,5,12
+for step in {1..7}; do send --mouse scroll-down,5,12; done
+see ROW059
+send --mouse release,5,12
+check 27 56
+echo 'Scroll selection passed'

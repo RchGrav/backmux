@@ -21,7 +21,9 @@ struct mux_scroll {
     uint64_t end_line, end_glyph; /* the same when the newest line ends at the bottom */
     int cols, rows;               /* the size they are for */
     struct mux_copy_point anchor, cursor;
-    int select_row, select_col, sp_row, sp_col;
+    int select_row, select_col, sp_col;
+    uint64_t sp_anchor, frozen_top;
+    struct backmux_snapshot frozen;
     bool dragging, dragging_thumb, ready, sp_sel;
     int64_t shown_ms;             /* when the bar was last shown */
     /* What frame was laid out for. The reader sees new text only in
@@ -37,3 +39,8 @@ struct mux_scroll {
 };
 
 void mux_scroll_update_live(struct mux_scroll *s);
+
+bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapshot *out);
+void mux_copy_spatial(struct mux *m, struct mux_scroll *s);
+void mux_scroll_highlight(struct mux_scroll *s);
+void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame, int row, int col);

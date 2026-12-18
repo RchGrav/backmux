@@ -397,7 +397,6 @@ bool mux_copy_blit(struct mux *m, const struct pane *p);
 bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release);
 void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmux_snapshot *snap);
 void mux_copy_highlight_range(struct backmux_snapshot *snap, int r0, int c0, int r1, int c1);
-bool mux_copy_snapshot(struct mux *m, const struct backmux_snapshot *snap, int r0, int c0, int r1, int c1);
 void mux_pane_take_clipboard(struct mux *m, struct pane *p);
 bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_scroll_wheel(struct mux *m, struct pane *p, bool up);
