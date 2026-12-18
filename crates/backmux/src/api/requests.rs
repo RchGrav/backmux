@@ -230,9 +230,11 @@ impl Runner<'_> {
             reply.body["next"] = json!({"action":"request.read","arguments":{"id":id}});
             return Err(reply);
         }
+        let mut runner = Runner { ..*self };
+        runner.allow_condition_time(&args);
         let result = match terminal {
-            Some(plan) => self.execute_terminal(plan),
-            None => self.typed(action, &args),
+            Some(plan) => runner.execute_terminal(plan),
+            None => runner.typed(action, &args),
         };
         let mut reply = tasks::finish(binding, name, result.unwrap_or_else(|r| r));
         let evidence = receipt(&reply.body);

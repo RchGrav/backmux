@@ -172,15 +172,18 @@ impl Interpreter {
 impl Runner<'_> {
     pub(super) fn script(&self, name: &str, args: &Value) -> Result<Reply, Reply> {
         let revision = self.config.vault_revision()?;
+        let mut requests = std::collections::BTreeMap::new();
         let (catalog, mut calls, mut next) = match name {
-            "script.catalog" => return Catalog::new(self.config, &Value::Null)?.describe(args),
+            "script.catalog" => {
+                return Catalog::new(self.config, &Value::Null, &[])?.describe(args)
+            }
             "script.discard" => {
                 Store::open(self.config)?.discard(args["checkpoint"].as_str().unwrap())?;
                 return Ok(Reply::ok(json!({"discarded":true})));
             }
             "script.resume" => {
                 let saved = Store::open(self.config)?.load(args["checkpoint"].as_str().unwrap())?;
-                let catalog = Catalog::new(self.config, &json!(saved.methods))?;
+                let catalog = Catalog::new(self.config, &json!(saved.methods), &[])?;
                 (
                     catalog,
                     saved.calls,
@@ -193,7 +196,25 @@ impl Runner<'_> {
                 )
             }
             "script.run" => {
-                let catalog = Catalog::new(self.config, &args["allow"])?;
+                if let Some(items) = args["requests"].as_array() {
+                    for item in items {
+                        self.config.validate("request.submit", item).map_err(|e| {
+                            Reply::fail("invalid_request", &e.to_string(), "script")
+                        })?;
+                        let request = self.plan_request(item)?;
+                        let id = item["id"].as_str().unwrap().to_owned();
+                        if requests.insert(id, request).is_some() {
+                            return Err(Reply::fail(
+                                "invalid_request",
+                                "Use distinct request IDs.",
+                                "script",
+                            ));
+                        }
+                    }
+                }
+                let ids = requests.keys().cloned().collect::<Vec<_>>();
+                let catalog = Catalog::new(self.config, &args["allow"], &ids)?;
+
                 if args.get("pause_before").is_some() {
                     if let Some(mask) = self.masker {
                         let mut masked = args.clone();
@@ -219,6 +240,7 @@ impl Runner<'_> {
                 ))
             }
         };
+        let can_submit = !requests.is_empty();
         let mut worker = Interpreter::start()?;
         let result = loop {
             let reply = worker.exchange(self, next)?;
@@ -240,7 +262,8 @@ impl Runner<'_> {
                     call_id,
                 } => {
                     catalog.validate(self.config, &method, &args)?;
-                    if calls.len() >= MAX_CALLS
+                    if can_submit
+                        || calls.len() >= MAX_CALLS
                         || !(method == "recording.reconstruct"
                             || method == "wait" && args["target"].is_object())
                     {
@@ -284,6 +307,16 @@ impl Runner<'_> {
                     runner.allow_condition_time(&args);
                     let mut reply = if method == "script.catalog" {
                         catalog.describe(&args)
+                    } else if method == "request.submit" {
+                        let id = args["id"].as_str().unwrap();
+                        let request = requests.remove(id).ok_or_else(|| {
+                            Reply::fail(
+                                "already_submitted",
+                                "The script already used this request ID. Check request.read.",
+                                "script",
+                            )
+                        })?;
+                        runner.submit(request)
                     } else {
                         runner.typed(action, &args)
                     }

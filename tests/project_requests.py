@@ -58,6 +58,55 @@ def messages(host):
         cli("end", broker)
 
 
+def scripts(host):
+    output = Path.cwd() / "script-output"
+    item = request("process.launch", mode="job", argv=[
+        "sh", "-c", 'echo script >> "$1"; exit 19', "sh", str(output)])
+    key = item["id"]
+    code = 'request.submit(id=inputs["key"])'
+    option = dict(source=code, inputs={"key": key}, requests=[item])
+    for invalid in [
+        dict(requests=[item, item]),
+        dict(requests=[item, request("script.run", source="1")]),
+        dict(requests=[item, request("process.launch", mode="pty", host="remote", argv=["x"])]),
+        dict(requests=[item, request("message.send", target="somebody@host", text="x")]),
+        dict(allow=["wait"]),
+        dict(inputs={"key": secrets.token_hex(16)}),
+        dict(source='request.submit(id=inputs["key"], arguments={"argv":["x"]})')
+    ]:
+        host.action("script.run", **(option | invalid), expect="error")
+    host.invalid(action="script.run", arguments=option | {"pause_before": "wait"})
+    host.invalid(action="script.run", arguments=option | {"requests": [item] * 65})
+    host.action("script.run", source=code, inputs={"key": key}, expect="error")
+    host.action("script.run", source="1", allow=["request.submit"], expect="error")
+    missing = host.action("request.read", id=key, expect="error")
+    assert missing["error"]["code"] == "request_missing" and not output.exists()
+    spec = host.action("script.run", requests=[item],
+                       source='script.catalog(method="request.submit")')["data"]["value"]
+    assert spec["actions"][0]["inputSchema"]["properties"] == {"id": {"type": "string", "enum": [key]}}
+    assert "script-output" not in str(spec)
+    source = f'job = {code}\nwait(target=job["execution"], when={{"timeout_ms": 5000}})'
+    methods = ["request.submit", "wait"]
+    task = host.action("task.create", title="Run scripted job", select=True)["data"]["task"]["id"]
+    job = host.action("script.run", background=True, expect="accepted", allow=methods,
+                      **(option | {"source": source}))
+    result = host.follow(job["data"]["id"])
+    assert result["status"] == "ok" and result["data"]["calls"] == methods, result
+    value = result["data"]["value"]
+    assert value["exit_code"] == 19 and output.read_text() == "script\n"
+    recovered = host.action("script.run", inputs={"id": key},
+                            source='request.read(id=inputs["id"])')["data"]["value"]["result"]
+    assert recovered["data"]["execution"] == value["execution"]
+    assert recovered["task"]["id"] == task
+    retry = host.action("script.run", **option, expect="error")
+    assert retry["error"]["code"] == "already_submitted" and output.read_text() == "script\n"
+    host.action("task.leave", task=task)
+    # The local client validates the same frozen request before starting Monty.
+    item["id"] = secrets.token_hex(16)
+    cli_result = local("script.run", source=source, requests=[item], inputs={"key": item["id"]})
+    assert cli_result["value"]["exit_code"] == 19 and output.read_text() == "script\nscript\n"
+
+
 def terminal(host):
     fixture = Path(__file__).with_name("mcp_terminal.py").resolve()
     log = Path.cwd() / "input"
@@ -93,6 +142,18 @@ def terminal(host):
         assert denied["error"]["code"] == "request_missing", denied
     finally:
         wrong.close()
+    # A script failure after a successful send must leave the receipt intact.
+    second = request("step", target=target, events=[{"text": "second"}, {"key": "Enter"}],
+                     when={"match": "next step", "timeout_ms": 5000})
+    second["execution"] = execution
+    script = dict(source='request.submit(id=inputs["id"])\n1 / 0',
+                  inputs={"id": second["id"]}, requests=[second])
+    failed = host.action("script.run", expect="error", **script)
+    assert failed["error"]["code"] == "script_error", failed
+    saved = host.action("request.read", id=second["id"])["data"]["result"]
+    assert saved["status"] == "ok" and saved["data"]["delivery"] == "sent"
+    replay = host.action("script.run", expect="error", **script)
+    assert replay["error"]["code"] == "already_submitted", replay
     # Lose the submitting host after delivery but before the wait completes.
     step["id"] = secrets.token_hex(16)
     step["arguments"].update(events=[{"text": "armed"}, {"key": "Enter"}],
@@ -109,7 +170,7 @@ def terminal(host):
     assert duplicate["error"]["code"] == "already_submitted"
     host.action("step", target=target, events=[{"text": "done"}, {"key": "Enter"}],
                 when={"exit": True, "timeout_ms": 5000})
-    assert log.read_bytes() == b"first\rarmed\rdone\r"
+    assert log.read_bytes() == b"first\rsecond\rarmed\rdone\r"
     marker, = Path.home().rglob(step["id"])
     for file in marker.parent.iterdir():
         raw = file.read_bytes()
@@ -122,6 +183,7 @@ os.chdir(project)
 launch()
 client = Client("--broker")
 try:
+    scripts(client)
     messages(client)
     terminal(client)
 finally:

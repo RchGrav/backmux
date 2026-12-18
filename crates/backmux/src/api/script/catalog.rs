@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const READS: &[&str] = &[
+    "request.read",
     "task.current",
     "task.list",
     "task.activity",
@@ -33,7 +34,7 @@ fn denied() -> Reply {
 }
 
 impl Catalog {
-    pub fn new(config: &Config, grant: &Value) -> Result<Self, Reply> {
+    pub fn new(config: &Config, grant: &Value, ids: &[String]) -> Result<Self, Reply> {
         let mut specs = BTreeMap::new();
         for &name in READS {
             if grant
@@ -60,6 +61,24 @@ impl Catalog {
                 spec["description"] = json!("Read the local process screen as text or JSON.");
             }
             specs.insert(name.into(), spec);
+        }
+        if !ids.is_empty() {
+            if grant
+                .as_array()
+                .is_some_and(|list| !list.iter().any(|m| m == "request.submit"))
+            {
+                return Err(denied());
+            }
+            specs.insert(
+                "request.submit".into(),
+                json!({
+                    "name":"request.submit","group":"requests",
+                    "description":"Invoke a request supplied by the caller. Each ID can run once.",
+                    "inputSchema":{"type":"object","properties":{"id":{"type":"string","enum":ids}},
+                      "required":["id"],"additionalProperties":false},
+                    "example":{"id":ids[0]},"returns":"The selected operation's data."
+                }),
+            );
         }
         if grant.as_array().is_some_and(|list| {
             list.iter()
@@ -111,6 +130,11 @@ impl Catalog {
         let invalid =
             |e: super::super::Error| Reply::fail("invalid_arguments", &e.to_string(), method);
         validation::verify(method, &spec["inputSchema"], args).map_err(invalid)?;
+        if method == "request.submit" {
+            // The parent validated the full request before creating the
+            // binding. Monty can only select its ID.
+            return config.action(method).map_err(invalid);
+        }
         config.validate(method, args).map_err(invalid)
     }
 }

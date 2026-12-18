@@ -222,7 +222,6 @@ impl Host {
             if background == Some(true) {
                 return self.background(move |job| job.submit(plan));
             }
-            runner.allow_condition_time(&args["arguments"]);
             return Ok(runner.submit(plan).unwrap_or_else(|r| r));
         }
         if name.starts_with("recording.search.") {
