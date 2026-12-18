@@ -2,10 +2,12 @@
  * drains, and weather atmosphere / wildlife checks. */
 #include "fx.h"
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 void fx_test_fill(struct fx *, float);
+void fx_test_water_budget(const struct fx *, double *, double *);
 
 enum { COLS = 40, ROWS = 12 };
 static const uint8_t BAR_BLUE[3] = {22, 55, 89};
@@ -208,7 +210,53 @@ static void indexed_background_art(void) {
     fx_free(f);
 }
 
+static void water_conservation_budget(void) {
+    /* Verify that cumulative sky rain emitted equals airborne drops + fractional
+     * splash droplets + pool water + drained water across mixed glyph porosity,
+     * wind, lightning strikes, resizes, and active draining. */
+    struct backmux_cell cells_a[ROWS * COLS];
+    for (int i = 0; i < ROWS * COLS; i++)
+        cells_a[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
+    const char *shelf = "...///AAAooouuu###";
+    for (int c = 0; shelf[c]; c++) cells_a[5 * COLS + 6 + c].ch = (uint32_t)shelf[c];
+    for (int c = 26; c < 34; c++) cells_a[7 * COLS + c].attrs = BACKMUX_ATTR_REVERSE;
+    struct backmux_snapshot in_a = {.rows = ROWS, .cols = COLS, .cells = cells_a};
+
+    struct fx *f = fx_new(FX_STORM, 2026);
+    fx_set_water_prefs(f, BM_FLOW_POROUS, BM_DRAIN_OVERFLOW, true);
+    fx_set_wind(f, 0.55f);
+    fx_start(f, 0);
+
+    double emitted = 0.0, accounted = 0.0;
+    for (int tick = 0; tick <= 240; tick++) {
+        if (tick == 120) fx_strike(f);
+        free(draw(f, in_a, tick).cells);
+        if (tick % 12 == 0) {
+            fx_test_water_budget(f, &emitted, &accounted);
+            assert(fabs(emitted - accounted) < 0.05);
+        }
+    }
+    assert(emitted > 15.0);
+
+    /* Resize narrower, then wider, then open manual drain and verify conservation holds. */
+    struct backmux_snapshot in_narrow = {.rows = ROWS, .cols = COLS - 6, .cells = cells_a};
+    for (int tick = 241; tick <= 280; tick++) {
+        free(draw(f, in_narrow, tick).cells);
+        fx_test_water_budget(f, &emitted, &accounted);
+        assert(fabs(emitted - accounted) < 0.08);
+    }
+    struct bm_outlet d;
+    fx_drain(f, 12, true, &d);
+    for (int tick = 281; tick <= 340; tick++) {
+        free(draw(f, in_a, tick).cells);
+        fx_test_water_budget(f, &emitted, &accounted);
+        assert(fabs(emitted - accounted) < 0.08);
+    }
+    fx_free(f);
+}
+
 void test_storm_water(void) {
+    water_conservation_budget();
     indexed_background_art();
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)

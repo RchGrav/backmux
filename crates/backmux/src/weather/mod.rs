@@ -14,6 +14,7 @@ mod local;
 mod location;
 mod nws;
 mod outlet;
+mod permeation;
 mod pressure;
 mod resize;
 mod scene;
@@ -85,6 +86,10 @@ pub struct Pool {
     fowl: aquatic::Waterfowl,
     active_drains: Vec<outlet::DrainSite>,
     vortex: outlet::Vortex,
+    cavit_submerged: Vec<u8>,
+    cavit_cd: Vec<u8>,
+    drained_dots: f64,
+    evaporated_dots: f64,
     first: usize,
     draining: bool,
     auto_draining: bool,
@@ -125,6 +130,10 @@ impl Default for Pool {
             fowl: aquatic::Waterfowl::default(),
             active_drains: Vec::new(),
             vortex: outlet::Vortex::default(),
+            cavit_submerged: Vec::new(),
+            cavit_cd: Vec::new(),
+            drained_dots: 0.0,
+            evaporated_dots: 0.0,
             first: 0,
             draining: false,
             auto_draining: false,
@@ -415,6 +424,9 @@ impl Pool {
                     overflow -= take;
                 }
             }
+            if overflow > 1e-5 {
+                self.drained_dots += overflow as f64;
+            }
         }
 
         // 4. Advance airborne parabolic waterfall parcels.
@@ -430,7 +442,8 @@ impl Pool {
         // 7. Park remaining airborne parcel volumes into `self.depth` for conservation.
         self.park_parcels(solid);
 
-        // 8. Advance rising air bubbles and aquatic inhabitants.
+        // 8. Nucleate cavitation micro-bubbles, advance rising bubbles & aquatic life.
+        self.step_cavitation(solid);
         self.advance_bubbles(solid);
         self.advance_aquatic(solid);
 

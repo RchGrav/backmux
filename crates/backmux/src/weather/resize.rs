@@ -19,9 +19,14 @@ impl Pool {
             rng: self.rng,
             tick: self.tick,
             auto_draining: self.auto_draining,
+            drained_dots: self.drained_dots,
+            evaporated_dots: self.evaporated_dots,
             ..Self::default()
         };
         if w == 0 || h == 0 || self.first >= self.h {
+            if (w == 0 || h == 0) && self.first < self.h {
+                next.drained_dots += self.depth.iter().map(|&d| d as f64).sum::<f64>();
+            }
             *self = next;
             return;
         }
@@ -47,6 +52,9 @@ impl Pool {
                     if keep > 0. {
                         next.first = next.first.min(y);
                     }
+                }
+                if carry > 1e-5 {
+                    next.drained_dots += carry as f64;
                 }
             }
             *self = next;

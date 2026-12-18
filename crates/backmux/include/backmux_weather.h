@@ -48,6 +48,20 @@ struct bm_water {
     const uint8_t *fx_kind;
     const uint8_t *fx_tone;
 };
+enum bm_glyph_class {
+    BM_GLYPH_OPEN = 0,
+    BM_GLYPH_TEXT = 1,
+    BM_GLYPH_SEALED = 2,
+    BM_GLYPH_SPARSE = 3,
+    BM_GLYPH_SLANT = 4,
+    BM_GLYPH_DENSE = 5,
+    BM_GLYPH_CUP = 6,
+    BM_GLYPH_CAVITY = 7,
+};
+uint8_t bm_classify_glyph(uint32_t ch, uint8_t attrs, uint8_t width);
+float bm_glyph_drop_permeation(uint8_t glyph_class);
+double bm_pool_accounted_water(const struct bm_pool *);
+
 bool bm_pool_has_water(const struct bm_pool *);
 struct bm_outlet bm_pool_discharge(struct bm_pool *, const uint8_t *solid, struct bm_outlet);
 struct bm_pool *bm_pool_create(void);

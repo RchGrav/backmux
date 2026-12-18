@@ -346,7 +346,10 @@ impl Pool {
             }
         }
         if volume > 1e-5 {
-            self.park_excess(solid, ix, iy, volume, &mut [(0, 0.); 3]);
+            let spill = self.park_excess(solid, ix, iy, volume, &mut [(0, 0.); 3]);
+            if spill > 1e-5 {
+                self.drained_dots += spill as f64;
+            }
         }
 
         // Convert vertical plunge kinetic energy into outward crater-and-crown surface waves,
@@ -388,6 +391,9 @@ impl Pool {
             let ix = (p.x as usize).min(w - 1);
             let iy = ((p.y / 4.) as usize).min(h - 1);
             let leftover = self.park_excess(solid, ix, iy, p.volume, &mut p.slots);
+            if leftover > 1e-5 {
+                self.drained_dots += leftover as f64;
+            }
             p.volume -= leftover;
             if p.volume > 1e-4 {
                 kept.push(p);
