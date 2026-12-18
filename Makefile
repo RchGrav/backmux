@@ -149,9 +149,9 @@ crates/libth/Cargo.toml:
 check-rust: crates/libth/Cargo.toml
 	@sh scripts/check_rust.sh $(filter +%,$(CARGO))
 
-# Fail before compiling the application. Archive-only test builds supply
-# their own libraries without Cargo manifests.
-ifneq ($(strip $(APP_SRCS)),)
+# Check the application build. The archive tests substitute their own
+# inputs and Cargo command in a snapshot without any manifests.
+ifneq ($(filter crates/backmux-app/Cargo.toml,$(APP_SRCS)),)
 $(sort $(OBJS) $(TEST_OBJS) $(SHIM_OBJS)) $(APP_LIB).started $(TH_LIB).started: | check-rust
 endif
 

@@ -10,6 +10,10 @@ name = "backmux"
 # rlib for Rust callers and unit tests; staticlib for linking into the C binary.
 crate-type = ["rlib", "staticlib"]
 
+[[example]]
+name = "terminal-history"
+path = "../../experiments/terminal-history/main.rs"
+
 [dependencies]
 aho-corasick = "1"
 base64 = "0.23"
