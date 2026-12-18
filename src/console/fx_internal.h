@@ -8,6 +8,7 @@
  * Only fx*.c include this file. */
 
 #include "fx.h"
+#include "indexed_rgb.h"
 #include <stddef.h>
 
 /* The functions defined in this file, not only declared, are the ones an
@@ -246,20 +247,30 @@ static inline struct backmux_cell fx_blank(void) {
 static inline bool fx_has_text(const struct backmux_cell *c) {
     return c->ch != 0 && c->ch != ' ' && !(c->attrs & BACKMUX_ATTR_CONCEAL);
 }
-/* A cell's colors as RGB, with the theme standing in for default colors,
- * and reverse video applied. A palette color's RGB is resolved in the cell
- * (screen.h), so only the default colors need the theme. */
+/* Scrollback and compositor labels may carry a palette index without
+ * a cached RGB value. Resolve it only when the effect needs RGB. */
+static inline struct fx_rgb fx_color(const uint8_t rgb[3], bool indexed, uint8_t index) {
+    uint8_t palette[3];
+    if (indexed && !(rgb[0] | rgb[1] | rgb[2])) {
+        indexed_rgb(index, palette);
+        rgb = palette;
+    }
+    return (struct fx_rgb){rgb[0], rgb[1], rgb[2]};
+}
+
 static inline struct fx_rgb fx_raw_fg(const struct fx *f, const struct backmux_cell *c) {
-    return c->flags & BACKMUX_CELL_FG_DEFAULT ? f->theme_fg : (struct fx_rgb){c->fg[0], c->fg[1], c->fg[2]};
+    return c->flags & BACKMUX_CELL_FG_DEFAULT ? f->theme_fg : fx_color(c->fg, c->flags & BACKMUX_CELL_FG_INDEXED, c->fg_idx);
 }
 
 static inline struct fx_rgb fx_raw_bg(const struct fx *f, const struct backmux_cell *c) {
-    return c->flags & BACKMUX_CELL_BG_DEFAULT ? f->theme_bg : (struct fx_rgb){c->bg[0], c->bg[1], c->bg[2]};
+    return c->flags & BACKMUX_CELL_BG_DEFAULT ? f->theme_bg : fx_color(c->bg, c->flags & BACKMUX_CELL_BG_INDEXED, c->bg_idx);
 }
 
 static inline struct fx_rgb fx_fg_of(const struct fx *f, const struct backmux_cell *c) {
-    struct fx_rgb v = c->attrs & BACKMUX_ATTR_REVERSE ? fx_raw_bg(f, c) : fx_raw_fg(f, c);
-    return c->attrs & BACKMUX_ATTR_DIM ? fx_lerp(fx_raw_bg(f, c), v, 0.6f) : v;
+    bool reverse = c->attrs & BACKMUX_ATTR_REVERSE;
+    struct fx_rgb v = reverse ? fx_raw_bg(f, c) : fx_raw_fg(f, c);
+    if (!(c->attrs & BACKMUX_ATTR_DIM)) return v;
+    return fx_lerp(reverse ? fx_raw_fg(f, c) : fx_raw_bg(f, c), v, 0.6f);
 }
 
 static inline struct fx_rgb fx_bg_of(const struct fx *f, const struct backmux_cell *c) {
@@ -321,6 +332,10 @@ static inline void fx_ramp_cell(const struct fx *f, const struct fx_ramp *m, str
     if (!m->on) return;
     struct fx_rgb fg = fx_fg_of(f, c), bg = fx_bg_of(f, c);
     bool text_only = m->kb < FX_LIGHT_MIN && !(c->attrs & BACKMUX_ATTR_REVERSE); /* as fx_light_cell */
+    if (m->k < FX_LIGHT_MIN && !(c->attrs & BACKMUX_ATTR_REVERSE)) {
+        fx_set_bg(c, (struct fx_rgb){m->bg[0][bg.r], m->bg[1][bg.g], m->bg[2][bg.b]});
+        return;
+    }
     c->attrs &= (uint8_t)~(BACKMUX_ATTR_REVERSE | BACKMUX_ATTR_DIM);
     fx_set_fg(c, (struct fx_rgb){m->fg[0][fg.r], m->fg[1][fg.g], m->fg[2][fg.b]});
     if (!text_only) fx_set_bg(c, (struct fx_rgb){m->bg[0][bg.r], m->bg[1][bg.g], m->bg[2][bg.b]});

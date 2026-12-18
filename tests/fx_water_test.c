@@ -111,6 +111,51 @@ static struct backmux_snapshot weather_frame(struct backmux_snapshot in, enum fx
     return frame;
 }
 
+/* Scrollback stores palette indices without redundant RGB triples. */
+static void night_text(struct backmux_snapshot in) {
+    int start = 7 * COLS;
+    struct backmux_cell *row = in.cells + start;
+    struct backmux_cell save[4];
+    memcpy(save, row, sizeof(save));
+    for (int x = 0; x < 4; x++) {
+        row[x].ch = 'A' + x;
+        row[x].flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_DEFAULT;
+        row[x].fg_idx = x == 0 ? 33 : 11;
+    }
+    row[1].attrs = BACKMUX_ATTR_DIM;
+    row[2].attrs = BACKMUX_ATTR_REVERSE;
+    row[3].flags = BACKMUX_CELL_FG_INDEXED | BACKMUX_CELL_BG_INDEXED;
+    row[3].fg_idx = 0;
+    row[3].bg_idx = 15;
+    struct fx *f = fx_new(FX_STORM, 77);
+    fx_set_sky(f, (struct bm_sky){.daylight = 0}, NULL, 0);
+    fx_start(f, 0);
+    for (int t = 0; t < 48; t++) {
+        if (t == 3) fx_strike(f);
+        struct backmux_snapshot frame = draw(f, in, t);
+        const struct backmux_cell *out = frame.cells + start;
+        if (!t) {
+            assert((out[0].flags & BACKMUX_CELL_FG_INDEXED) && out[0].fg_idx == 33);
+            assert(out[1].attrs & BACKMUX_ATTR_DIM);
+        }
+        for (int x = 0; x < 4; x++) {
+            const struct backmux_cell *c = &out[x];
+            assert(c->ch == row[x].ch);
+            if (c->flags & BACKMUX_CELL_FG_INDEXED) {
+                assert(c->fg_idx == row[x].fg_idx);
+                continue;
+            }
+            int gap = abs(3 * (c->fg[0] - c->bg[0]) + 6 * (c->fg[1] - c->bg[1]) + c->fg[2] - c->bg[2]);
+            /* Index 33 starts at 0,135,255 over the default 22,24,29. */
+            int original = 6 * 135 + 255 - (3 * 22 + 6 * 24 + 29);
+            assert(gap >= (x == 0 ? original : 960));
+        }
+        free(frame.cells);
+    }
+    fx_free(f);
+    memcpy(row, save, sizeof(save));
+}
+
 static void night_precipitation(struct backmux_snapshot in, enum fx_kind kind) {
     struct backmux_snapshot clear = weather_frame(in, FX_SUN, 0);
     struct backmux_snapshot day = weather_frame(in, kind, 1);
@@ -232,6 +277,7 @@ void test_storm_water(void) {
     cells[9 * COLS + 20].ch = 'x';
     cells[9 * COLS + 21].attrs = BACKMUX_ATTR_REVERSE;
     struct backmux_snapshot in = {.rows = ROWS, .cols = COLS, .cells = cells};
+    night_text(in);
     night_precipitation(in, FX_STORM);
     night_precipitation(in, FX_SNOW);
     atmosphere_and_effects(in);

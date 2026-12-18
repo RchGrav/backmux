@@ -50,6 +50,10 @@ static inline void recolor_text(struct backmux_cell *c, struct fx_rgb fg) {
 }
 
 void fx_light_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb light, float k, float kb) {
+    if (k < FX_LIGHT_MIN && !(c->attrs & BACKMUX_ATTR_REVERSE)) {
+        fx_set_bg(c, fx_add(fx_raw_bg(f, c), light, kb));
+        return;
+    }
     struct fx_rgb fg, bg;
     shown(f, c, &fg, &bg);
     if (text_only(c, kb)) recolor_text(c, fx_add(fg, light, k));
@@ -57,6 +61,10 @@ void fx_light_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb lig
 }
 
 void fx_tint_cell(const struct fx *f, struct backmux_cell *c, struct fx_rgb tint, float k, float kb) {
+    if (k < FX_LIGHT_MIN && !(c->attrs & BACKMUX_ATTR_REVERSE)) {
+        fx_set_bg(c, fx_lerp(fx_raw_bg(f, c), tint, kb));
+        return;
+    }
     struct fx_rgb fg, bg;
     shown(f, c, &fg, &bg);
     if (text_only(c, kb)) recolor_text(c, fx_lerp(fg, tint, k));

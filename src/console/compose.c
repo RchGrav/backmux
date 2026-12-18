@@ -3,6 +3,7 @@
 #include "backmux/core.h"
 #include "backmux/screen.h"
 #include "overlay.h"
+#include "indexed_rgb.h"
 
 /* Compose screen snapshots and overlays into a frame, then emit the cells
  * and terminal modes that differ from the previous frame. Both pane
@@ -111,24 +112,6 @@ int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out) {
 
 const struct backmux_cell *comp_frame_cells(const struct compositor *c) {
     return c ? c->frame : NULL;
-}
-
-static void indexed_rgb(uint8_t idx, uint8_t out[3]) {
-    static const uint8_t ansi[16][3] = {
-        {0x00, 0x00, 0x00}, {0xcd, 0x31, 0x31}, {0x0d, 0xbc, 0x79}, {0xe5, 0xe5, 0x10},
-        {0x24, 0x72, 0xc8}, {0xbc, 0x3f, 0xbc}, {0x11, 0xa8, 0xcd}, {0xd8, 0xda, 0xdf},
-        {0x66, 0x66, 0x66}, {0xf1, 0x4c, 0x4c}, {0x23, 0xd1, 0x8b}, {0xf5, 0xf5, 0x43},
-        {0x3b, 0x8e, 0xea}, {0xd6, 0x70, 0xd6}, {0x29, 0xb8, 0xdb}, {0xff, 0xff, 0xff},
-    };
-    static const uint8_t cube[6] = {0x00, 0x5f, 0x87, 0xaf, 0xd7, 0xff};
-    if (idx < 16) memcpy(out, ansi[idx], 3);
-    else if (idx < 232) {
-        unsigned v = (unsigned)(idx - 16);
-        out[0] = cube[v / 36], out[1] = cube[(v / 6) % 6], out[2] = cube[v % 6];
-    } else {
-        uint8_t g = (uint8_t)(8 + (idx - 232) * 10);
-        out[0] = out[1] = out[2] = g;
-    }
 }
 
 static uint8_t clamp_channel(int v) {
