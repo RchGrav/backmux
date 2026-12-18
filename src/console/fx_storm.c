@@ -256,7 +256,7 @@ static void rain_step(struct fx *f, struct storm *s, const struct backmux_snapsh
     if (!s->water.depth) s->water = bm_pool_step(s->pool, f->rows, f->cols, s->solid, s->solid + (size_t)f->rows * f->cols);
     if (f->outlet.left || f->drain_mode == BM_DRAIN_OPEN || f->drain_mode == BM_DRAIN_OVERFLOW)
         f->outlet = bm_pool_discharge(s->pool, s->solid, f->outlet, f->lines, f->line_count);
-    if (f->line_count) bm_pool_dividers(s->pool, s->solid, f->cols, f->rows, f->lines, f->line_count);
+    bm_pool_dividers(s->pool, s->solid, f->cols, f->rows, f->lines, f->line_count, f->view.x, f->view.y);
 
     struct { int x, row; float speed; } hits[DROPS];
     int count = 0;

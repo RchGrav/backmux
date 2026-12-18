@@ -252,7 +252,8 @@ The narrowest menus label Screen effect as Screen and Preview as Play.
 
 The screen effect spans all panes in this zone. It stays visible when
 you change focus or select text. Typing ripples cross text and dividers.
-Water flow controls where storm water goes.
+Water flow controls where storm water goes. Drag a divider through shared
+water in Ocean or Storm to make waves on both sides.
 
 Weather follows the latest observation or hourly forecast.
 With no current report, automatic rain stops. Manual storms use

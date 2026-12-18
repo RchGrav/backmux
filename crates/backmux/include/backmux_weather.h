@@ -105,7 +105,8 @@ void bm_pool_configure(struct bm_pool *, int flow_mode, int drain_mode, bool lif
 double bm_pool_absorbed(const struct bm_pool *);
 /* The solver borrows and updates the obstacle mask before each step.
  * 0 open, 1 text, 2 layout wall, 3 punctuation, 4 reversed or box glyph. */
-void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count);
+void bm_pool_dividers(struct bm_pool *, uint8_t *solid, int cols, int rows, const struct bm_divider *, size_t count,
+                      int view_x, int view_y);
 void bm_pool_free(struct bm_pool *);
 /* Both masks are borrowed for this step. Each contains rows * cols bytes. */
 struct bm_water bm_pool_step(struct bm_pool *, int rows, int cols, const uint8_t *solid,

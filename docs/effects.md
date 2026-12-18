@@ -84,7 +84,9 @@ or on saturated ground. These are atmospheric details. Water absorption continue
 with Inhabitants off.
 Hiding a zone pauses its clock. Clearing the simulation ends its budget.
 
-The default flow crosses pane dividers. Per pane seals them.
+The default flow crosses pane dividers. Moving a divider through a shared pool sends waves to both sides.
+Camera motion leaves the water undisturbed. Per pane seals the dividers for Storm.
+Screen Ocean always shares one sea across the zone.
 Letters hold shallow puddles. Water spills around their edges onto the next line.
 Small punctuation and horizontal bars drip after a delay. Water seeps through soaked letters more slowly. Pressure shortens the wait.
 An open drain bypasses the delay but limits seepage per half-column per step.

@@ -68,7 +68,7 @@ void fx_set_sky(struct fx *f, struct bm_sky sky, const struct bm_divider *lines,
 
 void fx_set_water_prefs(struct fx *f, int flow_mode, int drain_mode, bool life) {
     if (!f) return;
-    f->flow_mode = flow_mode;
+    f->flow_mode = f->ops == &fx_ocean_ops ? BM_FLOW_ZONE : flow_mode;
     f->drain_mode = f->ops == &fx_ocean_ops ? BM_DRAIN_MANUAL : drain_mode;
     f->life_on = life;
 }
