@@ -4172,7 +4172,7 @@ test_misc_action_guards() {
   grep -q -- "--console is for launching a process; it does not apply to 'backmux end'" "$TEST_ROOT/c.err" || { cat "$TEST_ROOT/c.err" >&2; return 1; }
   set +e; "$BACKMUX_TEST_BIN" help bogustopic >/dev/null 2>"$TEST_ROOT/h.err"; rc=$?; set -e
   [ "$rc" -eq 1 ] || { echo "help bogustopic: rc=$rc (want 1)" >&2; return 1; }
-  grep -q 'unknown help topic' "$TEST_ROOT/h.err" || { cat "$TEST_ROOT/h.err" >&2; return 1; }
+  grep -q 'No matching topic' "$TEST_ROOT/h.err" || { cat "$TEST_ROOT/h.err" >&2; return 1; }
   # -l is now the --live filter, not the legacy --iso surface: list renders only
   # the Docker-shaped table, never the old STARTED_AT ISO header.
   "$BACKMUX_TEST_BIN" list -l >"$TEST_ROOT/l.out" 2>&1 || true
@@ -6560,7 +6560,7 @@ inspect eqname --bogus|unknown flag '--bogus'
 save --bogus eqname|unknown flag '--bogus'
 logs eqname --bogus|unknown flag '--bogus'
 attach eqname --detach-keys nope|invalid --detach-keys
-help no-such-topic|unknown help topic
+help zzzzzzzz|No matching topic
 EOF
   if out_has 'bogus\|privileged' "$BACKMUX_TEST_BIN" list all -a; then echo "a mistyped launch still created a process" >&2; return 1; fi
   out_has ' eqname$' "$BACKMUX_TEST_BIN" list -l || { echo "a refused command line still ended the process" >&2; return 1; }

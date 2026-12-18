@@ -128,7 +128,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   # Mode B (--record-compositor): Full GUI WITHOUT effects overlay, with 2 split panes scrolling
   # simultaneously while a live pane ripple/storm effect plays on the outer screen!
   rm -f "$HOME"/.local/state/backmux/compositor-*.th5
-  "$b" -dt --name comp-clean --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor /bin/sh </dev/null >/dev/null || return 1
+  "$b" -dt --name comp-clean --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-clean --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-clean >&2; return 1; }
 
   # Open a second split pane (Ctrl-Space Enter) and activate live ripple effect on active pane
@@ -153,7 +153,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   rm -f "$HOME"/.local/state/backmux/compositor-*.th5
 
   # Mode A (--record-compositor-fx): Whole compositor WITH effects overlay (session-only)
-  "$b" -dt --name comp-fx --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
+  "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-fx --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-fx >&2; return 1; }
   "$b" send comp-fx -k C-Space e --keys "Down Down Down Down Down Down Space" -k Escape || return 1
   "$b" send comp-fx 'echo FX-OVERLAY-ACTIVE' -k Enter || return 1

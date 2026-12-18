@@ -21,7 +21,7 @@ Selection and layout
   S           Save it under a name
   Alt-1 to 5  Apply tmux layout
 
-View and active process
+View, active process, chat and help
   z           Toggle active pane zoom
   Z           Toggle the zoom bar
   V           Revoke agent terminal access
@@ -37,8 +37,6 @@ View and active process
   ,           Playback Controls
   f           Search the recording
   PgUp        Open scrollback
-
-Chat and help
   c           Open, focus, hide chat
   A           Open Agents panel
   d           Review ACP file changes

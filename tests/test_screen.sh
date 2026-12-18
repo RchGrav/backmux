@@ -386,7 +386,7 @@ test_bare_backmux_opens_the_workspace() {
   if "$BACKMUX_TEST_BIN" peek bterm | grep -q 'chat ->'; then echo "bare backmux opened chat over the shell" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; fi
   # inside it: help, not panes inside a pane
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait bterm --match 'HELP AND REFERENCE' --timeout 5000 >/dev/null || { echo "inside the terminal, bare backmux did not print help" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait bterm --match 'FIND HELP' --timeout 5000 >/dev/null || { echo "inside the terminal, bare backmux did not print help" >&2; "$BACKMUX_TEST_BIN" peek bterm >&2; return 1; }
   # no terminal: help
   out=$(env -u BACKMUX_ID -u BACKMUX_NAME BACKMUX_TEST_HELP_READER=person "$BACKMUX_TEST_BIN" </dev/null) || return 1
   [[ $out == *"LAUNCH PROGRAMS"* ]] || { echo "with no terminal, bare backmux did not print help" >&2; return 1; }
