@@ -12,6 +12,7 @@ pub(in crate::api) struct Binding {
     participant: String,
     task: String,
     since: i64,
+    session: Option<String>,
 }
 
 impl Runner<'_> {
@@ -27,6 +28,8 @@ impl Runner<'_> {
                 | "message.send"
                 | "agent.delegate"
                 | "agent.start"
+                | "agent.prompt"
+                | "agent.steer"
         ) || !self.config.store_dir.join("tasks").is_dir()
         {
             return Ok(None);
@@ -43,6 +46,7 @@ impl Runner<'_> {
                 participant,
                 task,
                 since,
+                session: None,
             }))
     }
 
@@ -52,21 +56,45 @@ impl Runner<'_> {
         args: &Value,
         binding: Result<Option<Binding>, Reply>,
     ) -> Result<Reply, Reply> {
-        let mut reply = self.typed(action, args).unwrap_or_else(|r| r);
-        match binding {
-            Ok(None) => {}
-            Err(error) => reply.body["task_error"] = error.body["error"].clone(),
-            Ok(Some(b)) => {
-                let name = action["name"].as_str().unwrap();
-                reply.body["task"] = json!({"id":b.task,"since":b.since});
-                match b.record(name, &reply.body) {
-                    Ok(seq) => reply.body["task"]["event"] = json!(seq),
-                    Err(error) => reply.body["task_error"] = error.body["error"].clone(),
-                }
+        let reply = self.typed(action, args).unwrap_or_else(|r| r);
+        Ok(finish(binding, action["name"].as_str().unwrap(), reply))
+    }
+
+    pub(in crate::api) fn bind_turn(
+        &self,
+        name: &str,
+        broker: &str,
+        session: &Value,
+    ) -> Result<Option<Binding>, Reply> {
+        let mut binding = self.task_binding(name)?;
+        if let Some(active) = binding.as_mut() {
+            active.session = super::super::agent_history::current_source(
+                &self.config.store_dir,
+                broker,
+                session,
+            );
+        }
+        Ok(binding)
+    }
+}
+
+pub(in crate::api) fn finish(
+    binding: Result<Option<Binding>, Reply>,
+    name: &str,
+    mut reply: Reply,
+) -> Reply {
+    match binding {
+        Ok(None) => {}
+        Err(error) => reply.body["task_error"] = error.body["error"].clone(),
+        Ok(Some(b)) => {
+            reply.body["task"] = json!({"id":b.task,"since":b.since});
+            match b.record(name, &reply.body) {
+                Ok(seq) => reply.body["task"]["event"] = json!(seq),
+                Err(error) => reply.body["task_error"] = error.body["error"].clone(),
             }
         }
-        Ok(reply)
     }
+    reply
 }
 
 impl Binding {
@@ -75,6 +103,9 @@ impl Binding {
         // Keep stable references only. A launch may have succeeded even
         // when the following delivery failed. Never copy prompts or argv.
         let mut detail = json!({"since":self.since,"status":body["status"]});
+        if let Some(source) = &self.session {
+            detail["session"] = json!(source);
+        }
         if let Some(code) = body["error"].get("code") {
             detail["error"] = code.clone();
         }

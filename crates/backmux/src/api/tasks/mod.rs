@@ -2,6 +2,7 @@
 //! arguments can name a task but can never assign work to another caller.
 mod evidence;
 mod receipts;
+pub(super) use receipts::finish;
 mod store;
 use self::store::Journal;
 use super::{native::Runner, Reply};

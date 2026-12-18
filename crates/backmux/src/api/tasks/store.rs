@@ -193,7 +193,7 @@ impl Journal {
             .db
             .prepare(
                 "SELECT DISTINCT json_extract(detail,'$.session') FROM events
-             WHERE task=?1 AND action='task.link'",
+             WHERE task=?1 AND json_type(detail,'$.session')='text'",
             )
             .map_err(failure)?;
         let mut result = query

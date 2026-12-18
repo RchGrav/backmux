@@ -59,6 +59,7 @@ inherited = local("project.current")
 assert inherited["id"] == info["id"] and inherited["manifest"] == str(main / manifest)
 (topic / manifest).write_bytes((main / manifest).read_bytes())
 transcripts()
+project_task = local("task.create", title="Verify worktree scope", select=True)["task"]
 client = Client("--broker")
 try:
     assert client.action("project.current")["data"] == info
@@ -90,6 +91,7 @@ sub = main / "sub"
 sub.mkdir()
 os.chdir(sub)
 other = local("project.current")
+assert local("task.current")["task"] == project_task
 assert info["scope"] == other["scope"] and other["root"] == str(main), other
 # Index conversations only. The recording must survive removal even if
 # nobody queried it while the worktree existed.
@@ -114,6 +116,8 @@ git(topic, "init", "-q")
 (topic / manifest).write_bytes((main / manifest).read_bytes())
 os.chdir(topic)
 reused = local("project.current")
+assert local("task.current")["task"] is None
+assert local("task.list")["tasks"] == []
 assert reused["scope"] != info["scope"] and reused["id"] == info["id"], reused
 assert not search()
 assert not local("history.search", query="brokerworktree")["matches"]

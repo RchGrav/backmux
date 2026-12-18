@@ -21,6 +21,15 @@ fn reference(base: &Path, broker: &ProcessRef, segment: u32) -> Result<Option<Se
     identify(&mut reader, broker, segment)
 }
 
+/// Bind the log segment while the selected session is still attached.
+pub(super) fn current_source(store: &Path, broker: &str, session: &Value) -> Option<String> {
+    let process = ProcessRef::try_from(broker.to_owned()).ok()?;
+    let base = sock::broker_event_log_path(store, broker).ok()?;
+    let segment = event_log::latest_segment(&base).ok()??;
+    let recorded = reference(&base, &process, segment).ok()??;
+    (recorded.session_id == session.as_str()?).then(||format!("backmux:{broker}:{segment}"))
+}
+
 fn identify(
     reader: &mut Segment<'_>,
     broker: &ProcessRef,
