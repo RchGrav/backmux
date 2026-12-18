@@ -1,6 +1,6 @@
-//! Two-dimensional hydrostatic pressure, communicating vessels, local
-//! obstacle displacement, and head-driven porous glyph seepage.
-use super::{FlowMode, Pool, FULL};
+//! Two-dimensional hydrostatic pressure, communicating vessels and
+//! local obstacle displacement.
+use super::{Pool, FULL};
 
 #[derive(Clone, Copy)]
 struct Standpipe {
@@ -110,102 +110,6 @@ impl Pool {
                         }
                     }
                 }
-            }
-        }
-    }
-
-    /// Shallow water runs off the ends of letters. Punctuation and rules
-    /// can drip after wetting. Open drains and porous flow bypass the wait.
-    pub(super) fn seep_porous(&mut self, solid: &[u8]) {
-        let (w, h) = (self.w, self.h);
-        // Index from the floor so receding water drops the dry rows' ages.
-        self.wet_steps.resize(h.saturating_sub(self.first + 1) * w, 0);
-        if self.first + 1 >= h {
-            return;
-        }
-        for x in 0..w {
-            let mut head_above = 0_f32;
-            for y in self.first..h - 1 {
-                let src = y * w + x;
-                let d = self.depth[src];
-                let s = solid[(src + w) / 2];
-                let age = &mut self.wet_steps[(h - 2 - y) * w + x];
-                if solid[src / 2] != 0 || d <= 0. {
-                    *age = 0;
-                    head_above = 0.;
-                    continue;
-                }
-                head_above += d;
-                if s == 0 || s == 2 {
-                    *age = 0;
-                    continue;
-                }
-                // A newly moved bar needs time to wet before it can drip.
-                // Deep water saturates it faster. Stagger neighboring drips.
-                let pressure = (head_above - 3.5 * FULL).clamp(0., 6.);
-                *age = age.saturating_add(1 + (2. * pressure) as u8);
-                let delay = (if s == 3 { 64 } else { 96 }) + ((x * 37 + y * 13) % 64) as u8;
-                let rate = if self.draining || self.drain_mode == super::DrainMode::Open {
-                    if s == 3 { 0.34 } else { 0.24 }
-                } else if self.flow_mode == FlowMode::Porous {
-                    if s == 3 {
-                        0.22 + 0.015 * head_above
-                    } else {
-                        0.08 + 0.012 * head_above
-                    }
-                } else if s == 3 && head_above > 4.2 {
-                    0.045 * (head_above - 4.2).min(6.)
-                } else if s == 1 && pressure == 0. {
-                    // Only long-soaked letters release a pendant drop. Give
-                    // runoff time to find a gap first.
-                    if *age >= 220 && (self.tick as usize + 7 * x + y).is_multiple_of(6) { 0.18 } else { 0. }
-                } else if *age >= delay {
-                    0.012 + 0.003 * head_above + 0.045 * pressure
-                } else {
-                    0.
-                };
-                if rate <= 0. {
-                    head_above = 0.;
-                    continue;
-                }
-                // Find the underside of this contiguous porous text stack.
-                let mut dst_y = y + 2;
-                while dst_y < h && matches!(solid[(dst_y * w + x) / 2], 1 | 3 | 4) {
-                    dst_y += 1;
-                }
-                if dst_y >= h || solid[(dst_y * w + x) / 2] != 0 {
-                    head_above = 0.;
-                    continue;
-                }
-                let dst = dst_y * w + x;
-                // A slow leak builds a pendant drop before release. Stagger
-                // neighboring columns so a damp rule does not shed a sheet.
-                let rate = if rate < 0.08 && dst_y + 1 < h && self.depth[dst] < 0.15 {
-                    if !(self.tick as usize + x * 5 + y).is_multiple_of(8) {
-                        head_above = 0.;
-                        continue;
-                    }
-                    rate * 8.
-                } else {
-                    rate
-                };
-                let seep = self.depth[src].min(rate).min((FULL - self.depth[dst]).max(0.));
-                if seep > 0. {
-                    self.depth[src] -= seep;
-                    // If open air extends below `dst_y`, detach a pendant drip parcel;
-                    // otherwise wet `dst` directly.
-                    let air_below = dst_y + 1 < h
-                        && solid[((dst_y + 1) * w + x) / 2] == 0
-                        && self.depth[dst] < 0.15
-                        && self.depth[dst + w] < 0.25;
-                    if air_below && !self.draining {
-                        self.spawn_drip(x, dst_y, seep);
-                    } else {
-                        self.depth[dst] += seep;
-                        self.first = self.first.min(dst_y);
-                    }
-                }
-                head_above = 0.;
             }
         }
     }
@@ -540,19 +444,17 @@ impl Pool {
         from_left: bool,
     ) {
         let (w, h) = (self.w, self.h);
-        // Find top wet sample of `donor_x` above `cavity_y` so draining the donor
-        // lowers its free surface instead of punching an underwater hole.
-        let Some(top_y) = (self.first..cavity_y)
-            .find(|&ry| solid[(ry * w + donor_x) / 2] == 0 && self.depth[ry * w + donor_x] > 0.01)
-        else {
-            return;
-        };
+        // Only the wet column connected to this opening can feed it.
+        // Searching from the sky can steal a puddle above a dry gap or
+        // even on the far side of a sealed ledge.
+        let mut top_y = cavity_y;
         let mut available = 0_f32;
-        for ry in top_y..cavity_y {
-            let idx = ry * w + donor_x;
-            if solid[idx / 2] != 0 {
+        while top_y > self.first {
+            let idx = (top_y - 1) * w + donor_x;
+            if solid[idx / 2] != 0 || self.depth[idx] <= 0.01 {
                 break;
             }
+            top_y -= 1;
             available += self.depth[idx];
         }
         let mut budget = available.min(max_rate);

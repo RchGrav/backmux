@@ -15,8 +15,9 @@ static uint8_t classify_cell(const struct backmux_cell *c) {
     if (!fx_has_text(c)) return 0;
     uint32_t ch = c->ch;
     if (ch >= 0x2500u && ch <= 0x259Fu) return 4;
-    if (ch == '!' || ch == '.' || ch == ',' || ch == '\'' || ch == '`' || ch == '-' ||
-        ch == ':' || ch == ';' || ch == '~' || ch == 0x00B7u)
+    if ((ch > ' ' && ch <= '~' && (ch < '0' || (ch > '9' && ch < 'A') ||
+         (ch > 'Z' && ch < 'a') || ch > 'z')) || ch == 0x00B7u ||
+        (ch >= 0x2010 && ch <= 0x2027))
         return 3;
     return 1;
 }
@@ -29,6 +30,27 @@ static uint8_t bubble_path(uint32_t ch) {
                ch == 0xb7 || (ch >= 0x2010 && ch <= 0x2027) ? 3 : 0;
     if (ch == 'a' || ch == 'e' || ch == 'i' || ch == 'o' || ch == 'u') return 3;
     return ch <= 'm' ? 1 : 2;
+}
+
+static void ocean_ledges(const struct fx *f, const struct bm_water *water, uint8_t *solid,
+                         const struct backmux_snapshot *in) {
+    // Only Storm can catch rain on dry text above the sea. A submerged
+    // prompt or a moving pane divider must never become an underwater wall.
+    for (int x = 0; x < f->cols; x++) {
+        int top = f->rows;
+        while (top && water->cover[(size_t)(top-1)*f->cols+x] > 32) top--;
+        for (int y = 0; y + 1 < top; y++) {
+            size_t i = (size_t)y*f->cols+x;
+            if ((f->borders && f->borders[i]) || !fx_has_text(&in->cells[i])) continue;
+            bool exposed = f->receiving;
+            for (size_t k=0; !exposed && k<f->rain_count; k++) {
+                const struct fx_rain_area *a = &f->rain_areas[k];
+                int r = y - f->view.y - a->row, c = x - f->view.x - a->col;
+                exposed = r >= 0 && r < a->rows && c >= 0 && c < a->cols;
+            }
+            if (exposed) solid[i] = classify_cell(&in->cells[i]);
+        }
+    }
 }
 
 void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *solid,
@@ -46,23 +68,16 @@ void fx_water_mask(const struct fx *f, const struct bm_water *water, uint8_t *so
             solid[i] = 0;
         else solid[i] = classify_cell(cell);
     }
-    if (f->ops != &fx_ocean_ops || !water->cover || (!f->rain_count && !f->receiving)) return;
-    // Only Storm can catch rain on dry text above the sea. A submerged
-    // prompt or a moving pane divider must never become an underwater wall.
-    for (int x = 0; x < f->cols; x++) {
-        int top = f->rows;
-        while (top && water->cover[(size_t)(top-1)*f->cols+x] > 32) top--;
-        for (int y = 0; y + 1 < top; y++) {
-            size_t i = (size_t)y*f->cols+x;
-            if ((f->borders && f->borders[i]) || !fx_has_text(&in->cells[i])) continue;
-            bool exposed = f->receiving;
-            for (size_t k=0; !exposed && k<f->rain_count; k++) {
-                const struct fx_rain_area *a = &f->rain_areas[k];
-                int r = y - f->view.y - a->row, c = x - f->view.x - a->col;
-                exposed = r >= 0 && r < a->rows && c >= 0 && c < a->cols;
-            }
-            if (exposed) solid[i] = classify_cell(&in->cells[i]);
-        }
+    if (f->ops == &fx_ocean_ops) {
+        if (!water->cover || (!f->rain_count && !f->receiving)) return;
+        ocean_ledges(f, water, solid, in);
+    }
+    // The solver stops at the top edge of a blocked row. Place that
+    // edge at the bottom of the glyph. Pane walls stay in place.
+    size_t stride = (size_t)f->cols;
+    for (size_t i = (size_t)f->rows * stride; i-- > 0;) {
+        if (solid[i] != 2)
+            solid[i] = i >= stride && solid[i-stride] != 2 ? solid[i-stride] : 0;
     }
 }
 
@@ -156,7 +171,7 @@ static struct fx_rgb wfx_color(uint8_t kind) {
     }
 }
 
-void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
+void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots, const uint8_t *solid,
                     const struct backmux_snapshot *in, struct backmux_snapshot *out,
                     const float *glow, float flash, float fade) {
     if (!water->cover || fade <= 0) return;
@@ -212,13 +227,14 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             bool under = y && water->cover[i - f->cols] > 32;
             float fill = fade * (cov / 255.0f);
 
-            // A bead on a glyph or a falling sample has no submerged
-            // body. Both half-columns must fill before the cell takes
-            // on the color of the water. Leave the basin surface alone.
-            bool film = !under && y + 1 < f->rows && (f->ops != &fx_ocean_ops || f->rain_count || f->receiving) &&
-                        (fx_has_text(&in->cells[i + f->cols]) || water->cover[i + f->cols] < 32);
+            bool ledge = y + 1 < f->rows && solid[i + f->cols] && solid[i + f->cols] != 2;
+            bool film = !under && y + 1 < f->rows &&
+                        (ledge || (f->ops != &fx_ocean_ops && water->cover[i + f->cols] < 32));
             if (!film) remainder = 0;
-            if (film) fill *= fx_smoothstep(2.5f, 4.f, fminf(depth[0], depth[1]));
+            if (film) {
+                float shallow = fminf(depth[0], depth[1]);
+                fill *= shallow < 2 ? 0 : fx_smoothstep(1.f, 4.f, shallow);
+            }
             else if (cov < 220 && !under && !has_text) fill *= 0.62f;
             if (under && sub < 20 && water->sub_depth && c > 0 && c + 1 < f->cols) {
                 // Reflections follow the slope of the passing wave and fade with depth.
@@ -265,6 +281,15 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             }
             if (!(a || b)) continue;
 
+            // A terminal cell cannot show a glyph and a Braille dot
+            // together. Show only the glint in the gap above the glyph.
+            if (film && ledge && has_text && y && !water->cover[i - f->cols] &&
+                !fx_has_text(&out->cells[i - f->cols]) && !(out->cells[i - f->cols].attrs & BACKMUX_ATTR_REVERSE)) {
+                float level = (0.45f + 0.12f * fx_clamp01(slope)) * fade;
+                if (a) fx_dot(dots, c * 2, y * 4 - 1, CREST, level);
+                if (b) fx_dot(dots, c * 2 + 1, y * 4 - 1, CREST, level);
+                continue;
+            }
             float shine = flash * glow[(size_t)y * pw + c / 2];
             float whitecap = fx_clamp01(foam * 1.15f + (slope > 1.1f ? (slope - 1.1f) * 0.35f : 0.0f));
             if (!film && (shine > 0 || whitecap > 0.15f))

@@ -87,7 +87,7 @@ mod tests {
     }
 
     #[test]
-    fn small_glyphs_wet_first_and_an_open_outlet_still_resists_flow() {
+    fn open_outlet_bypasses_the_wait_but_still_resists_flow() {
         let through = |material, open, ticks| {
             let mut p = Pool::default();
             let mut mask = [0; 24];
@@ -108,7 +108,7 @@ mod tests {
             assert!((p.volume() - 24.).abs() < 1e-6);
             p.depth[24..].iter().sum::<f32>() + p.parcels.iter().map(|p| p.volume).sum::<f32>()
         };
-        assert!(through(3, false, 90) > 0.);
+        assert_eq!(through(3, false, 90), 0.);
         assert_eq!(through(1, false, 90), 0.);
         assert!((1.0..24.).contains(&through(1, true, 1)));
         assert!(through(3, true, 1) > through(1, true, 1));

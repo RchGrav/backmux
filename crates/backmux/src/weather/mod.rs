@@ -22,6 +22,7 @@ mod outlet;
 mod pressure;
 mod rain;
 mod resize;
+mod retention;
 mod scene;
 mod waterfall;
 
@@ -86,7 +87,7 @@ pub struct Pool {
     foam_energy: Vec<f32>,
     flux: Vec<f32>,
     fall_speed: Vec<f32>,
-    wet_steps: Vec<u8>,
+    wet_steps: Vec<retention::Beads>,
     impulse: Vec<f32>,
     surge: Vec<f32>,
     comp: Vec<u16>,
@@ -255,7 +256,7 @@ impl Pool {
         // 1. Displace any water trapped inside newly appeared obstacles locally.
         self.displace_obstacles(solid);
 
-        // 2. Seep water through porous glyphs under hydrostatic head or open drain.
+        // 2. Release retained water through wet glyphs or an open drain.
         self.seep_porous(solid);
 
         // 3. Bottom-up gravity & thin-film ledge sweep.
@@ -407,27 +408,21 @@ impl Pool {
                 }
                 let mut flow = (0.95 * self.flux[i] + 0.38 * pressure)
                     .clamp(-b.min(FULL - a), a.min(FULL - b));
-                // Surface tension holds a bead on a fresh letter. Excess
-                // water spills immediately. A wet edge releases the rest.
+                // Spread water along a ledge. Only water above its lip
+                // can run off the end, regardless of the age of the film.
                 if y + 1 < h && !self.draining && self.drain_mode != DrainMode::Open
                     && self.flow_mode != FlowMode::Porous
                 {
                     let from = i + usize::from(flow < 0.);
                     let to = i + usize::from(flow > 0.);
-                    let age = self.wet_steps.get((h - 2 - y) * w + from - base).copied().unwrap_or(0);
-                    // On a letter, a thin film flows downhill without
-                    // bouncing back and forth across the entire word.
-                    if matches!(solid[(from + w) / 2], 1 | 4) && matches!(solid[(to + w) / 2], 1 | 4)
-                        && age < 64 && a.max(b) < 2.5
-                    {
-                        let cap = 0.18 * (a + b).min(1.);
-                        flow = (0.65 * self.flux[i] + 0.14 * pressure)
-                            .clamp(-cap.min(b), cap.min(a));
-                    }
-                    if matches!(solid[(from + w) / 2], 1 | 4) && solid[(to + w) / 2] == 0 {
-                        if age < 64 {
-                            let excess = (self.depth[from] - 1.).max(0.);
+                    if matches!(solid[(from + w) / 2], 1 | 3 | 4) {
+                        if solid[(to + w) / 2] == 0 {
+                            let excess = (self.depth[from] - 2.5).max(0.);
                             flow = flow.clamp(-excess, excess);
+                        } else {
+                            let inertia = 1. + 0.55 * (a.max(b) - 2.).max(0.);
+                            flow = ((0.68 * self.flux[i] + 0.18 * pressure) / inertia)
+                                .clamp(-b.min(FULL - a), a.min(FULL - b));
                         }
                     }
                 }

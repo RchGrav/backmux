@@ -64,7 +64,8 @@ fn water_passes_through_a_single_space() {
             .enumerate()
             .all(|(x, &depth)| depth == 0. || x == 10 || x == 11));
     }
-    assert!(pool.depth[140..].iter().sum::<f32>() > 39.);
+    let fallen = pool.depth[140..].iter().sum::<f32>();
+    assert!((3.9..30.).contains(&fallen), "through gap {fallen}");
 }
 
 #[test]
@@ -329,24 +330,24 @@ fn standing_water_seeps_through_stacked_glyphs_but_respects_pane_walls() {
         for x in 0..20 {
             pool.add(0, x, 2.);
         }
-        for tick in 1..=600 {
+        for tick in 1..=4000 {
             pool.step(20, 6, &solid);
             let held = pool.depth[..20].iter().sum::<f32>();
             let fallen = pool.depth[60..80].iter().sum::<f32>();
             assert!((held + fallen - 40.).abs() < 0.02, "{tick}: {held} + {fallen}");
-            if tick == 60 {
+            if tick < 3750 {
                 assert_eq!(fallen, 0.);
             }
-            if tick == if material == 1 { 300 } else { 150 } {
+            if tick == 4000 {
                 assert!(fallen > 0. && held > 0.);
             }
         }
-        assert!(pool.depth[..20].iter().all(|&d| d < 0.001), "material {material} held {:?}", &pool.depth[..20]);
+        assert!(pool.depth[100..].iter().all(|&d| d == 0.));
     }
 }
 
 #[test]
-fn pressure_opens_a_fresh_bar_and_a_dry_interval_resets_seepage() {
+fn pressure_cannot_open_a_fresh_bar_and_drying_resets_the_wait() {
     let mut p = Pool::default();
     let mut solid = [0; 60];
     solid[40..50].fill(4);
@@ -355,26 +356,27 @@ fn pressure_opens_a_fresh_bar_and_a_dry_interval_resets_seepage() {
     p.first = 0;
     p.step(20, 6, &solid);
     assert_eq!(p.depth[100..].iter().sum::<f32>(), 0.);
-    for _ in 0..40 {
+    for _ in 0..3748 {
         p.step(20, 6, &solid);
     }
-    assert!(p.depth[100..].iter().sum::<f32>() > 1.);
-    for _ in 0..160 {
-        p.step(20, 6, &solid);
-    }
+    assert_eq!(p.depth[100..].iter().sum::<f32>(), 0.);
     p.depth.fill(0.);
     p.step(20, 6, &solid);
-    p.add(3, 0, 0.05);
-    p.step(20, 6, &solid);
-    assert_eq!(p.depth[100..].iter().sum::<f32>(), 0.);
-    for _ in 0..300 {
+    for x in 0..20 {
+        p.add(3, x, 1.);
+    }
+    for _ in 0..3749 {
         p.step(20, 6, &solid);
     }
-    assert!((p.depth[100..].iter().sum::<f32>() - 0.05).abs() < 0.001);
+    assert_eq!(p.depth[100..].iter().sum::<f32>(), 0.);
+    for _ in 0..500 {
+        p.step(20, 6, &solid);
+    }
+    assert!(p.depth[100..].iter().sum::<f32>() > 0.);
 }
 
 #[test]
-fn water_reaches_the_lower_pool_through_two_separate_bars() {
+fn through_text_reaches_the_lower_pool_through_two_separate_bars() {
     let (w, h) = (96, 32);
     let mut solid = vec![0; w * h / 2];
     for y in [12, 14] {
@@ -382,6 +384,7 @@ fn water_reaches_the_lower_pool_through_two_separate_bars() {
     }
     let mut pool = Pool::default();
     pool.step(w, h, &solid);
+    pool.flow_mode = super::FlowMode::Porous;
     pool.depth[7 * w..12 * w].fill(FULL);
     pool.depth[30 * w..].fill(FULL);
     pool.first = 7;
@@ -422,7 +425,8 @@ fn letters_hold_a_bead_then_spill_onto_the_next_line() {
         assert!((stored(&p) - 4.).abs() < 0.001);
     }
     assert_eq!(p.spilled, 0.);
-    assert!(p.depth[8 * w..].iter().sum::<f32>() > 3.99);
+    assert_eq!(p.depth[8 * w..].iter().sum::<f32>(), 0.);
+    assert!(p.depth[w+14] + p.depth[w+15] > 1.);
 }
 
 #[test]
@@ -471,7 +475,8 @@ fn one_drop_splashes_on_a_letter_without_painting_a_column() {
         assert!(p.fx_dots.iter().all(|v| v.count_ones() <= 2));
     }
     assert!(rose && fell);
-    assert!(p.depth[17 * 40..].iter().sum::<f32>() > 0.99);
+    assert!(p.depth[4 * 40 + 20] + p.depth[4 * 40 + 21] > 0.8);
+    assert!(p.depth[17 * 40..].iter().sum::<f32>() > 0.);
 }
 
 #[test]
@@ -495,4 +500,35 @@ fn unsupported_bead_falls_in_dots_without_a_column_of_water() {
     }
     assert!(positions > 24);
     assert!(pool.depth[14 * 20..].iter().sum::<f32>() > 0.79);
+}
+
+#[test]
+fn fast_rain_lifts_surface_water_without_multiplying_drops() {
+    for depth in [0., 1., 2., 4.] {
+        let mut p = Pool::default();
+        p.step(20, 8, &[0; 80]);
+        p.add(4, 10, depth);
+        p.rain_impact(4, 10, 1., 2.5);
+        assert_eq!(p.parcels.len(), 2);
+        let spray = p.parcels.iter().map(|d| d.volume).sum::<f32>();
+        assert!((spray - (0.16 + 0.25 * depth.min(2.))).abs() < 0.001);
+        assert!((stored(&p) - (depth + 1.)).abs() < 0.001);
+    }
+}
+
+#[test]
+fn a_dry_cavity_cannot_draw_water_through_a_solid_ledge() {
+    let mut pool = Pool::default();
+    let mut solid = [0; 16 * 8];
+    solid[2 * 16..3 * 16].fill(4);
+    solid[6 * 16 + 7] = 1;
+    pool.step(32, 8, &solid);
+    for x in 0..32 {
+        pool.add(1, x, FULL);
+    }
+    for _ in 0..200 {
+        pool.step(32, 8, &solid);
+        assert_eq!(pool.depth[3 * 32..].iter().sum::<f32>(), 0.);
+        assert_eq!(stored(&pool), 32. * FULL);
+    }
 }

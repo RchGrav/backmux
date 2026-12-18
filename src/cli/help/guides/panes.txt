@@ -338,8 +338,10 @@ still follow the real clock.
 Across panes lets storm water spill over horizontal splits, arc off ledges
 in waterfalls and level across connected basins. Per pane contains storm
 water inside each pane. Water collects on letters and spills off their edges.
-Punctuation and bars can drip. Through text starts
-seepage immediately. Rain follows the reported intensity and wind.
+One dot of water leaves the background unchanged. After 60 simulation
+seconds, water can seep through punctuation, letters and bars.
+Through text starts seepage immediately. With Weather report selected,
+rain follows the reported intensity and wind.
 A west wind carries drops to the right.
 
 Click Effects (FX in a narrow console) on the bottom bar to open

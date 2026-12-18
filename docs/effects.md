@@ -62,17 +62,18 @@ The octopus can also visit a storm pool at least nine cells deep with space to s
 
 One raindrop owns one Braille dot of water in every speed and brightness layer.
 Wind carries drops across the side edges. Each drop transfers its unit once on impact.
-Foreground rain lands on exposed top edges. More distant drops can fall
+Foreground rain lands at the lower edge of exposed glyphs. More distant drops can fall
 behind one line of text and catch the next. Punctuation and box drawing
-characters hold water briefly before it seeps through.
+characters also hold water.
 Drops accelerate under gravity toward a terminal speed. Wind changes their
 horizontal velocity gradually. A moving drop leaves a short trail. The renderer never feeds its dots back into the solver.
-A fast impact sends up two small droplets using part of the incoming water.
+A fast impact sends up two small droplets using incoming water and part of the top two dots of standing water.
 Foam, lightning, bubbles and trails carry no additional water.
 
 Each terminal cell holds two samples of four dots each.
-Thin films on letters use dots against the existing background. The color
-deepens as both halves of the cell fill.
+A single layer on a letter leaves its background unchanged. A surface dot
+can appear in an empty cell just above the letter. Background shading begins
+when both halves reach two dots and deepens as the cell fills.
 Full cells use a solid background so bubbles and wildlife remain visible.
 Text retains its glyph and shows depth through its background.
 
@@ -100,7 +101,10 @@ The default flow crosses pane dividers. Moving a divider through a shared pool s
 Camera motion leaves the water undisturbed. Per pane seals the dividers for Storm.
 Screen Ocean always shares one sea across the zone.
 Letters hold shallow puddles. Water spills around their edges onto the next line.
-Small punctuation and horizontal bars drip after a delay. Water seeps through soaked letters more slowly. Pressure shortens the wait.
+Water can flow sideways and overflow immediately. After 60 simulation seconds,
+each retained dot has a chance to seep through once per simulation second.
+The chance is 30% on punctuation, 10% on ordinary text and 5% on bars.
+Through text bypasses the wait.
 An open drain bypasses the delay but limits seepage per half-column per step.
 The limit is 0.34 dots for small glyphs and 0.24 dots for other text and bars.
 

@@ -416,22 +416,34 @@ static void stacked_bars(struct backmux_snapshot in) {
         in.cells[6 * COLS + x].attrs = BACKMUX_ATTR_REVERSE;
     }
     struct fx *f = fill(in, 0);
-    fx_test_fill_row(f, 3, 4);
+    fx_test_fill_row(f, 4, 4);
     struct backmux_snapshot fresh = draw(f, in, 1);
-    assert(is_underwater_blue(fresh.cells[3 * COLS].bg));
+    assert(is_underwater_blue(fresh.cells[4 * COLS].bg));
     assert(!is_underwater_blue(fresh.cells[11 * COLS].bg));
     free(fresh.cells);
     for (int tick = 2; tick < 850; tick++) free(draw(f, in, tick).cells);
     struct backmux_snapshot settled = draw(f, in, 850);
+    const float *depth = fx_storm_depth(f, ROWS, COLS);
+    assert(depth);
+    for (int i = 0; i < 2 * COLS * ROWS; i++)
+        assert(fabsf(depth[i] - (i / (2 * COLS) == 4 ? 4.f : 0.f)) < 0.001f);
+    for (int x = 0; x < COLS; x++) {
+        assert(is_underwater_blue(settled.cells[4 * COLS + x].bg));
+        assert(!is_underwater_blue(settled.cells[3 * COLS + x].bg));
+    }
+    free(settled.cells);
+    fx_set_water_prefs(f, BM_FLOW_POROUS, BM_DRAIN_MANUAL, false);
+    for (int tick = 851; tick < 1000; tick++) free(draw(f, in, tick).cells);
+    struct backmux_snapshot runoff = draw(f, in, 1000);
     int wet = 0;
     for (int x = 0; x < COLS; x++) {
-        assert(!is_underwater_blue(settled.cells[3 * COLS + x].bg));
-        wet += is_underwater_blue(settled.cells[11 * COLS + x].bg);
+        assert(!is_underwater_blue(runoff.cells[4 * COLS + x].bg));
+        wet += is_underwater_blue(runoff.cells[11 * COLS + x].bg);
         in.cells[4 * COLS + x].ch = ' ';
         in.cells[6 * COLS + x].attrs = 0;
     }
     assert(wet >= COLS * 3 / 4);
-    free(settled.cells);
+    free(runoff.cells);
     fx_free(f);
 }
 

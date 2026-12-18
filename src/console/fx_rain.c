@@ -111,11 +111,14 @@ void fx_rain_step(struct fx *f, struct fx_rain *rain, float density, float wind,
                         d->passed = true;
                         continue;
                     }
-                    if (d->layer < 2 && fx_randf(f) >= 0.65f) continue;
+                    if (d->layer < 2 && fx_randf(f) >= (d->layer ? 0.65f : 0.35f)) continue;
                 }
                 target = row - 1;
             } else {
-                if (d->layer != 2 && water->cover[i / 2] < 128) continue;
+                // Distant rain can pass behind a wet branch just as it
+                // can pass behind a dry one. Test it once at the lip.
+                if (d->layer != 2 && (water->cover[i / 2] < 128 ||
+                    (row + 1 < f->rows && solid[i / 2 + f->cols]))) continue;
                 if (d->y < row * 4 + 4 - water->depth[i]) continue;
                 target = row;
             }

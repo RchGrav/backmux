@@ -409,7 +409,7 @@ void fx_rings_paint(const struct fx *f, const struct ripple *s, const struct bac
                     struct backmux_snapshot *out, const uint8_t *cover, float fade);
 struct bm_water;
 void fx_submerge(const struct fx *f, struct backmux_cell *cell, float fill);
-void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots,
+void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_dots *dots, const uint8_t *solid,
                     const struct backmux_snapshot *in, struct backmux_snapshot *out,
                     const float *glow, float flash, float fade);
 void fx_rainbow_paint(const struct fx *f, struct backmux_snapshot *out, bool has_water, float rain_rate, float fade);

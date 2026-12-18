@@ -298,15 +298,18 @@ static void thin_water_on_letters(void) {
     free(out.cells);
     assert(!fx_draw(f, &in, NULL, &out, FX_STEP_MS));
     free(out.cells);
-    const float additions[] = {0.5f, 1.5f, 1.f, 1.f};
+    const float additions[] = {0.5f, 0.5f, 1.f, 1.f, 1.f};
     unsigned blue = 28;
-    for (int j=0; j<4; j++) {
-        fx_test_fill_row(f, 11, additions[j]);
+    for (int j=0; j<5; j++) {
+        fx_test_fill_row(f, 12, additions[j]);
         assert(!fx_draw(f, &in, NULL, &out, FX_STEP_MS));
-        int i = 11 * W + W / 2;
+        int i = 12 * W + W / 2;
         struct backmux_cell c = out.cells[i];
-        assert(out.cells[i+W].ch == 'x');
-        if (!j) assert(c.ch == 0x2840 || c.ch == 0x2880);
+        assert(c.ch == 'x');
+        struct backmux_cell bead = out.cells[i-W];
+        assert(!memcmp(bead.bg, cells[i-W].bg, 3));
+        if (!j) assert(bead.ch == 0x2840 || bead.ch == 0x2880);
+        if (j == 1) assert(bead.ch == 0x28c0);
         if (j < 2) assert(!memcmp(c.bg, cells[i].bg, 3));
         else assert(c.bg[2] > blue);
         blue = c.bg[2];
@@ -345,9 +348,9 @@ static void rain_on_tree_branches(void) {
         const float *water=fx_storm_depth(f,H,W);
         if (!water) continue;
         float caught=0, held=0, below=0;
-        for (int x=12; x<32; x++) caught += water[6*W+x];
-        for (int x=34; x<58; x++) held += water[6*W+x];
-        for (int x=12; x<58; x++) below += water[14*W+x];
+        for (int x=12; x<32; x++) caught += water[8*W+x];
+        for (int x=34; x<58; x++) held += water[8*W+x];
+        for (int x=12; x<58; x++) below += water[16*W+x];
         branch += caught >= 2;
         word += held >= 2;
         lower += below >= 2;

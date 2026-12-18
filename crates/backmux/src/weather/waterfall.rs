@@ -108,6 +108,8 @@ impl Pool {
         if row >= self.h || x >= self.w || volume <= 0. {
             return;
         }
+        let i = row * self.w + x;
+        let surface = ((row + 1) * 4) as f32 - self.depth[i].min(FULL);
         if let Some(island) = self.ocean.as_mut() {
             island.rescue.hit(x, volume * speed);
             // The sea has an open boundary. Displace an equal volume
@@ -124,15 +126,18 @@ impl Pool {
             }
             self.spilled += f64::from(displaced);
         }
-        let surface = ((row + 1) * 4) as f32 - self.depth[row * self.w + x].min(FULL);
         let mut landed = volume;
         if speed > 1.25 && surface > 1. {
+            // A fast impact entrains part of the top two dots. Deeper
+            // water contributes inertia but cannot be ejected directly.
             let share = volume * 0.08;
+            let skim = self.depth[i].min(2.) * (speed - 1.25).min(1.5) * volume.min(1.) * 0.10;
             for sign in [-1., 1.] {
                 let spread = (self.next_rand() & 255) as f32 / 255.;
                 let vx = sign * speed * (0.14 + 0.16 * spread) + self.wind * 0.12;
                 let vy = -speed * (0.48 + 0.18 * (1. - spread));
-                if self.spawn_parcel(x as f32 + 0.5, surface - 0.6, vx, vy, share) {
+                if self.spawn_parcel(x as f32 + 0.5, surface - 0.6, vx, vy, share + skim) {
+                    self.depth[i] -= skim;
                     landed -= share;
                 }
             }

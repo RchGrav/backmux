@@ -437,7 +437,7 @@ static void storm_paint(struct fx *f, const struct backmux_snapshot *in, const s
             fx_dot_line(&s->dots, g->x0, g->y0, g->x1, g->y1, c, lv);
         }
     }
-    fx_water_paint(f, &s->water, &s->dots, in, out, s->glow, flash, fade);
+    fx_water_paint(f, &s->water, &s->dots, s->solid, in, out, s->glow, flash, fade);
     fx_rings_paint(f, &s->rings, in, out, s->water.cover, fade);
     for (size_t i = 0; i < (size_t)f->rows * f->cols; i++)
         if (in->cells[i].attrs & BACKMUX_ATTR_REVERSE) s->dots.bits[i] = 0;
