@@ -16,6 +16,7 @@ mod console;
 mod dispatch;
 mod execution;
 mod history;
+pub mod script;
 pub mod launch;
 mod layout;
 mod logs;

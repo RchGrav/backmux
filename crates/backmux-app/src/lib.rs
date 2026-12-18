@@ -24,6 +24,8 @@ mod process;
 #[cfg(not(test))]
 mod recordings;
 #[cfg(not(test))]
+mod script;
+#[cfg(not(test))]
 mod machines;
 #[cfg(not(test))]
 mod settings;
@@ -129,6 +131,10 @@ mod entry {
         {
             return super::launch::worker();
         }
+        if argc == 1 && CStr::from_ptr(*argv).to_bytes() == backmux::api::script::WORKER.as_bytes() {
+            return super::script::worker();
+        }
+        let _ = backmux::api::script::install_worker(super::script::start);
         let _ = backmux::api::launch::install_worker(super::launch::start);
         let _ = backmux::api::install_command_help(super::help::command);
         let _ = backmux::api::install_process_source(&super::process::Processes);
