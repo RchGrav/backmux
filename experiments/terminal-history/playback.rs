@@ -191,7 +191,7 @@ fn record(path: &Path, case: &Case, group: usize, duration: u64) {
 
 // Each process writes the entire escape stream in one syscall. The optional
 // trailing hold extends the recording past the beat without spacing its writes.
-fn capture(home: &Path, case: &Case, hold: bool) -> std::path::PathBuf {
+pub(super) fn capture(home: &Path, bytes: &[u8], hold: bool) -> std::path::PathBuf {
     std::fs::create_dir(home).unwrap();
     let bin = std::env::var_os("BACKMUX_TEST_BIN").unwrap_or_else(|| "backmux".into());
     let invoke = |args: &[&str]| {
@@ -211,7 +211,7 @@ fn capture(home: &Path, case: &Case, hold: bool) -> std::path::PathBuf {
         String::from_utf8(out.stdout).unwrap()
     };
     let code = "import os,sys,time\nb=bytes.fromhex(sys.argv[1])\nn=os.write(1,b)\nassert n==len(b)\nif sys.argv[2]=='hold': time.sleep(0.15)";
-    let hex: String = case.bytes.iter().map(|v| format!("{v:02x}")).collect();
+    let hex: String = bytes.iter().map(|v| format!("{v:02x}")).collect();
     invoke(&[
         "detach",
         "--size",
@@ -348,7 +348,11 @@ pub fn run() {
             .all(|s| matches!(s.as_str(), "--capture" | "--strict")),
         "usage: run.sh [--capture] [--strict]"
     );
-    let mut gaps = 0;
+    let mut gaps = if flags.iter().any(|s| s == "--capture") {
+        super::scroll::capture_wraps(out)
+    } else {
+        0
+    };
     for case in cases() {
         let oracle = trial(&case);
         let n = case.writes.len();
@@ -367,7 +371,11 @@ pub fn run() {
         }
         if flags.iter().any(|s| s == "--capture") {
             for hold in [true, false] {
-                let path = capture(&out.join(format!("{}-{hold}", case.name)), &case, hold);
+                let path = capture(
+                    &out.join(format!("{}-{hold}", case.name)),
+                    &case.bytes,
+                    hold,
+                );
                 let label = if hold {
                     "PTY held"
                 } else {
@@ -377,7 +385,7 @@ pub fn run() {
             }
         }
     }
-    println!("Ordinary playback cases missing order or pause fidelity: {gaps}");
+    println!("Production cases missing order, pause or wrap fidelity: {gaps}");
     if gaps != 0 && flags.iter().any(|s| s == "--strict") {
         std::process::exit(1);
     }
