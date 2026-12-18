@@ -452,15 +452,16 @@ fn local_client_methods_share_descriptions_and_respect_the_embedding_scope() {
     let listing = app.call("bmux.help", json!({})).unwrap();
     let mut limited = Application::new(dir.path().into());
     let restricted = limited.call("bmux.help", json!({})).unwrap();
-    for &name in services::MACHINE_METHODS.iter().chain(services::SHARED_METHODS) {
-        let spec = app.describe(name).unwrap();
-        assert_eq!(app.call("bmux.help", json!({"method":name})).unwrap(), spec);
+    for name in services::client_actions() {
+        let spec = app.call("bmux.help", json!({"method":name})).unwrap();
+        if !matches!(name,"peek"|"logs.read") {
+            assert_eq!(spec["inputSchema"],app.describe(name).unwrap()["inputSchema"]);
+        }
         let row = json!([name, spec["description"]]);
         assert!(listing.as_array().unwrap().contains(&row));
-        if services::SHARED_METHODS.contains(&name) {
+        if !name.starts_with("remote.") {
             assert!(restricted.as_array().unwrap().contains(&row));
             let limited_spec=limited.call("bmux.help", json!({"method":name})).unwrap();
-            assert_eq!(limited_spec,limited.describe(name).unwrap());
             if name == "request.submit" {
                 for (description, full) in [(&spec,true),(&limited_spec,false)] {
                     let args=&description["argumentSchemas"];
@@ -483,4 +484,46 @@ fn local_client_methods_share_descriptions_and_respect_the_embedding_scope() {
         assert!(app.call(name, json!({})).is_err());
         assert!(app.call("bmux.help", json!({"method":name})).is_err());
     }
+}
+
+#[test]
+fn local_catalog_exposes_callable_links_and_single_reply_formats() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = Application::local_client(dir.path().into());
+    let list = app.call("bmux.help", json!({})).unwrap();
+    let names: Vec<_> = list.as_array().unwrap().iter()
+        .map(|row| row[0].as_str().unwrap()).collect();
+    for name in &names {
+        let spec = app.call("bmux.help", json!({"method":name})).unwrap();
+        for link in spec["resultLinks"].as_array().into_iter().flatten() {
+            let next = services::client_method(link["action"].as_str().unwrap()).unwrap();
+            assert!(names.contains(&next), "{name} -> {next}");
+        }
+    }
+    for (method, args) in [
+        ("peek", json!({"target":"test","format":"png"})),
+        ("logs.read", json!({"target":"test","follow":true})),
+    ] {
+        let scoped = app.call("bmux.help", json!({"method":method})).unwrap();
+        assert!(!catalog::valid(&scoped["inputSchema"], &args));
+        assert!(catalog::valid(&app.describe(method).unwrap()["inputSchema"], &args));
+        assert!(app.call(method, args).is_err());
+    }
+    for name in ["process.launch", "agent.start", "step", "operation.read", "bmux.unknown"] {
+        assert!(services::client_method(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn monty_bindings_require_explicit_review() {
+    let mut reads: Vec<_> = catalog::registry().iter()
+        .filter(|a| a["monty"] == true)
+        .map(|a| a["name"].as_str().unwrap()).collect();
+    reads.sort_unstable();
+    assert_eq!(reads, [
+        "access.self", "history.context", "history.list", "history.read", "history.search",
+        "message.received", "peek", "process.list", "process.observe", "project.current",
+        "recording.reconstruct", "request.read", "script.catalog", "task.activity",
+        "task.current", "task.inbox", "task.list", "wait",
+    ]);
 }

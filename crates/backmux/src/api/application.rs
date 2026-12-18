@@ -191,6 +191,11 @@ impl Application {
     pub fn call(&mut self, method: &str, args: Value) -> Result<Value> {
         let method = services::client_method(method)
             .ok_or("Unknown operation. Run backmux bmux for the catalog.")?;
+        if !method.starts_with("bmux.") {
+            let spec = services::describe(&self.config, method).map_err(|e| e.to_string())?;
+            super::validation::verify(method, &spec["inputSchema"], &args)
+                .map_err(|e| e.to_string())?;
+        }
         let mut reply = self.dispatch(method, args, Some(false))?;
         if method.starts_with("bmux.sessions.") || !method.starts_with("bmux.") {
             Ok(reply.body)
@@ -224,16 +229,13 @@ impl Application {
             "bmux.help" => match args["method"].as_str() {
                 Some(name) => services::describe(&self.config, name).map_err(|e| e.to_string())?,
                 None => {
-                    let mut methods = BMUX_CATALOG.to_vec();
-                    for &name in services::MACHINE_METHODS
-                        .iter()
-                        .chain(services::SHARED_METHODS)
-                    {
-                        if let Ok(action) = self.config.action(name) {
-                            methods.push((name, action["description"].as_str().unwrap()));
+                    let mut methods = json!(BMUX_CATALOG);
+                    for name in services::client_actions() {
+                        if let Ok(action) = services::describe(&self.config, name) {
+                            methods.as_array_mut().unwrap().push(json!([name, action["description"]]));
                         }
                     }
-                    json!(methods)
+                    methods
                 }
             },
             "bmux.agents.list" => json!(crate::bmux::agents(&evaluation::entries()?, search)),

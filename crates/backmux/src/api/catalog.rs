@@ -207,6 +207,24 @@ impl Config {
         Ok(self.describe(self.action(name)?))
     }
 
+    /// A single JSON reply cannot deliver a PNG attachment or a live log reader.
+    pub(super) fn json_action(&self, name: &str) -> Result<Value, Error> {
+        let mut spec = self.describe_action(name)?;
+        let fields = &mut spec["inputSchema"]["properties"];
+        match name {
+            "peek" => {
+                fields["format"]["enum"] = json!(["text", "json", "ruler"]);
+                spec["description"] = json!("Read the process screen as text or JSON.");
+            }
+            "logs.read" => {
+                fields.as_object_mut().unwrap().remove("follow");
+                spec["returns"] = json!("A snapshot of captured process output.");
+            }
+            _ => {}
+        }
+        Ok(spec)
+    }
+
     fn describe(&self, a: &Value) -> Value {
         let mut schema = a["inputSchema"].clone();
         if !self.control {

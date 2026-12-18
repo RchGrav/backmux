@@ -4,27 +4,6 @@ use super::super::{validation, Config, Reply};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-const READS: &[&str] = &[
-    "request.read",
-    "task.current",
-    "task.list",
-    "message.received",
-    "task.inbox",
-    "task.activity",
-    "access.self",
-    "project.current",
-    "history.list",
-    "history.read",
-    "history.search",
-    "history.context",
-    "recording.reconstruct",
-    "process.list",
-    "process.observe",
-    "peek",
-    "wait",
-    "script.catalog",
-];
-
 pub(super) struct Catalog(BTreeMap<String, Value>);
 
 fn denied() -> Reply {
@@ -39,14 +18,18 @@ impl Catalog {
     pub fn new(config: &Config, grant: &Value, ids: &[String]) -> Result<Self, Reply> {
         let mut specs = BTreeMap::new();
         let participant = std::cell::OnceCell::new();
-        for &name in READS {
+        for action in super::super::catalog::registry()
+            .iter()
+            .filter(|a| a["monty"] == true)
+        {
+            let name = action["name"].as_str().unwrap();
             if grant
                 .as_array()
                 .is_some_and(|list| !list.iter().any(|v| v == name))
             {
                 continue;
             }
-            let Ok(mut spec) = config.describe_action(name) else {
+            let Ok(mut spec) = config.json_action(name) else {
                 continue;
             };
             let fields = spec["inputSchema"]["properties"].as_object_mut().unwrap();
@@ -72,7 +55,6 @@ impl Catalog {
                         json!("Read message history for this managed process across executions.");
                 }
             } else if name == "peek" {
-                fields.get_mut("format").unwrap()["enum"] = json!(["text", "json", "ruler"]);
                 spec["description"] = json!("Read the local process screen as text or JSON.");
             }
             specs.insert(name.into(), spec);
