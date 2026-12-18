@@ -112,6 +112,28 @@ A one-row shift used 34 bytes. Fixed reverse-video bars increased that to 49 byt
 These sizes exclude region discovery, wrap metadata, timing, displaced history and framing.
 The patch reconstructs the final band only. Replacing an ordered redraw with this patch alone would lose intermediate writes.
 
+### Separate ordered writes from motion detection
+
+A second trial writes the reverse-video fixture from bottom to top using direct recorder calls.
+After the beat, it passes the original screen and completed rows to [find_all_scrolls](../crates/libth/src/rec/motion_rect.rs).
+The detector identified one 32-column, 16-row region with a one-row upward shift in every case.
+The trial keeps that result in memory. The measured chunks contain no scroll reference or displaced-row index for this update.
+
+The reader exposed all 491 changed cells in arrival order at every batch size.
+The trial checks each displayed glyph, attribute and cursor after every visible write.
+It compares the number of changes shown and the cursor at 2,048 evenly spaced positions in the beat.
+
+| Cells per input batch | Raw update including beat marker | Packed chunk | Positions differing from 512-cell input |
+|---:|---:|---:|---:|
+| 1 | 609 B | 628 B | 868 |
+| 13 | 575 B | 563 B | 868 |
+| 128 | 572 B | 541 B | 0 |
+| 512 | 572 B | 541 B | 0 |
+
+The glyph XOR stream was byte-identical for all four input sizes. The attributes remained fixed at each destination.
+This establishes that motion detection can use a separate view of this redraw.
+It leaves open how to store an inferred region and recover the evicted content without altering playback.
+
 ## Size comparisons
 
 The following trials use one in-memory [stream packet](../crates/libth/src/rec/stream/wire.rs) per payload.
@@ -123,7 +145,7 @@ These are synthetic payload comparisons. They cannot predict complete recording 
 
 The [redraw experiment](../experiments/terminal-history/redraw.rs) starts both encoders from the same initial line.
 It excludes initialization, keyframes and atomic grouping. It verifies the same cursor and glyphs after every redraw.
-A gap separates two changing letters with unchanged cells.
+A gap separates two changing letters with unchanged cells. The bottom-up row uses the separate scroll fixture.
 
 | Workload | Format 6 raw | XOR raw | Format 6 packed | XOR packed |
 |---|---:|---:|---:|---:|
@@ -133,6 +155,7 @@ A gap separates two changing letters with unchanged cells.
 | 256 redraws, one unchanged cell | 1,536 B | 2,048 B | 211 B | 133 B |
 | 256 redraws, two unchanged cells | 1,792 B | 2,048 B | 218 B | 130 B |
 | 256 redraws, three unchanged cells | 2,048 B | 2,048 B | 225 B | 133 B |
+| Bottom-up redraw, 512-cell batch, excluding beat marker | 571 B | 596 B | 426 B | 474 B |
 | 256 alternating runs of 64 identical letters | 1,536 B | 17,152 B | 48 B | 46 B |
 
 The [Format 6 writer](../crates/libth/src/rec/moves.rs) may repeat up to two unchanged cells between mutations to avoid a jump.
@@ -177,8 +200,8 @@ Each restored sparse layer must match the dense layer, including its pen and def
 
 ## Proposed next experiment
 
-Keep the ordered mutation stream independent of motion detection.
-Accumulate motion evidence across ordinary read boundaries while retaining the exact write sequence.
+Extend the independent detector to store a reference to the screen before the first affected write.
+Count visible mutations independently of cursor jump and repeat encoding.
 Test the same redraw at multiple read sizes against both the intermediate states and the displaced rows.
 Require a seek to reproduce the cursor, glyphs, colors, attributes and wrap flags at each step.
 Measure the resulting complete chunks before selecting any new production representation.

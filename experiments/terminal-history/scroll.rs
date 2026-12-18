@@ -238,6 +238,17 @@ pub fn run() {
         HEIGHT,
     );
     explicit_wraps(&old);
+    let mut xor_reference = None;
+    let reference = ordered(&bars, &shifted, N, &mut xor_reference);
+    for batch in [1, 13, 128] {
+        let timeline = ordered(&bars, &shifted, batch, &mut xor_reference);
+        let different = timeline
+            .iter()
+            .zip(&reference)
+            .filter(|(a, b)| a != b)
+            .count();
+        println!("  {different}/2048 sampled states differ from the 512-cell batch");
+    }
     for (before, after, k) in [
         (&old, &next, WIDTH),
         (&bars, &shifted, WIDTH),
@@ -298,4 +309,137 @@ pub fn capture_wraps(out: &std::path::Path) -> usize {
         println!("PTY {name} scrolls: evicted-row wrap mask {bits:03b}, expected 111");
     }
     gaps
+}
+
+// Let the direct writer keep arrival order. Analyze the completed beat
+// independently, without substituting a scroll for the ordered writes.
+fn ordered(
+    before: &[Cell],
+    after: &[Cell],
+    batch: usize,
+    xor_reference: &mut Option<Vec<u8>>,
+) -> Vec<(usize, (u16, u16))> {
+    use th::rec::motion_rect::find_all_scrolls;
+    let mut rec = Recorder::new(HEIGHT as u16, WIDTH as u16, 0);
+    draw(&mut rec, before, WIDTH, 1, HEIGHT);
+    let old = rec.frame().clone();
+    let start = rec.tail().unwrap().body.len();
+    // Visit rows from bottom to top to distinguish arrival order from a scan.
+    let order: Vec<_> = (0..HEIGHT)
+        .rev()
+        .flat_map(|r| r * WIDTH..(r + 1) * WIDTH)
+        .collect();
+    let mut changed = vec![];
+    let mut xor = super::Model::new(super::Grid::new(HEIGHT as u16, WIDTH as u16));
+    let mut expected = vec![];
+    for (i, c) in before.iter().enumerate() {
+        xor.position((i / WIDTH) as u16, (i % WIDTH) as u16);
+        xor.put(super::ascii(c.glyph));
+        expected.push((i as u32, super::ascii(c.glyph)));
+    }
+    let xor_start = xor.body.len();
+    for group in order.chunks(batch) {
+        let mut rest = group;
+        while !rest.is_empty() {
+            let i = rest[0];
+            let n = (WIDTH - i % WIDTH).min(rest.len());
+            let row: Vec<_> = after[i..i + n]
+                .iter()
+                .map(|cell| CellIn {
+                    text: std::slice::from_ref(&cell.glyph),
+                    attr: cell.attr.into(),
+                    ..Default::default()
+                })
+                .collect();
+            rec.write(BEAT_NS, (i / WIDTH) as u16, (i % WIDTH) as u16, &row)
+                .unwrap();
+            rest = &rest[n..];
+        }
+        for &i in group {
+            assert_eq!(before[i].attr, after[i].attr);
+            xor.position((i / WIDTH) as u16, (i % WIDTH) as u16);
+            xor.put(super::ascii(after[i].glyph));
+            if before[i] != after[i] {
+                changed.push(i);
+                expected.push((i as u32, super::ascii(after[i].glyph)));
+            }
+        }
+    }
+    xor.sync();
+    super::verify(&xor, &expected);
+    let suffix = &xor.body[xor_start..];
+    assert_eq!(xor_reference.get_or_insert_with(|| suffix.to_vec()), suffix);
+    rec.cursor(BEAT_NS, 0, WIDTH as u16).unwrap();
+    let bytes = rec.tail().unwrap().body.len() - start;
+    if batch == N {
+        let mut beat = vec![];
+        th::rec::moves::MoveWriter::default().beats(&mut beat, 1);
+        let moves = rec.tail().unwrap().body[start..]
+            .strip_prefix(&beat[..])
+            .unwrap();
+        super::sizes(
+            "Direct bottom-up moves excluding beat marker",
+            moves.to_vec(),
+        );
+        super::sizes("XOR bottom-up moves excluding beat marker", suffix.to_vec());
+    }
+    let new = rec.frame();
+    let rows: Vec<_> = (0..HEIGHT)
+        .map(|r| {
+            let indices = r * WIDTH..(r + 1) * WIDTH;
+            indices
+                .clone()
+                .any(|i| old.screens[0].cell(i) != new.screens[0].cell(i))
+                .then(|| indices.map(|i| new.screens[0].cell(i)).collect())
+        })
+        .collect();
+    let dirty: Vec<_> = rows.iter().map(Option::is_some).collect();
+    let regions = find_all_scrolls(
+        &old.screens[0],
+        old.rows,
+        old.cols,
+        rec.glyphs(),
+        &rows,
+        &dirty,
+    );
+    let [r] = &regions[..] else {
+        panic!("unexpected regions {regions:?}")
+    };
+    assert_eq!((r.top, r.bottom, r.left, r.right, r.k), (0, 15, 0, 31, 1));
+    print!("Ordered batch size {batch}: {bytes} B update, ");
+    let chunk = seal(&mut rec);
+    compare(&chunk, 0, before);
+    compare(&chunk, 1, after);
+    assert!(chunk.scrolls().is_empty());
+    let mut timeline = vec![];
+    let mut prior = old;
+    let mut seen = 0;
+    // At most one cursor move and one glyph per destination in this fixture.
+    for part in 1..=2048 {
+        let f = chunk
+            .seek_part(1, part as f64 / 2048.0, None, None)
+            .unwrap();
+        let mut updates = 0;
+        for i in 0..N {
+            let cell = f.screens[0].cell(i);
+            if cell == prior.screens[0].cell(i) {
+                continue;
+            }
+            assert_eq!(changed[seen], i);
+            assert_eq!(
+                chunk.glyphs().text(cell[L_GLYPH]).unwrap(),
+                [after[i].glyph]
+            );
+            assert_eq!(cell[L_ATTR], u32::from(after[i].attr));
+            assert_eq!(f.cursor, ((i / WIDTH) as u16, (i % WIDTH + 1) as u16));
+            seen += 1;
+            updates += 1;
+        }
+        assert!(updates <= 1, "two cells appeared at once");
+        timeline.push((seen, f.cursor));
+        prior = f;
+    }
+    assert_eq!(seen, changed.len());
+    println!(", {seen} ordered mutations, one inferred region in memory");
+    timeline
 }
