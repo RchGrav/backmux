@@ -19,6 +19,9 @@ def launch():
     req = request("process.launch", mode="job",
                   argv=["sh", "-c", 'echo private-launch >> "$1"', "sh", str(output)])
     task = local("task.create", title="Check launch", select=True)["task"]["id"]
+    req["id"] = local("request.id")["id"]
+    recovery = local("script.run", pause_before="request.read", inputs={"id": req["id"]},
+                     source='r = request.read(id=inputs["id"])\nwait(target=r["result"]["data"]["execution"])')
     args = [binary, "bmux", "request.submit", json.dumps(req)]
     workers = [subprocess.Popen(args, stdout=subprocess.PIPE, text=True) for _ in range(4)]
     replies = [json.loads(child.communicate(timeout=15)[0]) for child in workers]
@@ -28,6 +31,9 @@ def launch():
         if reply != ok:
             assert reply["error"]["code"] == "already_submitted", reply
             assert reply["next"]["arguments"]["id"] == req["id"]
+    restored = local("script.resume", checkpoint=recovery["checkpoint"])
+    assert restored["value"]["exit_code"] == 0 and restored["calls"] == ["request.read", "wait"]
+    local("script.discard", checkpoint=recovery["checkpoint"])
     saved = local("request.read", id=req["id"])
     assert saved["state"] == "finished" and saved["result"]["task"] == ok["task"]
     assert saved["result"]["data"]["execution"] == ok["data"]["execution"]
@@ -62,7 +68,8 @@ def scripts(host):
     output = Path.cwd() / "script-output"
     item = request("process.launch", mode="job", argv=[
         "sh", "-c", 'echo script >> "$1"; exit 19', "sh", str(output)])
-    key = item["id"]
+    key = item["id"] = host.action("request.id")["data"]["id"]
+    assert len(key) == 32 and key == key.lower() and int(key, 16) >= 0
     code = 'request.submit(id=inputs["key"])'
     option = dict(source=code, inputs={"key": key}, requests=[item])
     for invalid in [
@@ -88,8 +95,11 @@ def scripts(host):
     source = f'job = {code}\nwait(target=job["execution"], when={{"timeout_ms": 5000}})'
     methods = ["request.submit", "wait"]
     task = host.action("task.create", title="Run scripted job", select=True)["data"]["task"]["id"]
+    recovery = local("script.run", pause_before="task.activity", inputs={"task": task},
+                     source='task.activity(task=inputs["task"])')
     job = host.action("script.run", background=True, expect="accepted", allow=methods,
                       **(option | {"source": source}))
+    host.action("task.leave", task=task)
     result = host.follow(job["data"]["id"])
     assert result["status"] == "ok" and result["data"]["calls"] == methods, result
     value = result["data"]["value"]
@@ -100,7 +110,9 @@ def scripts(host):
     assert recovered["task"]["id"] == task
     retry = host.action("script.run", **option, expect="error")
     assert retry["error"]["code"] == "already_submitted" and output.read_text() == "script\n"
-    host.action("task.leave", task=task)
+    resumed = local("script.resume", checkpoint=recovery["checkpoint"])
+    assert "process.launch" in [row["action"] for row in resumed["value"]["events"]]
+    local("script.discard", checkpoint=recovery["checkpoint"])
     # The local client validates the same frozen request before starting Monty.
     item["id"] = secrets.token_hex(16)
     cli_result = local("script.run", source=source, requests=[item], inputs={"key": item["id"]})

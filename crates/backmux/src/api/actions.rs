@@ -58,6 +58,16 @@ impl Runner<'_> {
         if name == "recording.reconstruct" {
             return self.reconstruct(x);
         }
+        if name == "request.id" {
+            use rand::RngCore;
+            let mut bytes = [0u8; 16];
+            rand::rngs::OsRng.try_fill_bytes(&mut bytes).map_err(|_| {
+                Reply::fail("request_unavailable", "Cannot generate a request ID.", name)
+            })?;
+            return Ok(Reply::ok(
+                json!({"id":format!("{:032x}",u128::from_be_bytes(bytes))}),
+            ));
+        }
         if name == "request.read" {
             return self.read_request(x);
         }

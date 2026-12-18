@@ -212,6 +212,16 @@ impl Host {
         args: Value,
         background: Option<bool>,
     ) -> Result<Reply, Error> {
+        if name == "script.run" && args.get("requests").is_some() && background == Some(true) {
+            // Capture the task and terminal execution before acknowledging
+            // the script, even when its first call waits on another event.
+            let runner = Runner::new(&self.config, Some(&self.masker));
+            let requests = match runner.plan_script(&args) {
+                Ok(plans) => plans,
+                Err(reply) => return Ok(reply),
+            };
+            return self.background(move |job| job.run_script("script.run", &args, requests));
+        }
         if name == "request.submit" {
             let mut runner = Runner::new(&self.config, Some(&self.masker));
             runner.stream_masker = Some(&self.masker);

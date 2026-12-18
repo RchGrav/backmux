@@ -169,10 +169,43 @@ impl Interpreter {
     }
 }
 
+type Requests = std::collections::BTreeMap<String, super::requests::Request>;
+
 impl Runner<'_> {
+    pub(super) fn plan_script(&self, args: &Value) -> Result<Requests, Reply> {
+        let mut requests = Requests::new();
+        if let Some(items) = args["requests"].as_array() {
+            for item in items {
+                self.config
+                    .validate("request.submit", item)
+                    .map_err(|e| Reply::fail("invalid_request", &e.to_string(), "script"))?;
+                let request = self.plan_request(item)?;
+                let id = item["id"].as_str().unwrap().to_owned();
+                if requests.insert(id, request).is_some() {
+                    return Err(Reply::fail(
+                        "invalid_request",
+                        "Use distinct request IDs.",
+                        "script",
+                    ));
+                }
+            }
+        }
+
+        Ok(requests)
+    }
+
     pub(super) fn script(&self, name: &str, args: &Value) -> Result<Reply, Reply> {
+        let requests = self.plan_script(args)?;
+        self.run_script(name, args, requests)
+    }
+
+    pub(super) fn run_script(
+        &self,
+        name: &str,
+        args: &Value,
+        mut requests: Requests,
+    ) -> Result<Reply, Reply> {
         let revision = self.config.vault_revision()?;
-        let mut requests = std::collections::BTreeMap::new();
         let (catalog, mut calls, mut next) = match name {
             "script.catalog" => {
                 return Catalog::new(self.config, &Value::Null, &[])?.describe(args)
@@ -196,22 +229,6 @@ impl Runner<'_> {
                 )
             }
             "script.run" => {
-                if let Some(items) = args["requests"].as_array() {
-                    for item in items {
-                        self.config.validate("request.submit", item).map_err(|e| {
-                            Reply::fail("invalid_request", &e.to_string(), "script")
-                        })?;
-                        let request = self.plan_request(item)?;
-                        let id = item["id"].as_str().unwrap().to_owned();
-                        if requests.insert(id, request).is_some() {
-                            return Err(Reply::fail(
-                                "invalid_request",
-                                "Use distinct request IDs.",
-                                "script",
-                            ));
-                        }
-                    }
-                }
                 let ids = requests.keys().cloned().collect::<Vec<_>>();
                 let catalog = Catalog::new(self.config, &args["allow"], &ids)?;
 
@@ -264,12 +281,14 @@ impl Runner<'_> {
                     catalog.validate(self.config, &method, &args)?;
                     if can_submit
                         || calls.len() >= MAX_CALLS
-                        || !(method == "recording.reconstruct"
-                            || method == "wait" && args["target"].is_object())
+                        || !(matches!(
+                            method.as_str(),
+                            "recording.reconstruct" | "request.read" | "task.activity"
+                        ) || method == "wait" && args["target"].is_object())
                     {
                         return Err(Reply::fail(
                             "invalid_checkpoint",
-                            "Pause before reconstruction or a wait using an execution reference.",
+                            "Pause before an activity read, request read, reconstruction or execution wait.",
                             "script",
                         ));
                     }
