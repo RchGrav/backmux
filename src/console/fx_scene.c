@@ -113,7 +113,8 @@ static void scene_paint(struct fx *f, const struct backmux_snapshot *in, const s
         if (s->kind != BM_FLOCK) {
             for (size_t i = 0; i < n; i++) {
                 const struct backmux_cell *c = &in->cells[i];
-                s->mask[i] = fx_has_text(c) || !c->width || (c->attrs & BACKMUX_ATTR_REVERSE);
+                bool border = f->borders && f->borders[i];
+                s->mask[i] = !border && (fx_has_text(c) || !c->width || (c->attrs & BACKMUX_ATTR_REVERSE));
             }
         }
         bm_scene_set_sky(s->sim, f->sky);

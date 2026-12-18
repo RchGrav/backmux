@@ -18,7 +18,10 @@ struct comp_want;
 
 #define MUX_FX_SLOTS 8
 #define MUX_FX_PREVIEW_SLOT MUX_FX_SLOTS
-#define MUX_FX_TOTAL (MUX_FX_SLOTS + 1)
+/* Transitions and the preview target panes. Persistent layers span the screen. */
+#define MUX_FX_WORLD_SLOT (MUX_FX_PREVIEW_SLOT + 1)
+#define MUX_FX_SCENE_SLOT (MUX_FX_WORLD_SLOT + 1)
+#define MUX_FX_TOTAL (MUX_FX_SCENE_SLOT + 1)
 
 enum mux_fx_role {
     MUX_FX_NONE,
@@ -26,7 +29,7 @@ enum mux_fx_role {
     MUX_FX_DETACH,
     MUX_FX_CLOSE,
     MUX_FX_TUI,
-    MUX_FX_PANE,
+    MUX_FX_SCENE,
     MUX_FX_PREVIEW,
     MUX_FX_WEATHER, /* the weather's rain, lightning and puddles (mux_fx_weather.c) */
 };
@@ -50,8 +53,7 @@ struct mux_fx_pre_feed {
 };
 
 struct mux_fx_zone {
-    struct mux_fx_slot world;
-    struct mux_fx_slot panes[MUX_FX_TOTAL];
+    struct mux_fx_slot slots[MUX_FX_TOTAL];
 };
 
 struct mux_fx {
@@ -68,7 +70,7 @@ struct mux_fx {
 
     int zone;
     struct mux_fx_zone zones[MUX_ZONES];
-    struct mux_fx_slot *panes, *world; /* borrowed from the active zone */
+    struct mux_fx_slot *slots, *world, *scene; /* borrowed from the active zone */
     struct mux_fx_slot screen;
 
     /* Visual hold flags (never delay end/kill delivery). */
@@ -150,12 +152,12 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save);
 bool mux_fx_has_storm(const struct mux *m);
 bool mux_fx_drain(struct mux *m, int left, bool toggle);
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]);
-void mux_fx_start_pane_effect(struct mux *m, int kind);
+void mux_fx_start_scene(struct mux *m, int kind);
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind);
 void mux_fx_stop_all(struct mux *m);
 void mux_fx_save_key(struct mux *m, const char *key, const char *val);
 void mux_fx_sync_zone(struct mux *m);
-int mux_fx_active_pane_kind(const struct mux *m);
+int mux_fx_scene_kind(const struct mux *m);
 
 /* Effects menu (prefix + e) and speed slider (prefix + p) in mux_fx_menu.c. */
 void mux_fx_menu_open(struct mux *m, bool speed);

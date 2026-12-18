@@ -26,8 +26,8 @@
  *   ripple   while typing: each fx_key drops a pebble in water.
  *   storm    drifting clouds, lightning and rain that collects on text.
  *   snow and sand settle on text and fall through gaps.
- *   sun and flock animate birds over a live pane.
- *   fog and breeze drift valley mist, wind eddies and leaves across a pane.
+ *   sun and flock animate birds across the screen.
+ *   fog and breeze drift valley mist, wind eddies and leaves across the screen.
  *   disintegrate scatters a captured frame into Braille dots.
  *
  * A transition (crt-off, melt, burn, vortex) ends in FX_COVERED: the frame

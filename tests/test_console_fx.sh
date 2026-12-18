@@ -2,8 +2,8 @@
 # Exercise console visual effects and pane animation speed:
 # - config validation & defaults (fx, fx-speed 20..500, fx-attach/detach/kill/tui/weather)
 # - Ctrl-Space p opens the speed slider
-# - prefix + e Effects menu (single-key persistence, never touching slide, Active pane gated by fx)
-# - pane-scoped ripple + resize + formatted output (printf, never matching command echo)
+# - prefix + e Effects menu (single-key persistence, never touching slide, Screen effect gated by fx)
+# - full-screen ripple + resize + formatted output (printf, never matching command echo)
 # - separate altscreen enter (burn) and leave (melt) transitions
 # - user-requested Ctrl-Space k (vortex) on a second pane
 # - Record Manager attach beside the idle shell without terminating it
@@ -119,7 +119,7 @@ done
 [ "$("$BM" config get zone1-fx-speed)" = 29 ] || fail "Speed keys"
 if "$BM" config get slide >/dev/null 2>&1; then fail "Ctrl-Space p changed slide"; fi
 
-# 3. Effects menu (prefix + e): Active pane gated by Special effects Off -> On.
+# 3. Effects menu (prefix + e): Screen effect gated by Special effects Off -> On.
 seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
 "$BM" wait fxhost --since "$seq" --match 'Special effects' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Effects menu did not open"; }
 "$BM" peek fxhost | grep -q 'Special effects[[:space:]]*Off' || { "$BM" peek fxhost >&2; fail "Special effects should default Off"; }
@@ -129,13 +129,13 @@ seq="$("$BM" send fxhost --seq --keys "Up Right")"
 "$BM" wait fxhost --since "$seq" --regex 'Animation speed +33%' --timeout 5000 >/dev/null || fail "speed menu"
 [ "$("$BM" config get zone1-fx-speed)" = 33 ] || fail "speed menu did not save the change"
 "$BM" send fxhost --keys "Left Down"
-# Attempting to enable ripple while Special effects is Off must keep Active pane off.
+# Attempting to enable ripple while Special effects is Off must keep Screen effect off.
 "$BM" send fxhost --keys "Down Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
-if "$BM" peek fxhost | grep -q 'Active pane[[:space:]]*ripple'; then
+if "$BM" peek fxhost | grep -q 'Screen effect[[:space:]]*ripple'; then
   fail "ripple activated while Special effects was Off"
 fi
 
-# Toggle Special effects On, then enable ripple on Active pane.
+# Toggle Special effects On, then enable ripple across the screen.
 seq="$("$BM" send fxhost --seq --keys "Up Up Up Up Up Up Enter")" || fail "toggle Special effects On failed"
 "$BM" wait fxhost --since "$seq" --regex 'Special effects[[:space:]]+On' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Special effects did not toggle On"; }
 "$BM" wait fxhost --match '(clock)' --timeout 3000 >/dev/null || fail "Missing local clock"
@@ -143,11 +143,11 @@ seq="$("$BM" send fxhost --seq --keys "Up Up Up Up Up Up Enter")" || fail "toggl
 if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wrote slide"; fi
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
-"$BM" wait fxhost --since "$seq" --regex 'Active pane[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Active pane did not switch to ripple"; }
+"$BM" wait fxhost --since "$seq" --regex 'Screen effect[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Screen effect did not switch to ripple"; }
 for effect in storm fog breeze snow sand sun flock Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
-  "$BM" wait fxhost --since "$seq" --regex "Active pane[[:space:]]+$effect" --timeout 5000 >/dev/null ||
-    fail "Active pane did not switch to $effect"
+  "$BM" wait fxhost --since "$seq" --regex "Screen effect[[:space:]]+$effect" --timeout 5000 >/dev/null ||
+    fail "Screen effect did not switch to $effect"
 done
 seq="$("$BM" send fxhost --seq --keys "Down Right")"
 "$BM" wait fxhost --since "$seq" --regex 'Water flow[[:space:]]+Per pane' --timeout 5000 >/dev/null || fail "Water flow Per pane"
@@ -183,12 +183,12 @@ seq="$("$BM" send fxhost --seq --keys "Down Left")"
 seq=$("$BM" send fxhost --keys "Right Enter" --seq)
 "$BM" wait fxhost --since "$seq" --regex 'Records|Info' --timeout 2000 >/dev/null || fail "Preview did not hide the menu"
 if "$BM" peek fxhost | grep -q "Special effects"; then fail "Menu covered the preview"; fi
-"$BM" wait fxhost --regex 'Active pane +ripple' --timeout 6500 >/dev/null || fail "Preview lost ripple or the menu"
+"$BM" wait fxhost --regex 'Screen effect +ripple' --timeout 6500 >/dev/null || fail "Preview lost ripple or the menu"
 seq=$("$BM" send fxhost --keys "Left Enter" --seq)
 "$BM" wait fxhost --since "$seq" --regex 'Records|Info' --timeout 2000 >/dev/null || fail "Second preview did not start"
 "$BM" send fxhost -k Escape
 "$BM" wait fxhost --match disintegrate --timeout 3000 >/dev/null || fail "Lost preview selection"
-"$BM" peek fxhost | grep -Eq 'Active pane +ripple' || fail "Interrupted preview lost ripple"
+"$BM" peek fxhost | grep -Eq 'Screen effect +ripple' || fail "Interrupted preview lost ripple"
 "$BM" send fxhost --keys "Down Right Right Right Right Right Right Right Right Right Right"
 "$BM" wait fxhost --regex 'Animation speed +100%' --timeout 3000 >/dev/null || fail "Restore speed"
 
@@ -228,7 +228,7 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 "$BM" send drainhost -k C-Space e
 "$BM" wait drainhost --match 'Special effects' --timeout 5000
 "$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right'
-"$BM" wait drainhost --regex 'Active pane +storm' --timeout 5000
+"$BM" wait drainhost --regex 'Screen effect +storm' --timeout 5000
 "$BM" send drainhost -k Escape
 "$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain"
 bar=$("$BM" peek drainhost --ruler | tail -1)
@@ -253,6 +253,26 @@ split_pane=$(comm -13 <(printf '%s\n' "$before_split") <("$BM" ps -q | sort))
 "$BM" wait drainhost --regex 'Water flow +Per pane' --timeout 5000 || fail "Per pane mode did not activate"
 "$BM" send drainhost -k Escape
 "$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain in Per pane mode"
+# A mouse press starts a possible selection. It must not hide the rain.
+# The bar maps only use the first four Braille bits in this layout.
+rain='⡀|⢀|⠠|⡄|⢠|⡇|⢸'
+"$BM" wait drainhost --regex "$rain" --timeout 5000 || fail "No rain before selection"
+"$BM" send drainhost --mouse press,10,12 --mouse drag,25,12
+seq=$("$BM" send drainhost --seq --mouse drag,28,12)
+"$BM" wait drainhost --since "$seq" --regex "$rain" --timeout 5000 || fail "Selection hid the rain"
+"$BM" send drainhost --mouse release,28,12
+"$BM" wait drainhost --match 'Copied' --timeout 5000 || fail "Selection did not copy"
+
+# Manual sun must remain selected when focus changes across the split.
+"$BM" send drainhost -k C-Space e
+"$BM" wait drainhost --match 'Special effects' --timeout 5000
+"$BM" send drainhost --keys 'Down Down Down Down Down Down Right Right Right Right Right'
+"$BM" wait drainhost --regex 'Screen effect +sun' --timeout 5000 || fail "Sun did not start"
+"$BM" send drainhost -k Escape
+"$BM" send drainhost --mouse click,90,12
+seq=$("$BM" send drainhost --seq -k C-Space e)
+"$BM" wait drainhost --since "$seq" --regex 'Screen effect +sun' --timeout 5000 || fail "Focus changed the effect"
+"$BM" send drainhost -k Escape
 if [ -n "$split_pane" ]; then
   "$BM" end "$split_pane" >/dev/null || fail "end split_pane failed"
 fi

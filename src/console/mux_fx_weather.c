@@ -84,19 +84,16 @@ void mux_fx_sync_zone(struct mux *m) {
     struct mux_fx *f = m->fx;
     int zone = mux_view_zone(m);
     if (!f || f->zone == zone || zone < 0 || zone >= MUX_ZONES) return;
-    f->world->virt_anchor = mux_fx_virt_now(f->world, m->now);
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
-        struct mux_fx_slot *s = &f->panes[i];
-        if (s->role == MUX_FX_PANE) s->virt_anchor = mux_fx_virt_now(s, m->now);
+        struct mux_fx_slot *s = &f->slots[i];
+        if (i >= MUX_FX_WORLD_SLOT) s->virt_anchor = mux_fx_virt_now(s, m->now);
         else mux_fx_slot_clear(s);
     }
     f->zone = zone;
     mux_fx_load_prefs_from(f, backmux_console_home());
-    f->world->real_anchor = m->now;
-    mux_fx_give_colors(f, f->world->fx);
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
-        f->panes[i].real_anchor = m->now;
-        mux_fx_give_colors(f, f->panes[i].fx);
+        f->slots[i].real_anchor = m->now;
+        mux_fx_give_colors(f, f->slots[i].fx);
     }
     if (!f->fx_enabled) mux_fx_stop_all(m);
     else {
@@ -114,7 +111,7 @@ void mux_fx_weather_tick(struct mux *m) {
     f->sky_at = m->now;
     f->sky = bm_local_sky(f->location);
     struct mux_fx_slot *s = f->world;
-    if (s->role == MUX_FX_PANE) return;
+    if (s->role == MUX_FX_SCENE) return;
     if (!s->fx && !mux_fx_slot_start(m, s, FX_STORM, MUX_FX_WEATHER)) return;
     fx_set_level(s->fx, f->sky.rain);
     fx_set_wind(s->fx, f->sky.wind);

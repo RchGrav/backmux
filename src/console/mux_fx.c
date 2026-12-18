@@ -37,8 +37,8 @@ void mux_fx_slot_clear(struct mux_fx_slot *s) {
 struct mux_fx_slot *mux_fx_slot_for_pane(struct mux_fx *f, const char *pane_id) {
     if (!f || !pane_id || !pane_id[0]) return NULL;
     for (int i = 0; i < MUX_FX_SLOTS; i++)
-        if (f->panes[i].fx && !f->panes[i].fixed_rect && !strcmp(f->panes[i].pane_id, pane_id))
-            return &f->panes[i];
+        if (f->slots[i].fx && !f->slots[i].fixed_rect && !strcmp(f->slots[i].pane_id, pane_id))
+            return &f->slots[i];
     return NULL;
 }
 
@@ -52,9 +52,9 @@ struct mux_fx_slot *mux_fx_slot_alloc(struct mux_fx *f, const char *pane_id) {
         }
     }
     for (int i = 0; i < MUX_FX_SLOTS; i++)
-        if (!f->panes[i].fx) return &f->panes[i];
-    mux_fx_slot_clear(&f->panes[0]);
-    return &f->panes[0];
+        if (!f->slots[i].fx) return &f->slots[i];
+    mux_fx_slot_clear(&f->slots[0]);
+    return &f->slots[0];
 }
 
 bool mux_fx_slot_start(struct mux *m, struct mux_fx_slot *s, enum fx_kind kind, enum mux_fx_role role) {
@@ -102,8 +102,9 @@ void mux_fx_load_prefs_from(struct mux_fx *f, const char *home) {
     f->fx_drain = preference(f, home, "fx-drain", v, sizeof(v))
                       ? (!strcmp(v, "overflow") ? BM_DRAIN_OVERFLOW : !strcmp(v, "open") ? BM_DRAIN_OPEN : BM_DRAIN_MANUAL)
                       : BM_DRAIN_MANUAL;
-    f->panes = f->zones[f->zone].panes;
-    f->world = &f->zones[f->zone].world;
+    f->slots = f->zones[f->zone].slots;
+    f->world = &f->slots[MUX_FX_WORLD_SLOT];
+    f->scene = &f->slots[MUX_FX_SCENE_SLOT];
     f->sky_at = 0;
 }
 
@@ -130,8 +131,7 @@ struct mux_fx *mux_fx_new(struct mux *m) {
 void mux_fx_free(struct mux_fx *f) {
     if (!f) return;
     for (int z = 0; z < MUX_ZONES; z++) {
-        mux_fx_slot_clear(&f->zones[z].world);
-        for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_slot_clear(&f->zones[z].panes[i]);
+        for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_slot_clear(&f->zones[z].slots[i]);
     }
     mux_fx_slot_clear(&f->screen);
     free(f);
@@ -142,13 +142,9 @@ void mux_fx_set_speed(struct mux *m, int percent, bool save) {
     if (!f) return;
     int64_t now = m->now;
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
-        if (!f->panes[i].fx) continue;
-        f->panes[i].virt_anchor = mux_fx_virt_now(&f->panes[i], now);
-        f->panes[i].real_anchor = now;
-    }
-    if (f->world->fx) {
-        f->world->virt_anchor = mux_fx_virt_now(f->world, now);
-        f->world->real_anchor = now;
+        if (!f->slots[i].fx) continue;
+        f->slots[i].virt_anchor = mux_fx_virt_now(&f->slots[i], now);
+        f->slots[i].real_anchor = now;
     }
     if (f->screen.fx) {
         f->screen.virt_anchor = mux_fx_virt_now(&f->screen, now);
@@ -168,9 +164,8 @@ void mux_fx_set_speed(struct mux *m, int percent, bool save) {
 void mux_fx_stop_all(struct mux *m) {
     struct mux_fx *f = m->fx;
     if (!f) return;
-    for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_slot_clear(&f->panes[i]);
+    for (int i = 0; i < MUX_FX_TOTAL; i++) mux_fx_slot_clear(&f->slots[i]);
     mux_fx_slot_clear(&f->screen);
-    mux_fx_slot_clear(f->world);
     f->sky_at = 0;
     f->close_hold = false;
     m->dirty = true;
@@ -290,48 +285,37 @@ void mux_fx_on_close(struct mux *m, struct pane *p) {
     s->rect_row = p->row, s->rect_col = p->col, s->rect_rows = p->rows, s->rect_cols = p->cols;
 }
 
-int mux_fx_active_pane_kind(const struct mux *m) {
-    if (!m || !m->fx || !m->active) return -1;
-    struct mux_fx_slot *world = m->fx->world;
-    if (world->role == MUX_FX_PANE) return FX_STORM;
-    struct mux_fx_slot *s = mux_fx_slot_for_pane(m->fx, m->active->id);
-    if (!s || s->role != MUX_FX_PANE) return -1;
-    return (int)s->kind;
+int mux_fx_scene_kind(const struct mux *m) {
+    const struct mux_fx *f = m ? m->fx : NULL;
+    if (!f) return -1;
+    if (f->world->role == MUX_FX_SCENE) return FX_STORM;
+    return f->scene->fx ? (int)f->scene->kind : -1;
 }
 
-void mux_fx_start_pane_effect(struct mux *m, int kind) {
+void mux_fx_start_scene(struct mux *m, int kind) {
     struct mux_fx *f = m->fx;
-    struct pane *p = m->active && m->active->visible ? m->active : NULL;
-    if (!f || !p) return;
-    struct mux_fx_slot *cur = mux_fx_slot_for_pane(f, p->id);
-    struct mux_fx_slot *world = f->world;
-    if (world->role == MUX_FX_PANE && kind != FX_STORM) {
-        if (f->fx_weather) world->role = MUX_FX_WEATHER;
-        else mux_fx_slot_clear(world);
-        f->sky_at = 0;
-    }
-    if (kind < 0) {
-        if (cur && cur->role == MUX_FX_PANE) {
-            fx_stop(cur->fx, mux_fx_virt_now(cur, m->now));
-            m->dirty = true;
-        }
-        return;
-    }
-    if (!f->fx_enabled) {
+    if (!f) return;
+    if (kind >= 0 && !f->fx_enabled) {
         mux_notice(m, "Special effects are off. Enable Special effects in the Effects menu.");
         return;
     }
-    if (p->rows < 2 || p->cols < 4) return;
-    if (kind == FX_STORM && f->fx_flow != BM_FLOW_PANE) {
-        if (cur) mux_fx_slot_clear(cur);
-        if (!world->fx && !mux_fx_slot_start(m, world, FX_STORM, MUX_FX_PANE)) return;
-        world->role = MUX_FX_PANE;
+    /* Storm shares the weather layer so switching to rain keeps the water. */
+    struct mux_fx_slot *world = f->world;
+    if (kind == FX_STORM) {
+        if (!world->fx && !mux_fx_slot_start(m, world, FX_STORM, MUX_FX_SCENE)) return;
+        mux_fx_slot_clear(f->scene);
+        world->role = MUX_FX_SCENE;
         fx_set_level(world->fx, 1);
-        return;
+    } else {
+        if (kind < 0) mux_fx_slot_clear(f->scene);
+        else if (!mux_fx_slot_start(m, f->scene, (enum fx_kind)kind, MUX_FX_SCENE)) return;
+        if (world->role == MUX_FX_SCENE) {
+            if (f->fx_weather) world->role = MUX_FX_WEATHER;
+            else mux_fx_slot_clear(world);
+            f->sky_at = 0;
+        }
     }
-    struct mux_fx_slot *s = mux_fx_slot_alloc(f, p->id);
-    snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
-    (void)mux_fx_slot_start(m, s, (enum fx_kind)kind, MUX_FX_PANE);
+    m->dirty = true;
 }
 
 void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
@@ -342,7 +326,7 @@ void mux_fx_start_preview(struct mux *m, enum fx_kind kind) {
     }
     struct pane *p = m->active && m->active->visible ? m->active : NULL;
     if (!p || p->rows < 2 || p->cols < 4) return;
-    struct mux_fx_slot *s = &f->panes[MUX_FX_PREVIEW_SLOT];
+    struct mux_fx_slot *s = &f->slots[MUX_FX_PREVIEW_SLOT];
     mux_fx_slot_clear(s);
     snprintf(s->pane_id, sizeof(s->pane_id), "%s", p->id);
     if (kind == FX_DUST || kind == FX_MELT || kind == FX_BURN || kind == FX_VORTEX || kind == FX_CRT_OFF) {
@@ -355,8 +339,8 @@ void mux_fx_on_resize(struct mux *m) {
     struct mux_fx *f = m->fx;
     if (!f) return;
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
-        if (f->panes[i].fx && (f->panes[i].snap_from.cells || f->panes[i].fixed_rect)) {
-            mux_fx_slot_clear(&f->panes[i]);
+        if (f->slots[i].fx && (f->slots[i].snap_from.cells || f->slots[i].fixed_rect)) {
+            mux_fx_slot_clear(&f->slots[i]);
             m->dirty = true;
         }
     }
@@ -373,31 +357,10 @@ void mux_fx_set_flow(struct mux *m, int flow_mode, bool save) {
     struct mux_fx *f = m ? m->fx : NULL;
     if (!f) return;
     if (flow_mode < BM_FLOW_ZONE || flow_mode > BM_FLOW_POROUS) flow_mode = BM_FLOW_ZONE;
-    int prev = f->fx_flow;
     f->fx_flow = flow_mode;
     if (save) {
         const char *name = flow_mode == BM_FLOW_PANE ? "pane" : flow_mode == BM_FLOW_POROUS ? "porous" : "zone";
         mux_fx_save_key(m, "fx-flow", name);
-    }
-    /* Transition an active-pane storm between zone-wide and per-pane containment. */
-    if (prev != flow_mode && m->active && m->active->visible) {
-        if (flow_mode == BM_FLOW_PANE && f->world->role == MUX_FX_PANE) {
-            mux_fx_slot_clear(f->world);
-            f->sky_at = 0;
-            struct mux_fx_slot *s = mux_fx_slot_alloc(f, m->active->id);
-            snprintf(s->pane_id, sizeof(s->pane_id), "%s", m->active->id);
-            (void)mux_fx_slot_start(m, s, FX_STORM, MUX_FX_PANE);
-        } else if (prev == BM_FLOW_PANE && flow_mode != BM_FLOW_PANE) {
-            struct mux_fx_slot *cur = mux_fx_slot_for_pane(f, m->active->id);
-            if (cur && cur->role == MUX_FX_PANE && cur->kind == FX_STORM) {
-                mux_fx_slot_clear(cur);
-                if (!f->world->fx) (void)mux_fx_slot_start(m, f->world, FX_STORM, MUX_FX_PANE);
-                if (f->world->fx) {
-                    f->world->role = MUX_FX_PANE;
-                    fx_set_level(f->world->fx, 1);
-                }
-            }
-        }
     }
     m->dirty = true;
 }
@@ -415,51 +378,22 @@ void mux_fx_set_drain_mode(struct mux *m, int drain_mode, bool save) {
 }
 
 bool mux_fx_has_storm(const struct mux *m) {
-    const struct mux_fx *f = m ? m->fx : NULL;
-    if (!f) return false;
-    if (f->world->fx && f->world->kind == FX_STORM) return true;
-    for (int i = 0; i < MUX_FX_SLOTS; i++)
-        if (f->panes[i].fx && f->panes[i].kind == FX_STORM) return true;
-    return false;
+    return m && m->fx && m->fx->world->fx && m->fx->world->kind == FX_STORM;
 }
 
 bool mux_fx_drain(struct mux *m, int left, bool toggle) {
-    struct mux_fx *f = m ? m->fx : NULL;
-    if (!f) return false;
-    bool any = false;
-    if (f->world->fx && f->world->kind == FX_STORM)
-        any |= fx_drain(f->world->fx, left, toggle, NULL);
-    for (int i = 0; i < MUX_FX_SLOTS; i++)
-        if (f->panes[i].fx && f->panes[i].kind == FX_STORM)
-            any |= fx_drain(f->panes[i].fx, left, toggle, NULL);
-    return any;
+    return mux_fx_has_storm(m) && fx_drain(m->fx->world->fx, left, toggle, NULL);
 }
 
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]) {
-    struct mux_fx *f = m ? m->fx : NULL;
-    if (f && f->world->fx && f->world->kind == FX_STORM) {
-        struct bm_outlet st = {0};
-        if (fx_drain(f->world->fx, 1, false, &st)) {
-            fx_drain_cells(f->world->fx, cells);
-            return;
-        }
-    }
-    if (f) {
-        for (int i = 0; i < MUX_FX_SLOTS; i++)
-            if (f->panes[i].fx && f->panes[i].kind == FX_STORM) {
-                fx_drain_cells(f->panes[i].fx, cells);
-                return;
-            }
-    }
-    if (f && f->world->fx) fx_drain_cells(f->world->fx, cells);
+    if (mux_fx_has_storm(m)) fx_drain_cells(m->fx->world->fx, cells);
 }
 
 void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_fx *f = m->fx;
     if (!f || !m->active || !m->active->visible) return;
-    struct mux_fx_slot *s = mux_fx_slot_for_pane(f, m->active->id);
-    if (!s) s = f->world;
-    if (!s->fx || (s->role != MUX_FX_PANE && s->role != MUX_FX_WEATHER)) return;
+    struct mux_fx_slot *s = f->scene->fx ? f->scene : f->world;
+    if (!s->fx) return;
     if (s->kind != FX_RIPPLE && s->kind != FX_STORM && s->kind != FX_SUN &&
         s->kind != FX_FOG && s->kind != FX_BREEZE) return;
     if (fx_phase(s->fx) != FX_RUNNING) return;
@@ -467,8 +401,7 @@ void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {
     if (!printable) return;
     int row, col;
     backmux_screen_cursor(m->active->scr, &row, &col);
-    if (s == f->world) row += m->active->row, col += m->active->col;
-    fx_key(s->fx, row, col);
+    fx_key(s->fx, row + m->active->row, col + m->active->col);
     m->dirty = true;
 }
 
@@ -481,10 +414,10 @@ void mux_fx_skip_on_input(struct mux *m) {
         m->dirty = true;
     }
     for (int i = 0; i < MUX_FX_TOTAL; i++) {
-        if (!f->panes[i].fx) continue;
-        if (f->panes[i].role == MUX_FX_CLOSE ||
-            f->panes[i].role == MUX_FX_TUI || f->panes[i].role == MUX_FX_ATTACH) {
-            mux_fx_slot_clear(&f->panes[i]);
+        if (!f->slots[i].fx) continue;
+        if (f->slots[i].role == MUX_FX_CLOSE ||
+            f->slots[i].role == MUX_FX_TUI || f->slots[i].role == MUX_FX_ATTACH) {
+            mux_fx_slot_clear(&f->slots[i]);
             m->dirty = true;
         }
     }
@@ -492,11 +425,11 @@ void mux_fx_skip_on_input(struct mux *m) {
 
 bool mux_fx_keeps_mux(const struct mux *m) {
     if (!m) return false;
-    if (m->fl == FL_FX || (m->fx && m->fx->world->fx)) return true;
+    if (m->fl == FL_FX) return true;
     if (!m->fx) return false;
     if (m->fx->screen.fx) return true;
     for (int i = 0; i < MUX_FX_TOTAL; i++)
-        if (m->fx->panes[i].fx) return true;
+        if (m->fx->slots[i].fx) return true;
     return false;
 }
 
@@ -515,14 +448,10 @@ static int64_t frames_due(const struct mux *m) {
     if (!m || !m->fx) return -1;
     const struct mux_fx *f = m->fx;
     int64_t best = slot_due(&f->screen, m->now);
-    if (mux_selecting(m)) return best;
-    int64_t weather = slot_due(f->world, m->now);
-    if (weather >= 0 && (best < 0 || weather < best)) best = weather;
-    if (!mux_sliding(m)) { /* pane effects pause during a view slide: never spin at 0 */
-        for (int i = 0; i < MUX_FX_TOTAL; i++) {
-            int64_t d = slot_due(&f->panes[i], m->now);
-            if (d >= 0 && (best < 0 || d < best)) best = d;
-        }
+    int first = mux_sliding(m) || mux_selecting(m) ? MUX_FX_WORLD_SLOT : 0;
+    for (int i = first; i < MUX_FX_TOTAL; i++) {
+        int64_t d = slot_due(&f->slots[i], m->now);
+        if (d >= 0 && (best < 0 || d < best)) best = d;
     }
     return best;
 }

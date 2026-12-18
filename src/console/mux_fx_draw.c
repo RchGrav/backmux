@@ -57,13 +57,13 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     struct backmux_snapshot sub_live = {0}, out;
     const struct backmux_snapshot full_live = *frame;
     int r0 = 0, c0 = 0, rows = full_live.rows, cols = full_live.cols;
-    bool world = s == f->world;
+    bool world = s == f->world || s == f->scene;
     struct bm_divider lines[MUX_VIEW_CELLS];
     if (scoped) {
         if (world) {
             rows = m->arows;
             struct bm_sky sky = f->sky;
-            if (s->role == MUX_FX_PANE) sky.thunder = 1;
+            if (s == f->world && s->role == MUX_FX_SCENE) sky.thunder = 1;
             size_t count = 0;
             for (int i = 0; !m->zoom && i < m->ndiv && count < MUX_VIEW_CELLS; i++) {
                 const struct mux_divider *d = &m->div[i];
@@ -71,7 +71,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             }
             fx_world(s->fx, m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL,
                      s->role == MUX_FX_WEATHER);
-            fx_set_sky(s->fx, sky, lines, count);
+            if (s == f->world) fx_set_sky(s->fx, sky, lines, count);
         } else if (s->fixed_rect) {
             r0 = s->rect_row, c0 = s->rect_col, rows = s->rect_rows, cols = s->rect_cols;
         } else {
@@ -124,7 +124,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         free(sub_live.cells);
         return;
     }
-    /* Keep pane names, controls and split handles legible above the water. */
+    /* Keep pane names, controls and split handles legible above the scene. */
     if (world && m->borders.w == cols && m->borders.h == rows && m->borders.cell) {
         for (size_t i = 0; i < (size_t)rows * cols; i++)
             if (m->borders.cell[i]) out.cells[i] = live->cells[i];
@@ -165,23 +165,23 @@ static bool take_or_clear(struct mux *m, struct mux_fx_slot *slots, int n, bool 
 }
 
 void mux_fx_apply_pane(struct mux *m, struct comp_want *want) {
-    if (!m || !m->fx || mux_selecting(m)) return;
-    bool slide = mux_sliding(m);
-    if (slide && !m->fx->world->fx) return;
-    bool any = m->fx->world->fx != NULL;
-    for (int i = 0; i < MUX_FX_TOTAL && !any; i++) any = m->fx->panes[i].fx != NULL;
+    if (!m || !m->fx) return;
+    struct mux_fx *f = m->fx;
     struct backmux_snapshot frame;
-    if (!any || !take_or_clear(m, m->fx->panes, MUX_FX_TOTAL, true, &frame)) return;
-    if (m->fx->world->fx) {
-        apply_slot(m, m->fx->world, true, want, &frame);
+    /* Each persistent layer sees the entire workspace, including during
+     * a selection. Copying still reads the pane's unmodified snapshot. */
+    for (int i = MUX_FX_WORLD_SLOT; i < MUX_FX_TOTAL; i++) {
+        struct mux_fx_slot *s = &f->slots[i];
+        if (!s->fx || !take_or_clear(m, s, 1, true, &frame)) continue;
+        apply_slot(m, s, true, want, &frame);
         free(frame.cells);
-        if (slide) return;
-        bool overlay = false;
-        for (int i = 0; i < MUX_FX_TOTAL; i++) overlay |= m->fx->panes[i].fx != NULL;
-        if (!overlay || !take_or_clear(m, m->fx->panes, MUX_FX_TOTAL, true, &frame)) return;
     }
-    for (int i = 0; i < MUX_FX_TOTAL; i++)
-        if (m->fx->panes[i].fx) apply_slot(m, &m->fx->panes[i], true, want, &frame);
+    if (mux_sliding(m) || mux_selecting(m)) return;
+    bool any = false;
+    for (int i = 0; i < MUX_FX_WORLD_SLOT; i++) any |= f->slots[i].fx != NULL;
+    if (!any || !take_or_clear(m, f->slots, MUX_FX_WORLD_SLOT, true, &frame)) return;
+    for (int i = 0; i < MUX_FX_WORLD_SLOT; i++)
+        if (f->slots[i].fx) apply_slot(m, &f->slots[i], true, want, &frame);
     free(frame.cells);
 }
 

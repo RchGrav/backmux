@@ -13,7 +13,7 @@ enum fx_menu_row {
     FX_ROW_KILL,
     FX_ROW_TUI,
     FX_ROW_WEATHER,
-    FX_ROW_PANE,
+    FX_ROW_SCENE,
     FX_ROW_FLOW,
     FX_ROW_DRAIN,
     FX_ROW_LIFE,
@@ -23,7 +23,7 @@ enum fx_menu_row {
     FX_ROW_COUNT,
 };
 
-static const int pane_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
+static const int scene_opts[] = {-1, FX_RIPPLE, FX_STORM, FX_FOG, FX_BREEZE, FX_SNOW, FX_SAND, FX_SUN, FX_FLOCK};
 static const int flow_opts[] = {BM_FLOW_ZONE, BM_FLOW_PANE, BM_FLOW_POROUS};
 static const int drain_opts[] = {BM_DRAIN_MANUAL, BM_DRAIN_OVERFLOW, BM_DRAIN_OPEN};
 static const enum fx_kind preview_opts[] = {FX_AURORA, FX_CRT_ON, FX_DECRYPT, FX_MELT, FX_BURN, FX_VORTEX, FX_CRT_OFF, FX_DUST};
@@ -84,7 +84,7 @@ static const char *drain_label(int mode, bool compact) {
 static const char *row_label(int row, int width) {
     static const char *const compact[] = {
         "Effects", "Attach", "Detach", "End", "Program", "Weather",
-        "Pane", "Flow", "Drain", "Life", "Preview", "Speed", "Here"
+        "Screen", "Flow", "Drain", "Life", "Preview", "Speed", "Here"
     };
     if (row == FX_ROW_PREVIEW && width < 8) return "Play";
     if (width < 19) return compact[row];
@@ -95,7 +95,7 @@ static const char *row_label(int row, int width) {
     case FX_ROW_KILL:    return "Kill effect";
     case FX_ROW_TUI:     return "Full-screen switch";
     case FX_ROW_WEATHER: return "Weather";
-    case FX_ROW_PANE:    return "Active pane";
+    case FX_ROW_SCENE:   return "Screen effect";
     case FX_ROW_FLOW:    return "Water flow";
     case FX_ROW_DRAIN:   return "Drain";
     case FX_ROW_LIFE:    return "Inhabitants";
@@ -136,7 +136,7 @@ static void row_value(const struct mux *m, const struct mux_fx *f, int row, char
     case FX_ROW_KILL:    snprintf(buf, n, "%s", f->fx_kill ? "On" : "Off"); break;
     case FX_ROW_TUI:     snprintf(buf, n, "%s", f->fx_tui ? "On" : "Off"); break;
     case FX_ROW_WEATHER: snprintf(buf, n, "%s", f->fx_weather ? "On" : "Off"); break;
-    case FX_ROW_PANE:    snprintf(buf, n, "%s", kind_label(mux_fx_active_pane_kind(m))); break;
+    case FX_ROW_SCENE:   snprintf(buf, n, "%s", kind_label(mux_fx_scene_kind(m))); break;
     case FX_ROW_FLOW:    snprintf(buf, n, "%s", flow_label(f->fx_flow, narrow)); break;
     case FX_ROW_DRAIN:   snprintf(buf, n, "%s", drain_label(f->fx_drain, narrow)); break;
     case FX_ROW_LIFE:    snprintf(buf, n, "%s", f->fx_life ? "On" : "Off"); break;
@@ -186,7 +186,7 @@ static struct menu_layout menu_layout(const struct mux *m) {
 
 void mux_fx_menu_draw(struct mux *m) {
     struct mux_fx *f = m->fx;
-    if (!f || f->panes[MUX_FX_PREVIEW_SLOT].fx) return;
+    if (!f || f->slots[MUX_FX_PREVIEW_SLOT].fx) return;
     if (m->tcols < 24 || m->arows < 5) {
         m->fl = FL_NONE;
         return;
@@ -213,17 +213,17 @@ void mux_fx_menu_draw(struct mux *m) {
     snprintf(title, sizeof(title), "Effects · Zone %d", f->zone + 1);
     mux_draw_frame(m, y, x, h, w, title, keys);
     if (box.extra && f->menu_sel < FX_ROW_SKY) {
-        bool needs_fx = !f->fx_enabled && (f->menu_sel == FX_ROW_PANE || f->menu_sel == FX_ROW_PREVIEW);
+        bool needs_fx = !f->fx_enabled && (f->menu_sel == FX_ROW_SCENE || f->menu_sel == FX_ROW_PREVIEW);
         const char *hint = help[f->menu_sel];
         if (needs_fx) hint = "Turn on Special effects to play this effect.";
         else if (f->menu_sel == FX_ROW_WEATHER && (!f->location[0] || !strcmp(f->location, "auto")))
             hint = "Weather estimates location from your public IP.";
-        else if (f->menu_sel == FX_ROW_PANE) {
-            switch (mux_fx_active_pane_kind(m)) {
-            case FX_RIPPLE: hint = "Type in the pane to make ripples."; break;
+        else if (f->menu_sel == FX_ROW_SCENE) {
+            switch (mux_fx_scene_kind(m)) {
+            case FX_RIPPLE: hint = "Type in any pane to make ripples."; break;
             case FX_STORM:
                 hint = f->fx_flow == BM_FLOW_PANE
-                           ? "Storm stays contained inside the active pane."
+                           ? "Rain spans the screen. Each pane holds its water."
                            : "Storm spans all panes. Move a split for waves.";
                 break;
             case FX_FOG:    hint = "Valley mist drifts near the ground and over text."; break;
@@ -298,9 +298,9 @@ static void change_row(struct mux *m, int dir, bool activate) {
         }
         mux_fx_save_key(m, "fx-weather", f->fx_weather ? "on" : "off");
         break;
-    case FX_ROW_PANE: {
-        int next = cycle_int(mux_fx_active_pane_kind(m), pane_opts, sizeof(pane_opts) / sizeof(pane_opts[0]), dir);
-        mux_fx_start_pane_effect(m, next);
+    case FX_ROW_SCENE: {
+        int next = cycle_int(mux_fx_scene_kind(m), scene_opts, sizeof(scene_opts) / sizeof(scene_opts[0]), dir);
+        mux_fx_start_scene(m, next);
         break;
     }
     case FX_ROW_FLOW: {
@@ -350,9 +350,9 @@ void mux_fx_menu_mouse(struct mux *m, int button, int col, int row, bool release
         return;
     }
     if (button & 32) return;
-    if (f->panes[MUX_FX_PREVIEW_SLOT].fx) {
+    if (f->slots[MUX_FX_PREVIEW_SLOT].fx) {
         if (!release) {
-            mux_fx_slot_clear(&f->panes[MUX_FX_PREVIEW_SLOT]);
+            mux_fx_slot_clear(&f->slots[MUX_FX_PREVIEW_SLOT]);
             m->dirty = true;
         }
         return;
@@ -400,8 +400,8 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
         m->fl = FL_NONE;
         return;
     }
-    if (f->panes[MUX_FX_PREVIEW_SLOT].fx) {
-        mux_fx_slot_clear(&f->panes[MUX_FX_PREVIEW_SLOT]);
+    if (f->slots[MUX_FX_PREVIEW_SLOT].fx) {
+        mux_fx_slot_clear(&f->slots[MUX_FX_PREVIEW_SLOT]);
         m->dirty = true;
         return;
     }

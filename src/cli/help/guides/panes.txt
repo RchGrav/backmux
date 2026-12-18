@@ -207,7 +207,7 @@ Ctrl-Space e opens the Effects menu. Special effects are off by default.
 Select Special effects and press Enter to enable them. Use Up and Down
 to select a row. Use Left and Right to change the setting.
 
-  Active pane   Choose ripple, storm, fog, breeze, snow, sand, sun,
+  Screen effect Choose ripple, storm, fog, breeze, snow, sand, sun,
                 flock or Off.
   Water flow    Choose Across panes, Per pane or Through text.
   Drain         Choose Manual, Auto-level or Open.
@@ -218,7 +218,10 @@ to select a row. Use Left and Right to change the setting.
 
 Use the wheel to select a row. Click a setting to change it.
 Click < or > to change the preview. Click its name to play it.
-The narrowest menus label Active pane as Pane and Preview as Play.
+The narrowest menus label Screen effect as Screen and Preview as Play.
+
+The screen effect spans all panes in this zone. It stays visible when
+you change focus or select text. Water flow controls where water goes.
 
 Rain varies in intensity. Only splashing drops add water. Text and
 reversed spaces hold water, snow and sand. Drag a divider to make waves.
@@ -229,13 +232,13 @@ clears the automatic simulation.
 
 Sand slides down slopes and drifts in wind. Snow sticks to ledges. Fog
 rolls in layered banks near the floor. Breeze carries leaves and wind
-streaks across the pane. In flock, each arrowhead points in the direction
+streaks across the screen. In flock, each arrowhead points in the direction
 of flight. Nearby birds turn together and spread out when they get close.
 
 The disintegrate preview scatters the letters into colored dots and
 reassembles them. Aurora sweeps two bands of color across the pane.
 When the preview ends, the menu returns to the same selection.
-The previous pane effect continues underneath. Press Esc or click
+The screen effect continues underneath. Press Esc or click
 in the pane to end a preview early. The program receives no key.
 At 100%, Aurora lasts about 1.15 seconds and Vortex about 4.3 seconds.
 

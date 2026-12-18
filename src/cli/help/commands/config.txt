@@ -187,8 +187,8 @@ with status 1 and describes the default.
 
   fx on|off
     Whether special console visual effects are enabled (off when unset).
-    Ctrl-Space e opens the Effects menu to toggle fx, its triggers, active
-    pane effects, and previews.
+    Ctrl-Space e opens the Effects menu to toggle fx, its triggers,
+    screen effects, and previews.
 
   fx-speed 20..500
     Set animation speed as a percentage from 20 to 500 (default 100).
@@ -234,7 +234,7 @@ with status 1 and describes the default.
     continuously.
 
   fx-life on|off
-    Show wildlife inhabitants in weather and active-pane scenes while fx
+    Show wildlife inhabitants in weather and screen effects while fx
     is on. Backmux enables fx-life when the setting is unset. Fish and
     ducks appear in calm water. Gulls, sparrows, bats or fireflies appear
     when daylight and weather fit.
