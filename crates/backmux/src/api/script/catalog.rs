@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const READS: &[&str] = &[
+    "task.current",
+    "task.list",
+    "task.activity",
     "access.self",
     "project.current",
     "history.list",

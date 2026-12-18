@@ -22,6 +22,12 @@ impl Config {
             }
         };
         match name {
+            "task.create" | "task.current" | "task.select" | "task.list" | "task.activity" => {
+                let id = if name == "task.list" { "data.tasks[].id" } else { "data.task.id" };
+                for action in ["task.select", "task.activity", "task.leave"] {
+                    link(action, "project", json!({"task":id}));
+                }
+            }
             "script.run" => {
                 for action in ["script.resume", "script.discard"] {
                     link(action, "checkpoint", json!({"checkpoint":"data.checkpoint"}));
