@@ -112,6 +112,7 @@ impl Browser {
         }
         let y = (e.row - a.y) as usize;
         let x = e.column - a.x;
+        if let Some(key)=self.link_at(y,x.into()){return vec![key]}
         if self.page == Page::Review {
             return self.review_key_at(y, x as usize).into_iter().collect();
         }
@@ -183,7 +184,10 @@ impl Browser {
             Page::Models => {
                 if height>=14 {
                     if let Some(ep)=self.providers.get(self.provider) {
-                        head.extend(description(proxies::about(ep)).into_iter().take(2));
+                        let info=self.proxy_info(ep);
+                        head.extend(description(info.description.clone().unwrap_or_else(||proxies::about(ep))).into_iter().take(2));
+                        let links=links::links(&info);
+                        if !links.is_empty(){head.push(hint(&links))}
                     }
                 }
                 index = self.index;
@@ -242,7 +246,7 @@ impl Browser {
             Page::Providers => {
                 let source=match &self.account {
                     Some(r) if r.discovered=>" · ACP discovery",
-                    Some(r) if !r.bindings.is_empty()=>" · Verified settings (2026-12-18)",
+                    Some(r) if !r.bindings.is_empty()=>" · Installed settings",
                     _=>"",
                 };
                 let count=self.account.as_ref().filter(|r|!r.bindings.is_empty())
@@ -282,7 +286,7 @@ impl Browser {
                         }
                         Some(signin::Choice::Key(b,name,saved)) => {
                             if height>=10 {
-                                foot.extend(description(b.key.description()).into_iter().take(2));
+                                foot.extend(description(self.direct_info(b).description.unwrap_or_else(||b.key.description())).into_iter().take(2));
                             }
                             let detail = if b.slot.is_some() { b.setting(id) }
                                 else { format!("{} · {}",b.variable(id),b.setting(id)) };
@@ -295,7 +299,7 @@ impl Browser {
                         None => {
                             if let Some(&pos)=proxies.get(index.saturating_sub(offset)) {
                                 let p=&self.providers[pos];
-                                if height>=10 {foot.extend(description(proxies::about(p)).into_iter().take(2));}
+                                if height>=10 {foot.extend(description(self.proxy_info(p).description.unwrap_or_else(||proxies::about(p))).into_iter().take(2));}
                                 if let Some(var)=&p.catalog_variable {
                                     foot.push(hint(&format!("Models.dev · {var} · {}", clean(&p.base))));
                                 }
@@ -304,6 +308,10 @@ impl Browser {
                                 } else {foot.push(hint("Enter Show proxy models"))}
                             } else {foot.push(hint("Esc Clear search"))}
                         }
+                    }
+                    if let Some(info)=self.selected_info(){
+                        let links=links::links(&info);
+                        if !links.is_empty(){foot.push(hint(&links))}
                     }
                     foot.push(hint(if self.proxy_only {"/ Find   r Refresh   i All keys   a Add endpoint   p Sign-in   Esc Agents"}
                         else if harness::verified_proxy(id) {"/ Find   g Proxy providers   i All keys   T Check saved   r Refresh   Esc"}
@@ -441,7 +449,7 @@ impl Browser {
             }
         }
         if self.filtering {
-            foot = vec![hint("Enter Select   ↑↓ Navigate   Esc Clear")];
+            foot.truncate(2);foot.push(hint("Enter Select   ↑↓ Navigate   Esc Clear"));
         }
         if self.editing {
             foot = vec![hint("Enter Apply   Esc Clear")]
@@ -464,6 +472,17 @@ impl Browser {
         head.extend(body.into_iter().skip(start).take(cap));
         head.resize(height.saturating_sub(foot.len()), Line::default());
         head.extend(foot);
+        *self.link_row.borrow_mut()=None;
+        if matches!(self.page,Page::Models|Page::Providers) && self.pending.is_none() && !self.editing && !self.filtering {
+            if let Some(info)=self.selected_info(){
+                let labels=links::links(&info);
+                if !labels.is_empty(){
+                    if let Some(row)=head.iter().position(|line|line.to_string().trim()==labels){
+                        *self.link_row.borrow_mut()=Some((row,labels));
+                    }
+                }
+            }
+        }
         head
     }
 }

@@ -251,7 +251,11 @@ impl Application {
                 // Inspection is metadata-only. Live discovery requires the
                 // selected installed adapter and runs in the local picker.
                 let id = &e.agent.id;
-                let providers = crate::acp::provider_setup::fallback(id)
+                let installed=match &e.availability{
+                    crate::acp::registry::AgentAvailability::Installed{argv,..}=>crate::acp::auth::installed_argv(id,&crate::acp::registry::resolve_home_dir()?,argv),
+                    _=>None,
+                };
+                let providers = installed.map(|argv|crate::acp::provider_setup::fallback(id,&argv)).unwrap_or_default()
                     .into_iter()
                     .map(|b| json!({
                         "id": b.key.provider, "name": b.key.label,

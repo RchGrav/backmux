@@ -43,7 +43,7 @@ impl Browser {
             let q = self.provider_filter.to_ascii_lowercase();
             rows.retain(|(_, c)| {
                 matches!(c, Choice::Key(b,_,_) if
-                [b.key.provider, b.key.label, b.key.variable, b.variable(&self.client)]
+                [&b.key.provider, &b.key.label, &b.key.variable, b.variable(&self.client)]
                     .iter().any(|s| s.to_ascii_lowercase().contains(&q)))
             });
             return rows;

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 
 BM = Path(os.environ.get("BACKMUX_TEST_BIN", Path(__file__).resolve().parents[1] / "backmux-test")).resolve()
 # Build test values in memory. Even the test sender takes input on stdin.
@@ -105,6 +106,9 @@ def run(home):
         bm("send",pane,*args,data=data)
 
     bm("config","set","wizard","done")
+    cache=state/"backmux/inference/provider-info.json"
+    cache.parent.mkdir(exist_ok=True,parents=True)
+    cache.write_text(json.dumps(dict(fetched=int(time.time()),entries={})))
     bm("secret","set","venice",data=VENICE)
     try:
         for i,name in enumerate(["cline","opencode","dynamic","broken","unknown","cline"]):
@@ -112,7 +116,11 @@ def run(home):
             install=home/".cache/backmux/agents"/name/"1.0.0"
             install.mkdir(parents=True, exist_ok=True)
             exe=install/"adapter"
-            exe.write_text(ADAPTER)
+            manifest={
+                "cline":'# {id:"openrouter",name:"OpenRouter",family:"openai-compatible",modelsProviderId:"openrouter",defaultModelId:"test",apiKeyEnv:["OPENROUTER_API_KEY"]}',
+                "opencode":'# {id:"openrouter",env:["OPENROUTER_API_KEY"],npm:"@sdk",name:"OpenRouter",models:{sample:{}}} {id:"venice",env:["VENICE_API_KEY"],npm:"@sdk",name:"Venice",models:{sample:{}}}',
+            }
+            exe.write_text(ADAPTER+"\n"+manifest.get(name,"")+"\n")
             exe.chmod(0o700)
             (install/".approved").write_text(json.dumps(dict(argv=[str(exe)],env={},host="fixture.invalid")))
             registry.write_text(json.dumps({"agents":[dict(id=name,name=name,version="1.0.0")]}))

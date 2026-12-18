@@ -1,6 +1,7 @@
 //! Selection and event handling for the agent connection screen.
 mod accounts;
 mod proxies;
+mod links;
 mod signin;
 mod credentials;
 pub(crate) use signin::TerminalLogin;
@@ -47,6 +48,7 @@ enum Page {
     Help,
 }
 enum Reply {
+    Link(String),
     Checked(Vec<credentials::Check>),
     Providers(Vec<Endpoint>,String,Option<String>),
     Account(crate::acp::probe::AccountReport),
@@ -56,6 +58,9 @@ enum Reply {
 }
 #[derive(Default)]
 pub struct Browser {
+    info:crate::bmux::provider_info::Directory,
+    link_row:std::cell::RefCell<Option<(usize,String)>>,
+    info_rx:Option<Receiver<crate::bmux::provider_info::Directory>>,
     terminal: Option<TerminalLogin>,
     key_form: Option<credentials::KeyForm>,
     checks: Vec<credentials::Check>,
@@ -185,13 +190,17 @@ impl Browser {
         self.spawn(wake, move || Reply::Catalog(ep.catalog(&store, force)))
     }
     pub fn pump(&mut self) -> bool {
+        let updated=self.pump_info();
         let Some(rx) = &self.pending else {
-            return false;
+            return updated;
         };
         match rx.try_recv() {
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => return updated,
+            Ok(Reply::Link(message))=>self.note=message,
             Err(_) => self.note = "Request interrupted.".into(),
             Ok(Reply::Providers(list,summary,note))=>{
+                self.info=crate::bmux::provider_info::Directory::read(&self.store);
+                self.info.merge(crate::bmux::models_dev::Catalog::read(&self.store).info);
                 self.catalog_summary=summary;
                 self.update_providers(list);
                 self.note=note.unwrap_or_default();
@@ -332,6 +341,7 @@ impl Browser {
             return Some(PickerAction::Stay);
         }
         match (self.page, k) {
+            (Page::Providers|Page::Models, Char(c@('w'|'b'|'d'))) =>self.open_link(c,wake),
             (_, Char('?')) => self.page = Page::Help,
             (Page::Agents, Char('c')) if self.route.is_none() && entry.is_some()=>self.browse_proxies(entry?,false,wake),
             (_, Char('g')) if entry.is_some()=>self.browse_proxies(entry?,false,wake),
@@ -456,7 +466,9 @@ impl Browser {
                     Reply::Prepared(crate::bmux::package::prepare(&entry))
                 });
             }
-            (Page::Review, Char('k')) if self.providers[self.provider].catalog_variable.is_some() => {
+            (Page::Review, Char('k')) if self.providers[self.provider].catalog_variable.is_some() ||
+                 (self.provider<2 && !self.has_proxy_key(&self.providers[self.provider])) => {
+                self.client=entry?.agent.id.clone();
                 self.proxy_editor(self.provider)
             }
             (Page::Review, Char('k')) => self.change_key(),
@@ -467,6 +479,14 @@ impl Browser {
             (Page::Review, Enter | Char('t' | 'o' | 'c' | 'l')) => {
                 if let Some(e) = entry {
                     let action = if let Char(c) = k { c } else { 'c' };
+                    if matches!(action,'c'|'l') && harness::verified_proxy(&e.agent.id)
+                        && (self.provider<2||self.providers[self.provider].catalog_variable.is_some())
+                        && !self.has_proxy_key(&self.providers[self.provider])
+                        && self.route.as_ref().is_some_and(|r|r.credential.is_none()){
+                        self.client=e.agent.id.clone();
+                        self.proxy_editor(self.provider);
+                        return Some(PickerAction::Stay)
+                    }
                     return Some(self.launch(action, e, wake, false));
                 }
             }

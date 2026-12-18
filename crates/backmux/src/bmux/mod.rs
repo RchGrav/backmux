@@ -9,6 +9,7 @@ pub mod gateway;
 pub(crate) mod journal;
 mod models;
 pub(crate) mod models_dev;
+pub(crate) mod provider_info;
 pub mod operations;
 pub mod package;
 pub mod profiles;

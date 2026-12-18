@@ -3,7 +3,7 @@
 //! credential values received from adapters never become launch arguments.
 use super::{
     client::AcpError,
-    provider_keys::{self, Key},
+    provider_keys::{self, Definition, Key},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Binding {
-    pub key: Key,
+    pub key: Definition,
     pub slot: Option<String>,
 }
 
@@ -68,7 +68,7 @@ pub(crate) fn discover(list: &Value) -> Vec<Binding> {
         for &key in provider_keys::KEYS {
             if endpoint(key).is_some_and(|(api, _)| types.iter().any(|t| t == api)) {
                 bindings.push(Binding {
-                    key,
+                    key: key.into(),
                     slot: Some(id.into()),
                 });
             }
@@ -77,8 +77,9 @@ pub(crate) fn discover(list: &Value) -> Vec<Binding> {
     bindings
 }
 
-pub(crate) fn fallback(id: &str) -> Vec<Binding> {
-    provider_keys::direct(id)
+pub(crate) fn fallback(id: &str, argv: &[String]) -> Vec<Binding> {
+    provider_keys::installed(id, argv)
+        .into_iter()
         .map(|key| Binding { key, slot: None })
         .collect()
 }
@@ -90,16 +91,16 @@ impl Binding {
             .map(|id| format!("{:x}", Sha256::digest(id.as_bytes())))
             .unwrap_or_else(|| format!("direct:{}", self.key.provider))
     }
-    pub fn variable(&self, id: &str) -> &'static str {
+    pub fn variable(&self, id: &str) -> &str {
         if self.slot.is_some() {
-            self.key.variable
+            &self.key.variable
         } else {
             self.key.target(id)
         }
     }
     pub fn setting(&self, id: &str) -> String {
         if let Some(slot) = &self.slot {
-            let (api, url) = endpoint(self.key).unwrap();
+            let (api, url) = provider_keys::by_name(&self.key.variable).and_then(endpoint).unwrap();
             format!(
                 "ACP {api} · {url} · slot {:.8}",
                 format!("{:x}", Sha256::digest(slot.as_bytes()))
@@ -116,7 +117,7 @@ impl Binding {
 
 pub(crate) struct Setup {
     id: String,
-    key: Key,
+    key: Definition,
     token: String,
     secret: Zeroizing<String>,
 }
@@ -128,7 +129,8 @@ fn invalid() -> AcpError {
 }
 
 pub(crate) fn private_env(k: &str) -> bool {
-    provider_keys::by_name(k).is_some()
+    crate::bmux::models_dev::variable(k)
+        || provider_keys::by_name(k).is_some()
         || matches!(k, "CLINE_API_KEY" | "CLINE_PROVIDER" | "CLINE_BASE_URL")
         || crate::bmux::gateway::harness::is_routed_llm_env_var(k)
 }
@@ -143,6 +145,7 @@ pub(crate) fn clear_inherited(cmd: &mut std::process::Command) {
 
 impl Setup {
     pub fn resolve(
+        argv: &[String],
         id: &str,
         token: &str,
         var: &str,
@@ -151,13 +154,21 @@ impl Setup {
         env: &mut Vec<(String, String)>,
     ) -> Result<Self, AcpError> {
         let key = if let Some(provider) = token.strip_prefix("direct:") {
-            provider_keys::direct(id)
+            provider_keys::installed(id, argv)
+                .into_iter()
                 .find(|k| k.provider == provider && k.matches(name))
                 .ok_or_else(invalid)?
         } else {
-            provider_keys::by_name(name).ok_or_else(invalid)?
+            provider_keys::by_name(name).ok_or_else(invalid)?.into()
         };
-        if !provider_keys::usable(key,value) {
+        if !provider_keys::by_name(name).map_or_else(
+            || {
+                value.len() >= crate::vault::mask::MIN_SECRET_LEN
+                    && value.bytes().all(|c| c.is_ascii_graphic())
+                    && provider_keys::prefix(value).is_none()
+            },
+            |k| provider_keys::usable(k, value),
+        ) {
             return Err(invalid());
         }
 
@@ -168,12 +179,12 @@ impl Setup {
             }
             env.push((var.into(), value.into()));
             if id == "cline" {
-                env.push(("CLINE_PROVIDER".into(), key.provider.into()))
+                env.push(("CLINE_PROVIDER".into(), key.provider.clone()))
             }
         } else if token.len() != 64
             || !token.bytes().all(|b| b.is_ascii_hexdigit())
             || var != key.variable
-            || endpoint(key).is_none()
+            || provider_keys::by_name(name).and_then(endpoint).is_none()
         {
             return Err(invalid());
         }
@@ -204,7 +215,9 @@ impl Setup {
             .into_iter()
             .find(|b| b.key == self.key && b.token() == self.token)
             .ok_or_else(invalid)?;
-        let (api, url) = endpoint(self.key).ok_or_else(invalid)?;
+        let (api, url) = provider_keys::by_name(&self.key.variable)
+            .and_then(endpoint)
+            .ok_or_else(invalid)?;
         let headers = if api == "anthropic" {
             json!({"x-api-key":self.secret.as_str()})
         } else {
@@ -307,8 +320,9 @@ pub(crate) fn check(
     let argv = super::auth::installed_argv(id, &home, argv).ok_or_else(invalid)?;
     let vault = super::discover::open_store_vault(Some(store)).ok_or_else(invalid)?;
     let mut env = env.clone();
-    super::auth::adapter_path(id,&home,&mut env);
+    super::auth::adapter_path(id, &home, &mut env);
     let setup = Setup::resolve(
+        &argv,
         id,
         &binding.token(),
         binding.variable(id),
@@ -349,10 +363,11 @@ mod tests {
         assert_eq!(b.key.provider, "anthropic");
         let mut env = vec![];
         let s = Setup::resolve(
+            &[],
             "cline",
             &b.token(),
-            b.key.variable,
-            b.key.legacy,
+            &b.key.variable,
+            &b.key.variable,
             "placeholder",
             &mut env,
         )
@@ -385,14 +400,25 @@ mod tests {
 
     #[test]
     fn both_aliases_require_the_client_specific_environment() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(tmp.path(),r#"{id:"openrouter",name:"OpenRouter",family:"openai-compatible",modelsProviderId:"openrouter",defaultModelId:"sample",apiKeyEnv:["OPENROUTER_API_KEY"]}{id:"openrouter",env:["OPENROUTER_API_KEY"],npm:"@sdk",name:"OpenRouter",models:{test:{id:"test"}}}"#).unwrap();
+        let argv = [tmp.path().display().to_string()];
         for name in ["openrouter", "OPENROUTER_API_KEY"] {
             for (id, var) in [
                 ("cline", "CLINE_API_KEY"),
                 ("opencode", "OPENROUTER_API_KEY"),
             ] {
                 let mut env = vec![("OPENAI_API_KEY".into(), "discard".into())];
-                let s = Setup::resolve(id, "direct:openrouter", var, name, "placeholder", &mut env)
-                    .unwrap();
+                let s = Setup::resolve(
+                    &argv,
+                    id,
+                    "direct:openrouter",
+                    var,
+                    name,
+                    "placeholder",
+                    &mut env,
+                )
+                .unwrap();
                 assert!(env.iter().any(|(k, v)| k == var && v == "placeholder"));
                 assert_eq!(
                     env.contains(&("CLINE_PROVIDER".into(), "openrouter".into())),
@@ -403,6 +429,7 @@ mod tests {
                     .configure(&json!({"capabilities":{"providers":{}}}), |_, _| panic!())
                     .is_err());
                 assert!(Setup::resolve(
+                    &argv,
                     "unknown",
                     "direct:openrouter",
                     var,
@@ -413,6 +440,7 @@ mod tests {
                 .is_err());
             }
             assert!(Setup::resolve(
+                &argv,
                 "cline",
                 "direct:openrouter",
                 "OPENROUTER_API_KEY",

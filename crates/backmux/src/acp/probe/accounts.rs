@@ -132,7 +132,7 @@ pub fn agent_accounts(
         _ => AccountState::Failed,
     };
     if !report.discovered && report.supported.is_some() {
-        report.bindings = crate::acp::provider_setup::fallback(&entry.agent.id);
+        report.bindings = crate::acp::provider_setup::fallback(&entry.agent.id,&argv);
     }
     report.choices.retain_mut(|m| {
         let unchanged = |s: &str| {

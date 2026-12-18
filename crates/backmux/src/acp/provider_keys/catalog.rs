@@ -1,335 +1,294 @@
-//! Single-key fallback bindings verified against Cline 3.0.77 provider
-//! definitions, OpenCode 1.19.5 model metadata and pi-acp 0.0.36 with
-//! pi-ai env-api-keys. See docs/bmux.md for the ACP session checks.
-//! Keep the client ID and exact model/provider ID together. Some adapters
-//! share a variable across plans, others need distinct regional keys.
-pub(super) const CLINE: u8 = 1;
-pub(super) const OPENCODE: u8 = 2;
-pub(super) const PI: u8 = 4;
+//! Read the selected installation's provider declarations as data. No
+//! account settings, extra CLI commands or provider requests are necessary.
+use super::{by_name, find_harness, KEYS};
+use crate::acp::registry::find_on_path;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
-#[rustfmt::skip]
-pub(super) const CATALOG: &[(&str, &str, u8)] = &[
-    ("openrouter", "OPENROUTER_API_KEY", CLINE | OPENCODE | PI),
-    ("abacus", "ABACUS_API_KEY", CLINE | OPENCODE),
-    ("abliteratedllm", "ABLITERATEDLLM_API_KEY", CLINE),
-    ("above", "ABOVE_API_KEY", CLINE | OPENCODE),
-    ("adaption", "ADAPTION_API_KEY", CLINE),
-    ("adzuki", "ADZUKI_API_KEY", CLINE),
-    ("agentrouter", "AGENTROUTER_API_KEY", CLINE | OPENCODE),
-    ("agnes", "AGNES_API_KEY", CLINE | OPENCODE),
-    ("ai-router", "AI_ROUTER_API_KEY", CLINE | OPENCODE),
-    ("ai21", "AI21_API_KEY", OPENCODE),
-    ("aiand", "AIAND_API_KEY", CLINE | OPENCODE),
-    ("aigrow", "AIGROW_API_KEY", CLINE),
-    ("aihubmix", "AIHUBMIX_API_KEY", CLINE | OPENCODE),
-    ("aimlapi", "AIMLAPI_API_KEY", CLINE | OPENCODE),
-    ("ainetcafe", "AINETCAFE_API_KEY", CLINE | OPENCODE),
-    ("aipg", "AIPG_API_KEY", CLINE),
-    ("aistupidlevel", "AISTUPIDLEVEL_API_KEY", CLINE),
-    ("aixy", "AIXY_API_KEY", CLINE | OPENCODE),
-    ("aki-io", "AKI_IO_API_KEY", CLINE | OPENCODE),
-    ("alibaba", "DASHSCOPE_API_KEY", CLINE | OPENCODE),
-    ("alibaba-cn", "DASHSCOPE_API_KEY", CLINE | OPENCODE),
-    ("alibaba-coding-plan", "ALIBABA_CODING_PLAN_API_KEY", CLINE | OPENCODE),
-    ("alibaba-coding-plan-cn", "ALIBABA_CODING_PLAN_API_KEY", CLINE | OPENCODE),
-    ("alibaba-token-plan", "ALIBABA_TOKEN_PLAN_API_KEY", CLINE | OPENCODE),
-    ("alibaba-token-plan-cn", "ALIBABA_TOKEN_PLAN_API_KEY", CLINE | OPENCODE),
-    ("ambient", "AMBIENT_API_KEY", CLINE | OPENCODE),
-    ("amd", "AMD_API_KEY", CLINE | OPENCODE),
-    ("amd-tokenlab", "AMD_TOKENLAB_API_KEY", CLINE),
-    ("anonrouter", "ANONROUTER_API_KEY", CLINE),
-    ("ant-ling", "ANT_LING_API_KEY", PI),
-    ("anthropic", "ANTHROPIC_API_KEY", CLINE | OPENCODE | PI),
-    ("anyapi", "ANYAPI_API_KEY", CLINE | OPENCODE),
-    ("apiko", "APIKO_API_KEY", CLINE),
-    ("arcee", "ARCEE_API_KEY", CLINE | OPENCODE),
-    ("atomic-chat", "ATOMIC_CHAT_API_KEY", CLINE | OPENCODE),
-    ("augure", "AUGURE_API_KEY", CLINE),
-    ("auriko", "AURIKO_API_KEY", CLINE | OPENCODE),
-    ("baseten", "BASETEN_API_KEY", CLINE | OPENCODE | PI),
-    ("bee", "BEE_API_KEY", CLINE | OPENCODE),
-    ("berget", "BERGET_API_KEY", CLINE | OPENCODE),
-    ("blueclaw", "BLUECLAW_API_KEY", CLINE | OPENCODE),
-    ("bothub", "BOTHUB_API_KEY", CLINE | OPENCODE),
-    ("boundless", "BOUNDLESS_API_KEY", CLINE | OPENCODE),
-    ("bumo", "BUMO_API_KEY", CLINE),
-    ("byteplus", "BYTEPLUS_API_KEY", CLINE),
-    ("cedarllm", "CEDARLLM_API_KEY", CLINE),
-    ("cerebras", "CEREBRAS_API_KEY", CLINE | OPENCODE | PI),
-    ("cheapaimodel", "CHEAPAIMODEL_API_KEY", CLINE),
-    ("cheapest-token", "CHEAPEST_TOKEN_API_KEY", CLINE),
-    ("cheapllm", "CHEAPLLM_API_KEY", CLINE),
-    ("chutes", "CHUTES_API_KEY", CLINE | OPENCODE),
-    ("claudinio", "CLAUDINIO_API_KEY", CLINE | OPENCODE),
-    ("cloudcode", "CLOUDCODE_API_KEY", CLINE),
-    ("cloudferro-sherlock", "CLOUDFERRO_SHERLOCK_API_KEY", CLINE | OPENCODE),
-    ("cohere", "COHERE_API_KEY", OPENCODE),
-    ("commandcode", "CMD_API_KEY", CLINE | OPENCODE),
-    ("concentrate", "CONCENTRATE_API_KEY", CLINE),
-    ("confidential-ai", "CONFIDENTIAL_API_KEY", CLINE),
-    ("coralbricks", "CORAL_API_KEY", CLINE | OPENCODE),
-    ("cortecs", "CORTECS_API_KEY", CLINE | OPENCODE),
-    ("crossmodel", "CROSSMODEL_API_KEY", CLINE | OPENCODE),
-    ("crusoe", "CRUSOE_API_KEY", CLINE | OPENCODE),
-    ("daoxe", "DAOXE_API_KEY", CLINE | OPENCODE),
-    ("deepinfra", "DEEPINFRA_API_KEY", OPENCODE),
-    ("deepseek", "DEEPSEEK_API_KEY", CLINE | OPENCODE | PI),
-    ("dinference", "DINFERENCE_API_KEY", CLINE | OPENCODE),
-    ("dothoosh", "DOTHOOSH_API_KEY", CLINE),
-    ("doubao", "DOUBAO_API_KEY", CLINE),
-    ("doubleword", "DOUBLEWORD_API_KEY", CLINE),
-    ("drun", "DRUN_API_KEY", CLINE | OPENCODE),
-    ("ebcloud", "EBCLOUD_API_KEY", CLINE | OPENCODE),
-    ("echo", "ECHO_API_KEY", CLINE | OPENCODE),
-    ("edenai", "EDENAI_API_KEY", CLINE | OPENCODE),
-    ("empiriolabs", "EMPIRIOLABS_API_KEY", CLINE | OPENCODE),
-    ("engy", "ENGY_API_KEY", CLINE | OPENCODE),
-    ("entrim", "ENTRIM_API_KEY", CLINE),
-    ("evroc", "EVROC_API_KEY", CLINE | OPENCODE),
-    ("ezkielyna", "EZKIELYNA_API_KEY", CLINE),
-    ("fastrouter", "FASTROUTER_API_KEY", CLINE | OPENCODE),
-    ("fiftyx", "FIFTYX_API_KEY", CLINE),
-    ("fireworks", "FIREWORKS_API_KEY", CLINE | PI),
-    ("fireworks-ai", "FIREWORKS_API_KEY", OPENCODE),
-    ("fortytwo", "FORTYTWO_API_KEY", CLINE),
-    ("freemodel", "FREEMODEL_API_KEY", CLINE | OPENCODE),
-    ("frequency", "FREQUENCY_API_KEY", CLINE),
-    ("frogbot", "FROGBOT_API_KEY", CLINE | OPENCODE),
-    ("gemini", "GEMINI_API_KEY", CLINE),
-    ("gisoo", "GISOO_API_KEY", CLINE),
-    ("gmicloud", "GMICLOUD_API_KEY", CLINE | OPENCODE),
-    ("gnani", "GNANI_API_KEY", CLINE),
-    ("google", "GEMINI_API_KEY", OPENCODE | PI),
-    ("graphn", "GRAPHN_API_KEY", CLINE),
-    ("greenpt", "GREENPT_API_KEY", CLINE | OPENCODE),
-    ("groq", "GROQ_API_KEY", CLINE | OPENCODE | PI),
-    ("helicone", "HELICONE_API_KEY", CLINE | OPENCODE),
-    ("hetzner", "HETZNER_API_KEY", CLINE | OPENCODE),
-    ("hicap", "HICAP_API_KEY", CLINE),
-    ("hopper", "HOPPER_API_KEY", CLINE),
-    ("hostinger-router", "HOSTINGER_ROUTER_API_KEY", CLINE),
-    ("hpc-ai", "HPC_AI_API_KEY", CLINE | OPENCODE),
-    ("huawei-maas", "MAAS_API_KEY", CLINE),
-    ("hubris", "HUBRIS_API_KEY", CLINE),
-    ("humain", "HUMAIN_API_KEY", CLINE),
-    ("hyper", "HYPER_API_KEY", CLINE | OPENCODE),
-    ("impossibl", "IMPOSSIBL_API_KEY", CLINE | OPENCODE),
-    ("inception", "INCEPTION_API_KEY", CLINE | OPENCODE),
-    ("inceptron", "INCEPTRON_API_KEY", CLINE | OPENCODE),
-    ("inco", "INCO_API_KEY", CLINE | OPENCODE),
-    ("infer", "INFER_API_KEY", CLINE | OPENCODE),
-    ("inferall", "INFERALL_API_KEY", CLINE),
-    ("inference", "INFERENCE_API_KEY", CLINE | OPENCODE),
-    ("inference-coop", "INFERENCE_COOP_API_KEY", CLINE),
-    ("inferenceapis", "INFERENCEAPIS_API_KEY", CLINE),
-    ("inferris", "INFERRIS_API_KEY", CLINE),
-    ("infersia", "INFERSIA_API_KEY", CLINE),
-    ("inferx", "INFERX_API_KEY", CLINE | OPENCODE),
-    ("io-net", "IOINTELLIGENCE_API_KEY", CLINE | OPENCODE),
-    ("isoquant", "ISOQUANT_API_KEY", CLINE),
-    ("iteracompute", "ITERACOMPUTE_API_KEY", CLINE | OPENCODE),
-    ("jalapeno", "JALAPENO_API_KEY", CLINE | OPENCODE),
-    ("jiekou", "JIEKOU_API_KEY", CLINE | OPENCODE),
-    ("joingonka", "JOINGONKA_API_KEY", CLINE),
-    ("jzstoken", "JZSTOKEN_API_KEY", CLINE),
-    ("keln", "KELN_API_KEY", CLINE),
-    ("kenari", "KENARI_API_KEY", CLINE | OPENCODE),
-    ("kilo", "KILO_API_KEY", OPENCODE),
-    ("kilo", "KILO_GATEWAY_API_KEY", CLINE),
-    ("kimchi", "KIMCHI_API_KEY", CLINE),
-    ("kimi-code-plan-cn", "KIMI_API_KEY", CLINE | OPENCODE),
-    ("kimi-code-plan-global", "KIMI_API_KEY", CLINE | OPENCODE),
-    ("kimi-coding", "KIMI_API_KEY", PI),
-    ("kitani", "KITANI_API_KEY", CLINE),
-    ("klavo", "KLAVO_API_KEY", CLINE),
-    ("klokintegration", "KLOKINTEGRATION_API_KEY", CLINE | OPENCODE),
-    ("korouter", "KOROUTER_API_KEY", CLINE),
-    ("kosmik", "KOSMIK_API_KEY", CLINE | OPENCODE),
-    ("kuae-cloud-coding-plan", "KUAE_API_KEY", CLINE | OPENCODE),
-    ("kunavo", "KUNAVO_API_KEY", CLINE),
-    ("liquid", "LIQUID_API_KEY", CLINE | OPENCODE),
-    ("lithosai", "LITHOSAI_API_KEY", CLINE),
-    ("llmgateway", "LLMGATEWAY_API_KEY", CLINE | OPENCODE),
-    ("llmgateway-providers", "LLMGATEWAY_API_KEY", CLINE | OPENCODE),
-    ("llmtech", "LLMTECH_API_KEY", OPENCODE),
-    ("llmtr", "LLMTR_API_KEY", CLINE | OPENCODE),
-    ("lmstudio", "LMSTUDIO_API_KEY", CLINE | OPENCODE),
-    ("logits", "LOGITS_API_KEY", CLINE),
-    ("longcat", "LONGCAT_API_KEY", CLINE | OPENCODE),
-    ("lowrouter", "LOWROUTER_API_KEY", CLINE | OPENCODE),
-    ("lucidquery", "LUCIDQUERY_API_KEY", CLINE | OPENCODE),
-    ("lyceum", "LYCEUM_API_KEY", CLINE),
-    ("lynkr", "LYNKR_API_KEY", CLINE | OPENCODE),
-    ("mallard", "MALLARD_API_KEY", CLINE),
-    ("meganova", "MEGANOVA_API_KEY", CLINE | OPENCODE),
-    ("melious", "MELIOUS_API_KEY", CLINE | OPENCODE),
-    ("merge-gateway", "MERGE_GATEWAY_API_KEY", OPENCODE),
-    ("meta", "META_API_KEY", PI),
-    ("meta", "META_MODEL_API_KEY", CLINE | OPENCODE),
-    ("minimax", "MINIMAX_API_KEY", CLINE | OPENCODE | PI),
-    ("minimax-cn", "MINIMAX_API_KEY", CLINE | OPENCODE),
-    ("minimax-cn", "MINIMAX_CN_API_KEY", PI),
-    ("minimax-cn-coding-plan", "MINIMAX_API_KEY", CLINE | OPENCODE),
-    ("minimax-coding-plan", "MINIMAX_API_KEY", CLINE | OPENCODE),
-    ("mistral", "MISTRAL_API_KEY", CLINE | OPENCODE | PI),
-    ("mixlayer", "MIXLAYER_API_KEY", CLINE | OPENCODE),
-    ("moark", "MOARK_API_KEY", CLINE | OPENCODE),
-    ("model-oracle-ai", "MODEL_ORACLE_API_KEY", CLINE | OPENCODE),
-    ("modelis", "MODELIS_API_KEY", CLINE | OPENCODE),
-    ("modelscope", "MODELSCOPE_API_KEY", CLINE | OPENCODE),
-    ("modular", "MODULAR_API_KEY", CLINE | OPENCODE),
-    ("moneo", "MONEO_API_KEY", CLINE),
-    ("moonshot", "MOONSHOT_API_KEY", CLINE),
-    ("moonshotai", "MOONSHOT_API_KEY", OPENCODE | PI),
-    ("moonshotai-cn", "MOONSHOT_API_KEY", CLINE | OPENCODE | PI),
-    ("morph", "MORPH_API_KEY", CLINE | OPENCODE),
-    ("munito", "MUNITO_API_KEY", CLINE | OPENCODE),
-    ("munito-eu", "MUNITO_API_KEY", CLINE | OPENCODE),
-    ("nan", "NAN_API_KEY", CLINE | OPENCODE),
-    ("nano-gpt", "NANO_GPT_API_KEY", CLINE | OPENCODE),
-    ("nearai", "NEARAI_API_KEY", CLINE | OPENCODE),
-    ("nebius", "NEBIUS_API_KEY", CLINE | OPENCODE),
-    ("neosmith", "NEOSMITH_API_KEY", CLINE | OPENCODE),
-    ("neuralwatt", "NEURALWATT_API_KEY", CLINE | OPENCODE),
-    ("nodecode", "NODECODE_API_KEY", CLINE),
-    ("nokeep", "NOKEEP_API_KEY", CLINE),
-    ("nova", "NOVA_API_KEY", CLINE | OPENCODE),
-    ("novita-ai", "NOVITA_API_KEY", CLINE | OPENCODE),
-    ("nvidia", "NVIDIA_API_KEY", CLINE | OPENCODE | PI),
-    ("oathbreaker", "OATHBREAKER_API_KEY", CLINE),
-    ("obscurify", "OBSCURIFY_API_KEY", CLINE),
-    ("ofox", "OFOX_API_KEY", CLINE | OPENCODE),
-    ("ollama-cloud", "OLLAMA_API_KEY", OPENCODE),
-    ("openai", "OPENAI_API_KEY", OPENCODE | PI),
-    ("openai-native", "OPENAI_API_KEY", CLINE),
-    ("opencode", "OPENCODE_API_KEY", CLINE | OPENCODE | PI),
-    ("opencode-go", "OPENCODE_API_KEY", CLINE | OPENCODE | PI),
-    ("openreason", "OPENREASON_API_KEY", CLINE | OPENCODE),
-    ("opper", "OPPER_API_KEY", CLINE | OPENCODE),
-    ("orcarouter", "ORCAROUTER_API_KEY", CLINE | OPENCODE),
-    ("outerlabs", "OUTERLABS_API_KEY", CLINE),
-    ("ovhcloud", "OVHCLOUD_API_KEY", CLINE | OPENCODE),
-    ("paraloncloud", "PARALONCLOUD_API_KEY", CLINE),
-    ("pareto", "PARETO_API_KEY", CLINE | OPENCODE),
-    ("pendra", "PENDRA_API_KEY", CLINE | OPENCODE),
-    ("perplexity-agent", "PERPLEXITY_API_KEY", CLINE | OPENCODE),
-    ("phala", "PHALA_AI_API_KEY", CLINE),
-    ("phase", "PHASE_API_KEY", CLINE),
-    ("pioneer", "PIONEER_API_KEY", CLINE | OPENCODE),
-    ("poe", "POE_API_KEY", CLINE | OPENCODE),
-    ("poolside", "POOLSIDE_API_KEY", CLINE | OPENCODE),
-    ("powerspring", "POWERSPRING_API_KEY", CLINE),
-    ("primalabs", "PRIMALABS_API_KEY", CLINE),
-    ("prime", "PRIME_API_KEY", CLINE | OPENCODE),
-    ("privatemode-ai", "PRIVATEMODE_API_KEY", CLINE | OPENCODE),
-    ("proxystacks", "RELAY_API_KEY", CLINE),
-    ("qihang-ai", "QIHANG_API_KEY", CLINE | OPENCODE),
-    ("qiniu-ai", "QINIU_API_KEY", CLINE | OPENCODE),
-    ("qvac", "QVAC_API_KEY", OPENCODE),
-    ("qwen", "QWEN_API_KEY", CLINE),
-    ("radius", "RADIUS_API_KEY", PI),
-    ("rayline", "RAYLINE_API_KEY", CLINE),
-    ("reflection", "REFLECTION_API_KEY", CLINE | OPENCODE),
-    ("refuseless", "REFUSELESS_API_KEY", CLINE),
-    ("regolo-ai", "REGOLO_API_KEY", CLINE | OPENCODE),
-    ("requesty", "REQUESTY_API_KEY", CLINE | OPENCODE),
-    ("respan", "RESPAN_API_KEY", CLINE),
-    ("routing-run", "ROUTING_RUN_API_KEY", CLINE | OPENCODE),
-    ("ruapi", "RUAPI_API_KEY", CLINE),
-    ("runcrate", "RUNCRATE_API_KEY", CLINE),
-    ("sagg", "SAGG_API_KEY", CLINE),
-    ("sakana", "SAKANA_API_KEY", CLINE | OPENCODE),
-    ("salad-cloud", "SALAD_CLOUD_API_KEY", OPENCODE),
-    ("sambanova", "SAMBANOVA_API_KEY", CLINE | OPENCODE),
-    ("sandbase", "SANDBASE_API_KEY", CLINE),
-    ("sarvam", "SARVAM_API_KEY", CLINE | OPENCODE),
-    ("saygm", "SAYGM_API_KEY", CLINE),
-    ("scaleway", "SCALEWAY_API_KEY", CLINE | OPENCODE),
-    ("scnet-token-plan", "SCNET_API_KEY", CLINE | OPENCODE),
-    ("scx-ai", "SCX_API_KEY", CLINE | OPENCODE),
-    ("sensenova", "SENSENOVA_API_KEY", CLINE | OPENCODE),
-    ("siliconflow", "SILICONFLOW_API_KEY", CLINE | OPENCODE),
-    ("siliconflow-cn", "SILICONFLOW_CN_API_KEY", CLINE | OPENCODE),
-    ("sokkan", "SOKKAN_API_KEY", CLINE),
-    ("sparrowcodes", "SPARROWCODES_API_KEY", CLINE),
-    ("stackit", "STACKIT_API_KEY", CLINE | OPENCODE),
-    ("standardcompute", "STANDARDCOMPUTE_API_KEY", CLINE | OPENCODE),
-    ("steadyrouter", "STEADYROUTER_API_KEY", CLINE),
-    ("stepfun", "STEPFUN_API_KEY", CLINE | OPENCODE),
-    ("stepfun-ai", "STEPFUN_API_KEY", CLINE | OPENCODE),
-    ("stepfun-ai-step-plan", "STEPFUN_API_KEY", CLINE | OPENCODE),
-    ("stepfun-step-plan", "STEPFUN_API_KEY", CLINE | OPENCODE),
-    ("stepping-stone", "STONEY_API_KEY", CLINE),
-    ("subconscious", "SUBCONSCIOUS_API_KEY", CLINE | OPENCODE),
-    ("subq", "SUBQ_API_KEY", CLINE),
-    ("superbot-gg", "SUPERBOT_API_KEY", CLINE),
-    ("synthetic", "SYNTHETIC_API_KEY", CLINE | OPENCODE),
-    ("synthorai", "SYNTHORAI_API_KEY", CLINE),
-    ("teamorouter", "TEAMOROUTER_API_KEY", CLINE),
-    ("teapot-router", "TEAPOT_ROUTER_API_KEY", CLINE),
-    ("tempr", "TEMPR_API_KEY", OPENCODE),
-    ("tencent-coding-plan", "TENCENT_CODING_PLAN_API_KEY", CLINE | OPENCODE),
-    ("tencent-token-plan", "TENCENT_TOKEN_PLAN_API_KEY", CLINE | OPENCODE),
-    ("tencent-token-plan-intl", "TENCENT_TOKEN_PLAN_API_KEY", CLINE),
-    ("tencent-tokenhub", "TENCENT_TOKENHUB_API_KEY", CLINE | OPENCODE),
-    ("tensorx", "TENSORX_API_KEY", CLINE | OPENCODE),
-    ("tenstorrent", "TENSTORRENT_API_KEY", CLINE),
-    ("the-grid-ai", "THEGRID_API_KEY", CLINE | OPENCODE),
-    ("therouter", "THEROUTER_API_KEY", CLINE),
-    ("thinkingmachines", "TINKER_API_KEY", CLINE | OPENCODE),
-    ("tinfoil", "TINFOIL_API_KEY", CLINE | OPENCODE),
-    ("toapis", "TOAPIS_API_KEY", CLINE),
-    ("together", "TOGETHER_API_KEY", CLINE | PI),
-    ("togetherai", "TOGETHER_API_KEY", OPENCODE),
-    ("tokengo", "TOKENGO_API_KEY", CLINE | OPENCODE),
-    ("tokenharbor", "TOKENHARBOR_API_KEY", CLINE),
-    ("tokenify", "TOKENIFY_API_KEY", CLINE),
-    ("tokenlab", "TOKENLAB_API_KEY", CLINE),
-    ("tokenrouter", "TOKENROUTER_API_KEY", CLINE | OPENCODE),
-    ("tokenwatt", "TOKENWATT_API_KEY", CLINE),
-    ("trustedrouter", "TRUSTEDROUTER_API_KEY", CLINE | OPENCODE),
-    ("trustedtokens", "TRUSTEDTOKENS_API_KEY", CLINE),
-    ("umans-ai", "UMANS_AI_API_KEY", CLINE | OPENCODE),
-    ("umans-ai-coding-plan", "UMANS_AI_CODING_PLAN_API_KEY", CLINE | OPENCODE),
-    ("unbiased", "UNBIASED_API_KEY", CLINE),
-    ("uncensuredai", "UNCENSURED_API_KEY", CLINE),
-    ("unorouter", "UNOROUTER_API_KEY", CLINE | OPENCODE),
-    ("unrestricted", "UNRESTRICTED_API_KEY", CLINE),
-    ("uplinkswitch", "UPLINKSWITCH_API_KEY", CLINE),
-    ("upstage", "UPSTAGE_API_KEY", CLINE | OPENCODE),
-    ("v0", "V0_API_KEY", CLINE),
-    ("vancine", "VANCINE_API_KEY", CLINE | OPENCODE),
-    ("venice", "VENICE_API_KEY", OPENCODE),
-    ("vercel", "AI_GATEWAY_API_KEY", OPENCODE),
-    ("vercel-ai-gateway", "AI_GATEWAY_API_KEY", CLINE | PI),
-    ("verda", "VERDA_INFERENCE_API_KEY", CLINE),
-    ("vispark", "VISPARK_LAB_API_KEY", CLINE | OPENCODE),
-    ("vivgrid", "VIVGRID_API_KEY", CLINE | OPENCODE),
-    ("volcengine", "ARK_API_KEY", CLINE | OPENCODE),
-    ("volcengine-coding-plan", "ARK_CODING_PLAN_API_KEY", CLINE | OPENCODE),
-    ("vultr", "VULTR_API_KEY", CLINE | OPENCODE),
-    ("wallaby", "WALLABY_API_KEY", CLINE | OPENCODE),
-    ("wally", "WALLY_API_KEY", CLINE),
-    ("wandb", "WANDB_API_KEY", CLINE | OPENCODE),
-    ("watt", "WATT_API_KEY", CLINE),
-    ("xai", "XAI_API_KEY", CLINE | OPENCODE | PI),
-    ("xiaomi", "XIAOMI_API_KEY", CLINE | OPENCODE | PI),
-    ("xiaomi-token-plan-ams", "XIAOMI_API_KEY", CLINE | OPENCODE),
-    ("xiaomi-token-plan-ams", "XIAOMI_TOKEN_PLAN_AMS_API_KEY", PI),
-    ("xiaomi-token-plan-cn", "XIAOMI_API_KEY", CLINE | OPENCODE),
-    ("xiaomi-token-plan-cn", "XIAOMI_TOKEN_PLAN_CN_API_KEY", PI),
-    ("xiaomi-token-plan-sgp", "XIAOMI_API_KEY", CLINE | OPENCODE),
-    ("xiaomi-token-plan-sgp", "XIAOMI_TOKEN_PLAN_SGP_API_KEY", PI),
-    ("xpersona", "XPERSONA_API_KEY", CLINE | OPENCODE),
-    ("xxapi", "XXAPI_API_KEY", CLINE),
-    ("zai", "ZAI_API_KEY", PI),
-    ("zai", "ZHIPU_API_KEY", CLINE | OPENCODE),
-    ("zai-coding-cn", "ZAI_CODING_CN_API_KEY", PI),
-    ("zai-coding-plan", "ZHIPU_API_KEY", CLINE | OPENCODE),
-    ("zeldoc", "ZELDOC_API_KEY", CLINE | OPENCODE),
-    ("zenmux", "ZENMUX_API_KEY", CLINE | OPENCODE),
-    ("zerogpu", "ZEROGPU_API_KEY", CLINE),
-    ("zhipuai", "ZHIPU_API_KEY", CLINE | OPENCODE),
-    ("zhipuai-coding-plan", "ZHIPU_API_KEY", CLINE | OPENCODE),
-    ("zro", "ZRO_API_KEY", CLINE),
-];
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Definition {
+    pub provider: String,
+    pub label: String,
+    pub variable: String,
+    pub doc: Option<String>,
+    pub description: Option<String>,
+}
+
+impl Definition {
+    pub fn matches(&self, name: &str) -> bool {
+        self.variable == name || by_name(name).is_some_and(|k| k.variable == self.variable)
+    }
+    pub fn target(&self, harness: &str) -> &str {
+        if harness == "cline" {
+            "CLINE_API_KEY"
+        } else {
+            &self.variable
+        }
+    }
+    pub fn description(&self) -> String {
+        self.description.clone().unwrap_or_else(|| {
+            format!(
+                "Use a {} API key to connect directly through this agent.",
+                self.label
+            )
+        })
+    }
+}
+
+impl From<super::Key> for Definition {
+    fn from(k: super::Key) -> Self {
+        Self {
+            provider: k.provider.into(),
+            label: k.label.into(),
+            variable: k.variable.into(),
+            doc: None,
+            description: None,
+        }
+    }
+}
+
+fn definition(id: &str, var: &str, name: Option<&str>) -> Option<Definition> {
+    if !crate::bmux::providers::valid(id)
+        || !crate::bmux::models_dev::variable(var)
+        || matches!(
+            var,
+            "CLINE_API_KEY" | "AZURE_OPENAI_API_KEY" | "GOOGLE_CLOUD_API_KEY"
+        )
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"-_".contains(&c))
+    {
+        return None;
+    }
+    let label = name
+        .filter(|s| crate::bmux::models_dev::safe_text(s))
+        .or_else(|| by_name(var).map(|k| k.label))
+        .unwrap_or(id);
+    Some(Definition {
+        provider: id.into(),
+        label: label.into(),
+        variable: var.into(),
+        doc: None,
+        description: None,
+    })
+}
+
+fn field<'a>(s: &'a str, pattern: &str) -> Option<&'a str> {
+    let (_, value) = s.split_once(pattern)?;
+    value.split_once('"').map(|(v, _)| v)
+}
+
+fn embedded(id: &str, bytes: &[u8]) -> Option<Definition> {
+    let s = std::str::from_utf8(&bytes[..bytes.iter().position(|b| *b == b'}')?]).ok()?;
+    let (provider, rest) = s.split_once('"')?;
+    let (var, doc) = if id == "cline" {
+        // Local model discovery supersedes the bundled cloud record.
+        if provider == "ollama" {
+            return None;
+        }
+        if !rest.starts_with(",name:\"")
+            || !rest.contains(",family:")
+            || !rest.contains(",defaultModelId:")
+            || !rest.contains(",modelsProviderId:")
+        {
+            return None;
+        }
+        let raw = rest.split_once(",apiKeyEnv:[")?.1.split_once(']')?.0;
+        let vars = serde_json::from_str::<Vec<String>>(&format!("[{raw}]")).ok()?;
+        let key = match vars.as_slice() {
+            [k] => k.clone(),
+            _ if provider == "gemini" && vars.iter().any(|k| k == "GEMINI_API_KEY") => {
+                "GEMINI_API_KEY".into()
+            }
+            _ => return None,
+        };
+        (key, field(rest, ",docsUrl:\""))
+    } else {
+        let (key, tail) = rest.strip_prefix(",env:[\"")?.split_once("\"]")?;
+        let key = if provider == "google" && key.split("\",\"").any(|v| v == "GEMINI_API_KEY") {
+            "GEMINI_API_KEY"
+        } else {
+            key
+        };
+        // The OpenCode ACP model selector omits these SDK records. Recheck
+        // against the installed adapter with tests/check_installed_providers.py.
+        if matches!(provider, "lilac" | "perplexity") {
+            return None;
+        }
+        if !tail.starts_with(",npm:\"")
+            || !tail.contains(",models:{")
+            || tail.ends_with(",models:{")
+        {
+            return None;
+        }
+        (key.to_owned(), field(tail, ",doc:\""))
+    };
+    let mut def = definition(provider, &var, field(rest, ",name:\""))?;
+    def.doc = doc
+        .filter(|s| crate::bmux::models_dev::public_url(s))
+        .map(str::to_owned);
+    if id == "cline" {
+        def.description = field(rest, ",description:\"")
+            .filter(|s| {
+                !s.ends_with("provider from models.dev") && crate::bmux::models_dev::safe_text(s)
+            })
+            .map(str::to_owned);
+    }
+    Some(def)
+}
+
+fn binary(id: &str, path: &Path) -> Option<Vec<Definition>> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut file = file.take(512 * 1024 * 1024);
+    let mut map = BTreeMap::new();
+    // Both Bun bundles expose literal provider records. Bound the record
+    // length and carry partial records across read boundaries.
+    let marker = aho_corasick::AhoCorasick::new(["{id:\""]).ok()?;
+    const RECORD: usize = 4096;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut start = 0;
+    loop {
+        let n = file.read(&mut buf[start..]).ok()?;
+        let len = start + n;
+        let end = if n == 0 {
+            len
+        } else {
+            len.saturating_sub(RECORD)
+        };
+        for m in marker
+            .find_iter(&buf[..len])
+            .take_while(|m| m.start() < end)
+        {
+            if let Some(k) = embedded(id, &buf[m.end()..len.min(m.end() + RECORD)]) {
+                // Later definitions can override a generated model entry.
+                map.insert(k.provider.clone(), k);
+            }
+        }
+        if n == 0 {
+            break;
+        }
+        buf.copy_within(end..len, 0);
+        start = len - end;
+    }
+    Some(map.into_values().collect())
+}
+
+fn executable(arg: &str) -> Option<PathBuf> {
+    if Path::new(arg).is_absolute() {
+        Some(arg.into())
+    } else {
+        find_on_path(&std::env::var("PATH").ok()?, arg)
+    }?
+    .canonicalize()
+    .ok()
+}
+
+fn pi() -> Option<Vec<Definition>> {
+    let bin = executable("pi").or_else(|| {
+        crate::acp::registry::resolve_home_dir()
+            .ok()?
+            .join(".cache/backmux/eval/pi-acp/pi/node_modules/.bin/pi")
+            .canonicalize()
+            .ok()
+    })?;
+    let dir = bin
+        .ancestors()
+        .find(|p| p.ends_with("node_modules"))?
+        .join("@earendil-works/pi-ai/dist");
+    let text = std::fs::read_to_string(dir.join("env-api-keys.js")).ok()?;
+    let env = text.split_once("const envMap = {")?.1.split_once("};")?.0;
+    let mut vars = env
+        .lines()
+        .filter_map(|s| {
+            let (id, var) = s.trim().split_once(": \"")?;
+            Some((id.trim_matches('"'), var.strip_suffix("\",")?))
+        })
+        .collect::<Vec<_>>();
+    if text.contains("ANTHROPIC_API_KEY_ENV = \"ANTHROPIC_API_KEY\"")
+        && text.contains("provider === \"anthropic\"")
+    {
+        vars.push(("anthropic", "ANTHROPIC_API_KEY"))
+    }
+    Some(
+        vars.into_iter()
+            .filter_map(|(id, var)| {
+                // Cloudflare also needs an account or gateway ID.
+                if var == "CLOUDFLARE_API_KEY" {
+                    return None;
+                }
+                let k = definition(id, var, None)?;
+                let path = dir.join(format!("providers/data/{id}.json"));
+                let bytes = std::fs::read(path).ok()?;
+                bytes
+                    .windows(13)
+                    .any(|s| s == br#""type":"chat""#)
+                    .then_some(k)
+            })
+            .collect(),
+    )
+}
+
+pub(crate) fn installed(id: &str, argv: &[String]) -> Vec<Definition> {
+    match id {
+        "cline" | "opencode" => {
+            let Some(mut path) = argv.first().and_then(|a| executable(a)) else {
+                return vec![];
+            };
+            if id == "cline"
+                && path.ends_with("cline/bin/cline")
+                && path.with_file_name(".cline").is_file()
+            {
+                path.set_file_name(".cline");
+            }
+            binary(id, &path).unwrap_or_default()
+        }
+        "pi-acp" => pi().unwrap_or_default(),
+        _ => KEYS
+            .iter()
+            .copied()
+            .filter(|k| {
+                find_harness(id)
+                    .is_some_and(|s| s.secret_mappings.iter().any(|(v, _)| *v == k.variable))
+            })
+            .map(Into::into)
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn installed_declarations_drive_bindings_and_change_with_the_adapter() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let argv = [file.path().display().to_string()];
+        let update = |record: &str| std::fs::write(file.path(), record).unwrap();
+        update(
+            r#"{id:"newvendor",env:["NEWVENDOR_API_KEY"],npm:"@sdk",name:"New Vendor",models:{demo:{}}}"#,
+        );
+        let keys = installed("opencode", &argv);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].variable, "NEWVENDOR_API_KEY");
+        assert!(installed("cline", &argv).is_empty());
+        update(
+            r#"{id:"newvendor",name:"New Vendor",family:"openai-compatible",modelsProviderId:"newvendor",defaultModelId:"chat",apiKeyEnv:["NEWVENDOR_API_KEY"]}"#,
+        );
+        assert!(installed("opencode", &argv).is_empty());
+        let keys = installed("cline", &argv);
+        assert_eq!(keys[0].target("cline"), "CLINE_API_KEY");
+        update(r#"{id:"newvendor",env:["PATH"],npm:"@sdk",name:"New Vendor",models:{demo:{}}}"#);
+        assert!(installed("opencode", &argv).is_empty());
+    }
+}

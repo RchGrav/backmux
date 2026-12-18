@@ -192,8 +192,9 @@ impl Endpoint {
     }
     pub(crate) fn accepts(&self, name: &str) -> bool {
         if let Some(var) = &self.catalog_variable {
-            return name == var
-                || crate::acp::provider_keys::by_name(name).is_some_and(|k| k.variable == var);
+            return crate::acp::provider_keys::catalog_name(&self.id, var).as_deref() == Some(name)
+                || crate::acp::provider_keys::by_name(name)
+                    .is_some_and(|k| k.variable == var && k.provider == self.id);
         }
         match self.id.as_str() {
             "openrouter" | "venice" => {

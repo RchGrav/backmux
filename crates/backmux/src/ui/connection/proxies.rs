@@ -13,6 +13,7 @@ impl Browser {
             self.note = "This agent has no verified proxy configuration.".into();
             return;
         }
+        self.load_info(force, wake.clone());
         self.page = Page::Providers;
         self.proxy_only = true;
         self.client = entry.agent.id.clone();
@@ -89,7 +90,10 @@ pub(super) fn about(ep: &Endpoint) -> String {
         .and_then(provider_keys::by_name)
         .or_else(|| provider_keys::by_name(&ep.id));
     if let Some(key) = known {
-        return key.description();
+        return format!(
+            "Backmux sends model requests to {} through its chat API.",
+            key.label
+        );
     }
     format!(
         "Backmux sends model requests to {} through its chat API.",

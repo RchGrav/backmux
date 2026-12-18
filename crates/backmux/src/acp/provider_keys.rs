@@ -3,7 +3,7 @@
 mod catalog;
 use super::harnesses::find_harness;
 use crate::vault::Vault;
-use catalog::{CATALOG, CLINE, OPENCODE, PI};
+pub(crate) use catalog::{installed, Definition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Key {
@@ -14,50 +14,13 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    pub fn description(self) -> String {
-        match self.variable {
-            "OPENROUTER_API_KEY" => {
-                "OpenRouter routes requests to models from multiple providers using one API key."
-            }
-            "VENICE_API_KEY" => {
-                "Venice hosts text and chat models behind an OpenAI-compatible API."
-            }
-            "ANTHROPIC_API_KEY" => "Anthropic provides direct API access to Claude models.",
-            "OPENAI_API_KEY" => "OpenAI provides API access to GPT and reasoning models.",
-            "GEMINI_API_KEY" => "Google provides access to Gemini models through the Gemini API.",
-            "GROQ_API_KEY" => "Groq runs language models on its inference service.",
-            "XAI_API_KEY" => "xAI provides access to Grok models through its API.",
-            "MISTRAL_API_KEY" => "Mistral provides chat and code models through its API.",
-            "DEEPSEEK_API_KEY" => "DeepSeek provides chat and reasoning models through its API.",
-            "MOONSHOT_API_KEY" => "Moonshot AI provides API access to Kimi models.",
-            "FIREWORKS_API_KEY" => "Fireworks AI hosts open models for inference.",
-            "TOGETHER_API_KEY" => "Together AI hosts open models for inference.",
-            "PERPLEXITY_API_KEY" => "Perplexity provides search and language model APIs.",
-            _ => {
-                return format!(
-                    "{} supplies models through its API. Requests use your {} account.",
-                    self.label, self.label
-                )
-            }
-        }
-        .into()
-    }
-
     pub fn matches(self, name: &str) -> bool {
         name == self.legacy || name == self.variable
-    }
-
-    pub fn target(self, harness: &str) -> &'static str {
-        if harness == "cline" {
-            "CLINE_API_KEY"
-        } else {
-            self.variable
-        }
     }
 }
 
 // Shared names for protocol endpoints, harness variables and older vaults.
-// Client eligibility comes from direct() or advertised protocol slots.
+// Client eligibility comes from installed() or advertised protocol slots.
 #[rustfmt::skip]
 pub(crate) const KEYS: &[Key] = &[
     Key { provider:"openrouter", label:"OpenRouter", variable:"OPENROUTER_API_KEY", legacy:"openrouter" },
@@ -78,65 +41,30 @@ pub(crate) const KEYS: &[Key] = &[
     Key { provider:"perplexity", label:"Perplexity", variable:"PERPLEXITY_API_KEY", legacy:"perplexity" },
 ];
 
-fn catalog_key(provider: &'static str, variable: &'static str) -> Key {
-    let base = KEYS.iter().find(|k| k.variable == variable);
-    let label = match provider {
-        "openai-native" => "OpenAI",
-        "gemini" => "Gemini",
-        "together" => "Together",
-        "fireworks" => "Fireworks",
-        "moonshot" => "Moonshot",
-        _ => base
-            .filter(|k| k.provider == provider)
-            .map_or(provider, |k| k.label),
-    };
-    Key {
-        provider,
-        variable,
-        label,
-        legacy: base.map_or(variable, |k| k.legacy),
-    }
-}
-
 pub(crate) fn by_name(name: &str) -> Option<Key> {
-    KEYS.iter().copied().find(|k| k.matches(name)).or_else(|| {
-        CATALOG
-            .iter()
-            .find(|(_, v, _)| *v == name)
-            .map(|&(id, v, _)| catalog_key(id, v))
-    })
+    KEYS.iter().copied().find(|k| k.matches(name))
 }
 
-/// A catalog may add new provider IDs, but may not reassign a known key.
-pub(crate) fn catalog_matches(provider: &str, var: &str) -> bool {
+/// A catalog cannot reassign an existing protocol key or claim arbitrary variables.
+pub(crate) fn catalog_name(provider: &str, var: &str) -> Option<String> {
     if let Some(k) = by_name(var) {
-        return k.provider == provider
-            || CATALOG.iter().any(|&(id, v, _)| id == provider && v == var);
+        return (k.provider == provider).then(|| var.to_owned());
     }
-    var == format!("{}_API_KEY",provider.replace('-', "_").to_ascii_uppercase())
-        && !KEYS.iter().any(|k| k.provider == provider)
-        && !CATALOG.iter().any(|&(id, _, _)| id == provider)
-}
-
-pub(crate) fn direct(harness: &str) -> impl Iterator<Item = Key> + '_ {
-    let client = match harness {
-        "cline" => CLINE,
-        "opencode" => OPENCODE,
-        "pi-acp" => PI,
-        _ => 0,
-    };
-    CATALOG
-        .iter()
-        .filter(move |(_, _, flags)| flags & client != 0)
-        .map(|&(id, v, _)| catalog_key(id, v))
-        .chain(KEYS.iter().copied().filter(move |key| {
-            client == 0
-                && find_harness(harness).is_some_and(|spec| {
-                    spec.secret_mappings
-                        .iter()
-                        .any(|(var, _)| *var == key.variable)
-                })
-        }))
+    if KEYS.iter().any(|k| k.provider == provider) {
+        return None;
+    }
+    if var
+        == format!(
+            "{}_API_KEY",
+            provider.replace('-', "_").to_ascii_uppercase()
+        )
+    {
+        return Some(var.to_owned());
+    }
+    // Regional plans and gateways can use unrelated or shared variable
+    // names. A downloaded record must never acquire an unrelated credential.
+    let scoped = format!("proxy-{provider}-{var}");
+    crate::bmux::providers::valid(&scoped).then_some(scoped)
 }
 
 /// Keep an existing default when both names are present. Explicit overrides
@@ -192,13 +120,10 @@ mod tests {
     fn one_name_can_bind_to_different_client_variables() {
         let key = by_name("OPENROUTER_API_KEY").unwrap();
         assert_eq!(by_name("openrouter"), Some(key));
-        for agent in ["cline", "opencode", "pi-acp"] {
-            assert!(direct(agent).any(|k| k == key));
-        }
-        assert_eq!(key.target("cline"), "CLINE_API_KEY");
-        assert_eq!(key.target("opencode"), "OPENROUTER_API_KEY");
-        assert!(!direct("cline").any(|k| k.provider == "venice"));
-        assert!(!direct("unknown").any(|k| k == key));
+        let binding = Definition::from(key);
+        assert_eq!(binding.target("cline"), "CLINE_API_KEY");
+        assert_eq!(binding.target("opencode"), "OPENROUTER_API_KEY");
+        assert!(installed("unknown", &[]).is_empty());
         assert!(check_prefix(key, "VCE_example").is_err());
         assert!(check_prefix(key, "new-format").is_ok());
     }

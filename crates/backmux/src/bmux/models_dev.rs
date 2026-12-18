@@ -32,10 +32,12 @@ pub(crate) struct Catalog {
     fetched: u64,
     #[serde(default)]
     listed: usize,
+    #[serde(default)]
+    pub(crate) info: super::provider_info::Directory,
     entries: BTreeMap<String, Entry>,
 }
 
-fn variable(s: &str) -> bool {
+pub(crate) fn variable(s: &str) -> bool {
     s.len() <= 96
         && s.ends_with("_API_KEY")
         && s.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
@@ -44,7 +46,7 @@ fn variable(s: &str) -> bool {
         && !s.starts_with("BACKMUX_")
 }
 
-fn safe_text(s: &str) -> bool {
+pub(crate) fn safe_text(s: &str) -> bool {
     !s.trim().is_empty()
         && s.len() <= 180
         && !s
@@ -52,7 +54,7 @@ fn safe_text(s: &str) -> bool {
             .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
 }
 
-fn public_url(base: &str) -> bool {
+pub(crate) fn public_url(base: &str) -> bool {
     let Ok(u) = reqwest::Url::parse(base) else {
         return false;
     };
@@ -117,7 +119,7 @@ fn entry(id: &str, p: &Value) -> Option<Entry> {
         _ if id == "google" && env.iter().any(|v| v == "GEMINI_API_KEY") => "GEMINI_API_KEY",
         _ => return None,
     };
-    if !variable(key) || !crate::acp::provider_keys::catalog_matches(id, key) {
+    if !variable(key) || crate::acp::provider_keys::catalog_name(id, key).is_none() {
         return None;
     }
     // Native SDK entries can omit the API URL. Only use a documented
@@ -173,7 +175,23 @@ impl Catalog {
         if entries.is_empty() {
             return Err("No compatible text providers in the response.".into());
         }
+        let mut info = super::provider_info::Directory::default();
+        for (id, p) in v.as_object().unwrap() {
+            if !providers::valid(id) || p["id"] != *id {
+                continue;
+            }
+            for var in p["env"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|v| variable(v))
+            {
+                info.add(id, var, p)
+            }
+        }
         Ok(Self {
+            info,
             fetched: providers::now(),
             listed: v.as_object().unwrap().len(),
             entries,
@@ -205,7 +223,7 @@ impl Catalog {
                 .is_some_and(|v| v < TTL)
     }
     pub fn refresh(store: &Path, force: bool, cancel: &CancelPipe) -> Result<usize> {
-        Self::refresh_with(store, force, cancel, Self::download)
+        Self::refresh_with(store, force, cancel, |c| Self::fetch(c, URL))
     }
     fn refresh_with(
         store: &Path,
@@ -228,7 +246,7 @@ impl Catalog {
         providers::write(&Self::file(store), &catalog)?;
         Ok(catalog.entries.len())
     }
-    fn download(cancel: &CancelPipe) -> Result<Vec<u8>> {
+    pub(super) fn fetch(cancel: &CancelPipe, url: &str) -> Result<Vec<u8>> {
         // Ignore curl configuration, user credentials and redirects. Neither
         // a vault key nor a configured adapter is needed for discovery.
         let child = Command::new("curl")
@@ -243,7 +261,7 @@ impl Catalog {
                 &LIMIT.to_string(),
                 "-fsS",
                 "--",
-                URL,
+                url,
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -266,7 +284,6 @@ impl Catalog {
             if !providers::valid(id)
                 || !safe_text(&e.name)
                 || !variable(&e.variable)
-                || !crate::acp::provider_keys::catalog_matches(id, &e.variable)
                 || !public_url(&e.base)
                 || matches!(id.as_str(), "venice" | "openrouter" | "offline")
             {
@@ -276,7 +293,7 @@ impl Catalog {
                 id: id.clone(),
                 name: e.name.clone(),
                 base: e.base.clone(),
-                credential: Some(e.variable.clone()),
+                credential: Some(crate::acp::provider_keys::catalog_name(id, &e.variable)?),
                 catalog_variable: Some(e.variable.clone()),
                 responses: false,
                 messages: false,
@@ -350,7 +367,6 @@ mod tests {
             ("name", json!("unsafe\ntext")),
             ("npm", json!("@unknown/custom-auth")),
             ("env", json!(["OPENROUTER_API_KEY"])),
-            ("env", json!(["UNRELATED_API_KEY"])),
             ("env", json!(["PATH"])),
             ("env", json!(["EXAMPLE_API_KEY", "ORG"])),
             ("models", json!([])),
@@ -413,5 +429,54 @@ mod tests {
         let changed = install(p);
         assert!(changed.key(root).is_err());
         assert!(ep.cached(root).is_none());
+    }
+
+    #[test]
+    fn atypical_variable_cannot_reuse_an_unrelated_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = fixture("example");
+        p["env"] = json!(["UNRELATED_API_KEY"]);
+        let cat = Catalog::parse(json!({"example":p}).to_string().as_bytes()).unwrap();
+        let ep = cat.endpoints().next().unwrap();
+        let root = dir.path();
+        let mut vault = crate::vault::Vault::open(root.join("vault")).unwrap();
+        vault
+            .set("UNRELATED_API_KEY", "example-placeholder")
+            .unwrap();
+        ep.approve_destination(root).unwrap();
+        assert!(!ep.accepts("UNRELATED_API_KEY"));
+        assert!(ep.key(root).is_err());
+    }
+
+    #[test]
+    #[ignore = "downloads the current public Models.dev catalog"]
+    fn current_catalog_roundtrips_every_route_through_an_isolated_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let count = Catalog::refresh(root, true, &CancelPipe::new_or_unarmed()).unwrap();
+        let mut vault = crate::vault::Vault::open(root.join("vault")).unwrap();
+        let list = Endpoint::list(root);
+        assert_eq!(list.len(), count + 2);
+        for (i, ep) in list.iter().enumerate() {
+            let name = ep.credential.as_deref().unwrap();
+            assert!(ep.accepts(name));
+            let value = format!("synthetic-value-{i:05}");
+            vault.set(name, &value).unwrap();
+            if ep.catalog_variable.is_some() {
+                assert!(ep.key(root).is_err());
+                ep.approve_destination(root).unwrap();
+            }
+        }
+        for (i, ep) in Endpoint::list(root).iter().enumerate() {
+            assert!(ep
+                .key(root)
+                .unwrap()
+                .is_some_and(|v| v.as_str() == format!("synthetic-value-{i:05}")));
+        }
+        println!(
+            "{} · {} routes verified with isolated credentials",
+            Catalog::read(root).summary(),
+            list.len()
+        );
     }
 }

@@ -294,6 +294,7 @@ pub(crate) fn run_with_credentials(
             .ok_or_else(|| AcpError::Protocol(format!("No vault credential for {key}.")))?;
         if let Some(token) = direct_provider {
             provider = Some(super::provider_setup::Setup::resolve(
+                &argv,
                 config.harness.as_deref().unwrap_or(""), token, key, name, value, &mut env_pairs,
             )?);
             continue;

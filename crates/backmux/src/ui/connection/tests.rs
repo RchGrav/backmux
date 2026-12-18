@@ -225,7 +225,7 @@ fn advertised_signin_precedes_proxies_and_selects_by_id() {
 
 #[test]
 fn direct_keys_filter_by_client_variable_and_hide_unrecognized_names() {
-    use crate::acp::{probe::AccountReport,provider_setup::fallback};
+    use crate::acp::{probe::AccountReport,provider_setup::Binding,provider_keys::by_name};
     let dir=tempfile::tempdir().unwrap();
     let mut vault=Vault::open(dir.path().join("vault")).unwrap();
     vault.set("openrouter","legacy-12345").unwrap();
@@ -236,7 +236,7 @@ fn direct_keys_filter_by_client_variable_and_hide_unrecognized_names() {
     let mut e=agent();
     e.agent.id="cline".into();
     b.key(Char('P'),Some(&e),None);
-    b.account=Some(AccountReport{bindings:fallback("cline"),..Default::default()});
+    b.account=Some(AccountReport{bindings:["openrouter","anthropic-api-key","gemini-api-key"].map(|name|{ let mut b=Binding{key:by_name(name).unwrap().into(),slot:None}; if name=="gemini-api-key" {b.key.provider="gemini".into()} b }).to_vec(),..Default::default()});
     let labels=||b.choices().into_iter().map(|r|r.0).collect::<Vec<_>>();
     assert!(labels()[..2].iter().all(|s|s.starts_with("OpenRouter · Saved")));
     assert!(labels().iter().any(|s|s.contains("Anthropic · Add key")));
@@ -276,4 +276,33 @@ fn proxy_editor_never_delivers_keys_directly_or_overwrites_an_unseen_entry() {
     assert!(Vault::open(dir.path().join("vault")).unwrap().get("VENICE_API_KEY")==Some("concurrent-12345"));
     assert!(!b.providers[0].accepts("openrouter"));
     assert!(!b.providers[2].accepts("OPENROUTER_API_KEY"));
+}
+
+#[test]
+fn proxy_links_follow_the_selected_row_and_missing_keys_return_to_review(){
+    let dir=tempfile::tempdir().unwrap();
+    let mut b=browser(dir.path());
+    let e=agent();
+    b.client="opencode".into();
+    b.page=Page::Providers;
+    b.proxy_only=true;
+    let mut ep=b.providers[0].clone();
+    ep.id="example".into();
+    ep.name="Example".into();
+    ep.base="https://api.example.org/v1".into();
+    ep.credential=Some("EXAMPLE_API_KEY".into());
+    ep.catalog_variable=ep.credential.clone();
+    b.providers=vec![ep];
+    b.index=0;
+    let rows=b.lines(&[&e],0,80,20);
+    let row=rows.iter().position(|r|r.to_string().contains("w Site example.org")).unwrap();
+    assert_eq!(b.link_at(row,4),Some(Char('w')));
+    assert_eq!(b.link_at(row,30),None);
+    b.route=Some(Route{provider:"example".into(),model:"test".into(),..Default::default()});
+    b.provider=0;
+    b.page=Page::Review;
+    b.key(Enter,Some(&e),None);
+    assert!(b.key_page());
+    b.key(Esc,Some(&e),None);
+    assert_eq!(b.page,Page::Review);
 }

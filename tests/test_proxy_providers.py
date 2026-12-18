@@ -98,6 +98,8 @@ def run(home, server):
     model=dict(provider="compatible",provider_id="example",id="example-chat",name="Chat",tools=True)
     ep=dict(name="Example",base="https://api.example.org/v1",variable="EXAMPLE_API_KEY",models=[model])
     cache.write_text(json.dumps(dict(fetched=int(time.time()),listed=4,entries=dict(example=ep))))
+    links={"example/EXAMPLE_API_KEY":dict(website="https://platform.example.org",description="Example public note",docs=None,home=None)}
+    cache.with_name("provider-info.json").write_text(json.dumps(dict(fetched=int(time.time()),entries=links)))
     try:
         for pane in ["catalog","loopback"]:
             if pane=="loopback":
@@ -107,7 +109,7 @@ def run(home, server):
                            credential="EXAMPLE_API_KEY")
                 bm("bmux","bmux.providers.configure",json.dumps({"endpoint":local}))
             bm("detach","--name",pane,"--size","108","32","-e","PATH="+env["PATH"],
-               "-e","BACKMUX_ACP_REGISTRY_FILE="+str(registry),"--",str(BM),"interface")
+               "-e","BACKMUX_TEST_OPENED="+str(home/"opened"),"-e","BACKMUX_ACP_REGISTRY_FILE="+str(registry),"--",str(BM),"interface")
             expect("idle · no agent")
             send("/agent list","--enter")
             expect("Sign-in")
@@ -119,6 +121,12 @@ def run(home, server):
             if pane=="catalog":
                 screen=expect("EXAMPLE_API_KEY")
                 assert "4 listed" in screen and "Missing key" in screen
+                expect("Example public note")
+                expect("w Site example.org")
+                if BM.name=="backmux-test":
+                    send("w")
+                    expect("Opened https://example.org")
+                    assert (home/"opened").read_text().strip()=="https://example.org"
                 send("k")
                 expect("Enter Save key")
                 send("--paste","-","--enter",data=VALUE)

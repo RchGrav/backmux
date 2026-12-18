@@ -103,7 +103,7 @@ impl Browser {
     pub(super) fn provider_rows(&self, report: &AccountReport) -> Vec<(String, Choice)> {
         let mut rows = vec![];
         for b in &report.bindings {
-            let key = b.key;
+            let key = &b.key;
             let mut saved = false;
             let slot = if b.slot.is_some() {
                 format!(" · ACP {:.8}", b.token())
@@ -129,7 +129,7 @@ impl Browser {
                 rows.push((
                     3,
                     format!("{} · Add key · {}{slot}", key.label, key.variable),
-                    Choice::Key(b.clone(), key.variable.into(), false),
+                    Choice::Key(b.clone(), key.variable.clone(), false),
                 ));
             }
         }
@@ -172,7 +172,10 @@ impl Browser {
         self.key_form = Some(KeyForm {
             target: Target::Proxy(ep.clone()),
             back: self.page,
-            name: existing.cloned().unwrap_or_else(|| var.into()),
+            name: existing
+                .cloned()
+                .or_else(|| ep.catalog_variable.as_ref().and(ep.credential.clone()))
+                .unwrap_or_else(|| var.into()),
             saved: existing.is_some(),
             edit: true,
             replace: false,
@@ -409,7 +412,9 @@ impl Browser {
             Target::Direct(b) => {
                 let mut lines = vec![
                     format!("Provider    {}", b.key.label),
-                    b.key.description(),
+                    self.direct_info(b)
+                        .description
+                        .unwrap_or_else(|| b.key.description()),
                     format!("Vault       {}", f.name),
                 ];
                 if b.slot.is_none() {
@@ -423,8 +428,17 @@ impl Browser {
                     "Provider    {}",
                     crate::ui::format_ui::sanitize_agent_text(&ep.name)
                 ),
-                proxies::about(ep),
+                self.proxy_info(ep)
+                    .description
+                    .unwrap_or_else(|| proxies::about(ep)),
                 format!("URL         {}", ep.base),
+                format!(
+                    "Variable    {}",
+                    ep.catalog_variable
+                        .as_deref()
+                        .or_else(|| provider_keys::by_name(&ep.id).map(|k| k.variable))
+                        .unwrap_or("Custom")
+                ),
                 format!("Vault       {}", f.name),
                 format!("Backmux proxy · {}", harness::method(id)),
                 "Only Backmux sends this key to the provider.".into(),
@@ -471,12 +485,22 @@ impl Browser {
             .iter()
             .enumerate()
             .map(|(i, (name, p))| {
+                let direct = self
+                    .account
+                    .as_ref()
+                    .and_then(|r| r.bindings.iter().find(|b| b.key.matches(name)));
+                if let Some(b) = direct.filter(|_| provider_keys::by_name(name).is_none()) {
+                    return format!(
+                        "{} · {} · Compatible · {}",
+                        b.key.label,
+                        mask(p),
+                        b.key.variable
+                    );
+                }
                 let Some(key) = provider_keys::by_name(name) else {
-                    if let Some(ep) = self
-                        .providers
-                        .iter()
-                        .find(|ep| ep.catalog_variable.as_ref() == Some(name))
-                    {
+                    if let Some(ep) = self.providers.iter().find(|ep| {
+                        ep.catalog_variable.is_some() && ep.credential.as_ref() == Some(name)
+                    }) {
                         return format!(
                             "{} · {} · Proxy · {}",
                             crate::ui::format_ui::sanitize_agent_text(&ep.name),
