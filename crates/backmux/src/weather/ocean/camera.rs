@@ -54,26 +54,49 @@ impl Camera {
             }
             cost - 3 * nearest
         };
-        let mut best = score(self.target.0, self.target.1) - 5;
-        for i in 0..=12 {
-            for j in 0..=4 {
-                let (x, y) = (
-                    pad * i / 12,
-                    (self.rest - k + (2 * k * j) / 4).clamp(0, self.view.height - h),
-                );
-                let cost = score(x, y);
+        // Look for gaps wide enough for the island in the band around
+        // the angler. Include the center of each gap as a candidate so
+        // an uneven split can put him well outside the middle third.
+        let mut best = i32::MAX;
+        let mut target = self.target;
+        for j in 0..=4 {
+            let y = (self.rest - k + (2 * k * j) / 4).clamp(0, self.view.height - h);
+            let cy = ay - y;
+            let clear = |col: i32| {
+                ((cy - 2).max(0)..(cy + 3).min(h)).all(|r| blocked[(r * w + col) as usize] == 0)
+            };
+            let mut consider = |x: i32, span: i32| {
+                let mut cost = score(x, y) - span;
+                if (x - self.target.0).abs() <= 2 && y == self.target.1 {
+                    cost -= 6;
+                }
                 if cost < best {
                     best = cost;
-                    self.target = (x, y);
+                    target = (x, y);
                 }
+            };
+            // Dense text may leave no unobstructed band.
+            for i in 0..=12 {
+                consider(pad * i / 12, 0);
+            }
+            let mut start = 0;
+            for col in 0..=w {
+                if col < w && clear(col) {
+                    continue;
+                }
+                if col - start >= 10 {
+                    consider((ax - (col + start) / 2).clamp(0, pad), col - start);
+                }
+                start = col + 1;
             }
         }
+        self.target = target;
     }
 
     fn frame(&mut self, w: i32, h: i32, now: i64, blocked: &[u8], draining: bool) -> View {
         if self.size != (w, h) {
             let pad = if w >= 40 && h >= 13 {
-                (w / 2).min(60)
+                (w - 18).min(u16::MAX as i32 - w)
             } else {
                 0
             };
@@ -88,9 +111,17 @@ impl Camera {
                 .min(i64::from(4 * h)) as i32;
             let height = (h * 2 / 3 + 2 * k + depth).clamp(h, u16::MAX as i32);
             self.rest = (height - depth - h * 2 / 3).clamp(0, height - h);
+            // Keep the framing through a resize. Recentring on every
+            // drag fights the slow tracking motion and hides the swell.
+            let old_pad = self.view.width - self.size.0;
+            let x = if old_pad > 0 {
+                (self.view.x * pad + old_pad / 2) / old_pad
+            } else {
+                pad / 2
+            };
             self.size = (w, h);
             self.view = View {
-                x: pad / 2,
+                x,
                 y: self.rest,
                 width: w + pad,
                 height,
@@ -183,9 +214,38 @@ mod tests {
         let cells = [0; 120 * 36];
         let v = c.frame(120, 36, 0, &cells, false);
         let narrow = c.frame(60, 18, 1, &cells, false);
-        let fill = v.width * v.height / 3 / narrow.width;
+        let fill = (v.width * v.height + 3 * narrow.width - 1) / (3 * narrow.width);
         assert_eq!(narrow.height - fill - narrow.y, 12);
         assert!(narrow.height > 18);
+    }
+
+    #[test]
+    fn follows_clear_space_on_either_side_of_a_wide_split() {
+        let mut c = Camera::default();
+        let mut cells = [0; 252 * 70];
+        let first = c.frame(252, 70, 0, &cells, false);
+        let mut t = 0;
+        for right in [true, false] {
+            for row in cells.chunks_mut(252) {
+                row[..126].fill(right as u8);
+                row[126] = 1;
+                row[127..].fill(!right as u8);
+            }
+            for _ in 0..160 {
+                t += 100;
+                let prev = c.view.x;
+                let view = c.frame(252, 70, t, &cells, false);
+                assert!(view.x.abs_diff(prev) <= 1);
+                assert_eq!(
+                    (view.y, view.width, view.height),
+                    (first.y, first.width, first.height)
+                );
+            }
+            let center = if right { 189 } else { 63 };
+            assert!((c.view.anchor - c.view.x - center).abs() < 3);
+        }
+        let narrow = c.frame(128, 70, t + 1, &cells, false);
+        assert!(narrow.anchor - narrow.x < 48);
     }
 
     #[test]

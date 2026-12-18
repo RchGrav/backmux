@@ -29,8 +29,10 @@ B–M and right under N–Z, following the first consonant until a space,
 vowel or punctuation mark lets them through. Gulls fly above the crests. DRAIN empties the sea. Select another effect and return
 to Ocean to start a fresh sea. The automatic drain and soil settings apply to Storm.
 
-Screen-wide Ocean uses a larger scene. Its camera seeks clear space around the
-angler and follows his swim. It pans horizontally more readily than vertically.
+Screen Ocean follows the angler into clear space in any pane. Each pane running
+its own Ocean has an independent camera, water and drain. Focus a pane to
+control its camera or drain. Resizing the window or a local sea pushes a swell
+through the water. The camera tracks the angler as he swims. It pans horizontally more readily than vertically.
 The octopus can leave the view. Press C in Effects and use the arrow keys
 to pan. Esc holds the view and A resumes tracking. The camera holds still
 while draining. Panning needs at least 40 columns and 13 rows.

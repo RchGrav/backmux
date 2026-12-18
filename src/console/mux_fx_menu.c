@@ -266,6 +266,8 @@ void mux_fx_menu_draw(struct mux *m) {
             case FX_SUN:    hint = "Sunbeams by day; stars and lunar phase by night."; break;
             case FX_FLOCK:  hint = "Arrowheads turn and regroup with nearby birds."; break;
             }
+        } else if (f->menu_sel == FX_ROW_PANE && mux_fx_active_pane_kind(m) == FX_OCEAN) {
+            hint = "C pans this pane. F expands to all panes.";
         } else if (f->menu_sel == FX_ROW_PANE && mux_fx_active_pane_kind(m) < 0) {
             hint = mux_fx_scene_kind(m) < 0 ? "Choose an effect for this pane only."
                                             : "F moves the screen effect to this pane only.";
@@ -465,18 +467,21 @@ void mux_fx_menu_key(struct mux *m, const unsigned char *seq, size_t n) {
         m->dirty = true;
         return;
     }
+    struct mux_fx_slot *ocean = mux_fx_scene_kind(m) == FX_OCEAN ? f->world :
+        mux_fx_active_pane_kind(m) == FX_OCEAN ? mux_fx_slot_for_pane(f, m->active->id) : NULL;
+    if (f->camera_mode && !ocean) f->camera_mode = false;
     if (f->camera_mode) {
         m->dirty = true;
         if (n == 3 && seq[0] == 0x1b && (seq[1] == '[' || seq[1] == 'O') &&
             seq[2] >= 'A' && seq[2] <= 'D') {
-            fx_pan(f->world->fx, (seq[2]=='C') - (seq[2]=='D'), (seq[2]=='B') - (seq[2]=='A'));
+            fx_pan(ocean->fx, (seq[2]=='C') - (seq[2]=='D'), (seq[2]=='B') - (seq[2]=='A'));
         } else {
-            if (n == 1 && (seq[0] == 'a' || seq[0] == 'A')) fx_pan(f->world->fx, 0, 0);
+            if (n == 1 && (seq[0] == 'a' || seq[0] == 'A')) fx_pan(ocean->fx, 0, 0);
             f->camera_mode = false;
         }
         return;
     }
-    if (n == 1 && (seq[0] == 'c' || seq[0] == 'C') && mux_fx_scene_kind(m) == FX_OCEAN) {
+    if (n == 1 && (seq[0] == 'c' || seq[0] == 'C') && ocean) {
         f->camera_mode = true;
         m->dirty = true;
         return;

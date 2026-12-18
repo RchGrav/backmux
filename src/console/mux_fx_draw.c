@@ -78,7 +78,7 @@ static const float *layer_depth(struct mux *m, bool local, int r, int c, int row
         if (s->role != MUX_FX_PANE || !fx_is_water(s->kind)) continue;
         struct pane *p = find_pane_by_id(m, s->pane_id);
         if (!p || p->row < 0 || p->col < 0 || p->row + p->rows > rows || p->col + p->cols > cols) continue;
-        const float *pool = fx_storm_depth(s->fx, p->rows, p->cols);
+        const float *pool = fx_view_depth(s->fx, p->rows, p->cols);
         if (!pool) continue;
         if (!buf) {
             buf = depth_buffer(f, n);
@@ -186,7 +186,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
         }
     }
     const float *depth = terminal && !fx_is_water(s->kind) ? layer_depth(m, local, r0, c0, rows, cols) : NULL;
-    int rc = world && s->kind == FX_OCEAN ? fx_ocean_view(s->fx, in, &out, vnow)
+    int rc = s->kind == FX_OCEAN ? fx_ocean_view(s->fx, in, &out, vnow)
            : terminal ? fx_draw_layer(s->fx, in, terminal, depth, &out, vnow)
                       : fx_draw(s->fx, in, under, &out, vnow);
     free(original.cells);

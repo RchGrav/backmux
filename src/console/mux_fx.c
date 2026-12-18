@@ -419,22 +419,28 @@ bool mux_fx_has_water_scene(const struct mux *m, bool rain_only) {
     return false;
 }
 
+/* The bar controls the water visible in the focused pane. */
+static struct fx *drain_target(struct mux *m, int *left) {
+    struct pane *p = m->active;
+    if (p && p->visible && fx_is_water(mux_fx_active_pane_kind(m))) {
+        if (left && *left > 0) {
+            *left -= p->col;
+            if (*left < 1 || *left + BM_DRAIN_WIDTH > p->cols)
+                *left = p->cols > BM_DRAIN_WIDTH + 1 ? (p->cols - BM_DRAIN_WIDTH) / 2 : 1;
+        }
+        return mux_fx_slot_for_pane(m->fx, p->id)->fx;
+    }
+    return m->fx->world->fx;
+}
+
 bool mux_fx_drain(struct mux *m, int left, bool toggle) {
     if (!m || !m->fx) return false;
-    bool any = false;
-    for (int i = 0; i < MUX_FX_TOTAL; i++)
-        any |= fx_drain(m->fx->slots[i].fx, left, toggle, NULL);
-    return any;
+    struct fx *target = drain_target(m, &left);
+    return fx_drain(target, left, toggle, NULL);
 }
 
 void mux_fx_drain_cells(struct mux *m, struct backmux_cell cells[BM_DRAIN_WIDTH]) {
-    for (int i = MUX_FX_TOTAL - 1; i >= 0; i--) {
-        struct fx *fx = m->fx->slots[i].fx;
-        if (fx_drain(fx, 0, false, NULL)) {
-            fx_drain_cells(fx, cells);
-            return;
-        }
-    }
+    fx_drain_cells(drain_target(m, NULL), cells);
 }
 
 void mux_fx_on_key(struct mux *m, const unsigned char *k, size_t n) {

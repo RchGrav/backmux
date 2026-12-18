@@ -164,7 +164,9 @@ seq=$("$BM" send fxhost --seq --keys 'Left f')
 "$BM" send fxhost --keys 'Right f'
 "$BM" wait fxhost --regex 'Active pane +ocean' --timeout 5000 || fail "Move Ocean to one pane"
 "$BM" peek fxhost | grep -Eq 'Screen effect +Off' || fail "Screen Ocean still running"
-"$BM" send fxhost --keys 'Up Left'
+"$BM" send fxhost -k c
+"$BM" wait fxhost --match 'Arrows pan' --timeout 5000 || fail "Pane camera controls"
+"$BM" send fxhost --keys 'Right a Up Left'
 "$BM" wait fxhost --regex 'Screen effect +ocean' --timeout 5000 || fail "Restore shared Ocean"
 "$BM" peek fxhost | grep -Eq 'Active pane +Off' || fail "Local Ocean still running"
 seq=$("$BM" send fxhost --seq -k c)

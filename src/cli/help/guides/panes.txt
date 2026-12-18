@@ -242,9 +242,11 @@ dives for fish and swims after a ball. The island storm is animated
 independently of local weather. DRAIN empties the sea. Switch away
 and back to Ocean to refill it.
 
-With Ocean on the screen, the camera follows the angler and seeks
-space between lines of text. In Effects, press C and use the arrows
-to pan. Esc keeps the view. A resumes automatic tracking.
+Screen Ocean follows the angler into clear space in any pane.
+Each pane running its own Ocean has a separate camera and drain.
+Focus that pane to control them. In Effects, press C and use the
+arrows to pan. Esc keeps the view. A resumes automatic tracking.
+Resizing the window creates swells.
 
 Use the wheel to select a row. Click a setting to change it.
 Click < or > to change the preview. Click its name to play it.

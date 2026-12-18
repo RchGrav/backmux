@@ -48,7 +48,7 @@ static bool reserve_view(struct fx *f, size_t n, size_t count) {
 int fx_ocean_view(struct fx *f, const struct backmux_snapshot *in, struct backmux_snapshot *out, int64_t now) {
     int h = in->rows, w = in->cols;
     size_t n = (size_t)h*w;
-    if (!n || w > UINT16_MAX-60 || h > UINT16_MAX-18 || !reserve_view(f,n,f->line_count)) return -1;
+    if (!n || !reserve_view(f,n,f->line_count)) return -1;
     for (size_t i=0; i<n; i++)
         f->occupied[i] = (f->borders && f->borders[i]) || fx_has_text(&in->cells[i]) || !in->cells[i].width;
     struct bm_view v = bm_camera_frame(f->camera,w,h,now,f->occupied,f->outlet.left>0);
