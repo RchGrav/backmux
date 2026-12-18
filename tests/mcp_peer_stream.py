@@ -58,7 +58,7 @@ def live_reads(client, env):
                                background=True, expect="accepted")["data"]
         stats = client.follow(sample["id"])["data"]
         assert stats["execution"] == expected and stats["machine"] == "box", stats
-        job, cursor, identity = follow(client, machine="box", target="runningjob")
+        job, cursor, identity = follow(client, machine="box", target=expected)
         assert identity["execution"] == expected, identity
         client.action("operation.cancel", id=job)
         _, _, cancelled = read_until(client, job, cursor)

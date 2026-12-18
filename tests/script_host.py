@@ -99,7 +99,8 @@ def discovery(client):
     for code in ["history.search(query='x', source='acp')", "history.search(query='x', source='all')",
                  "history.read(session='acp:codex-acp:test-v2')", "history.search(query='x', limit=0)",
                  "process.observe(target='x@host')", "process.list(machine='other')",
-                 "peek(target='x', format='png')"]:
+                 "logs.read(target='x', follow=True)", "logs.search(target='x@host')",
+                 "logs.read(target='x', machine='box')", "peek(target='x', format='png')"]:
         reply = client.action("script.run", source=code, expect="error")
         assert reply["error"]["code"] in ("invalid_arguments", "access_denied"), reply
     assert not Path("calls").exists()

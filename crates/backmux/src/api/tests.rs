@@ -522,7 +522,7 @@ fn monty_bindings_require_explicit_review() {
     reads.sort_unstable();
     assert_eq!(reads, [
         "access.self", "agent.harnesses", "agent.list", "history.context", "history.list", "history.read", "history.search",
-        "message.received", "peek", "process.list", "process.observe", "project.current",
+        "logs.read", "logs.search", "message.received", "peek", "process.list", "process.observe", "project.current",
         "recording.reconstruct", "request.read", "script.catalog", "task.activity",
         "task.current", "task.inbox", "task.list", "wait",
     ]);

@@ -6,7 +6,7 @@ use crate::{
     events::Notification,
 };
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{io, os::fd::AsFd, sync::Arc};
 
 const ACTION: &str = "logs.read";
@@ -41,7 +41,7 @@ fn failure(e: io::Error, phase: &str) -> Reply {
     let (code, message, status) = match e.raw_os_error() {
         Some(libc::ESTALE) => (
             "run_changed",
-            "The execution changed. Read the process again before following its log.",
+            "The execution changed. Use process.observe to check the current execution.",
             11,
         ),
         Some(libc::ENOENT | libc::ENODATA) => ("no_log", "This process has no retained log.", 5),
@@ -63,6 +63,14 @@ fn failure(e: io::Error, phase: &str) -> Reply {
 
 impl Host {
     pub fn read_logs(&mut self, target: &str) -> Result<LogReceipt, Reply> {
+        self.read_log_target(&json!(target))
+    }
+
+    pub fn read_execution_logs(&mut self, target: &ExecutionRef) -> Result<LogReceipt, Reply> {
+        self.read_log_target(&json!(target))
+    }
+
+    fn read_log_target(&mut self, target: &Value) -> Result<LogReceipt, Reply> {
         self.refresh_mask()?;
         let mut runner = Runner::new(&self.config, Some(&self.masker));
         runner.stream_masker = Some(&self.masker);
@@ -78,9 +86,31 @@ impl Host {
 impl Runner<'_> {
     pub(in crate::api) fn bind_log(
         &self,
-        target: &str,
+        target: &Value,
         phase: &str,
     ) -> Result<Option<BoundLog>, Reply> {
+        if let Some(token) = target.as_str() {
+            return self.open_log(token, phase);
+        }
+        let wanted: ExecutionRef = serde_json::from_value(target.clone()).map_err(|_| {
+            Reply::fail("invalid_target", "Use a valid execution reference.", phase)
+        })?;
+        let mut bound = self
+            .open_log(wanted.process.id(), phase)?
+            .ok_or_else(|| Reply::fail("unsupported", "Cannot open this execution log.", phase))?;
+        if bound.receipt.execution.as_ref() != Some(&wanted) {
+            let mut reply = failure(io::Error::from_raw_os_error(libc::ESTALE), phase);
+            wanted.identify(&mut reply);
+            return Err(reply);
+        }
+        bound
+            .snapshot
+            .select_execution()
+            .map_err(|e| failure(e, phase))?;
+        Ok(Some(bound))
+    }
+
+    fn open_log(&self, target: &str, phase: &str) -> Result<Option<BoundLog>, Reply> {
         let (Some(source), Some(open)) = (self.local_processes(target), READER.get()) else {
             return Ok(None);
         };

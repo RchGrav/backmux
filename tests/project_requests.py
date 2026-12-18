@@ -138,11 +138,11 @@ def scripts(host):
 def continuation(host):
     output = Path.cwd() / "checkpoint-launches"
     grants = [request("process.launch", mode="job", argv=[
-        "sh", "-c", 'echo "$1" >> "$2"; exit "$1"', "sh", str(status), str(output)])
+        "sh", "-c", 'echo "$1" >> "$2"; echo ready; echo "$1" >&2; exit "$1"', "sh", str(status), str(output)])
         for status in (17, 31)]
     keys = [r["id"] for r in grants]
     args = dict(requests=grants, inputs={"ids":keys}, pause_after_requests="wait",
-                allow=["request.submit", "script.catalog", "wait"])
+                allow=["request.submit", "script.catalog", "wait", "logs.read", "logs.search"])
     source = """
 first = request.submit(id=inputs["ids"][0])
 first_exit = wait(target=first["execution"], when={"timeout_ms": 5000})["exit_code"]
@@ -150,7 +150,11 @@ remaining = script.catalog(method="request.submit")["actions"][0]["inputSchema"]
 second = request.submit(id=inputs["ids"][1])
 print("submitted")
 last = wait(target=second["execution"], when={"timeout_ms": 5000})
-[first_exit, remaining, last, script.catalog()["actions"]]
+job = last["execution"]
+out = logs.read(target=job)
+page = logs.search(target=job, limit=1)
+tail = logs.search(target=job, cursor=page["cursor"])
+[first_exit, remaining, last, script.catalog()["actions"], out, page, tail]
 """
     host.invalid(action="script.run", arguments=dict(source=source, pause_after_requests="wait"))
     host.invalid(action="script.run", arguments=dict(args, source=source, pause_before="wait"))
@@ -165,12 +169,15 @@ last = wait(target=second["execution"], when={"timeout_ms": 5000})
     # that neither launch nor the print runs again.
     for _ in range(2):
         resumed = local("script.resume", checkpoint=saved["checkpoint"])
-        original, ids, result, allowed = resumed["value"]
+        original, ids, result, allowed, out, page, tail = resumed["value"]
         assert original == 17 and ids == [keys[1]]
-        assert resumed["calls"] == saved["calls"] + ["wait", "script.catalog"]
+        assert resumed["calls"] == saved["calls"] + ["wait", "logs.read", "logs.search", "logs.search", "script.catalog"]
         assert resumed["stdout"] == "submitted\n"
         assert result["exit_code"] == 31 and result["execution"] == receipt["execution"]
-        assert {a["name"] for a in allowed} == {"script.catalog", "wait"}
+        assert {a["name"] for a in allowed} == {"script.catalog", "wait", "logs.read", "logs.search"}
+        assert out["stdout"] == "ready\n" and out["stderr"] == "31\n"
+        assert [line["text"] for part in (page, tail) for line in part["lines"]] == ["ready\n", "31\n"]
+        assert tail["eof"] and out["execution"] == page["execution"] == tail["execution"] == receipt["execution"]
         assert output.read_text() == "17\n31\n"
     local("script.discard", checkpoint=saved["checkpoint"])
 

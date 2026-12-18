@@ -15,6 +15,7 @@ use std::{
 type Sink = unsafe extern "C" fn(*mut c_void, bool, *const u8, usize) -> bool;
 extern "C" {
     fn bm_log_open(dir: *const c_char, id: *const c_char, out: *mut *mut c_void) -> c_int;
+    fn bm_log_select_execution(snapshot: *mut c_void) -> c_int;
     fn bm_log_visit(snapshot: *const c_void, sink: Sink, ctx: *mut c_void) -> c_int;
     fn bm_log_identity(snapshot: *const c_void, execution: *mut *const c_char) -> *const c_char;
     fn bm_log_follow(
@@ -71,6 +72,12 @@ impl LogSnapshot for Snapshot {
             unsafe { CStr::from_ptr(store) }.to_str().ok()?,
             unsafe { CStr::from_ptr(execution) }.to_str().ok()?,
         ))
+    }
+    fn select_execution(&mut self) -> io::Result<()> {
+        match unsafe { bm_log_select_execution(self.0.as_ptr()) } {
+            0 => Ok(()),
+            rc => Err(io::Error::from_raw_os_error(rc)),
+        }
     }
     fn visit(&mut self, sink: &mut LogSink<'_>) -> io::Result<()> {
         self.decode(None, sink)

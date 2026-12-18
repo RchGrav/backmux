@@ -145,6 +145,10 @@ int backmux_indexed_log_consume(struct backmux_indexed_log *reader, const char *
         if (reader->sink && entry.offset + entry.length > (uint64_t)reader->limit) return errno = EIO, -1;
         if (reader->next < (off_t)entry.offset && print_span(reader, (off_t)entry.offset, 0, 0) != 0) return -1;
         off_t end = (off_t)(entry.offset + entry.length);
+        /* An execution starts between blocks. A broken offset must never
+         * expose bytes from the preceding compressed block. */
+        if (reader->sink && entry.compressed && reader->next > (off_t)entry.offset && reader->next < end)
+            return errno = EINVAL, -1;
         if (reader->next < end &&
             (entry.compressed ? print_compressed(reader, &entry) : print_span(reader, end, entry.stream, entry.time_ns)) != 0)
             return -1;
@@ -240,7 +244,7 @@ int backmux_indexed_log_seek_tail(struct backmux_indexed_log *reader, long lines
 struct bm_log_snapshot {
     struct bm_process_snapshot *process;
     int log, index;
-    off_t index_size, log_size, legacy_end;
+    off_t index_size, log_size, legacy_end, start;
 };
 
 void bm_log_close(struct bm_log_snapshot *s) {
@@ -330,10 +334,18 @@ static int drain_range(struct backmux_indexed_log *reader, off_t *offset, off_t 
     return 0;
 }
 
+int bm_log_select_execution(struct bm_log_snapshot *s) {
+    if (!s || !s->process->record.execution_id[0]) return EINVAL;
+    int64_t start = s->process->record.log_start;
+    if (start < 0 || start > s->log_size) return EINVAL;
+    s->start = (off_t)start;
+    return 0;
+}
+
 int bm_log_visit(const struct bm_log_snapshot *s, bm_log_sink sink, void *ctx) {
     if (!s || !sink) return EINVAL;
     struct backmux_indexed_log reader = {
-        .log = s->log, .index = s->index, .until = UINT64_MAX, .limit = s->log_size,
+        .log = s->log, .index = s->index, .next = s->start, .until = UINT64_MAX, .limit = s->log_size,
         .sink = sink, .sink_context = ctx,
     };
     off_t offset = 0;
@@ -345,7 +357,8 @@ static int follow_ranges(const struct bm_log_snapshot *s, struct backmux_record_
     const struct backmux_run_record *r = &s->process->record;
     const struct backmux_store *store = &s->process->store;
     struct backmux_indexed_log reader = {
-        .log = s->log, .index = s->index, .until = UINT64_MAX, .sink = sink, .sink_context = ctx,
+        .log = s->log, .index = s->index, .next = s->start, .until = UINT64_MAX,
+        .sink = sink, .sink_context = ctx,
     };
     off_t offset = 0;
     int64_t stopped_ms = 0;
