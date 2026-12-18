@@ -12,6 +12,50 @@ compression.** A short spinner and plain text are counterexamples to a
 general guarantee. Count both files when estimating persistent history.
 Count live updates and the sealed chunk when estimating network traffic.
 
+### Console output and screen recording
+
+The console test writes a line and a spinner with ordinary output.
+Carriage return and backspace move the cursor within that line.
+The screen test first sends `ESC[1;1H`. That command selects screen
+recording even on the primary screen. Both programs use the same
+Backmux terminal connection.
+
+The strict test plays the screen file alone and again with its companion
+archive. The companion records the time when a screen span begins.
+That can be partway through a beat. Both players must show the same
+sequence of writes. They can reach a write at different times.
+
+With libth `3ed3fa93`, the console test shows every step of both
+12-step spinners and every letter of a 12-character line at 0.001×.
+It checks immediate exit, a held process, pause and backward seeks.
+The Backmux and HTML tests also cover a backspace followed by a return.
+New recordings preserve the order of disjoint writes. Older recordings
+can lack this information.
+
+### Console storage experiment
+
+The [beat experiment](../experiments/terminal-history/console.rs) keeps
+the output bytes in order. Each nonempty beat starts with two variable-length
+integers giving the elapsed beats and byte count. Empty beats add no bytes.
+The experiment compares all decoded output bytes and beat numbers.
+A test splits a UTF-8 character across two nonempty beats.
+
+| One synthetic beat | Output | Before compression | Compressed packet | Encoding time |
+| --- | ---: | ---: | ---: | ---: |
+| 1,536 spinner steps | 3,072 B | 3,075 B | 47 B | 89 ns |
+| 128 lines | 6,400 B | 6,403 B | 227 B | 118 ns |
+
+Times average 1,000 in-memory encodes on one Linux run. They exclude
+parsing, compression and I/O. The packet uses the libth level 12 packet
+compressor. These counts exclude archive framing and indexes. Production
+still uses THST version 4 for console text.
+
+In one production spinner recording, the two line indexes accounted for
+100,320 of 111,696 bytes. Each index stored 1,537 entries, including
+the line ending. The 1,536 glyph bytes occupied 21 compressed bytes.
+Writing the same glyph 1,536 times instead produced a 2,413-byte recording
+after the change to skip identical writes.
+
 ### Verify production paths
 
 ```sh
@@ -41,7 +85,8 @@ cargo test --locked -p libth --test rec6_ordered --test rec6_stream --test rec5_
 ### Measure the production PTY recorder
 
 The [storage probe](../experiments/terminal-history/storage.py) sends
-synthetic bytes to an 80 × 16 PTY with newline expansion disabled. Each
+synthetic bytes to an 80 × 16 PTY. It disables newline expansion for
+the CRLF fixture. Each
 row is one separate run. Raw screen bytes include the file header, chunk
 headers, expanded chunk lengths and file index. The logical and span
 archive (`.thst`) is measured as stored. The combined column adds it to
@@ -53,12 +98,14 @@ with read timing and beat alignment.
 | Workload | PTY bytes | Raw .th5 | Stored .th5 | Stored .thst | Combined | Stored .log |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Plain lines | 6,400 | 36 | 36 | 12,649 | 12,685 | 353 |
-| Spinner | 3,078 | 6,297 | 156 | 3,194 | 3,350 | 31 |
+| Console spinner | 3,072 | 36 | 36 | 111,663 | 111,699 | 25 |
+| Repeated identical writes | 3,072 | 36 | 36 | 2,376 | 2,412 | 19 |
+| Screen spinner | 3,078 | 6,297 | 156 | 3,194 | 3,350 | 31 |
 | Mostly unchanged redraw | 177,024 | 9,902 | 493 | 3,194 | 3,687 | 17,411 |
 | Dense redraw | 177,024 | 142,174 | 3,144 | 3,194 | 6,338 | 24,515 |
 
-The corresponding baseline combined sizes were 12,805, 3,471, 4,839 and
-8,203 bytes. Plain lines use the logical archive. The 36-byte screen file
+The baseline used 12,805 bytes for plain lines and 3,471 for the screen spinner.
+The redraws used 4,839 and 8,203 bytes. Plain lines use the logical archive. The 36-byte screen file
 has no screen data. Two 128-entry index leaves alone account for 8,208
 payload bytes in this logical fixture. A short spatial run also pays for
 the initial logical span, span transitions, state records and commit
