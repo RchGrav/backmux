@@ -8,6 +8,8 @@ use crate::ui::format_ui::sanitize_agent_text;
 impl Browser {
     pub(super) fn check_account(&mut self, entry: &AgentEntry, wake: Option<WakeSender>) {
         self.account = None;
+        self.client = entry.agent.id.clone();
+        self.refresh_keys();
         self.index = 0;
         if !matches!(entry.availability, AgentAvailability::Installed { .. }) {
             self.note = "Install the adapter to check sign-in.".into();

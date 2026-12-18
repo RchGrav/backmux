@@ -253,50 +253,50 @@ impl Browser {
             Page::Review => return self.review_lines(entry.copied(), width.into(), height),
             Page::Providers => {
                 head.push(title(&format!("Sign-in and providers · {}", clean(id))));
-                body.push(mark_row(format!("Native · {}", self.account_text()), self.index == 0));
                 index = self.index;
                 let choices = self.choices();
-                let offset = choices.len() + 1;
-                for (i, (label, _)) in choices.into_iter().enumerate() {
-                    body.push(mark_row(label, index == i + 1));
+                let offset = choices.len();
+                for (i, (label, _)) in choices.iter().enumerate() {
+                    body.push(mark_row(label.clone(), index == i));
                 }
-                for (i, p) in self.providers.iter().enumerate() {
+                for (i, p) in self.providers.iter().take(self.proxy_count()).enumerate() {
                     body.push(mark_row(format!("Proxy · {:<14} {}", clean(&p.name), clean(&p.base)), index == i + offset))
                 }
-                if index == 0 {
-                    for account in self.account_lines().into_iter().take(height.saturating_sub(6)) {
-                        foot.push(Line::styled(account, Color::Gray));
-                    }
-                }
                 if self.pending.is_none() {
-                    if height >= 10 {
-                        foot.push(Line::styled(
-                            " Native uses the agent's current settings.",
-                            Color::DarkGray,
-                        ));
-                    }
-                    foot.push(hint(if index == 0 {
-                        match entry.map(|e| &e.availability) {
-                            Some(crate::acp::registry::AgentAvailability::Installed { .. }) => "Enter Native start   r Check account",
-                            Some(crate::acp::registry::AgentAvailability::InstalledNeedsAdapter { .. }) => "Enter Get adapter",
-                            Some(crate::acp::registry::AgentAvailability::Available(_)) => "Enter Install",
-                            _ => "Enter Show reason",
+                    match choices.get(index).map(|(_,c)|c) {
+                        Some(signin::Choice::Native) => {
+                            for account in self.account_lines().into_iter().take(height.saturating_sub(6)) {
+                                foot.push(Line::styled(account, Color::Gray));
+                            }
+                            foot.push(hint("Enter Native start   r Check account"));
                         }
-                    } else {
-                        if index < offset { "Enter Select   r Check again" } else { "Enter Show provider models" }
-                    }));
+                        Some(signin::Choice::Key(b,name,saved)) => {
+                            let detail = if b.slot.is_some() { b.setting(id) }
+                                else { format!("{} · {}",b.variable(id),b.setting(id)) };
+                            foot.push(hint(&detail));
+                            foot.push(hint(if !saved { "Enter Add key" }
+                                else if self.checked(b,name)==Some(true) { "Enter Start   t Check again   k Replace" }
+                                else { "Enter Review   t Check ACP   k Replace" }));
+                        }
+                        Some(_) => foot.push(hint("Enter Select   r Check again")),
+                        None => foot.push(hint("Enter Show proxy models")),
+                    }
+                    foot.push(hint("i All keys   r Refresh   a Add endpoint   Esc Agents"))
                 }
-                foot.push(hint("a Add endpoint   Esc Agents"))
+            }
+            Page::Inventory => {
+                head.push(title("Vault keys · Direct compatibility"));
+                index = self.index;
+                for (i,label) in self.inventory().into_iter().enumerate() {
+                    body.push(mark_row(label,i==index));
+                }
+                foot.push(hint("↑↓ Scroll   Esc Providers"))
             }
             Page::Key => {
                 head.push(title(&format!("Direct key · {}", clean(id))));
-                body.extend(self.key_lines(id).into_iter().map(|s| Line::from(format!(" {s}"))));
-                if self.confirming_key() {
-                    foot.push(hint("y Give key and start   Esc Cancel"));
-                } else {
-                    foot.push(hint("↑↓ Key   Del Clear variable"));
-                    foot.push(hint("Enter Review   Esc Cancel"));
-                }
+                let (lines,help)=self.key_lines(id);
+                body.extend(lines.into_iter().map(|s| Line::from(format!(" {s}"))));
+                foot.push(hint(help));
             }
             Page::Terminal => {
                 head.push(title(&format!("Terminal sign-in · {}", clean(id))));

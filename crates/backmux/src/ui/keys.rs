@@ -50,6 +50,9 @@ fn dismiss_for_edit(ctx: &mut UiContext<'_>) {
 
 /// Processes a bracketed paste event (`Event::Paste`).
 pub(super) fn handle_paste_event(text: &str, ctx: &mut UiContext<'_>) {
+    if ctx.agent.picker.as_mut().is_some_and(|p|p.browser.key_paste(text)) {
+        return;
+    }
     if ctx.agent.access_picker().is_some_and(|p| p.editing_folder()) {
         ctx.agent.access_paste(text);
         return;
@@ -82,6 +85,13 @@ pub(super) fn handle_key_event(
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     let alt = key.modifiers.contains(KeyModifiers::ALT);
 
+    if ctx.agent.picker().is_some_and(|p|p.browser.key_page()) {
+        if !alt && !ctrl {
+            let entries = ctx.agent.picker_key(key.code);
+            print_entries(terminal, ctx.history, ctx.last_was_sep, &entries)?;
+        }
+        return Ok(false);
+    }
     // Ctrl-Space belongs to Backmux's pane prefix; never intercept it here.
     if (ctrl && key.code == KeyCode::Char(' ')) || key.code == KeyCode::Null {
         return Ok(false);

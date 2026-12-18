@@ -16,7 +16,7 @@ use crate::acp::registry::{AgentAvailability, AgentEntry, InstallMethod, Registr
 pub enum PickerAction {
     Login(String, String, String),
     Terminal(super::connection::TerminalLogin),
-    Key(String, String, String),
+    Key(String, String, String, String),
     Routed(String,crate::bmux::gateway::Route),
     Resume,
     Stay,

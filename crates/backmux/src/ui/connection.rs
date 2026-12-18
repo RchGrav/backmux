@@ -1,6 +1,7 @@
 //! Selection and event handling for the agent connection screen.
 mod accounts;
 mod signin;
+mod credentials;
 pub(crate) use signin::TerminalLogin;
 mod usage;
 mod launch;
@@ -39,11 +40,13 @@ enum Page {
     Providers,
     Terminal,
     Key,
+    Inventory,
     Setup,
     Budget,
     Help,
 }
 enum Reply {
+    Checked(credentials::Check),
     Account(crate::acp::probe::AccountReport),
     Catalog(Result<(Vec<Model>, Option<String>), String>),
     Test(Value),
@@ -52,7 +55,10 @@ enum Reply {
 #[derive(Default)]
 pub struct Browser {
     terminal: Option<TerminalLogin>,
-    key_form: signin::KeyForm,
+    key_form: Option<credentials::KeyForm>,
+    checks: Vec<credentials::Check>,
+    client: String,
+    previous_index: usize,
     account: Option<crate::acp::probe::AccountReport>,
     page: Page,
     store: PathBuf,
@@ -125,7 +131,8 @@ impl Browser {
             Page::Setup => 7,
             Page::Help => 12,
             Page::Providers => (self.providers.len() + self.choices().len() + 8).min(23) as u16,
-            Page::Key | Page::Terminal => 12,
+            Page::Key | Page::Terminal => 14,
+            Page::Inventory => 18,
             _ => 23,
         }
     }
@@ -176,9 +183,13 @@ impl Browser {
         match rx.try_recv() {
             Err(TryRecvError::Empty) => return false,
             Err(_) => self.note = "Request interrupted.".into(),
+            Ok(Reply::Checked(result)) => self.checked_reply(result),
             Ok(Reply::Account(report)) => {
-                self.account = Some(report);
                 self.note.clear();
+                if report.discovered && report.bindings.is_empty() {
+                    self.note = "ACP reported no usable provider configuration.".into();
+                }
+                self.account = Some(report);
             }
             Ok(Reply::Catalog(Ok((models, note)))) => {
                 self.models = models;
@@ -213,7 +224,11 @@ impl Browser {
         use KeyCode::*;
 
         if matches!(self.page, Page::Key | Page::Terminal) {
-            return Some(self.signin_key(k, entry?));
+            return Some(self.signin_key(k, entry?, wake));
+        }
+        if self.page == Page::Inventory {
+            self.inventory_key(k);
+            return Some(PickerAction::Stay);
         }
         if self.page != Page::Providers && self.page != Page::Setup {
             self.account = None;
@@ -309,6 +324,7 @@ impl Browser {
         match (self.page, k) {
             (_, Char('?')) => self.page = Page::Help,
             (_, Char('p' | 'P')) => {
+                self.client = entry.map(|e|e.agent.id.clone()).unwrap_or_default();
                 self.page = Page::Providers;
                 self.index = 0;
                 self.account = None;
@@ -338,7 +354,7 @@ impl Browser {
                 let last = if self.page == Page::Models {
                     self.rows().len()
                 } else {
-                    self.providers.len() + self.choices().len() + 1
+                    self.proxy_count() + self.choices().len()
                 }
                 .saturating_sub(1);
                 self.index = match k {
@@ -356,18 +372,34 @@ impl Browser {
                 self.field = 0
             }
             (Page::Providers, Char('r')) => self.check_account(entry?, wake),
-            (Page::Providers, Enter) if self.index == 0 => {
-                self.page = Page::Agents;
-                return None;
+            (Page::Providers, Char('i')) => {
+                self.refresh_keys();
+                self.previous_index = self.index;
+                self.page = Page::Inventory;
+                self.index = 0;
             }
-            (Page::Providers, Enter) => {
+            (Page::Providers, Enter | Char('k' | 't')) => {
                 let choices = self.choices();
-                if self.index <= choices.len() {
-                    let (_, choice) = choices.into_iter().nth(self.index - 1)?;
-                    return Some(self.select_signin(entry?, choice, wake));
+                let offset = choices.len();
+                match choices.into_iter().nth(self.index).map(|(_,c)|c) {
+                    Some(signin::Choice::Native) if k==Enter => {
+                        self.page = Page::Agents;
+                        return None;
+                    }
+                    Some(choice) if k==Enter => return Some(self.select_signin(entry?,choice,wake)),
+                    Some(signin::Choice::Key(binding,name,saved)) => {
+                        if k==Char('t') && saved {
+                            self.check_key(entry?, binding,name,wake);
+                        } else {
+                            self.edit_key(binding,name,saved,true);
+                        }
+                    }
+                    None if k==Enter && self.index-offset < self.proxy_count() => {
+                        self.provider = self.index-offset;
+                        self.catalog(false,wake)
+                    }
+                    _ => {}
                 }
-                self.provider = self.index - choices.len() - 1;
-                self.catalog(false, wake)
             }
             (Page::Models, Char('t')) => {
                 self.tools = !self.tools;

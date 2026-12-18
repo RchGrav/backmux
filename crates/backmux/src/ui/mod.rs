@@ -459,6 +459,7 @@ pub fn run(cfg: InterfaceConfig) -> Result<(), UiError> {
                         }
                     }
                     Event::Paste(text) => {
+                        let text = zeroize::Zeroizing::new(text);
                         dirty = true;
                         let mut ctx = ui_ctx!(
                             cwd_path, cfg.store_dir.as_deref(), input, status, menu, complete,

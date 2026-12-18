@@ -80,13 +80,8 @@ impl AgentPane {
                 self.terminal_login = Some(login);
                 Vec::new()
             }
-            PickerAction::Key(id, var, name) => {
-                let provider = if id == "cline" && var == "CLINE_API_KEY" && name == "openrouter" {
-                    "openrouter"
-                } else {
-                    "env"
-                };
-                self.launch_with_key(&id, &[crate::acp::auth::KEY.into(), provider.into()], None, Some((var, name)))
+            PickerAction::Key(id, var, name, token) => {
+                self.launch_with_key(&id, &[crate::acp::auth::KEY.into(), token], None, Some((var, name)))
             }
             PickerAction::Routed(id, route) => self.launch_broker(&id, &route.command(), None),
             PickerAction::Resume => self.open_resume_picker(),
