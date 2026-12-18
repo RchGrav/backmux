@@ -59,6 +59,7 @@ impl Job {
                 | "bmux.sessions.steer"
                 | "history.list"
                 | "history.search"
+                | "script.run"
                 | "history.read"
                 | "history.context"
                 | "remote.check"

@@ -66,3 +66,152 @@ impl Frame {
         Ok(serde_json::from_slice(&bytes)?)
     }
 }
+
+mod catalog;
+use self::catalog::Catalog;
+use super::{native::Runner, Reply};
+use crate::vault::mask::mask_json_value;
+use serde_json::json;
+use std::{
+    process::{Child, ChildStdin, ChildStdout, Stdio},
+    sync::{Arc, Mutex},
+};
+
+struct Interpreter {
+    child: Arc<Mutex<Child>>,
+    input: ChildStdin,
+    output: ChildStdout,
+}
+
+impl Drop for Interpreter {
+    fn drop(&mut self) {
+        let mut child = self.child.lock().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn failure(error: io::Error) -> Reply {
+    let msg = if matches!(
+        error.kind(),
+        io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe
+    ) {
+        "The Monty worker exited before returning a result. Check the script resource limits."
+            .to_owned()
+    } else {
+        error.to_string()
+    };
+    Reply::fail("script_worker", &msg, "script")
+}
+
+impl Interpreter {
+    fn start() -> Result<Self, Reply> {
+        let start = START.get().ok_or_else(|| {
+            Reply::fail(
+                "script_unavailable",
+                "This application has no Monty interpreter.",
+                "script",
+            )
+        })?;
+        let mut child = start()
+            .map_err(failure)?
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(failure)?;
+        Ok(Self {
+            input: child.stdin.take().unwrap(),
+            output: child.stdout.take().unwrap(),
+            child: Arc::new(Mutex::new(child)),
+        })
+    }
+
+    fn exchange(&mut self, runner: &Runner<'_>, frame: Frame) -> Result<Frame, Reply> {
+        if let Some(op) = runner.operation {
+            let child = self.child.clone();
+            op.on_cancel(move || {
+                let _ = child.lock().unwrap().kill();
+            });
+        }
+        frame.send(&mut self.input).map_err(failure)?;
+        Frame::read(&mut self.output).map_err(failure)
+    }
+}
+
+impl Runner<'_> {
+    pub(super) fn script(&self, name: &str, args: &Value) -> Result<Reply, Reply> {
+        let catalog = Catalog::new(self.config, &args["allow"])?;
+        if name == "script.catalog" {
+            return catalog.describe(args);
+        }
+        let mut worker = Interpreter::start()?;
+        let mut calls = Vec::new();
+        let mut next = Frame::Start {
+            source: args["source"].as_str().unwrap().into(),
+            inputs: args.get("inputs").cloned().unwrap_or_else(|| json!({})),
+            methods: catalog.methods(),
+        };
+        let revision = self.config.vault_revision()?;
+        let result = loop {
+            let reply = worker.exchange(self, next)?;
+            revision.check(self.config)?;
+            match reply {
+                Frame::Done { value, stdout } => {
+                    break Ok(Reply::ok(
+                        json!({"value":value,"stdout":stdout,"calls":calls}),
+                    ))
+                }
+                Frame::Failed(message) => {
+                    break Err(Reply::fail("script_error", &message, "script"))
+                }
+                Frame::Call { method, args } => {
+                    if calls.len() >= MAX_CALLS {
+                        break Err(Reply::fail(
+                            "script_limit",
+                            "The script reached the application call limit.",
+                            "script",
+                        ));
+                    }
+                    let action = catalog.validate(self.config, &method, &args)?;
+                    if let Some(op) = self.operation {
+                        if op.cancelled() {
+                            break Err(Reply::fail("cancelled", "Script cancelled.", "script"));
+                        }
+                        op.update(json!({"method":method,"call":calls.len()+1}));
+                    }
+                    let mut runner = Runner { ..*self };
+                    runner.allow_condition_time(&args);
+                    let mut reply = if method == "script.catalog" {
+                        catalog.describe(&args)
+                    } else {
+                        runner.typed(action, &args)
+                    }
+                    .unwrap_or_else(|r| r);
+                    revision.check(self.config)?;
+                    if let Some(mask) = self.masker {
+                        mask_json_value(&mut reply.body, mask);
+                    }
+                    if reply.body["status"] != "ok" {
+                        reply.body["script"] = json!({"method":method,"call":calls.len()+1});
+                        break Err(reply);
+                    }
+                    calls.push(method);
+                    next = Frame::Return(reply.body["data"].take());
+                }
+                _ => {
+                    break Err(Reply::fail(
+                        "script_worker",
+                        "Unexpected interpreter response.",
+                        "script",
+                    ))
+                }
+            }
+        };
+        let mut reply = result.unwrap_or_else(|r| r);
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut reply.body, mask);
+        }
+        Ok(reply)
+    }
+}
