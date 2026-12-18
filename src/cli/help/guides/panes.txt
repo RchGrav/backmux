@@ -342,8 +342,8 @@ water inside each pane. Water collects on letters and spills off their edges.
 One dot of water leaves the background unchanged. After 60 simulation
 seconds, water can seep through punctuation, letters and bars.
 Opening DRAIN lets drops through sooner, especially at vowels and
-punctuation. Through text starts seepage immediately. With Weather report selected,
-rain follows the reported intensity and wind.
+punctuation. Through text starts seepage immediately.
+Weather report follows the reported rain intensity and wind.
 A west wind carries drops to the right.
 
 Click Effects (FX in a narrow console) on the bottom bar to open
