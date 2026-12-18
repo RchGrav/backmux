@@ -279,7 +279,11 @@ static int moverect_internal(VTermRect dest, VTermRect src, void *user)
 {
   VTermScreen *screen = user;
 
-  if(screen->prefix && screen->buffer == screen->buffers[0] &&
+  /* A prompt that fills the final cell can push one more row off
+   * screen when Readline advances the cursor after a resize. */
+  int advancing = screen->prefix_budget && screen->state->mode.bracketpaste &&
+                  (screen->state->at_phantom || screen->state->editor_edge == EDGE_CRLF);
+  if((screen->prefix || advancing) && screen->buffer == screen->buffers[0] &&
      dest.start_row == 0 && dest.start_col == 0 && dest.end_col == screen->cols && src.start_row) {
     if(src.start_row == 1 && src.end_row == screen->rows)
       retain_scrolled_row(screen);

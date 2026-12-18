@@ -7100,6 +7100,7 @@ run_test "HTML export supports era CRT profiles, aspect ratios, and optional emb
 run_test "the scrollback holds while the program prints; the playback bar's buttons work" test_scrollback_holds_and_playback_buttons
 run_test "dragging a divider changes the ratios of the columns beside it; Ctrl-Space = shows the grid; a layout saves them" test_dragging_a_line_is_kept
 run_test "Bash output reflows when a divider moves and returns when the pane widens" test_bash_divider_reflow
+run_test "A colored Bash prompt reflows once in the live pane and recording" test_colored_prompt_reflow
 run_test "drag copies visible text to the clipboard, and the copy can be pasted" test_live_clipboard
 run_test "clipboard helpers, wrapped URLs, pane OSC 52, and Alt-drag copy" test_clipboard_helpers_and_program_osc52
 run_test "Translate empty bracketed pastes for Codex and preserve text and Claude input" test_codex_empty_paste

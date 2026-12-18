@@ -479,6 +479,35 @@ static void test_clipboard_and_soft_wrap(void) {
     backmux_screen_free(s);
 }
 
+/* Readline can advance explicitly at the right edge of a colored prompt.
+ * The next resize erases the number of rows it drew at the previous width. */
+static void test_readline_resize(void) {
+    struct backmux_screen *s = backmux_screen_new(8, 8);
+    char line[128];
+    feed(s, "above\r\n\033[?2004h");
+    feed(s, "\033[32mabcdefgh\033[m\r");
+    feed(s, "\n");
+    feed(s, "\r");
+    CHECK(backmux_screen_row_continues(s, 2), "editor wrap at right edge");
+    backmux_screen_resize(s, 8, 7);
+    feed(s, "\r\033[K\r\033[A\033[K\r\033[32mabcdefg\033[m\r\n\rh");
+    backmux_screen_resize(s, 8, 16);
+    feed(s, "\r\033[K\r\033[A\033[K\r\033[32mabcdefgh\033[m");
+    row_text(s, 0, line, sizeof(line));
+    CHECK(!strcmp(line, "above"), "lost output above prompt: %s", line);
+    row_text(s, 1, line, sizeof(line));
+    CHECK(!strcmp(line, "abcdefgh"), "prompt after redraw: %s", line);
+    row_text(s, 2, line, sizeof(line));
+    CHECK(!*line, "leftover prompt: %s", line);
+    feed(s, "\r\n1234567890123456\r\nend");
+    backmux_screen_resize(s, 8, 32);
+    row_text(s, 2, line, sizeof(line));
+    CHECK(!strcmp(line, "1234567890123456"), "hard break at right edge: %s", line);
+    row_text(s, 3, line, sizeof(line));
+    CHECK(!strcmp(line, "end"), "row after hard break: %s", line);
+    backmux_screen_free(s);
+}
+
 static void test_resize_reflow(void) {
     struct backmux_screen *s = backmux_screen_new(4, 12);
     char line[128];
@@ -554,6 +583,7 @@ int main(void) {
     test_roundtrip_and_repaint();
     test_resize_and_text_ruler();
     test_resize_reflow();
+    test_readline_resize();
     test_screen_dimension_bounds();
     test_compositor_frames();
     test_compositor_cursor_visibility();

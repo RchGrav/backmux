@@ -70,8 +70,9 @@ struct VTermState
   /* Current cursor position */
   VTermPos pos;
 
-  /* Backmux patch. Difference between old and reflowed input rows. */
-  int redraw_delta, redraw_cr;
+  /* Backmux patch. Input rows drawn before a resize and where to start erasing. */
+  int redraw_rows, redraw_row, redraw_cr;
+  enum { EDGE_NONE, EDGE_CR, EDGE_CRLF } editor_edge;
   int at_phantom; /* True if we're on the "81st" phantom column to defer a wraparound */
 
   int scrollregion_top;
@@ -297,6 +298,7 @@ enum {
 void vterm_state_push_output_sprintf_CSI(VTermState *vts, const char *format, ...);
 
 void vterm_screen_free(VTermScreen *screen);
+void vterm_screen_begin_redraw(VTermScreen *screen);
 
 VTermEncoding *vterm_lookup_encoding(VTermEncodingType type, char designation);
 

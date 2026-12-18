@@ -446,3 +446,32 @@ os.write(1, ("abcdef界-end\rX\033[3G\033[2PZ\r\n"
     grep -Fxq "$text" "$TEST_ROOT/edits.out" || { cat "$TEST_ROOT/edits.out"; return 1; }
   done
 }
+
+# At exact margins Bash may send CR LF CR inside a colored prompt.
+# Exercise the live divider, the broker and the recording of that shell.
+test_colored_prompt_reflow() {
+  local b="$BACKMUX_TEST_BIN" x=50 next evt before archive
+  "$b" -dt --name view --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --name prompt bash --norc >/dev/null || return 1
+  "$b" wait view --match prompt --timeout 5000 || return 1
+  "$b" send view -k C-Space -k Enter || return 1
+  "$b" wait view --regex '[┲┱]' --timeout 5000 || return 1
+  "$b" send prompt 'PS1="\[\e[32m\]demo@laptop-work\[\e[m\]:\[\e[34m\]~/backmux-dir\[\e[m\]$ "; clear; for i in {01..19}; do echo "$i-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; done' --enter || return 1
+  "$b" wait view --match 'demo@laptop-work:~/backmux-dir$' --timeout 5000 || return 1
+  before=$("$b" peek prompt) || return 1
+  for next in 19 18 16 12 10 11 10 19 35 50; do
+    printf -v evt '\033[<0;%d;6M\033[<32;%d;6M\033[<0;%d;6m' "$x" "$next" "$next"
+    "$b" send view --text "$evt" || return 1
+    "$b" wait view --regex "^.{$((next-1))}[┲┱]" --timeout 5000 || return 1
+    "$b" wait prompt --idle 50 --timeout 5000 || return 1
+    x=$next
+  done
+  "$b" wait view --match 01-ABCDEFGHIJKLMNOPQRSTUVWXYZ --timeout 5000 || return 1
+  [ "$before" = "$("$b" peek prompt)" ] || { "$b" peek prompt >&2; return 1; }
+  "$b" send prompt -k C-d || return 1
+  "$b" wait prompt --exit --timeout 5000 >/dev/null || return 1
+  archive=$(recording_of prompt) || return 1
+  "$THST_TEXT" "$archive" --size 47x24 >"$TEST_ROOT/last-frame" || return 1
+  grep -v '^$' "$TEST_ROOT/last-frame" | tail -n +2 >"$TEST_ROOT/actual" || return 1
+  printf '%s\nexit\n' "$before" | diff -u - "$TEST_ROOT/actual" || return 1
+  "$b" end view >/dev/null 2>&1 || true
+}

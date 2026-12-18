@@ -293,7 +293,8 @@ static void set_lineinfo(VTermState *state, int row, int force, int dwl, int dhl
 static int on_text(const char bytes[], size_t len, void *user)
 {
   VTermState *state = user;
-  state->redraw_delta = state->redraw_cr = 0;
+  state->editor_edge = EDGE_NONE;
+  state->redraw_rows = state->redraw_cr = 0;
 
   VTermPos oldpos = state->pos;
 
@@ -476,8 +477,23 @@ static int on_text(const char bytes[], size_t len, void *user)
 static int on_control(unsigned char control, void *user)
 {
   VTermState *state = user;
+  /* Backmux patch. Readline can advance explicitly at the margin or
+   * just after an automatic wrap. Require the complete CR LF CR, even
+   * across PTY reads. An ordinary CR LF remains a hard break. */
+  if(control == 0x0d && state->editor_edge == EDGE_CRLF) {
+    state->lineinfo[state->pos.row].continuation = 1;
+    state->editor_edge = EDGE_NONE;
+  }
+  else if(control == 0x0a && state->editor_edge == EDGE_CR)
+    state->editor_edge = EDGE_CRLF;
+  else if(control == 0x0d && state->mode.bracketpaste && !state->mode.alt_screen &&
+          (state->pos.col == state->cols - 1 ||
+           (state->pos.col == 1 && state->lineinfo[state->pos.row].continuation)))
+    state->editor_edge = EDGE_CR;
+  else
+    state->editor_edge = EDGE_NONE;
   state->redraw_cr = control == 0x0d;
-  if(!state->redraw_cr) state->redraw_delta = 0;
+  if(!state->redraw_cr) state->redraw_rows = 0;
 
   VTermPos oldpos = state->pos;
 
@@ -994,12 +1010,13 @@ static int on_csi(const char *leader, const long args[], int argcount, const cha
 
   /* Backmux patch. Only adjust the first CR + EL of an input redraw.
    * Programs that do not redraw keep the reflowed text and cursor. */
-  if(state->redraw_delta && state->redraw_cr && command == 'K' &&
+  if(state->redraw_rows && state->redraw_cr && command == 'K' &&
      !leader_byte && !intermed_byte && CSI_ARG_OR(args[0], 0) == 0) {
-    int row = state->pos.row + state->redraw_delta;
-    if(row >= 0 && row < state->rows) state->pos.row = row;
+    vterm_screen_begin_redraw(state->vt->screen);
+    state->pos.row = state->redraw_row;
   }
-  state->redraw_delta = state->redraw_cr = 0;
+  state->editor_edge = EDGE_NONE;
+  state->redraw_rows = state->redraw_cr = 0;
 
   // Some temporaries for later code
   int count, val;
@@ -2123,6 +2140,8 @@ void vterm_state_reset(VTermState *state, int hard)
   state->mode.alt_screen      = 0;
   state->mode.origin          = 0;
   state->mode.leftrightmargin = 0;
+  state->editor_edge = EDGE_NONE;
+  state->redraw_rows = state->redraw_cr = 0;
   state->mode.bracketpaste    = 0;
   state->mode.report_focus    = 0;
 

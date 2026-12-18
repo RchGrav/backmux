@@ -19,14 +19,30 @@ static void retain_scrolled_row(VTermScreen *screen)
     int cap = need + 4 * screen->cols;
     if(cap > REFLOW_LIMIT) cap = REFLOW_LIMIT;
     ScreenCell *buf = vterm_allocator_malloc(screen->vt, sizeof(*buf) * cap);
-    memcpy(buf, screen->prefix, sizeof(*buf) * screen->prefix_len);
-    vterm_allocator_free(screen->vt, screen->prefix);
+    if(screen->prefix) {
+      memcpy(buf, screen->prefix, sizeof(*buf) * screen->prefix_len);
+      vterm_allocator_free(screen->vt, screen->prefix);
+    }
     screen->prefix = buf;
     screen->prefix_cap = cap;
   }
-  memcpy(screen->prefix + screen->prefix_len, screen->buffer, sizeof(*screen->prefix) * len);
+  if(len) memcpy(screen->prefix + screen->prefix_len, screen->buffer, sizeof(*screen->prefix) * len);
   if(!wraps) screen->prefix[need - 1] = (ScreenCell){ .ch = REFLOW_BREAK };
   screen->prefix_len = need;
+}
+
+/* The editor repaints the entire input, including any part that had
+ * scrolled above row zero. Keep completed lines above that input. */
+void vterm_screen_begin_redraw(VTermScreen *screen)
+{
+  if(!screen->prefix) screen->prefix_budget = 1;
+  if(!screen->state->lineinfo[0].continuation) return;
+  int row = screen->state->pos.row;
+  while(row > 0 && screen->state->lineinfo[row].continuation) row--;
+  if(row) return;
+  while(screen->prefix_len && screen->prefix[screen->prefix_len - 1].ch != REFLOW_BREAK)
+    screen->prefix_len--;
+  screen->state->lineinfo[0].continuation = 0;
 }
 
 static void reflow_primary(VTermScreen *screen, int rows, int cols,
@@ -44,8 +60,17 @@ static void reflow_primary(VTermScreen *screen, int rows, int cols,
   int first = cursor.row;
   while(first > 0 && lines[first].continuation) first--;
   int editor = active && screen->state->mode.bracketpaste;
-  int offset = cursor.row - first + screen->state->redraw_delta;
-  screen->state->redraw_delta = 0;
+  int offset = cursor.row - first;
+  int pending = screen->state->redraw_rows;
+  if(pending)
+    offset = pending - 1;
+  else if(editor && lines[first].continuation) {
+    int n = screen->prefix_len;
+    while(n && screen->prefix[n-1].ch != REFLOW_BREAK) n--;
+    offset += (screen->prefix_len - n + screen->cols - 1) / screen->cols;
+  }
+  screen->state->redraw_rows = 0;
+  screen->state->editor_edge = EDGE_NONE;
   screen->state->redraw_cr = 0;
 
   /* Flatten soft wraps. A hard break occupies one slot, including for
@@ -60,7 +85,13 @@ static void reflow_primary(VTermScreen *screen, int rows, int cols,
     ScreenCell *src = old + y * screen->cols;
     int wraps = y + 1 < screen->rows && lines[y + 1].continuation;
     int len = line_popcount(old, y, screen->rows, screen->cols);
-    if(wraps) {
+    if(wraps && editor && y >= first && y < cursor.row) {
+      /* Readline counts the explicit advance immediately following a
+       * wrap as part of the same row. Leave erased padding out of input. */
+      if(!pending && len == 1 && lines[y].continuation && screen->cols > 2)
+        offset--;
+    }
+    else if(wraps) {
       len = screen->cols;
       if(len > 1 && !src[len-1].ch && src[len+1].ch == UINT32_MAX)
         len--;
@@ -96,15 +127,19 @@ static void reflow_primary(VTermScreen *screen, int rows, int cols,
   }
   starts[count] = used;
   int top = count > rows ? count - rows : 0;
+  int clipped = 0;
+  if(top > caret_row) top = caret_row;
   if(editor) {
     int start = caret_row;
     while(start > 0 && text[starts[start]-1].ch != REFLOW_BREAK) start--;
-    int repaint = start + offset;
+    /* Keep the first input row visible when the old layout was taller
+     * than this pane. Cursor-up commands stop at the top margin. */
+    int repaint = start + (offset < rows ? offset : rows - 1);
     if(repaint >= top + rows) top = repaint - rows + 1;
-    if(repaint >= top && repaint < caret_row + rows)
-      screen->state->redraw_delta = repaint - caret_row;
+    if(top > start) clipped = top - start;
+    screen->state->redraw_row = repaint - top + clipped;
+    screen->state->redraw_rows = offset + 1;
   }
-  if(top > caret_row) top = caret_row;
   int hidden = starts[top];
   if(hidden > REFLOW_LIMIT) hidden = REFLOW_LIMIT;
   discard_prefix(screen);
@@ -112,7 +147,7 @@ static void reflow_primary(VTermScreen *screen, int rows, int cols,
     screen->prefix = vterm_allocator_malloc(vt, sizeof(*text) * hidden);
     memcpy(screen->prefix, text + starts[top] - hidden, sizeof(*text) * hidden);
     screen->prefix_len = screen->prefix_cap = hidden;
-    screen->prefix_budget = rows;
+    screen->prefix_budget = rows + clipped;
   }
 
   ScreenCell *out = alloc_buffer(screen, rows, cols);
