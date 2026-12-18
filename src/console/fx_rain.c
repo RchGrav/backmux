@@ -47,6 +47,7 @@ void fx_rain_step(struct fx *f, struct fx_rain *rain, float density, float wind,
         float prev = d->y;
         fx_fall(d, wind);
         if (d->x < 0 || d->x >= width) d->x -= floorf(d->x / width) * width;
+        if (d->x >= width) d->x = 0;
         int x = fx_floor(d->x), row = fx_floor(d->y / 4);
         if (row < 0) continue;
         int target = f->rows - 1;
@@ -56,8 +57,16 @@ void fx_rain_step(struct fx *f, struct fx_rain *rain, float density, float wind,
                 // A missed drop passes behind the glyph. Test its top edge once.
                 d->behind = 6;
                 if (!row || solid[i / 2 - f->cols]) continue;
-                if (solid[i / 2] != 2 &&
-                    (d->layer != 2 || prev >= row * 4 || fx_randf(f) >= 0.60f)) continue;
+                // Foreground drops always land. More distant drops can
+                // fall behind one branch and catch the next exposed edge.
+                if (solid[i / 2] != 2) {
+                    if (prev >= row * 4) continue;
+                    if (!d->layer && !d->passed) {
+                        d->passed = true;
+                        continue;
+                    }
+                    if (d->layer < 2 && fx_randf(f) >= 0.65f) continue;
+                }
                 target = row - 1;
             } else {
                 if (d->layer != 2 && water->cover[i / 2] < 128) continue;

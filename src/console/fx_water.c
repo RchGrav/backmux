@@ -146,9 +146,11 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
     int pw = (f->cols + 1) / 2;
 
     for (int y = 0; y < f->rows; y++) {
+        float remainder = 0;
         for (int c = 0; c < f->cols; c++) {
             size_t i = (size_t)y * f->cols + c;
             uint8_t cov = water->cover[i];
+            if (!cov) remainder = 0;
             // Clear the sky layer's stray dots behind the island. The
             // original program glyph and the cursor remain in front.
             if (f->ops == &fx_ocean_ops && water->fx_dots[i] && !fx_has_text(&in->cells[i]) &&
@@ -197,6 +199,7 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
             // on the color of the water. Leave the basin surface alone.
             bool film = !under && y + 1 < f->rows && f->ops != &fx_ocean_ops &&
                         (fx_has_text(&in->cells[i + f->cols]) || water->cover[i + f->cols] < 32);
+            if (!film) remainder = 0;
             if (film) fill *= fx_smoothstep(2.5f, 4.f, fminf(depth[0], depth[1]));
             else if (cov < 220 && !under && !has_text) fill *= 0.62f;
             if (under && sub < 20 && water->sub_depth && c > 0 && c + 1 < f->cols) {
@@ -234,15 +237,13 @@ void fx_water_paint(const struct fx *f, const struct bm_water *water, struct fx_
 
             int a = fx_round(depth[0]), b = fx_round(depth[1]);
             if (film) {
-                // Round the volume once. Two half-drops make one dot.
-                int total = fx_round(depth[0] + depth[1]);
-                if (a + b < total) {
-                    if (depth[0] - a > depth[1] - b) a++;
-                    else b++;
-                } else if (a + b > total) {
-                    if (a - depth[0] > b - depth[1]) a--;
-                    else b--;
-                }
+                // Carry sub-dot water along the ledge. One drop spread
+                // over several letters still paints a single dot.
+                float left = remainder + depth[0];
+                a = fx_floor(left + 0.5f);
+                float right = left - a + depth[1];
+                b = fx_floor(right + 0.5f);
+                remainder = right - b;
             }
             if (!(a || b)) continue;
 

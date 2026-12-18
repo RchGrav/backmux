@@ -327,7 +327,38 @@ static void drop_accelerates_and_responds_to_wind(void) {
     assert(d.vy > 2.5f && d.vx < 0);
 }
 
+static void rain_on_tree_branches(void) {
+    struct backmux_cell cells[W * H];
+    struct backmux_snapshot in = {.rows=H, .cols=W, .cells=cells}, out;
+    for (int i=0; i<W*H; i++) cells[i]=(struct backmux_cell){.width=1,.ch=' '};
+    for (int r=4; r<=12; r+=4) {
+        for (int x=6; x<16; x++) cells[r*W+x].ch=0x2500;
+        for (int x=17; x<29; x++) cells[r*W+x].ch='x';
+    }
+    struct fx *f = start(FX_STORM);
+    fx_set_rain(f, bm_rain_index("heavy"));
+    int branch=0, word=0, lower=0;
+    for (int t=0; t<=540; t+=2) {
+        assert(!fx_draw(f, &in, NULL, &out, t*FX_STEP_MS));
+        assert(out.cells[4*W+6].ch == 0x2500 && out.cells[4*W+17].ch == 'x');
+        free(out.cells);
+        const float *water=fx_storm_depth(f,H,W);
+        if (!water) continue;
+        float caught=0, held=0, below=0;
+        for (int x=12; x<32; x++) caught += water[6*W+x];
+        for (int x=34; x<58; x++) held += water[6*W+x];
+        for (int x=12; x<58; x++) below += water[14*W+x];
+        branch += caught >= 2;
+        word += held >= 2;
+        lower += below >= 2;
+    }
+    assert(branch > 30 && word > 30 && lower > 10);
+    assert(fabs(fx_test_balance(f)) < 0.001);
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
+    rain_on_tree_branches();
     thin_water_on_letters();
     drop_accelerates_and_responds_to_wind();
     pan_behind_text();

@@ -5,6 +5,7 @@
 struct fx_drop {
     float x, y, vx, vy, terminal, behind;
     uint8_t layer;
+    bool passed;
 };
 
 struct fx_rain {

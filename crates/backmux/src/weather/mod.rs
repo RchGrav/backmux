@@ -417,14 +417,14 @@ impl Pool {
                     let age = self.wet_steps.get((h - 2 - y) * w + from - base).copied().unwrap_or(0);
                     // On a letter, a thin film flows downhill without
                     // bouncing back and forth across the entire word.
-                    if solid[(from + w) / 2] == 1 && solid[(to + w) / 2] == 1
+                    if matches!(solid[(from + w) / 2], 1 | 4) && matches!(solid[(to + w) / 2], 1 | 4)
                         && age < 64 && a.max(b) < 2.5
                     {
                         let cap = 0.18 * (a + b).min(1.);
                         flow = (0.65 * self.flux[i] + 0.14 * pressure)
                             .clamp(-cap.min(b), cap.min(a));
                     }
-                    if solid[(from + w) / 2] == 1 && solid[(to + w) / 2] == 0 {
+                    if matches!(solid[(from + w) / 2], 1 | 4) && solid[(to + w) / 2] == 0 {
                         if age < 64 {
                             let excess = (self.depth[from] - 1.).max(0.);
                             flow = flow.clamp(-excess, excess);
