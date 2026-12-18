@@ -181,6 +181,28 @@ static void atmosphere_and_effects(struct backmux_snapshot in) {
     }
 }
 
+static void typing_across_rules(struct backmux_snapshot in) {
+    struct fx *f = fx_new(FX_RIPPLE, 9);
+    fx_start(f, 0);
+    fx_set_theme(f, (uint8_t[]){210, 215, 220}, (uint8_t[]){30, 35, 40});
+    for (int x = 0; x < COLS; x++) {
+        in.cells[2 * COLS + x].ch = 0x2500;
+        in.cells[9 * COLS + x].attrs = BACKMUX_ATTR_REVERSE;
+    }
+    free(draw(f, in, 0).cells);
+    fx_key(f, 6, COLS / 2);
+    bool above = false, below = false;
+    for (int t = 1; t <= 24; t++) {
+        struct backmux_snapshot out = draw(f, in, t);
+        above |= !(out.cells[COLS / 2].flags & BACKMUX_CELL_BG_DEFAULT);
+        below |= !(out.cells[11 * COLS + COLS / 2].flags & BACKMUX_CELL_BG_DEFAULT);
+        assert(out.cells[2 * COLS + COLS / 2].ch == 0x2500);
+        free(out.cells);
+    }
+    assert(above && below);
+    fx_free(f);
+}
+
 void test_storm_water(void) {
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)
@@ -202,4 +224,5 @@ void test_storm_water(void) {
     full_pool(in);
     assert(cells[9 * COLS + 21].attrs == BACKMUX_ATTR_REVERSE);
     assert(cells[9 * COLS + 20].flags & BACKMUX_CELL_BG_DEFAULT);
+    typing_across_rules(in);
 }

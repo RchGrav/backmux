@@ -2,8 +2,7 @@
  * drops a pebble where it was typed.
  *
  * Rings disperse into concentric capillary-gravity wave packets, cross and
- * interfere, reflect and diffract off solid reversed/box-border obstacles
- * as well as screen edges, and fade with specular Fresnel glints. */
+ * interfere, reflect off the screen edges and fade with specular Fresnel glints. */
 #include "fx_internal.h"
 #include <math.h>
 #include <stdlib.h>
@@ -66,11 +65,6 @@ static void ripple_end(struct fx *f) {
     fx_set_phase(f, s->moving ? FX_ENDING : FX_OFF);
 }
 
-static bool cell_blocks_ripple(const struct backmux_cell *c) {
-    if (c->attrs & BACKMUX_ATTR_REVERSE) return true;
-    return c->ch >= 0x2500u && c->ch <= 0x259Fu;
-}
-
 static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
     struct ripple *s = f->st;
     if (in->rows * 2 != s->h || in->cols != s->w) {
@@ -81,15 +75,8 @@ static void ripple_step(struct fx *f, const struct backmux_snapshot *in) {
         if (f->phase == FX_ENDING) fx_set_phase(f, FX_OFF);
         return;
     }
-    /* Reflect waves off reversed blocks and box-drawing borders. */
-    size_t n = (size_t)in->rows * in->cols;
-    uint8_t stack_mask[4096] = {0};
-    uint8_t *mask = n <= sizeof(stack_mask) ? stack_mask : calloc(n ? n : 1, 1);
-    if (mask) {
-        for (size_t i = 0; i < n; i++) mask[i] = cell_blocks_ripple(&in->cells[i]) ? 2 : 0;
-    }
-    fx_rings_step(s, mask, in->cols, f->level);
-    if (mask && mask != stack_mask) free(mask);
+    /* Typing disturbs the whole screen. Only storm supplies a basin mask. */
+    fx_rings_step(s, NULL, in->cols, f->level);
 }
 
 void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level) {
@@ -103,7 +90,6 @@ void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level
                 s->was[i] = 0.0f;
                 continue;
             }
-            float c = s->now[i];
             float n1 = s->now[i - 1] + s->now[i + 1] + s->now[i - (size_t)w] + s->now[i + (size_t)w];
             /* Capillary surface-tension dispersion via diagonal / second-ring curvature. */
             float diag = s->now[i - (size_t)w - 1] + s->now[i - (size_t)w + 1] +
@@ -113,7 +99,7 @@ void fx_rings_step(struct ripple *s, const uint8_t *solid, int cols, float level
                              ? 0.014f * (s->now[i - 2] + s->now[i + 2] + s->now[i - 2 * (size_t)w] +
                                          s->now[i + 2 * (size_t)w] - n1)
                              : 0.0f;
-            float v = (lap + disp - 0.0f * c) - s->was[i];
+            float v = lap + disp - s->was[i];
             s->was[i] = v * damping;
             most = fx_max(fabsf(s->was[i]), most);
         }

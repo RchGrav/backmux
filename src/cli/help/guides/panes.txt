@@ -221,7 +221,8 @@ Click < or > to change the preview. Click its name to play it.
 The narrowest menus label Screen effect as Screen and Preview as Play.
 
 The screen effect spans all panes in this zone. It stays visible when
-you change focus or select text. Water flow controls where water goes.
+you change focus or select text. Typing ripples cross text and dividers.
+Water flow controls where storm water goes.
 
 Rain varies in intensity. Only splashing drops add water. Text and
 reversed spaces hold water, snow and sand. Drag a divider to make waves.
