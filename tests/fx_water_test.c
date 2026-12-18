@@ -2,9 +2,11 @@
  * drains, and weather atmosphere / wildlife checks. */
 #include "fx.h"
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
+float fx_test_ripple_height(const struct fx *, int row, int col);
 void fx_test_fill(struct fx *, float);
 
 enum { COLS = 40, ROWS = 12 };
@@ -181,7 +183,49 @@ static void atmosphere_and_effects(struct backmux_snapshot in) {
     }
 }
 
+/* Compare the first wave across one row with the same key in open space. */
+static float typing_peak(uint32_t glyph, bool reversed, int direction) {
+    enum { W = 81, H = 35, X = W / 2, BAR = H / 2 };
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = calloc(W * H, sizeof(*in.cells))};
+    assert(in.cells);
+    for (int i = 0; i < W * H; i++)
+        in.cells[i] = (struct backmux_cell){.width = 1, .ch = i / W == BAR ? glyph : ' ',
+                                           .attrs = i / W == BAR && reversed ? BACKMUX_ATTR_REVERSE : 0};
+    struct fx *f = fx_new(FX_RIPPLE, 7);
+    fx_start(f, 0);
+    free(draw(f, in, 0).cells);
+    fx_key(f, BAR - direction * 5, X);
+    float peak = 0;
+    bool visible = false;
+    int target = BAR + direction * 5;
+    for (int tick = 1; tick <= 44; tick++) {
+        struct backmux_snapshot out = draw(f, in, tick);
+        peak = fmaxf(peak, fabsf(fx_test_ripple_height(f, target, X)));
+        visible |= memcmp(out.cells[target * W + X].bg, in.cells[target * W + X].bg, 3) != 0;
+        assert(out.cells[BAR * W + X].ch == glyph);
+        free(out.cells);
+    }
+    if (peak > 0) assert(visible);
+    free(in.cells);
+    fx_free(f);
+    return peak;
+}
+
+static void typing_bars(void) {
+    for (int dir = -1; dir <= 1; dir += 2) {
+        float open = typing_peak(' ', false, dir);
+        assert(open > 0);
+        uint32_t bars[] = {0x2500, 0x2501, 0x254c, 0x2550, 0x2588, ' '};
+        for (size_t i = 0; i < sizeof(bars) / sizeof(bars[0]); i++) {
+            float ratio = typing_peak(bars[i], bars[i] == ' ', dir) / open;
+            assert(ratio >= 0.4f && ratio <= 0.6f);
+        }
+        assert(typing_peak(0x2502, false, dir) == 0);
+    }
+}
+
 void test_storm_water(void) {
+    typing_bars();
     struct backmux_cell cells[ROWS * COLS];
     for (int i = 0; i < ROWS * COLS; i++)
         cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_BG_DEFAULT};
