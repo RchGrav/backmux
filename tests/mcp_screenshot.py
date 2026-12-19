@@ -51,6 +51,36 @@ def check(target, cursor=False):
         assert marked(cx, y + 16) == bare(cx, y + 16)
 
 
+def check_ruler_labels():
+    # At columns 29 and 32 both labels displace the regular 30 label.
+    # Compare each digit with its unobstructed shape on a cursor-only ruler.
+    red, cyan = (255, 59, 48), (0, 229, 255)
+
+    def label(pixel, col, color):
+        center = 68 + col * 16 + 8
+        assert pixel(center, 44) == color, f"Misplaced tick at column {col}"
+        ink = [(x, y) for x in range(center - 64, min(center + 64, 68 + 80 * 16), 2)
+               for y in range(2, 32, 2) if pixel(x, y) == color]
+        assert ink, f"Missing column {col}"
+        start = min(x for x, _ in ink)
+        return [(x - start, y) for x, y in ink]
+
+    columns = (29, 32, 78, 79)
+    reference = {}
+    for col in columns:
+        target = f"col{col}"
+        cli("-dt", "--name", target, "--size", "80", "24", "--", "sh", "-c",
+            rf"stty raw -echo; printf '\033[?1003h\033[?1006hready\033[5;{col + 1}H'; exec cat >/dev/null")
+        cli("wait", target, "--match", "ready", "--timeout", "5s")
+        reference[col] = label(pixel_reader(capture(target)), col, red)
+    for mouse, cursor in [(29, 32), (32, 29), (78, 79), (79, 78)]:
+        target = f"col{cursor}"
+        cli("send", target, "--mouse", f"move,{mouse},4")
+        pixel = pixel_reader(capture(target))
+        assert label(pixel, mouse, cyan) == reference[mouse], f"Clipped mouse label {mouse}"
+        assert label(pixel, cursor, red) == reference[cursor], f"Clipped cursor label {cursor}"
+
+
 def check_agent(target):
     png = capture(target)
     text = subprocess.check_output([binary, "screenshot", target, "--text"], text=True)
@@ -91,6 +121,7 @@ cli("wait", "editor", "--match", "agents", "--timeout", "5s")
 cli("send", "editor", "--mouse", "move,29,4")
 check("editor", cursor=True)
 check_agent("editor")
+check_ruler_labels()
 cli("-dt", "--name", "host", "--size", "80", "24", "--", binary, "shell", "--name", "inner", "/bin/sh")
 cli("wait", "host", "--match", "inner", "--timeout", "5s")
 cli("send", "--mux", "--mouse", "move,29,4")

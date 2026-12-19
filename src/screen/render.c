@@ -3,6 +3,7 @@
 
 #include "font_data.h"
 #include "render_png.h"
+#include "render_ruler.h"
 
 /* Snapshot -> PNG. A framebuffer of 8x16-pixel cells (times scale), an
  * optional coordinate ruler around it, a cursor ring and a mouse reticle on
@@ -416,15 +417,6 @@ static void draw_reticle(struct fb *fb, int x, int y, int cw, int ch, int s, rgb
     fill_alpha(fb, x + cw + s, y + ch / 2 - s / 2, arm, s, c, 0.5);
 }
 
-static int digits_of(int n) {
-    int d = 1;
-    while (n >= 10) {
-        n /= 10;
-        d++;
-    }
-    return d;
-}
-
 /* Top: labels every 10 columns above a white rule with ┬ ticks (long at 10s,
  * medium at 5s). Left: every row number beside a rule with ├ ticks. The
  * cursor's column and row are marked in red, the last mouse event in cyan.
@@ -438,14 +430,22 @@ static void draw_ruler(struct fb *fb, const struct backmux_snapshot *snap, int l
     int axis_y = bt - tick - s, axis_x = bl - tick - s;
     fill(fb, lm, axis_y, snap->cols * cw, s, RULER_FG);
     fill(fb, axis_x, tm, s, snap->rows * ch, RULER_FG);
+    struct ruler_label cursor = ruler_label_at(snap->cursor_col, snap->cols, lm, fb->w, cw);
+    struct ruler_label pointer = {0};
+    if (mouse) {
+        pointer = ruler_label_at(snap->meta.mouse_col, snap->cols, lm, fb->w, cw);
+        separate_ruler_labels(&pointer, &cursor, lm, fb->w);
+    }
     char num[16];
     for (int c = 0; c < snap->cols; c++) {
         int len = c % 10 == 0 ? tick : c % 5 == 0 ? tick * 3 / 4 : tick / 2;
         int tx = lm + c * cw + cw / 2 - s / 2;
         fill(fb, tx, axis_y, s, len + s, RULER_FG);
         if (c % 10 == 0) {
+            int x = lm + c * cw, width = digits_of(c) * cw;
+            if (ruler_label_overlaps(cursor, x, width, s) || ruler_label_overlaps(pointer, x, width, s)) continue;
             snprintf(num, sizeof(num), "%d", c);
-            draw_text(fb, lm + c * cw, axis_y - ch, s, num, RULER_FG);
+            draw_text(fb, x, axis_y - ch, s, num, RULER_FG);
         }
     }
     for (int r = 0; r < snap->rows; r++) {
@@ -455,37 +455,21 @@ static void draw_ruler(struct fb *fb, const struct backmux_snapshot *snap, int l
         snprintf(num, sizeof(num), "%d", r);
         draw_text(fb, axis_x - s - (int)strlen(num) * cw, tm + r * ch, s, num, RULER_FG);
     }
-    struct {
-        bool on;
-        int row, col;
-        rgb c;
-    } marks[2] = {
-        {mouse, snap->meta.mouse_row, snap->meta.mouse_col, MOUSE_MARK},
-        {true, snap->cursor_row, snap->cursor_col, CURSOR_MARK},
-    };
-    for (int m = 0; m < 2; m++) {
-        if (!marks[m].on) continue;
-        rgb c = marks[m].c;
-        int col = marks[m].col < snap->cols ? marks[m].col : snap->cols - 1;
-        int row = marks[m].row < snap->rows ? marks[m].row : snap->rows - 1;
-        int tx = lm + col * cw + cw / 2 - s;
+    for (int m = mouse ? 0 : 1; m < 2; m++) {
+        struct ruler_label label = m ? cursor : pointer;
+        rgb c = m ? CURSOR_MARK : MOUSE_MARK;
+        int row = m ? snap->cursor_row : snap->meta.mouse_row;
+        if (row >= snap->rows) row = snap->rows - 1;
+        int tx = lm + label.col * cw + cw / 2 - s;
         fill(fb, tx, axis_y - s, 2 * s, tick + 2 * s, c);
-        snprintf(num, sizeof(num), "%d", col);
-        int lw = (int)strlen(num) * cw;
-        int lx = lm + col * cw + cw / 2 - lw / 2;
-        if (lx < lm) lx = lm;
-        if (lx + lw > fb->w) lx = fb->w - lw;
-        /* A marker label wins: erase any regular label it would collide with. */
-        for (int k = 0; k < snap->cols; k += 10) {
-            int kx = lm + k * cw, kw = digits_of(k) * cw;
-            if (kx < lx + lw + s && kx + kw > lx - s) fill(fb, kx, axis_y - ch, kw, ch - s, RULER_BG);
+        if (label.width) {
+            snprintf(num, sizeof(num), "%d", label.col);
+            draw_text(fb, label.x, axis_y - ch, s, num, c);
         }
-        fill(fb, lx - s, axis_y - ch, lw + 2 * s, ch - s, RULER_BG);
-        draw_text(fb, lx, axis_y - ch, s, num, c);
         int ty = tm + row * ch + ch / 2 - s;
         fill(fb, axis_x - s, ty, tick + 2 * s, 2 * s, c);
         snprintf(num, sizeof(num), "%d", row);
-        lw = (int)strlen(num) * cw;
+        int lw = (int)strlen(num) * cw;
         fill(fb, 0, tm + row * ch, axis_x - s, ch, RULER_BG);
         draw_text(fb, axis_x - s - lw, tm + row * ch, s, num, c);
     }
