@@ -12,6 +12,8 @@ const ACTION: &str = "message.received";
 pub enum MessageStatus {
     Queued,
     Sending,
+    Acknowledged,
+    Failed,
     /// A history entry may contain a rejection or delivery failure.
     Recorded,
 }
@@ -22,6 +24,8 @@ pub struct ReceivedMessage {
     pub from: Option<String>,
     pub timestamp: i64,
     pub status: MessageStatus,
+    /// The receiving agent requested this message by ID through Backmux.
+    pub fetched: bool,
     #[serde(flatten)]
     pub content: MessageContent,
 }

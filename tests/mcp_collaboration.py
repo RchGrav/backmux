@@ -68,7 +68,7 @@ def messages(client, broker):
     row = listed["data"]["messages"][0]
     assert row["id"] == sent["id"] and row["timestamp"] > 0, row
     assert row["preview"] == "--as line two 🚀  " and not row["truncated"], row
-    assert row["status"] in ("recorded", "queued", "sending") and "text" not in row, row
+    assert row["status"] in ("acknowledged", "queued", "sending") and not row["fetched"] and "text" not in row, row
     inbox = row["from"]
     assert inbox and inbox == sent["reply_inbox"], sent
     accepted = client.action("message.send", target=inbox, text="z" * 65536)
@@ -139,7 +139,7 @@ def stopped_history(client, broker):
             detail = client.action("message.received", target=broker, id=entry["id"])["data"]
             assert secret not in json.dumps(detail) and secret not in json.dumps(data)
             assert detail["message"]["text"] == text.replace(secret, "[secret:history-key]"), detail
-            assert data["messages"][0]["status"] == "recorded", data
+            assert data["messages"][0]["status"] == "acknowledged", data
         finally:
             signal.alarm(0)
             queue.unlink()

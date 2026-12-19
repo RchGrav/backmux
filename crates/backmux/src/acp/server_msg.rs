@@ -285,6 +285,7 @@ impl BrokerState {
                 entry.from.as_deref(),
                 &body,
                 Some(&key),
+                false,
             ) {
                 eprintln!("backmux: warning: failed to append too-large message to .msgs: {e}");
             }
@@ -430,6 +431,7 @@ impl BrokerState {
             msg.from.as_deref(),
             &body,
             Some(&key),
+            agent_error.is_none(),
         ) {
             eprintln!("backmux: warning: failed to append to .msgs history: {e}");
         }

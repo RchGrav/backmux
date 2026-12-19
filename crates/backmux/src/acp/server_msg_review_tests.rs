@@ -419,6 +419,7 @@ fn msgs_index_loaded_once_at_startup_and_never_reread_per_message() {
         Some("op"),
         "prior-delivered",
         Some(prior_key),
+        true,
     )
     .unwrap();
     let mp = msgs_history_path(&store, "ro1").unwrap();
@@ -473,7 +474,7 @@ fn msgs_index_loaded_once_at_startup_and_never_reread_per_message() {
     let _ = agent.join();
 
     // Offline enqueue also scans `.msgs` at most once per invocation.
-    append_msgs_history(&store, "ro2", "dd22ee", now_ms() / 1000, false, Some("op"), "old", None)
+    append_msgs_history(&store, "ro2", "dd22ee", now_ms() / 1000, false, Some("op"), "old", None, true)
         .unwrap();
     let mp2 = msgs_history_path(&store, "ro2").unwrap();
     assert_eq!(msgs_read_count_for(&mp2), 0);

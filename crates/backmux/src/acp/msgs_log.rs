@@ -3,7 +3,7 @@
 //! Delivered messages are appended in Backmux's standard format:
 //!   `<6-hex-id> <unix_secs> <from_call> <sender_or_dash> <hextext>\n`
 //! Followed (for ACP broker messages) by a metadata comment line:
-//!   `#key - <32-hex-key> <6-hex-id>\n`
+//!   `#key - <32-hex-key> <6-hex-id> [acknowledged|failed]\n`
 //! C readers (`acp_msg.c`, `help_reader.c`) parse with `%7s %lld %d %77s`,
 //! which cleanly skips `#key - ...` because `-` fails `%lld`.
 
@@ -165,6 +165,7 @@ pub fn append_msgs_history(
     sender: Option<&str>,
     text: &str,
     idempotency_key: Option<&str>,
+    acknowledged: bool,
 ) -> Result<(), AcpError> {
     let path = msgs_history_path(store_dir, broker_id)?;
     if let Some(parent) = path.parent() {
@@ -185,7 +186,8 @@ pub fn append_msgs_history(
     }
     line.push('\n');
     if let Some(k) = idempotency_key.filter(|k| !k.is_empty()) {
-        line.push_str(&format!("#key - {k} {msg_id}\n"));
+        let outcome = if acknowledged { "acknowledged" } else { "failed" };
+        line.push_str(&format!("#key - {k} {msg_id} {outcome}\n"));
     }
     let mut file = OpenOptions::new()
         .create(true)

@@ -25,7 +25,12 @@ def harness(log):
             text = params["prompt"][0]["text"]
             if text.endswith("discover"):
                 mcp.request("tools/list")
+                prior = params["_meta"]["backmux"]["msg"]["id"]
             elif text.endswith("disconnect"):
+                # Listing messages and an unrelated process reading the body
+                # do not establish retrieval by this agent.
+                assert "discover" in cli("msg", "--received")
+                assert "acknowledged" in cli("msg", "--received", prior)
                 mcp.close()
                 # A general server in the same process tree has no session binding.
                 mcp = Client("--control")
@@ -75,7 +80,13 @@ try:
     caller = deliver(1, "discover", False)
     assert caller["participant"]["process"] == broker, caller
     assert caller["mcp"] == check(True, True), caller
+    first = observer.action("message.received", target=broker)["data"]["messages"][0]
+    observed = observer.action("message.received", target=broker, id=first["id"])["data"]["message"]
+    assert not observed["fetched"], observed
     general = deliver(2, "disconnect", True)
+    fetched = observer.action("message.received", target=broker, id=first["id"])["data"]["message"]
+    assert fetched["status"] == "acknowledged" and fetched["fetched"], fetched
+    assert "fetched: yes" in cli("msg", broker, "--received", first["id"])
     assert general["mcp"] == check(False, False), general
     # A matching --session label from a process outside the harness cannot register.
     other = Client("--session", broker)

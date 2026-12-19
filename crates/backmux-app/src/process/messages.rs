@@ -12,6 +12,7 @@ struct Row {
     rendered_length: usize,
     timestamp: i64,
     truncated: bool,
+    fetched: bool,
 }
 
 extern "C" {
@@ -48,7 +49,10 @@ unsafe extern "C" fn emit(context: *mut c_void, row: *const Row) -> c_int {
             id: field(row.id).ok_or(io::ErrorKind::InvalidData)?,
             from: field(row.sender).filter(|s| !s.is_empty()),
             timestamp: row.timestamp,
+            fetched: row.fetched,
             status: match field(row.status).as_deref() {
+                Some("acknowledged") => MessageStatus::Acknowledged,
+                Some("failed") => MessageStatus::Failed,
                 None => MessageStatus::Recorded,
                 Some("queued") => MessageStatus::Queued,
                 Some("sending") => MessageStatus::Sending,

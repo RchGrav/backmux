@@ -38,8 +38,18 @@ struct bm_message_row {
     const char *id, *sender, *status, *text, *rendered;
     size_t length, rendered_length;
     int64_t timestamp;
-    bool truncated;
+    bool truncated, fetched;
 };
+
+/* Load the ACP receipt index for this read. The caller owns the returned
+ * handle until free. All strings are borrowed for the duration of the call.
+ * Status names are static. A null status keeps the original queue state. */
+struct bm_receipts;
+struct bm_receipts *bm_receipts_open(const char *store, const char *broker);
+void bm_receipts_free(struct bm_receipts *receipts);
+const char *bm_receipt_status(const struct bm_receipts *receipts, const char *id,
+                              int64_t timestamp, bool *fetched);
+bool bm_receipt_fetch(const struct bm_receipts *receipts, const char *id, int64_t timestamp);
 typedef int (*bm_message_emit)(void *, const struct bm_message_row *);
 int bm_process_messages(const struct bm_process_snapshot *snapshot, const char *user_dir,
                         const char *want, bm_message_emit emit, void *context);

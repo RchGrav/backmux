@@ -15,6 +15,7 @@ mod fill;
 mod help;
 mod identity;
 mod message;
+mod receipts;
 #[cfg(not(test))]
 mod launch;
 #[cfg(not(test))]

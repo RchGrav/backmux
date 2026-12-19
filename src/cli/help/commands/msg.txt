@@ -62,6 +62,12 @@ RECEIVED-MESSAGE HISTORY
                    messages are also listed and marked queued. Use inbox to
                    read an outside sender's messages.
 
+For a Backmux agent, acknowledged means the adapter answered the request.
+Failed means the message was refused or could not be delivered. The fetched
+marker records a separate action. A process under the receiving agent read
+the full message by ID. Listing previews or inspecting another agent's
+history does not count. These events cannot prove a model read the text.
+
 Backmux masks active vault values of at least eight bytes in displayed
 message bodies. Recipients receive the text you send.
 

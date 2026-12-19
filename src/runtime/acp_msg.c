@@ -171,6 +171,9 @@ int backmux_acp_msg_deliver(const struct backmux_store *target_store,
 }
 
 struct msg_print_ctx {
+    struct bm_receipts *receipts;
+    int64_t timestamp;
+    bool fetched;
     const char *want;
     struct backmux_secret_masker *masker;
     bool found;
@@ -207,12 +210,18 @@ static void print_entry(void *vctx,
     char at[32] = "?";
     if (localtime_r(&tt, &tmv)) strftime(at, sizeof(at), "%Y-%m-%d %H:%M:%S", &tmv);
     const char *who = (from && *from) ? from : "-";
+    if (c->receipts) {
+        const char *outcome = bm_receipt_status(c->receipts, id, ts_secs, &c->fetched);
+        if (!status) status = outcome;
+    }
+    c->timestamp = ts_secs;
+    const char *receipt = c->fetched ? " [fetched]" : "";
     const char *st = (status && *status) ? status : "queued";
     char preview[64], *rendered = NULL;
     size_t size = 0;
     struct bm_message_row row = {
         .id = id, .sender = from, .timestamp = ts_secs, .status = status,
-        .text = disp, .length = disp_len,
+        .text = disp, .length = disp_len, .fetched = c->fetched,
     };
     FILE *out = c->emit ? open_memstream(&rendered, &size) : stdout;
     if (!out) {
@@ -222,6 +231,7 @@ static void print_entry(void *vctx,
     if (c->want) {
         fprintf(out, "id:   %s\nfrom: %s\nat:   %s\n",
                id, (from && *from) ? from : "(sender not recorded)", at);
+        if (c->fetched) fputs("fetched: yes\n", out);
         if (!status) fputc('\n', out);
         else if (error_msg && *error_msg) fprintf(out, "status: %s (%s)\n\n", st, error_msg);
         else fprintf(out, "status: %s\n\n", st);
@@ -239,11 +249,11 @@ static void print_entry(void *vctx,
         row.length = n;
         row.truncated = n < disp_len;
         if (!status) {
-            fprintf(out, "%s  %s  %-20s %s%s\n", id, at, who, preview, disp_len > n ? "..." : "");
+            fprintf(out, "%s  %s  %-20s%s %s%s\n", id, at, who, receipt, preview, disp_len > n ? "..." : "");
         } else if (error_msg && *error_msg) {
             fprintf(out, "%s  %s  %-20s [%s: %s] %s%s\n", id, at, who, st, error_msg, preview, disp_len > 60 ? "..." : "");
         } else {
-            fprintf(out, "%s  %s  %-20s [%s] %s%s\n", id, at, who, st, preview, disp_len > 60 ? "..." : "");
+            fprintf(out, "%s  %s  %-20s [%s]%s %s%s\n", id, at, who, st, receipt, preview, disp_len > 60 ? "..." : "");
         }
     }
     if (c->emit) {
@@ -332,6 +342,7 @@ static int read_history(const struct backmux_store *target_store,
     struct backmux_secret_masker *masker = backmux_secret_masker_open(user_store, &mask_err);
     if (mask_err) return EIO;
     struct msg_print_ctx ctx = {.want = want, .masker = masker, .emit = emit, .context = context};
+    if (backmux_record_is_acp_broker(r)) ctx.receipts = bm_receipts_open(target_store->base, r->id);
     int rc = delivered_messages(r, target_label, &ctx);
     if (!rc && !ctx.failed && backmux_record_is_acp_broker(r) && (!want || !ctx.found)) {
         char err[256] = {0};
@@ -342,6 +353,14 @@ static int read_history(const struct backmux_store *target_store,
         }
     }
     backmux_secret_masker_close(masker);
+    if (ctx.receipts && !rc && !ctx.failed && ctx.found && want && !ctx.fetched &&
+        (emit || fflush(stdout) == 0)) {
+        char caller[ID_STR_LEN], execution[33];
+        if (bm_caller_record(target_store->base, caller, sizeof(caller), execution) == 0 &&
+            !strcmp(caller, r->id) && !bm_receipt_fetch(ctx.receipts, want, ctx.timestamp))
+            fputs("backmux: could not record message retrieval\n", stderr);
+    }
+    bm_receipts_free(ctx.receipts);
     if (ctx.failed) {
         if (!emit) fputs("backmux: cannot mask the received messages\n", stderr);
         return ctx.failed;
