@@ -112,7 +112,8 @@ impl Live {
         self.check(c)?;
         workspace::validate(c.project, &self.claim.workspace)?;
         skills::deploy(&self.claim.workspace, &c.skills)?;
-        let receipt = call(&mut self.host, "agent.start", self.claim.plan.clone())?;
+        let plan = serde_json::from_value(self.claim.plan.clone()).map_err(error)?;
+        let receipt = json!(self.host.launch_session(plan, true)?);
         self.execution = receipt["execution"].clone();
         let id = self.claim.run;
         {

@@ -113,7 +113,7 @@ def test():
     (checkout / ".other").unlink()
     log = Path.cwd() / "discovery.jsonl"
     prompts = Path.cwd() / "prompts.jsonl"
-    adapter = driver + ["--skills-log", str(log), "--log", str(prompts), "--context-only"]
+    adapter = driver + ["--system-prompts", "--skills-log", str(log), "--log", str(prompts), "--context-only"]
     print("Monty bundle, deployment, collision and symlink checks passed", flush=True)
     follow = api("todo.show", id=3)
     assert follow["issue"]["state"] == "Backlog" and follow["related"] == [a] and follow["blocked_by"] == [a]

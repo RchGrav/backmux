@@ -158,7 +158,7 @@ fn invoke(request: Request) -> Option<c_int> {
                 cwd: b.string(p.cwd.as_deref())?,
                 agent: b.string(p.harness.as_deref())?,
                 policy: b.string(launch.policy.as_deref())?,
-                role: b.string(launch.operator.then_some("operator"))?,
+                role: b.string(if launch.symphony { Some("symphony") } else { launch.operator.then_some("operator") })?,
                 system_prompt: b.string(p.system_prompt.as_deref())?,
                 ref_count: p.credentials.len().try_into().ok()?,
                 dir_count: launch.dirs.len().try_into().ok()?,

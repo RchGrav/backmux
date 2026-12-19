@@ -318,7 +318,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
         }
         if (!strncmp(argv[at], "--role=", 7)) {
             role = argv[at] + 7;
-            if (strcmp(role, "operator") != 0) {
+            if (strcmp(role, "operator") != 0 && strcmp(role, "symphony") != 0) {
                 fprintf(stderr, "backmux: error: unknown role '%s' (supported: operator)\n", role);
                 return BACKMUX_EXIT_USAGE;
             }
@@ -355,7 +355,7 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
             else if (!strcmp(flag, "--cwd")) cwd = argv[at];
             else if (!strcmp(flag, "--role")) {
                 role = argv[at];
-                if (strcmp(role, "operator") != 0) {
+                if (strcmp(role, "operator") != 0 && strcmp(role, "symphony") != 0) {
                     fprintf(stderr, "backmux: error: unknown role '%s' (supported: operator)\n", role);
                     return BACKMUX_EXIT_USAGE;
                 }

@@ -161,16 +161,6 @@ impl Journal {
                     .copied()
                     .find(|s| s.eq_ignore_ascii_case(state))
                     .ok_or_else(|| invalid("Unknown workflow state. See todo.show."))?;
-                if !human
-                    && (state == "Merging"
-                        || (!create && state == "Todo" && self.summary(id)?["state"] == "Backlog"))
-                {
-                    return Err(Reply::fail(
-                        "review_required",
-                        "This transition belongs to the human reviewer.",
-                        "todo.update",
-                    ));
-                }
                 self.db
                     .execute(
                         "UPDATE issues SET state=?,duplicate_of=NULL WHERE id=?",
@@ -278,7 +268,7 @@ mod tests {
             json!({"id":1,"action":"state","state":"Human Review"}),
         )
         .unwrap();
-        assert!(call(false, json!({"id":1,"action":"state","state":"Merging"})).is_err());
+        call(false, json!({"id":1,"action":"state","state":"Merging"})).unwrap();
         call(false, json!({"id":1,"action":"state","state":"Rework"})).unwrap();
         call(
             false,

@@ -193,6 +193,12 @@ for line in sys.stdin:
             "protocolVersion": 1, "agentCapabilities": caps,
             "agentInfo": {"name": agent_name, "version": "1"}, "authMethods": []}})
     elif method in ("session/new", "session/load", "session/resume"):
+        if "--todo-driver" in sys.argv:
+            assert os.getenv("BACKMUX_ROLE") == "symphony", params
+            assert "systemPrompt" not in params, params
+            for server in params["mcpServers"]:
+                if server["name"] == "backmux":
+                    assert {"name": "BACKMUX_ROLE", "value": "symphony"} in server["env"]
         if "--skills-log" in sys.argv:
             from pathlib import Path
             cwd = Path(params["cwd"])
@@ -227,6 +233,8 @@ for line in sys.stdin:
             finish_tools({"outcome": "cancelled"})
     elif method == "session/prompt":
         blocks = params.get("prompt", [])
+        if "--todo-driver" in sys.argv:
+            assert len(blocks) == 1 and "Wait for the user's approval" not in str(blocks), blocks
         if PROMPT_LOG:
             with open(PROMPT_LOG, "a") as f:
                 f.write(json.dumps({"env_role": os.environ.get("BACKMUX_ROLE"), "prompt": blocks}) + "\n")

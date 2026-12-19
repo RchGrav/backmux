@@ -269,7 +269,7 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
     if !supported && custom.is_some() {
         eprintln!("backmux: the harness did not advertise ACP system prompt support. Backmux omitted the custom prompt.");
     }
-    let system_prompt = super::system_prompt::session(supported, has_backmux_mcp, custom);
+    let system_prompt = super::system_prompt::session(supported && role != Some("symphony"), has_backmux_mcp, custom);
 
     // Attempt restart recovery if a previous sessionId was recorded.
     if let Some(old_sid) = prev_session {
