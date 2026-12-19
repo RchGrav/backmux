@@ -179,12 +179,10 @@ Use `--image -` for standard output. Named pipes and character devices receive t
 
 Full-screen programs draw on the alternate screen and switch back when they
 exit, which leaves the normal screen showing none of what they displayed.
-When output contains the switch-back (`CSI ?1049l`, `?1047l`, `?47l`), the
-broker feeds the screen up to it, keeps a snapshot of that last full-screen
-frame, then feeds the rest. `backmux screenshot --last-alt` asks for it (`peek
-alt=1`); at exit it is saved as `<id>.altscreen`. Only the first
-switch-back in each read of output is seen, and only while the alternate
-screen is active; a sequence split across two reads is missed.
+The terminal parser signals each switch back to the primary screen.
+The broker saves the outgoing frame before switching buffers, including when a control sequence spans several reads.
+`backmux screenshot --last-alt` reads the most recent frame.
+When the process exits, the broker saves it in `<id>.altscreen`.
 
 ## Messages between processes
 

@@ -1200,22 +1200,8 @@ static void deliver_initial_input(struct broker *b, int64_t now) {
 
 /* ---- the last full-screen frame -------------------------------------------- */
 
-/* Full-screen programs (vim, less, htop) draw on the alternate screen and
- * switch back when they exit, which leaves the normal screen showing nothing
- * of what they displayed. Before the switch-back takes effect, keep that
- * frame: feed up to the leave sequence, snapshot, feed the rest. Best effort
- * (a leave sequence split across reads is fed whole). */
-static const char *find_alt_leave(const char *buf, size_t n) {
-    static const char *const seqs[] = {"\033[?1049l", "\033[?1047l", "\033[?47l"};
-    const char *first = NULL;
-    for (size_t i = 0; i < sizeof(seqs) / sizeof(seqs[0]); i++) {
-        const char *hit = memmem(buf, n, seqs[i], strlen(seqs[i]));
-        if (hit && (!first || hit < first)) first = hit;
-    }
-    return first;
-}
-
-static void keep_alt_frame(struct broker *b) {
+static void keep_alt_frame(void *context) {
+    struct broker *b = context;
     struct backmux_snapshot snap;
     unsigned char *blob = NULL;
     size_t len = 0;
@@ -1226,40 +1212,23 @@ static void keep_alt_frame(struct broker *b) {
     b->last_alt_len = len;
 }
 
-static void feed_screen_raw(struct broker *b, const char *buf, size_t n);
-
 /* A program on pipes writes bare "\n": a PTY would have turned it into
  * "\r\n" (onlcr), so the headless screen gets the same - its lines then read
  * as they do on a terminal, and screenshot and wait work for it too. */
 static void feed_screen(void *context, const char *buf, size_t n) {
     struct broker *b = context;
     if (b->ep.pty) {
-        feed_screen_raw(b, buf, n);
+        backmux_screen_feed(b->screen, buf, n);
         return;
     }
     size_t from = 0;
     for (size_t i = 0; i < n; i++) {
         if (buf[i] != '\n') continue;
-        if (i > from) feed_screen_raw(b, buf + from, i - from);
-        feed_screen_raw(b, "\r\n", 2);
+        if (i > from) backmux_screen_feed(b->screen, buf + from, i - from);
+        backmux_screen_feed(b->screen, "\r\n", 2);
         from = i + 1;
     }
-    if (from < n) feed_screen_raw(b, buf + from, n - from);
-}
-
-static void feed_screen_raw(struct broker *b, const char *buf, size_t n) {
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(b->screen, &modes);
-    const char *leave = modes.alt_screen ? find_alt_leave(buf, n) : NULL;
-    if (!leave) {
-        backmux_screen_feed(b->screen, buf, n);
-        return;
-    }
-    size_t head = (size_t)(leave - buf);
-    backmux_screen_feed(b->screen, buf, head);
-    backmux_screen_modes(b->screen, &modes);
-    if (modes.alt_screen) keep_alt_frame(b);
-    backmux_screen_feed(b->screen, buf + head, n - head);
+    if (from < n) backmux_screen_feed(b->screen, buf + from, n - from);
 }
 
 /* ---- the final frame ----------------------------------------------------- */
@@ -1770,6 +1739,7 @@ void backmux_run_console_broker(int parent_pipe,
     if (!b.screen) {
         broker_fail_errno(&b, ENOMEM);
     }
+    backmux_screen_before_alt_exit(b.screen, keep_alt_frame, &b);
     if (options && options->start_row > 0) {
         /* Inline: the model's cursor starts where the person's is, so the
          * model and their terminal scroll together and a repaint paints

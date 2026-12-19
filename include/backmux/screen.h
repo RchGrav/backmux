@@ -107,6 +107,9 @@ struct backmux_screen;
 struct backmux_screen *backmux_screen_new(int rows, int cols);
 void backmux_screen_free(struct backmux_screen *s);
 void backmux_screen_feed(struct backmux_screen *s, const char *bytes, size_t n);
+/* Called synchronously before leaving the alternate grid. The caller keeps
+ * ctx valid until the callback is replaced or the screen is freed. */
+void backmux_screen_before_alt_exit(struct backmux_screen *s, void (*callback)(void *), void *ctx);
 void backmux_screen_resize(struct backmux_screen *s, int rows, int cols);
 void backmux_screen_size(const struct backmux_screen *s, int *rows, int *cols);
 /* The address of the OSC 8 link a cell carries (src/screen/links.c); NULL
