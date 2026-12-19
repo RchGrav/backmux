@@ -9,5 +9,5 @@ documents and land watcher are unchanged copies from the supplied archive.
 [The generator](../../scripts/symphony_prompts.py) derives the Backmux workflow
 and continuation prompt. [The embedded Monty script](../../scripts/symphony_skills.py)
 adapts the skills at runtime. Backmux uses local issues, linked worktrees and
-ACP agents. It leaves publishing and merging to the user.
+ACP agents. The original workflow publishes a PR and waits for human review before landing.
 See [Todo](../../docs/todo.md) for the supported settings and update procedure.
