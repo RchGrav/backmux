@@ -6,6 +6,7 @@ import subprocess
 import select
 import sys
 import tempfile
+import symphony_parity
 
 root = Path(__file__).resolve().parents[1]
 binary = Path(os.environ.get("BACKMUX_TEST_BIN", root / "backmux-test")).resolve()
@@ -42,6 +43,7 @@ def project_setup():
 
 
 def test():
+    symphony_parity.check()
     assert api("todo.status")["issues"] == []
     result=json.loads(cli("api","todo.run",json.dumps(dict(all=True,command=fake)),ok=False))
     assert result["error"]["code"]=="missing_workflow_file"
