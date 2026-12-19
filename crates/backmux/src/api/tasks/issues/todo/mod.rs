@@ -84,6 +84,46 @@ fn lock(db: &Path) -> Result<std::fs::File> {
     Ok(f)
 }
 impl Runner<'_> {
+    // A relay identifies the live run on its private channel. Never accept
+    // actor identity or operator authority from the request payload.
+    fn todo_mutation(
+        &self,
+        path: &Path,
+        name: &str,
+        x: &Value,
+        relay: Option<i64>,
+    ) -> Result<Value> {
+        let mut args = x.clone();
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut args, mask);
+        }
+        let j = open(path, relay.is_none())?;
+        let (actor, human) = if let Some(run) = relay {
+            let execution: String =
+                j.db.query_row(
+                    "SELECT execution FROM todo_runs WHERE run=? AND status='running'",
+                    [run],
+                    |r| r.get(0),
+                )
+                .map_err(failure)?;
+            let target: Value =
+                serde_json::from_str(&execution).map_err(|_| invalid("Invalid execution."))?;
+            (
+                json!({"id":format!("worker:{run}"),"kind":"process","process":target["process"],"execution":target}),
+                false,
+            )
+        } else {
+            let actor = self.participant()?;
+            let human = self.issue_reviewer(&actor);
+            (actor, human)
+        };
+        j.transaction(|| {
+            if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                return Err(Reply::fail("cancelled", "Ticket update cancelled.", name));
+            }
+            j.write_ticket(name == "todo.create", &args, &actor, human)
+        })
+    }
     fn tracker(&self, j: &Journal) -> Result<workflow::Tracker> {
         let saved: Option<String> =
             j.db.query_row(
@@ -134,21 +174,7 @@ impl Runner<'_> {
                     j.upload(x)
                 })?
             }
-            "create" | "update" => {
-                let actor = self.participant()?;
-                let human = self.issue_reviewer(&actor);
-                let mut args = x.clone();
-                if let Some(mask) = self.masker {
-                    mask_json_value(&mut args, mask);
-                }
-                let j = open(&path, true)?;
-                j.transaction(|| {
-                    if self.operation.is_some_and(|op| !op.admit_effect(name)) {
-                        return Err(Reply::fail("cancelled", "Ticket update cancelled.", name));
-                    }
-                    j.write_ticket(action == "create", &args, &actor, human)
-                })?
-            }
+            "create" | "update" => self.todo_mutation(&path, name, x, None)?,
             "show" => {
                 self.participant()?;
                 let j = open(&path, false)?;
@@ -286,6 +312,7 @@ impl Journal {
         let mut steps=self.db.prepare("SELECT phase,status,started_ms,finished_ms,execution,prompt,output FROM todo_steps WHERE run=? ORDER BY step").map_err(failure)?;
         for row in &mut rows {
             let events=steps.query_map([row["run"].as_i64()],|r|Ok(json!({
+                "issue_id":row["id"],"issue_identifier":format!("BM-{}",row["id"]),"session_id":row["session"],
                 "phase":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,
                 "started_ms":r.get::<_,i64>(2)?,"finished_ms":r.get::<_,Option<i64>>(3)?,
                 "execution":serde_json::from_str::<Value>(&r.get::<_,String>(4)?).map_err(|_|rusqlite::Error::InvalidQuery)?,

@@ -69,8 +69,33 @@ def main(request):
         raw = os.environ[raw[1:]]
     root = Path(os.path.abspath(os.path.expanduser(raw)))
     ensure(root.resolve() == root and ".git" not in root.parts and root != Path("/"))
-    root.mkdir(parents=True, exist_ok=True)
+    if op == "discover" and not root.exists():
+        print("[]", flush=True)
+        return
+    if op == "prepare":
+        root.mkdir(parents=True, exist_ok=True)
     ensure(root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o022)
+    if op == "discover":
+        found = []
+        for issue in request["ids"]:
+            path = root / ("BM-" + str(int(issue)))
+            if path.resolve() != path or not path.is_dir():
+                continue
+            meta = path.stat()
+            if meta.st_uid != os.getuid():
+                continue
+            identity = f"{meta.st_dev}:{meta.st_ino}"
+            binding = root / ("." + path.name + ".backmux")
+            if binding.is_symlink():
+                continue
+            if binding.exists():
+                if binding.read_text() != request["scope"] + ":" + identity:
+                    continue
+            elif raw == "/tmp/symphony_workspaces":
+                continue
+            found.append(dict(id=issue, path=str(path), identity=identity))
+        print(json.dumps(found), flush=True)
+        return
     key = "BM-" + str(int(request["id"]))
     path = root / key
     ensure(path.resolve() == path)
@@ -80,10 +105,19 @@ def main(request):
     ensure(path.is_dir() and path.stat().st_uid == os.getuid())
     meta = path.stat()
     identity = f"{meta.st_dev}:{meta.st_ino}"
-    if not created:
+    if not created and (op != "prepare" or "identity" in request):
         ensure(request["identity"] == identity and str(path) == request["path"])
+    binding = root / ("." + key + ".backmux")
+    ensure(not binding.is_symlink())
+    expected = request["scope"] + ":" + identity
+    if binding.exists():
+        ensure(binding.is_file() and binding.read_text() == expected)
+    else:
+        with binding.open("x") as f:
+            f.write(expected)
     if op == "remove":
         shutil.rmtree(path)
+        binding.unlink()
     elif op == "serve":
         deploy(path, request["files"])
         serve(path)

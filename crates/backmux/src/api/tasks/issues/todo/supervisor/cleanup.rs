@@ -67,6 +67,48 @@ pub(in super::super) fn lifecycle(
         .map_err(failure)?;
     result
 }
+pub(super) fn discover(c: &Context, flow: &workflow::Flow) -> Result<()> {
+    let terminal = {
+        let j = open(c.path, false)?;
+        let mut q =
+            j.db.prepare("SELECT id,revision,state FROM issues JOIN todo_tickets ON id=issue")
+                .map_err(failure)?;
+        let rows = q
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(failure)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?
+            .into_iter()
+            .filter(|(_, _, s)| flow.tracker.terminal(s))
+            .collect::<Vec<_>>()
+    };
+    if flow.worker.ssh_hosts.is_empty() {
+        for (id, rev, _) in terminal {
+            let path = workspace::location(c.path, c.project, id, flow);
+            if let Err(e) =
+                workspace::discover(c.project, c.path, &path, id, rev, flow.root.is_some())
+            {
+                log_issue(c, id, 0, None, "startup cleanup", &e)
+            }
+        }
+    } else if !terminal.is_empty() {
+        let ids = terminal.iter().map(|v| v.0).collect::<Vec<_>>();
+        for host in &flow.worker.ssh_hosts {
+            if let Err(e) = remote::discover(c, host, &flow.remote_root, &ids) {
+                for &id in &ids {
+                    log_issue(c, id, 0, Some(host), "startup cleanup", &e)
+                }
+            }
+        }
+    }
+    Ok(())
+}
 pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<()> {
     let paths = {
         let j = open(c.path, false)?;
@@ -94,7 +136,8 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
     };
     for (path, id, _rev, identity, state) in paths {
         if !flow.tracker.terminal(&state)
-            || path != workspace::location(c.path, c.project, id, flow)
+            || path.file_name().and_then(|s| s.to_str()) != Some(format!("BM-{id}").as_str())
+            || c.project.root.starts_with(&path)
         {
             continue;
         }
@@ -120,7 +163,7 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
             Some("Cleanup interrupted. Inspect the checkout."),
         )?;
         if let Some(script) = &flow.hooks.before_remove {
-            if lifecycle(
+            if let Err(e) = lifecycle(
                 cfg,
                 &c.project.root,
                 c.path,
@@ -130,10 +173,8 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
                 script,
                 flow.hooks.timeout_ms,
                 None,
-            )
-            .is_err()
-            {
-                eprintln!("backmux todo · BM-{id} before_remove failed. Checking checkout safety.");
+            ) {
+                log_issue(c, id, 0, None, "before_remove", &e);
             }
         }
         if same() && open(c.path, false)?.summary(id)?["state"] == state {

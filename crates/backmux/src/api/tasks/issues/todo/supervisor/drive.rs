@@ -1,7 +1,9 @@
 //! The scheduler owns dispatch. A worker owns its checkout, hooks and ACP
 //! connection. A blocked handshake cannot prevent reconciliation or another start.
+mod schedule;
 use super::*;
-use std::sync::{mpsc, Arc};
+use schedule::Schedule;
+use std::sync::{mpsc, Arc, Mutex};
 
 fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
     let flow = workflow::load(&c.project.root, &c.cwd, c.args)?;
@@ -12,21 +14,60 @@ fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
     Ok(flow)
 }
 
+enum Control {
+    Reload(Arc<workflow::Flow>),
+    Stop,
+    Stalled,
+}
+
+// A worker publishes only the latest ACP activity. Wake the supervisor on
+// first activity. Further updates can only move the deadline later.
+#[derive(Clone, Default)]
+struct Activity(Arc<Mutex<Option<Instant>>>);
+impl Activity {
+    fn publish(&self, progress: Option<Instant>, wake: &crate::events::WakeSender) {
+        let mut last = self.0.lock().unwrap();
+        if *last == progress {
+            return;
+        }
+        let arm = last.is_none();
+        *last = progress;
+        if arm {
+            wake.wake()
+        }
+    }
+    fn check(&self, ms: i64, now: Instant) -> std::result::Result<Option<Instant>, ()> {
+        if ms <= 0 {
+            return Ok(None);
+        }
+        let mut last = self.0.lock().unwrap();
+        let deadline = last.map(|time| time + Duration::from_millis(ms as u64));
+        if deadline.is_some_and(|time| time <= now) {
+            *last = None;
+            return Err(());
+        }
+        Ok(deadline)
+    }
+}
 struct Worker {
+    activity: Activity,
     id: i64,
+    run: i64,
+    state: String,
+    attempt: i64,
     host: Option<String>,
-    send: mpsc::Sender<Option<Arc<workflow::Flow>>>,
+    send: mpsc::Sender<Control>,
     wake: crate::events::WakeSender,
 }
 impl Worker {
-    fn signal(&self, update: Option<Arc<workflow::Flow>>) {
+    fn signal(&self, update: Control) {
         let _ = self.send.send(update);
         self.wake.wake();
     }
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.signal(None);
+        self.signal(Control::Stop);
     }
 }
 
@@ -36,8 +77,10 @@ fn work(
     claim: Claim,
     flow: Arc<workflow::Flow>,
     wake: Notification,
-    control: mpsc::Receiver<Option<Arc<workflow::Flow>>>,
-) -> Result<()> {
+    control: mpsc::Receiver<Control>,
+    activity: Activity,
+    supervisor: &crate::events::WakeSender,
+) -> Result<Exit> {
     let now = Instant::now();
     let mut live = Live {
         remote: None,
@@ -61,13 +104,17 @@ fn work(
     loop {
         wake.drain();
         for update in control.try_iter() {
-            if let Some(flow) = update {
-                live.tracker = flow.tracker.clone();
-                live.jobs.reload(&flow.hooks);
-                live.limits.max_retry_backoff_ms = flow.limits.max_retry_backoff_ms;
-                live.flow = flow;
-            } else {
-                cancel = true;
+            match update {
+                Control::Reload(flow) => {
+                    live.tracker = flow.tracker.clone();
+                    live.jobs.reload(&flow.hooks);
+                    live.flow = flow;
+                }
+                Control::Stalled if !live.finalizing() => {
+                    start = Some(error("ACP inactivity deadline exceeded."))
+                }
+                Control::Stalled => {}
+                Control::Stop => cancel = true,
             }
         }
         let stop = cancel && !live.finalizing();
@@ -79,10 +126,11 @@ fn work(
             live.read(c, &wake).transpose()
         };
         if let Some(outcome) = result {
-            if live.settle(c, &wake, outcome, stop)? {
-                return Ok(());
+            if let Some(exit) = live.settle(c, &wake, outcome, stop)? {
+                return Ok(exit);
             }
         }
+        activity.publish((!live.jobs.active()).then_some(live.progress), supervisor);
         wake.wait_until(Some(live.deadline())).map_err(error)?;
     }
 }
@@ -109,7 +157,12 @@ fn save_config(c: &Context, flow: &workflow::Flow, problem: Option<&Reply>) -> R
     })
 }
 fn log(e: &Reply) {
-    eprintln!("backmux todo · {}", e.body["error"]["message"]);
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "backmux todo · {}",
+        e.body["error"]["message"]
+    );
 }
 pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
     let wake = Notification::new().map_err(error)?;
@@ -121,15 +174,17 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
     let mut watcher =
         DirWatcher::database_dirs(&[c.path.parent().unwrap(), &flow.watch_dir]).map_err(error)?;
     save_config(c, &flow, None)?;
+    if let Err(e) = cleanup::discover(c, &flow) {
+        log(&e);
+    }
     if let Err(e) = cleanup::sweep(c, cfg, &flow) {
         log(&e);
     }
-    let (done, completed) = mpsc::channel();
+    let (done, completed) = mpsc::channel::<Option<(i64, Result<Exit>)>>();
     std::thread::scope(|scope| {
         let mut active: Vec<Worker> = Vec::new();
         let mut startup = true;
-        let mut next_retry = None;
-        let mut refresh_failures: i64 = 0;
+        let mut schedule = Schedule::default();
         let mut cleaning = false;
         let mut sweep = false;
         let mut invalid = false;
@@ -137,14 +192,15 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
         loop {
             wake.drain();
             let changed = watcher.drain() | std::mem::take(&mut startup);
-            let mut dispatch_ready = changed || refresh_failures > 0;
-            let mut check_retry = next_retry.is_some_and(|ms| ms <= now());
-            for id in completed.try_iter() {
-                if let Some(id) = id {
-                    active.retain(|w| w.id != id);
-                    check_retry = true;
-                    dispatch_ready = true;
-                    sweep = true;
+            let mut dispatch_ready = changed;
+            for event in completed.try_iter() {
+                if let Some((run, result)) = event {
+                    if let Some(index) = active.iter().position(|w| w.run == run) {
+                        let worker = active.swap_remove(index);
+                        schedule.finish(c, &flow.limits, worker, result)?;
+                        dispatch_ready = true;
+                        sweep = true;
+                    }
                 } else {
                     cleaning = false;
                 }
@@ -161,7 +217,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                         }
                         invalid = false;
                         for w in &active {
-                            w.signal(Some(flow.clone()));
+                            w.signal(Control::Reload(flow.clone()));
                         }
                     }
                     Err(e) if !invalid => {
@@ -182,20 +238,26 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                 Ok(stop) => stopping |= stop,
                 Err(e) => log(&e),
             }
-            for w in &active {
-                if stopping
-                    || changed
-                        && match open(c.path, false)
-                            .and_then(|j| j.keep_running(w.id, &flow.tracker))
-                        {
-                            Ok(eligible) => !eligible,
-                            Err(e) => {
-                                log(&e);
-                                false
-                            }
-                        }
-                {
-                    w.signal(None);
+            let mut stall = None::<Instant>;
+            for w in &mut active {
+                if !stopping {
+                    match w
+                        .activity
+                        .check(flow.limits.stall_timeout_ms, Instant::now())
+                    {
+                        Ok(Some(end)) => stall = Some(stall.map_or(end, |s| s.min(end))),
+                        Err(()) => w.signal(Control::Stalled),
+                        _ => {}
+                    }
+                }
+                if stopping {
+                    w.signal(Control::Stop);
+                } else if changed {
+                    match open(c.path, false).and_then(|j| j.route(w.id, &flow.tracker)) {
+                        Ok(Some(state)) => w.state = state,
+                        Ok(None) => w.signal(Control::Stop),
+                        Err(e) => log_issue(c, w.id, w.run, w.host.as_deref(), "reconcile", &e),
+                    }
                 }
             }
             if sweep && !cleaning {
@@ -213,102 +275,53 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
             if stopping && active.is_empty() && !cleaning {
                 break;
             }
-            // Local SQLite and workflow changes wake the supervisor. The only
-            // timed wakeup is a pending Symphony retry or continuation.
-            if !stopping && (dispatch_ready || check_retry) {
-                let mut dispatch = || -> Result<Option<i64>> {
-                    let mut args = flow.bindings(c.args)?;
-                    loop {
-                        let j = open(c.path, false)?;
-                        if c.stopped(&j)? {
-                            return Ok(None);
-                        }
-                        let pool = &flow.worker;
-                        let mut available = pool
-                            .ssh_hosts
-                            .iter()
-                            .map(|h| {
-                                (
-                                    h,
-                                    active.iter().filter(|w| w.host.as_ref() == Some(h)).count(),
-                                )
-                            })
-                            .filter(|(_, n)| {
-                                pool.max_concurrent_agents_per_host
-                                    .is_none_or(|cap| *n < cap)
-                            })
-                            .collect::<Vec<_>>();
-                        available.sort_by_key(|(_, n)| *n);
-                        let room = active.len() < flow.limits.max_concurrent_agents as usize
-                            && (pool.ssh_hosts.is_empty() || !available.is_empty());
-                        let (id, n) = match j.choose(dispatch_ready, &flow, room, &c.owner)? {
-                            Choice::Start(id, n) => (id, n),
-                            Choice::Wait(ms) => return Ok(Some(ms)),
-                            Choice::Empty => return Ok(None),
-                        };
-                        let previous:Option<String>=j.db.query_row("SELECT host FROM todo_hosts JOIN todo_runs USING(run) WHERE issue=? ORDER BY run DESC LIMIT 1",[id],|r|r.get(0)).optional().map_err(failure)?;
-                        let host = available
-                            .iter()
-                            .find(|(h, _)| Some(*h) == previous.as_ref())
-                            .or_else(|| available.first())
-                            .map(|(h, _)| (*h).clone());
-                        args["host"] = json!(host);
-                        let worker_wake = Notification::new().map_err(error)?;
-                        let (send, rx) = mpsc::channel();
-                        let claim = j.transaction(|| j.claim(id, n, c, &flow, &args))?;
-                        drop(j);
-                        active.push(Worker {
-                            id,
-                            host,
-                            send,
-                            wake: worker_wake.sender(),
-                        });
-                        let (flow, tx, signal) = (flow.clone(), done.clone(), wake.sender());
-                        scope.spawn(move || {
-                            let run = claim.run;
-                            let delay = flow.limits.backoff(n + 1);
-                            let result =
-                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                    work(c, cfg, claim, flow, worker_wake, rx)
-                                }))
-                                .unwrap_or_else(|_| Err(error("Worker panicked.")));
-                            if let Err(e) = result {
-                                log(&e);
-                                let reason = e.body["error"]["message"]
-                                    .as_str()
-                                    .unwrap_or("Worker failed.");
-                                if let Err(e) = c.update(run, "retry", reason, Some(now() + delay))
-                                {
-                                    log(&e);
-                                }
+            // Journal and workflow changes wake the supervisor. Only pending
+            // retries, continuations and inactivity deadlines arm a timer.
+            if !stopping {
+                let candidates = schedule.candidates(c, &flow.tracker, dispatch_ready);
+                for id in candidates {
+                    if active.iter().any(|w| w.id == id) {
+                        continue;
+                    }
+                    let (claim, state, host, worker_wake) =
+                        match schedule.claim(c, &flow, &active, id) {
+                            Ok(Some(start)) => start,
+                            Ok(None) => continue,
+                            Err(e) => {
+                                schedule.failed(c, &flow.limits, id, &e);
+                                continue;
                             }
-                            let _ = tx.send(Some(id));
-                            signal.wake();
-                        });
-                    }
-                };
-                match dispatch() {
-                    Ok(next) => {
-                        refresh_failures = 0;
-                        next_retry = next;
-                    }
-                    Err(e) => {
-                        // A failed tracker read must not strand an outstanding
-                        // retry. Recover that dispatch, including fresh claims.
-                        log(&e);
-                        refresh_failures = refresh_failures.saturating_add(1);
-                        let recovery = now() + flow.limits.backoff(refresh_failures);
-                        next_retry = Some(
-                            next_retry
-                                .filter(|&ms| ms > now())
-                                .map_or(recovery, |ms| ms.min(recovery)),
-                        );
-                    }
+                        };
+                    let (send, rx) = mpsc::channel();
+                    let run = claim.run;
+                    let activity = Activity::default();
+                    active.push(Worker {
+                        activity: activity.clone(),
+                        id,
+                        run,
+                        state,
+                        attempt: claim.attempt,
+                        host,
+                        send,
+                        wake: worker_wake.sender(),
+                    });
+                    let (flow, tx, signal) = (flow.clone(), done.clone(), wake.sender());
+                    scope.spawn(move || {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            work(c, cfg, claim, flow, worker_wake, rx, activity, &signal)
+                        }))
+                        .unwrap_or_else(|_| Err(error("Worker panicked.")));
+                        let _ = tx.send(Some((run, result)));
+                        signal.wake();
+                    });
                 }
             }
-            let deadline = next_retry
-                .filter(|_| !stopping)
-                .map(|ms| Instant::now() + Duration::from_millis((ms - now()).max(0) as u64));
+            let deadline = schedule
+                .next()
+                .into_iter()
+                .chain(stall)
+                .min()
+                .filter(|_| !stopping);
             wake.wait_with(Some(&watcher), deadline).map_err(error)?;
         }
         Ok(())

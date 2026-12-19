@@ -9,6 +9,12 @@ import sys
 import time
 
 
+def project_setup():
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "initial", "--allow-empty"], check=True)
+
+
 def until(predicate):
     directories = list(Path(os.environ["XDG_STATE_HOME"]).rglob("tasks"))
     assert directories
@@ -54,13 +60,22 @@ def supervise(binary, api, expected, cleanup=False, **args):
             status = api("todo.status")
             return status["supervisor"]["active"] and (not cleanup or all(
                 row["status"] == "removed" for row in status["workspaces"]))
-        return sorted(row["status"] for row in rows) == sorted(expected)
+        # After a tracker handoff, reconciliation can stop the turn before
+        # the adapter emits its final reply. Both paths must release the claim.
+        def status(row):
+            if "released" in expected and row["status"] in ("handoff", "stopped"):
+                assert api("todo.show", id=row["id"])["issue"]["state"] in ("Human Review", "Done")
+                return "released"
+            return row["status"]
+        return sorted(status(row) for row in rows) == sorted(expected)
     try:
         until(finished)
         api("todo.stop")
         out, _ = proc.communicate(timeout=10)
         assert not proc.returncode, out
-        return json.loads(out)["data"]
+        result = json.loads(out)["data"]
+        result["released"] = result["handoff"] + result["stopped"]
+        return result
     except Exception:
         print([(r["id"],r["status"],r["output"] and r["output"][:100])
                for r in api("todo.runs")["runs"][baseline:]], file=sys.stderr)
@@ -103,3 +118,86 @@ def check_companions(binary, api, checkout, issue):
     assert data == clip.read_bytes()
     assert api("script.run",source=f'todo.asset(id={issue},asset="{key}")["size"]')["value"] == len(data)
     print("PR template validation, media upload and Monty retrieval passed")
+
+
+def verify_recovery(binary, api, ticket, state, fake, run_until):
+    issue = ticket("Restore a pre-existing checkout")
+    other = ticket("Terminal at startup")
+    state(other, "Done")
+    flow = Path("WORKFLOW.md")
+    root = Path.cwd() / "workspaces"
+    old, terminal = root / "BM-1", root / "BM-2"
+    old.mkdir(parents=True)
+    terminal.mkdir()
+    (old / "kept").write_text("original")
+    config = """---
+tracker: {kind: backmux}
+workspace: {root: workspaces}
+polling: {interval_ms: 99999999}
+hooks: {after_create: exit 1, timeout_ms: 99999999}
+agent: {max_turns: 1, max_retry_backoff_ms: 99999999}
+acp: {stall_timeout_ms: 0, turn_timeout_ms: 650, read_timeout_ms: 99999999}
+---
+"""
+    flow.write_text(config + "progress-test")
+    run_until("continuation", command=fake)
+    row, = api("todo.runs", id=issue)["runs"]
+    assert row["finished_ms"] - row["started_ms"] >= 1400
+    assert row["steps"][0]["phase"] == "turn"
+    assert row["steps"][0]["session_id"] == row["session"]
+    assert row["steps"][0]["issue_identifier"] == "BM-1"
+    assert (old / "kept").read_text() == "original" and not terminal.exists()
+    flow.write_text(config.replace("650", "5000") + "mark-done-test")
+    run_until("stopped", command=fake + [str(binary)])
+    _, row = api("todo.runs", id=issue)["runs"]
+    assert row["attempt"] == 0 and row["steps"][-1]["status"] == "stopped"
+    assert api("todo.show", id=issue)["issue"]["state"] == "Done"
+    assert not old.exists()
+    previous = ticket("Workspace created under the prior root")
+    flow.write_text(config.replace("after_create: exit 1, ", "") + "unused")
+    path = Path(api("todo.deploy", id=previous)["workspace"])
+    state(previous, "Done")
+    flow.write_text(config.replace("root: workspaces", "root: next") + "unused")
+    new = Path.cwd() / "next"
+    new.mkdir()
+    untouched = Path.cwd() / "keep"
+    untouched.mkdir()
+    (new / "BM-2").symlink_to(untouched)
+    run_until(command=fake)
+    assert not path.exists() and untouched.exists() and (new / "BM-2").is_symlink()
+    (new / "BM-2").unlink()
+    closing = ticket("Close while the agent is attaching")
+    flow.write_text(config.replace("after_create: exit 1, ", "") + "never submit this")
+    run_until("stopped", command=fake + ["--close-on-attach", str(binary)])
+    row, = api("todo.runs", id=closing)["runs"]
+    assert api("todo.show", id=closing)["issue"]["state"] == "Done"
+    assert row["due_ms"] is None and not row["prompt"] and not row["steps"]
+    print("Workspace recovery, root changes, silence timeout reset and same-agent reconciliation passed")
+
+
+def check_retry_slot(binary, api, ticket, fake):
+    first = ticket("Ready")
+    second = ticket("slow")
+    Path("WORKFLOW.md").write_text(
+        "---\ntracker: {kind: backmux}\nagent: {max_turns: 1}\n---\n{{ issue.title }}")
+    proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(command=fake, jobs=1))],
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        def deferred():
+            status = api("todo.status")
+            for retry in status["retrying"]:
+                if retry["issue_id"] == first and retry["attempt"] == 2:
+                    assert retry["error"] == "no available orchestrator slots"
+                    assert [r["issue_id"] for r in status["running"]] == [second]
+                    return True
+            return False
+        until(deferred)
+        assert len(api("todo.runs", id=first)["runs"]) == 1
+        api("todo.stop")
+        out, _ = proc.communicate(timeout=10)
+        assert not proc.returncode and json.loads(out)["data"]["attempts"] == 2
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    print("A due continuation requeues independently when another worker occupies its slot")

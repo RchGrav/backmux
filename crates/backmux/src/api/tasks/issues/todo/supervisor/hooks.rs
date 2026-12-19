@@ -81,6 +81,8 @@ impl Live {
         self.jobs.execution = result["execution"].clone();
         self.jobs.phase = phase;
         self.record(c, phase, &self.jobs.execution, None)?;
+        self.host.background_timeout =
+            Duration::from_millis(self.jobs.spec.timeout_ms) + Duration::from_secs(5);
         let wait = call(
             &mut self.host,
             "wait",
@@ -145,7 +147,12 @@ impl Live {
         wake: &Notification,
         mut result: Result<String>,
         mut stop: bool,
-    ) -> Result<bool> {
+    ) -> Result<Option<Exit>> {
+        // The tracker or stop command can win the race with the control
+        // message while the worker is preparing a checkout or attaching.
+        stop |= result
+            .as_ref()
+            .is_err_and(|e| e.body["error"]["code"] == "todo_ineligible");
         self.end_job()?;
         if stop {
             self.recorded(c, "stopped", "Cancelled by supervisor.")?;
@@ -175,7 +182,7 @@ impl Live {
                 self.execution = Value::Null;
                 self.jobs.outcome = Some((result, stop));
                 match self.job(c, wake, "after_run", script) {
-                    Ok(()) => return Ok(false),
+                    Ok(()) => return Ok(None),
                     Err(_) => {
                         self.end_job()?;
                         self.recorded(c, "failed", "Cannot launch after_run.")?;
@@ -184,7 +191,6 @@ impl Live {
                 }
             }
         }
-        self.finish(c, result, stop)?;
-        Ok(true)
+        self.finish(result, stop).map(Some)
     }
 }

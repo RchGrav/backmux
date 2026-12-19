@@ -101,39 +101,109 @@ pub(super) fn prepare(
         return Err(bad());
     }
     if path.try_exists().map_err(|_| bad())? {
-        let key = validate(db, path)?;
-        let status:Option<String>=open(db,false)?.db.query_row(
-            "SELECT status FROM todo_workspaces WHERE path=? AND issue=? AND revision=? AND identity=?",
-            params![path.to_str(),id,rev,key],|r|r.get(0)).optional().map_err(failure)?;
-        match status.as_deref() {
-            Some("preparing") => remove(db, path, &key)?,
-            Some("active") => return Ok(false),
-            _ => return Err(bad()),
+        let key = identity(path)?;
+        let old: Option<(String, String)> = open(db, false)?
+            .db
+            .query_row(
+                "SELECT status,identity FROM todo_workspaces WHERE path=? AND issue=?",
+                params![path.to_str(), id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(failure)?;
+        if let Some((status, prior)) = old {
+            if prior != key || validate(db, path)? != key {
+                return Err(bad());
+            }
+            match status.as_str() {
+                "preparing" => remove(db, path, &key)?,
+                "active" => return Ok(false),
+                _ => return Err(bad()),
+            }
+        } else {
+            register(project, db, path, id, rev, "active")?;
+            return Ok(false);
         }
     }
     fs::DirBuilder::new()
         .mode(0o700)
         .create(path)
         .map_err(|_| bad())?;
+    register(project, db, path, id, rev, "preparing")?;
+    Ok(true)
+}
+
+// Registration can be reconstructed from the checkout. Never overwrite
+// another project's binding, even if the ticket numbers happen to match.
+fn register(
+    project: &Project,
+    db: &Path,
+    path: &Path,
+    id: i64,
+    rev: i64,
+    status: &str,
+) -> Result<()> {
     let key = identity(path)?;
     let pointer = binding(db.parent().unwrap(), path);
-    let mut file = fs::File::options()
+    match fs::File::options()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(pointer)
-        .map_err(|_| bad())?;
-    write!(file, "{}\n{key}", project.scope).map_err(|_| bad())?;
+        .open(&pointer)
+    {
+        Ok(mut file) => write!(file, "{}\n{key}", project.scope).map_err(|_| bad())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if validate(db, path)? != key {
+                return Err(bad());
+            }
+        }
+        Err(_) => return Err(bad()),
+    }
     open(db, false)?
         .db
         .execute(
-            "INSERT OR REPLACE INTO todo_workspaces VALUES(?,?,?,?,'preparing',?,NULL)",
-            params![path.to_str(), id, rev, key, now()],
+            "INSERT OR REPLACE INTO todo_workspaces VALUES(?,?,?,?,?,?,NULL)",
+            params![path.to_str(), id, rev, key, status, now()],
         )
         .map_err(failure)?;
-    Ok(true)
+    Ok(())
+}
+
+pub(super) fn discover(
+    project: &Project,
+    db: &Path,
+    path: &Path,
+    id: i64,
+    rev: i64,
+    explicit: bool,
+) -> Result<()> {
+    if !path.try_exists().map_err(|_| bad())? {
+        return Ok(());
+    }
+    let parent = path.parent().ok_or_else(bad)?;
+    identity(parent)?;
+    if project.root.starts_with(path)
+        || parent.components().any(|c| c.as_os_str() == ".git")
+        || parent.metadata().map_err(|_| bad())?.mode() & 0o022 != 0
+    {
+        return Err(bad());
+    }
+    if !explicit && validate(db, path).is_err() {
+        return Ok(());
+    }
+    let known: bool = open(db, false)?
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM todo_workspaces WHERE path=?)",
+            [path.to_str()],
+            |r| r.get(0),
+        )
+        .map_err(failure)?;
+    if !known {
+        register(project, db, path, id, rev, "active")?
+    }
+    Ok(())
 }
 pub(super) fn remove(db: &Path, path: &Path, key: &str) -> Result<()> {
     if validate(db, path)? != key {

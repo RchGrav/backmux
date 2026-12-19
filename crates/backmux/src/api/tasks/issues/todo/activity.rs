@@ -3,12 +3,57 @@
 use super::*;
 
 impl Journal {
+    pub(super) fn execution_started(
+        &self,
+        run: i64,
+        actor: &Value,
+        execution: &Value,
+    ) -> Result<()> {
+        self.transaction(|| {
+            self.db
+                .execute(
+                    "UPDATE todo_runs SET execution=? WHERE run=?",
+                    params![execution.to_string(), run],
+                )
+                .map_err(failure)?;
+            self.run_event(run, actor, "todo.execution", json!({"status":"started"}));
+            Ok(())
+        })
+    }
+    pub(super) fn session_started(
+        &self,
+        run: i64,
+        actor: &Value,
+        session: Option<&str>,
+    ) -> Result<()> {
+        self.transaction(|| {
+            self.db
+                .execute(
+                    "UPDATE todo_runs SET session=? WHERE run=?",
+                    params![session, run],
+                )
+                .map_err(failure)?;
+            self.run_event(run, actor, "todo.session", json!({"status":"started"}));
+            Ok(())
+        })
+    }
+    pub(super) fn run_prompt(&self, run: i64, prompt: &str) -> Result<()> {
+        self.db
+            .execute(
+                "UPDATE todo_runs SET prompt=? WHERE run=?",
+                params![prompt, run],
+            )
+            .map_err(failure)?;
+        Ok(())
+    }
+
     pub(super) fn run_event(&self, run: i64, actor: &Value, action: &str, mut detail: Value) {
         if self
             .write_run_event(run, actor, action, &mut detail)
             .is_err()
         {
-            eprintln!("issue_id={} issue_identifier={} session_id={} run={run} outcome=activity_failed action={action}",detail["issue_id"],detail["issue_identifier"],detail["session_id"]);
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(),"issue_id={} issue_identifier={} session_id={} run={run} outcome=activity_failed action={action}",detail["issue_id"],detail["issue_identifier"],detail["session_id"]);
         }
     }
     fn write_run_event(

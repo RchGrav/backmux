@@ -199,6 +199,12 @@ for line in sys.stdin:
             for server in params["mcpServers"]:
                 if server["name"] == "backmux":
                     assert {"name": "BACKMUX_ROLE", "value": "symphony"} in server["env"]
+        if "--close-on-attach" in sys.argv:
+            import subprocess
+            from pathlib import Path
+            issue = Path(params["cwd"]).name.removeprefix("BM-")
+            subprocess.run([sys.argv[-1], "todo", "state", issue, "Done"],
+                           stdout=subprocess.DEVNULL, check=True)
         if "--skills-log" in sys.argv:
             from pathlib import Path
             cwd = Path(params["cwd"])
@@ -312,6 +318,14 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))
+        if asked.strip() in ("progress-test", "mark-done-test"):
+            if asked.strip() == "mark-done-test":
+                import subprocess
+                subprocess.run([sys.argv[-1], "todo", "state", "1", "Done"],
+                               stdout=subprocess.DEVNULL, check=True)
+            for _ in range(15):
+                update("agent_message_chunk", content=text("progress"))
+                threading.Event().wait(0.1)
         if "slow" in asked:
             slow_cancel.clear()
             def finish_slow(req_id=rid, prompt_text=asked):

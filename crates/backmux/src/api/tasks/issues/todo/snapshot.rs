@@ -132,6 +132,19 @@ impl Journal {
         let hooks=q.query_map([],|r|Ok(json!({"workspace":r.get::<_,String>(0)?,"phase":r.get::<_,String>(1)?,
             "status":r.get::<_,String>(2)?,"started_ms":r.get::<_,i64>(3)?,"finished_ms":r.get::<_,Option<i64>>(4)?,
             "execution":r.get::<_,Option<String>>(5)?.and_then(|v|serde_json::from_str::<Value>(&v).ok())}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        let mut hooks = hooks;
+        for hook in &mut hooks {
+            let identifier = hook["workspace"]
+                .as_str()
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|s| s.to_str());
+            let id = identifier
+                .and_then(|s| s.strip_prefix("BM-"))
+                .and_then(|s| s.parse::<i64>().ok());
+            hook["issue_identifier"] = json!(identifier);
+            hook["issue_id"] = json!(id);
+            hook["session_id"] = Value::Null;
+        }
         data["lifecycle"] = json!(hooks);
         Ok(data)
     }

@@ -7,7 +7,7 @@ import select
 import sys
 import tempfile
 import symphony_parity
-from todo_service import supervise, until, check_companions
+from todo_service import supervise, until, check_companions, verify_recovery, check_retry_slot, project_setup
 
 root = Path(__file__).resolve().parents[1]
 binary = Path(os.environ.get("BACKMUX_TEST_BIN", root / "backmux-test")).resolve()
@@ -39,12 +39,6 @@ def ticket(title):
 
 def state(issue, value):
     cli("todo", "state", str(issue), value)
-
-
-def project_setup():
-    subprocess.run(["git", "init", "-q"], check=True)
-    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                    "commit", "-qm", "initial", "--allow-empty"], check=True)
 
 
 def test():
@@ -131,9 +125,9 @@ def test():
     print("Monty bundle, deployment, collision and symlink checks passed", flush=True)
     follow = api("todo.show", id=3)
     assert follow["issue"]["state"] == "Backlog" and follow["related"] == [a] and follow["blocked_by"] == [a]
-    run = run_until("handoff", command=adapter, jobs=2)
+    run = run_until("released", command=adapter, jobs=2)
     runs = api("todo.runs")["runs"]
-    assert run["handoff"] == 1 and run["attempts"] == 1, (run, [r["output"] for r in runs])
+    assert run["released"] == 1 and run["attempts"] == 1, (run, [r["output"] for r in runs])
     first, second = [json.loads(line)["prompt"] for line in prompts.read_text().splitlines()]
     assert any("Current status: Todo" in block.get("text", "") for block in first)
     assert any("continuation turn #2" in block.get("text", "") for block in second)
@@ -143,7 +137,10 @@ def test():
     assert impl["tokens"]["context_used"] == 42
     for key in ("input_tokens", "output_tokens", "total_tokens"):
         assert impl["tokens"][key] is None, impl["tokens"]
-    assert impl["output"] == "Submitted for review."
+    if impl["status"] == "handoff":
+        assert impl["output"] == "Submitted for review."
+    else:
+        assert impl["status"] == impl["steps"][-1]["status"] == "stopped"
     events = api("task.activity", task=impl["task"])["events"]
     assert [e["action"] for e in events] == ["todo.run", "todo.execution", "todo.session", "todo.result"], events
     for e in events:
@@ -160,13 +157,13 @@ def test():
     assert api("todo.show", id=b)["issue"]["state"] == "Todo"
     assert run_until(command=fake)["attempts"] == 0
     state(a, "Rework")
-    assert run_until("handoff", command=driver)["handoff"] == 1
+    assert run_until("released", command=driver)["released"] == 1
     fresh, = api("todo.show", id=a)["comments"]
     assert fresh["id"] != original["id"]
     assert api("todo.runs", limit=1)["next"] == 1
     state(b,"Backlog")
     state(a, "Merging")
-    assert run_until("handoff", command=driver)["handoff"] == 1
+    assert run_until("released", command=driver)["released"] == 1
     assert api("todo.show", id=a)["issue"]["state"] == "Done"
     assert api("todo.show", id=b)["normalized"]["dispatchable"]
     assert all(r["workspace"] == str(checkout) for r in api("todo.runs", id=a)["runs"])
@@ -291,7 +288,7 @@ continue-test""")
     Path("WORKFLOW.md").write_text("""---
 tracker: {kind: backmux}
 agent:
-  max_retry_backoff_ms: 100
+  max_retry_backoff_ms: 1500
   max_turns: 2
 hooks:
   after_create: exit 1
@@ -302,6 +299,9 @@ test""")
     assert result["attempts"] == 2, result
     attempts = api("todo.runs", id=a)["runs"][-2:]
     assert [r["status"] for r in attempts] == ["retry", "retry"]
+    assert [r["attempt"] for r in attempts] == [0, 1]
+    assert attempts[1]["started_ms"] >= attempts[0]["finished_ms"] + 1490
+    assert attempts[1]["due_ms"] <= attempts[1]["finished_ms"] + 1500
     assert all(r["steps"][0]["phase"] == "before_run" for r in attempts)
     assert all(r["execution"] is None for r in attempts)
     print("Parallel jobs, managed hooks, continuation and retry backoff passed", flush=True)
@@ -341,8 +341,8 @@ hooks: {future_option: test}
     assert settings["stall_timeout_ms"] == 0
     assert not api("todo.show",id=id3)["eligible"]
     assert api("todo.status")["issues"][2]["next_action"] == "inactive"
-    result = run_until("handoff","retry")
-    assert result["handoff"] == 1, result
+    result = run_until("released","retry")
+    assert result["released"] == 1, result
     run, = api("todo.runs", id=id1)["runs"]
     assert Path(run["workspace"]).parent == Path(os.environ["TODO_TEST_WORKSPACES"])
     assert api("todo.runs", id=id3)["runs"] == []
@@ -455,8 +455,8 @@ def continuation_retry():
     iid = ticket("Continue in a new session")
     Path("WORKFLOW.md").write_text(
         "---\ntracker: {kind: backmux}\nagent: {max_turns: 1}\n---\nresume-test {{ issue.state }} {{ attempt }}")
-    result = run_until("continuation","continuation","handoff",command=driver)
-    assert result["attempts"] == 3 and result["handoff"] == 1
+    result = run_until("continuation","continuation","released",command=driver)
+    assert result["attempts"] == 3 and result["released"] == 1
     runs = api("todo.runs", id=iid)["runs"]
     assert [r["prompt"].strip() for r in runs] == [
         "resume-test Todo", "resume-test In Progress 1", "resume-test In Progress 1"]
@@ -504,8 +504,8 @@ hooks:
     test ! -e partial
 ---
 Check {{ issue.identifier }}""")
-    result = run_until("retry","handoff",command=driver)
-    assert result["attempts"] == 2 and result["handoff"] == 1, result
+    result = run_until("retry","released",command=driver)
+    assert result["attempts"] == 2 and result["released"] == 1, result
     first, second = api("todo.runs", id=issue)["runs"]
     assert first["execution"] is None and second["execution"]
     assert [r["steps"][0]["status"] for r in (first, second)] == ["failed", "ok"]
@@ -528,7 +528,7 @@ def recovery():
             proc.wait()
     assert api("todo.status")["supervisor"]["recovery_needed"]
     Path("WORKFLOW.md").write_text("---\ntracker: {kind: backmux}\n---\nResume {{ issue.identifier }}")
-    assert run_until("handoff",command=driver)["handoff"] == 1
+    assert run_until("released",command=driver)["released"] == 1
     run, resumed = api("todo.runs", id=a)["runs"]
     assert run["status"] == run["steps"][-1]["status"] == "interrupted"
     assert run["workspace"] == resumed["workspace"]
@@ -558,7 +558,7 @@ hooks:
 ---
 Work on {{ issue.identifier }}""")
     ids = [ticket("Remote ticket " + str(i)) for i in range(3)]
-    run_until("handoff", "handoff", "handoff", command=driver)
+    run_until("released", "released", "released", command=driver)
     runs = api("todo.runs")["runs"]
     assert {r["worker_host"] for r in runs} == {"copper", "iron"}
     previous = {}
@@ -578,11 +578,19 @@ Work on {{ issue.identifier }}""")
     print("Two remote transports, host slots, hooks, tracker relay and cleanup passed")
 
 
+def retry_slot():
+    check_retry_slot(binary, api, ticket, fake)
+
+
+def parity():
+    verify_recovery(binary, api, ticket, state, fake, run_until)
+
+
 with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
     os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
                       XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
     for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
-                 terminal_reconcile, continuation_retry, failed_creation, agent_reports, workflow_routing, remote_workers]:
+                 terminal_reconcile, continuation_retry, failed_creation, agent_reports, workflow_routing, parity, retry_slot, remote_workers]:
         project = Path(home) / case.__name__
         project.mkdir()
         os.chdir(project)

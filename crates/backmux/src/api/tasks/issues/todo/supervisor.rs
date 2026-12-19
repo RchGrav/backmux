@@ -6,11 +6,7 @@ mod drive;
 mod remote;
 pub(super) use remote::forward;
 mod hooks;
-use super::{
-    queue::{Choice, Claim},
-    workflow::Limits,
-    *,
-};
+use super::{queue::Claim, workflow::Limits, *};
 use crate::{
     api::{Config, EventReader, Host},
     events::{DirWatcher, Notification},
@@ -47,6 +43,26 @@ impl Context<'_> {
         j.transaction(|| j.complete(run, status, msg, due, self.actor))
     }
 }
+// Call outside journal locks. Failure to enrich or write a diagnostic must
+// never turn a successful attempt into a retry.
+fn log_issue(c: &Context, id: i64, run: i64, host: Option<&str>, action: &str, e: &Reply) {
+    use std::io::Write;
+    let session: Option<String> = if run == 0 {
+        None
+    } else {
+        open(c.path, false).ok().and_then(|j| {
+            j.db.query_row("SELECT session FROM todo_runs WHERE run=?", [run], |r| {
+                r.get(0)
+            })
+            .ok()
+        })
+    };
+    let _ = writeln!(
+        std::io::stderr(),
+        "backmux todo · {}",
+        json!({"issue_id":id,"issue_identifier":format!("BM-{id}"),"session_id":session,"run":(run!=0).then_some(run),"worker_host":host,"action":action,"outcome":"error","reason":e.body["error"]["message"]})
+    );
+}
 fn error(e: impl std::fmt::Display) -> Reply {
     Reply::fail("todo_runner", &e.to_string(), "todo.run")
 }
@@ -80,6 +96,11 @@ fn terminate(host: &mut Host, execution: &Value) -> Result<()> {
     }
 }
 
+enum Exit {
+    Cancelled,
+    Blocked(String),
+    Finished(String),
+}
 struct Live {
     remote: Option<remote::Remote>,
     prepared: bool,
@@ -127,35 +148,13 @@ impl Live {
         let receipt = json!(self.host.launch_session(plan, true)?);
         self.execution = receipt["execution"].clone();
         let id = self.claim.run;
-        {
-            let j = open(c.path, false)?;
-            j.transaction(|| {
-                j.db.execute(
-                    "UPDATE todo_runs SET execution=? WHERE run=?",
-                    params![self.execution.to_string(), id],
-                )
-                .map_err(failure)?;
-                j.run_event(id, c.actor, "todo.execution", json!({"status":"started"}));
-                Ok(())
-            })?;
-        }
+        open(c.path, false)?.execution_started(id, c.actor, &self.execution)?;
         let meta = call(
             &mut self.host,
             "agent.attach",
             json!({"broker":receipt["broker"],"read_timeout_ms":self.read_ms}),
         )?;
-        {
-            let j = open(c.path, false)?;
-            j.transaction(|| {
-                j.db.execute(
-                    "UPDATE todo_runs SET session=? WHERE run=?",
-                    params![meta["session"].as_str(), id],
-                )
-                .map_err(failure)?;
-                j.run_event(id, c.actor, "todo.session", json!({"status":"started"}));
-                Ok(())
-            })?;
-        }
+        open(c.path, false)?.session_started(id, c.actor, meta["session"].as_str())?;
         self.check(c)?;
         let rendered = self
             .flow
@@ -164,25 +163,25 @@ impl Live {
             .host
             .masker
             .mask_str(rendered["prompt"].as_str().unwrap());
-        open(c.path, false)?
-            .db
-            .execute(
-                "UPDATE todo_runs SET prompt=? WHERE run=?",
-                params![prompt, id],
-            )
-            .map_err(failure)?;
+        open(c.path, false)?.run_prompt(id, &prompt)?;
         self.prompt(c, wake, &prompt)
     }
     fn check(&self, c: &Context) -> Result<()> {
         let j = open(c.path, false)?;
         if c.stopped(&j)? || !j.eligible(self.claim.id, &self.tracker)? {
-            return Err(error("Issue no longer eligible."));
+            return Err(Reply::fail(
+                "todo_ineligible",
+                "Issue no longer eligible or supervisor stopped.",
+                "todo.run",
+            ));
         }
         Ok(())
     }
     fn prompt(&mut self, c: &Context, wake: &Notification, text: &str) -> Result<()> {
         // Write intent first. An interrupted submission must never be replayed.
         self.record(c, "turn", &self.execution, Some(text))?;
+        self.host.background_timeout =
+            Duration::from_millis(self.limits.turn_timeout_ms as u64) + Duration::from_secs(5);
         let data = call(
             &mut self.host,
             "agent.prompt",
@@ -205,12 +204,7 @@ impl Live {
         if self.jobs.active() {
             return self.jobs.deadline(self.started);
         }
-        let end = self.started + Duration::from_millis(self.limits.turn_timeout_ms as u64);
-        if self.limits.stall_timeout_ms <= 0 {
-            end
-        } else {
-            end.min(self.progress + Duration::from_millis(self.limits.stall_timeout_ms as u64))
-        }
+        self.progress + Duration::from_millis(self.limits.turn_timeout_ms as u64)
     }
     fn read(&mut self, c: &Context, wake: &Notification) -> Result<Option<String>> {
         let reader = self.reader.as_mut().unwrap();
@@ -219,10 +213,14 @@ impl Live {
                 return Err(r);
             }
             self.progress = Instant::now();
-            if snapshot::observe(c.path, self.claim.run, &r.body["data"]["events"]).is_err() {
-                eprintln!(
-                    "backmux todo · BM-{} usage update unavailable",
-                    self.claim.id
+            if let Err(e) = snapshot::observe(c.path, self.claim.run, &r.body["data"]["events"]) {
+                log_issue(
+                    c,
+                    self.claim.id,
+                    self.claim.run,
+                    self.claim.plan["host"].as_str(),
+                    "usage",
+                    &e,
                 );
             }
             if reader.is_finished() {
@@ -277,34 +275,21 @@ impl Live {
             return Err(error(if self.jobs.active() {
                 "Hook deadline exceeded."
             } else {
-                "ACP turn or inactivity deadline exceeded."
+                "ACP turn silence deadline exceeded."
             }));
         }
         Ok(None)
     }
-    fn finish(&mut self, c: &Context, outcome: Result<String>, stopped: bool) -> Result<()> {
+    fn finish(&mut self, outcome: Result<String>, stopped: bool) -> Result<Exit> {
         terminate(&mut self.host, &self.execution)?;
         self.execution = Value::Null;
-        let (status, msg, due) = match outcome {
-            _ if stopped => (
-                "stopped",
-                "Supervisor stopped or issue eligibility changed.".into(),
-                None,
-            ),
-            Ok(s) if self.blocked => ("blocked", s, None),
-            Ok(s) => ("continuation", s, Some(now() + 1000)),
-            Err(e) => {
-                let msg = e.body["error"]["message"]
-                    .as_str()
-                    .unwrap_or("ACP attempt failed.")
-                    .to_owned();
-                {
-                    let delay = self.limits.backoff(self.claim.attempt + 1);
-                    ("retry", msg, Some(now() + delay))
-                }
-            }
-        };
-        c.update(self.claim.run, status, &msg, due)
+        if stopped {
+            Ok(Exit::Cancelled)
+        } else if self.blocked {
+            outcome.map(Exit::Blocked)
+        } else {
+            outcome.map(Exit::Finished)
+        }
     }
 }
 impl Drop for Live {
@@ -320,6 +305,11 @@ impl Drop for Live {
 fn recover(c: &Context, cfg: &Config) -> Result<()> {
     let pending = {
         let j = open(c.path, false)?;
+        j.db.execute(
+            "UPDATE todo_runs SET due_ms=NULL WHERE due_ms IS NOT NULL",
+            [],
+        )
+        .map_err(failure)?;
         let mut q =
             j.db.prepare("SELECT run,execution FROM todo_runs WHERE status='running'")
                 .map_err(failure)?;

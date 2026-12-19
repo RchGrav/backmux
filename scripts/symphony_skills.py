@@ -148,7 +148,7 @@ backmux api history.list
         text = text.replace("ACP session started", "todo.session").replace("ACP session completed", "todo.result")
         text = text.replace("ACP session ended with error", "todo.result status=failed")
         text = text.replace("ACP session failed", "todo.result before session_id")
-        text = text.replace("Issue stalled ... restarting with backoff", "todo.result status=retry reason=ACP turn or inactivity deadline exceeded")
+        text = text.replace("Issue stalled ... restarting with backoff", "todo.result status=retry reason=ACP inactivity deadline exceeded")
         text = text.replace("Agent task exited ... reason=...", "todo.result status=interrupted reason=...")
         text = text.replace("elixir/docs/logging.md", "docs/todo.md").replace("<UUID>", "<number>")
     for other in ["commit", "push", "pull", "land"]:

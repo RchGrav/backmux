@@ -10,8 +10,11 @@ hooks and ACP commands, including changes loaded while it runs. Agents can
 spend provider credit and use the permissions of their harness and available
 tools. The supplied workflow instructs them to push branches, respond to PR
 reviews, and merge after human approval. The supplied cleanup hook closes open PRs for the workspace branch.
-Terminal state cleanup deletes the registered workspace, including ignored
-files and unpublished commits. Keep other work outside these directories.
+**Dedicate a workspace root to each project.** At startup, terminal ticket
+cleanup can delete matching `BM-<id>` directories in a configured root, including
+pre-existing checkouts, ignored files and unpublished commits. Backmux also
+cleans registered checkouts from earlier roots and hosts. Keep other work
+outside these directories.
 
 ## Try it
 
@@ -151,10 +154,19 @@ the last valid settings for active work and new claims.
   same ACP session. One second after a normal worker exit, the supervisor
   checks eligibility again before starting another session. Failure retries start at ten seconds and double up to
   `agent.max_retry_backoff_ms` (300000 by default). Attempts have no fixed cap.
+  Each retry refreshes its ticket independently. A failed refresh or a full
+  slot requeues that ticket with backoff. The supervisor owns running claims,
+  retry deadlines and host preference in memory. The journal records outcomes
+  and estimated due times for inspection. Restart builds a fresh schedule
+  from current tracker state. A worker that moves its own ticket out of scope
+  can be stopped before its final message arrives. In that case the ticket
+  keeps the transition and the run reports `stopped` with a reason.
 - Set `acp.harness` or an `acp.command` argument array. CLI options override
   the workflow. The defaults for `read_timeout_ms`, `turn_timeout_ms` and
-  `stall_timeout_ms` are 5000, 3600000 and 300000 respectively. A nonpositive
-  stall timeout disables inactivity detection. A broker permission request
+  `stall_timeout_ms` are 5000, 3600000 and 300000 respectively. Each ACP stream
+  update resets the turn silence deadline. The supervisor also checks the
+  last ACP activity against the stall timeout. A nonpositive stall timeout
+  disables that check. Hook timeouts bound the whole hook. A broker permission request
   requiring operator input blocks redispatch for the current supervisor.
 - `workspace.root` accepts absolute paths, paths relative to the workflow,
   `~/...` or a single `$VARIABLE`. The supplied root is `~/code/symphony-workspaces`.
@@ -162,7 +174,11 @@ the last valid settings for active work and new claims.
   system temporary directory. Use a separate root per project to avoid
   collisions between identical ticket numbers. The root must belong to
   your account and disallow group and other writes. Each ticket keeps
-  its own `BM-<id>` checkout across sessions. A project lock prevents competing
+  its own `BM-<id>` checkout across sessions. Existing checkouts can be
+  registered without running `after_create` again. Backmux checks the owner,
+  canonical path and any recorded project binding before reuse. Startup
+  skips unbound directories in the shared default temporary root during cleanup.
+  A project lock prevents competing
   supervisors. Restart stops any recorded orphan executions, marks attempts
   interrupted and reconciles active tickets with the tracker.
 - `hooks.after_create` runs once at creation. `before_run` runs before ACP
@@ -224,6 +240,9 @@ record the execution reference and ACP session as they become available.
 `todo.result` records the outcome and a concise reason for failure or interruption.
 The activity reader fills missing context on older records from the matching
 run. Use the ACP transcript for progress messages and tool output.
+Todo timestamps use Unix milliseconds. The ACP recorder converts its own
+event times to Unix nanoseconds for libth. Match the execution and session
+before comparing timestamps. A supervisor event can occur between frames.
 
 ### Updating the bundled skills
 

@@ -102,7 +102,7 @@ impl Remote {
         let old:Option<(String,String,String)>=open(c.path,false)?.db.query_row(
             "SELECT path,identity,status FROM todo_remote WHERE issue=? AND host=? AND root=? AND status!='removed'",
             params![claim.id,host,raw],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(failure)?;
-        let mut key = json!({"root":raw,"id":claim.id,"op":"prepare"});
+        let mut key = json!({"root":raw,"id":claim.id,"op":"prepare","scope":c.project.scope});
         if let Some((path, identity, status)) = old {
             key["identity"] = json!(identity);
             key["path"] = json!(path);
@@ -211,19 +211,12 @@ fn relay(host: &mut Host, db: &Path, run: i64, mut request: Value) -> Result<Rep
     let args = &mut request["args"];
     host.config.validate(&name, args).map_err(error)?;
     if matches!(name.as_str(), "todo.create" | "todo.update") {
-        mask_json_value(args, &host.masker);
-        let j = open(db, false)?;
-        let execution: String =
-            j.db.query_row(
-                "SELECT execution FROM todo_runs WHERE run=? AND status='running'",
-                [run],
-                |r| r.get(0),
-            )
-            .map_err(failure)?;
-        let target: Value = serde_json::from_str(&execution).map_err(error)?;
-        let actor = json!({"id":format!("worker:{run}"),"kind":"process","process":target["process"],"execution":target});
-        let mut reply =
-            j.transaction(|| j.write_ticket(name == "todo.create", args, &actor, false))?;
+        let mut reply = Runner::new(&host.config, Some(&host.masker)).todo_mutation(
+            db,
+            &name,
+            args,
+            Some(run),
+        )?;
         mask_json_value(&mut reply, &host.masker);
         return Ok(Reply::ok(reply));
     }
@@ -276,6 +269,25 @@ pub(super) fn hook(host: &str, path: &Path, id: i64, script: &str, root: &Path) 
     Ok(json!({"mode":"job","argv":argv,"cwd":root}))
 }
 
+pub(super) fn discover(c: &Context, host: &str, root: &str, ids: &[i64]) -> Result<()> {
+    let found = execute(
+        host,
+        json!({"op":"discover","root":root,"ids":ids,"scope":c.project.scope}),
+    )?;
+    let j = open(c.path, false)?;
+    for row in found
+        .as_array()
+        .ok_or_else(|| error("Invalid remote workspace list."))?
+    {
+        let id = row["id"]
+            .as_i64()
+            .filter(|id| ids.contains(id))
+            .ok_or_else(|| error("Invalid remote ticket."))?;
+        j.db.execute("INSERT OR IGNORE INTO todo_remote(issue,host,root,path,identity,status) VALUES(?,?,?,?,?,'active')",
+            params![id,host,root,row["path"].as_str(),row["identity"].as_str()]).map_err(failure)?;
+    }
+    Ok(())
+}
 pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<()> {
     let entries = {
         let j = open(c.path, false)?;
@@ -297,11 +309,14 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
             .map_err(failure)?
     };
     for (id, host, root, path, identity, state) in entries {
-        if !flow.tracker.terminal(&state) || !flow.worker.ssh_hosts.contains(&host) {
+        if !flow.tracker.terminal(&state) {
             continue;
         }
-        let key = json!({"op":"check","root":root,"id":id,"path":path,"identity":identity});
-        execute(&host, key.clone())?;
+        let key = json!({"op":"check","root":root,"id":id,"path":path,"identity":identity,"scope":c.project.scope});
+        if let Err(e) = execute(&host, key.clone()) {
+            log_issue(c, id, 0, Some(&host), "verify workspace", &e);
+            continue;
+        }
         let remote = Remote {
             host,
             key,
@@ -309,7 +324,7 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
         };
         remote.mark(c, "removing")?;
         if let Some(script) = &flow.hooks.before_remove {
-            if lifecycle(
+            if let Err(e) = lifecycle(
                 cfg,
                 &c.project.root,
                 c.path,
@@ -319,13 +334,8 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
                 script,
                 flow.hooks.timeout_ms,
                 Some(&remote.host),
-            )
-            .is_err()
-            {
-                eprintln!(
-                    "issue_id={id} worker_host={} before_remove failed",
-                    remote.host
-                );
+            ) {
+                log_issue(c, id, 0, Some(&remote.host), "before_remove", &e);
             }
         }
         if open(c.path, false)?.summary(id)?["state"] == state {
