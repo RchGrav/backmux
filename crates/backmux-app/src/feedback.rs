@@ -373,6 +373,28 @@ mod tests {
     }
 
     #[test]
+    fn direct_feedback_does_not_send_input_or_finish_a_console_request() {
+        let mut state = Feedback::default();
+        queue(&mut state, Action::Press, 10, false);
+        queue(&mut state, Action::Drag, 20, false);
+        queue(&mut state, Action::Release, 35, false);
+        let mut now = 1;
+        let mut held = Vec::new();
+        while state.pointer.pending() && now < 3000 {
+            now += bm_feedback_due(&state, now);
+            let step = bm_feedback_tick(&mut state, now, 100);
+            assert_eq!(step.button, -1);
+            assert!(!step.release && !step.done && !bm_feedback_busy(&state));
+            if state.pointer.pressed {
+                held.push(step.x);
+            }
+        }
+        assert!(held.contains(&10) && held.contains(&20));
+        assert!(!state.pointer.pressed);
+        assert_eq!(state.pointer.position.unwrap().x, 35);
+    }
+
+    #[test]
     fn interrupted_grab_is_released_before_user_input() {
         let mut state = Feedback::default();
         queue(&mut state, Action::Press, 10, true);

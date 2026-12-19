@@ -9,6 +9,7 @@
 #include "backmux/console_internal.h"
 #include "backmux/output.h"
 #include "overlay.h"
+#include "bus.h"
 #include "shell_exec.h"
 
 #include <regex.h>
@@ -678,36 +679,31 @@ static bool forward_detach(struct broker *b) {
 }
 
 static void handle_peek(struct broker *b, struct control_client *c, const char *args) {
-    const char *alt = strstr(args, "alt=1");
-    if (alt) {
-        if (!b->last_alt) {
-            control_replyf(c, "error no completed alternate-screen snapshot is available\n");
-            return;
+    bool alt = strstr(args, "alt=1") != NULL;
+    unsigned char *blob = alt ? b->last_alt : NULL;
+    size_t blob_len = alt ? b->last_alt_len : 0;
+    if (!alt) {
+        struct backmux_snapshot snap;
+        if (take_snapshot(b, &snap) == 0) {
+            int rc = backmux_snapshot_serialize(&snap, &blob, &blob_len);
+            backmux_snapshot_free(&snap);
+            if (rc != 0) blob = NULL;
         }
-        control_reply(c, "ok\n", b->last_alt, b->last_alt_len);
+    }
+    if (!blob) {
+        control_replyf(c, alt ? "error no completed alternate-screen snapshot is available\n" : "error out of memory\n");
         return;
     }
-    struct backmux_snapshot snap;
-    unsigned char *blob = NULL;
-    size_t blob_len = 0;
-    if (take_snapshot(b, &snap) != 0) {
-        control_replyf(c, "error out of memory\n");
-        return;
-    }
-    int rc = backmux_snapshot_serialize(&snap, &blob, &blob_len);
-    backmux_snapshot_free(&snap);
-    if (rc != 0) {
-        control_replyf(c, "error out of memory\n");
-        return;
-    }
+    bus_activity(b->store, b->run_id, NULL);
     control_reply(c, "ok\n", blob, blob_len);
-    free(blob);
+    if (!alt) free(blob);
 }
 
 static void handle_send(struct broker *b, struct control_client *c, char *ops) {
     b->last_send_ms = now_ms();
     uint64_t seq = b->output_seq;
     bool mouse_off = false, mouse_clamped = false;
+    struct bus_mouse mouse = {0};
     if (b->target_done) {
         control_replyf(c, "error the process has ended\n");
         return;
@@ -754,6 +750,7 @@ static void handle_send(struct broker *b, struct control_client *c, char *ops) {
             }
             if (mr == 1) mouse_off = true;
             if (mr == 2) mouse_clamped = true;
+            bus_mouse_add(&mouse, action, col, row);
             b->have_mouse = true;
             b->mouse_row = (uint16_t)(row < 0 ? 0 : row);
             b->mouse_col = (uint16_t)(col < 0 ? 0 : col);
@@ -764,6 +761,7 @@ static void handle_send(struct broker *b, struct control_client *c, char *ops) {
         }
         line = nl ? nl + 1 : NULL;
     }
+    bus_activity(b->store, b->run_id, &mouse);
     control_replyf(c, "ok seq=%" PRIu64 "%s%s\n", seq, mouse_off ? " mouse=off" : "",
                    mouse_clamped ? " mouse=clamped" : "");
 }

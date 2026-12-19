@@ -1,7 +1,7 @@
 usage: backmux screenshot <target> [--text | --ruler | --json] [--last-alt]
        backmux screenshot --mux [--text | --ruler]
 
-Read a process or terminal
+Visible panes get a red border for five seconds after capture.
 
 Use a process name, ID or pane label. Use --mux for the whole terminal.
 MCP returns the image and screen text together. A recognized local agent

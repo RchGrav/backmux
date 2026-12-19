@@ -9,6 +9,29 @@ static bool valid_id(const char *id) {
     return strlen(id) == 12 && strspn(id, "0123456789abcdef") == 12;
 }
 
+/* The broker delivered the input. Translate only its visual feedback. */
+void mux_pane_activity(struct mux *m, const char *notice) {
+    char id[13], action[16];
+    int used, x, y;
+    if (sscanf(notice, "%12[0-9a-f]%n", id, &used) != 1 || !valid_id(id)) return;
+    struct pane *p = mux_pane_for_record(m, id);
+    if (!p || !p->visible || p->ended || p->machine[0] || strcmp(p->id, id)) return;
+    notice += used;
+    if (!*notice) {
+        bm_feedback_view(m->feedback, p->id, mux_mono_ms());
+        m->dirty = true;
+        return;
+    }
+    if (mux_approval_active(m) || m->adj_drag || m->copying.pane || p->cols <= 0 || p->rows <= 0) return;
+    while (sscanf(notice, " %15[a-z-] %9d %9d%n", action, &x, &y, &used) == 3) {
+        x = x < 0 ? 0 : x >= p->cols ? p->cols - 1 : x;
+        y = y < 0 ? 0 : y >= p->rows ? p->rows - 1 : y;
+        bm_feedback_queue(m->feedback, action, p->col + x, p->row + y,
+                          p->col + p->cols / 2, p->row + p->rows / 2, false);
+        notice += used;
+    }
+}
+
 static int capture(struct mux *m, const char *name) {
     char path[BACKMUX_PATH_MAX];
     if (strncmp(name, ".view.", 6) || strspn(name + 6, "0123456789abcdef.tmp") != strlen(name + 6) ||

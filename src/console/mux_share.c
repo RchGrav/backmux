@@ -231,6 +231,10 @@ static void from_client(struct mux *m, int peer, const char *line) {
 }
 
 static void on_line(void *ctx, int peer, const char *line) {
+    if (!strncmp(line, "activity ", 9)) {
+        mux_pane_activity(ctx, line + 9);
+        return;
+    }
     if (((struct mux *)ctx)->share->alone) return;
     if (peer < 0) from_primary(ctx, line);
     else from_client(ctx, peer, line);

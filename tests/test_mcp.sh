@@ -291,7 +291,12 @@ test_mcp_screenshot() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_screenshot.py"
 }
 
+test_mcp_feedback() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_feedback.py"
+}
+
 register_mcp_tests() {
+  run_test "Live pointer feedback preserves application input and tracks divider drags" test_mcp_feedback
   run_test "Agent captures show the cursor and mouse over the original cells" test_mcp_screenshot
   run_test "Local log reads and follows retain process identity and separate output streams" test_mcp_logs
   run_test "Outside sender inbox reads and monitors preserve message boundaries and cancellation" test_mcp_inbox

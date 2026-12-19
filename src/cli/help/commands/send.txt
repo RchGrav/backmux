@@ -12,7 +12,8 @@ WHOLE TERMINAL
   Use zero-based columns and rows. The actions are move, click, scroll-up,
   scroll-down and drag. A drag includes the destination column and row.
   For example, backmux send --mux --mouse drag,59,20,46,20 drags to the left.
-  The highlighted pointer cell moves to the target and eases out on approach.
+  The pointer moves to the target and inverts the cell under it.
+  Its cyan outline turns amber when you click, scroll or drag.
   When Slide is off, pointer actions jump directly without animation.
   Local input interrupts the action and hides the pointer. A drag can
   leave the divider at an intermediate position.
@@ -41,6 +42,7 @@ TEXT AND KEYS
   --stdin          send stdin as literal input
 
 MOUSE
+  Visible panes show the same pointer as the whole terminal.
   --mouse <action>,<col>,<row>[,<button>]
                    send click, press, release, move, drag, scroll-up, or
                    scroll-down. <col>,<row> are zero-based. BUTTON: 1 left

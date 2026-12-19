@@ -21,6 +21,7 @@
 #include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #define BUS_MAX_PEERS 32
 #define BUS_LINE_MAX 16384
@@ -61,6 +62,15 @@ int64_t bus_due_in(const struct bus *b, int64_t now_ms);
 /* One line to the primary from a copy that is not on the bus: it connects,
  * sends the line, and closes. Nothing happens when no primary runs. */
 void bus_tell(const struct backmux_store *store, const char *line);
+/* One control request sends one notice. Keep the start and destination
+ * when a drag includes many intermediate positions. */
+struct bus_mouse {
+    char points[8][64];
+    size_t count;
+};
+void bus_mouse_add(struct bus_mouse *mouse, const char *action, int x, int y);
+/* NULL mouse means a screenshot. No input goes through this channel. */
+void bus_activity(const struct backmux_store *store, const char *id, const struct bus_mouse *mouse);
 /* Primary: to client peer, or to every client with peer -1. Client: to the
  * primary (peer is ignored). The line must not hold a newline. */
 void bus_send(struct bus *b, int peer, const char *line);

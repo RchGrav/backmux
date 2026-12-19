@@ -59,6 +59,8 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     if (m->prompt == PROMPT_NONE && mux_panels_mouse(m, b, row, col, release)) return;
     if (m->fl == FL_NONE && m->prompt == PROMPT_NONE &&
         (mux_play_mouse(m, b, row, col, release) || mux_scroll_mouse(m, b, row, col, release))) return;
+    /* Keep a divider drag through its release, even over the status bar. */
+    if (m->adj_drag && (motion || release) && mux_adjust_mouse(m, b, row, col, release)) return;
     /* the bar: a press on a button does what its key does, whatever else is up */
     if (mux_bar_on(m) && row == m->trows - 1) {
         const struct bar_hit *hit = press ? bar_item_at(m, row, col) : NULL;

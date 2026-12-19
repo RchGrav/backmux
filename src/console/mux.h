@@ -533,6 +533,7 @@ int mux_text_cols(const char *s);
 void mux_draw_frame(struct mux *m, int y, int x, int h, int w, const char *title, const char *hint);
 void mux_key_label(unsigned char k, char out[16]);
 void mux_human_bytes(uint64_t b, char *out, size_t n);
+void mux_pane_activity(struct mux *m, const char *notice);
 void mux_motion_tick(struct mux *m);
 void mux_motion_cancel(struct mux *m);
 void mux_answer(struct mux *m, int ok, const char *why);
