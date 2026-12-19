@@ -30,9 +30,8 @@ PANES                                       save     Save a process for reuse
 AGENTS                                      remote   Configure remote machines
   mcp      Serve commands to an agent       connect  Sign in to a new machine
   acp      Run or attach to an ACP agent    vault    Manage encrypted secrets
-  todo      Review work and run ACP agents
-  provider  Configure model providers       issue    Track project issues
-  models    List provider models
+  provider  Configure model providers       models   List provider models
+  todo     Review work and run ACP agents   issue    Track project issues
   api       Run a local API operation
 HELP
   help       Show help on a topic
