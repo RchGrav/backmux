@@ -86,12 +86,20 @@ finally:
 # Launch a broker from outside the checkout with an explicit project cwd.
 os.chdir(home)
 fixture = Path(__file__).resolve().with_name("fake_acp_agent.py")
-broker = cli("acp", "--serve", "--cwd", str(topic), "--", sys.executable, str(fixture))
+wire = home / "agent-input.jsonl"
+broker = cli("acp", "--serve", "--cwd", str(topic), "--", sys.executable, str(fixture),
+             "--log", str(wire))
 client = Client("--control")
 try:
     client.action("agent.attach", broker=broker)
     handle = client.action("agent.prompt", broker=broker, text="brokerworktree", expect="accepted")
     assert client.follow(handle["data"]["id"])["status"] == "ok"
+    follow = client.action("agent.prompt", broker=broker, text="continued", expect="accepted")
+    assert client.follow(follow["data"]["id"])["status"] == "ok"
+    one, two = [json.loads(line)["prompt"] for line in wire.read_text().splitlines()]
+    assert one[0]["text"] == "brokerworktree" and len(one) == 2, one
+    assert "Record every issue you discover" in one[1]["text"] and "backmux help vault" in one[1]["text"]
+    assert len(two) == 1 and two[0]["text"] == "continued", two
 finally:
     client.close()
     cli("end", broker)
@@ -137,6 +145,7 @@ assert resumed["value"] == [info["scope"], launched["data"]["execution"]], resum
 local("script.discard", checkpoint=saved["checkpoint"])
 events = local("history.search", query="brokerworktree", session=f"backmux:{broker}:1")
 assert events["matches"] and events["matches"][0]["process"] == broker, events
+assert not local("history.search", query="Record every issue you discover", session=f"backmux:{broker}:1")["matches"]
 hits = search()
 assert len(hits) == 3 and all(h["cwd"] == str(topic) for h in hits), hits
 occ = next(hit["occurrence"] for hit in hits if "occurrence" in hit)

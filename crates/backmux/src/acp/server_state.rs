@@ -82,6 +82,7 @@ pub struct BrokerState {
     pub(crate) role: Option<String>,
     pub(crate) cwd: String,
     pub(crate) operator_primer_pending: bool,
+    pub(crate) project_primer_pending: bool,
     pub(crate) owner_client_id: Option<ClientId>,
     pub(crate) owner_claimed: bool,
     pub(crate) shutdown_requested: bool,
@@ -155,6 +156,7 @@ impl BrokerState {
             role: None,
             cwd: String::new(),
             operator_primer_pending: false,
+            project_primer_pending: false,
             owner_client_id: None,
             owner_claimed: false,
             shutdown_requested: false,
@@ -412,7 +414,7 @@ impl BrokerState {
             }
             return Ok(());
         }
-        if injected { self.operator_primer_pending = false; }
+        if injected { self.primer_sent(); }
         let rec = match self.event_log.append(EventDir::C2a, val.clone()) {
             Ok(r) => r,
             Err(e) => {

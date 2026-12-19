@@ -225,7 +225,7 @@ for line in sys.stdin:
                 f.write(json.dumps({"env_role": os.environ.get("BACKMUX_ROLE"), "prompt": blocks}) + "\n")
         user_blocks = [
             b for b in blocks
-            if not b.get("text", "").startswith("[Backmux operator context]\n")
+            if not b.get("text", "").startswith(("[Backmux operator context]\n", "[Backmux project instructions]\n"))
         ]
         asked = " ".join(b.get("text", "") for b in user_blocks)
         if asked == "tools":

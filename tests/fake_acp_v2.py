@@ -94,7 +94,10 @@ def changes(counter):
 
 
 def prompt(rid, blocks):
-    asked = "".join(block.get("text", "") for block in blocks)
+    # Respond to the request. Echo all blocks below, as a real adapter may do.
+    asked = "".join(block.get("text", "") for block in blocks
+                    if not block.get("text", "").startswith(("[Backmux operator context]\n",
+                                                             "[Backmux project instructions]\n")))
     counter = str(next(seq))
 
     def inserted():

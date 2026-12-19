@@ -388,5 +388,6 @@ pub extern "C" fn bm_mcp_preference() -> *const c_char {
     use std::ffi::CString;
     use std::sync::OnceLock;
     static TEXT: OnceLock<CString> = OnceLock::new();
-    TEXT.get_or_init(|| CString::new(crate::acp::system_prompt::TOOL_PREFERENCE).unwrap()).as_ptr()
+    use crate::acp::system_prompt::{PROJECT_RULES, TOOL_PREFERENCE};
+    TEXT.get_or_init(|| CString::new(format!("{TOOL_PREFERENCE}\n\n{PROJECT_RULES}")).unwrap()).as_ptr()
 }

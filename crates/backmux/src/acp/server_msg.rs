@@ -306,7 +306,7 @@ impl BrokerState {
         let write_id = match self.send_agent_raw(&send_val) {
             Ok(wid) => {
                 if injected {
-                    self.operator_primer_pending = false;
+                    self.primer_sent();
                 }
                 wid
             }

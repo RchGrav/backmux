@@ -163,7 +163,7 @@ for line in sys.stdin:
             out = {"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "signed-in-sess"}}
     elif m == "session/prompt":
         blocks = [b for b in (msg.get("params") or {}).get("prompt", [])
-                  if not b.get("text", "").startswith("[Backmux operator context]\n")]
+                  if not b.get("text", "").startswith(("[Backmux operator context]\n", "[Backmux project instructions]\n"))]
         asked = " ".join(b.get("text", "") for b in blocks)
         sys.stdout.write(json.dumps({
             "jsonrpc": "2.0", "method": "session/update",

@@ -10,6 +10,11 @@ Run `backmux api` to list local operations. Use `/api` in the interface.
 Service names now use `help`, `providers.list` and `sessions.events` without the old prefix.
 The local service catalog in `api/services.rs` separates trusted calls from ordinary actions.
 See [the local API guide](../docs/bmux.md#local-api) for the command syntax.
+## Project issues, December 19, 2026
+
+`backmux issue`, `/issue` and the four `issue.*` actions share the project task database.
+See [Project issues](../docs/issues.md). Run `tests/test_project_history.sh` for shared worktree and review checks.
+Run `tests/test_operator_context.sh` for first-turn instructions and `test_mcp_actions` for system prompts on session creation and reset.
 
 ## Screen capture, December 19, 2026
 

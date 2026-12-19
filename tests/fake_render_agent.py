@@ -221,7 +221,7 @@ for line in sys.stdin:
         # An operator session's first prompt starts with the primer block: answer the person's text.
         asked = " ".join(
             b.get("text", "") for b in params.get("prompt", [])
-            if b.get("type") == "text" and not b.get("text", "").startswith("[Backmux operator context]\n")
+            if b.get("type") == "text" and not b.get("text", "").startswith(("[Backmux operator context]\n", "[Backmux project instructions]\n"))
         )
         threading.Thread(target=handle_prompt, args=(rid, asked), daemon=True).start()
     elif rid is not None and method is not None:

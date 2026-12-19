@@ -77,6 +77,7 @@ pub struct AcpClient<R: BufRead, W: Write> {
     support: Support,
     steering_supported: bool,
     system_prompt_supported: bool,
+    project_primers: std::collections::HashSet<String>,
     auth_status_supported: bool,
     auth_method_ids: Vec<String>,
     read_timeout: Option<Duration>,
@@ -95,6 +96,7 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             support: Support::default(),
             steering_supported: false,
             system_prompt_supported: false,
+            project_primers: Default::default(),
             auth_status_supported: false,
             auth_method_ids: Vec::new(),
             read_timeout: None,
@@ -411,7 +413,11 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             system_prompt: super::system_prompt::session(self.system_prompt_supported, self.support.stdio, None),
         };
         let raw = self.call_simple("session/new", &params, None)?;
-        serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))
+        let session: SessionNewResult = serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))?;
+        if !self.system_prompt_supported {
+            self.project_primers.insert(session.session_id.clone());
+        }
+        Ok(session)
     }
 
     /// Sends a text prompt and streams `session/update` notifications until
@@ -441,12 +447,16 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
         F: FnMut(&SessionUpdateParams),
         P: FnMut(&RequestPermissionParams) -> Option<String>,
     {
-        let params = SessionPromptParams {
+        let mut params = SessionPromptParams {
             session_id: session_id.to_string(),
             prompt: vec![json!({ "type": "text", "text": text })],
         };
+        if self.project_primers.contains(session_id) {
+            params.prompt.push(super::system_prompt::fallback());
+        }
         let v = serde_json::to_value(params).map_err(|e| AcpError::Json(e.to_string()))?;
         let raw = self.call_with_handlers("session/prompt", Some(v), Some(session_id), on_update, on_permission)?;
+        self.project_primers.remove(session_id);
         serde_json::from_value(raw).map_err(|e| AcpError::Json(e.to_string()))
     }
 
@@ -481,7 +491,11 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             mcp_servers: extra_mcp_servers,
             system_prompt: super::system_prompt::session(self.system_prompt_supported, self.support.stdio, None),
         };
-        self.call_simple("session/resume", &params, Some(session_id))
+        let reply = self.call_simple("session/resume", &params, Some(session_id))?;
+        if !self.system_prompt_supported {
+            self.project_primers.insert(session_id.to_owned());
+        }
+        Ok(reply)
     }
 
     /// Cleanly closes an active ACP session (`session/close`).
@@ -490,7 +504,9 @@ impl<R: BufRead, W: Write> AcpClient<R, W> {
             return Err(AcpError::Protocol("The agent does not support session/close.".into()));
         }
         let params = SessionCloseParams { session_id: session_id.to_string() };
-        self.call_simple("session/close", &params, Some(session_id))
+        let reply = self.call_simple("session/close", &params, Some(session_id))?;
+        self.project_primers.remove(session_id);
+        Ok(reply)
     }
 
     /// Sends a v2 mid-turn prompt or the adapter's advertised v1 extension.

@@ -85,6 +85,21 @@ pub fn prepend_operator_primer(msg: &Value, self_name: &str, location: &str) -> 
     out
 }
 
+fn add_project_instructions(msg: &mut Value, operator: bool) {
+    let Some(blocks) = msg["params"]["prompt"].as_array_mut() else {
+        return;
+    };
+    if operator {
+        if let Some(first) = blocks.first_mut() {
+            if let Some(text) = first["text"].as_str().filter(|s| is_operator_primer(s)) {
+                first["text"] = format!("{text}\n\n{}", super::system_prompt::PROJECT_RULES).into();
+                return;
+            }
+        }
+    }
+    blocks.push(super::system_prompt::fallback());
+}
+
 /// Rewrites one client-to-agent JSON-RPC line in stdio broker mode: injects
 /// `backmux mcp --session <id>` (with `BACKMUX_ROLE` when set) on session setup
 /// with the negotiated system prompt. Adds the operator primer on the first
@@ -113,9 +128,14 @@ pub(super) fn rewrite_stdio_client_line(
         negotiation.request(val.get("id"));
     } else if matches!(method, "session/new" | "session/load" | "session/resume") {
         *primer_pending = method == "session/new" && is_operator_role(role);
+        negotiation.fallback_pending = !negotiation.enabled;
         if let (Some(bin), Some(sid)) = (backmux_bin.filter(|b| !b.is_empty()), session_id) {
             if let Some(params) = val.get_mut("params") {
                 if negotiation.no_stdio {
+                    if negotiation.enabled {
+                        super::system_prompt::prepend(params, false);
+                        return val.to_string();
+                    }
                     return stripped.to_string();
                 }
                 for cfg in negotiation.mcp.servers(bin, sid, role, !negotiation.remote) {
@@ -127,18 +147,24 @@ pub(super) fn rewrite_stdio_client_line(
                     }
                 }
                 if negotiation.enabled {
-                    super::system_prompt::prepend(params);
+                    super::system_prompt::prepend(params, true);
                 }
                 changed = true;
             }
         }
-    } else if method == "session/prompt" && *primer_pending {
-        let name = std::env::var("BACKMUX_NAME")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| session_id.map(str::to_string))
-            .unwrap_or_else(|| "operator".to_string());
-        val = prepend_operator_primer(&val, &name, location);
+    } else if method == "session/prompt" && (*primer_pending || negotiation.fallback_pending) {
+        if *primer_pending {
+            let name = std::env::var("BACKMUX_NAME")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| session_id.map(str::to_string))
+                .unwrap_or_else(|| "operator".to_string());
+            val = prepend_operator_primer(&val, &name, location);
+        }
+        if negotiation.fallback_pending {
+            add_project_instructions(&mut val, *primer_pending);
+            negotiation.fallback_pending = false;
+        }
         *primer_pending = false;
         changed = true;
     }
@@ -157,21 +183,35 @@ impl BrokerState {
         is_new_session: bool,
     ) {
         self.operator_primer_pending = is_new_session && is_operator_role(role.as_deref());
+        self.project_primer_pending = !super::system_prompt::supported(&self.cached_init_result);
         self.role = role;
         self.cwd = location;
     }
 
     pub(crate) fn reset_operator_primer(&mut self) {
         self.operator_primer_pending = is_operator_role(self.role.as_deref());
+        self.project_primer_pending = !super::system_prompt::supported(&self.cached_init_result);
+    }
+
+    pub(crate) fn primer_sent(&mut self) {
+        self.project_primer_pending = false;
+        self.operator_primer_pending = false;
     }
 
     pub(crate) fn prepare_agent_forward(&self, method: &str, val: &Value) -> (Value, bool) {
-        if method == "session/prompt" && self.operator_primer_pending {
-            let name = recipient_label_in(&self.store_dir, &self.broker_id);
-            (prepend_operator_primer(val, &name, &self.cwd), true)
-        } else {
-            (val.clone(), false)
+        if method != "session/prompt" || !(self.operator_primer_pending || self.project_primer_pending) {
+            return (val.clone(), false);
         }
+        let mut out = if self.operator_primer_pending {
+            let name = recipient_label_in(&self.store_dir, &self.broker_id);
+            prepend_operator_primer(val, &name, &self.cwd)
+        } else {
+            val.clone()
+        };
+        if self.project_primer_pending {
+            add_project_instructions(&mut out, self.operator_primer_pending);
+        }
+        (out, true)
     }
 }
 

@@ -275,6 +275,7 @@ impl EventLog {
     pub fn append(&mut self, dir: EventDir, mut msg: Value) -> Result<EventRecord, AcpError> {
         if dir == EventDir::A2c {
             super::auth::redact_identity(&mut msg);
+            super::system_prompt::remove_echo(&mut msg);
         }
         mask_json_value(&mut msg, &self.masker);
         let seq = self.last_seq.saturating_add(1);
