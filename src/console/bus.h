@@ -65,12 +65,18 @@ void bus_tell(const struct backmux_store *store, const char *line);
 /* One control request sends one notice. Keep the start and destination
  * when a drag includes many intermediate positions. */
 struct bus_mouse {
-    char points[8][64];
+    char points[8][48];
     size_t count;
 };
 void bus_mouse_add(struct bus_mouse *mouse, const char *action, int x, int y);
 /* NULL mouse means a screenshot. No input goes through this channel. */
-void bus_activity(const struct backmux_store *store, const char *id, const struct bus_mouse *mouse);
+void bus_activity(const struct backmux_store *store, const char *id, const struct bus_mouse *mouse, int fifo_pid);
+/* A console without the bus can still receive activity from its attached
+ * brokers. Fixed-size messages fit the POSIX minimum atomic write size. */
+#define BUS_ACTIVITY_SIZE 448
+int bus_activity_open(const struct backmux_store *store, int *guard);
+void bus_activity_close(const struct backmux_store *store, int fd, int guard);
+void bus_activity_fifo(const struct backmux_store *store, int pid, const char notice[BUS_ACTIVITY_SIZE]);
 /* Primary: to client peer, or to every client with peer -1. Client: to the
  * primary (peer is ignored). The line must not hold a newline. */
 void bus_send(struct bus *b, int peer, const char *line);

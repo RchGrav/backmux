@@ -365,24 +365,30 @@ void bus_tell(const struct backmux_store *store, const char *line) {
 
 void bus_mouse_add(struct bus_mouse *mouse, const char *action, int x, int y) {
     size_t i = mouse->count < 8 ? mouse->count++ : 7;
-    snprintf(mouse->points[i], sizeof(mouse->points[i]), " %.31s %d %d", action, x, y);
+    snprintf(mouse->points[i], sizeof(mouse->points[i]), " %.15s %d %d", action, x, y);
 }
 
-void bus_activity(const struct backmux_store *store, const char *id, const struct bus_mouse *mouse) {
-    if (!store || !id || (mouse && !mouse->count) || backmux_console_fallback_selected()) return;
-    char path[BACKMUX_PATH_MAX], buf[sizeof(struct bus_mouse) + ID_STR_LEN + 32];
+void bus_activity(const struct backmux_store *store, const char *id, const struct bus_mouse *mouse, int fifo_pid) {
+    if (!store || !id || (mouse && !mouse->count)) return;
+    char path[BACKMUX_PATH_MAX], buf[BUS_ACTIVITY_SIZE] = {0};
+    static const char prefix[] = "activity ";
+    _Static_assert(sizeof(struct bus_mouse) + sizeof(prefix) + 13 < BUS_ACTIVITY_SIZE, "notice too long");
+    size_t len = (size_t)snprintf(buf, sizeof(buf), "%s%.12s", prefix, id);
+    for (size_t i = 0; mouse && i < mouse->count; i++) {
+        size_t n = strlen(mouse->points[i]);
+        memcpy(buf + len, mouse->points[i], n);
+        len += n;
+    }
+    if (fifo_pid >= 0) {
+        if (fifo_pid) bus_activity_fifo(store, fifo_pid, buf);
+        return;
+    }
     if (backmux_checked_snprintf(path, sizeof(path), "%s/bus/sock", store->base)) return;
     /* A busy console must never hold up its program's broker. */
     struct backmux_control ctl = {.wake = -1, .deadline = mono_ms() + 1};
     int fd = backmux_control_socket(path, &ctl);
     if (fd < 0) return;
     no_sigpipe(fd);
-    size_t len = (size_t)snprintf(buf, sizeof(buf), "activity %.12s", id);
-    for (size_t i = 0; mouse && i < mouse->count; i++) {
-        size_t n = strlen(mouse->points[i]);
-        memcpy(buf + len, mouse->points[i], n);
-        len += n;
-    }
     buf[len++] = '\n';
     (void)send(fd, buf, len, MSG_NOSIGNAL | MSG_DONTWAIT);
     close(fd);

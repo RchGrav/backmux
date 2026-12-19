@@ -124,6 +124,7 @@ struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
     int input, requests, config, changes_fd, chat_start, chat_count, bus_start, bus_count;
+    int activity, activity_guard;
 };
 
 int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t *fd_cap, size_t *pane_cap,
@@ -218,6 +219,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         free(console);
         return 3;
     }
+    console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     *fd_cap = 12 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
@@ -387,6 +389,10 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     nf += console->chat_count;
     console->bus_start = (int)nf;
     console->bus_count = bus_poll_fds(m->bus, pfds + nf, BUS_POLL_FDS);
+    if (console->activity >= 0) {
+        pfds[nf] = (struct pollfd){.fd = console->activity, .events = POLLIN};
+        console->bus_count = 1;
+    }
     wait->fd_count = nf + console->bus_count;
     bool moving = m->dirty || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
     wait->refresh = moving ? MUX_FRAME_MS : MUX_LOOK_MS;
@@ -415,7 +421,13 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         m->fx->sky_at = 0;
     }
     if (ready && (pfds[0].revents || pfds[1].revents)) m->dirty = true;
-    bus_poll_done(m->bus, pfds + console->bus_start, ready ? console->bus_count : 0, m->now);
+    if (m->bus) bus_poll_done(m->bus, pfds + console->bus_start, ready ? console->bus_count : 0, m->now);
+    else if (ready && console->activity >= 0 && (pfds[console->bus_start].revents & POLLIN)) {
+        char notice[BUS_ACTIVITY_SIZE];
+        if (read(console->activity, notice, sizeof(notice)) == sizeof(notice) &&
+            !notice[sizeof(notice) - 1] && !strncmp(notice, "activity ", 9))
+            mux_pane_activity(m, notice + 9);
+    }
     if (ready && console->requests >= 0 && pfds[console->requests].revents) {
         (void)backmux_event_watch_drain(&m->requests);
         wait->request_pending = true;
@@ -510,6 +522,7 @@ void bm_console_close(struct bm_console *console, int result) {
     backmux_event_watch_close(&m->cfg_watch);
     backmux_event_watch_close(&m->requests);
     mux_share_close(m);
+    bus_activity_close(store, console->activity, console->activity_guard);
     comp_free(m->comp);
     bm_feedback_free(m->feedback);
     char mux_path[BACKMUX_PATH_MAX];

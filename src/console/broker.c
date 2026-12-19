@@ -57,6 +57,7 @@ struct broker {
     int parent_pipe;
     int listener;
     int fifo_writer;
+    const struct attach_client *attached;
     /* Where the program is: on a PTY, in and out are the master; a program on
      * pipes has its stdin's write end and its output's read end. */
     struct program_endpoint {
@@ -694,7 +695,7 @@ static void handle_peek(struct broker *b, struct control_client *c, const char *
         control_replyf(c, alt ? "error no completed alternate-screen snapshot is available\n" : "error out of memory\n");
         return;
     }
-    bus_activity(b->store, b->run_id, NULL);
+    bus_activity(b->store, b->run_id, NULL, b->fifo_writer >= 0 ? b->attached->peer_pid : -1);
     control_reply(c, "ok\n", blob, blob_len);
     if (!alt) free(blob);
 }
@@ -761,7 +762,7 @@ static void handle_send(struct broker *b, struct control_client *c, char *ops) {
         }
         line = nl ? nl + 1 : NULL;
     }
-    bus_activity(b->store, b->run_id, &mouse);
+    bus_activity(b->store, b->run_id, &mouse, b->fifo_writer >= 0 ? b->attached->peer_pid : -1);
     control_replyf(c, "ok seq=%" PRIu64 "%s%s\n", seq, mouse_off ? " mouse=off" : "",
                    mouse_clamped ? " mouse=clamped" : "");
 }
@@ -1394,9 +1395,8 @@ static void broker_serve(struct broker *b) {
     /* The serve loop always ends in _exit, so no handler save/restore. */
     signal(SIGPIPE, SIG_IGN);
 
-    struct attach_client cl;
-    memset(&cl, 0, sizeof(cl));
-    cl.fd = -1;
+    struct attach_client cl = {.fd = -1};
+    b->attached = &cl;
     /* Keep control slots stable while operations are pending. */
     static struct control_client ctl[BROKER_MAX_CONTROL];
     memset(ctl, 0, sizeof(ctl));

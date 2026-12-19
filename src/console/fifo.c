@@ -3,6 +3,7 @@
 #include "backmux/console.h"
 #include "backmux/platform.h"
 #include "backmux/console_internal.h"
+#include "bus.h"
 
 /* The console over FIFOs, for environments that deny Unix-domain sockets.
  * The broker's endpoint
@@ -80,6 +81,34 @@ int backmux_make_fifo_listener(const char *path, int *writer) {
     unlink(path);
     errno = saved;
     return -1;
+}
+
+static int activity_path(const struct backmux_store *store, int pid, char *path) {
+    return backmux_checked_snprintf(path, BACKMUX_PATH_MAX, "%s/activity.%d", store->console_dir, pid);
+}
+
+int bus_activity_open(const struct backmux_store *store, int *guard) {
+    char path[BACKMUX_PATH_MAX];
+    if (activity_path(store, (int)getpid(), path)) return -1;
+    return backmux_make_fifo_listener(path, guard);
+}
+
+void bus_activity_close(const struct backmux_store *store, int fd, int guard) {
+    if (fd < 0) return;
+    char path[BACKMUX_PATH_MAX];
+    if (!activity_path(store, (int)getpid(), path)) unlink(path);
+    close(fd);
+    close(guard);
+}
+
+void bus_activity_fifo(const struct backmux_store *store, int pid, const char notice[BUS_ACTIVITY_SIZE]) {
+    char path[BACKMUX_PATH_MAX];
+    if (activity_path(store, pid, path)) return;
+    uid_t owner;
+    int fd = pipe_end(path, O_WRONLY, &owner);
+    if (fd < 0) return;
+    if (owner == geteuid() || !geteuid()) (void)!write(fd, notice, BUS_ACTIVITY_SIZE);
+    close(fd);
 }
 
 int backmux_open_channel(const char *path, char kind, int *output) {

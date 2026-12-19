@@ -1,5 +1,4 @@
 """Observe the live display from a second PTY, including intermediate drag frames."""
-import os
 from pathlib import Path
 import subprocess
 
@@ -66,6 +65,5 @@ cli("-dt", "--name", "host", "--size", "100", "27", "--", binary, "shell", "--na
 printf '\033[?1003h\033[?1006h\033[9;10Habcdefghijklmnopqrstuvw\033[2;1HReady'
 exec cat >"$HOME/received" """)
 shown("Ready")
-if os.getenv("BACKMUX_CONSOLE_TRANSPORT") != "fifo":
-    direct()
+direct()
 console()
