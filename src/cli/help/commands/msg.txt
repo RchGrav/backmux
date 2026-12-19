@@ -102,17 +102,22 @@ the first new inbox message. It does not correlate replies with a request or
 restrict them to one sender. Delivery does not establish task completion;
 application input queueing depends on the receiving program.
 
+In an Antigravity CLI terminal, Backmux sends Alt+M when the new message
+appears in a queue of Backmux messages with the send shortcut. A mixed queue
+keeps its normal timing. --no-enter leaves the message in the input box.
+
 ACP BROKER DELIVERY AND QUEUEING
-An idle ACP broker, or a busy ACP v2 broker, forwards a message immediately
-as a session/prompt when its queue is empty, and prints nothing on stderr.
-If the queue already holds messages, or if the broker is starting up, busy
-with an ACP v1 agent (without advertised steering), or not running, msg
-writes the message to a durable queue in the store and prints its queue
-position on stderr. Queued messages stay on disk until the agent answers its
-matching session/prompt request; they survive agent exits, broker restarts,
-and backmux purge (backmux rm removes them with the record), and are
-delivered in the order sent as soon as the broker is ready or finishes a
-turn. After a crash or restart while sending, the message is resent: ACP v2
+With an empty queue, an idle broker sends session/prompt immediately.
+During a turn, ACP v2 and Antigravity ACP accept another session/prompt.
+Other ACP v1 agents receive a steering request if they advertise support.
+Otherwise, the broker queues the message until the turn ends.
+
+Messages also queue during startup, downtime or while earlier messages
+wait. The sender sees the queue position on stderr. Messages stay on disk
+until the agent answers the matching request. They survive agent exits,
+broker restarts and backmux purge. Removing the record with backmux rm
+removes its queue. The broker forwards waiting messages in order.
+After a crash or restart while sending, the message is resent: ACP v2
 agents deduplicate by idempotency key, while ACP v1 agents may receive it
 twice. Each ACP broker holds at most 64 queued messages (4 MiB total); when
 the queue is full or a serialized prompt exceeds 4 MiB, msg exits non-zero

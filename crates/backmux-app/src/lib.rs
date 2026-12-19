@@ -3,6 +3,7 @@
 //! closed descriptors until Backmux handles them.
 extern crate backmux;
 
+mod agy;
 mod cell;
 mod changes;
 mod chat;

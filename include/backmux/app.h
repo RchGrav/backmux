@@ -18,6 +18,13 @@ enum bm_agent_mode { BM_AGENT_LABEL, BM_AGENT_INPUT, BM_AGENT_PROGRAM };
 bool bm_agent_match(const char *home, const char *extra, const char *const *argv, int argc,
                     int mode, char *out, size_t n);
 
+/* The terminal broker owns one submission. Strings are borrowed for the call.
+ * Update consumes and clears the handle on a match, expiry or NULL screen
+ * (cancel). A true result requests one Alt+M in the same foreground CLI. */
+struct bm_agy_delivery;
+struct bm_agy_delivery *bm_agy_submit(const char *header, const char *screen);
+bool bm_agy_update(struct bm_agy_delivery **slot, const char *screen);
+
 /* Display only. Borrow id and a separate caller-owned output buffer of n
  * bytes for this call. Use the original ID for addressing and lookup. */
 enum bm_agent_display { BM_HARNESS_NAME, BM_MANAGED_AGENT_NAME, BM_SHORT_HARNESS_NAME };
