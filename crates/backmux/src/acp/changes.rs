@@ -2,6 +2,7 @@
 //! each tool's first diff. Chunks append, and snapshots replace that
 //! tool's content without disturbing other tools or child sessions.
 mod input;
+mod moves;
 mod patch;
 mod report;
 #[cfg(test)]

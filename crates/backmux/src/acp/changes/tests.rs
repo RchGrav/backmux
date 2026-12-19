@@ -213,3 +213,138 @@ fn completed_calls_can_report_unsuccessful_edits() {
     d.note(&json!({"sessionUpdate":"tool_call_update","toolCallId":"ok","rawOutput":{"success":false}}));
     assert!(d.is_empty());
 }
+
+fn execute(id: &str, raw_input: Value) -> Value {
+    json!({"sessionUpdate":"tool_call","toolCallId":id,"kind":"execute","status":"pending","rawInput":raw_input})
+}
+
+fn completed(id: &str, raw_output: Value) -> Value {
+    json!({"sessionUpdate":"tool_call_update","toolCallId":id,"status":"completed","rawOutput":raw_output})
+}
+
+#[test]
+fn successful_batch_reports_a_real_git_move_but_no_text_patch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("work tree");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("HOME", tmp.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(repo.join("old.txt"), "initial\n").unwrap();
+    git(&["add", "old.txt"]);
+    git(&[
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "-qm",
+        "fixture",
+    ]);
+    let command = format!(
+        "cd '{}' && git mv old.txt new.txt && cat new.txt",
+        repo.display()
+    );
+    let mut d = SessionDiffs::default();
+    let pending = execute("batch", json!({"commands":[command,"git status"]}));
+    d.note(&pending);
+    assert!(d.is_empty());
+    git(&["mv", "old.txt", "new.txt"]);
+    let result = std::fs::read_to_string(repo.join("new.txt")).unwrap();
+    assert_eq!(
+        git(&["diff", "--cached", "--name-status", "-M"]),
+        "R100\told.txt\tnew.txt\n"
+    );
+    d.note(&completed(
+        "batch",
+        json!([
+            {"query":command, "result":result, "success":true},
+            {"query":"git status","success":false}
+        ]),
+    ));
+    let [moved] = d.files() else {
+        panic!("one move expected")
+    };
+    assert_eq!(moved.source, Source::Metadata);
+    assert_eq!(moved.path, repo.join("new.txt").to_str().unwrap());
+    assert_eq!(moved.old_path.as_deref(), repo.join("old.txt").to_str());
+    assert_eq!(moved.description(), "Moved from old.txt · No text patch");
+    assert!(!moved.has_text());
+    assert!(moved.diff.hunks.is_empty());
+    assert!(moved.new.is_empty());
+}
+
+#[test]
+fn a_shell_move_needs_its_own_success_and_an_unambiguous_destination() {
+    let query = "git mv old new && cat new";
+    let mut d = SessionDiffs::default();
+    d.note(&execute("batch", json!({"commands":[query]})));
+    for output in [
+        json!([{"query":query,"success":false}]),
+        json!([{"query":query}]),
+        json!([{"query":"git status","success":true}]),
+        json!([{"query":query,"success":true,"exitCode":1}]),
+        json!({"success":true}),
+    ] {
+        d.note(&completed("batch", output));
+        assert!(d.is_empty());
+    }
+    for cmd in [
+        "git mv old maybe_a_directory",
+        "git mv -n old new && cat new",
+        "git mv old new && cat another",
+        "git mv old new; cat new",
+        "git mv old new && cat new || true",
+        "echo 'git mv old new && cat new'",
+        "backmux msg lead 'I ran git mv old new && cat new'",
+        "git mv $path new && cat new",
+        "git mv old new && cat new\ntrue",
+        "cd other && git mv old new && cat new",
+        "git mv ../old new && cat new",
+        "git mv [secret:path] new && cat new",
+    ] {
+        d.note(&execute("bad", json!({"command":cmd})));
+        d.note(&completed("bad", json!({"exit_code":0})));
+        assert!(d.is_empty(), "{cmd}");
+    }
+}
+
+#[test]
+fn shell_moves_use_call_identity_and_prefer_later_explicit_diffs() {
+    let mut d = SessionDiffs::default();
+    d.note_in(
+        "parent",
+        &execute(
+            "one",
+            json!({"cwd":"/root","cmd":"mv -- 'old file' after && test -f after"}),
+        ),
+    );
+    d.note_in("child", &completed("one", json!({"exit_code":0})));
+    assert!(d.is_empty());
+    d.note_in("parent", &completed("one", json!({"exit_code":0})));
+    assert_eq!(d.files()[0].old_path.as_deref(), Some("/root/old file"));
+    assert_eq!(d.files()[0].path, "/root/after");
+    d.note_in(
+        "parent",
+        &json!({"sessionUpdate":"tool_call_update","toolCallId":"one","content":[
+        {"type":"diff","path":"/root/after","oldText":"before","newText":"after"}]}),
+    );
+    assert_eq!(d.files().len(), 1);
+    assert_eq!(d.files()[0].source, Source::Text);
+    d.note_in(
+        "parent",
+        &json!({"sessionUpdate":"tool_call_update","toolCallId":"one","status":"failed"}),
+    );
+    assert!(d.is_empty());
+}

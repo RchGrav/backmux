@@ -5,6 +5,7 @@ use serde_json::Value;
 #[derive(Default, Debug)]
 pub(super) struct Input {
     edit: bool,
+    moves: super::moves::Calls,
     completed: bool,
     location: Option<String>,
     path: Option<String>,
@@ -14,6 +15,7 @@ pub(super) struct Input {
 
 impl Input {
     pub fn update(&mut self, update: &Value) {
+        self.moves.update(update);
         if let Some(kind) = update["kind"].as_str() {
             self.edit = kind == "edit";
         }
@@ -46,7 +48,13 @@ impl Input {
         }
     }
 
-    pub fn completed(&self) -> Option<Edit> {
+    pub fn completed(&self) -> impl Iterator<Item = Edit> + '_ {
+        self.edit()
+            .into_iter()
+            .chain(self.moves.completed().filter(|_| self.completed))
+    }
+
+    fn edit(&self) -> Option<Edit> {
         if !self.edit || !self.completed {
             return None;
         }

@@ -252,6 +252,20 @@ Backmux marks replies read when it accepts them into the operation stream.
 After `operation.cancel`, read the remaining events on the same connection.
 If the operation reaches its output limit, start another monitor to receive the first unaccepted reply.
 
+## Review reported file moves
+
+Use `agent.changes` to read file changes from a broker session. For a move,
+`old_path` identifies the original path and `path` identifies the destination.
+When the adapter supplies no text patch, the line counts and requested diff
+are null. A move alone gives no evidence of changed lines.
+
+Backmux also recognizes a successful `git mv` or `mv` followed by
+`&& cat DEST` or `&& test -f DEST` in the same recorded shell command.
+The destination check distinguishes a file from a directory operand.
+For a batch, each result must match its input command. Backmux uses recorded
+events without running commands from the log or scanning the working tree.
+Shell edits without clear path and completion evidence can be missing.
+
 ## Check the session MCP connection
 
 Read `data.mcp` in `agent.status` or in `access.self` from a managed agent.
