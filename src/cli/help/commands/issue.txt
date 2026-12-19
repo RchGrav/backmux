@@ -10,6 +10,7 @@ Track project issues
   Page list, search or show with --after <number> or --limit <1..50>.
 
   create <title> [--note <text>] [--priority <level>]
+  labels <id> [<label> ...] Replace issue labels. Omit all labels to clear.
   priority <id> <level>     Choose critical, high, normal (default) or low.
   assign <id> <name>        Name the person or agent responsible.
   comment <id> <text>       Add evidence without changing the state.
