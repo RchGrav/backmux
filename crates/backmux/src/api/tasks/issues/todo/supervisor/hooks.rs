@@ -18,6 +18,9 @@ impl Jobs {
             outcome: None,
         }
     }
+    pub fn reload(&mut self, spec: &Hooks) {
+        self.spec = spec.clone();
+    }
     pub fn active(&self) -> bool {
         !self.execution.is_null()
     }

@@ -217,7 +217,7 @@ pub(crate) fn run_with_credentials(
     let sock_path = broker_socket_path(&config.store_dir, &config.id)?;
     let log_path = broker_event_log_path(&config.store_dir, &config.id)?;
 
-    let broker_cfg = AcpBrokerConfig {
+    let mut broker_cfg = AcpBrokerConfig {
         backmux_bin: config.backmux_bin.clone(),
         backmux_session_id: Some(config.id.clone()),
         host: config.host.clone(),
@@ -225,6 +225,16 @@ pub(crate) fn run_with_credentials(
         harness: config.harness.clone(),
         role: config.role.clone(),
         command: config.command.clone(),
+    };
+    // Resolve the installed adapter normally. The overrides apply to this child only.
+    let codex_config = match config.command.as_slice() {
+        [flag, value] if flag == "@backmux-symphony-codex"
+            && config.role.as_deref() == Some("symphony")
+            && matches!(config.harness.as_deref(), Some("codex-acp" | "codex")) => {
+                broker_cfg.command.clear();
+                Some(value.clone())
+            }
+        _ => None,
     };
     let route = if config.command.first().is_some_and(|a| a == "@backmux-route") {
         if config.host.is_some() || config.command.len() != 2 || !refs.is_empty() {
@@ -276,6 +286,10 @@ pub(crate) fn run_with_credentials(
         super::auth::adapter_path(config.harness.as_deref().unwrap_or(""), &home,&mut env_pairs);
         argv = super::auth::installed_argv(config.harness.as_deref().unwrap_or(""), &home, &argv)
             .ok_or_else(|| AcpError::Protocol("Prepare the installed adapter before signing in.".into()))?;
+    }
+    if let Some(value) = codex_config {
+        env_pairs.retain(|(key, _)| key != "CODEX_CONFIG");
+        env_pairs.push(("CODEX_CONFIG".into(), value));
     }
     let mut provider = None;
     for mapping in refs {

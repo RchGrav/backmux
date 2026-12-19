@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS todo_steps(
  phase TEXT NOT NULL, status TEXT NOT NULL, started_ms INTEGER NOT NULL, finished_ms INTEGER,
  execution TEXT, prompt TEXT, output TEXT);
 CREATE INDEX IF NOT EXISTS step_history ON todo_steps(run,step);
+CREATE TABLE IF NOT EXISTS todo_settings(singleton INTEGER PRIMARY KEY,owner TEXT, tracker TEXT);
 CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
@@ -79,6 +80,25 @@ fn lock(db: &Path) -> Result<std::fs::File> {
     Ok(f)
 }
 impl Runner<'_> {
+    fn tracker(&self, j: &Journal) -> Result<workflow::Tracker> {
+        let saved: Option<String> =
+            j.db.query_row(
+                "SELECT tracker FROM todo_settings JOIN todo_control USING(owner)",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(failure)?;
+        if let Some(text) = saved {
+            return serde_json::from_str(&text).map_err(|_| invalid("Invalid stored JSON."));
+        }
+        let p = project(self)?;
+        Ok(
+            workflow::load(&p.root, &workflow::cwd(self, &p), &json!({}))
+                .map(|f| f.tracker)
+                .unwrap_or_default(),
+        )
+    }
     pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
         let action = name.strip_prefix("todo.").unwrap_or_default();
         if action == "list" {
@@ -106,11 +126,19 @@ impl Runner<'_> {
                 let j = open(&path, false)?;
                 let mut data = j.issue_show(x)?;
                 j.details(x["id"].as_i64().unwrap(), &mut data)?;
-                data["normalized"] = j.normalized(x["id"].as_i64().unwrap())?;
+                let id = x["id"].as_i64().unwrap();
+                data["normalized"] = j.normalized(id)?;
+                let tracker = self.tracker(&j)?;
+                let state = data["issue"]["state"].as_str().unwrap().to_owned();
+                data["normalized"]["dispatchable"] = json!(tracker.dispatchable(&j, id, &state)?);
+                data["eligible"] = json!(tracker.routes(&j, id, &state)?);
                 data
             }
             "skills" => skills::plan(self, x)?,
-            "status" => open(&path, false)?.dashboard(x, &path)?,
+            "status" => {
+                let j = open(&path, false)?;
+                j.dashboard(x, &path, &self.tracker(&j)?)?
+            }
             "runs" => open(&path, false)?.runs(x)?,
             "preview" => {
                 let p = project(self)?;
@@ -125,7 +153,7 @@ impl Runner<'_> {
                 let id = x["id"].as_i64().unwrap();
                 flow.render(&j, id, x["attempt"].as_i64().unwrap_or(0))?
             }
-            "init" | "deploy" | "run" | "stop" | "retry" => {
+            "init" | "deploy" | "run" | "stop" => {
                 let actor = self.participant()?;
                 if !self.issue_reviewer(&actor) {
                     return Err(Reply::fail(
@@ -150,20 +178,14 @@ impl Runner<'_> {
                 } else {
                     let j = open(&path, true)?;
                     j.transaction(|| {
-                        if action == "stop" {
-                            let changed =
-                                j.db.execute(
-                                    "UPDATE todo_control SET stop=1 WHERE owner IS NOT NULL",
-                                    [],
-                                )
-                                .map_err(failure)?;
-                            if changed == 0 {
-                                return Err(invalid("No supervisor is running."));
-                            }
-                            Ok(json!({"stop_requested":true}))
-                        } else {
-                            j.retry(x["id"].as_i64().unwrap())
+                        let changed = j
+                            .db
+                            .execute("UPDATE todo_control SET stop=1 WHERE owner IS NOT NULL", [])
+                            .map_err(failure)?;
+                        if changed == 0 {
+                            return Err(invalid("No supervisor is running."));
                         }
+                        Ok(json!({"stop_requested":true}))
                     })?
                 }
             }
@@ -250,7 +272,7 @@ impl Journal {
         }
         Ok(page(rows, x, "run", "runs"))
     }
-    fn dashboard(&self, x: &Value, path: &Path) -> Result<Value> {
+    fn dashboard(&self, x: &Value, path: &Path, tracker: &workflow::Tracker) -> Result<Value> {
         let since = x["since_ms"].as_i64().unwrap_or_else(|| now() - 86_400_000);
         let mut counts = json!({});
         let mut stmt = self
@@ -276,25 +298,31 @@ impl Journal {
             let id = row.map_err(failure)?;
             let mut item = self.summary(id)?;
             let last = self.last(id, item["revision"].as_i64().unwrap())?;
-            let blocked = if self.ticket(id)? {
-                !workflow::Tracker::default().dispatchable(
-                    self,
-                    id,
-                    item["state"].as_str().unwrap(),
-                )?
+            let ticket = self.ticket(id)?;
+            let blocked = if ticket {
+                !tracker.dispatchable(self, id, item["state"].as_str().unwrap())?
             } else {
                 self.blocked(id)?
             };
-            let next = match item["state"].as_str().unwrap() {
+            let state = item["state"].as_str().unwrap();
+            let eligible = tracker.routes(self, id, state)?;
+            let current: bool = self
+                .db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM todo_control WHERE owner=?)",
+                    [last["owner"].as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(failure)?;
+            let next = match state {
+                _ if ticket && current && last["status"] == "running" => "running",
+                _ if eligible && current && last["status"] == "blocked" => "blocked",
+                _ if eligible && current && last["due_ms"].is_number() => "retry",
+                _ if eligible => "ready",
                 "Backlog" => "backlog",
                 "Human Review" => "review",
                 "Todo" if blocked => "blocked",
-                "Todo" | "In Progress" | "Rework" | "Merging" => match last["status"].as_str() {
-                    Some("running") => "running",
-                    _ if last["due_ms"] == 0 => "queued",
-                    _ if last["due_ms"].is_number() => "retry",
-                    _ => "ready",
-                },
+                _ if ticket => "inactive",
                 "proposed" => "decide",
                 "verified" => "resolve",
                 "deferred" => "deferred",
@@ -305,6 +333,7 @@ impl Journal {
                 "investigated" | "revision-requested" => "propose",
                 _ => "investigate",
             };
+            item["eligible"] = json!(eligible);
             item["next_action"] = json!(next);
             item["last_run"] = last;
             item["blocked"] = json!(blocked);

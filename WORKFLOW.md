@@ -22,6 +22,13 @@ agent:
   max_turns: 20
 acp:
   harness: codex-acp
+  codex_config:
+    shell_environment_policy: {inherit: all}
+    model: gpt-5.5
+    model_reasoning_effort: xhigh
+    approval_policy: never
+    sandbox_mode: workspace-write
+    sandbox_workspace_write: {network_access: true}
 ---
 
 You are working on a Backmux ticket `{{ issue.identifier }}`

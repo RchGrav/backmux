@@ -34,11 +34,12 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 params,
             });
         }
-        "init" | "skills" | "deploy" | "run" | "preview" | "status" | "runs" | "stop" | "retry" => {
+        "init" | "skills" | "deploy" | "run" | "preview" | "status" | "runs" | "stop" => {
             while let Some(k) = words.next() {
                 let key = if let Some(opt) = k.strip_prefix("--") {
                     opt.replace('-', "_")
-                } else if matches!(op, "run" | "preview" | "deploy") && k.ends_with(".md") {
+                } else if op == "run" || (matches!(op, "preview" | "deploy") && k.ends_with(".md"))
+                {
                     "workflow".into()
                 } else {
                     "id".into()
@@ -46,7 +47,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 if params.get(&key).is_some() {
                     return Err(format!("Specify {key} only once."));
                 }
-                let value = if k == "--all" || k == "--watch" || k == "--hooks" {
+                let value = if k == "--hooks" {
                     json!(true)
                 } else if k.starts_with("--") {
                     let v = words

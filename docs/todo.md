@@ -43,9 +43,7 @@ backmux todo run --harness codex-acp
 
 The supervisor runs in the foreground. From another terminal in the same
 project, use `backmux todo`, `backmux todo runs 1`, or `backmux todo stop`.
-Use `backmux todo run 1` to work on a single ticket until idle or
-`backmux todo run --all` to drain eligible work. Add `--watch` to keep either
-scope open. `backmux todo deploy 1` prepares a checkout without launching ACP.
+Use `backmux todo deploy 1` to prepare a checkout without launching ACP.
 Every run prepares its checkout and installs the skills automatically.
 
 For a disposable test without a provider, run
@@ -85,11 +83,11 @@ The broker enforces local-user controls even if the caller supplies a script.
 | `todo.create`, `todo.update` | Issue and event number |
 | `todo.init` | Path to the newly created workflow |
 | `todo.deploy` | Linked workspace and installed bundle |
-| `todo.run`, `todo.stop`, `todo.retry` | Attempt counts, stop request or queue receipt |
+| `todo.run`, `todo.stop` | Attempt counts or stop request |
 
 Use `next` as `after` for more results. The status view accepts `since_ms` in Unix
 milliseconds. It includes up to 20 recent events and a total count. For complete
-issue history, page through `todo.show`. Check `failed` in the JSON run result.
+issue history, page through `todo.show`. Check `todo.runs` for individual results.
 
 Monty can read any of the six read methods directly.
 
@@ -109,7 +107,7 @@ backmux api script.run "$(jq -nc --arg id "$id" '{
 ```
 
 Recover a receipt with `request.read`. Reusing an ID cannot repeat the effect.
-Start a persistent watch directly. A one-time request can run a bounded sweep.
+Start the supervisor directly with `backmux todo run`.
 
 ## Workflow and scheduler
 
@@ -118,11 +116,13 @@ Apache-2.0. The full upstream prompt is in
 [elixir/WORKFLOW.md](../third_party/symphony/elixir/WORKFLOW.md). The generated
 file substitutes the tracker, skill paths and ACP launch bindings. Backmux
 creates a linked Git worktree in place of cloning the Symphony Elixir project.
-The ACP harness controls the model, permissions and sandbox. The supervisor
+The supplied `acp.codex_config` sets GPT-5.5, xhigh effort, inherited environment,
+approval policy `never`, workspace-write and network access through the Codex ACP
+adapter. Other harnesses use their own settings. The supervisor
 does not open an HTTP listener.
 
 The default workflow is `./WORKFLOW.md`. Use `--workflow builtin` for the
-compiled copy, or pass another Markdown path in the project. `init` refuses
+compiled copy, or pass another workflow path. `init` refuses
 to overwrite files. If you previously generated a workflow, compare it with
 the new version before running. The former proposal and separate reviewer
 workflow used different state names and instructions.
@@ -130,20 +130,19 @@ workflow used different state names and instructions.
 The strict Liquid template receives `issue` and `attempt`. The initial attempt
 is null. A retry or continuation receives a positive number. Unknown variables
 and filters fail the affected attempt. The supervisor reloads the workflow on
-changes. Invalid settings pause new dispatch, preserve active work with the
-last valid settings and set `supervisor.workflow_error`.
+changes. Invalid settings set `supervisor.workflow_error`. The supervisor keeps using
+the last valid settings for active work and new claims.
 
-- The supplied workflow reconciles every five seconds with ten concurrent
-  agents and twenty turns per session. Bare Markdown defaults to a 30-second
-  interval. `agent.max_concurrent_agents_by_state` limits each current state
+- Backmux reconciles on journal changes, workflow edits and worker exits.
+  It accepts Symphony's `polling.interval_ms` for compatibility. No timer scans
+  the local queue. The workflow allows ten agents and twenty turns per session. `agent.max_concurrent_agents_by_state` limits each current state
   independently. `tracker.required_labels` requires every listed label.
   Comparisons ignore case and surrounding whitespace.
 - Each successful turn refreshes the ticket. While the ticket remains active
   and routable, the next turn uses the original continuation guidance on the
-  same ACP session. At the turn limit, an active ticket gets a new session
-  after one second. Failure retries start at ten seconds and double up to
-  `agent.max_retry_backoff_ms` (300000 by default). There is no default attempt
-  cap. An explicit `--max-attempts` bounds sessions per ticket for a test run.
+  same ACP session. One second after a normal worker exit, the supervisor
+  checks eligibility again before starting another session. Failure retries start at ten seconds and double up to
+  `agent.max_retry_backoff_ms` (300000 by default). Attempts have no fixed cap.
 - Set `acp.harness` or an `acp.command` argument array. CLI options override
   the workflow. The defaults for `read_timeout_ms`, `turn_timeout_ms` and
   `stall_timeout_ms` are 5000, 3600000 and 300000 respectively. A nonpositive
@@ -167,15 +166,15 @@ last valid settings and set `supervisor.workflow_error`.
 
 ### Tracker and activity records
 
-`tracker.kind` defaults to `backmux`. The current project determines scope.
+Set `tracker.kind` to `backmux`. The current project determines scope.
 No external tracker credentials are needed. Unknown `tracker.provider` keys
 are opaque. Normalized tickets use string IDs, `BM-<id>` identifiers, UTC
 timestamps and priorities from 1 (critical) through 4 (low). The numeric ID
-is in `native_ref`. Assignment is informational. Use
+is in `native_ref`. Set `tracker.provider.assignee` to restrict dispatch to one assignee. Use
 `backmux todo labels 1 terminal regression` to replace ticket labels.
 
-`todo.status` includes running, retrying and blocked work, token totals,
-rate limits, and the latest 25 workspace and lifecycle records. Per-run token
+`todo.status` includes running, retrying and blocked work, token totals and rate limits for
+the current or most recent supervisor, and the latest 25 workspace and lifecycle records. Per-run token
 counts stay null until the harness reports usage. Context occupancy is a
 separate gauge. A zero aggregate does not establish that a run was free.
 

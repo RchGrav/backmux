@@ -16,7 +16,7 @@ fn problem(code: &str, message: &str) -> Reply {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Settings {
-    tracker: Tracker,
+    tracker: Option<Tracker>,
     agent: Limits,
     hooks: Hooks,
     workspace: Workspace,
@@ -41,6 +41,7 @@ impl Default for Polling {
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Acp {
     pub harness: Option<String>,
+    pub codex_config: Option<BTreeMap<String, Value>>,
     pub command: Option<Vec<String>>,
     pub read_timeout_ms: Option<u64>,
     turn_timeout_ms: Option<i64>,
@@ -80,6 +81,11 @@ impl Tracker {
         if !j.ticket(id)? {
             return Ok(false);
         }
+        if let Some(assignee) = self.provider.get("assignee").and_then(Value::as_str) {
+            if j.summary(id)?["assignee"] != assignee {
+                return Ok(false);
+            }
+        }
         if state.eq_ignore_ascii_case("Todo") {
             let mut stmt=j.db.prepare("SELECT i.state FROM issue_dependencies d JOIN issues i ON d.requires=i.id WHERE d.issue=?").map_err(failure)?;
             let mut rows = stmt.query([id]).map_err(failure)?;
@@ -113,7 +119,6 @@ impl Tracker {
 #[serde(default)]
 pub(super) struct Limits {
     pub max_concurrent_agents: i64,
-    pub max_attempts: Option<i64>,
     pub max_turns: i64,
     pub max_retry_backoff_ms: i64,
     pub stall_timeout_ms: i64,
@@ -129,7 +134,6 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_concurrent_agents: 10,
-            max_attempts: None,
             max_turns: 20,
             max_retry_backoff_ms: 300000,
             stall_timeout_ms: 300000,
@@ -238,7 +242,7 @@ pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
     if name == "builtin" {
         return parse(DEFAULT, "builtin", root, x);
     }
-    if name.chars().any(char::is_control) || !name.ends_with(".md") {
+    if name.chars().any(char::is_control) {
         return Err(invalid("Select a Markdown workflow file."));
     }
     let missing = || {
@@ -253,24 +257,17 @@ pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
         .ok_or_else(missing)?
         .canonicalize()
         .map_err(|_| missing())?;
-    if !dir.starts_with(root) {
-        return Err(invalid("Keep workflow files inside this project."));
-    }
     let mut text = String::new();
-    let f = File::options()
+    let mut f = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)
         .map_err(|_| missing())?;
-    if !f.metadata().is_ok_and(|m| m.is_file() && m.len() <= 65536) {
-        return Err(invalid("Use a regular workflow file up to 64 KiB."));
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(invalid("Use a regular workflow file."));
     }
-    f.take(65537)
-        .read_to_string(&mut text)
+    f.read_to_string(&mut text)
         .map_err(|_| invalid("Cannot read workflow."))?;
-    if text.len() > 65536 {
-        return Err(invalid("The workflow exceeds 64 KiB."));
-    }
     parse(&text, name, &dir, x)
 }
 fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
@@ -281,7 +278,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
             "Check the YAML and typed workflow settings.",
         )
     };
-    let (mut cfg, body) = if let Some(s) = text.strip_prefix("---\n") {
+    let (cfg, body) = if let Some(s) = text.strip_prefix("---\n") {
         let (yaml, body) = s
             .split_once("\n---\n")
             .or_else(|| s.strip_suffix("\n---").map(|y| (y, "")))
@@ -293,6 +290,12 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
                 "Workflow front matter must be a mapping.",
             ));
         }
+        if raw.get("tracker").and_then(|t| t.get("kind")).is_none() {
+            return Err(problem(
+                "missing_tracker_kind",
+                "Set tracker.kind to backmux.",
+            ));
+        }
         (
             serde_yaml_ng::from_value::<Settings>(raw).map_err(|_| bad())?,
             body,
@@ -300,16 +303,19 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     } else {
         (Settings::default(), text.as_str())
     };
-    if cfg.tracker.kind != "backmux" {
+    let mut tracker = cfg
+        .tracker
+        .ok_or_else(|| problem("missing_tracker_kind", "Set tracker.kind to backmux."))?;
+    if tracker.kind != "backmux" {
         return Err(problem(
             "unsupported_tracker_kind",
             "Use the Backmux tracker.",
         ));
     }
     for names in [
-        &mut cfg.tracker.active_states,
-        &mut cfg.tracker.terminal_states,
-        &mut cfg.tracker.required_labels,
+        &mut tracker.active_states,
+        &mut tracker.terminal_states,
+        &mut tracker.required_labels,
     ] {
         for s in names {
             *s = s.trim().to_lowercase();
@@ -325,9 +331,6 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     if let Some(j) = x["jobs"].as_i64() {
         l.max_concurrent_agents = j;
     }
-    if let Some(n) = x["max_attempts"].as_i64() {
-        l.max_attempts = Some(n);
-    }
     if let Some(n) = x["timeout_ms"].as_i64().or(cfg.acp.turn_timeout_ms) {
         l.turn_timeout_ms = n;
     }
@@ -338,7 +341,6 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
         || !(1..=86400000).contains(&cfg.hooks.timeout_ms)
         || !(1..=86400000).contains(&cfg.acp.read_timeout_ms.unwrap_or(5000))
         || l.max_concurrent_agents < 1
-        || l.max_attempts.is_some_and(|n| n < 1)
         || l.max_turns < 1
         || l.stall_timeout_ms > 86400000
         || [l.max_retry_backoff_ms, l.turn_timeout_ms]
@@ -365,7 +367,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     Ok(Flow {
         limits: l,
         hooks: cfg.hooks,
-        tracker: cfg.tracker,
+        tracker,
         root,
         watch_dir: dir.into(),
         interval_ms: cfg.polling.interval_ms,
@@ -411,6 +413,9 @@ impl Flow {
             json!(self
                 .tracker
                 .dispatchable(j, id, issue["state"].as_str().unwrap())?);
+        self.render_issue(issue, attempt)
+    }
+    pub fn render_issue(&self, issue: Value, attempt: i64) -> Result<Value> {
         let vars =
             liquid::to_object(&json!({"issue":issue,"attempt":(attempt>0).then_some(attempt)}))
                 .map_err(|_| invalid("Invalid issue context."))?;
@@ -425,14 +430,14 @@ impl Flow {
                     "Cannot render workflow. Check the issue variables.",
                 )
             })?;
-        if prompt.trim().is_empty() || prompt.len() > 65536 {
+        if prompt.trim().is_empty() {
             return Err(problem(
                 "template_render_error",
-                "Rendered prompt must contain 1 to 65536 bytes.",
+                "The rendered prompt is empty.",
             ));
         }
         Ok(
-            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
+            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"acp":self.acp,"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
         )
     }
 }

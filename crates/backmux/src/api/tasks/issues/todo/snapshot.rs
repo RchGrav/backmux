@@ -76,7 +76,7 @@ impl Journal {
             coalesce(w.error,CASE WHEN r.status='retry' THEN r.output END),i.state,r.status,
             (SELECT count(*) FROM todo_steps WHERE run=r.run AND phase='turn'),(SELECT attempt FROM todo_requeues WHERE run=r.run)
             FROM todo_runs r JOIN issues i ON i.id=r.issue LEFT JOIN todo_waits w ON w.run=r.run
-            WHERE r.status='running' OR (r.due_ms IS NOT NULL AND r.owner=(SELECT owner FROM todo_control) AND i.revision=r.revision)
+            WHERE r.owner=(SELECT owner FROM todo_control) AND (r.status='running' OR (r.due_ms IS NOT NULL AND i.revision=r.revision))
             ORDER BY r.due_ms,r.run").map_err(failure)?;
         let rows=q.query_map([],|r|{
             let id=r.get::<_,i64>(1)?;
@@ -99,10 +99,10 @@ impl Journal {
             }
         }
         let totals=self.db.query_row("SELECT coalesce(sum(u.input),0),coalesce(sum(u.output),0),coalesce(sum(u.total),0),
-            coalesce(sum(max(0,coalesce(r.finished_ms,?)-r.started_ms)),0)/1000.0 FROM todo_runs r LEFT JOIN todo_usage u ON u.run=r.run",
+            coalesce(sum(max(0,coalesce(r.finished_ms,?)-r.started_ms)),0)/1000.0 FROM todo_runs r LEFT JOIN todo_usage u ON u.run=r.run WHERE r.owner=(SELECT owner FROM todo_settings)",
             [now()],|r|Ok(json!({"input_tokens":r.get::<_,i64>(0)?,"output_tokens":r.get::<_,i64>(1)?,
                 "total_tokens":r.get::<_,i64>(2)?,"seconds_running":r.get::<_,f64>(3)?}))).map_err(failure)?;
-        let limits:Option<String>=self.db.query_row("SELECT limits FROM todo_usage WHERE limits IS NOT NULL ORDER BY changed_ms DESC,run DESC LIMIT 1",[],|r|r.get(0)).optional().map_err(failure)?;
+        let limits:Option<String>=self.db.query_row("SELECT limits FROM todo_usage u JOIN todo_runs r USING(run) WHERE r.owner=(SELECT owner FROM todo_settings) AND limits IS NOT NULL ORDER BY changed_ms DESC,run DESC LIMIT 1",[],|r|r.get(0)).optional().map_err(failure)?;
         data["rate_limits"] = limits
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();

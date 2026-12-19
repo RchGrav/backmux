@@ -32,7 +32,12 @@ impl Journal {
                 },
             )
             .map_err(failure)?;
-        self.event(&task, actor["id"].as_str().unwrap(), action, &detail)?;
+        if self
+            .event(&task, actor["id"].as_str().unwrap(), action, &detail)
+            .is_err()
+        {
+            eprintln!("issue_id={} issue_identifier={} session_id={} run={run} outcome=activity_failed action={action}",detail["issue_id"],detail["issue_identifier"],detail["session_id"]);
+        }
         Ok(())
     }
 

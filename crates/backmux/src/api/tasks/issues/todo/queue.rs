@@ -9,8 +9,7 @@ pub(super) struct Claim {
     pub role: String,
     pub attempt: i64,
     pub workspace: PathBuf,
-    pub prompt: String,
-    pub render_error: Option<Reply>,
+    pub issue: Value,
     pub plan: Value,
 }
 pub(super) enum Choice {
@@ -28,33 +27,18 @@ impl Journal {
  "agent":r.get::<_,String>(6)?,"started_ms":r.get::<_,i64>(7)?,"finished_ms":r.get::<_,Option<i64>>(8)?
  }))).optional().map_err(failure).map(Option::unwrap_or_default)
     }
-    pub(super) fn retry(&self, id: i64) -> Result<Value> {
-        let issue = self.summary(id)?;
-        let last = self.last(id, issue["revision"].as_i64().unwrap())?;
-        if !self.ticket(id)? || last.is_null() || last["status"] == "running" || last["due_ms"] == 0
-        {
-            return Err(invalid("Select a finished Todo attempt."));
-        }
-        self.db
-            .execute(
-                "UPDATE todo_runs SET due_ms=0 WHERE run=?",
-                [last["run"].as_i64()],
-            )
-            .map_err(failure)?;
-        Ok(json!({"id":id,"queued":true}))
-    }
     pub(super) fn choose(
         &self,
-        x: &Value,
+        dispatch_ready: bool,
         flow: &workflow::Flow,
         slots: bool,
         owner: &str,
     ) -> Result<Choice> {
         let mut stmt=self.db.prepare("SELECT id,revision,state FROM issues i JOIN todo_tickets t ON i.id=t.issue
- WHERE (?1 IS NULL OR id=?1) ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
+ ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
  (SELECT time_ms FROM issue_events e WHERE e.issue=i.id ORDER BY seq LIMIT 1),'BM-'||id").map_err(failure)?;
         let mut next: Option<i64> = None;
-        let mut rows = stmt.query([x["id"].as_i64()]).map_err(failure)?;
+        let mut rows = stmt.query([]).map_err(failure)?;
         while let Some(row) = rows.next().map_err(failure)? {
             let id: i64 = row.get(0).map_err(failure)?;
             let rev: i64 = row.get(1).map_err(failure)?;
@@ -64,11 +48,20 @@ impl Journal {
                 continue;
             }
             let same = last["owner"] == owner;
+            let due = last["due_ms"].as_i64().filter(|_| same);
+            if let Some(ms) = due {
+                if ms > now() {
+                    next = Some(ms.min(next.unwrap_or(i64::MAX)));
+                    continue;
+                }
+            } else if !dispatch_ready {
+                continue;
+            }
             if !flow.tracker.routes(self, id, &state)? {
                 if same && last["due_ms"].is_number() {
                     self.db
                         .execute(
-                            "UPDATE todo_runs SET due_ms=NULL WHERE run=?",
+                            "UPDATE todo_runs SET due_ms=NULL,status=CASE WHEN status='continuation' THEN 'handoff' ELSE status END WHERE run=?",
                             [last["run"].as_i64()],
                         )
                         .map_err(failure)?;
@@ -83,22 +76,11 @@ impl Journal {
                 }
                 continue;
             }
-            let due = last["due_ms"].as_i64().filter(|_| same);
-            if same
-                && due.is_none()
-                && matches!(
-                    last["status"].as_str(),
-                    Some("blocked" | "failed" | "limit")
-                )
-            {
+            if same && due.is_none() && matches!(last["status"].as_str(), Some("blocked")) {
                 continue;
             }
             let mut attempt = 0;
             if let Some(ms) = due {
-                if ms > now() {
-                    next = Some(ms.min(next.unwrap_or(i64::MAX)));
-                    continue;
-                }
                 if ms > 0 {
                     attempt = if last["status"] == "continuation" {
                         1
@@ -160,6 +142,31 @@ impl Journal {
         Ok(next.map(Choice::Wait).unwrap_or(Choice::Empty))
     }
 
+    // A worker can move its own ticket to review just before sending its
+    // final reply. Drain that turn. An external transition cancels immediately.
+    pub(super) fn keep_running(&self, id: i64, tracker: &workflow::Tracker) -> Result<bool> {
+        if self.eligible(id, tracker)? {
+            return Ok(true);
+        }
+        let row = self
+            .db
+            .query_row(
+                "SELECT r.execution,e.actor FROM todo_runs r JOIN issue_events e ON e.issue=r.issue
+            WHERE r.issue=? AND r.status='running' ORDER BY e.seq DESC LIMIT 1",
+                [id],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(failure)?;
+        let Some((Some(execution), actor)) = row else {
+            return Ok(false);
+        };
+        let execution: Value =
+            serde_json::from_str(&execution).map_err(|_| invalid("Invalid stored JSON."))?;
+        let actor: Value =
+            serde_json::from_str(&actor).map_err(|_| invalid("Invalid stored JSON."))?;
+        Ok(actor["process"].is_string() && actor["process"] == execution["process"])
+    }
     pub(super) fn eligible(&self, id: i64, tracker: &workflow::Tracker) -> Result<bool> {
         let item = self.summary(id)?;
         tracker.routes(self, id, item["state"].as_str().unwrap())
@@ -171,7 +178,6 @@ impl Journal {
         ctx: &supervisor::Context,
         flow: &workflow::Flow,
         x: &Value,
-        runner: &Runner<'_>,
     ) -> Result<Claim> {
         let issue = self.summary(id)?;
         let rev = issue["revision"].as_i64().unwrap();
@@ -182,6 +188,11 @@ impl Journal {
         let mut plan = json!({"cwd":workspace});
         let agent = if let Some(s) = x["harness"].as_str() {
             plan["harness"] = json!(s);
+            if matches!(s, "codex" | "codex-acp") {
+                if let Some(config) = &flow.acp.codex_config {
+                    plan["command"] = json!(["@backmux-symphony-codex", json!(config).to_string()]);
+                }
+            }
             s
         } else {
             let command = &x["command"];
@@ -190,23 +201,7 @@ impl Journal {
                 .as_str()
                 .ok_or_else(|| invalid("Missing ACP command."))?
         };
-        let (prompt, render_error) = match flow.render(self, id, attempt) {
-            Ok(v) => (v["prompt"].as_str().unwrap().to_owned(), None),
-            Err(e)
-                if matches!(
-                    e.body["error"]["code"].as_str(),
-                    Some("template_render_error" | "template_parse_error")
-                ) =>
-            {
-                (String::new(), Some(e))
-            }
-            Err(e) => return Err(e),
-        };
-        let prompt = if let Some(mask) = runner.masker {
-            mask.mask_str(&prompt)
-        } else {
-            prompt
-        };
+        let normalized = self.normalized(id)?;
         let task = if last.is_null() {
             self.create(issue["title"].as_str().unwrap())?["id"].clone()
         } else {
@@ -218,7 +213,7 @@ impl Journal {
                 .map_err(failure)?;
         }
         self.db.execute("INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,workspace,prompt,task)
- VALUES(?,?,?,?,?,?,'running',?,?,?,?)",params![id,rev,ctx.owner,role,agent,attempt,now(),workspace.to_str(),prompt,task.as_str()]).map_err(failure)?;
+ VALUES(?,?,?,?,?,?,'running',?,?,?,?)",params![id,rev,ctx.owner,role,agent,attempt,now(),workspace.to_str(),"",task.as_str()]).map_err(failure)?;
         let run = self.db.last_insert_rowid();
         self.run_event(run, ctx.actor, "todo.run", json!({"status":"claimed"}))?;
         Ok(Claim {
@@ -228,8 +223,7 @@ impl Journal {
             role,
             attempt,
             workspace,
-            prompt,
-            render_error,
+            issue: normalized,
             plan,
         })
     }

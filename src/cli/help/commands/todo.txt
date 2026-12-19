@@ -9,18 +9,14 @@ Run the OpenAI Symphony workflow with the Backmux tracker and ACP
   skills                            Preview bundled ACP skill paths.
   deploy <id>                       Prepare the checkout and skills only.
   run [<workflow.md>]               Supervise active tickets until stopped.
-  run <id>|--all [<workflow.md>]    Run selected work until idle.
   stop                              Stop the supervisor and active jobs.
-  retry <id>                        Requeue a finished attempt.
 
 Run options
   --skills-dir .example/skills      Add a skill directory for deploy or run.
   --harness <id>                    Choose an ACP adapter or set acp.harness.
-  --watch                           Keep watching the selected scope.
   --jobs <1..16>                    Limit concurrent agents.
-  --max-attempts <1..20>            Optionally bound sessions per ticket.
   --timeout-ms <milliseconds>       Set a deadline for each turn.
-  --workflow <file>                 Select Markdown in this project or builtin.
+  --workflow <file>                 Select a workflow file or builtin.
   --command '<argv-json>'           Supply ACP arguments instead of a harness.
 
   Use a trusted project. Workflow hooks run automatically. The workflow

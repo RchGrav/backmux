@@ -82,6 +82,7 @@ struct Live {
     prepared: bool,
     jobs: hooks::Jobs,
     tracker: workflow::Tracker,
+    flow: std::sync::Arc<workflow::Flow>,
     blocked: bool,
     read_ms: u64,
     claim: Claim,
@@ -95,9 +96,6 @@ struct Live {
 }
 impl Live {
     fn begin(&mut self, c: &Context, wake: &Notification) -> Result<()> {
-        if let Some(e) = self.claim.render_error.take() {
-            return Err(e);
-        }
         let created = workspace::prepare(
             c.project,
             &self.claim.workspace,
@@ -144,7 +142,21 @@ impl Live {
             })?;
         }
         self.check(c)?;
-        self.prompt(c, wake, &self.claim.prompt.clone())
+        let rendered = self
+            .flow
+            .render_issue(self.claim.issue.take(), self.claim.attempt)?;
+        let prompt = self
+            .host
+            .masker
+            .mask_str(rendered["prompt"].as_str().unwrap());
+        open(c.path, false)?
+            .db
+            .execute(
+                "UPDATE todo_runs SET prompt=? WHERE run=?",
+                params![prompt, id],
+            )
+            .map_err(failure)?;
+        self.prompt(c, wake, &prompt)
     }
     fn check(&self, c: &Context) -> Result<()> {
         let j = open(c.path, false)?;
@@ -203,7 +215,15 @@ impl Live {
                 if self.jobs.active() {
                     return self.job_result(c, wake, result);
                 }
-                if result["error"]["code"] == "permission_required" {
+                if matches!(
+                    result["error"]["code"].as_str(),
+                    Some(
+                        "permission_required"
+                            | "input_required"
+                            | "approval_required"
+                            | "elicitation_required"
+                    )
+                ) {
                     self.blocked = true;
                     let reason = result["error"]["message"]
                         .as_str()
@@ -250,21 +270,6 @@ impl Live {
     fn finish(&mut self, c: &Context, outcome: Result<String>, stopped: bool) -> Result<()> {
         terminate(&mut self.host, &self.execution)?;
         self.execution = Value::Null;
-        let j = open(c.path, false)?;
-        let active = j.eligible(self.claim.id, &self.tracker)?;
-        let exhausted = if let Some(limit) = self.limits.max_attempts {
-            let count: i64 =
-                j.db.query_row(
-                    "SELECT count(*) FROM todo_runs WHERE issue=? AND owner=?",
-                    params![self.claim.id, c.owner],
-                    |r| r.get(0),
-                )
-                .map_err(failure)?;
-            count >= limit
-        } else {
-            false
-        };
-        drop(j);
         let (status, msg, due) = match outcome {
             _ if stopped => (
                 "stopped",
@@ -272,19 +277,15 @@ impl Live {
                 None,
             ),
             Ok(s) if self.blocked => ("blocked", s, None),
-            Ok(s) if !active => ("handoff", s, None),
-            Ok(s) if exhausted => ("limit", s, None),
             Ok(s) => ("continuation", s, Some(now() + 1000)),
             Err(e) => {
                 let msg = e.body["error"]["message"]
                     .as_str()
                     .unwrap_or("ACP attempt failed.")
                     .to_owned();
-                if active && !exhausted {
+                {
                     let delay = self.limits.backoff(self.claim.attempt + 1);
                     ("retry", msg, Some(now() + delay))
-                } else {
-                    ("failed", msg, None)
                 }
             }
         };
@@ -341,9 +342,8 @@ pub(super) fn run(
     actor: &Value,
     args: &Value,
 ) -> Result<Value> {
-    let has = |key: &str| args.get(key).is_some();
-    if (has("id") && args["all"] == true) || (has("harness") && has("command")) {
-        return Err(invalid("Select one scope and one ACP harness or command."));
+    if args.get("harness").is_some() && args.get("command").is_some() {
+        return Err(invalid("Select one ACP harness or command."));
     }
     if !r.config.allows("acp") || !r.config.control {
         return Err(error("ACP control is required."));
@@ -379,9 +379,9 @@ pub(super) fn run(
     )
     .map_err(failure)?;
     outcome?;
-    j.db.query_row("SELECT count(*),coalesce(sum(status='handoff'),0),coalesce(sum(status='failed'),0),coalesce(sum(status='stopped'),0),coalesce(sum(status='blocked'),0),coalesce(sum(status='limit'),0) FROM todo_runs WHERE owner=?",[&c.owner],|row|Ok(json!({
+    j.db.query_row("SELECT count(*),coalesce(sum(status='handoff'),0),coalesce(sum(status='failed'),0),coalesce(sum(status='stopped'),0),coalesce(sum(status='blocked'),0),coalesce(sum(status='continuation'),0) FROM todo_runs WHERE owner=?",[&c.owner],|row|Ok(json!({
  "supervisor":c.owner,"attempts":row.get::<_,i64>(0)?,"handoff":row.get::<_,i64>(1)?,
- "failed":row.get::<_,i64>(2)?,"stopped":row.get::<_,i64>(3)?,"blocked":row.get::<_,i64>(4)?,"limit":row.get::<_,i64>(5)?
+ "failed":row.get::<_,i64>(2)?,"stopped":row.get::<_,i64>(3)?,"blocked":row.get::<_,i64>(4)?,"continuation":row.get::<_,i64>(5)?
  }))).map_err(failure)
 }
 
