@@ -166,7 +166,7 @@ impl ChangesInbox {
             let f = &ag.files[idx];
             let sel = idx == self.selected;
             let base = if sel { CellRole::Selected } else { CellRole::Normal };
-            let status = if !f.has_counts() {
+            let status = if !f.has_counts() && f.previous_path.is_none() {
                 "reported"
             } else if f.report.is_some() {
                 f.operation
@@ -201,7 +201,7 @@ impl ChangesInbox {
             rows.push(Vec::new());
         }
         if let Some(file) = ag.files.get(self.selected) {
-            rows.extend(path_rows(&file.abs_path.to_string_lossy(), cols_cap, self.path_page));
+            rows.extend(path_rows(&file.review_path(), cols_cap, self.path_page));
         }
         rows.push(footer(&[
             ("Enter", "Review file"),
@@ -275,7 +275,7 @@ impl ChangesInbox {
         }
 
         let vis = self.visible_file_rows(file, mode);
-        rows.extend(path_rows(&file.abs_path.to_string_lossy(), cols_cap, self.path_page));
+        rows.extend(path_rows(&file.review_path(), cols_cap, self.path_page));
         rows.push(vec![sp(
             CellRole::Dim,
             format!(
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn the_path_pages_include_every_character_and_cycle_back_to_the_start() {
-        let path = format!("{}main.rs", "a b/界/".repeat(120));
+        let path = format!("/before/file.rs → /after/{}main.rs", "a b/界/".repeat(120));
         for cols in [48, 74, 132, 245] {
             let first = path_rows(&path, cols, 0);
             let mut result = String::new();

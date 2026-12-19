@@ -19,6 +19,7 @@ const MAX_LIVE_FILE_BYTES: u64 = 1024 * 1024;
 pub struct TrackedFile {
     pub display_path: String,
     pub abs_path: PathBuf,
+    pub(super) previous_path: Option<PathBuf>,
     pub old: Option<String>,
     pub updated: bool,
     pub excerpt: bool,
@@ -30,6 +31,13 @@ pub struct TrackedFile {
 }
 
 impl TrackedFile {
+    pub(super) fn review_path(&self) -> std::borrow::Cow<'_, str> {
+        match &self.previous_path {
+            Some(from) => format!("{} → {}", from.display(), self.abs_path.display()).into(),
+            None => self.abs_path.to_string_lossy(),
+        }
+    }
+
     pub fn has_counts(&self) -> bool {
         self.report.is_none() || !self.diff.hunks.is_empty()
     }
@@ -181,6 +189,9 @@ fn build_agent_changes(
         } else {
             (rec.old.clone(), rec.new.clone(), rec.diff.clone())
         };
+        let previous = rec.old_path.as_deref().filter(|p| !p.is_empty());
+        rev_hash = fnv64(rev_hash, rec.operation.as_bytes());
+        rev_hash = fnv64(rev_hash, previous.unwrap_or_default().as_bytes());
         rev_hash = fnv64(rev_hash, display.as_bytes());
         rev_hash = fnv64(rev_hash, live_after.as_bytes());
         total_added += diff.added;
@@ -188,6 +199,7 @@ fn build_agent_changes(
         files.push(TrackedFile {
             display_path: display,
             abs_path: abs,
+            previous_path: previous.map(|p| cwd.join(p)),
             old: effective_old,
             updated,
             excerpt,
@@ -390,6 +402,44 @@ mod tests {
 mod review_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn review_preserves_both_paths_without_inventing_line_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let info = FolderSession {
+            broker_id: "0123456789ab".into(),
+            record_name: None,
+            explicit_name: None,
+            harness: "demo".into(),
+            host: None,
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            running: true,
+            first_prompt: None,
+            last_ts_ms: 1,
+        };
+        let mut edits = SessionDiffs::default();
+        edits.note(&json!({"toolCallId":"a", "content":[{"type":"diff","changes":[
+            {"operation":"move","path":"renamed","oldPath":"original"}
+        ]}]}));
+        edits.note(&json!({"toolCallId":"b","kind":"execute","status":"completed",
+            "rawInput":{"cmd":"git mv src dst && test -f dst"},"rawOutput":{"exit_code":0}
+        }));
+        let mut dirs = BTreeSet::new();
+        let agent = build_agent_changes(&info, edits.files(), 0, 10, &mut dirs);
+        assert_eq!(agent.files.len(), 2);
+        for (file, from, to) in [
+            (&agent.files[0], "original", "renamed"),
+            (&agent.files[1], "src", "dst"),
+        ] {
+            let old = tmp.path().join(from);
+            let new = tmp.path().join(to);
+            assert_eq!(file.review_path(), format!("{} → {}", old.display(), new.display()));
+            assert_eq!(file.abs_path, new);
+            assert!(!file.has_counts());
+            assert!(file.live_after.is_empty());
+        }
+        assert!(dirs.is_empty());
+    }
 
     #[test]
     fn review_replays_related_edits_and_keeps_ambiguous_text_as_an_excerpt() {

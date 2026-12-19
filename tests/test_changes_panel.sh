@@ -98,7 +98,7 @@ expect 'v 1/'
 send v
 expect 'v 2/'
 expect 'review.rs'
-# Append a full-text diff and a metadata-only operation while the list is open.
+# Append a full-text diff, a metadata-only operation and a confirmed move.
 python3 - "$store/logs/123456abcdef.acp.1" <<'PY'
 import json, sys
 event = dict(sessionUpdate="tool_call", toolCallId="more", kind="edit", status="completed", content=[
@@ -107,12 +107,23 @@ event = dict(sessionUpdate="tool_call", toolCallId="more", kind="edit", status="
 msg = dict(method="session/update", params=dict(sessionId="s", update=event))
 with open(sys.argv[1], "a") as log:
     print(json.dumps(dict(dir="a2c", seq=7, ts_ms=110, msg=msg)), file=log)
+    command = "cd /fixture && git mv before after && test -f after"
+    event = dict(sessionUpdate="tool_call", toolCallId="move", kind="execute", status="completed",
+                 rawInput=dict(commands=[command]), rawOutput=[dict(query=command, success=True)])
+    msg = dict(method="session/update", params=dict(sessionId="s", update=event))
+    print(json.dumps(dict(dir="a2c", seq=8, ts_ms=111, msg=msg)), file=log)
 PY
-expect 'Changes (3)'
+expect 'Changes (4)'
 expect 'reported'
 send -k Down -k Enter
 expect 'previous line'
 expect 'next line'
 send -k BSpace -k Down -k Enter
 expect 'without a usable'
+send -k BSpace -k Down
+expect 'Moved'
+expect '/fixture/before → /fixture/after'
+send -k Enter
+expect 'without a usable'
+expect '/fixture/before → /fixture/after'
 echo "test_changes_panel: PASS"
