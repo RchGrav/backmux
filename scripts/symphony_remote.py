@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import signal
 import socket
 import sys
 import tempfile
@@ -31,7 +32,9 @@ def deploy(path, files):
 
 
 def serve(path):
-    # One socket per live attempt. An SSH disconnect closes this listener.
+    # The remote holder keeps this listener alive through SSH reconnects.
+    # Unwind the temporary directory on an explicit stop.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with tempfile.TemporaryDirectory(prefix="bm-todo-") as tmp, socket.socket(socket.AF_UNIX) as listener:
         address = str(Path(tmp) / "api")
         listener.bind(address)

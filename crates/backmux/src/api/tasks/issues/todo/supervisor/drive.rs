@@ -130,8 +130,11 @@ fn work(
                 return Ok(exit);
             }
         }
-        activity.publish((!live.jobs.active()).then_some(live.progress), supervisor);
-        wake.wait_until(Some(live.deadline())).map_err(error)?;
+        activity.publish(
+            (live.remote.is_none() && !live.jobs.active()).then_some(live.progress),
+            supervisor,
+        );
+        wake.wait_until(live.deadline()).map_err(error)?;
     }
 }
 

@@ -57,7 +57,7 @@ impl Drop for Ticket {
 }
 
 impl Ticket {
-    pub fn wait(&self, op: Option<(&Arc<Operation>, Duration)>) -> Result<Value> {
+    pub fn wait(&self, op: Option<(&Arc<Operation>, Option<Duration>)>) -> Result<Value> {
         if let Some((op, _)) = op {
             let (writer, router, id) = (self.writer.clone(), self.route.clone(), self.id);
             let weak = Arc::downgrade(op);
@@ -79,9 +79,16 @@ impl Ticket {
                 }
             });
         }
-        let timeout = op.map_or(self.deadline, |(_, timeout)| timeout);
+        let timeout = op.map_or(Some(self.deadline), |(_, timeout)| timeout);
         loop {
-            match self.rx.recv_timeout(timeout).map_err(|e| match e {
+            let packet = match timeout {
+                Some(limit) => self.rx.recv_timeout(limit),
+                None => self
+                    .rx
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+            };
+            match packet.map_err(|e| match e {
                 mpsc::RecvTimeoutError::Timeout => Reply::fail(
                     "timeout",
                     "The broker did not respond before the deadline.",

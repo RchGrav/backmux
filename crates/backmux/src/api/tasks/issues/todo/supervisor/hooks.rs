@@ -82,7 +82,7 @@ impl Live {
         self.jobs.phase = phase;
         self.record(c, phase, &self.jobs.execution, None)?;
         self.host.background_timeout =
-            Duration::from_millis(self.jobs.spec.timeout_ms) + Duration::from_secs(5);
+            Some(Duration::from_millis(self.jobs.spec.timeout_ms) + Duration::from_secs(5));
         let wait = call(
             &mut self.host,
             "wait",

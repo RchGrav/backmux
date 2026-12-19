@@ -87,6 +87,19 @@ pub(crate) fn build_ssh_command(
     build_ssh_env_command(host, remote_argv, cwd, 0, None)
 }
 
+/// A long-lived protocol stream uses the remote shim's detached holder.
+/// Each invocation has its own spool. The relay retains that ID across
+/// transport reconnects and replays only unacknowledged bytes.
+pub(crate) fn remote_stream(host: &str, argv: &[String]) -> Result<Command, AcpError> {
+    if host.is_empty() || host.starts_with('-') || host.chars().any(char::is_control) {
+        return Err(AcpError::Protocol("Invalid remote machine.".into()));
+    }
+    let id = format!("{:032x}", rand::random::<u128>());
+    let mut cmd = Command::new(std::env::current_exe().map_err(|e| AcpError::Io(e.to_string()))?);
+    cmd.args(["remote", "relay", "--stream", &id, host, "--"]).args(argv);
+    Ok(cmd)
+}
+
 /// Builds a remote POSIX shell script that optionally reads `env_count`
 /// `KEY=VAL` lines from stdin and exports them before `exec`ing `remote_argv`,
 /// so secret values are never placed on the remote command line or in `argv`.

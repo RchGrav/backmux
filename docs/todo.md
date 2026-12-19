@@ -163,9 +163,9 @@ the last valid settings for active work and new claims.
   keeps the transition and the run reports `stopped` with a reason.
 - Set `acp.harness` or an `acp.command` argument array. CLI options override
   the workflow. The defaults for `read_timeout_ms`, `turn_timeout_ms` and
-  `stall_timeout_ms` are 5000, 3600000 and 300000 respectively. Each ACP stream
-  update resets the turn silence deadline. The supervisor also checks the
-  last ACP activity against the stall timeout. A nonpositive stall timeout
+  `stall_timeout_ms` are 5000, 3600000 and 300000 respectively. For local
+  workers, each ACP stream update resets the turn silence deadline. The
+  supervisor also checks local ACP activity against the stall timeout. A nonpositive stall timeout
   disables that check. Hook timeouts bound the whole hook. A broker permission request
   requiring operator input blocks redispatch for the current supervisor.
 - `workspace.root` accepts absolute paths, paths relative to the workflow,
@@ -212,6 +212,19 @@ the assigned directory. The supervisor forwards ticket operations over
 a separate SSH stream using a private, temporary Unix socket. Each host
 keeps its own workspace. Inspect `worker_host` and `workspace` in
 `todo.runs`. Keep a host configured until cleanup has finished there.
+
+Backmux uses its [remote shim](remote.md#protocol-streams) for the ACP
+harness and the tracker connection. The worker must support that shim.
+If SSH drops during a turn, the remote holders keep both processes alive.
+The relays reconnect to those holders and resume delivery. Todo keeps
+the same run, ACP session and slot. A quiet remote turn has no local
+`turn_timeout_ms` or `stall_timeout_ms` deadline. Startup and hook
+deadlines still apply.
+
+A silent or unreachable worker can hold a slot indefinitely. The supervisor
+can act on a reported exit, a tracker change or an explicit stop. Delivering
+a stop to an unreachable host can take until the connection returns.
+Restarting the supervisor or losing the holder falls outside SSH recovery.
 
 ### Tracker and activity records
 

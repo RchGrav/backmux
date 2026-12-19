@@ -180,8 +180,9 @@ impl Live {
     fn prompt(&mut self, c: &Context, wake: &Notification, text: &str) -> Result<()> {
         // Write intent first. An interrupted submission must never be replayed.
         self.record(c, "turn", &self.execution, Some(text))?;
-        self.host.background_timeout =
-            Duration::from_millis(self.limits.turn_timeout_ms as u64) + Duration::from_secs(5);
+        self.host.background_timeout = self.remote.is_none().then(|| {
+            Duration::from_millis(self.limits.turn_timeout_ms as u64) + Duration::from_secs(5)
+        });
         let data = call(
             &mut self.host,
             "agent.prompt",
@@ -200,11 +201,15 @@ impl Live {
         self.progress = self.started;
         Ok(())
     }
-    fn deadline(&self) -> Instant {
+    // The local broker cannot infer a remote agent's liveness from silence.
+    // The holder reports exit and the relay owns transport recovery.
+    fn deadline(&self) -> Option<Instant> {
         if self.jobs.active() {
-            return self.jobs.deadline(self.started);
+            return Some(self.jobs.deadline(self.started));
         }
-        self.progress + Duration::from_millis(self.limits.turn_timeout_ms as u64)
+        self.remote
+            .is_none()
+            .then(|| self.progress + Duration::from_millis(self.limits.turn_timeout_ms as u64))
     }
     fn read(&mut self, c: &Context, wake: &Notification) -> Result<Option<String>> {
         let reader = self.reader.as_mut().unwrap();
@@ -271,7 +276,7 @@ impl Live {
                 return Ok(Some(msg.chars().take(16384).collect()));
             }
         }
-        if Instant::now() >= self.deadline() {
+        if self.deadline().is_some_and(|end| Instant::now() >= end) {
             return Err(error(if self.jobs.active() {
                 "Hook deadline exceeded."
             } else {

@@ -586,14 +586,15 @@ def parity():
     verify_recovery(binary, api, ticket, state, fake, run_until)
 
 
-with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
-    os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
-                      XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
-    for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
-                 terminal_reconcile, continuation_retry, failed_creation, agent_reports, workflow_routing, parity, retry_slot, remote_workers]:
-        project = Path(home) / case.__name__
-        project.mkdir()
-        os.chdir(project)
-        os.environ["TMPDIR"]=str(project)
-        project_setup()
-        case()
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
+        os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
+                          XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
+        for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
+                     terminal_reconcile, continuation_retry, failed_creation, agent_reports, workflow_routing, parity, retry_slot, remote_workers]:
+            project = Path(home) / case.__name__
+            project.mkdir()
+            os.chdir(project)
+            os.environ["TMPDIR"]=str(project)
+            project_setup()
+            case()

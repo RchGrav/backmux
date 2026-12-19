@@ -1,7 +1,7 @@
 //! The orchestrator owns all ticket mutations. A remote worker gets a
-//! per-attempt Unix socket through a dedicated, non-interactive SSH stream.
+//! per-attempt Unix socket backed by a reconnecting shim stream.
 use super::*;
-use crate::acp::transport::build_ssh_command;
+use crate::acp::transport::{build_ssh_command, remote_stream};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
@@ -18,9 +18,8 @@ pub(in super::super) fn forward(root: &str, name: &str, args: &Value) -> Result<
     let path = Path::new(root).join(".agents/skills/backmux-todo/.relay");
     let socket = std::fs::read_to_string(path).map_err(error)?;
     let mut stream = UnixStream::connect(socket).map_err(error)?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .map_err(error)?;
+    // Once submitted, the operation may already be committed. Wait for its
+    // reply across reconnects instead of inviting a duplicate mutation.
     writeln!(stream, "{}", json!({"name":name,"args":args})).map_err(error)?;
     let body: Value = serde_json::from_reader(stream.take(8 * LIMIT)).map_err(error)?;
     let ok = body["status"] == "ok";
@@ -32,32 +31,45 @@ pub(in super::super) fn forward(root: &str, name: &str, args: &Value) -> Result<
     }
 }
 
-struct Connection(Child);
+struct Connection {
+    child: Child,
+    stream: bool,
+}
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.0.stdin.take();
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        self.child.stdin.take();
+        if self.stream {
+            // Ask the relay to end the holder's child and drain the exit ACK.
+            unsafe {
+                libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM);
+            }
+        } else {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
     }
 }
 fn connect(host: &str, input: Value) -> Result<(Connection, BufReader<ChildStdout>, Value)> {
-    let mut command = build_ssh_command(
-        host,
-        &["python3".into(), "-u".into(), "-c".into(), HELPER.into()],
-        None,
-    )
+    let argv = ["python3".into(), "-u".into(), "-c".into(), HELPER.into()];
+    let stream = input["op"] == "serve";
+    let mut command = if stream {
+        remote_stream(host, &argv)
+    } else {
+        build_ssh_command(host, &argv, None)
+    }
     .map_err(error)?;
-    let mut child = Connection(
-        command
+    let mut link = Connection {
+        child: command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .map_err(error)?,
-    );
+        stream,
+    };
     // A transport may block before reading its request or returning the
     // header. Keep the child here so a deadline drops and reaps it.
-    let mut writer = child.0.stdin.take().unwrap();
-    let mut reader = BufReader::new(child.0.stdout.take().unwrap());
+    let mut writer = link.child.stdin.take().unwrap();
+    let mut reader = BufReader::new(link.child.stdout.take().unwrap());
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     std::thread::Builder::new()
         .name("todo-ssh-handshake".into())
@@ -75,10 +87,10 @@ fn connect(host: &str, input: Value) -> Result<(Connection, BufReader<ChildStdou
         .recv_timeout(Duration::from_secs(60))
         .map_err(|e| error(format!("Workspace handshake on {host}: {e}")))?
         .map_err(error)?;
-    child.0.stdin = Some(writer);
+    link.child.stdin = Some(writer);
     let data = serde_json::from_str(&line)
         .map_err(|_| error(format!("Cannot initialize workspace on {host}.")))?;
-    Ok((child, output, data))
+    Ok((link, output, data))
 }
 fn execute(host: &str, request: Value) -> Result<Value> {
     // The helper acknowledges only after the operation has completed.
@@ -176,8 +188,8 @@ impl Remote {
                 }
             }
         }
-        let (mut child, mut output, _) = connect(&self.host, req)?;
-        let mut input = child.0.stdin.take().unwrap();
+        let (mut link, mut output, _) = connect(&self.host, req)?;
+        let mut input = link.child.stdin.take().unwrap();
         let db = c.path.to_owned();
         let mut local = Host::open(cfg).map_err(error)?;
         std::thread::Builder::new().name("todo-tracker".into()).spawn(move||{
@@ -190,7 +202,7 @@ impl Remote {
             }
             local.close();
         }).map_err(error)?;
-        self.relay = Some(child);
+        self.relay = Some(link);
         Ok(())
     }
 }

@@ -146,13 +146,16 @@ fn spawn_agent_process(
         } else {
             None
         };
-        build_ssh_env_command(
-            host,
-            argv,
-            config.cwd.as_deref(),
-            env_pairs.len(),
-            remote_harness,
-        )?
+        if config.role.as_deref() == Some("symphony") {
+            let script = super::transport::build_remote_env_script(
+                argv, config.cwd.as_deref(), env_pairs.len(), remote_harness,
+            );
+            super::transport::remote_stream(host, &["sh".into(), "-c".into(), script])?
+        } else {
+            build_ssh_env_command(
+                host, argv, config.cwd.as_deref(), env_pairs.len(), remote_harness,
+            )?
+        }
     } else {
         let mut local = Command::new(&argv[0]);
         local.args(&argv[1..]);

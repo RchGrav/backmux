@@ -256,6 +256,13 @@ for line in sys.stdin:
             for _ in range(2):
                 update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,
                        totalTokens=100, rateLimits={"remaining": 9})
+        if "--test-link" in sys.argv:
+            from todo_reconnect import worker
+            answer = worker(sys.argv[-2], sys.argv[-1], asked, lambda s: update(
+                "agent_message_chunk", messageId="same", content=text(s)))
+            update("agent_message_chunk", messageId="same", content=text(answer))
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            continue
         if "--todo-driver" in sys.argv:
             from todo_driver import advance
             try:

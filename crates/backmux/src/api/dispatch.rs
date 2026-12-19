@@ -366,7 +366,7 @@ impl Host {
     ) -> Result<Reply, Error> {
         let config = self.config.clone();
         let masker = self.masker.clone();
-        let timeout = self.background_timeout;
+        let timeout = self.background_timeout.unwrap_or(Duration::from_secs(86400));
         self.start_operation(move |op| {
             let mut job = Runner::new(&config, Some(&masker));
             job.operation = Some(op);
