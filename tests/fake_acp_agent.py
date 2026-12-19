@@ -235,6 +235,17 @@ for line in sys.stdin:
             if not b.get("text", "").startswith(("[Backmux operator context]\n", "[Backmux project instructions]\n"))
         ]
         asked = " ".join(b.get("text", "") for b in user_blocks)
+        if "--context-only" in sys.argv:
+            for used in (35, 42):
+                update("usage_update", used=used, size=1000)
+        if asked.strip().startswith("report-test "):
+            # Progress and final answers have different IDs in a Codex turn.
+            update("agent_message_chunk", messageId="progress", content=text("Checking evidence."))
+            report = asked.strip().removeprefix("report-test ")
+            for part in (report[:4], report[4:]):
+                update("agent_message_chunk", messageId="final", content=text(part))
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            continue
         if "--todo-usage" in sys.argv:
             for _ in range(2):
                 update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,

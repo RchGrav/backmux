@@ -174,6 +174,14 @@ impl Journal {
                 .as_str()
                 .ok_or_else(|| invalid("Missing ACP command."))?
         };
+        if issue["state"] == "approved" {
+            self.record_issue(
+                "issue.update",
+                &json!({"id":id,"action":"start","note":format!("Started {role} with {agent}.")}),
+                ctx.actor,
+                false,
+            )?;
+        }
         let (prompt, render_error) = match flow.render(self, id, &role, attempt - 1) {
             Ok(v) => (v["prompt"].as_str().unwrap().to_owned(), None),
             Err(e)
@@ -196,14 +204,6 @@ impl Journal {
         } else {
             last["task"].clone()
         };
-        if issue["state"] == "approved" {
-            self.record_issue(
-                "issue.update",
-                &json!({"id":id,"action":"start","note":format!("Started {role} with {agent}.")}),
-                ctx.actor,
-                false,
-            )?;
-        }
         if let Some(run) = last["run"].as_i64() {
             self.db
                 .execute("UPDATE todo_runs SET due_ms=NULL WHERE run=?", [run])

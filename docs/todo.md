@@ -63,9 +63,15 @@ The full disposable example is `make -j4 backmux-test && python3 tests/todo.py`.
   The reviewer receives the implementation report. Review instructions ask for
   read-only work. They cannot enforce a filesystem sandbox. Use trusted adapters,
   projects and workflows. Provider charges and harness permission policies apply.
-- The default prompt asks for a workpad, evidence and outstanding risks. A response
-  beginning with `TODO_CONTINUE` requests another turn while budget remains.
-  `TODO_BLOCKED` or exhausted turns leave the issue open. Transport failures and
+- The supervisor starts the issue before rendering the implementation prompt.
+  The initial prompt shows `in-progress`. A preview before the claim shows the
+  current tracker state.
+- When the adapter supplies message IDs, Todo uses the final assistant message
+  as the report. Earlier progress updates remain in the session transcript.
+  Without IDs, Backmux treats the assistant text in a turn as one message.
+- Start the report with `TODO_CONTINUE` to request another turn while budget
+  remains. Start it with `TODO_BLOCKED` to report a blocker. A blocked attempt
+  or exhausted turn budget leaves the issue open. Transport failures and
   deadlines use bounded exponential backoff starting at ten seconds.
 - `handoff` means a report is ready for a person. Read the prompt, output, per-turn
   evidence, execution references and workspace in `todo.runs`. Inspect the checkout
@@ -221,7 +227,9 @@ problems. Tracker pagination is local. There are no network rate limits.
 `todo.status` includes `running`, `retrying`, `agent_totals`, `rate_limits`,
 and the latest 25 workspace and lifecycle records. Context occupancy is distinct
 from token totals. Totals use absolute counters where the adapter supplies them.
-Neither missing usage nor zero totals establishes that a provider charged nothing.
+Per-run counters remain null until reported or derived from input and output
+counts. Neither missing usage nor zero totals establishes that a provider
+charged nothing.
 A project lock protects the supervisor. See `todo.runs` for the chronological
 sequence of hook and turn executions.
 

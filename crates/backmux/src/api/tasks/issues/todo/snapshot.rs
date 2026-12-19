@@ -41,9 +41,9 @@ pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
             "INSERT INTO todo_usage(run,input,output,total,used,capacity,limits,changed_ms)
             SELECT ?1,?2,?3,?4,?5,?6,?7,?8 FROM todo_runs WHERE run=?1 AND session=?9
             ON CONFLICT(run) DO UPDATE SET
-            input=max(ifnull(input,0),ifnull(excluded.input,0)),
-            output=max(ifnull(output,0),ifnull(excluded.output,0)),
-            total=max(ifnull(total,0),ifnull(excluded.total,0)),
+            input=coalesce(max(input,excluded.input),input,excluded.input),
+            output=coalesce(max(output,excluded.output),output,excluded.output),
+            total=coalesce(max(total,excluded.total),total,excluded.total),
             used=coalesce(excluded.used,used),capacity=coalesce(excluded.capacity,capacity),
             limits=coalesce(excluded.limits,limits),changed_ms=CASE WHEN excluded.limits IS NULL THEN changed_ms ELSE excluded.changed_ms END",
             params![

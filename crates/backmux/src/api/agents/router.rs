@@ -66,7 +66,26 @@ impl Turn {
     // Message replacement and concatenation can join fragments that
     // never appeared together in a single wire update.
     fn answer_data(&self, masker: &SecretMasker) -> Value {
-        json!({"text":masker.mask_owned(self.answer.text()), "truncated":self.answer.truncated})
+        let transcript = self.answer.text();
+        let mut start = transcript.len() - self.answer.last_message().len();
+        let mut data = json!({"truncated":self.answer.truncated});
+        if start > 0 {
+            if !masker.is_empty() {
+                // When a match spans two messages, include the entire replacement
+                // in the final report. Its length can differ from the original.
+                if let Some((left, _)) = masker
+                    .match_ranges(transcript.as_bytes())
+                    .into_iter()
+                    .find(|&(left, right)| left < start && start < right)
+                {
+                    start = left;
+                }
+                start = masker.mask_str(&transcript[..start]).len();
+            }
+            data["final_message_start"] = json!(start);
+        }
+        data["text"] = Value::String(masker.mask_owned(transcript));
+        data
     }
 
     fn finish(&self, result: Value, masker: &SecretMasker) -> Result<Value> {
@@ -274,6 +293,36 @@ pub(super) fn report_cancel(op: &Operation, sent: bool) {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+
+    #[test]
+    fn prompt_preserves_progress_and_identifies_the_fragmented_report() {
+        let router = Router::default();
+        let mut turn = Turn::new(json!("s"), 1);
+        for (id, text) in [("1", "Working…"), ("2", "TODO_BLO"), ("2", "CKED help")] {
+            turn.answer.update(
+                &json!({"sessionUpdate":"agent_message_chunk","messageId":id,"content":{"text":text}}),
+                1024,
+            );
+        }
+        let data = turn.answer_data(router.output.masker());
+        assert_eq!(data["text"], "Working…TODO_BLOCKED help");
+        assert_eq!(data["final_message_start"], "Working…".len());
+    }
+
+    #[test]
+    fn masked_report_keeps_a_replacement_spanning_the_message_boundary() {
+        let masker = SecretMasker::from_pairs([("A", "abcdefgh"), ("B", "12345678")]).unwrap();
+        let mut turn = Turn::new(json!("s"), 1);
+        for (id, text) in [("1", "abcdefgh … 1234"), ("2", "5678 done")] {
+            turn.answer.update(
+                &json!({"sessionUpdate":"agent_message_chunk","messageId":id,"content":{"text":text}}),
+                1024,
+            );
+        }
+        let data = turn.answer_data(&masker);
+        assert_eq!(data["text"], "[secret:A] … [secret:B] done");
+        assert_eq!(data["final_message_start"], "[secret:A] … ".len());
+    }
 
     #[test]
     fn provider_error_preserves_partial_answer_without_serializing_rpc_data() {

@@ -1,6 +1,6 @@
 usage: backmux todo [<action> [<args>...]]
 
-Review project work and run ACP agents
+Review work and run ACP agents
 
   init                              Create WORKFLOW.md in this directory.
   status [--since-ms <unix-ms>]     Show open work and recent activity.
@@ -13,7 +13,7 @@ Review project work and run ACP agents
   retry <id>                        Requeue a finished attempt.
 
 Run options
-  --skills-dir .example/skills      Add a discovery path for skills, deploy or run.
+  --skills-dir .example/skills      Add a skill directory for deploy or run.
   --harness <id>                    Choose an ACP adapter or set acp.harness.
   --reviewer <harness>              Start a second broker for review.
   --hooks                           Allow workflow hooks and command arrays.
