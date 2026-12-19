@@ -84,7 +84,7 @@ impl Journal {
             let attempt=r.get::<_,i64>(3)?;
             let status=r.get::<_,String>(9)?;
             let next=if due==Some(0){0}else if due.is_none(){attempt}else{r.get::<_,Option<i64>>(11)?.unwrap_or(if status=="continuation"{1}else{attempt+1})};
-            Ok(json!({"run":r.get::<_,i64>(0)?,"issue_id":id,"issue_identifier":format!("BM-{id}"),
+            Ok(json!({"run":r.get::<_,i64>(0)?,"issue_id":id,"issue_identifier":format!("BM-{id}"),"issue_url":tracker::issue_url(id),
                 "role":r.get::<_,String>(2)?,"attempt":next,"session_id":r.get::<_,Option<String>>(4)?,
                 "started_ms":r.get::<_,i64>(5)?,"due_at_ms":due,"error":r.get::<_,Option<String>>(7)?,
                 "state":r.get::<_,String>(8)?,"status":status,"turn_count":r.get::<_,i64>(10)?}))
@@ -110,7 +110,7 @@ impl Journal {
         let mut blocked=self.db.prepare("SELECT issue,run,session,output,finished_ms FROM todo_runs r WHERE status='blocked' AND owner=(SELECT owner FROM todo_control) AND NOT EXISTS (SELECT 1 FROM todo_runs n WHERE n.issue=r.issue AND n.run>r.run)").map_err(failure)?;
         data["blocked"]=json!(blocked.query_map([],|r|{
             let id=r.get::<_,i64>(0)?;
-            Ok(json!({"issue_id":id,"issue_identifier":format!("BM-{id}"),"run":r.get::<_,i64>(1)?,"session_id":r.get::<_,Option<String>>(2)?,"reason":r.get::<_,String>(3)?,"blocked_at_ms":r.get::<_,i64>(4)?}))
+            Ok(json!({"issue_id":id,"issue_identifier":format!("BM-{id}"),"issue_url":tracker::issue_url(id),"run":r.get::<_,i64>(1)?,"session_id":r.get::<_,Option<String>>(2)?,"reason":r.get::<_,String>(3)?,"blocked_at_ms":r.get::<_,i64>(4)?}))
         }).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?);
         data["running"] = json!(running);
         data["retrying"] = json!(retrying);

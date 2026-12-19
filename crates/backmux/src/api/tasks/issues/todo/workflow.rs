@@ -36,6 +36,7 @@ struct Workspace {
     root: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(default)]
 struct Polling {
     interval_ms: u64,
 }
@@ -45,7 +46,7 @@ impl Default for Polling {
     }
 }
 #[derive(Deserialize, Default, Clone, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct Acp {
     pub harness: Option<String>,
     pub codex_config: Option<BTreeMap<String, Value>>,
@@ -150,7 +151,7 @@ impl Default for Limits {
     }
 }
 #[derive(Clone, Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct Hooks {
     pub after_create: Option<String>,
     pub before_run: Option<String>,

@@ -329,8 +329,10 @@ workspace:
   root: $TODO_TEST_WORKSPACES
 acp:
   stall_timeout_ms: 0
+  future_option: true
   command: """ + json.dumps(driver + ["--todo-usage"]) + """
 extra_setting: yes
+hooks: {future_option: test}
 ---
 {% if issue.title == "Invalid template data" %}{{ issue.unknown }}{% else %}{{ issue.identifier }}{% endif %}""")
     os.environ["TODO_TEST_WORKSPACES"] = str(Path.home() / "custom")
@@ -352,7 +354,9 @@ extra_setting: yes
     assert status["rate_limits"]["remaining"] == 9
     assert "BM-" in cli("todo", "preview", "WORKFLOW.md", str(id1))
     flow.write_text('---\ntracker: {kind: backmux, terminal_states: [" BACKLOG ", "human review"]}\nworkspace: {root: $TODO_TEST_WORKSPACES}\n---\nx')
-    assert [r["id"] for r in api("todo.status")["issues"]] == [id2]
+    for method in ["todo.status","todo.list"]:
+        assert [r["id"] for r in api(method)["issues"]] == [id2]
+    assert len(api("todo.list", state="all")["issues"]) == 3
     state(id2, "Backlog")
     run_until(command=fake, cleanup=True)
     assert api("todo.status")["agent_totals"]["total_tokens"] == 0
@@ -427,6 +431,7 @@ slow reconciliation""")
             current = api("todo.status")
             assert len(current["running"]) == 1
             assert current["running"][0]["issue_identifier"] == f"BM-{id1}"
+            assert current["running"][0]["issue_url"] == api("todo.show",id=id1)["normalized"]["url"]
             state(id1, "Cancelled")
             assert select.select([marker], [], [], 10)[0]
             marker.readline()

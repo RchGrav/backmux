@@ -87,7 +87,7 @@ impl Runner<'_> {
             }
         }
         let mut result = match name {
-            "issue.list" => journal.issue_list(&args)?,
+            "issue.list" => journal.issue_list(&args, None)?,
             "issue.show" => journal.issue_show(&args)?,
             "issue.update" | "issue.create" => {
                 let reviewer = self.issue_reviewer(&who);

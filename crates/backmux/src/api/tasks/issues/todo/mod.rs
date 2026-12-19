@@ -108,11 +108,18 @@ impl Runner<'_> {
             return supervisor::forward(&workspace, name, x);
         }
         let action = name.strip_prefix("todo.").unwrap_or_default();
-        if action == "list" {
-            return self.issue(&format!("issue.{action}"), x);
-        }
         let path = self.task_path()?;
         let mut data = match action {
+            "list" => {
+                self.participant()?;
+                let j = open(&path, false)?;
+                let tracker = self.tracker(&j)?;
+                let mut args = x.clone();
+                if let Some(mask) = self.masker {
+                    mask_json_value(&mut args, mask);
+                }
+                j.issue_list(&args, Some(&tracker.terminal_states))?
+            }
             "asset" => {
                 self.participant()?;
                 open(&path, false)?.asset(x)?

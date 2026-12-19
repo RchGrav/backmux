@@ -1,6 +1,10 @@
 //! Map project-native data to the same Symphony record used by preview,
 //! agent prompts and the API. Keep the numeric local ID in native_ref.
 use super::*;
+pub(super) fn issue_url(id: i64) -> String {
+    format!("backmux todo show {id}")
+}
+
 impl Journal {
     pub(super) fn normalized(&self, id: i64, tracker: &workflow::Tracker) -> Result<Value> {
         let item = self.issue_show(&json!({"id":id,"limit":1}))?;
@@ -30,7 +34,7 @@ impl Journal {
                 |r| r.get::<_, String>(0)
             )
             .map_err(failure)?);
-        issue["url"] = json!(format!("backmux todo show {id}"));
+        issue["url"] = json!(issue_url(id));
         let mut blockers = vec![];
         for dep in item["blocked_by"].as_array().unwrap() {
             let other = self.summary(dep.as_i64().unwrap())?;
