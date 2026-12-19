@@ -139,6 +139,9 @@ st="$("$BM" inspect --format '{{.State.Status}}' opened)"
 # 3. Role-aware `backmux help` (including agent identity header and `help operator`).
 op_panes="$(BACKMUX_ROLE=operator BACKMUX_TEST_HELP_READER=agent "$BM" help panes)" ||
   fail "operator help panes failed"
+grep -q "backmux help panes --page 2" <<<"$op_panes" || fail "missing pane reference link"
+op_panes+="$(BACKMUX_ROLE=operator BACKMUX_TEST_HELP_READER=agent "$BM" help panes --page 2)" ||
+  fail "operator help panes page 2 failed"
 grep -q 'Subquads in a pane' <<<"$op_panes" || fail "operator help panes missing real content"
 if grep -q "Use labels such as 2C" <<<"$op_panes"; then
   fail "operator help panes showed worker stub"
