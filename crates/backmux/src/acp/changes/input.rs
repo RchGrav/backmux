@@ -31,9 +31,18 @@ impl Input {
             self.path = string(&["filePath", "file_path", "path"])
                 .filter(|p| !p.is_empty())
                 .map(label);
-            self.old = string(&["oldString", "old_str", "oldText"]).map(str::to_owned);
-            self.new = string(&["content", "newText", "file_text", "newString", "new_str"])
+            self.old = string(&["oldString", "old_string", "old_str", "oldText", "old_text"])
                 .map(str::to_owned);
+            self.new = string(&[
+                "content",
+                "newText",
+                "file_text",
+                "newString",
+                "new_string",
+                "new_str",
+                "new_text",
+            ])
+            .map(str::to_owned);
         }
     }
 

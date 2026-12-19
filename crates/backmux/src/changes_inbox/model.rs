@@ -10,7 +10,7 @@ use crate::acp::event_log::{segments, segment_path};
 use crate::acp::registry::find_on_path;
 use crate::settings::{setting_in, settings_path};
 use crate::diff::{diff_text, FileDiff};
-use crate::acp::changes::{ChangedFile, SessionDiffs};
+use crate::acp::changes::{ChangedFile, SessionDiffs, Source};
 use crate::acp::records::{list_project_sessions, FolderSession};
 
 const MAX_LIVE_FILE_BYTES: u64 = 1024 * 1024;
@@ -20,7 +20,8 @@ pub struct TrackedFile {
     pub display_path: String,
     pub abs_path: PathBuf,
     pub old: Option<String>,
-    pub recorded_new: String,
+    pub updated: bool,
+    pub excerpt: bool,
     pub live_after: String,
     pub on_disk: bool,
     pub report: Option<String>,
@@ -146,11 +147,9 @@ fn build_agent_changes(
             cwd.join(raw)
         };
         if rec.has_text() {
-            if let Some(parent) = abs.parent() {
-            if parent.is_dir() {
+            if let Some(parent) = abs.parent().filter(|dir| dir.is_dir()) {
                 watch_dirs.insert(parent.to_path_buf());
             }
-        }
         }
         let display = abs
             .strip_prefix(&cwd)
@@ -162,41 +161,36 @@ fn build_agent_changes(
 
         // A structured change is not an empty before/after pair. Comparing
         // it to a local file would count every line as a new addition.
-        let (live_after, on_disk) = if rec.has_text() {
-            match read_live_utf8(&abs) {
-                Some(disk_text) => (disk_text, true),
-                None => (rec.new.clone(), abs.exists()),
+        let disk = rec.has_text().then(|| read_live_utf8(&abs)).flatten();
+        let on_disk = disk.is_some() || (rec.has_text() && abs.exists());
+        let mut excerpt = false;
+        let mut updated = false;
+        let (effective_old, live_after, diff) = if rec.source == Source::ToolInput && rec.old.is_some() {
+            // The reported text may be a replacement inside a much larger file.
+            if let Some((before, after)) = disk.and_then(|text| reconstruct(rec, text)) {
+                let diff = diff_text(before.as_deref(), &after);
+                (before, after, diff)
+            } else {
+                excerpt = true;
+                (rec.old.clone(), rec.new.clone(), rec.diff.clone())
             }
+        } else if let Some(after) = disk.filter(|text| text != &rec.new) {
+            updated = true;
+            let diff = diff_text(rec.old.as_deref(), &after);
+            (rec.old.clone(), after, diff)
         } else {
-            (String::new(), false)
+            (rec.old.clone(), rec.new.clone(), rec.diff.clone())
         };
         rev_hash = fnv64(rev_hash, display.as_bytes());
         rev_hash = fnv64(rev_hash, live_after.as_bytes());
-
-        let effective_old = match rec.old.as_deref() {
-            Some(old_snip)
-                if !rec.new.is_empty()
-                    && live_after != rec.new
-                    && live_after.len() > rec.new.len()
-                    && live_after.contains(&rec.new) =>
-            {
-                Some(live_after.replacen(&rec.new, old_snip, 1))
-            }
-            other => other.map(str::to_string),
-        };
-
-        let diff = if live_after == rec.new && effective_old.as_deref() == rec.old.as_deref() {
-            rec.diff.clone()
-        } else {
-            diff_text(effective_old.as_deref(), &live_after)
-        };
         total_added += diff.added;
         total_removed += diff.removed;
         files.push(TrackedFile {
             display_path: display,
             abs_path: abs,
             old: effective_old,
-            recorded_new: rec.new.clone(),
+            updated,
+            excerpt,
             live_after,
             on_disk,
             report: (!rec.has_text()).then(||rec.description()),
@@ -225,6 +219,28 @@ fn build_agent_changes(
         removed: total_removed,
         files,
     }
+}
+
+// Undo the reported replacements in memory. If the replacement is missing or
+// ambiguous, show the actual tool input instead of guessing which line changed.
+fn reconstruct(rec: &ChangedFile, after: String) -> Option<(Option<String>, String)> {
+    let mut before = after.clone();
+    let latest = (rec.old.as_deref(), rec.new.as_str());
+    let earlier = rec.earlier_inputs.iter().map(|(a, b)| (a.as_deref(), b.as_str()));
+    for (old, new) in std::iter::once(latest).chain(earlier) {
+        let Some(old) = old else {
+            return (before == new).then_some((None, after));
+        };
+        let at = before.find(new)?;
+        if new.is_empty() || at != before.rfind(new)? {
+            return None;
+        }
+        if before.len() - new.len() + old.len() > MAX_LIVE_FILE_BYTES as usize {
+            return None;
+        }
+        before.replace_range(at..at + new.len(), old);
+    }
+    Some((Some(before), after))
 }
 
 fn read_live_utf8(path: &Path) -> Option<String> {
@@ -367,5 +383,55 @@ mod tests {
             agent.files[0].old.as_deref(),
             Some("def header():\n    pass\n\ndef calc():\n    return 1\n")
         );
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn review_replays_related_edits_and_keeps_ambiguous_text_as_an_excerpt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut edits = SessionDiffs::default();
+        let mut record = |id: &str, raw: serde_json::Value| {
+            edits.note(&json!({"toolCallId":id,"kind":"edit","status":"completed","rawInput":raw}));
+        };
+        record("a", json!({"path":"edit","old_text":"first","new_text":"middle"}));
+        record("b", json!({"path":"edit","old_string":"middle","new_string":"last"}));
+        record("c", json!({"path":"edit","old_str":"two","new_str":"three"}));
+        record("d", json!({"path":"create","new_text":"start\n"}));
+        record("e", json!({"path":"create","old_text":"start","new_text":"end"}));
+        record("f", json!({"path":"ambiguous","oldText":"ab","newText":"aa"}));
+        record("g", json!({"path":"delete","old_text":"removed","new_text":""}));
+        edits.note(&json!({"content":[{"type":"diff","path":"full","oldText":"old","newText":"new"}]}));
+        for (name, text) in [("edit","first line\nlast\nthree\n"), ("create","end\n"),
+            ("ambiguous","aaa"), ("delete","kept\n"), ("full","new\nextra")] {
+            fs::write(tmp.path().join(name), text).unwrap();
+        }
+        let info = FolderSession {
+            broker_id: "0123456789ab".into(),
+            record_name: None,
+            explicit_name: None,
+            harness: "demo".into(),
+            host: None,
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            running: true,
+            first_prompt: None,
+            last_ts_ms: 1,
+        };
+        let agent = build_agent_changes(&info, edits.files(), 0, 10, &mut BTreeSet::new());
+        let files = &agent.files;
+        assert_eq!(files[0].old.as_deref(), Some("first line\nfirst\ntwo\n"));
+        assert_eq!((files[0].diff.added, files[0].diff.removed), (2, 2));
+        assert!(!files[0].updated);
+        assert_eq!(files[1].old, None);
+        assert_eq!(files[1].live_after, "end\n");
+        assert!(files[2].excerpt && files[3].excerpt);
+        assert_eq!(files[2].live_after, "aa");
+        assert_eq!((files[3].diff.added, files[3].diff.removed), (0, 1));
+        assert_eq!(files[4].old.as_deref(), Some("old"));
+        assert!(files[4].updated);
     }
 }

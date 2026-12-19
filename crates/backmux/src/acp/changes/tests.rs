@@ -189,3 +189,27 @@ fn sibling_renames_keep_the_source_path_in_the_report() {
         );
     }
 }
+
+#[test]
+fn completed_calls_can_report_unsuccessful_edits() {
+    let mut d = SessionDiffs::default();
+    for id in ["failed", "ok"] {
+        d.note(&json!({"sessionUpdate":"tool_call","toolCallId":id,"kind":"edit",
+            "status":"pending","rawInput":{"path":id,"old_text":"before","new_text":"after"}}));
+        d.note(&json!({"sessionUpdate":"tool_call_update","toolCallId":id,
+            "status":"completed","rawOutput":{"success":id=="ok"}}));
+    }
+    assert_eq!(d.files().len(), 1);
+    let file = &d.files()[0];
+    assert_eq!(file.path, "ok");
+    assert_eq!(file.old.as_deref(), Some("before"));
+    assert_eq!(file.new, "after");
+    assert_eq!(file.source, Source::ToolInput);
+
+    d.note(&chunk("/pending"));
+    assert_eq!(d.files().len(), 2);
+    d.note(&json!({"sessionUpdate":"tool_call_update","toolCallId":"a","status":"failed"}));
+    assert_eq!(d.files().len(), 1);
+    d.note(&json!({"sessionUpdate":"tool_call_update","toolCallId":"ok","rawOutput":{"success":false}}));
+    assert!(d.is_empty());
+}

@@ -122,15 +122,19 @@ impl ChangesInbox {
             let f = &ag.files[idx];
             let sel = idx == self.selected;
             let base = if sel { CellRole::Selected } else { CellRole::Normal };
-            let status = if f.report.is_some() {
+            let status = if !f.has_counts() {
+                "reported"
+            } else if f.report.is_some() {
                 f.operation
+            } else if f.excerpt {
+                "excerpt"
             } else if !f.on_disk {
                 "missing"
             } else if f.diff.added == 0 && f.diff.removed == 0 {
                 "reverted"
             } else if f.old.is_none() {
                 "new file"
-            } else if f.live_after != f.recorded_new {
+            } else if f.updated {
                 "edited on disk"
             } else {
                 "modified"
@@ -230,7 +234,9 @@ impl ChangesInbox {
                 " {} · {} line(s) shown{}",
                 file.abs_path.display(),
                 vis.len(),
-                if file.live_after != file.recorded_new {
+                if file.excerpt {
+                    " · Latest edit excerpt"
+                } else if file.updated {
                     " · live disk updated"
                 } else {
                     ""

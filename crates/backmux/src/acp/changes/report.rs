@@ -28,6 +28,8 @@ pub struct ChangedFile {
     pub file_type: Option<String>,
     pub mime_type: Option<String>,
     pub latest_only: bool,
+    // A local review can reconstruct the baseline from these earlier replacements.
+    pub(crate) earlier_inputs: Vec<(Option<String>, String)>,
 }
 
 #[derive(Debug, Default)]
@@ -95,7 +97,10 @@ impl Edit {
 }
 
 impl ChangedFile {
-    pub(super) fn project(first: &Edit, last: &Edit) -> Self {
+    pub(super) fn project(edits: &[&Edit]) -> Self {
+        let first = edits[0];
+        let (last, earlier) = edits.split_last().unwrap();
+        let last = *last;
         static NEXT: crate::AtomicU64 = crate::AtomicU64::new(1);
         let net_text =
             first.new.is_some() && last.new.is_some() && !first.inferred && !last.inferred;
@@ -126,14 +131,24 @@ impl ChangedFile {
             old_path: last.old_path.clone(),
             file_type: last.file_type.clone(),
             mime_type: last.mime_type.clone(),
-            latest_only: !net_text && !std::ptr::eq(first, last),
+            latest_only: !net_text && !earlier.is_empty(),
+            earlier_inputs: if last.inferred && last.old.is_some() {
+                earlier
+                    .iter()
+                    .rev()
+                    .take_while(|e| e.inferred && e.new.is_some())
+                    .map(|e| (e.old.clone(), e.new.clone().unwrap()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 
     pub(crate) fn content(item: &Value) -> Vec<Self> {
         Edit::parse(item)
             .iter()
-            .map(|edit| Self::project(edit, edit))
+            .map(|edit| Self::project(&[edit]))
             .collect()
     }
 

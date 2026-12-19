@@ -21,6 +21,7 @@ use std::{collections::HashMap, sync::OnceLock};
 struct Tool {
     input: input::Input,
     explicit: bool,
+    failed: bool,
     slot: Option<usize>,
 }
 
@@ -32,23 +33,23 @@ pub struct SessionDiffs {
 }
 
 impl SessionDiffs {
-    /// Materialize only the first and most recent reports per path.
+    /// Group reports by path while preserving the order of edits.
     /// Reading a whole log computes each displayed diff once.
     pub fn files(&self) -> &[ChangedFile] {
         self.files.get_or_init(|| {
             let mut positions = HashMap::<&str, usize>::new();
-            let mut pairs = Vec::<(&Edit, &Edit)>::new();
+            let mut groups = Vec::<Vec<&Edit>>::new();
             for edit in self.reports.iter().flatten() {
                 if let Some(&i) = positions.get(edit.path.as_str()) {
-                    pairs[i].1 = edit;
+                    groups[i].push(edit);
                 } else {
-                    positions.insert(&edit.path, pairs.len());
-                    pairs.push((edit, edit));
+                    positions.insert(&edit.path, groups.len());
+                    groups.push(vec![edit]);
                 }
             }
-            pairs
+            groups
                 .into_iter()
-                .map(|(first, last)| ChangedFile::project(first, last))
+                .map(|edits| ChangedFile::project(&edits))
                 .collect()
         })
     }
@@ -78,19 +79,31 @@ impl SessionDiffs {
         };
         let changes: Vec<_> = items.iter().flat_map(Edit::parse).collect();
         let id = update["toolCallId"].as_str().filter(|s| !s.is_empty());
+        // A completed tool call can still report an unsuccessful operation.
+        let failed = update["status"] == "failed" || update["rawOutput"]["success"] == false;
         // Standalone content items have no wire identity to revise.
         if id.is_none() || (kind.is_none() && !changes.is_empty()) {
-            if !changes.is_empty() {
+            if !failed && !changes.is_empty() {
                 self.reports.push(changes);
                 self.files.take();
             }
             return;
         }
         let key = (sid.to_owned(), id.unwrap().to_owned());
-        if append && changes.is_empty() {
+        if append && changes.is_empty() && !failed {
             return;
         }
         let tool = self.tools.entry(key).or_default();
+        if failed {
+            tool.failed = true;
+            if let Some(slot) = tool.slot {
+                self.reports[slot].clear();
+                self.files.take();
+            }
+        }
+        if tool.failed {
+            return;
+        }
         let mut edits = changes;
         let mut extend = append && tool.explicit;
         if !edits.is_empty() {
