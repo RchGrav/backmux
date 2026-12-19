@@ -32,14 +32,19 @@ def help_output(*args):
     return result.stdout
 
 # A page as --full prints it: tag lines and lines about the reader left out.
-KEYS = r"\{!?(name|name_raw|parent|parent_raw|last_from|last_from_raw|last_at|inbox|inbox_raw|next)\}"
-TAGS = re.compile(r"^\[(agent|person|inside|outside|all)( (agent|person|inside|outside|all))*\]$")
+KEYS = r"\{!?(name|name_raw|parent|parent_raw|last_from|last_from_raw|last_at|inbox|inbox_raw|next|vault|vault_help)\}"
+TAGS = re.compile(r"^\[(agent|managed|person|inside|outside|all)( (agent|person|inside|outside|all))*\]$")
 def lines(path):
     text = path.read_text()
     return text[:-1].split("\n") if text.endswith("\n") else text.split("\n")
 
 def whole(path):
-    keep = [l for l in lines(path) if not TAGS.match(l) and not re.search(KEYS, l)]
+    keep, private = [], False
+    for line in lines(path):
+        if TAGS.match(line):
+            private = line == "[managed]"
+        elif not private and not re.search(KEYS, line):
+            keep.append(line)
     return "".join(l + "\n" for l in keep).encode()
 
 # A page as a person outside backmux reads it: blocks for agents left out.
@@ -48,10 +53,10 @@ def person(path):
     for l in lines(path):
         if TAGS.match(l):
             words = l[1:-1].split()
-            agent = True if "agent" in words else False if "person" in words else None
+            agent = True if "agent" in words or "managed" in words else False if "person" in words else None
             inside = True if "inside" in words else False if "outside" in words else None
             continue
-        if agent is True or inside is True:
+        if agent is True or inside is True or re.search(KEYS, l):
             continue
         keep.append(l)
     return "".join(l + "\n" for l in keep).encode()

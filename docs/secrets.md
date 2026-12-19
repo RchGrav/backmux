@@ -2,7 +2,7 @@
 
 [Docs index](index.md) | [Glossary](glossary.md) | [Remote machines](remote.md)
 
-Status: implemented (2026-12-09). Backmux includes the encrypted user vault,
+Backmux includes the encrypted user vault,
 `backmux vault` CLI, `--secret ENV=NAME` launch injection, and output masking
 across `screenshot`, `logs`, and the ACP/MCP brokers.
 
@@ -57,6 +57,21 @@ tokens, and gives them to the programs that use them.
    user vault right before child `exec` and injects `ENV=VALUE` into the child
    environment only. The process record, its layouts, and the Record Manager
    hold the reference, never the value.
+
+Backmux agents can pass credentials by name. The launcher checks the
+calling process's ancestry for a running local ACP broker in the same
+store, using the same Backmux executable and a live broker socket. Names,
+environment variables and MCP session labels cannot establish that relationship.
+Restart an older agent after replacing the executable to use this feature.
+The check applies to new launches, explicit starts and recalls, custom
+broker environments and MCP upstream launches. Creating a record only
+saves references. Native provider sign-in uses its own validated adapter
+selection. Other launches work without the vault.
+
+This check limits accidental disclosure through Backmux commands. A process
+running under your account can still access its own environment. A child of
+a managed agent can request a credential. Verify the program and the sender
+before using an entry and keep sensitive values out of files and messages.
 
 ## 4. The vault key
 

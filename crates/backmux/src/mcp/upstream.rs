@@ -103,6 +103,7 @@ impl Drop for UpstreamConn {
 /// Pool of lazily spawned upstream MCP servers.
 pub struct UpstreamPool {
     registry: std::sync::Arc<McpRegistry>,
+    pub(super) managed_agent: fn() -> bool,
     conns: HashMap<String, UpstreamConn>,
 }
 
@@ -114,6 +115,7 @@ impl UpstreamPool {
     pub(super) fn from_snapshot(registry: std::sync::Arc<McpRegistry>) -> Self {
         Self {
             registry,
+            managed_agent: crate::api::managed_agent_caller,
             conns: HashMap::new(),
         }
     }
@@ -133,6 +135,11 @@ impl UpstreamPool {
                 .get(server_name)
                 .ok_or_else(|| McpError::NotFound(server_name.to_string()))?
                 .clone();
+            if !entry.secret_refs.is_empty() && !(self.managed_agent)() {
+                return Err(McpError::Upstream(
+                    "Only Backmux agents can pass vault credentials to programs.".into(),
+                ));
+            }
             let conn = UpstreamConn::spawn(&entry, vault)?;
             self.conns.insert(server_name.to_string(), conn);
         }
@@ -303,6 +310,11 @@ mod tests {
             })
             .unwrap();
 
+            assert!(matches!(
+                server.pool.get_or_spawn("flaky", None),
+                Err(McpError::Upstream(message)) if message.contains("Only Backmux agents")
+            ));
+            server.pool.managed_agent = || true;
             let input = [
                 json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backmux_call","arguments":{"target":"flaky/ping","arguments":{}}}}),
                 json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"backmux_call","arguments":{"target":"flaky/ping","arguments":{}}}}),

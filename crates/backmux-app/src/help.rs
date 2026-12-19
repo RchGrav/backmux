@@ -21,6 +21,8 @@ const KEYS: &[&str] = &[
     "last_at",
     "inbox",
     "inbox_raw",
+    "vault",
+    "vault_help",
     "next",
     "chat",
 ];
@@ -37,6 +39,9 @@ impl Reader {
         let (mut agent, mut inside) = (None, None);
         for tag in tags.split(' ').filter(|tag| !tag.is_empty()) {
             match tag {
+                // A complete public reference still omits private instructions.
+                "managed" => return Some(!self.full
+                    && self.vars.iter().any(|(key, value)| key == "vault" && !value.is_empty())),
                 "agent" => agent = Some(true),
                 "person" => agent = Some(false),
                 "inside" => inside = Some(true),

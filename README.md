@@ -14,7 +14,7 @@ Backmux runs terminal apps, agent harnesses, and background services as managed 
 - **Always-on recording** uses a THST version 5 timeline for reflowable text and THK6 chunks for screen activity. Backmux supports regional scrollback, forward and reverse playback, and HTML or MP4 export.
 - **Playwright for the terminal:** People, scripts, and agents drive full-screen programs with `send`, `wait`, and `screenshot` (text, JSON, or PNG snapshots with coordinate rulers).
 - **Remote processes without remote install:** `backmux connect` and `--host` run programs on Linux or macOS machines through an embedded shim that survives disconnects.
-- **Secrets vault and agent brokers:** Store keys in a per-user encrypted vault, inject them with `--secret ENV=NAME`, mask values in output, and bridge agents with built-in Model Context Protocol (MCP) and Agent Client Protocol (ACP) servers.
+- **Secrets vault and agent brokers:** Store keys in a per-user encrypted vault, let Backmux agents use them by name, mask values in output, and bridge agents with built-in Model Context Protocol (MCP) and Agent Client Protocol (ACP) servers.
 - **Docker-style commands:** `ps`, `logs`, `wait`, `stop`, `rm`, `inspect`, `start`, and `restart` follow familiar conventions.
 
 ## Install
@@ -154,7 +154,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Feature | Details |
 | --- | --- |
 | Encrypted per-user vault | `backmux vault create\|update\|list\|delete` stores named secrets in `<store>/vault` (mode `0600`, format `BMV1`, XChaCha20-Poly1305 with HKDF-SHA256 key derivation). Values are never accepted on the command line. |
-| Launch injection | Pass `--secret ENV=NAME` to `run`, `call`, `detach`, `server`, or `create`. Process records store only the reference, never the secret value. |
+| Launch injection | Backmux agents can pass `--secret ENV=NAME` to `run`, `call`, `detach`, `server`, or `create`. Process records store only the reference, never the secret value. |
 | Output masking | Active secret values are replaced with `[secret:NAME]` in `screenshot`, `logs`, and ACP/MCP broker streams. |
 
 ## Find a workflow

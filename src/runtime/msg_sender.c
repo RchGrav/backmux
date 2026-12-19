@@ -33,7 +33,7 @@ struct sender_scan {
     struct pane_rec *panes;
     size_t npanes, cap;
     char boot[128];
-    bool has_boot;
+    bool has_boot, agents_only;
     pid_t ancestors[ANCESTRY_MAX];
     int nancestors;
     struct ino_set mine, peers;
@@ -65,6 +65,9 @@ static int add_pane(const char *id, const char *path, struct backmux_run_record 
     (void)id; (void)path;
     /* running as checked now: alive, this boot, and started when the record
      * says - not a pid used again since */
+    if (s->agents_only &&
+        (!r || !r->has_acp_broker || !r->acp_broker || !r->proc_starttime_ticks ||
+         !backmux_argv_is_acp_broker(r->recipe.argc, r->recipe.argv))) return 0;
     if (!r || backmux_eval_state(r, s->has_boot ? s->boot : NULL) != STATE_RUNNING) return 0;
     if (r->pid <= 1 && r->broker_pid <= 1) return 0;
     if (s->npanes == s->cap) {
@@ -116,6 +119,42 @@ int bm_caller_record(const char *directory, char *id, size_t n, char execution[3
     }
     free(scan.panes);
     return rc;
+}
+
+/* Credential privileges require a live broker in the direct ancestry. Socket
+ * peers, harness names and inherited session IDs do not establish this. */
+bool bm_managed_agent_caller(void) {
+    char home_buf[BACKMUX_PATH_MAX];
+    const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
+    struct backmux_store store;
+    if (!home || backmux_init_user_store_from_home(home, &store)) return false;
+    uint64_t dev, ino;
+    if (backmux_read_proc_exe(getpid(), &dev, &ino)) return false;
+    struct sender_scan scan = {.agents_only = true};
+    scan.has_boot = backmux_current_boot_id(scan.boot, sizeof(scan.boot));
+    bool ok = false;
+    if (backmux_walk_records_checked(store.record_dir, add_pane, &scan) == 0) {
+        pid_t pid = getppid();
+        for (int depth = 0; depth < ANCESTRY_MAX && pid > 1 && !ok; depth++) {
+            for (size_t i = 0; i < scan.npanes; i++) {
+                struct pane_rec *p = &scan.panes[i];
+                if (p->pid != pid) continue;
+                uint64_t d, n;
+                char address[BACKMUX_PATH_MAX];
+                struct stat st;
+                ok = backmux_read_proc_exe(pid, &d, &n) == 0 && dev == d && ino == n &&
+                     !backmux_checked_snprintf(address, sizeof(address), "%s/%s.acp.sock", store.console_dir, p->id) &&
+                     !lstat(address, &st) && S_ISSOCK(st.st_mode);
+                if (ok) break;
+            }
+            pid_t parent;
+            char name[32];
+            if (ok || backmux_proc_parent_and_name(pid, &parent, name, sizeof(name))) break;
+            pid = parent;
+        }
+    }
+    free(scan.panes);
+    return ok;
 }
 
 static int add_mine(unsigned long long inode, void *ctx) { return ino_add(ctx, inode); }

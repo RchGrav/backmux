@@ -17,12 +17,19 @@ if [ ! -x "$BM" ]; then
   exit 1
 fi
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-secret-mw.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
-export HOME="$TMP"
-export XDG_STATE_HOME="$TMP/.local/state"
-export XDG_CONFIG_HOME="$TMP/.config"
-export BACKMUX_TEST_SYSTEM_STATE_DIR="$TMP/system"
+if [ "${1:-}" != --managed ]; then
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-secret-mw.XXXXXX")"
+  trap 'rm -rf "$TMP"' EXIT
+  export HOME="$TMP"
+  export XDG_STATE_HOME="$TMP/.local/state"
+  export XDG_CONFIG_HOME="$TMP/.config"
+  export BACKMUX_TEST_SYSTEM_STATE_DIR="$TMP/system"
+  export BACKMUX_VAULT_TEST_ROOT="$TMP"
+  python3 -B "$ROOT/tests/vault_agent.py" "$BM" "test_secret_mask_write.sh"
+  exit 0
+fi
+[ "${BACKMUX_VAULT_TEST_ROOT:-}" = "$HOME" ] || exit 2
+TMP=$HOME
 if [ "$(id -u)" -eq 0 ]; then RECORDS="$BACKMUX_TEST_SYSTEM_STATE_DIR"; else RECORDS="$XDG_STATE_HOME/backmux"; fi
 
 fail() {

@@ -6,7 +6,8 @@ Start a terminal process in the background on a pseudoterminal (PTY).
 Use backmux attach <name> for interactive access, or screenshot, send, and wait
 for scripted inspection and control.
 
-Options include --name, -e <key>=<value>, --env-file, --secret ENV=NAME,
+Use {vault} to pass a vault entry by name.
+Options include --name, -e <key>=<value>, --env-file,
 --size <cols> <rows>, and --rm. --host <name> starts the program on a remote
 machine; see backmux help remote.
 Equivalent launch: backmux run -dt. See backmux help launch for options.

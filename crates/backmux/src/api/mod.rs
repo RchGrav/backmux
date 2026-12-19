@@ -27,6 +27,7 @@ mod operations;
 mod pane;
 mod peer;
 mod private;
+pub(crate) use process::managed_agent_caller;
 mod process;
 mod requests;
 mod purge;

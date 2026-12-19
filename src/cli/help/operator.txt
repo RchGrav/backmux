@@ -7,6 +7,7 @@ Last message from {last_from} at {last_at}
 Reply: backmux msg {last_from_raw} "..."
 [all]
   backmux open -- <program>   Open a program in a visible pane
+  {vault_help}       Use stored credentials safely
   backmux help panes          Arrange panes
   backmux help messaging      Reach another process
   backmux help agents         Find an agent task

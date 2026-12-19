@@ -10,14 +10,44 @@ if [ ! -x "$BM" ]; then
   exit 1
 fi
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-secret-test.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
-export HOME="$TMP"
-export XDG_STATE_HOME="$TMP/.local/state"
-export XDG_CONFIG_HOME="$TMP/.config"
-# As root, launches record their processes in the system store, kept here in
-# TMP; its public/ entries hold no recipe, so the checks below skip them.
-export BACKMUX_TEST_SYSTEM_STATE_DIR="$TMP/system"
+if [ "${1:-}" != --managed ]; then
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/backmux-secret-test.XXXXXX")"
+  trap 'rm -rf "$TMP"' EXIT
+  export HOME="$TMP"
+  export XDG_STATE_HOME="$TMP/.local/state"
+  export XDG_CONFIG_HOME="$TMP/.config"
+  # As root, launches record their processes in the system store, kept here in
+  # TMP; its public/ entries hold no recipe, so the checks below skip them.
+  export BACKMUX_TEST_SYSTEM_STATE_DIR="$TMP/system"
+  export BACKMUX_VAULT_TEST_ROOT="$TMP"
+  # A claimed session, a recognized executable name and a managed shell are
+  # each insufficient. Ordinary process launches still work in this store.
+  printf 'temporary-fixture' | "$BM" vault create external
+  for reader in person agent; do
+    page="$(BACKMUX_TEST_HELP_READER="$reader" "$BM" help vault)"
+    [[ "$page" != *--secret* && "$page" != *"Verify the sender"* ]]
+  done
+  page="$("$BM" help --full vault)"
+  [[ "$page" != *--secret* && "$page" != *"Verify the sender"* ]]
+  printf '#!/bin/sh\n"$@"\n' >"$TMP/codex"
+  chmod +x "$TMP/codex"
+  if BACKMUX_ID=123456abcdef BACKMUX_ROLE=operator "$TMP/codex" "$BM" run --secret KEY=external -- true >"$TMP/out" 2>&1; then exit 1; fi
+  grep -q 'Only Backmux agents' "$TMP/out"
+  if "$BM" run -- "$BM" run --secret KEY=external -- true >"$TMP/out" 2>&1; then exit 1; fi
+  grep -q 'Only Backmux agents' "$TMP/out"
+  if "$BM" acp --serve --secret KEY=external -- true >"$TMP/out" 2>&1; then exit 1; fi
+  grep -q 'Only Backmux agents' "$TMP/out"
+  "$BM" run -- true
+  "$BM" vault delete external
+  python3 -B "$ROOT/tests/vault_agent.py" "$BM" "test_secret.sh"
+  if "$BM" recall secret-recall-test >"$TMP/out" 2>&1; then exit 1; fi
+  grep -q 'Only Backmux agents' "$TMP/out"
+  if "$BM" start secret-create-test >"$TMP/out" 2>&1; then exit 1; fi
+  grep -q 'Only Backmux agents' "$TMP/out"
+  exit 0
+fi
+[ "${BACKMUX_VAULT_TEST_ROOT:-}" = "$HOME" ] || exit 2
+TMP=$HOME
 if [ "$(id -u)" -eq 0 ]; then RECORDS="$BACKMUX_TEST_SYSTEM_STATE_DIR"; else RECORDS="$XDG_STATE_HOME/backmux"; fi
 
 fail() {

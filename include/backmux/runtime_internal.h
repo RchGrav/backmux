@@ -82,6 +82,9 @@ bool backmux_call_elsewhere(const struct backmux_run_record *r, const char *curr
 /* Does a Backmux process record this target's exit code? A console broker or a
  * waiter (-w, foreground, --rm, --restart) does; a plain -d process has none. */
 bool backmux_call_records_exit(const struct backmux_run_record *r);
+/* Credential mappings on a durable broker are part of its launch recipe. */
+bool backmux_broker_maps_credentials(int argc, char *const *argv);
+
 /* Wakes a wait on a process record when the record folder changes (an exit
  * stamp, a rewrite, a removal) or when the record's program exits. */
 struct backmux_record_watch {

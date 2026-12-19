@@ -80,6 +80,7 @@ done
         };
         let mut server = McpServer::open(cfg).unwrap();
 
+        server.pool.managed_agent = || true;
         let input = [
                 json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
                 json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),

@@ -8,6 +8,7 @@ from mcp_collaboration import collaboration, messages, stopped_history
 from mcp_credentials import attached_session, credentials
 from mcp_driver import Client, PREFERENCE, binary, cli
 from mcp_peer_reads import peer_reads
+from vault_agent import run as managed_tests
 from mcp_workspace import cancel_pending_move, open_panes, short_program
 
 
@@ -516,7 +517,7 @@ def administration():
     admin.action("policy.save", name="demo", text="skip_permissions on\npermission default allow\n")
     assert admin.action("policy.show", name="demo")["data"]["origin"] == "file"
     admin.action("policy.rm", name="demo")
-    if CAN_BROKER:
+    if CAN_BROKER and sys.argv[2:] == ["--managed"]:
         cli("vault", "create", "worker-key", input="worker-test-value")
         harness = Path(__file__).resolve().with_name("fake_acp_agent.py")
         sessions = Path.home() / "supported.jsonl"
@@ -562,10 +563,25 @@ def administration():
 client = Client("--control")
 action = client.action
 try:
+    if sys.argv[2:] == ["--managed"]:
+        administration()
+        credentials(client)
+        sys.exit(0)
     discovery()
     collaboration(client)
     administration()
-    credentials(client)
+    cli("vault", "create", "unmanaged", input="temporary-fixture")
+    try:
+        denied = dict(credentials={"TOKEN": "unmanaged"})
+        client.action("process.launch", mode="pty", argv=["true"], **denied, expect="error")
+        if CAN_BROKER:
+            admin = Client("--broker")
+            admin.action("agent.start", policy="system", command=["true"], **denied, expect="error")
+            admin.close()
+    finally:
+        cli("vault", "delete", "unmanaged")
+    if CAN_BROKER:
+        managed_tests(binary, "mcp_actions.py")
     peer()
     screens()
     retained_logs()

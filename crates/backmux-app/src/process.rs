@@ -55,6 +55,7 @@ struct Fields {
 extern "C" {
     fn backmux_current_boot_id(buf: *mut c_char, n: usize) -> bool;
     fn bm_agent_origin() -> c_int;
+    fn bm_managed_agent_caller() -> bool;
     fn bm_caller_record(directory: *const c_char, id: *mut c_char, n: usize, execution: *mut c_char) -> c_int;
     fn bm_process_ports(
         snapshot: *mut c_void,
@@ -185,6 +186,10 @@ impl ProcessSource for Processes {
 
     fn agent_origin(&self) -> bool {
         unsafe { bm_agent_origin() != 0 }
+    }
+
+    fn managed_agent(&self) -> bool {
+        unsafe { bm_managed_agent_caller() }
     }
 
     fn caller(&self, dir: &Path) -> io::Result<Option<ProcessObservation>> {

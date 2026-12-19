@@ -220,6 +220,11 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
         backmux_usage();
         return BACKMUX_EXIT_USAGE;
     }
+    if ((opts->secretc > 0 || backmux_broker_maps_credentials(opts->argc, opts->argv)) &&
+        !bm_managed_agent_caller()) {
+        fputs("backmux: Only Backmux agents can pass vault credentials to programs.\n", stderr);
+        return 1;
+    }
     if (opts->host) return backmux_start_remote(inv, store, opts);
     bool tail = opts->tail;
     bool console_mode = opts->console_mode;

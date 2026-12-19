@@ -221,6 +221,60 @@ int remote_acp_run_broker(const struct backmux_store *store, const char *host, c
     return exit_code;
 }
 
+/* A native provider selection is validated against the installed adapter in
+ * provider_setup.rs. Other mappings require an agent caller, including when
+ * replaying a saved broker. Ignore flags in the harness command itself. */
+bool backmux_broker_maps_credentials(int argc, char *const *argv) {
+    if (!backmux_argv_is_acp_broker(argc, argv)) return false;
+    bool maps = false;
+    for (int i = 3; i < argc; i++) {
+        if (!strcmp(argv[i], "--"))
+            return maps && !(i + 3 == argc && !strcmp(argv[i + 1], "@backmux-key"));
+        if (!strcmp(argv[i], "--vault") || !strncmp(argv[i], "--add-dir=", 10) ||
+            !strncmp(argv[i], "--policy=", 9) || !strncmp(argv[i], "--role=", 7)) continue;
+        if (!strcmp(argv[i], "--secret")) maps = true;
+        i++; /* remaining broker flags each take a value */
+    }
+    return maps;
+}
+
+/* exec precedes publication. Watch before checking the recipe so a fast
+ * broker cannot miss its own launch. A bare invocation of _serve has no
+ * matching launch and must never resolve caller-supplied mappings. */
+static bool broker_launch_matches(const struct backmux_store *store, const char *id, int argc, char **argv) {
+    if (!backmux_valid_id(id)) return false;
+    int64_t until = backmux_monotonic_ms() + 3000;
+    struct backmux_record_watch watch;
+    backmux_record_watch_init(&watch, store->record_dir);
+    backmux_record_watch_arm(&watch, 0);
+    bool match = false;
+    for (;;) {
+        struct backmux_run_record r;
+        char path[BACKMUX_PATH_MAX];
+        if (!backmux_load_record_by_id(store->record_dir, id, &r, path, sizeof(path))) {
+            bool ours = r.pid == getpid();
+            match = ours && backmux_broker_maps_credentials(r.recipe.argc, r.recipe.argv);
+            /* The CLI consumes the separator before dispatching acp. */
+            int arg = 0;
+            bool separated = false;
+            for (int i = 3; match && i < r.recipe.argc; i++) {
+                if (!separated && !strcmp(r.recipe.argv[i], "--")) {
+                    separated = true;
+                    continue;
+                }
+                match = arg < argc && !strcmp(argv[arg++], r.recipe.argv[i]);
+            }
+            match = match && arg == argc;
+            backmux_free_run_record(&r);
+            if (ours) break;
+        }
+        int64_t left = until - backmux_monotonic_ms();
+        if (left <= 0 || !watch.w.watching_path || !backmux_record_watch_wait(&watch, left)) break;
+    }
+    backmux_record_watch_close(&watch);
+    return match;
+}
+
 int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     const char *id = NULL, *host = NULL, *cwd = NULL, *agent = NULL, *policy = NULL, *role = NULL;
     const char *system_prompt = NULL;
@@ -321,6 +375,11 @@ int remote_acp_serve(const struct backmux_store *store, int argc, char **argv) {
     if (!id || !*id || !store || !store->base[0]) {
         fprintf(stderr, "backmux: error: acp _serve requires --id (or BACKMUX_ID) and a valid store\n");
         return BACKMUX_EXIT_USAGE;
+    }
+    if (ref_count && !(at + 2 == argc && !strcmp(argv[at], "@backmux-key")) &&
+        !broker_launch_matches(store, id, argc, argv)) {
+        fputs("backmux: No matching Backmux agent launch for these credentials.\n", stderr);
+        return 1;
     }
     if (!agent && at >= argc) {
         fprintf(stderr, "backmux: error: acp _serve requires --agent <harness> or a command\n");

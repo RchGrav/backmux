@@ -21,6 +21,7 @@ Orchestrating Agents    delegate  reply  replies
   backmux inbox --wait     Wait for one unread reply
 [all]
 Process Management (Background Processes)   job  serve  check  cleanup
+  {vault_help}       Use stored credentials safely
   backmux help all         List all commands and help topics
 [agent inside]
 Next: backmux help {next}

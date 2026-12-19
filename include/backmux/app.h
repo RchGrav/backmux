@@ -200,6 +200,8 @@ struct bm_process_fields {
 enum bm_process_view { BM_OBSERVE, BM_INFO, BM_INSPECT, BM_INSPECT_MASKED };
 int bm_process_open(const char *directory, const char *token, int view, struct bm_process_snapshot **out,
                     struct bm_process_fields *fields);
+/* True for descendants of a live local Backmux agent broker. */
+bool bm_managed_agent_caller(void);
 /* Borrow directory through return. Copy the nearest running ancestor's record and
  * execution IDs into caller-owned buffers. Both are empty without a match. */
 int bm_caller_record(const char *directory, char *id, size_t n, char execution[33]);

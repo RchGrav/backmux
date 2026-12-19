@@ -110,6 +110,11 @@ pub trait ProcessSource: Sync + super::RecordSource {
         false
     }
 
+    /// Check live ancestry without relying on an MCP session or caller-supplied ID.
+    fn managed_agent(&self) -> bool {
+        false
+    }
+
     /// Resolve the current host through process ancestry, without a caller-supplied ID.
     fn caller(&self, _dir: &Path) -> io::Result<Option<ProcessObservation>> {
         Ok(None)
@@ -229,6 +234,10 @@ pub(crate) fn current_boot_id() -> Option<String> {
 }
 
 static SOURCE: OnceLock<&'static dyn ProcessSource> = OnceLock::new();
+pub(crate) fn managed_agent_caller() -> bool {
+    SOURCE.get().is_some_and(|source| source.managed_agent())
+}
+
 pub fn install_process_source(
     source: &'static dyn ProcessSource,
 ) -> Result<(), &'static dyn ProcessSource> {

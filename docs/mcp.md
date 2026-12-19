@@ -655,7 +655,11 @@ For example, a key could appear as `********aB9x2`.
 Backmux masks the entire value if it has five or fewer characters or ends in control characters.
 The preview appears in the MCP result and may remain in conversation history.
 
-Use `credentials` on `process.launch` or `agent.start` to map environment variables to vault names, for example `{"TOKEN":"build-key"}`. The selected program receives the value. A remote harness also receives its mapped credentials. Only select programs and machines you trust.
+A Backmux agent can use `credentials` on `process.launch` or `agent.start` to map environment variables to vault names, for example `{"TOKEN":"build-key"}`. The selected program receives the value. A remote harness also receives its mapped credentials. Only select programs and machines you trust.
+
+Credential injection requires a running local Backmux agent in the calling
+process's ancestry. A session ID alone does not grant access. This applies
+to upstream servers with vault references as well.
 
 The MCP broker checks the current vault before returning output.
 This includes credentials first saved after the connection opened.
@@ -687,4 +691,4 @@ See [credential masking](secrets.md) for the differences between live output and
   The command fallback still has the broker's capture limit per stream.
 - Recording playback uses the user store. Logical recordings render at 80 columns by 24 rows. Spatial recordings use the recorded screen.
 - The direct server limits each captured stream to 1 MiB. The broker limits each command stream and retained operation updates to 8 MiB.
-- Use a terminal for interactive SSH enrollment and raw vault entry. The direct server and broker omit `connect` and raw `secret` tools.
+- Use a terminal for interactive SSH enrollment and raw vault entry. The direct server and broker omit `connect` and the `vault` command.

@@ -10,7 +10,7 @@ usage: backmux acp --attach <id>
                    [--policy <name>] [--add-dir <dir>]...
                    [--host <name>] [--cwd <dir>] [--role <role>] [--vault]
                    [--system-prompt <text>]
-                   [--secret ENV=NAME]... [--] [<command> [<args>...]]
+                   [--] [<command> [<args>...]]
        backmux acp --host <name> [--cwd <dir>] [--] <command> [<args>...]
        backmux acp [--agent <harness>] [--session <id>] [--role <role>]
                    [--vault] [--host <name>] [--cwd <dir>]
@@ -39,8 +39,7 @@ and output to an agent harness or to a running ACP broker.
                      Append text after the Backmux prompt on --serve. Launch
                      arguments can expose this text, so omit secrets. Backmux
                      warns if the harness lacks ACP system prompt support.
-  --secret ENV=NAME  Pass vault secret NAME as ENV to a --serve harness,
-                     including on a remote host (up to 64 mappings)
+  {vault}  Pass a key to a --serve harness (local or remote).
   --vault            Load vault secrets and mask secret values in output
 
 With --host alone, backmux acp forwards JSON-RPC lines to <command> on the

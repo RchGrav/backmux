@@ -1,5 +1,5 @@
 usage: backmux mcp [--session <id>] [--expose <csv>] [--broker] [--control]
-       backmux mcp add <name> [--tag <tag>]... [--secret ENV=SECRET]...
+       backmux mcp add <name> [--tag <tag>]...
                        [--desc <text>] -- <cmd> [<args>...]
        backmux mcp ls
        backmux mcp mode <name> direct|brokered|disabled
@@ -155,7 +155,7 @@ Running brokers keep their original commands.
     Replacements keep their mode.
     Repeat --tag for catalog filters.
     Use --desc for the catalog description.
-    Use --secret ENV=SECRET for vault names.
+    Use {vault} for vault names.
     Include the bindings again on replacement.
 
   mode <name> direct|brokered|disabled

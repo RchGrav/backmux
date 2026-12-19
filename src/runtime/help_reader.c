@@ -16,6 +16,7 @@
  *   last wrote to it, an outside agent's inbox. Names show in their polite
  *   form ("Sleek Carbon"); the _raw keys hold the name commands take. */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "backmux/types.h"
 #include "backmux/core.h"
 #include "backmux/platform.h"
@@ -154,7 +155,7 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     static char name[ALIAS_MAX_LEN + 1], name_d[ALIAS_MAX_LEN + 1], parent[ALIAS_MAX_LEN + 1],
         parent_d[ALIAS_MAX_LEN + 1], from[ALIAS_MAX_LEN + 1], from_d[ALIAS_MAX_LEN + 1], at[8],
         inbox[ALIAS_MAX_LEN + 1], inbox_d[ALIAS_MAX_LEN + 1], chat[ALIAS_MAX_LEN + 1];
-    static struct backmux_help_var vars[11];
+    static struct backmux_help_var vars[13];
     memset(view, 0, sizeof(*view));
     view->full = full;
     if (full) return;
@@ -165,7 +166,8 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     view->inside = (id && *id) || (env_name && *env_name);
     view->operator_role = role && !strcmp(role, "operator");
     /* Operator agents read full command and pane help, never worker stubs. */
-    view->agent = view->operator_role ? false : backmux_reader_agent(home, false) > 0;
+    bool managed = bm_managed_agent_caller();
+    view->agent = !view->operator_role && (managed || backmux_reader_agent(home, false) > 0);
     name[0] = parent[0] = from[0] = at[0] = inbox[0] = chat[0] = '\0';
     struct backmux_store s;
     bool have_store = home && *home && backmux_init_user_store_from_home(home, &s) == 0;
@@ -199,6 +201,8 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     bool is_person = !view->agent && !view->operator_role;
     if (is_person && view->inside && have_store && backmux_operator_name_peek(&s, true, chat, sizeof(chat)) != 0) chat[0] = '\0';
     vars[k++] = (struct backmux_help_var){"chat", is_person ? chat : ""};
+    vars[k++] = (struct backmux_help_var){"vault", managed ? "--secret ENV=NAME" : ""};
+    vars[k++] = (struct backmux_help_var){"vault_help", managed ? "backmux help vault" : ""};
     view->vars = vars;
     view->nvars = k;
 }
