@@ -699,11 +699,12 @@ when they are built.
    is not used there.
 4. A client that uses backmux over stdio becomes the primary, or connects
    to the primary's socket.
-5. **(filled in)** `backmux mcp` is that client for MCP. Its tools are the
-   CLI's commands that need no terminal, under the same names, and they
-   make the same bus requests. `attach`, `shell`, and `manager` are not
-   tools. Through the primary, an agent reaches processes on linked
-   machines with no ssh setup of its own.
+5. **(filled in)** `backmux mcp` exposes selected CLI commands under their
+   existing names. These tools make the same bus requests as the CLI.
+   The direct server omits `attach`, `shell`, `manager` and `msg`.
+   Use `backmux msg` in the agent's shell for messages.
+   Through the primary, an agent reaches processes on linked machines
+   with no SSH setup of its own.
 6. **(filled in)** `backmux acp` is that client for ACP. An editor launches
    it as its agent, and it routes the session to a harness on a linked
    machine.

@@ -21,6 +21,8 @@ calls = [
     {"id": 7, "method": "tools/call", "params": {"name": "attach", "arguments": {"argv": ["mcp1"]}}},
     {"id": 8, "method": "tools/call", "params": {"name": "peek", "arguments": {"argv": ["no-such-process"]}}},
     {"id": 9, "method": "no/such/method"},
+    {"id": 10, "method": "tools/call", "params": {"name": "msg", "arguments": {"argv": ["mcp1", "stale-client"]}}},
+    {"id": 11, "method": "tools/call", "params": {"name": "msg", "arguments": {"argv": ["--as", "mcp1", "mcp1", "stale-client"]}}},
 ]
 text = ''.join(json.dumps(dict(jsonrpc="2.0", **c)) + '\n' for c in calls)
 done = subprocess.run([sys.argv[1], 'mcp'], input=text.encode(), capture_output=True, timeout=60)
@@ -28,6 +30,11 @@ answers = {m['id']: m for m in map(json.loads, done.stdout.decode().splitlines()
 def text_of(i):
     return answers[i]['result']['content'][0]['text']
 names = [t['name'] for t in answers[2]['result']['tools']]
+assert 'msg' not in names, names
+for i in (10, 11):
+    error = answers[i]['error']
+    assert error['code'] == -32602 and 'backmux msg' in error['message'], error
+    assert error['message'] in answers[1]['result']['instructions']
 print('answers', len(answers))
 print('server', answers[1]['result']['serverInfo']['name'])
 print('tools', all(n in names for n in ('ps', 'peek', 'help')), any(n in names for n in ('attach', 'shell', 'interface', 'manager', 'top', 'mcp', 'acp', 'secret')))
@@ -40,7 +47,7 @@ print('peek', answers[8]['result']['isError'], 'exit code' in text_of(8))
 print('method', answers[9]['error']['code'])
 PY
 ) || { echo "the MCP client failed: $out" >&2; return 1; }
-  for want in 'answers 9' 'server backmux' 'tools True False' 'ps True False' 'send False' 'wait False' \
+  for want in 'answers 11' 'server backmux' 'tools True False' 'ps True False' 'send False' 'wait False' \
               'timeout True True' 'attach -32602' 'peek True True' 'method -32601'; do
     grep -qx "$want" <<<"$out" || { echo "backmux mcp: no \"$want\" in: $out" >&2; return 1; }
   done
@@ -300,7 +307,7 @@ register_mcp_tests() {
   run_test "MCP exit waits keep the selected execution through rename, recall and automatic removal" test_mcp_execution
   run_test "MCP actions enforce session access and operate processes, terminals and ACP brokers" test_mcp_actions 2
   run_test "backmux acp: the harness runs on the remote machine; initialize offers none of the editor's files or terminals, --cwd names the folder there, the rest passes as it came, and the exit status comes back" test_acp
-  run_test "backmux mcp: the commands that need no terminal are tools; a call passes stdin, returns the output and exit code, and stops at timeout_ms" test_mcp_tools
+  run_test "backmux mcp directs messages to the CLI and runs other tools with input, output and timeouts" test_mcp_tools
   run_test "backmux mcp: help walks past backmux mcp to detect a harness ancestor and still stops at a broker" test_mcp_help_reader
   run_test "backmux mcp: a tool call waits on its command's output and exit, not a timer" test_mcp_call_waits_on_events
 }

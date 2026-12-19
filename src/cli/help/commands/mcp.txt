@@ -10,7 +10,9 @@ Serve commands to an agent
 Choose a server
 
 With no arguments, backmux mcp exposes individual commands as tools.
-Those tools run as your account.
+Those tools run as your account. To send a message, run
+backmux msg TARGET "TEXT" in your shell. A shared MCP server
+may lack the ID of the pane that sent the request.
 
 With --broker, --session <id>, or --control, the broker exposes the five
 discovery and control tools (backmux_catalog, backmux_describe, backmux_call,

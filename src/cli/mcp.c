@@ -1,8 +1,8 @@
 /* cli/mcp.c - backmux mcp: Backmux as an MCP server on standard input and
  * output (docs/linked-workspaces.md, section 13, rule 5).
  *
- * The tools are the CLI's commands that need no terminal, under the same
- * names. A call runs `backmux NAME ARGV...` in a child process, with the
+ * Each tool uses the name of its CLI command. A call runs
+ * `backmux NAME ARGV...` in a child process, with the
  * call's stdin text or none, and returns what the command printed and its
  * exit code. attach, shell, manager, and top need a terminal and are not
  * tools. Each message is one line of JSON-RPC 2.0 (the MCP stdio
@@ -25,7 +25,11 @@
 #define TIMEOUT_DEFAULT_MS 30000
 #define TIMEOUT_MAX_MS 600000
 
-static const char *const not_tools[] = {"attach", "shell", "interface", "manager", "top", "mcp", "acp", "secret", "connect", NULL};
+/* A shared MCP server can lack the calling pane's identity. */
+static const char message_help[] = "To send a message, run `backmux msg TARGET \"TEXT\"` in your shell.";
+static const char *const not_tools[] = {
+    "attach", "shell", "interface", "manager", "top", "mcp", "acp", "secret", "connect", "msg", NULL
+};
 
 static bool is_tool(const char *name) {
     for (int i = 0; not_tools[i]; i++)
@@ -291,7 +295,7 @@ static void call_tool(const char *id, const char *params, const char *self) {
     char name[64] = "";
     const char *args = NULL, *v = NULL;
     if (!params || backmux_json_get_str(params, "name", name, sizeof(name)) != 0 || !is_tool(name)) {
-        send_error(id, -32602, "no such tool");
+        send_error(id, -32602, !strcmp(name, "msg") ? message_help : "no such tool");
         return;
     }
     if (backmux_json_find_key(params, "arguments", &args) != 0) args = "{}";
@@ -368,6 +372,8 @@ static void initialize(const char *id, const char *params, const char *version) 
     put_str(f, version);
     fputs("\"},\"instructions\":\"", f);
     put_str(f, bm_mcp_preference());
+    fputs("\\n\\n", f);
+    put_str(f, message_help);
     fputs("\\n\\nEach tool runs the backmux command of the same name and returns what it printed. "
           "Put the command's arguments in argv, as typed after `backmux NAME`. The help tool with no argv lists "
           "an agent's tasks.\"}",
