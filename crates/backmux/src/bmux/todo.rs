@@ -13,6 +13,27 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
             .map_err(|_| format!("Expected a number, got {s}."))
     };
     match op {
+        "state" | "edit-comment" | "resolve-comment" | "remove-comment" | "attach" | "related" => {
+            params["action"] = json!(op);
+            params["id"] = number(words.next().ok_or("Supply the issue number.")?)?;
+            let value = words
+                .next()
+                .ok_or("Supply the new state, comment id, URL or related issue.")?;
+            match op {
+                "state" => params["state"] = json!(value),
+                "related" => params["related"] = number(value)?,
+                "attach" => params["url"] = json!(value),
+                _ => params["comment_id"] = number(value)?,
+            }
+            let note = words.collect::<Vec<_>>().join(" ");
+            if !note.is_empty() {
+                params["note"] = json!(note);
+            }
+            return Ok(Request {
+                method: "todo.update".into(),
+                params,
+            });
+        }
         "init" | "skills" | "deploy" | "run" | "preview" | "status" | "runs" | "stop" | "retry" => {
             while let Some(k) = words.next() {
                 let key = if let Some(opt) = k.strip_prefix("--") {
@@ -32,8 +53,8 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                         .next()
                         .ok_or_else(|| format!("Provide a value for {k}."))?;
                     match key.as_str() {
-                        "reviewer" | "harness" | "skills_dir" | "workflow" | "role" => json!(v),
-                        "command" | "review_command" => serde_json::from_str(v)
+                        "harness" | "skills_dir" | "workflow" => json!(v),
+                        "command" => serde_json::from_str(v)
                             .map_err(|_| "Pass a JSON array of ACP arguments.")?,
                         _ => number(v)?,
                     }
@@ -185,7 +206,25 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
         out.push(format!("Supervisor {id}   ·   {} attempts   ·   {} for review   ·   {} failed   ·   {} stopped",d["attempts"],d["handoff"],d["failed"],d["stopped"]));
         out.push("Run backmux todo runs to inspect results.".into());
     } else {
-        return issues::lines(result);
+        out = issues::lines(result);
+        for comment in d["comments"].as_array().into_iter().flatten() {
+            out.push(format!(
+                "Comment {}{}  {}",
+                comment["id"],
+                if comment["resolved"] == true {
+                    " (resolved)"
+                } else {
+                    ""
+                },
+                text(&comment["body"])
+            ));
+        }
+        for link in d["attachments"].as_array().into_iter().flatten() {
+            out.push(format!("{}  {}", text(&link["title"]), text(&link["url"])));
+        }
+        if let Some(id) = d["comment_id"].as_i64() {
+            out.push(format!("Comment {id}"));
+        }
     }
     out.iter().map(|v| sanitize_agent_text(v)).collect()
 }

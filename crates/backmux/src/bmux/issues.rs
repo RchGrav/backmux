@@ -34,6 +34,8 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                     .next()
                     .ok_or_else(|| format!("Provide a value for {key}."))?;
                 params[field] = match (action, field) {
+                    ("create","state") => json!(val),
+                    ("create","related"|"blocked_by") => number(Some(val),field)?,
                     ("create", "labels") => json!(val.split(',').collect::<Vec<_>>()),
                     ("list" | "show", "limit" | "after") => number(Some(val), field)?,
                     ("list", "query" | "priority" | "state" | "assignee")

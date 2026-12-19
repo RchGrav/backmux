@@ -1,0 +1,290 @@
+//! Backmux tracker operations. Only tickets in this adapter participate in
+//! Symphony scheduling. Manual issues retain their own workflow.
+use super::super::string;
+use super::*;
+
+pub(super) const STATES: &[&str] = &[
+    "Backlog",
+    "Todo",
+    "In Progress",
+    "Human Review",
+    "Rework",
+    "Merging",
+    "Done",
+    "Closed",
+    "Cancelled",
+    "Canceled",
+    "Duplicate",
+];
+
+pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS todo_tickets(
+ issue INTEGER PRIMARY KEY REFERENCES issues(id), description TEXT);
+CREATE TABLE IF NOT EXISTS todo_comments(
+ id INTEGER PRIMARY KEY REFERENCES issue_events(seq), issue INTEGER NOT NULL REFERENCES issues(id),
+ body TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0, workpad INTEGER NOT NULL,
+ updated_ms INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS live_workpad ON todo_comments(issue)
+ WHERE workpad=1 AND resolved=0;
+CREATE TABLE IF NOT EXISTS todo_attachments(
+ issue INTEGER NOT NULL REFERENCES issues(id), url TEXT NOT NULL, title TEXT,
+ PRIMARY KEY(issue,url));
+CREATE TABLE IF NOT EXISTS todo_relations(
+ lhs INTEGER NOT NULL REFERENCES issues(id), rhs INTEGER NOT NULL REFERENCES issues(id),
+ PRIMARY KEY(lhs,rhs));";
+
+fn workpad(text: &str) -> bool {
+    text.lines().any(|line| line.trim() == "## Codex Workpad")
+}
+
+impl Journal {
+    pub(super) fn ticket(&self, id: i64) -> Result<bool> {
+        self.db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM todo_tickets WHERE issue=?)",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(failure)
+    }
+
+    pub(super) fn details(&self, id: i64, item: &mut Value) -> Result<()> {
+        item["states"] = json!(STATES);
+        let mut q = self
+            .db
+            .prepare(
+                "SELECT c.id,c.body,c.resolved,c.workpad,c.updated_ms,e.actor
+            FROM todo_comments c JOIN issue_events e ON e.seq=c.id WHERE c.issue=? ORDER BY c.id",
+            )
+            .map_err(failure)?;
+        let comments=q.query_map([id],|r|Ok(json!({
+            "id":r.get::<_,i64>(0)?,"body":r.get::<_,String>(1)?,
+            "resolved":r.get::<_,bool>(2)?,"workpad":r.get::<_,bool>(3)?,
+            "updated_ms":r.get::<_,i64>(4)?,
+            "actor":serde_json::from_str::<Value>(&r.get::<_,String>(5)?).map_err(|_|rusqlite::Error::InvalidQuery)?
+        }))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        item["comments"] = json!(comments);
+        let mut q = self
+            .db
+            .prepare("SELECT url,title FROM todo_attachments WHERE issue=? ORDER BY rowid")
+            .map_err(failure)?;
+        let attachments = q
+            .query_map([id], |r| {
+                Ok(json!({"url":r.get::<_,String>(0)?,"title":r.get::<_,Option<String>>(1)?}))
+            })
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?;
+        item["attachments"] = json!(attachments);
+        let mut q=self.db.prepare("SELECT rhs FROM todo_relations WHERE lhs=?1 UNION SELECT lhs FROM todo_relations WHERE rhs=?1").map_err(failure)?;
+        item["related"] = json!(q
+            .query_map([id], |r| r.get::<_, i64>(0))
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?);
+        Ok(())
+    }
+
+    fn relate(&self, id: i64, other: i64) -> Result<()> {
+        if id == other {
+            return Err(invalid("Select a different related issue."));
+        }
+        self.summary(other)?;
+        self.db
+            .execute(
+                "INSERT OR IGNORE INTO todo_relations VALUES(?,?)",
+                params![id.min(other), id.max(other)],
+            )
+            .map_err(failure)?;
+        Ok(())
+    }
+
+    pub(super) fn write_ticket(
+        &self,
+        create: bool,
+        x: &Value,
+        actor: &Value,
+        human: bool,
+    ) -> Result<Value> {
+        let action = if create {
+            "create"
+        } else {
+            string(x, "action")?
+        };
+        let time = now();
+        let mut note = x["note"].as_str().unwrap_or_default().to_owned();
+        let id = if create {
+            let title = string(x, "title")?;
+            if title.chars().any(char::is_control) {
+                return Err(invalid("Use a one-line title."));
+            }
+            self.db.execute("INSERT INTO issues(title,priority,state,revision,updated_ms) VALUES(?,?,'Todo',0,?)",
+                params![title,x["priority"].as_str().unwrap_or("normal"),time]).map_err(failure)?;
+            let id = self.db.last_insert_rowid();
+            self.db
+                .execute(
+                    "INSERT INTO todo_tickets VALUES(?,?)",
+                    params![id, x["note"].as_str()],
+                )
+                .map_err(failure)?;
+            if x.get("labels").is_some() {
+                self.set_labels(id, x)?;
+            }
+            if let Some(other) = x["related"].as_i64() {
+                self.relate(id, other)?;
+            }
+            if let Some(other) = x["blocked_by"].as_i64() {
+                self.dependency(id, "block", other)?;
+            }
+            id
+        } else {
+            let id = x["id"].as_i64().unwrap();
+            self.summary(id)?;
+            if !self.ticket(id)? {
+                if action != "state" || !human {
+                    return Err(invalid("Use backmux issue for manual issues. Move to a Todo state locally to enroll."));
+                }
+                self.db.execute("INSERT INTO todo_tickets SELECT issue,note FROM issue_events WHERE issue=? AND action='create'",[id]).map_err(failure)?;
+            }
+            id
+        };
+        let mut comment_id = None;
+        match action {
+            "create" | "state" => {
+                let state = if create && x.get("state").is_none() {
+                    "Todo"
+                } else {
+                    string(x, "state")?
+                };
+                let state = STATES
+                    .iter()
+                    .copied()
+                    .find(|s| s.eq_ignore_ascii_case(state))
+                    .ok_or_else(|| invalid("Unknown workflow state. See todo.show."))?;
+                if !human
+                    && (state == "Merging"
+                        || (!create && state == "Todo" && self.summary(id)?["state"] == "Backlog"))
+                {
+                    return Err(Reply::fail(
+                        "review_required",
+                        "This transition belongs to the human reviewer.",
+                        "todo.update",
+                    ));
+                }
+                self.db
+                    .execute(
+                        "UPDATE issues SET state=?,duplicate_of=NULL WHERE id=?",
+                        params![state, id],
+                    )
+                    .map_err(failure)?;
+            }
+            "comment" => {
+                string(x, "note")?;
+            }
+            "edit-comment" | "remove-comment" | "resolve-comment" => {
+                let key = x["comment_id"]
+                    .as_i64()
+                    .ok_or_else(|| invalid("Supply comment_id."))?;
+                comment_id = Some(key);
+                let changed=match action {
+                    "edit-comment"=>{
+                        string(x,"note")?;
+                        self.db.execute("UPDATE todo_comments SET body=?,workpad=?,updated_ms=? WHERE id=? AND issue=?",
+                            params![note,workpad(&note),time,key,id])
+                    }
+                    "resolve-comment"=>self.db.execute("UPDATE todo_comments SET resolved=1,updated_ms=? WHERE id=? AND issue=?",params![time,key,id]),
+                    _=>self.db.execute("DELETE FROM todo_comments WHERE id=? AND issue=?",params![key,id]),
+                }.map_err(failure)?;
+                if changed != 1 {
+                    return Err(invalid("No such comment on this issue."));
+                }
+            }
+            "attach" => {
+                let url = string(x, "url")?;
+                if !url.starts_with("https://") && !url.starts_with("http://") {
+                    return Err(invalid("Supply an HTTP(S) attachment URL."));
+                }
+                self.db.execute("INSERT INTO todo_attachments VALUES(?,?,?) ON CONFLICT(issue,url) DO UPDATE SET title=excluded.title",
+                    params![id,url,x["note"].as_str()]).map_err(failure)?;
+                note = format!("{url} {note}");
+            }
+            "related" => self.relate(
+                id,
+                x["related"]
+                    .as_i64()
+                    .ok_or_else(|| invalid("Supply related."))?,
+            )?,
+            "labels" | "priority" | "assign" | "block" | "unblock" => {
+                return self.record_issue("issue.update", x, actor, human)
+            }
+            _ => return Err(invalid("Unknown Todo update.")),
+        }
+        self.db
+            .execute(
+                "UPDATE issues SET updated_ms=? WHERE id=?",
+                params![time, id],
+            )
+            .map_err(failure)?;
+        let task = self
+            .current(actor["id"].as_str().unwrap())?
+            .map(|(key, _)| key);
+        self.db.execute("INSERT INTO issue_events(issue,time_ms,actor,task,action,state,revision,note,related)
+            SELECT id,?2,?3,?4,?5,state,revision,?6,?7 FROM issues WHERE id=?1",
+            params![id,time,actor.to_string(),task,action,note,x["related"].as_i64()]).map_err(failure)?;
+        let event = self.db.last_insert_rowid();
+        if action == "comment" {
+            self.db
+                .execute(
+                    "INSERT INTO todo_comments(id,issue,body,workpad,updated_ms) VALUES(?,?,?,?,?)",
+                    params![event, id, note, workpad(&note), time],
+                )
+                .map_err(|_| {
+                    invalid("Cannot add comment. Reuse the existing unresolved workpad.")
+                })?;
+            comment_id = Some(event);
+        }
+        Ok(json!({"issue":self.summary(id)?,"event":event,"comment_id":comment_id}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workpad_and_state_have_independent_lifetimes() {
+        let j = open(Path::new("/missing-backmux-test/journal"), false).unwrap();
+        let actor = json!({"id":"test"});
+        let call =
+            |create, args: Value| j.transaction(|| j.write_ticket(create, &args, &actor, false));
+        let created = call(true, json!({"title":"ticket","note":"Description"})).unwrap();
+        assert_eq!(created["issue"]["state"], "Todo");
+        assert_eq!(j.normalized(1).unwrap()["description"], "Description");
+        call(
+            false,
+            json!({"id":1,"action":"state","state":"In Progress"}),
+        )
+        .unwrap();
+        let add = json!({"id":1,"action":"comment","note":"## Codex Workpad\nPlan"});
+        let key = call(false, add.clone()).unwrap()["comment_id"].clone();
+        assert!(call(false, add.clone()).is_err());
+        call(false,json!({"id":1,"action":"edit-comment","comment_id":key,"note":"## Codex Workpad\nChecked"})).unwrap();
+        let mut details = json!({});
+        j.details(1, &mut details).unwrap();
+        assert_eq!(details["comments"][0]["id"], key);
+        assert_eq!(details["comments"][0]["body"], "## Codex Workpad\nChecked");
+        call(
+            false,
+            json!({"id":1,"action":"state","state":"Human Review"}),
+        )
+        .unwrap();
+        assert!(call(false, json!({"id":1,"action":"state","state":"Merging"})).is_err());
+        call(false, json!({"id":1,"action":"state","state":"Rework"})).unwrap();
+        call(
+            false,
+            json!({"id":1,"action":"remove-comment","comment_id":key}),
+        )
+        .unwrap();
+        assert_ne!(call(false, add).unwrap()["comment_id"], key);
+    }
+}

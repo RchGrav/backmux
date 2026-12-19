@@ -3,6 +3,7 @@ mod queue;
 mod skills;
 mod snapshot;
 mod supervisor;
+mod tickets;
 mod tracker;
 mod workflow;
 mod workspace;
@@ -44,6 +45,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='r
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
     j.db.execute_batch(SCHEMA).map_err(failure)?;
+    j.db.execute_batch(tickets::SCHEMA).map_err(failure)?;
     j.db.execute_batch(TABLES).map_err(failure)?;
     Ok(j)
 }
@@ -77,15 +79,31 @@ fn lock(db: &Path) -> Result<std::fs::File> {
 impl Runner<'_> {
     pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
         let action = name.strip_prefix("todo.").unwrap_or_default();
-        if matches!(action, "create" | "update" | "list") {
+        if action == "list" {
             return self.issue(&format!("issue.{action}"), x);
         }
         let path = self.task_path()?;
         let mut data = match action {
+            "create" | "update" => {
+                let actor = self.participant()?;
+                let human = self.issue_reviewer(&actor);
+                let mut args = x.clone();
+                if let Some(mask) = self.masker {
+                    mask_json_value(&mut args, mask);
+                }
+                let j = open(&path, true)?;
+                j.transaction(|| {
+                    if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                        return Err(Reply::fail("cancelled", "Ticket update cancelled.", name));
+                    }
+                    j.write_ticket(action == "create", &args, &actor, human)
+                })?
+            }
             "show" => {
                 self.participant()?;
                 let j = open(&path, false)?;
                 let mut data = j.issue_show(x)?;
+                j.details(x["id"].as_i64().unwrap(), &mut data)?;
                 data["normalized"] = j.normalized(x["id"].as_i64().unwrap())?;
                 data
             }
@@ -242,7 +260,7 @@ impl Journal {
             let (key, count) = row.map_err(failure)?;
             counts[key] = json!(count);
         }
-        let mut q=self.db.prepare("SELECT id FROM issues WHERE state NOT IN ('closed','duplicate','wont-fix')
+        let mut q=self.db.prepare("SELECT id FROM issues WHERE state NOT IN ('closed','duplicate','wont-fix','Cancelled','Canceled','Closed','Duplicate','Done')
  ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id LIMIT ?1 OFFSET ?2").map_err(failure)?;
         let after = x["after"].as_i64().unwrap_or(0);
         let limit = x["limit"].as_i64().unwrap_or(25);
@@ -256,6 +274,15 @@ impl Journal {
             let last = self.last(id, item["revision"].as_i64().unwrap())?;
             let blocked = self.blocked(id)?;
             let next = match item["state"].as_str().unwrap() {
+                "Backlog" => "backlog",
+                "Human Review" => "review",
+                "Todo" if blocked => "blocked",
+                "Todo" | "In Progress" | "Rework" | "Merging" => match last["status"].as_str() {
+                    Some("running") => "running",
+                    _ if last["due_ms"] == 0 => "queued",
+                    _ if last["due_ms"].is_number() => "retry",
+                    _ => "ready",
+                },
                 "proposed" => "decide",
                 "verified" => "resolve",
                 "deferred" => "deferred",
