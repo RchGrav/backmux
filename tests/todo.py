@@ -54,6 +54,7 @@ def test():
     assert [r["next_action"] for r in rows] == ["ready", "blocked"], rows
     assert "Reproduce" in cli("todo")
     prompt = api("todo.preview", id=a)["prompt"]
+    assert "Current status: approved" in prompt
     assert "Preserve the complete request" in prompt and "## Codex Workpad" in prompt
     assert "linear_graphql" not in prompt and "Follow-up context" not in prompt
     assert "Follow-up context" in api("todo.preview", id=a, attempt=1)["prompt"]
@@ -103,12 +104,15 @@ def test():
     assert not Path("skills").exists()
     (checkout / ".other").unlink()
     log = Path.cwd() / "discovery.jsonl"
-    adapter = fake + ["--skills-log", str(log)]
+    prompts = Path.cwd() / "prompts.jsonl"
+    adapter = fake + ["--skills-log", str(log), "--log", str(prompts)]
     print("Monty bundle, deployment, collision and symlink checks passed", flush=True)
     print("Tracker, approval, dependencies, preview and Monty passed", flush=True)
     run = api("todo.run", all=True, command=adapter, review_command=adapter, jobs=2, max_attempts=1)
     runs = api("todo.runs")["runs"]
     assert run["handoff"] == 1 and run["attempts"] == 2
+    first = json.loads(prompts.read_text().splitlines()[0])["prompt"]
+    assert any("Current status: in-progress" in block.get("text", "") for block in first)
     sessions = [json.loads(line) for line in log.read_text().splitlines()]
     assert len(sessions) == 2
     for session in sessions:
