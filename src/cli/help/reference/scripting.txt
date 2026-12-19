@@ -42,8 +42,8 @@ The first generated inbox name and status notes go to stderr.
 JOB RESULTS
 An exit-only wait returns 0 when it observes exit and prints the recorded
 program exit code separately. Capture that value to propagate a job's result.
-Use -dw for background jobs that need an exit code; plain -d records none
-and wait prints -1.
+Use -dw to record an exit code for a background job. With plain -d,
+wait exits 1 after the job ends and prints no code.
 
 Unknown is a process state, not an exit code. wait continues until evidence
 of exit or its timeout. Console commands can reach a broker even when its

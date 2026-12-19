@@ -8,8 +8,8 @@ backmux server runs a command with no terminal; its output goes to a log.
   backmux logs checks -n 100             what it printed
   backmux delete checks                  remove it, freeing the name
 
--w keeps the exit code; without it, wait prints -1. wait itself exits 0
-once the command ends, whatever its code: use the printed value.
+-dw records the exit code. Use the printed value for the job result.
+With plain -d, wait exits 1 after the job ends and prints no code.
 backmux wait checks --timeout 10m gives up after ten minutes (exit 7).
 
 Next: backmux help check, cleanup

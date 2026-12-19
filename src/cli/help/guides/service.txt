@@ -21,8 +21,8 @@ RUN A JOB AND RETURN ITS RESULT
 
   -dw returns immediately and records the eventual exit code. wait prints
   that code; its own successful status is 0, even if the job failed. Capture
-  the printed value to pass the job's result to CI. Plain -d prints -1 here
-  because it cannot record the exit code.
+  the printed value to pass the job's result to CI. With plain -d, wait
+  exits 1 after the job ends and prints no code.
 
 KEEP A SERVICE UP WHILE TESTS RUN
   This example needs Python 3, a free port 8080, and your test script.
