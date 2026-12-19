@@ -1,7 +1,4 @@
-Docker-style process commands
-
-Backmux runs host programs. Its Docker-style commands use a program in place
-of an image and a managed process in place of a container.
+Docker-style commands run host programs and manage processes on this machine.
 
 LAUNCH AND LIFECYCLE
   run       Start a program with Docker-style launch options.

@@ -2765,9 +2765,9 @@ test_shortened_top_level_words() {
   out_has 'quokka-ran' "$BACKMUX_TEST_BIN" lo quokka || { echo "lo is not logs" >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" p >/dev/null 2>"$TEST_ROOT/sh.err" || rc=$?
   [ "$rc" -eq 6 ] || { echo "p: rc=$rc (want 6)" >&2; return 1; }
-  grep -q 'screenshot' "$TEST_ROOT/sh.err" && grep -q 'purge' "$TEST_ROOT/sh.err" || { cat "$TEST_ROOT/sh.err" >&2; return 1; }
-  # she is backmux shell (it printed the help: shell was checked before the
-  # word was expanded); without a terminal, the shell's own refusal
+  grep -qw 'ps' "$TEST_ROOT/sh.err" && grep -qw 'purge' "$TEST_ROOT/sh.err" || { cat "$TEST_ROOT/sh.err" >&2; return 1; }
+  out_has 'usage: backmux screenshot ' "$BACKMUX_TEST_BIN" scre --help || { echo "scre is not screenshot" >&2; return 1; }
+  # Without a terminal, the expanded shell command refuses the launch.
   rc=0; "$BACKMUX_TEST_BIN" she </dev/null >"$TEST_ROOT/she.out" 2>&1 || rc=$?
   grep -q 'backmux shell requires interactive terminal input and output' "$TEST_ROOT/she.out" || { echo "she is not shell (rc=$rc)" >&2; head -3 "$TEST_ROOT/she.out" >&2; return 1; }
   # the start of a process's name redials it

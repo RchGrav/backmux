@@ -22,5 +22,6 @@ FIND HELP
   backmux help harnesses           Find agents and choose a connection
   backmux help agents              Browse tasks for agents
   backmux help keyboard            Find terminal shortcuts
+  backmux help aliases             Find Docker-style process commands
 [inside]
 In an attached terminal, press Ctrl-Space, release it, then press ? for help.
