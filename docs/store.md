@@ -119,7 +119,18 @@ flowchart LR
 `mode.chat` and its key fields support the retained broker-chat path. Current
 launch commands use the attach-client compositor and do not enable that mode.
 
-The recorded `argv` supplies the executable and arguments used by recall ([Launcher](launcher.md)). `argv[0]` is the program's absolute path as named, with symlinks not resolved, because a venv's python or a multi-process binary finds its environment through that name. Later arguments are kept as typed, except under sudo, where the program starts in `/` and arguments that name existing paths are made absolute. `observed.argv` keeps the argv as typed, and `observed.exe` the resolved real executable.
+The launch recipe stores the program name and arguments in `argv`.
+For a local program, `executable` stores its absolute launch path.
+For example, `argv[0]` can be `sh` while `executable` is `/usr/bin/sh`.
+The launch path preserves symbolic links so that programs such as a
+virtual environment’s Python can locate their environment.
+
+The `observed` fields describe the start of the current or last execution.
+Backmux records the arguments in `observed.argv`, the working directory
+in `observed.cwd` and the resolved executable path in `observed.exe`.
+The program can change during execution. [Recall](launcher.md#recall-and-target-shorthand)
+can restore the program and arguments from `terminal.argv` while preserving
+the launch recipe.
 
 ### Terminal state
 
