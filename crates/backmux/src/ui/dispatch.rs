@@ -14,6 +14,18 @@ use super::wizard_flow::agents_off_reply;
 use super::{print_entries, print_session, UiContext};
 use crate::acp::registry::resolve_home_dir;
 
+/// Enter and Ctrl-Enter share one persistence path. A storage failure
+/// leaves the prompt available in this window and does not block submission.
+pub(super) fn submit_prompt(ctx: &mut UiContext<'_>) -> Option<String> {
+    let submitted = ctx.input.submit()?;
+    if let Some(store) = ctx.store_dir {
+        if history::save_folder_history(store, ctx.cwd, std::slice::from_ref(&submitted)).is_err() {
+            ctx.exit_confirm.set_notice("Could not save prompt history");
+        }
+    }
+    Some(submitted)
+}
+
 pub(super) fn submit_input(
     ctx: &mut UiContext<'_>,
     terminal: &mut InlineTerminal,
@@ -29,10 +41,7 @@ pub(super) fn submit_input_with(
     let force_backmux = selected.is_some_and(|item| !item.is_harness);
     ctx.menu.close();
     ctx.complete.close();
-    if let Some(submitted) = ctx.input.submit() {
-        if let Some(store) = ctx.store_dir {
-            let _ = history::save_folder_history(store, ctx.cwd, ctx.input.history());
-        }
+    if let Some(submitted) = submit_prompt(ctx) {
         let trimmed = submitted.trim();
         if trimmed.eq_ignore_ascii_case("help") {
             return show_help(ctx, terminal, super::commands::build_help_entries());

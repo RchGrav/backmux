@@ -153,9 +153,20 @@ run_matrix() {
   expect "${tag}-1" '> stashed prompt'
   "$BM" send "${tag}-1" -k C-c
 
-  # 1f. Seed two history entries for per-folder persistence + Ctrl-R check.
+  # 1f. Submit prompts from two windows in the same folder.
   "$BM" send "${tag}-1" "alpha history ${tag}" --enter
   expect "${tag}-1" "Fake reply to alpha history ${tag}."
+  # A second window starts with alpha in its snapshot. Its prompt must survive
+  # the first window's later submissions without appending alpha twice.
+  (cd "$wdir" && "$BM" detach --name "${tag}-peer" --size "$cols" "$rows" -- "$BM" interface >/dev/null)
+  expect "${tag}-peer" 'idle · controller'
+  "$BM" send "${tag}-peer" "slow request" --enter
+  expect "${tag}-peer" 'running · controller'
+  # Ctrl-Enter sends additional input while a turn is active.
+  "$BM" send "${tag}-peer" --text "peer history ${tag}" --text $'\x1b[13;5u'
+  expect "${tag}-peer" "Fake reply to peer history ${tag}."
+  "$BM" send "${tag}-peer" '/exit' --enter
+  "$BM" wait "${tag}-peer" --exit --timeout 5000 >/dev/null || fail "($tag) peer did not exit"
   "$BM" send "${tag}-1" "beta history ${tag}" --enter
   expect "${tag}-1" "Fake reply to beta history ${tag}."
 
@@ -178,11 +189,23 @@ run_matrix() {
   "$BM" wait "${tag}-1" --exit --timeout 5000 >/dev/null || fail "($tag) /exit did not exit"
 
   # 2. Verify history file mode 0600 under <store>/history/.
-  hist_file="$(find "$XDG_STATE_HOME/backmux/history" -maxdepth 1 -name '*.jsonl' | head -n 1)"
+  local hist_file
+  hist_file="$(grep -Fl "alpha history $tag" "$XDG_STATE_HOME/backmux/history/"*.jsonl)" ||
+    fail "($tag) missing history file for this folder"
   [ -n "$hist_file" ] || fail "($tag) no persisted history file found"
   [ "$(file_mode "$hist_file")" = "0o600" ] || fail "($tag) history file mode is not 0600"
 
-  # 3. Second launch in same folder: Up/Ctrl-P walks persisted history, Ctrl-R searches.
+  python3 - "$hist_file" "$tag" <<'PYH' || fail "($tag) missing or repeated prompts"
+import json
+import pathlib
+import sys
+
+tag = sys.argv[2]
+entries = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if tag in line]
+assert entries == [f"{name} history {tag}" for name in ("alpha", "peer", "beta")], entries
+PYH
+
+  # 3. Reopen the folder. Up/Ctrl-P walks persisted history, Ctrl-R searches.
   (cd "$wdir" && "$BM" detach --name "${tag}-2" --size "$cols" "$rows" -- "$BM" interface >/dev/null)
   expect "${tag}-2" 'idle · controller'
   "$BM" send "${tag}-2" -k C-p
@@ -200,7 +223,17 @@ run_matrix() {
   # Ctrl-R + Tab accepts match into input for editing.
   "$BM" send "${tag}-2" -k C-r --text "beta" -k Tab
   expect "${tag}-2" "> beta history ${tag}"
-  "$BM" send "${tag}-2" -k C-c '/exit' --enter
+  "$BM" send "${tag}-2" -k C-c -k C-r --text "peer" -k Tab
+  expect "${tag}-2" "> peer history ${tag}"
+
+  # A read error must neither overwrite the old prompts nor block the new turn.
+  printf 'damaged record\n' >>"$hist_file"
+  cp "$hist_file" "$TMP/before-$tag"
+  "$BM" send "${tag}-2" -k C-c "submission after damage" --enter
+  expect "${tag}-2" "Could not save prompt history"
+  expect "${tag}-2" "Fake reply to submission after damage."
+  cmp -s "$TMP/before-$tag" "$hist_file" || fail "($tag) damaged history was overwritten"
+  "$BM" send "${tag}-2" '/exit' --enter
   "$BM" wait "${tag}-2" --exit --timeout 5000 >/dev/null || fail "($tag) second launch /exit failed"
 
   # 4. Different folder must NOT see wdir's history.
