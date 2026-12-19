@@ -394,7 +394,7 @@ link_msg_steps() {
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name lcws -- "$BACKMUX_TEST_REAL_BIN" shell --name lcsh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait lcws --match 'Records' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send lcws -k C-Space -k c || return 1
-  wait_screen lcws 'agentfar@there  gemini' || return 1
+  wait_screen lcws 'agentfar@there  Gemini CLI' || return 1
   "$BACKMUX_TEST_BIN" send lcws --text agentfar -k Enter || return 1
   wait_screen lcws '-> agentfar@there' || return 1
   "$BACKMUX_TEST_BIN" send lcws -k C-s || return 1 # Assist: the agent there is told this machine's names
