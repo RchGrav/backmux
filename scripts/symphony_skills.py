@@ -77,9 +77,20 @@ Use the same operation for a plain URL.""")
 backmux api help '{"method":"todo.update"}'
 backmux api help '{"method":"todo.create"}'
 ```""")
-    text = section(text, "Do this in three steps:", "## Usage rules", """1. Publish the clip through the project's media upload flow.
-2. Link the returned asset URL with `todo.update` action `attach`.
-3. Include the asset URL in the comment body with `edit-comment` or `comment`.""")
+    text = section(text, "Do this in three steps:", "## Usage rules", """Do this in three steps:
+
+1. Start a private upload with `todo.upload` using the ticket id, name,
+   media_type and byte size. Keep the returned asset and assetUrl.
+2. Send the file bytes to `todo.upload` using that asset, the next offset and
+   base64 content. Check complete. The following command performs both steps:
+
+   ```sh
+   python3 .agents/skills/backmux-todo/media.py 686 clip.mp4
+   ```
+
+3. Include the returned assetUrl in the workpad body with `edit-comment`
+   or `comment`. Use `todo.asset` with id and asset to read the clip.
+   Pass next as offset until it is null.""")
     return section(text, "- Use `linear_graphql`", "", """- Use the narrowest issue lookup available.
 - Fetch the exact state names before transitions.
 - Prefer PR attachments over workpad links.
@@ -94,19 +105,22 @@ def adapt(key, text):
     elif key == "pull":
         text = change(text, "Codex needs", "the ACP agent needs")
     elif key == "push":
-        text = change(text, "make -C elixir all", "make test")
-        text = change(text, "with `mix pr_body.check`", "against the project's PR template")
+        text = change(text, "make -C elixir all", "make lint && cargo test --locked -p backmux --lib && make test")
+        text = change(text, "with `mix pr_body.check`", "with the bundled pr_body.py validator")
         text = change(text, '(cd elixir && mix pr_body.check --file "$tmp_pr_body")',
-                      'test -s "$tmp_pr_body" && ! grep -q "<!--" "$tmp_pr_body"')
+                      'python3 .agents/skills/backmux-push/pr_body.py --file "$tmp_pr_body"')
+        text = change(text, "explicitly using `.github/pull_request_template.md`", "explicitly using `.github/pull_request_template.md` (or the bundled `.agents/skills/backmux-push/pull_request_template.md` if absent)")
     elif key == "land":
         text = change(text, ".codex/skills/land/", ".agents/skills/backmux-land/")
     elif key == "release":
         text = change(text, "Symphony", "Backmux")
         text = change(text, "Burrito", "Backmux")
-        text = change(text, "make -C elixir all", "make test")
+        text = change(text, "make -C elixir all", "make lint && cargo test --locked -p backmux --lib && make test")
         text = change(text, "`burrito-release`", "`release.yml`")
-        text = change(text, "elixir/mix.exs", "the project's version source")
-        text = change(text, "`mix.exs` version", "release version")
+        text = change(text, "bumping the committed version", "choosing the release version")
+        text = change(text, 'Update `elixir/mix.exs` so `version: "X.Y.Z"` matches the intended tag.',
+                      'Verify `GITHUB_REF_TYPE=tag GITHUB_REF_NAME=vX.Y.Z bash .github/scripts/resolve_version.sh --base` prints `X.Y.Z`.')
+        text = change(text, "Verify its `mix.exs` version", "Verify its tag-based version with the same command")
     elif key == "debug":
         text = change(text, "Symphony and Codex", "Backmux and ACP")
         text = change(text, "Linear issue identity to a Codex", "Backmux issue identity to an ACP")

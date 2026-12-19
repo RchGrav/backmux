@@ -90,7 +90,12 @@ Use `next` as `after` for more results. The status view accepts `since_ms` in Un
 milliseconds. It includes up to 20 recent events and a total count. For complete
 issue history, page through `todo.show`. Check `todo.runs` for individual results.
 
-Monty can read any of the six read methods directly.
+Monty can call the read methods directly, including `todo.asset`. The deployed
+`backmux-todo/media.py` helper uses `todo.upload` to store a video in the
+private journal. Add the returned `backmux://todo/…` URL to a workpad. To
+retrieve it, pass the ticket number and asset ID to `todo.asset`, decode each
+base64 chunk and pass `next` as `offset` until it is null. These URLs are
+project references. They require no web server.
 
 ```sh
 backmux api script.run '{"source":"[i for i in todo.status()[\"issues\"] if i[\"next_action\"] == \"ready\"]"}'
@@ -222,5 +227,5 @@ python3 tests/todo.py
 ```
 
 The build embeds the reviewed sources. No Python installation is needed to
-adapt skills at runtime. The optional upstream land watcher requires Python
+adapt skills at runtime. The media helper, PR validator and upstream land watcher require Python
 when separately invoked. The supervisor never invokes it.

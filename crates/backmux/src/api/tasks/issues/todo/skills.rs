@@ -71,7 +71,7 @@ pub(super) fn plan(r: &Runner<'_>, x: &Value) -> Result<Value> {
     }
     data["origin"] = json!("OpenAI Symphony");
     data["license"] = json!("Apache-2.0");
-    data["companions"] = json!({"backmux-land":["land_watch.py"]});
+    data["companions"] = json!({"backmux-land":["land_watch.py"],"backmux-push":["pr_body.py","pull_request_template.md"],"backmux-todo":["media.py"]});
     Ok(data)
 }
 
@@ -119,7 +119,23 @@ pub(super) fn files(skill: &Value) -> Vec<(&'static str, &str)> {
         ("LICENSE", bundled!("third_party/symphony/LICENSE")),
         ("NOTICE", bundled!("third_party/symphony/NOTICE")),
     ];
-    if skill["name"] == "backmux-land" {
+    if skill["name"] == "backmux-push" {
+        files.push(("pr_body.py", bundled!("scripts/symphony_pr_body.py")));
+        files.push((
+            "pull_request_template.md",
+            bundled!("third_party/symphony/pull_request_template.md"),
+        ));
+        files.push((
+            ".gitignore",
+            "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/pr_body.py\n/pull_request_template.md\n",
+        ));
+    } else if skill["name"] == "backmux-todo" {
+        files.push(("media.py", bundled!("scripts/symphony_media.py")));
+        files.push((
+            ".gitignore",
+            "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/media.py\n",
+        ));
+    } else if skill["name"] == "backmux-land" {
         files.push((
             "land_watch.py",
             bundled!("third_party/symphony/.codex/skills/land/land_watch.py"),

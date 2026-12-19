@@ -7,7 +7,7 @@ import select
 import sys
 import tempfile
 import symphony_parity
-from todo_service import supervise, until
+from todo_service import supervise, until, check_companions
 
 root = Path(__file__).resolve().parents[1]
 binary = Path(os.environ.get("BACKMUX_TEST_BIN", root / "backmux-test")).resolve()
@@ -49,6 +49,14 @@ def project_setup():
 
 def test():
     symphony_parity.check()
+    for options in [[], ["--broker"]]:
+        for role in ["symphony", "operator"]:
+            init = {"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+            out = subprocess.check_output([binary,"mcp",*options],text=True, input=json.dumps(init)+"\n",
+                                          env=dict(os.environ,BACKMUX_ROLE=role),timeout=5)
+            instructions = json.loads(out.splitlines()[0])["result"]["instructions"]
+            assert ("Wait for the user's approval" in instructions) == (role=="operator")
+            assert "private credential" in instructions
     assert api("todo.status")["issues"] == []
     result=json.loads(cli("api","todo.run",json.dumps(dict(command=fake)),ok=False))
     assert result["error"]["code"]=="missing_workflow_file"
@@ -95,6 +103,7 @@ def test():
     assert receipt["data"]["workspace"] == deployed["workspace"]
     checkout = Path(deployed["workspace"])
     assert (checkout / ".git").is_dir() and checkout != Path.cwd() and not Path(".agents").exists()
+    check_companions(binary,api,checkout,a)
     for skill in bundle["skills"]:
         source = root / "third_party/symphony/.codex/skills" / skill["source"] / "SKILL.md"
         assert source.is_file() and skill["content"] != source.read_text()

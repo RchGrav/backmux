@@ -1,5 +1,6 @@
 //! One project journal for manual issue work and supervised ACP attempts.
 mod activity;
+mod assets;
 mod queue;
 mod skills;
 mod snapshot;
@@ -49,6 +50,7 @@ fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
     j.db.execute_batch(SCHEMA).map_err(failure)?;
     j.db.execute_batch(tickets::SCHEMA).map_err(failure)?;
+    j.db.execute_batch(assets::SCHEMA).map_err(failure)?;
     j.db.execute_batch(TABLES).map_err(failure)?;
     Ok(j)
 }
@@ -106,6 +108,20 @@ impl Runner<'_> {
         }
         let path = self.task_path()?;
         let mut data = match action {
+            "asset" => {
+                self.participant()?;
+                open(&path, false)?.asset(x)?
+            }
+            "upload" => {
+                self.participant()?;
+                let j = open(&path, true)?;
+                j.transaction(|| {
+                    if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                        return Err(Reply::fail("cancelled", "Upload cancelled.", name));
+                    }
+                    j.upload(x)
+                })?
+            }
             "create" | "update" => {
                 let actor = self.participant()?;
                 let human = self.issue_reviewer(&actor);
