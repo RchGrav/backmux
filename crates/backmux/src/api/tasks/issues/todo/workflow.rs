@@ -1,4 +1,4 @@
-//! Symphony workflow settings. The Backmux adapter owns approval and scope.
+//! Symphony workflow settings.
 use super::*;
 use serde::Deserialize;
 use std::{
@@ -42,13 +42,11 @@ impl Default for Polling {
 pub(super) struct Acp {
     pub harness: Option<String>,
     pub command: Option<Vec<String>>,
-    pub reviewer: Option<String>,
-    pub review_command: Option<Vec<String>>,
     pub read_timeout_ms: Option<u64>,
     turn_timeout_ms: Option<i64>,
     stall_timeout_ms: Option<i64>,
 }
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub(super) struct Tracker {
     kind: String,
@@ -63,17 +61,45 @@ impl Default for Tracker {
             kind: "backmux".into(),
             provider: BTreeMap::new(),
             required_labels: vec![],
-            active_states: vec!["approved".into(), "in-progress".into()],
-            terminal_states: vec!["closed".into(), "duplicate".into(), "wont-fix".into()],
+            active_states: ["todo", "in progress", "merging", "rework"]
+                .map(String::from)
+                .to_vec(),
+            terminal_states: ["done", "closed", "duplicate", "cancelled", "canceled"]
+                .map(String::from)
+                .to_vec(),
         }
     }
 }
 impl Tracker {
     pub fn terminal(&self, state: &str) -> bool {
-        self.terminal_states.iter().any(|s| s == state)
+        self.terminal_states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(state.trim()))
+    }
+    pub fn dispatchable(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
+        if !j.ticket(id)? {
+            return Ok(false);
+        }
+        if state.eq_ignore_ascii_case("Todo") {
+            let mut stmt=j.db.prepare("SELECT i.state FROM issue_dependencies d JOIN issues i ON d.requires=i.id WHERE d.issue=?").map_err(failure)?;
+            let mut rows = stmt.query([id]).map_err(failure)?;
+            while let Some(row) = rows.next().map_err(failure)? {
+                let dep: String = row.get(0).map_err(failure)?;
+                if !self.terminal(&dep) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
     pub fn routes(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
-        if !self.active_states.iter().any(|s| s == state) || self.terminal(state) {
+        if !self
+            .active_states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(state.trim()))
+            || self.terminal(state)
+            || !self.dispatchable(j, id, state)?
+        {
             return Ok(false);
         }
         if self.required_labels.is_empty() {
@@ -87,18 +113,23 @@ impl Tracker {
 #[serde(default)]
 pub(super) struct Limits {
     pub max_concurrent_agents: i64,
-    pub max_attempts: i64,
+    pub max_attempts: Option<i64>,
     pub max_turns: i64,
     pub max_retry_backoff_ms: i64,
     pub stall_timeout_ms: i64,
     pub turn_timeout_ms: i64,
     pub max_concurrent_agents_by_state: BTreeMap<String, Value>,
 }
+impl Limits {
+    pub fn backoff(&self, attempt: i64) -> i64 {
+        (10000_i64 << (attempt - 1).clamp(0, 48)).min(self.max_retry_backoff_ms)
+    }
+}
 impl Default for Limits {
     fn default() -> Self {
         Self {
             max_concurrent_agents: 10,
-            max_attempts: 2,
+            max_attempts: None,
             max_turns: 20,
             max_retry_backoff_ms: 300000,
             stall_timeout_ms: 300000,
@@ -295,7 +326,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
         l.max_concurrent_agents = j;
     }
     if let Some(n) = x["max_attempts"].as_i64() {
-        l.max_attempts = n;
+        l.max_attempts = Some(n);
     }
     if let Some(n) = x["timeout_ms"].as_i64().or(cfg.acp.turn_timeout_ms) {
         l.turn_timeout_ms = n;
@@ -306,9 +337,9 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     if !(1..=86400000).contains(&cfg.polling.interval_ms)
         || !(1..=86400000).contains(&cfg.hooks.timeout_ms)
         || !(1..=86400000).contains(&cfg.acp.read_timeout_ms.unwrap_or(5000))
-        || !(1..=16).contains(&l.max_concurrent_agents)
-        || !(1..=20).contains(&l.max_attempts)
-        || !(1..=1000).contains(&l.max_turns)
+        || l.max_concurrent_agents < 1
+        || l.max_attempts.is_some_and(|n| n < 1)
+        || l.max_turns < 1
         || l.stall_timeout_ms > 86400000
         || [l.max_retry_backoff_ms, l.turn_timeout_ms]
             .iter()
@@ -323,7 +354,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
         .map(|s| expand(dir, s))
         .transpose()?;
     let body = if body.trim().is_empty() {
-        "You are working on {{ issue.identifier }}. {{ issue.description }}"
+        "You are working on an issue from the configured tracker.\n\nIdentifier: {{ issue.identifier }}\nTitle: {{ issue.title }}\n\nBody:\n{% if issue.description %}\n{{ issue.description }}\n{% else %}\nNo description provided.\n{% endif %}"
     } else {
         body.trim()
     };
@@ -347,17 +378,13 @@ impl Flow {
     pub fn bindings(&self, x: &Value) -> Result<Value> {
         let mut args = x.clone();
         let acp = serde_json::to_value(&self.acp).map_err(|_| invalid("Invalid ACP adapter."))?;
-        for (key, cmd) in [("harness", "command"), ("reviewer", "review_command")] {
+        {
+            let (key, cmd) = ("harness", "command");
             if x.get(key).is_none() && x.get(cmd).is_none() {
                 if !acp[key].is_null() {
                     args[key] = acp[key].clone();
                 }
                 if !acp[cmd].is_null() {
-                    if x["hooks"] != true {
-                        return Err(invalid(
-                            "Review workflow commands and pass --hooks to authorize them.",
-                        ));
-                    }
                     args[cmd] = acp[cmd].clone();
                 }
             }
@@ -369,25 +396,24 @@ impl Flow {
                         || v.iter().any(|a| a.as_str().is_none_or(str::is_empty))
                 })
             {
-                return Err(invalid(
-                    "Use one ACP harness or one command array per role.",
-                ));
+                return Err(invalid("Use one ACP harness or one command array."));
             }
         }
         if args.get("command").is_none() && args.get("harness").is_none() {
-            return Err(invalid(
-                "Select an ACP harness or command in the workflow or run options.",
-            ));
+            args["harness"] = json!("codex-acp");
         }
         Ok(args)
     }
 
-    pub fn render(&self, j: &Journal, id: i64, role: &str, attempt: i64) -> Result<Value> {
-        let issue = j.normalized(id)?;
-        let vars = liquid::to_object(
-            &json!({"issue":issue,"role":role,"attempt":(attempt>0).then_some(attempt)}),
-        )
-        .map_err(|_| invalid("Invalid issue context."))?;
+    pub fn render(&self, j: &Journal, id: i64, attempt: i64) -> Result<Value> {
+        let mut issue = j.normalized(id)?;
+        issue["dispatchable"] =
+            json!(self
+                .tracker
+                .dispatchable(j, id, issue["state"].as_str().unwrap())?);
+        let vars =
+            liquid::to_object(&json!({"issue":issue,"attempt":(attempt>0).then_some(attempt)}))
+                .map_err(|_| invalid("Invalid issue context."))?;
         let prompt = self
             .template
             .as_ref()

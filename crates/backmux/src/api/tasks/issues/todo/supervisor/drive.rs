@@ -1,10 +1,8 @@
 use super::*;
-fn current(c: &Context) -> Result<workflow::Flow> {
+fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
     let flow = workflow::load(&c.project.root, &c.cwd, c.args)?;
-    if flow.hooks.configured() && c.args["hooks"] != true {
-        return Err(invalid(
-            "Review the workflow shell hooks. Pass --hooks to authorize them.",
-        ));
+    if flow.hooks.configured() && !cfg.allows("run") {
+        return Err(invalid("This host does not allow workflow jobs."));
     }
     flow.bindings(c.args)?;
     Ok(flow)
@@ -16,25 +14,33 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
         let sender = wake.sender();
         op.on_cancel(move || sender.wake());
     }
-    let mut flow = current(c)?;
+    let mut flow = current(c, cfg)?;
     let mut watcher =
         DirWatcher::database_dirs(&[c.path.parent().unwrap(), &flow.watch_dir]).map_err(error)?;
-    let watch = c.args["watch"] == true;
+    let watch = c.args["watch"]
+        .as_bool()
+        .unwrap_or(c.args.get("id").is_none() && c.args["all"] != true);
     let mut started = false;
     let mut tick = Instant::now() + Duration::from_millis(flow.interval_ms);
     let mut load_error = None;
     loop {
         wake.drain();
-        if watcher.drain() || Instant::now() >= tick {
+        let reconcile = Instant::now() >= tick;
+        if watcher.drain() || reconcile {
             let was_invalid = load_error.is_some();
-            match current(c) {
+            match current(c, cfg) {
                 Ok(new) => {
                     flow = new;
                     load_error = None;
                 }
                 Err(e) => load_error = Some(e),
             }
-            tick = Instant::now() + Duration::from_millis(flow.interval_ms);
+            let next_tick = Instant::now() + Duration::from_millis(flow.interval_ms);
+            tick = if reconcile {
+                next_tick
+            } else {
+                tick.min(next_tick)
+            };
             if load_error.is_some() != was_invalid {
                 let j = open(c.path, false)?;
                 if let Some(e) = &load_error {
@@ -63,12 +69,20 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
         } || r.operation.is_some_and(|op| op.cancelled());
         for i in (0..active.len()).rev() {
             let live = &mut active[i];
+            live.tracker = flow.tracker.clone();
+            live.limits.max_retry_backoff_ms = flow.limits.max_retry_backoff_ms;
             let stop = !live.finalizing()
-                && (stopping || {
-                    let j = open(c.path, false)?;
-                    !j.eligible(live.claim.id, live.claim.revision)?
-                        || !flow.tracker.routes(&j, live.claim.id, "in-progress")?
-                });
+                && (stopping
+                    || (reconcile
+                        && match open(c.path, false)
+                            .and_then(|j| j.eligible(live.claim.id, &flow.tracker))
+                        {
+                            Ok(v) => !v,
+                            Err(e) => {
+                                eprintln!("issue_id={} issue_identifier=BM-{} outcome=refresh_failed reason={}", live.claim.id, live.claim.id,e.body["error"]["message"]);
+                                false
+                            }
+                        }));
             let result = if stop {
                 Ok(String::new())
             } else {
@@ -82,7 +96,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                 active.swap_remove(i);
             }
         }
-        if active.is_empty() && load_error.is_none() {
+        if load_error.is_none() {
             if let Err(e) = cleanup::sweep(c, cfg, &flow) {
                 eprintln!("backmux todo cleanup · {}", e.body["error"]["message"]);
             }
@@ -106,15 +120,16 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                 &args,
                 &flow,
                 active.len() < flow.limits.max_concurrent_agents as usize,
+                &c.owner,
             )? {
-                Choice::Start(id, role, n) => {
-                    let claim = j.transaction(|| j.claim(id, role, n, c, &flow, &args, r))?;
+                Choice::Start(id, n) => {
+                    let claim = j.transaction(|| j.claim(id, n, c, &flow, &args, r))?;
                     drop(j);
                     let now = Instant::now();
                     let mut live = Live {
                         prepared: false,
-                        review: args.get("reviewer").is_some()
-                            || args.get("review_command").is_some(),
+                        tracker: flow.tracker.clone(),
+                        blocked: false,
                         read_ms: flow.acp.read_timeout_ms.unwrap_or(5000),
                         jobs: hooks::Jobs::new(&flow.hooks),
                         claim,
@@ -146,7 +161,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                 Choice::Empty if active.is_empty() && !watch => {
                     if !started && c.args.get("id").is_some() {
                         return Err(invalid(
-                            "No eligible work. Check approval, dependencies and previous attempts.",
+                            "No eligible work. Check state, labels and dependencies.",
                         ));
                     }
                     break;

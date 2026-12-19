@@ -1,4 +1,4 @@
-//! Reuse a linked checkout for the same project, issue and approved revision.
+//! Reuse a linked checkout for the same project, issue.
 //! Only a checkout created and registered here can be retired by the supervisor.
 use super::*;
 use std::{
@@ -10,14 +10,17 @@ pub(super) fn location(
     db: &Path,
     project: &Project,
     id: i64,
-    rev: i64,
+    _rev: i64,
     flow: &workflow::Flow,
 ) -> PathBuf {
-    let base = db.parent().unwrap().parent().unwrap().join("todo");
-    flow.root
-        .as_ref()
-        .unwrap_or(&base)
-        .join(format!("{}-{id}-r{rev}", project.scope))
+    let base = db
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("todo")
+        .join(&project.scope);
+    flow.root.as_ref().unwrap_or(&base).join(format!("BM-{id}"))
 }
 pub(super) fn prepare(
     project: &Project,
@@ -63,9 +66,10 @@ pub(super) fn prepare(
                 "core.hooksPath=/dev/null",
                 "worktree",
                 "add",
-                "--detach",
                 "--quiet",
+                "-b",
             ])
+            .arg(format!("symphony/BM-{id}-{:08x}", rand::random::<u32>()))
             .arg(path)
             .arg("HEAD")
             .output()

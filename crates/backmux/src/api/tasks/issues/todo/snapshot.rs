@@ -74,16 +74,16 @@ impl Journal {
         let mut retrying = vec![];
         let mut q=self.db.prepare("SELECT r.run,r.issue,r.role,r.attempt,r.session,r.started_ms,r.due_ms,
             coalesce(w.error,CASE WHEN r.status='retry' THEN r.output END),i.state,r.status,
-            (SELECT count(*) FROM todo_steps WHERE run=r.run AND phase='turn')
+            (SELECT count(*) FROM todo_steps WHERE run=r.run AND phase='turn'),(SELECT attempt FROM todo_requeues WHERE run=r.run)
             FROM todo_runs r JOIN issues i ON i.id=r.issue LEFT JOIN todo_waits w ON w.run=r.run
-            WHERE r.status='running' OR (r.due_ms IS NOT NULL AND i.state='in-progress' AND i.revision=r.revision)
+            WHERE r.status='running' OR (r.due_ms IS NOT NULL AND r.owner=(SELECT owner FROM todo_control) AND i.revision=r.revision)
             ORDER BY r.due_ms,r.run").map_err(failure)?;
         let rows=q.query_map([],|r|{
             let id=r.get::<_,i64>(1)?;
             let due=r.get::<_,Option<i64>>(6)?;
             let attempt=r.get::<_,i64>(3)?;
             let status=r.get::<_,String>(9)?;
-            let next=if due==Some(0)||status=="ready-review"{1}else{attempt+i64::from(due.is_some())};
+            let next=if due==Some(0){0}else if due.is_none(){attempt}else{r.get::<_,Option<i64>>(11)?.unwrap_or(if status=="continuation"{1}else{attempt+1})};
             Ok(json!({"run":r.get::<_,i64>(0)?,"issue_id":id,"issue_identifier":format!("BM-{id}"),
                 "role":r.get::<_,String>(2)?,"attempt":next,"session_id":r.get::<_,Option<String>>(4)?,
                 "started_ms":r.get::<_,i64>(5)?,"due_at_ms":due,"error":r.get::<_,Option<String>>(7)?,
@@ -95,9 +95,6 @@ impl Journal {
                 row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
                 running.push(row);
             } else {
-                if row["status"] == "ready-review" {
-                    row["role"] = json!("review");
-                }
                 retrying.push(row);
             }
         }
@@ -109,6 +106,11 @@ impl Journal {
         data["rate_limits"] = limits
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let mut blocked=self.db.prepare("SELECT issue,run,session,output,finished_ms FROM todo_runs r WHERE status='blocked' AND owner=(SELECT owner FROM todo_control) AND NOT EXISTS (SELECT 1 FROM todo_runs n WHERE n.issue=r.issue AND n.run>r.run)").map_err(failure)?;
+        data["blocked"]=json!(blocked.query_map([],|r|{
+            let id=r.get::<_,i64>(0)?;
+            Ok(json!({"issue_id":id,"issue_identifier":format!("BM-{id}"),"run":r.get::<_,i64>(1)?,"session_id":r.get::<_,Option<String>>(2)?,"reason":r.get::<_,String>(3)?,"blocked_at_ms":r.get::<_,i64>(4)?}))
+        }).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?);
         data["running"] = json!(running);
         data["retrying"] = json!(retrying);
         data["agent_totals"] = totals;

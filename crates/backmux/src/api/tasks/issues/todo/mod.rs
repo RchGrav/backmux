@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS todo_lifecycle(
 CREATE TABLE IF NOT EXISTS todo_usage(
  run INTEGER PRIMARY KEY REFERENCES todo_runs(run), input INTEGER, output INTEGER, total INTEGER,
  used INTEGER, capacity INTEGER, limits TEXT, changed_ms INTEGER);
+CREATE TABLE IF NOT EXISTS todo_requeues(run INTEGER PRIMARY KEY REFERENCES todo_runs(run), attempt INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS todo_waits(run INTEGER PRIMARY KEY REFERENCES todo_runs(run), error TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS todo_steps(
  step INTEGER PRIMARY KEY, run INTEGER NOT NULL REFERENCES todo_runs(run),
@@ -121,9 +122,8 @@ impl Runner<'_> {
                 }
                 let flow = workflow::load(&p.root, &workflow::cwd(self, &p), x)?;
                 let j = open(&path, false)?;
-                let role = x["role"].as_str().unwrap_or("implementation");
                 let id = x["id"].as_i64().unwrap();
-                flow.render(&j, id, role, x["attempt"].as_i64().unwrap_or(0))?
+                flow.render(&j, id, x["attempt"].as_i64().unwrap_or(0))?
             }
             "init" | "deploy" | "run" | "stop" | "retry" => {
                 let actor = self.participant()?;
@@ -162,7 +162,7 @@ impl Runner<'_> {
                             }
                             Ok(json!({"stop_requested":true}))
                         } else {
-                            j.retry(x["id"].as_i64().unwrap(), &actor)
+                            j.retry(x["id"].as_i64().unwrap())
                         }
                     })?
                 }

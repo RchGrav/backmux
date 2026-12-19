@@ -24,12 +24,6 @@ fn report(data: &Value) -> Option<&str> {
     text.get(start..).map(str::trim)
 }
 
-fn control(msg: &str) -> Option<&str> {
-    msg.split_whitespace()
-        .next()
-        .map(|s| s.strip_suffix(':').unwrap_or(s))
-}
-
 pub(super) struct Context<'a> {
     pub path: &'a Path,
     pub cwd: PathBuf,
@@ -87,7 +81,8 @@ fn terminate(host: &mut Host, execution: &Value) -> Result<()> {
 struct Live {
     prepared: bool,
     jobs: hooks::Jobs,
-    review: bool,
+    tracker: workflow::Tracker,
+    blocked: bool,
     read_ms: u64,
     claim: Claim,
     host: Host,
@@ -153,7 +148,7 @@ impl Live {
     }
     fn check(&self, c: &Context) -> Result<()> {
         let j = open(c.path, false)?;
-        if c.stopped(&j)? || !j.eligible(self.claim.id, self.claim.revision)? {
+        if c.stopped(&j)? || !j.eligible(self.claim.id, &self.tracker)? {
             return Err(error("Issue no longer eligible."));
         }
         Ok(())
@@ -209,7 +204,12 @@ impl Live {
                     return self.job_result(c, wake, result);
                 }
                 if result["error"]["code"] == "permission_required" {
-                    return Ok(Some("TODO_BLOCKED Permission required. Review the action in the native interface.".into()));
+                    self.blocked = true;
+                    let reason = result["error"]["message"]
+                        .as_str()
+                        .unwrap_or("Permission required.");
+                    self.recorded(c, "blocked", reason)?;
+                    return Ok(Some(reason.to_owned()));
                 }
                 if result["status"] != "ok" {
                     return Err(error(
@@ -219,11 +219,10 @@ impl Live {
                     ));
                 }
                 let msg = report(&result["data"]).unwrap_or_default();
-                if msg.is_empty() || result["data"]["truncated"] == true {
-                    return Err(error("Missing or truncated ACP report."));
-                }
                 self.recorded(c, "ok", msg)?;
-                if control(msg) == Some("TODO_CONTINUE") && self.turn < self.limits.max_turns {
+                if self.turn < self.limits.max_turns
+                    && open(c.path, false)?.eligible(self.claim.id, &self.tracker)?
+                {
                     self.check(c)?;
                     let prompt = format!(
                         include_str!(concat!(
@@ -251,33 +250,38 @@ impl Live {
     fn finish(&mut self, c: &Context, outcome: Result<String>, stopped: bool) -> Result<()> {
         terminate(&mut self.host, &self.execution)?;
         self.execution = Value::Null;
+        let j = open(c.path, false)?;
+        let active = j.eligible(self.claim.id, &self.tracker)?;
+        let exhausted = if let Some(limit) = self.limits.max_attempts {
+            let count: i64 =
+                j.db.query_row(
+                    "SELECT count(*) FROM todo_runs WHERE issue=? AND owner=?",
+                    params![self.claim.id, c.owner],
+                    |r| r.get(0),
+                )
+                .map_err(failure)?;
+            count >= limit
+        } else {
+            false
+        };
+        drop(j);
         let (status, msg, due) = match outcome {
             _ if stopped => (
                 "stopped",
                 "Supervisor stopped or issue eligibility changed.".into(),
                 None,
             ),
-            Ok(s)
-                if control(&s) == Some("TODO_CONTINUE")
-                    && self.claim.attempt < self.limits.max_attempts =>
-            {
-                ("continuation", s, Some(now() + 1000))
-            }
-            Ok(s) if matches!(control(&s), Some("TODO_BLOCKED" | "TODO_CONTINUE")) => {
-                ("failed", s, None)
-            }
-            Ok(s) if self.claim.role == "implementation" && self.review => {
-                ("ready-review", s, Some(now() + 1000))
-            }
-            Ok(s) => ("handoff", s, None),
+            Ok(s) if self.blocked => ("blocked", s, None),
+            Ok(s) if !active => ("handoff", s, None),
+            Ok(s) if exhausted => ("limit", s, None),
+            Ok(s) => ("continuation", s, Some(now() + 1000)),
             Err(e) => {
                 let msg = e.body["error"]["message"]
                     .as_str()
                     .unwrap_or("ACP attempt failed.")
                     .to_owned();
-                if self.claim.attempt < self.limits.max_attempts {
-                    let delay = (10000_i64 << (self.claim.attempt - 1))
-                        .min(self.limits.max_retry_backoff_ms);
+                if active && !exhausted {
+                    let delay = self.limits.backoff(self.claim.attempt + 1);
                     ("retry", msg, Some(now() + delay))
                 } else {
                     ("failed", msg, None)
@@ -323,7 +327,7 @@ fn recover(c: &Context, cfg: &Config) -> Result<()> {
         c.update(
             run,
             "interrupted",
-            "Previous supervisor exited. Check workspace and broker history before retrying.",
+            "Previous supervisor exited. Reconciled recorded executions.",
             None,
         )?;
     }
@@ -338,19 +342,14 @@ pub(super) fn run(
     args: &Value,
 ) -> Result<Value> {
     let has = |key: &str| args.get(key).is_some();
-    if has("id") == (args["all"] == true)
-        || (has("harness") && has("command"))
-        || (has("reviewer") && has("review_command"))
-    {
-        return Err(invalid(
-            "Select id or all, one ACP harness or command, and at most one reviewer.",
-        ));
+    if (has("id") && args["all"] == true) || (has("harness") && has("command")) {
+        return Err(invalid("Select one scope and one ACP harness or command."));
     }
     if !r.config.allows("acp") || !r.config.control {
         return Err(error("ACP control is required."));
     }
     let cfg = r.config;
-    if !cfg.allows("stop") || (args["hooks"] == true && !cfg.allows("run")) {
+    if !cfg.allows("stop") {
         return Err(error(
             "This host requires local process control for supervision.",
         ));
@@ -380,9 +379,9 @@ pub(super) fn run(
     )
     .map_err(failure)?;
     outcome?;
-    j.db.query_row("SELECT count(*),coalesce(sum(status='handoff'),0),coalesce(sum(status='failed'),0),coalesce(sum(status='stopped'),0) FROM todo_runs WHERE owner=?",[&c.owner],|row|Ok(json!({
+    j.db.query_row("SELECT count(*),coalesce(sum(status='handoff'),0),coalesce(sum(status='failed'),0),coalesce(sum(status='stopped'),0),coalesce(sum(status='blocked'),0),coalesce(sum(status='limit'),0) FROM todo_runs WHERE owner=?",[&c.owner],|row|Ok(json!({
  "supervisor":c.owner,"attempts":row.get::<_,i64>(0)?,"handoff":row.get::<_,i64>(1)?,
- "failed":row.get::<_,i64>(2)?,"stopped":row.get::<_,i64>(3)?
+ "failed":row.get::<_,i64>(2)?,"stopped":row.get::<_,i64>(3)?,"blocked":row.get::<_,i64>(4)?,"limit":row.get::<_,i64>(5)?
  }))).map_err(failure)
 }
 
@@ -391,16 +390,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_first_word_of_the_last_message_controls_routing() {
+    fn extract_final_message_after_progress() {
         for marker in ["TODO_BLOCKED", "TODO_CONTINUE"] {
             let last = format!("{marker} details");
             let data =
                 json!({"text":format!("Progress…{last}"), "final_message_start":"Progress…".len()});
             let msg = report(&data).unwrap();
             assert_eq!(msg, last);
-            assert_eq!(control(msg), Some(marker));
-            assert_ne!(control(&format!("{marker}_EXTRA")), Some(marker));
-            assert_ne!(control(&format!("Mention {marker}")), Some(marker));
         }
         assert_eq!(report(&json!({"text":" done "})), Some("done"));
         assert_eq!(
@@ -408,6 +404,5 @@ mod tests {
             Some("")
         );
         assert_eq!(report(&json!({"text":"…","final_message_start":1})), None);
-        assert_eq!(control("TODO_BLOCKED: reason"), Some("TODO_BLOCKED"));
     }
 }

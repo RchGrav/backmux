@@ -170,23 +170,19 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
     let _guard = lock(path)?;
     let id = x["id"].as_i64().unwrap();
     let issue = j.summary(id)?;
-    if !matches!(issue["state"].as_str(), Some("approved" | "in-progress")) || j.blocked(id)? {
-        return Err(invalid("Select an approved, unblocked issue."));
+    let flow = workflow::load(&project.root, &workflow::cwd(r, &project), x)?;
+    if !j.eligible(id, &flow.tracker)? {
+        return Err(invalid("Select an active, routable ticket."));
     }
     let rev = issue["revision"].as_i64().unwrap();
     if j.last(id, rev)?["status"] == "running" {
         return Err(invalid("Recover the interrupted run first."));
     }
     drop(j);
-    let flow = workflow::load(&project.root, &workflow::cwd(r, &project), x)?;
     let workspace = workspace::location(path, &project, id, rev, &flow);
     let plan = plan(r, x)?;
-    if flow.hooks.after_create.is_some()
-        && (x["hooks"] != true || !r.config.allows("run") || !r.config.allows("stop"))
-    {
-        return Err(invalid(
-            "Review the after_create hook and pass --hooks to authorize it.",
-        ));
+    if flow.hooks.after_create.is_some() && (!r.config.allows("run") || !r.config.allows("stop")) {
+        return Err(invalid("This host does not allow workflow jobs."));
     }
     let created = workspace::prepare(&project, &workspace, path, id, rev)?;
     if created {

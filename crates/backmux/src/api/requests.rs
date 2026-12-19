@@ -144,7 +144,7 @@ impl Runner<'_> {
             .config
             .validate(name, args)
             .map_err(|e| failed("invalid_request", &e.to_string()))?;
-        if name == "todo.run" && args["watch"] == true {
+        if name == "todo.run" && args["watch"].as_bool().unwrap_or(args["id"].is_null() && args["all"]!=true) {
             return Err(failed(
                 "invalid_request",
                 "Start a persistent Todo supervisor directly.",

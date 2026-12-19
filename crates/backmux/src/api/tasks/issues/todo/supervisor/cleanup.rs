@@ -91,11 +91,10 @@ fn clean(c: &Context, path: &Path) -> bool {
     let Ok(head) = std::str::from_utf8(&head) else {
         return false;
     };
-    if out(&["symbolic-ref", "-q", "HEAD"]).is_some()
-        || !git(&c.project.root)
-            .args(["merge-base", "--is-ancestor", head.trim(), "HEAD"])
-            .output()
-            .is_ok_and(|r| r.status.success())
+    if !git(&c.project.root)
+        .args(["merge-base", "--is-ancestor", head.trim(), "HEAD"])
+        .output()
+        .is_ok_and(|r| r.status.success())
         || out(&["diff", "--quiet", "HEAD", "--"]).is_none()
     {
         return false;
@@ -139,10 +138,14 @@ fn clean(c: &Context, path: &Path) -> bool {
 pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<()> {
     let paths = {
         let j = open(c.path, false)?;
-        let mut q=j.db.prepare("SELECT w.path,w.issue,w.revision,w.identity,i.state
+        let mut q =
+            j.db.prepare(
+                "SELECT w.path,w.issue,w.revision,w.identity,i.state
             FROM todo_workspaces w JOIN issues i ON i.id=w.issue
-            WHERE w.status IN ('active','preparing') AND i.state IN ('closed','duplicate','wont-fix')
-              AND NOT EXISTS(SELECT 1 FROM todo_runs r WHERE r.issue=i.id AND r.status='running')").map_err(failure)?;
+            WHERE w.status IN ('active','preparing')
+              AND NOT EXISTS(SELECT 1 FROM todo_runs r WHERE r.issue=i.id AND r.status='running')",
+            )
+            .map_err(failure)?;
         let rows = q
             .query_map([], |r| {
                 Ok((

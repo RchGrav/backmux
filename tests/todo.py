@@ -1,4 +1,4 @@
-"""Run a local ACP implementation and review in a disposable Git repository."""
+"""Run the Symphony workflow against Backmux ACP in disposable Git repositories."""
 import json
 import os
 from pathlib import Path
@@ -24,25 +24,31 @@ def api(name, **args):
     return result["data"]
 
 
-def approve(title):
-    issue = api("todo.create", title=title)["issue"]["id"]
-    cli("todo", "investigate", str(issue), "A repeatable example")
-    cli("todo", "propose", str(issue), "Preserve the complete request")
-    cli("todo", "approve", str(issue), "1")
-    return issue
+driver = fake + ["--todo-driver", str(binary)]
 
 
-def test():
+def ticket(title):
+    return api("todo.create", title=title, note="Preserve the complete request")["issue"]["id"]
+
+
+def state(issue, value):
+    cli("todo", "state", str(issue), value)
+
+
+def project_setup():
     subprocess.run(["git", "init", "-q"], check=True)
     subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
                     "commit", "-qm", "initial", "--allow-empty"], check=True)
+
+
+def test():
     assert api("todo.status")["issues"] == []
     result=json.loads(cli("api","todo.run",json.dumps(dict(all=True,command=fake)),ok=False))
     assert result["error"]["code"]=="missing_workflow_file"
     cli("todo", "init")
     cli("todo", "init", ok=False)
-    a = approve("Reproduce the problem")
-    b = approve("Check the fix")
+    a = ticket("Reproduce the problem")
+    b = ticket("Check the fix")
     cli("todo", "block", str(b), str(a))
     assert api("issue.show", id=b)["blocked_by"] == [a]
     issue=api("todo.show", id=b)["normalized"]
@@ -54,13 +60,13 @@ def test():
     assert [r["next_action"] for r in rows] == ["ready", "blocked"], rows
     assert "Reproduce" in cli("todo")
     prompt = api("todo.preview", id=a)["prompt"]
-    assert "Current status: approved" in prompt
+    assert "Current status: Todo" in prompt
     assert "Preserve the complete request" in prompt and "## Codex Workpad" in prompt
     assert "linear_graphql" not in prompt and "Follow-up context" not in prompt
     assert "Follow-up context" in api("todo.preview", id=a, attempt=1)["prompt"]
     assert api("script.run", source="todo.status()['issues'][0]['id']")["value"] == a
     rid = api("request.id")["id"]
-    request = dict(id=rid, method="todo.create", arguments={"title": "Finding"})
+    request = dict(id=rid, method="todo.create", arguments={"title": "Finding", "state": "Backlog", "related": a, "blocked_by": a})
     script = dict(source='request.submit(id=inputs["id"])', inputs={"id": rid},
                   requests=[request], allow=["request.submit"])
     assert api("script.run", **script)["value"]["issue"]["title"] == "Finding"
@@ -105,38 +111,57 @@ def test():
     (checkout / ".other").unlink()
     log = Path.cwd() / "discovery.jsonl"
     prompts = Path.cwd() / "prompts.jsonl"
-    adapter = fake + ["--skills-log", str(log), "--log", str(prompts), "--context-only"]
+    adapter = driver + ["--skills-log", str(log), "--log", str(prompts), "--context-only"]
     print("Monty bundle, deployment, collision and symlink checks passed", flush=True)
-    print("Tracker, approval, dependencies, preview and Monty passed", flush=True)
-    run = api("todo.run", all=True, command=adapter, review_command=adapter, jobs=2, max_attempts=1)
+    follow = api("todo.show", id=3)
+    assert follow["issue"]["state"] == "Backlog" and follow["related"] == [a] and follow["blocked_by"] == [a]
+    run = api("todo.run", all=True, command=adapter, jobs=2, max_attempts=1)
     runs = api("todo.runs")["runs"]
-    assert run["handoff"] == 1 and run["attempts"] == 2
-    first = json.loads(prompts.read_text().splitlines()[0])["prompt"]
-    assert any("Current status: in-progress" in block.get("text", "") for block in first)
-    sessions = [json.loads(line) for line in log.read_text().splitlines()]
-    assert len(sessions) == 2
-    for session in sessions:
-        assert session["cwd"] == str(checkout), session["cwd"]
-        assert len(session["skills"]) == 21
-    impl, review = runs
-    assert impl["role"] == "implementation" and review["role"] == "review"
-    for attempt in runs:
-        assert attempt["tokens"]["context_used"] == 42
-        for key in ("input_tokens", "output_tokens", "total_tokens"):
-            assert attempt["tokens"][key] is None, attempt["tokens"]
-    assert impl["workspace"] == review["workspace"] != os.getcwd()
-    assert impl["execution"]["process"] != review["execution"]["process"]
-    assert impl["session"] and review["session"] and impl["task"] == review["task"]
-    assert api("todo.show", id=a)["issue"]["state"] == "in-progress"
-    assert api("todo.show", id=b)["issue"]["state"] == "approved"
+    assert run["handoff"] == 1 and run["attempts"] == 1, (run, [r["output"] for r in runs])
+    first, second = [json.loads(line)["prompt"] for line in prompts.read_text().splitlines()]
+    assert any("Current status: Todo" in block.get("text", "") for block in first)
+    assert any("continuation turn #2" in block.get("text", "") for block in second)
+    session, = [json.loads(line) for line in log.read_text().splitlines()]
+    assert session["cwd"] == str(checkout) and len(session["skills"]) == 21
+    impl, = runs
+    assert impl["tokens"]["context_used"] == 42
+    for key in ("input_tokens", "output_tokens", "total_tokens"):
+        assert impl["tokens"][key] is None, impl["tokens"]
+    assert impl["output"] == "Submitted for review."
+    events = api("task.activity", task=impl["task"])["events"]
+    assert [e["action"] for e in events] == ["todo.run", "todo.execution", "todo.session", "todo.result"], events
+    for e in events:
+        detail = e["detail"]
+        assert detail["issue_id"] == a and detail["issue_identifier"] == f"BM-{a}"
+        assert detail["execution"] == impl["execution"]
+    assert events[-1]["detail"]["session_id"] == impl["session"]
+    ticket_data = api("todo.show", id=a)
+    assert ticket_data["issue"]["state"] == "Human Review"
+    assert [e["action"] for e in ticket_data["events"]] == ["create","state","comment","edit-comment","attach","state"]
+    original, = ticket_data["comments"]
+    assert original["body"] == "## Codex Workpad\nValidated"
+    assert ticket_data["attachments"][0]["url"].endswith("/pull/1")
+    assert api("todo.show", id=b)["issue"]["state"] == "Todo"
     assert api("todo.run", all=True, command=fake)["attempts"] == 0
+    state(a, "Rework")
+    assert api("todo.run", id=a, command=driver, max_attempts=1)["handoff"] == 1
+    fresh, = api("todo.show", id=a)["comments"]
+    assert fresh["id"] != original["id"]
     assert api("todo.runs", limit=1)["next"] == 1
-    cli("todo", "retry", str(a))
+    state(a, "Merging")
+    assert api("todo.run", id=a, command=driver, max_attempts=1)["handoff"] == 1
+    assert api("todo.show", id=a)["issue"]["state"] == "Done"
+    assert api("todo.show", id=b)["normalized"]["dispatchable"]
+    assert all(r["workspace"] == str(checkout) for r in api("todo.runs", id=a)["runs"])
+    print("Agent-driven workpad, review, rework, simulated landing and task activity passed", flush=True)
+    a = b
     Path("WORKFLOW.md").write_text("Check {{ issue.title }} in a slow turn.")
     run = api("todo.run", id=a, command=fake, timeout_ms=250, max_attempts=1)
     assert run["failed"] == 1, run
     assert "deadline" in api("todo.runs", id=a)["runs"][-1]["output"]
-    assert api("todo.status")["issues"][0]["next_action"] == "failed"
+    failed = api("todo.runs", id=a)["runs"][-1]
+    detail = api("task.activity", task=failed["task"])["events"][-1]["detail"]
+    assert detail["reason"] == failed["output"] and detail["session_id"] == failed["session"]
     cli("todo", "retry", str(a))
     assert api("todo.status")["issues"][0]["next_action"] == "queued"
     cli("todo", "retry", str(a), ok=False)
@@ -160,38 +185,25 @@ def test():
     assert not api("todo.status")["supervisor"]["active"]
     Path("WORKFLOW.md").write_text("{{ issue.unknown }}")
     cli("todo", "preview", str(a), ok=False)
-    print("ACP implementation, independent review, timeout, stop and strict workflow passed")
-    reload_and_reconcile()
-    hooks_and_retry()
-    recovery()
-    conformance()
-    cleanup()
-    terminal_reconcile()
-    continuation_retry()
-    agent_reports()
+    print("ACP timeout, stop and strict workflow passed")
 
 
 def agent_reports():
-    for report, status, turns in [
-        ("TODO_BLOCKED Needs a decision.", "failed", 1),
-        ("TODO_CONTINUE Check again.", "handoff", 2),
-        ("The example contains TODO_CONTINUE.", "handoff", 1),
-        ("TODO_BLOCKEDNESS is a longer word.", "handoff", 1),
-    ]:
-        issue = approve("Check report routing")
-        Path("WORKFLOW.md").write_text("report-test " + report)
+    for report in ["TODO_BLOCKED Needs a decision.", "TODO_CONTINUE Check again.",
+                   "The example contains TODO_CONTINUE.", "TODO_BLOCKEDNESS is a longer word."]:
+        issue = ticket("Check report routing")
+        Path("WORKFLOW.md").write_text("---\nagent: {max_turns: 2}\n---\nreport-test " + report)
         api("todo.run", id=issue, command=fake, max_attempts=1)
         row, = api("todo.runs", id=issue)["runs"]
-        assert row["status"] == status and len(row["steps"]) == turns, row
+        assert row["status"] == "limit" and len(row["steps"]) == 2, row
         assert row["steps"][0]["output"] == report, row["steps"]
-        if turns == 2:
-            assert "continuation turn #2" in row["output"], row
-    print("Todo routed the final agent message after progress updates")
+        assert "continuation turn #2" in row["output"], row
+    print("Final messages exclude progress and never control tracker routing")
 
 
 def reload_and_reconcile():
-    a = approve("Watch first checkout")
-    b = approve("Watch next checkout")
+    a = ticket("Watch first checkout")
+    b = ticket("Watch next checkout")
     workflow = Path("WORKFLOW.md")
     workflow.write_text("---\nhooks:\n  after_run: echo cancelled >> finished\n---\nslow first workflow")
     fifo = Path.cwd() / "watch"
@@ -203,9 +215,9 @@ def reload_and_reconcile():
         try:
             assert select.select([marker], [], [], 10)[0]
             assert b"first workflow" in marker.readline()
-            Path("next.md").write_text("slow second workflow")
+            Path("next.md").write_text("---\npolling: {interval_ms: 100}\n---\nslow second workflow")
             Path("next.md").replace(workflow)
-            cli("todo", "defer", str(a), "hold this change")
+            state(a, "Backlog")
             assert select.select([marker], [], [], 10)[0]
             assert b"second workflow" in marker.readline()
             stopped = api("todo.runs", id=a)["runs"][-1]
@@ -223,11 +235,12 @@ def reload_and_reconcile():
 
 
 def hooks_and_retry():
-    a = approve("Check lifecycle hooks")
-    b = approve("Concurrent second checkout")
+    a = ticket("Check lifecycle hooks")
+    b = ticket("Concurrent second checkout")
     Path("WORKFLOW.md").write_text("""---
 agent:
   max_retry_backoff_ms: 100
+  max_turns: 2
 hooks:
   after_create: echo created >> evidence
   before_run: echo "$BACKMUX_TODO_ROLE" >> evidence
@@ -235,10 +248,9 @@ hooks:
   timeout_ms: 5000
 ---
 continue-test""")
-    cli("todo", "run", str(a), "--command", json.dumps(fake), ok=False)
     run = api("todo.run", all=True, jobs=2, command=fake, hooks=True, max_attempts=1)
     rows = [api("todo.runs", id=i)["runs"][-1] for i in (a, b)]
-    assert run["handoff"] == 2, (run, [(r["output"], r["steps"]) for r in rows])
+    assert run["limit"] == 2, (run, [(r["output"], r["steps"]) for r in rows])
     assert rows[0]["workspace"] != rows[1]["workspace"]
     for row in rows:
         assert "continuation turn #2" in row["output"], row["output"]
@@ -252,12 +264,13 @@ continue-test""")
     Path("WORKFLOW.md").write_text("""---
 agent:
   max_retry_backoff_ms: 100
+  max_turns: 2
 hooks:
   after_create: exit 1
   before_run: exit 4
 ---
 test""")
-    result = api("todo.run", id=a, hooks=True, command=fake)
+    result = api("todo.run", id=a, command=fake, max_attempts=2)
     assert result["attempts"] == 2 and result["failed"] == 1, result
     attempts = api("todo.runs", id=a)["runs"][-2:]
     assert [r["status"] for r in attempts] == ["retry", "failed"]
@@ -268,9 +281,9 @@ test""")
 
 def conformance():
     flow = Path("WORKFLOW.md")
-    id1 = approve("Route by label")
-    id2 = approve("Invalid template data")
-    id3 = approve("Wrong label")
+    id1 = ticket("Route by label")
+    id2 = ticket("Invalid template data")
+    id3 = ticket("Wrong label")
     cli("todo", "labels", str(id1), " Bug ", "TERMINAL", "bug")
     assert api("todo.show", id=id1)["issue"]["labels"] == ["bug", "terminal"]
     api("todo.update", id=id2, action="labels", labels=["bug", "terminal"])
@@ -279,9 +292,9 @@ tracker:
   kind: backmux
   required_labels: [" BUG", Terminal]
   provider: {extension: 42}
-  active_states: [APPROVED, " In-Progress "]
+  active_states: [TODO, " In Progress "]
 agent:
-  max_concurrent_agents_by_state: {" APPROVED ": 1, bad: nope, ignored: 0}
+  max_concurrent_agents_by_state: {" TODO ": 1, bad: nope, ignored: 0}
   max_attempts: 1
 polling:
   interval_ms: 500
@@ -289,20 +302,20 @@ workspace:
   root: $TODO_TEST_WORKSPACES
 acp:
   stall_timeout_ms: 0
-  command: """ + json.dumps(fake + ["--todo-usage"]) + """
+  command: """ + json.dumps(driver + ["--todo-usage"]) + """
 extra_setting: yes
 ---
 {% if issue.title == "Invalid template data" %}{{ issue.unknown }}{% else %}{{ issue.identifier }}{% endif %}""")
     os.environ["TODO_TEST_WORKSPACES"] = str(Path.home() / "custom")
     settings = api("todo.preview", id=id1)["settings"]
-    assert settings["max_concurrent_agents_by_state"] == {"approved": 1}
+    assert settings["max_concurrent_agents_by_state"] == {"todo": 1}
     assert settings["stall_timeout_ms"] == 0
     result = api("todo.run", all=True, hooks=True)
     assert (result["failed"], result["handoff"]) == (1, 1), result
     run, = api("todo.runs", id=id1)["runs"]
     assert Path(run["workspace"]).parent == Path(os.environ["TODO_TEST_WORKSPACES"])
     assert api("todo.runs", id=id3)["runs"] == []
-    cli("todo", "defer", str(id3), "Out of scope")
+    state(id3, "Backlog")
     assert api("todo.runs", id=id2)["runs"][0]["execution"] is None
     status = api("todo.status")
     assert status["agent_totals"]["total_tokens"] == 100, (status["agent_totals"], run["tokens"])
@@ -320,9 +333,9 @@ extra_setting: yes
 
 
 def cleanup():
-    clean_id = approve("Remove clean checkout")
-    changed_id = approve("Keep ignored files")
-    commit_id = approve("Keep detached work")
+    clean_id = ticket("Remove clean checkout")
+    changed_id = ticket("Keep ignored files")
+    commit_id = ticket("Keep detached work")
     Path("WORKFLOW.md").write_text("""---
 hooks:
   before_remove: exit 6
@@ -332,7 +345,7 @@ Check {{ issue.identifier }}""")
     for iid in (clean_id, changed_id, commit_id):
         first = api("todo.deploy", id=iid, hooks=True)
         path = Path(first["workspace"])
-        assert api("todo.run", id=iid, command=fake, hooks=True)["handoff"] == 1
+        assert api("todo.run", id=iid, command=driver, max_attempts=1)["handoff"] == 1
         if iid == clean_id:
             clean_path = path
         elif iid == changed_id:
@@ -342,8 +355,7 @@ Check {{ issue.identifier }}""")
             detached = path
             subprocess.run(["git", "-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.org",
                             "commit", "-qm", "private", "--allow-empty"], check=True)
-        cli("todo", "verify", str(iid), "Checked")
-        cli("todo", "close", str(iid), "Complete")
+        state(iid, "Done")
     assert api("todo.run", all=True, command=fake, hooks=True)["attempts"] == 0
     assert not clean_path.exists() and preserved.read_text() == "preserve a local edit"
     assert detached.exists()
@@ -356,8 +368,8 @@ Check {{ issue.identifier }}""")
 
 
 def terminal_reconcile():
-    id1 = approve("Close in flight")
-    id2 = approve("Defer in flight")
+    id1 = ticket("Close in flight")
+    id2 = ticket("Defer in flight")
     flow = Path("WORKFLOW.md")
     flow.write_text("""---
 hooks:
@@ -365,7 +377,8 @@ hooks:
   before_remove: test -d .agents
 agent:
   max_concurrent_agents_by_state:
-    APPROVED: 1
+    TODO: 1
+polling: {interval_ms: 100}
 ---
 slow reconciliation""")
     fifo = Path.cwd() / "terminal"
@@ -380,10 +393,10 @@ slow reconciliation""")
             current = api("todo.status")
             assert len(current["running"]) == 1
             assert current["running"][0]["issue_identifier"] == f"BM-{id1}"
-            cli("todo", "wont-fix", str(id1), "No longer needed")
+            state(id1, "Cancelled")
             assert select.select([marker], [], [], 10)[0]
             marker.readline()
-            cli("todo", "defer", str(id2), "Wait for evidence")
+            state(id2, "Backlog")
             out, err = proc.communicate(timeout=10)
             assert not proc.returncode and json.loads(out)["data"]["stopped"] == 2, (out, err)
         finally:
@@ -398,10 +411,10 @@ slow reconciliation""")
 
 
 def continuation_retry():
-    iid = approve("Continue in a new session")
+    iid = ticket("Continue in a new session")
     Path("WORKFLOW.md").write_text("---\nagent:\n  max_turns: 1\n  max_attempts: 2\n---\ncontinue-test")
     result = api("todo.run", id=iid, command=fake)
-    assert result["attempts"] == 2 and result["failed"] == 1
+    assert result["attempts"] == 2 and result["limit"] == 1
     first, second = api("todo.runs", id=iid)["runs"]
     assert first["status"] == "continuation"
     assert second["started_ms"] - first["finished_ms"] >= 990
@@ -411,7 +424,7 @@ def continuation_retry():
 
 
 def recovery():
-    a = approve("Recover interrupted attempt")
+    a = ticket("Recover interrupted attempt")
     Path("WORKFLOW.md").write_text("slow")
     fifo = Path.cwd() / "recover"
     os.mkfifo(fifo)
@@ -424,16 +437,21 @@ def recovery():
             proc.kill()
             proc.wait()
     assert api("todo.status")["supervisor"]["recovery_needed"]
-    assert api("todo.run", all=True, command=fake)["attempts"] == 0
-    run, = api("todo.runs", id=a)["runs"]
+    Path("WORKFLOW.md").write_text("Resume {{ issue.identifier }}")
+    assert api("todo.run", all=True, command=driver, max_attempts=1)["handoff"] == 1
+    run, resumed = api("todo.runs", id=a)["runs"]
     assert run["status"] == run["steps"][-1]["status"] == "interrupted"
-    print("Crash recovery stopped the recorded execution without replaying it")
+    assert run["workspace"] == resumed["workspace"]
+    print("Crash recovery stopped the recorded execution and resumed active work")
 
 
 with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
     os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
                       XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
-    project = Path(home) / "project"
-    project.mkdir()
-    os.chdir(project)
-    test()
+    for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
+                 terminal_reconcile, continuation_retry, agent_reports]:
+        project = Path(home) / case.__name__
+        project.mkdir()
+        os.chdir(project)
+        project_setup()
+        case()

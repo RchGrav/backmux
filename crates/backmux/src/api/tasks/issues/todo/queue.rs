@@ -14,143 +14,159 @@ pub(super) struct Claim {
     pub plan: Value,
 }
 pub(super) enum Choice {
-    Start(i64, String, i64),
+    Start(i64, i64),
     Wait(i64),
     Empty,
 }
 
 impl Journal {
     pub(super) fn last(&self, id: i64, rev: i64) -> Result<Value> {
-        self.db.query_row("SELECT run,status,role,attempt,due_ms,task,agent,started_ms,finished_ms FROM todo_runs
+        self.db.query_row("SELECT run,status,role,attempt,due_ms,task,agent,started_ms,finished_ms,owner FROM todo_runs
  WHERE issue=? AND revision=? ORDER BY run DESC LIMIT 1",params![id,rev],|r|Ok(json!({
- "run":r.get::<_,i64>(0)?,"status":r.get::<_,String>(1)?,"role":r.get::<_,String>(2)?,
+ "owner":r.get::<_,String>(9)?,"run":r.get::<_,i64>(0)?,"status":r.get::<_,String>(1)?,"role":r.get::<_,String>(2)?,
  "attempt":r.get::<_,i64>(3)?,"due_ms":r.get::<_,Option<i64>>(4)?,"task":r.get::<_,Option<String>>(5)?,
  "agent":r.get::<_,String>(6)?,"started_ms":r.get::<_,i64>(7)?,"finished_ms":r.get::<_,Option<i64>>(8)?
  }))).optional().map_err(failure).map(Option::unwrap_or_default)
     }
-    pub(super) fn retry(&self, id: i64, who: &Value) -> Result<Value> {
+    pub(super) fn retry(&self, id: i64) -> Result<Value> {
         let issue = self.summary(id)?;
         let last = self.last(id, issue["revision"].as_i64().unwrap())?;
-        if issue["state"] != "in-progress"
-            || last["due_ms"] == 0
-            || !matches!(
-                last["status"].as_str(),
-                Some("failed" | "stopped" | "handoff" | "interrupted")
-            )
+        if !self.ticket(id)? || last.is_null() || last["status"] == "running" || last["due_ms"] == 0
         {
-            return Err(invalid("Retry a finished run on an in-progress issue."));
-        }
-        if self.blocked(id)? {
-            return Err(invalid("Resolve open dependencies first."));
+            return Err(invalid("Select a finished Todo attempt."));
         }
         self.db
             .execute(
                 "UPDATE todo_runs SET due_ms=0 WHERE run=?",
-                [last["run"].as_i64().unwrap()],
+                [last["run"].as_i64()],
             )
             .map_err(failure)?;
-        self.record_issue(
-            "issue.update",
-            &json!({"id":id,"action":"comment","note":"Queued another attempt."}),
-            who,
-            false,
-        )?;
         Ok(json!({"id":id,"queued":true}))
     }
-    pub(super) fn choose(&self, x: &Value, flow: &workflow::Flow, slots: bool) -> Result<Choice> {
-        let mut stmt=self.db.prepare("SELECT id,revision,state FROM issues WHERE state IN ('approved','in-progress')
- AND (?1 IS NULL OR id=?1) ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id").map_err(failure)?;
-        let mut next = None;
+    pub(super) fn choose(
+        &self,
+        x: &Value,
+        flow: &workflow::Flow,
+        slots: bool,
+        owner: &str,
+    ) -> Result<Choice> {
+        let mut stmt=self.db.prepare("SELECT id,revision,state FROM issues i JOIN todo_tickets t ON i.id=t.issue
+ WHERE (?1 IS NULL OR id=?1) ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
+ (SELECT time_ms FROM issue_events e WHERE e.issue=i.id ORDER BY seq LIMIT 1),'BM-'||id").map_err(failure)?;
+        let mut next: Option<i64> = None;
         let mut rows = stmt.query([x["id"].as_i64()]).map_err(failure)?;
         while let Some(row) = rows.next().map_err(failure)? {
-            let (id, rev, state): (i64, i64, String) = (
-                row.get(0).map_err(failure)?,
-                row.get(1).map_err(failure)?,
-                row.get(2).map_err(failure)?,
-            );
-            if self.blocked(id)? || !flow.tracker.routes(self, id, &state)? {
+            let id: i64 = row.get(0).map_err(failure)?;
+            let rev: i64 = row.get(1).map_err(failure)?;
+            let state: String = row.get(2).map_err(failure)?;
+            let last = self.last(id, rev)?;
+            if last["status"] == "running" {
                 continue;
             }
-            let last = self.last(id, rev)?;
-            let mut room = slots;
-            // An approved issue moves to in-progress as part of claiming it.
-            // Account for both the candidate state and the resulting live state.
-            for key in [state.as_str(), "in-progress"] {
-                if let Some(cap) = flow
-                    .limits
-                    .max_concurrent_agents_by_state
-                    .get(key)
-                    .and_then(Value::as_i64)
-                {
-                    let count: i64 = self
-                        .db
-                        .query_row(
-                            "SELECT count(*) FROM todo_runs WHERE status='running'",
-                            [],
-                            |r| r.get(0),
+            let same = last["owner"] == owner;
+            if !flow.tracker.routes(self, id, &state)? {
+                if same && last["due_ms"].is_number() {
+                    self.db
+                        .execute(
+                            "UPDATE todo_runs SET due_ms=NULL WHERE run=?",
+                            [last["run"].as_i64()],
                         )
                         .map_err(failure)?;
-                    room &= count < cap;
+                }
+                if same && last["status"] == "blocked" {
+                    self.db
+                        .execute(
+                            "UPDATE todo_runs SET status='released' WHERE run=?",
+                            [last["run"].as_i64()],
+                        )
+                        .map_err(failure)?;
+                }
+                continue;
+            }
+            let due = last["due_ms"].as_i64().filter(|_| same);
+            if same
+                && due.is_none()
+                && matches!(
+                    last["status"].as_str(),
+                    Some("blocked" | "failed" | "limit")
+                )
+            {
+                continue;
+            }
+            let mut attempt = 0;
+            if let Some(ms) = due {
+                if ms > now() {
+                    next = Some(ms.min(next.unwrap_or(i64::MAX)));
+                    continue;
+                }
+                if ms > 0 {
+                    attempt = if last["status"] == "continuation" {
+                        1
+                    } else {
+                        last["attempt"].as_i64().unwrap() + 1
+                    };
+                    if let Some(n) = self
+                        .db
+                        .query_row(
+                            "SELECT attempt FROM todo_requeues WHERE run=?",
+                            [last["run"].as_i64()],
+                            |r| r.get::<_, i64>(0),
+                        )
+                        .optional()
+                        .map_err(failure)?
+                    {
+                        attempt = n;
+                    }
                 }
             }
-            if room && state == "approved" && last.is_null() {
-                return Ok(Choice::Start(id, "implementation".into(), 1));
-            }
-            let Some(due) = last["due_ms"].as_i64() else {
-                continue;
-            };
-            if due > now() {
-                next = Some(due.min(next.unwrap_or(i64::MAX)));
-                continue;
+            let mut room = slots;
+            if let Some(cap) = flow
+                .limits
+                .max_concurrent_agents_by_state
+                .get(&state.trim().to_lowercase())
+                .and_then(Value::as_i64)
+            {
+                let count:i64=self.db.query_row("SELECT count(*) FROM todo_runs r JOIN issues i ON i.id=r.issue WHERE r.status='running' AND i.state=? COLLATE NOCASE",[&state],|r|r.get(0)).map_err(failure)?;
+                room &= count < cap;
             }
             if !room {
-                if due != 0 {
-                    let later = now() + 1000.min(flow.limits.max_retry_backoff_ms);
+                if due.is_some_and(|ms| ms > 0) {
+                    let run = last["run"].as_i64();
+                    let later = now() + flow.limits.backoff(attempt + 1);
                     self.db
                         .execute(
                             "UPDATE todo_runs SET due_ms=? WHERE run=?",
-                            params![later, last["run"].as_i64()],
+                            params![later, run],
                         )
                         .map_err(failure)?;
                     self.db
                         .execute(
                             "INSERT OR REPLACE INTO todo_waits VALUES(?,?)",
-                            params![last["run"].as_i64(), "no available orchestrator slots"],
+                            params![run, "no available orchestrator slots"],
+                        )
+                        .map_err(failure)?;
+                    self.db
+                        .execute(
+                            "INSERT OR REPLACE INTO todo_requeues VALUES(?,?)",
+                            params![run, attempt + 1],
                         )
                         .map_err(failure)?;
                     next = Some(later.min(next.unwrap_or(i64::MAX)));
                 }
                 continue;
             }
-            let (role, attempt) = match last["status"].as_str() {
-                Some("ready-review") => ("review", 1),
-                Some("continuation") => (
-                    last["role"].as_str().unwrap(),
-                    last["attempt"].as_i64().unwrap() + 1,
-                ),
-                Some("retry") => (
-                    last["role"].as_str().unwrap(),
-                    last["attempt"].as_i64().unwrap() + 1,
-                ),
-                _ if due == 0 => ("implementation", 1),
-                _ => continue,
-            };
-            if role == "review" && x.get("reviewer").is_none() && x.get("review_command").is_none()
-            {
-                continue;
-            }
-            return Ok(Choice::Start(id, role.into(), attempt));
+            return Ok(Choice::Start(id, attempt));
         }
         Ok(next.map(Choice::Wait).unwrap_or(Choice::Empty))
     }
-    pub(super) fn eligible(&self, id: i64, rev: i64) -> Result<bool> {
-        let issue = self.summary(id)?;
-        Ok(issue["state"] == "in-progress" && issue["revision"] == rev && !self.blocked(id)?)
+
+    pub(super) fn eligible(&self, id: i64, tracker: &workflow::Tracker) -> Result<bool> {
+        let item = self.summary(id)?;
+        tracker.routes(self, id, item["state"].as_str().unwrap())
     }
     pub(super) fn claim(
         &self,
         id: i64,
-        role: String,
         attempt: i64,
         ctx: &supervisor::Context,
         flow: &workflow::Flow,
@@ -161,28 +177,20 @@ impl Journal {
         let rev = issue["revision"].as_i64().unwrap();
         let last = self.last(id, rev)?;
         let workspace = workspace::location(ctx.path, ctx.project, id, rev, flow);
-        let review = role == "review";
+        let role = String::from("implementation");
 
         let mut plan = json!({"cwd":workspace});
-        let agent = if let Some(s) = x[if review { "reviewer" } else { "harness" }].as_str() {
+        let agent = if let Some(s) = x["harness"].as_str() {
             plan["harness"] = json!(s);
             s
         } else {
-            let command = &x[if review { "review_command" } else { "command" }];
+            let command = &x["command"];
             plan["command"] = command.clone();
             command[0]
                 .as_str()
                 .ok_or_else(|| invalid("Missing ACP command."))?
         };
-        if issue["state"] == "approved" {
-            self.record_issue(
-                "issue.update",
-                &json!({"id":id,"action":"start","note":format!("Started {role} with {agent}.")}),
-                ctx.actor,
-                false,
-            )?;
-        }
-        let (prompt, render_error) = match flow.render(self, id, &role, attempt - 1) {
+        let (prompt, render_error) = match flow.render(self, id, attempt) {
             Ok(v) => (v["prompt"].as_str().unwrap().to_owned(), None),
             Err(e)
                 if matches!(
@@ -234,7 +242,10 @@ impl Journal {
         actor: &Value,
     ) -> Result<()> {
         let mut detail = json!({"status":status,"due_ms":due});
-        if matches!(status, "failed" | "retry" | "interrupted" | "stopped") {
+        if matches!(
+            status,
+            "failed" | "retry" | "interrupted" | "stopped" | "blocked"
+        ) {
             detail["reason"] = json!(output.chars().take(512).collect::<String>());
         }
         self.run_event(run, actor, "todo.result", detail)?;

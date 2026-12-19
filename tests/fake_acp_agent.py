@@ -238,6 +238,21 @@ for line in sys.stdin:
         if "--context-only" in sys.argv:
             for used in (35, 42):
                 update("usage_update", used=used, size=1000)
+        if "--todo-usage" in sys.argv:
+            for _ in range(2):
+                update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,
+                       totalTokens=100, rateLimits={"remaining": 9})
+        if "--todo-driver" in sys.argv:
+            from todo_driver import advance
+            try:
+                result = advance(sys.argv[sys.argv.index("--todo-driver") + 1], asked)
+            except Exception as exc:
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": repr(exc)}})
+                continue
+            update("agent_message_chunk", messageId="progress", content=text("Working."))
+            update("agent_message_chunk", messageId="final", content=text(result))
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            continue
         if asked.strip().startswith("report-test "):
             # Progress and final answers have different IDs in a Codex turn.
             update("agent_message_chunk", messageId="progress", content=text("Checking evidence."))
@@ -246,10 +261,6 @@ for line in sys.stdin:
                 update("agent_message_chunk", messageId="final", content=text(part))
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
-        if "--todo-usage" in sys.argv:
-            for _ in range(2):
-                update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,
-                       totalTokens=100, rateLimits={"remaining": 9})
         if asked.strip() == "continue-test":
             update("agent_message_chunk", content=text("TODO_CONTINUE one more turn"))
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
