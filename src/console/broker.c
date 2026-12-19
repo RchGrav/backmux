@@ -987,7 +987,7 @@ static void make_msg_id(struct broker *b, const struct pending_msg *m, char out[
 
 /* A root broker serving a process in a user's store (sudo from that user's
  * home) gives the files it creates beside the log the log's owner, so the
- * user can still read them (backmux peek, backmux msg --received). */
+ * user can still read them (backmux screenshot, backmux msg --received). */
 static void own_like_log(const struct broker *b, int fd) {
     struct stat st;
     if (geteuid() == 0 && b->logfd >= 0 && fstat(b->logfd, &st) == 0 && st.st_uid != 0)
@@ -1242,7 +1242,7 @@ static void feed_screen_raw(struct broker *b, const char *buf, size_t n);
 
 /* A program on pipes writes bare "\n": a PTY would have turned it into
  * "\r\n" (onlcr), so the headless screen gets the same - its lines then read
- * as they do on a terminal, and peek and wait work for it too. */
+ * as they do on a terminal, and screenshot and wait work for it too. */
 static void feed_screen(void *context, const char *buf, size_t n) {
     struct broker *b = context;
     if (b->ep.pty) {
@@ -1300,8 +1300,8 @@ static void write_beside_log(const struct broker *b, const char *suffix, const u
     backmux_store_unlock(lock);
 }
 
-/* <id>.screen beside <id>.log: the last screen, for backmux peek after exit;
- * <id>.altscreen: the last full-screen frame, for backmux peek --last-alt. */
+/* <id>.screen beside <id>.log: the last screen, for backmux screenshot after exit;
+ * <id>.altscreen: the last full-screen frame, for backmux screenshot --last-alt. */
 static void write_final_screen(struct broker *b) {
     struct backmux_snapshot snap;
     unsigned char *blob = NULL;

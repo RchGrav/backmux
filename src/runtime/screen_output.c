@@ -1,4 +1,4 @@
-/* Serialize one captured screen for peek and the MCP frame reader. */
+/* Serialize one captured screen for screenshot and the MCP frame reader. */
 #include "backmux/runtime_internal.h"
 #include "backmux/app.h"
 #include "backmux/core.h"

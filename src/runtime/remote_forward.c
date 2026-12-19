@@ -23,7 +23,7 @@ static const struct {
 } verbs[] = {
     {"attach", true},  {"top", true},     {"exec", false},  {"end", false},     {"stop", false},  {"kill", false},
     {"start", false},  {"restart", false}, {"recall", false}, {"info", false},  {"inspect", false}, {"logs", false},
-    {"tail", false},   {"peek", false},   {"send", false},  {"wait", false},    {"ports", false}, {"stats", false},
+    {"tail", false},   {"screenshot", false},   {"send", false},  {"wait", false},    {"ports", false}, {"stats", false},
     {"resize", false}, {"rename", false}, {"save", false},  {"set", false},     {"unset", false}, {"delete", false},
     {"msg", false},
 };

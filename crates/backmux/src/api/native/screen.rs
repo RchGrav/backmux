@@ -49,7 +49,7 @@ impl Runner<'_> {
             wait_result: true,
             ..*self
         };
-        if name == "peek" {
+        if name == "screenshot" {
             return run.observe(&id, x);
         }
         if name == "resize" {
@@ -203,7 +203,7 @@ impl Runner<'_> {
 
     fn observe(&self, id: &str, x: &Value) -> Result<Reply, Reply> {
         let format = x["format"].as_str().unwrap_or("json");
-        let mut args = vec!["peek".into(), id.into()];
+        let mut args = vec!["screenshot".into(), id.into()];
         if x["last_alt"] == true {
             args.push("--last-alt".into())
         }
@@ -230,7 +230,7 @@ impl Runner<'_> {
         let frame = format != "json" && !remote;
         let reader = Runner { frame, ..*self };
         let mut data = if remote && format != "json" {
-            let mut inspect = vec!["peek".into(), id.into(), "--json".into()];
+            let mut inspect = vec!["screenshot".into(), id.into(), "--json".into()];
             if x["last_alt"] == true {
                 inspect.push("--last-alt".into())
             }

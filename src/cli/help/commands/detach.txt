@@ -3,7 +3,7 @@ usage: backmux detach [--name <name>] [options] <program> [<args>...]
 Start a program, detached
 
 Start a terminal process in the background on a pseudoterminal (PTY).
-Use backmux attach <name> for interactive access, or peek, send, and wait
+Use backmux attach <name> for interactive access, or screenshot, send, and wait
 for scripted inspection and control.
 
 Options include --name, -e <key>=<value>, --env-file, --secret ENV=NAME,

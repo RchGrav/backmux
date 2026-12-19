@@ -177,7 +177,7 @@ pub enum CommandAction {
     History { input: String, query: String },
     /// `/rename [name]`: rename the current session.
     Rename { input: String, args: Vec<String> },
-    /// Bare `<target>` command (e.g. `/attach`, `/peek`, `/logs`): open inline target picker.
+    /// Bare `<target>` command (e.g. `/attach`, `/screenshot`, `/logs`): open inline target picker.
     PickTarget { input: String, cmd: String },
 }
 

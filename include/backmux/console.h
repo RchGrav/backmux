@@ -112,8 +112,8 @@ void backmux_run_console_broker(int parent_pipe,
  * travels hex-encoded, so about half of this is usable text. */
 #define BACKMUX_CONSOLE_MAX_REQUEST (1u << 20)
 
-/* One control request to a process's broker (backmux peek/send/wait/resize): the
- * reply (NUL-terminated, malloc'd) begins with a text status line; peek's
+/* One control request to a process's broker (backmux screenshot/send/wait/resize): the
+ * reply (NUL-terminated, malloc'd) begins with a text status line; screenshot's
  * carries an HSNAP3 snapshot after it. -1 with errno on connect/IO failure
  * (EMSGSIZE: longer than BACKMUX_CONSOLE_MAX_REQUEST). */
 int backmux_console_request(const char *sock_path, const char *request, size_t request_len,

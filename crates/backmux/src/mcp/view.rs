@@ -47,7 +47,7 @@ pub(super) fn call(cfg: &Config, args: &Value) -> Result<Value, McpError> {
         }
         run(cfg, &["send", "--mux", "--mouse", action])?;
     }
-    let png = run(cfg, &["peek", "--mux", "--image", "-"])?;
+    let png = run(cfg, &["screenshot", "--mux", "--image", "-"])?;
     if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(McpError::Io("No terminal PNG returned. Check the compositor version.".into()));
     }

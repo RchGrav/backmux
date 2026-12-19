@@ -379,7 +379,7 @@ void chat_attached(struct chat *c, int rows, int cols, int64_t now) {
     c->mouse_on = false;
     chat_terminal_resized(c, rows, cols);
     /* The name is read on every attach, not first when the chat opens, and
-     * the tip is the name alone. Why: it is what msg, peek and attach take,
+     * the tip is the name alone. Why: it is what msg, screenshot and attach take,
      * and whoever starts or rejoins a shell or tool had no way to learn it
      * until they chatted; the command they just typed needs no repeating.
      * -it shows it in a corner banner; with the chat window on, this tip is

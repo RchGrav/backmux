@@ -44,14 +44,14 @@ fail() {
 
 expect() {
   "$BM" wait "$1" --match "$2" --timeout "${3:-10000}" >/dev/null \
-    || fail "$1 never showed '$2':"$'\n'"$("$BM" peek "$1")"
+    || fail "$1 never showed '$2':"$'\n'"$("$BM" screenshot "$1")"
 }
 
 SNAP_FILE="$TMP/last_snap.txt"
 
 snap() {
   local pane="$1" name="$2"
-  "$BM" peek "$pane" >"$SNAP_FILE"
+  "$BM" screenshot "$pane" >"$SNAP_FILE"
   if [ -n "$CAPTURE_DIR" ]; then
     mkdir -p "$CAPTURE_DIR"
     cp "$SNAP_FILE" "$CAPTURE_DIR/${name}.txt"
@@ -177,7 +177,7 @@ PY
 
   # Ctrl-O opens full detailed transcript on alt screen; toggling twice writes zero duplicate lines/frames to primary screen!
   local before_ctrl_o="$TMP/before_ctrl_o_${tag}.txt"
-  "$BM" peek "$pane" >"$before_ctrl_o"
+  "$BM" screenshot "$pane" >"$before_ctrl_o"
   "$BM" send "$pane" -k C-o || fail "send C-o ($tag) failed"
   expect "$pane" 'module_30.c' 5000
   snap "$pane" "${tag}_4b_ctrl_o"
@@ -190,7 +190,7 @@ PY
   "$BM" send "$pane" -k Escape || fail "send Esc close 2 ($tag) failed"
   "$BM" wait "$pane" --idle 250 --timeout 3000 >/dev/null || true
   local after_ctrl_o="$TMP/after_ctrl_o_${tag}.txt"
-  "$BM" peek "$pane" >"$after_ctrl_o"
+  "$BM" screenshot "$pane" >"$after_ctrl_o"
   diff -u "$before_ctrl_o" "$after_ctrl_o" \
     || fail "($tag) Ctrl-O open/close x2 mutated primary screen"
 
@@ -304,7 +304,7 @@ PY
     && fail "($tag) . menu leaked agent command:\n$(cat "$SNAP_FILE")"
   "$BM" send "$pane" -k Escape || fail "send Esc on . menu ($tag) failed"
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
-  "$BM" peek "$pane" | grep -q '^> \.' || fail "($tag) Esc on . menu cleared input"
+  "$BM" screenshot "$pane" | grep -q '^> \.' || fail "($tag) Esc on . menu cleared input"
   "$BM" send "$pane" -k C-u || true
 
   "$BM" send "$pane" '.ps' --enter || fail "send .ps ($tag) failed"

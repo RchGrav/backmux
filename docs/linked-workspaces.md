@@ -113,7 +113,7 @@ Step 3 (linking machines) is partly built:
   remote machines, from a palette of eight (`mux_links_style`).
 - Targets (section 11, rule 2; section 12, rule 7): a command whose target
   is `name@machine` runs on that machine, over its command
-  (`src/runtime/remote_forward.c`), so `backmux peek build@pi` and
+  (`src/runtime/remote_forward.c`), so `backmux screenshot build@pi` and
   `backmux attach build@pi` work. The pane's rename, save, and end use
   `ID@machine`, so they act on that machine. On the machine that was linked, which
   has no command that reaches the other, the command runs over the link
@@ -531,7 +531,7 @@ when they are built.
 1. A process is shown in one terminal at a time, on any machine.
 2. Dragging a terminal to another zone moves it. Attaching a running
    process takes it from wherever it is shown. Both work as they do today.
-3. `peek`, `send`, `msg`, `logs`, and `wait` ask the process's broker
+3. `screenshot`, `send`, `msg`, `logs`, and `wait` ask the process's broker
    without attaching. They never move a process, and any number of them can
    run at once.
 
@@ -559,7 +559,7 @@ when they are built.
    here and detaches it there. The other machine can take it back the same
    way, and can take ours.
 7. **(filled in)** On another machine's rows, the Record Manager offers
-   play, attach, and peek. Changes to a record, such as edit, relaunch,
+   play, attach, and screenshot. Changes to a record, such as edit, relaunch,
    and remove, are made on that machine.
 8. When a process is attached on another machine, its own machine's
    Record Manager shows that machine's host name or IP address, or both.
@@ -658,9 +658,9 @@ when they are built.
    always appears beside the name, because some people cannot tell colors
    apart and a color cannot be typed.
 
-## 12. Chat and peek
+## 12. Chat and screenshot
 
-1. Chat and peek work across linked machines.
+1. Chat and screenshot work across linked machines.
 2. **(filled in)** Agents on another machine appear in chat as
    `name@machine`. A message to one travels over the link to its process's
    broker.
@@ -678,7 +678,7 @@ when they are built.
    linked machines, merged in order of time.
 6. **(filled in)** Moving chat to another terminal carries the unsent
    draft with it. As today, a draft is lost if the terminal fails.
-7. **(filled in)** `peek` and Assist reach a process on another machine as
+7. **(filled in)** `screenshot` and Assist reach a process on another machine as
    `name@machine`.
 8. Linked machines are one person (section 15, question 3): one chat name,
    and one chat window, which moves to the terminal that opens it, on any
@@ -721,7 +721,7 @@ when they are built.
 3. Linking machines: the link between primaries, claims and console
    streams, recordings across machines (with libth's read callbacks),
    the merged Record Manager, names and colors, and
-   chat and peek across machines.
+   chat and screenshot across machines.
 4. `backmux acp`.
 
 ## 15. Questions

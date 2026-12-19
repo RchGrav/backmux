@@ -12,23 +12,23 @@ test_ctrl_click_opens_a_link() {
   # address wraps in a pane half as wide
   start_term lkterm lk 60 20 || return 1
   "$BACKMUX_TEST_BIN" send lkterm -k C-Space -k Enter || return 1
-  for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" peek lkterm | grep -q '│' && break; sleep 0.1; done
+  for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" screenshot lkterm | grep -q '│' && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send lk "see ($url)." --enter || return 1
   "$BACKMUX_TEST_BIN" send lk 'plain words' --enter || return 1
   "$BACKMUX_TEST_BIN" wait lkterm --match 'plain words' --timeout 5000 >/dev/null || return 1
   # Ctrl-click (button 0 with 16) on the row after the one that starts the address
-  row=$("$BACKMUX_TEST_BIN" peek lkterm | grep -n 'see (http' | head -1 | cut -d: -f1)
-  [ -n "$row" ] || { "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
-  line=$("$BACKMUX_TEST_BIN" peek lkterm | sed -n "${row}p")
+  row=$("$BACKMUX_TEST_BIN" screenshot lkterm | grep -n 'see (http' | head -1 | cut -d: -f1)
+  [ -n "$row" ] || { "$BACKMUX_TEST_BIN" screenshot lkterm >&2; return 1; }
+  line=$("$BACKMUX_TEST_BIN" screenshot lkterm | sed -n "${row}p")
   pre=${line%%"see ("*}
   col=$(( ${#pre} + 8 ))
   row=$((row + 1))
   "$BACKMUX_TEST_BIN" send lkterm --text $'\033[<16;'"$col"';'"$row"$'M\033[<16;'"$col"';'"$row"'m' || return 1
   for i in $(seq 1 50); do [ -s "$opened" ] && break; sleep 0.1; done
-  [ "$(cat "$opened" 2>/dev/null)" = "$url" ] || { echo "opened: '$(cat "$opened" 2>/dev/null)', not $url" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  [ "$(cat "$opened" 2>/dev/null)" = "$url" ] || { echo "opened: '$(cat "$opened" 2>/dev/null)', not $url" >&2; "$BACKMUX_TEST_BIN" screenshot lkterm >&2; return 1; }
   # Ctrl-click on plain words opens nothing
-  row=$("$BACKMUX_TEST_BIN" peek lkterm | grep -n 'plain words' | head -1 | cut -d: -f1)
-  line=$("$BACKMUX_TEST_BIN" peek lkterm | sed -n "${row}p")
+  row=$("$BACKMUX_TEST_BIN" screenshot lkterm | grep -n 'plain words' | head -1 | cut -d: -f1)
+  line=$("$BACKMUX_TEST_BIN" screenshot lkterm | sed -n "${row}p")
   pre=${line%%plain*}
   col=$(( ${#pre} + 3 ))
   "$BACKMUX_TEST_BIN" send lkterm --text $'\033[<16;'"$col"';'"$row"$'M\033[<16;'"$col"';'"$row"'m' || return 1
@@ -37,8 +37,8 @@ test_ctrl_click_opens_a_link() {
   # an OSC 8 link opens its address, whatever its text says
   "$BACKMUX_TEST_BIN" send lk --text $'\033]8;;https://example.org/doc?a=1\033\\Click here\033]8;;\033\\ after' --enter || return 1
   "$BACKMUX_TEST_BIN" wait lkterm --match 'Click here after' --timeout 5000 >/dev/null || return 1
-  row=$("$BACKMUX_TEST_BIN" peek lkterm | grep -n 'Click here after' | head -1 | cut -d: -f1)
-  line=$("$BACKMUX_TEST_BIN" peek lkterm | sed -n "${row}p")
+  row=$("$BACKMUX_TEST_BIN" screenshot lkterm | grep -n 'Click here after' | head -1 | cut -d: -f1)
+  line=$("$BACKMUX_TEST_BIN" screenshot lkterm | sed -n "${row}p")
   pre=${line%%Click*}
   col=$(( ${#pre} + 3 ))
   "$BACKMUX_TEST_BIN" send lkterm --text $'\033[<16;'"$col"';'"$row"$'M\033[<16;'"$col"';'"$row"'m' || return 1

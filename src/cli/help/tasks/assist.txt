@@ -5,7 +5,7 @@ backmux help assist - help a person with the app on their screen{!name}
 A person asked for help with an app on their screen. They see it too:{!last_from}
 work in it together and talk in their chat window.
 
-  look:        backmux peek app --image /tmp/app.png --cursor-ring
+  look:        backmux screenshot app --image /tmp/app.png --cursor-ring
   act:         backmux send app -k Down --wait 300
   its source:  backmux info app        (program, arguments, directory)
   tell them:   backmux msg {last_from_raw} "..."

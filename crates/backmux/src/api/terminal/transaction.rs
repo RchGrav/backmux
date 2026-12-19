@@ -142,7 +142,7 @@ impl Runner<'_> {
         });
         let request = match name {
             "step" | "send" => serde_json::from_value(args.clone()).map_err(parse)?,
-            "peek" => Step {
+            "screenshot" => Step {
                 target: token.into(),
                 events: vec![],
                 when: None,
@@ -246,7 +246,7 @@ impl Runner<'_> {
             }
         }
         if request.observe.is_some() {
-            self.authorize_process("peek", target.id.id())?;
+            self.authorize_process("screenshot", target.id.id())?;
         }
         let input = if request.events.is_empty() {
             None

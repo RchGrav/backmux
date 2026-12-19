@@ -50,23 +50,23 @@ draw_frame(tl, tr, "DONE")
 input()
 PY
   "$b" -dt --name dual6 --size 60 16 -- python3 "$script" >/dev/null || return 1
-  "$b" wait dual6 --match 'STATUS: DONE' --timeout 8000 >/dev/null || { "$b" peek dual6 >&2; return 1; }
+  "$b" wait dual6 --match 'STATUS: DONE' --timeout 8000 >/dev/null || { "$b" screenshot dual6 >&2; return 1; }
   "$b" send dual6 --enter || return 1
   "$b" wait dual6 --exit --timeout 5000 >/dev/null || return 1
 
   "$b" -dt --name dual6-view --size 60 17 -- "$BACKMUX_TEST_REAL_BIN" manager play dual6 >/dev/null || return 1
   "$b" wait dual6-view --match PAUSED --timeout 5000 >/dev/null || return 1
   "$b" send dual6-view -k End || return 1
-  "$b" wait dual6-view --regex 'LEFT-010:.*│RGHT-010:' --timeout 5000 >/dev/null || { "$b" peek dual6-view >&2; return 1; }
+  "$b" wait dual6-view --regex 'LEFT-010:.*│RGHT-010:' --timeout 5000 >/dev/null || { "$b" screenshot dual6-view >&2; return 1; }
 
   "$b" send dual6-view --mouse scroll-up,8,4 || return 1
-  "$b" wait dual6-view --regex 'LEFT-007:.*│RGHT-010:' --timeout 5000 >/dev/null || { "$b" peek dual6-view >&2; return 1; }
+  "$b" wait dual6-view --regex 'LEFT-007:.*│RGHT-010:' --timeout 5000 >/dev/null || { "$b" screenshot dual6-view >&2; return 1; }
 
   "$b" send dual6-view --mouse scroll-up,40,4 --mouse scroll-up,40,4 || return 1
-  "$b" wait dual6-view --regex 'LEFT-007:.*│RGHT-004:' --timeout 5000 >/dev/null || { "$b" peek dual6-view >&2; return 1; }
+  "$b" wait dual6-view --regex 'LEFT-007:.*│RGHT-004:' --timeout 5000 >/dev/null || { "$b" screenshot dual6-view >&2; return 1; }
 
-  out_has 'HEADER: Dual Unbracketed Panes' "$b" peek dual6-view || return 1
-  out_has 'STATUS: DONE' "$b" peek dual6-view || return 1
+  out_has 'HEADER: Dual Unbracketed Panes' "$b" screenshot dual6-view || return 1
+  out_has 'STATUS: DONE' "$b" screenshot dual6-view || return 1
   "$b" send dual6-view q || return 1
 }
 
@@ -95,16 +95,16 @@ test_compositor_config_and_transient_fx_rule() {
   # relaunching must NOT turn on compositor capture!
   printf 'record-compositor fx\n' >>"$HOME/.config/backmux/config"
   "$b" -dt --name comp-no-persist --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-no-persist --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-no-persist >&2; return 1; }
+  "$b" wait comp-no-persist --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-no-persist >&2; return 1; }
   if ls "$HOME"/.local/state/backmux/compositor-*.th5 >/dev/null 2>&1; then
     echo "hand-edited record-compositor fx started compositor capture across relaunch!" >&2
     return 1
   fi
   # Cycling Ctrl-Space R in session: Off -> GUI (no effects) -> full + effects (session only) -> off
   "$b" send comp-no-persist -k C-Space R || return 1
-  "$b" wait comp-no-persist --match 'GUI (no effects)' --timeout 5000 >/dev/null || { "$b" peek comp-no-persist >&2; return 1; }
+  "$b" wait comp-no-persist --match 'GUI (no effects)' --timeout 5000 >/dev/null || { "$b" screenshot comp-no-persist >&2; return 1; }
   "$b" send comp-no-persist -k C-Space R || return 1
-  "$b" wait comp-no-persist --match 'full + effects (session only)' --timeout 5000 >/dev/null || { "$b" peek comp-no-persist >&2; return 1; }
+  "$b" wait comp-no-persist --match 'full + effects (session only)' --timeout 5000 >/dev/null || { "$b" screenshot comp-no-persist >&2; return 1; }
   "$b" end comp-no-persist >/dev/null 2>&1 || true
   "$b" wait comp-no-persist --exit --timeout 5000 >/dev/null 2>&1 || true
 
@@ -112,7 +112,7 @@ test_compositor_config_and_transient_fx_rule() {
   rm -f "$HOME"/.local/state/backmux/compositor-*.th5 "$HOME/.config/backmux/config"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" -dt --name comp-relaunch --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-relaunch --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-relaunch >&2; return 1; }
+  "$b" wait comp-relaunch --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-relaunch >&2; return 1; }
   if ls "$HOME"/.local/state/backmux/compositor-*.th5 >/dev/null 2>&1; then
     echo "whole-compositor FX setting persisted across relaunch!" >&2
     return 1
@@ -129,7 +129,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   # simultaneously while a live pane ripple/storm effect plays on the outer screen!
   rm -f "$HOME"/.local/state/backmux/compositor-*.th5
   "$b" -dt --name comp-clean --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-clean --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-clean >&2; return 1; }
+  "$b" wait comp-clean --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-clean >&2; return 1; }
 
   # Open a second split pane (Ctrl-Space Enter) and activate live ripple effect on active pane
   "$b" send comp-clean -k C-Space -k Enter || return 1
@@ -154,7 +154,7 @@ test_compositor_multipane_without_fx_vs_with_fx() {
 
   # Mode A (--record-compositor-fx): Whole compositor WITH effects overlay (session-only)
   "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-fx --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-fx >&2; return 1; }
+  "$b" wait comp-fx --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-fx >&2; return 1; }
   "$b" send comp-fx -k C-Space e --keys "Down Down Down Down Down Down Space" -k Escape || return 1
   "$b" send comp-fx 'echo FX-OVERLAY-ACTIVE' -k Enter || return 1
   "$b" wait comp-fx --match 'FX-OVERLAY-ACTIVE' --timeout 5000 >/dev/null || return 1
@@ -216,7 +216,7 @@ test_compositor_live_stream_and_backchannel() {
   local b="$BACKMUX_TEST_BIN" sock="$HOME/comp.stream.sock"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" -dt --name comp-stream --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell --stream-compositor "$sock" /bin/sh </dev/null >/dev/null || return 1
-  "$b" wait comp-stream --match 'Records' --timeout 8000 >/dev/null || { "$b" peek comp-stream >&2; return 1; }
+  "$b" wait comp-stream --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-stream >&2; return 1; }
 
   if [ -n "${BACKMUX_TEST_SOCKETS_DENIED:-}" ]; then
     [ ! -e "$sock" ] || { echo "Unexpected compositor socket at $sock" >&2; return 1; }

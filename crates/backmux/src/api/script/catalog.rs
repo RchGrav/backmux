@@ -54,7 +54,7 @@ impl Catalog {
                     spec["description"] =
                         json!("Read message history for this managed process across executions.");
                 }
-            } else if name == "peek" {
+            } else if name == "screenshot" {
                 spec["description"] = json!("Read the local process screen as text or JSON.");
             }
             specs.insert(name.into(), spec);

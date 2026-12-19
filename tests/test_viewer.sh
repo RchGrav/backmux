@@ -22,13 +22,13 @@ view() {
   shift 2
   [ -x "$VIEWER_DEMO" ] || { echo "viewer-demo is not built (make viewer-demo)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --size 80 14 --name "$term" -- "$VIEWER_DEMO" "$@" "$file" </dev/null >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait "$term" --match 'backmux logs: demo' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$term" --match 'backmux logs: demo' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot "$term" >&2; return 1; }
 }
 
 # saw TERM TEXT WHY: TEXT (taken literally) is on screen within 5 s, or WHY
 # and the screen.
 saw() {
-  "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 5000 >/dev/null || { echo "$3" >&2; "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 5000 >/dev/null || { echo "$3" >&2; "$BACKMUX_TEST_BIN" screenshot "$1" >&2; return 1; }
 }
 
 # Type to filter, Backspace relaxes it, Space excludes lines like the
@@ -39,17 +39,17 @@ test_viewer_filters_and_excludes() {
   saw vf 'VIEWING EXITED' "the header does not say the process has ended" || return 1
   saw vf 'ok 1 request served' "the first page is not shown" || return 1
   # the header reaches the last column and keeps its last character
-  [ "$("$BACKMUX_TEST_BIN" peek vf | head -1 | awk '{print length($0)}')" = 80 ] || { echo "the header lost a column" >&2; "$BACKMUX_TEST_BIN" peek vf | head -1 >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" screenshot vf | head -1 | awk '{print length($0)}')" = 80 ] || { echo "the header lost a column" >&2; "$BACKMUX_TEST_BIN" screenshot vf | head -1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send vf "pool" || return 1
   saw vf 'filter: pool' "no filter row" || return 1
-  wait_gone vf 'ok 1 request' || { echo "a line that does not match is still shown" >&2; "$BACKMUX_TEST_BIN" peek vf >&2; return 1; }
-  out_has 'ERR 30 database' "$BACKMUX_TEST_BIN" peek vf || { echo "the matching lines are not all shown" >&2; "$BACKMUX_TEST_BIN" peek vf >&2; return 1; }
+  wait_gone vf 'ok 1 request' || { echo "a line that does not match is still shown" >&2; "$BACKMUX_TEST_BIN" screenshot vf >&2; return 1; }
+  out_has 'ERR 30 database' "$BACKMUX_TEST_BIN" screenshot vf || { echo "the matching lines are not all shown" >&2; "$BACKMUX_TEST_BIN" screenshot vf >&2; return 1; }
   "$BACKMUX_TEST_BIN" send vf -k Backspace -k Backspace -k Backspace -k Backspace || return 1
   saw vf 'ok 1 request served' "relaxing the filter did not bring the lines back" || return 1
   # the selection is on the first line, a request: Space excludes its kind
   "$BACKMUX_TEST_BIN" send vf -k Space || return 1
   saw vf 'ERR 30 database' "excluding requests did not leave the errors" || return 1
-  if "$BACKMUX_TEST_BIN" peek vf | grep -q 'request served'; then echo "lines like the excluded one are still shown" >&2; "$BACKMUX_TEST_BIN" peek vf >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot vf | grep -q 'request served'; then echo "lines like the excluded one are still shown" >&2; "$BACKMUX_TEST_BIN" screenshot vf >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send vf -k C-r || return 1
   saw vf 'ok 1 request served' "Ctrl-R did not reset the filters" || return 1
   "$BACKMUX_TEST_BIN" send vf -k Escape || return 1
@@ -69,7 +69,7 @@ test_viewer_help_and_index() {
   wait_gone vh 'Exclude lines like' || { echo "a key did not put the help away" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send vh -k C-l -k C-t || return 1
   "$BACKMUX_TEST_BIN" wait vh --idle 300 --timeout 3000 >/dev/null 2>&1 || true
-  if "$BACKMUX_TEST_BIN" peek vh | grep -q '^\['; then echo "a prefix is shown with no index to take it from" >&2; "$BACKMUX_TEST_BIN" peek vh >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot vh | grep -q '^\['; then echo "a prefix is shown with no index to take it from" >&2; "$BACKMUX_TEST_BIN" screenshot vh >&2; return 1; fi
   "$BACKMUX_TEST_BIN" kill vh >/dev/null 2>&1 || true
   # with an index: line numbers, then the time, then the same in UTC
   view vi "$TEST_ROOT/v.log" --index || return 1
@@ -127,16 +127,16 @@ test_viewer_playback_transport() {
   "$BACKMUX_TEST_BIN" send vp -k Down || return 1
   # A direction key resumes at real time.
   "$BACKMUX_TEST_BIN" send vp . || return 1
-  wait_gone vp 'REPLAY PAUSED' || { echo "Period did not resume playback" >&2; "$BACKMUX_TEST_BIN" peek vp >&2; return 1; }
+  wait_gone vp 'REPLAY PAUSED' || { echo "Period did not resume playback" >&2; "$BACKMUX_TEST_BIN" screenshot vp >&2; return 1; }
   "$BACKMUX_TEST_BIN" send vp . || return 1
   saw vp '▶ 1.57×' "a second . did not speed up to 1.57" || return 1
   # the transport row: a timecode that rolls while playback moves, counting
   # frames 00 to 59
   local a b
-  a=$("$BACKMUX_TEST_BIN" peek vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
+  a=$("$BACKMUX_TEST_BIN" screenshot vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
   "$BACKMUX_TEST_BIN" wait vp --match 'NOT-ON-SCREEN' --timeout 400 >/dev/null 2>&1 || true
-  b=$("$BACKMUX_TEST_BIN" peek vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
-  [ -n "$a" ] && [ "$a" != "$b" ] || { echo "the timecode did not roll: '$a' then '$b'" >&2; "$BACKMUX_TEST_BIN" peek vp >&2; return 1; }
+  b=$("$BACKMUX_TEST_BIN" screenshot vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
+  [ -n "$a" ] && [ "$a" != "$b" ] || { echo "the timecode did not roll: '$a' then '$b'" >&2; "$BACKMUX_TEST_BIN" screenshot vp >&2; return 1; }
   # / puts the timecode over the page in large digits, and takes it away
   "$BACKMUX_TEST_BIN" send vp / || return 1
   saw vp '██████' "/ did not show the large timecode" || return 1
@@ -148,9 +148,9 @@ test_viewer_playback_transport() {
   "$BACKMUX_TEST_BIN" send vp -k Space || return 1
   saw vp 'REPLAY PAUSED' "Space did not stop the second time" || return 1
   # stopped, the timecode stands still
-  a=$("$BACKMUX_TEST_BIN" peek vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
+  a=$("$BACKMUX_TEST_BIN" screenshot vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
   "$BACKMUX_TEST_BIN" wait vp --match 'NOT-ON-SCREEN' --timeout 400 >/dev/null 2>&1 || true
-  b=$("$BACKMUX_TEST_BIN" peek vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
+  b=$("$BACKMUX_TEST_BIN" screenshot vp | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}:[0-5][0-9] ' | head -1)
   [ -n "$a" ] && [ "$a" = "$b" ] || { echo "the timecode moved while stopped: '$a' then '$b'" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send vp , || return 1
   saw vp '◀ 1.00×' "from a stop , did not start backward at real time" || return 1

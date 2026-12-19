@@ -1,5 +1,5 @@
 //! Inline process picker opened when a `<target>` slash command (such as
-//! `/attach`, `/peek`, `/logs`, `/info`, `/end`, `/open`) is run with no
+//! `/attach`, `/screenshot`, `/logs`, `/info`, `/end`, `/open`) is run with no
 //! arguments in `backmux interface`.
 
 use std::process::{Command, Stdio};
@@ -23,7 +23,7 @@ pub enum TargetFilter {
 /// if the command does not take a single interactive process target.
 pub fn target_picker_filter(cmd: &str) -> Option<TargetFilter> {
     match cmd {
-        "attach" | "console" | "peek" | "end" | "stop" | "kill" | "tail" | "top" | "ports" => {
+        "attach" | "console" | "screenshot" | "end" | "stop" | "kill" | "tail" | "top" | "ports" => {
             Some(TargetFilter::Running)
         }
         "start" => Some(TargetFilter::Stopped),

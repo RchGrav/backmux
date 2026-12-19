@@ -48,7 +48,7 @@ html_is_plain() {
 }
 
 text_at() {
-  "$BM" peek "$1" --json | python3 -c '
+  "$BM" screenshot "$1" --json | python3 -c '
 import json, sys
 for row, line in enumerate(json.load(sys.stdin)["lines"]):
     col = line.find(sys.argv[1])
@@ -123,12 +123,12 @@ open_crtrec_in_manager() {
   local name="$1" cols="${2:-100}" rows="${3:-24}"
   "$BM" detach --name "$name" --size "$cols" "$rows" -- "$BM" manager >/dev/null || fail "could not start $name"
   "$BM" wait "$name" --match 'Record Manager' --timeout 5000 >/dev/null || fail "$name manager did not open"
-  if ! "$BM" peek "$name" | grep -q 'crtrec'; then
+  if ! "$BM" screenshot "$name" | grep -q 'crtrec'; then
     "$BM" send "$name" -k Tab || fail "Tab to Ended failed in $name"
   fi
-  "$BM" wait "$name" --match 'crtrec' --timeout 5000 >/dev/null || { "$BM" peek "$name" >&2; fail "crtrec not listed in $name"; }
+  "$BM" wait "$name" --match 'crtrec' --timeout 5000 >/dev/null || { "$BM" screenshot "$name" >&2; fail "crtrec not listed in $name"; }
   "$BM" send "$name" '/' --text crtrec -k Enter || fail "filter crtrec failed in $name"
-  "$BM" wait "$name" --match 'filter crtrec' --timeout 5000 >/dev/null || { "$BM" peek "$name" >&2; fail "filter crtrec did not apply in $name"; }
+  "$BM" wait "$name" --match 'filter crtrec' --timeout 5000 >/dev/null || { "$BM" screenshot "$name" >&2; fail "filter crtrec did not apply in $name"; }
 }
 
 # 5b. Plain shell recording (no screen chunks) carries its terminal width in exported HTML.
@@ -156,8 +156,8 @@ fi
 "$BM" send tui -k Enter || fail "Enter on clip failed"
 "$BM" wait tui --match 'Choose a file type' --timeout 5000 >/dev/null || fail "Choose a file type did not open"
 "$BM" send tui -k Enter || fail "Enter on HTML failed"
-"$BM" wait tui --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui >&2; fail "Save Export did not start with [x] CRT view"; }
-"$BM" peek tui | grep -q 'Up/Down Field  Space Change  Enter Save  Esc Back' || { "$BM" peek tui >&2; fail "Save Export hint did not match edit form"; }
+"$BM" wait tui --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" screenshot tui >&2; fail "Save Export did not start with [x] CRT view"; }
+"$BM" screenshot tui | grep -q 'Up/Down Field  Space Change  Enter Save  Esc Back' || { "$BM" screenshot tui >&2; fail "Save Export hint did not match edit form"; }
 
 if [ "$HAVE_PYTHON3" -eq 1 ]; then
   read -r cx cy < <(text_at tui '[x] CRT view') || fail "could not locate [x] CRT view"
@@ -166,10 +166,10 @@ if [ "$HAVE_PYTHON3" -eq 1 ]; then
   "$BM" send tui --mouse "scroll-up,$((cx + 1)),$cy" || fail "mouse scroll-up failed"
   "$BM" send tui --text "WHEELMARK" || fail "wheel marker failed"
   "$BM" wait tui --match 'WHEELMARK' --timeout 5000 >/dev/null || fail "wheel marker did not render"
-  "$BM" peek tui | grep -q '\[x\] CRT view' || { "$BM" peek tui >&2; fail "wheel-up unexpectedly toggled CRT view"; }
+  "$BM" screenshot tui | grep -q '\[x\] CRT view' || { "$BM" screenshot tui >&2; fail "wheel-up unexpectedly toggled CRT view"; }
   # Button-1 click over [x] CRT view toggles it to [ ] CRT view.
   "$BM" send tui --mouse "click,$((cx + 1)),$cy" || fail "mouse click on checkbox failed"
-  "$BM" wait tui --match '[ ] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui >&2; fail "mouse click did not untick CRT view"; }
+  "$BM" wait tui --match '[ ] CRT view' --timeout 5000 >/dev/null || { "$BM" screenshot tui >&2; fail "mouse click did not untick CRT view"; }
 else
   # Fallback without python3: use Down + Space to untick so the rest of the check runs.
   "$BM" send tui -k Down ' ' || fail "Down + Space failed"
@@ -179,7 +179,7 @@ fi
 
 # Typing a path containing 'c' still edits Filename while Filename is focused.
 "$BM" send tui -k C-u --text "$TEST_ROOT/tui-click-crt.html" -k Enter || fail "typing filename failed"
-"$BM" wait tui --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek tui >&2; fail "tui click export did not complete"; }
+"$BM" wait tui --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" screenshot tui >&2; fail "tui click export did not complete"; }
 html_is_plain "$TEST_ROOT/tui-click-crt.html" || fail "mouse-unticked TUI export still had CRT checked"
 "$BM" send tui -k Enter || fail "dismiss export complete failed"
 "$BM" wait tui --match 'Record Manager' --timeout 5000 >/dev/null || fail "did not return to manager"
@@ -189,13 +189,13 @@ html_is_plain "$TEST_ROOT/tui-click-crt.html" || fail "mouse-unticked TUI export
 "$BM" send tui -k Enter && "$BM" wait tui --match 'Choose a file type' --timeout 5000 >/dev/null || fail "format step failed"
 "$BM" send tui -k Down -k Down -k Enter || fail "select archive failed"
 "$BM" wait tui --match 'Save Export' --timeout 5000 >/dev/null || fail "archive save screen failed"
-if "$BM" peek tui | grep -q 'CRT view'; then
+if "$BM" screenshot tui | grep -q 'CRT view'; then
   fail "archive save screen unexpectedly showed CRT view"
 fi
 "$BM" send tui -k Escape && "$BM" wait tui --match 'Choose a file type' --timeout 5000 >/dev/null || fail "back to format failed"
 "$BM" send tui -k Down -k Enter || fail "select log failed"
 "$BM" wait tui --match 'Save Export' --timeout 5000 >/dev/null || fail "log save screen failed"
-if "$BM" peek tui | grep -q 'CRT view'; then
+if "$BM" screenshot tui | grep -q 'CRT view'; then
   fail "log save screen unexpectedly showed CRT view"
 fi
 "$BM" end tui >/dev/null 2>&1 || true
@@ -210,24 +210,24 @@ open_crtrec_in_manager tui2 100 24
 # Check MP4 inherits export-crt off; c does not toggle it, Space does.
 # MP4 fields: Filename -> Destination -> [ Browse… ] -> [ ] CRT view.
 "$BM" send tui2 -k Down -k Enter || fail "select MP4 failed"
-"$BM" wait tui2 --match '[ ] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui2 >&2; fail "MP4 did not inherit export-crt off"; }
+"$BM" wait tui2 --match '[ ] CRT view' --timeout 5000 >/dev/null || { "$BM" screenshot tui2 >&2; fail "MP4 did not inherit export-crt off"; }
 "$BM" send tui2 -k Down -k Down -k Down c -k Up -k Up -k Up --text "CMARK" || fail "Down + c + marker on MP4 failed"
 "$BM" wait tui2 --match 'CMARK' --timeout 5000 >/dev/null || fail "c marker did not render"
-"$BM" peek tui2 | grep -q '\[ \] CRT view' || { "$BM" peek tui2 >&2; fail "c key unexpectedly toggled MP4 CRT view"; }
+"$BM" screenshot tui2 | grep -q '\[ \] CRT view' || { "$BM" screenshot tui2 >&2; fail "c key unexpectedly toggled MP4 CRT view"; }
 "$BM" send tui2 -k Down -k Down -k Down ' ' || fail "Down + Space on MP4 failed"
-"$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui2 >&2; fail "Space did not tick MP4 CRT view"; }
+"$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" screenshot tui2 >&2; fail "Space did not tick MP4 CRT view"; }
 "$BM" send tui2 -k Escape && "$BM" wait tui2 --match 'Choose a file type' --timeout 5000 >/dev/null || fail "back from MP4 failed"
 
 # Switch to HTML, set filename, Tab to CRT view checkbox, Space toggles, Enter from focused checkbox saves!
 # HTML fields: Filename -> Destination -> Browse -> Speed -> Font -> CRT view (5 Tabs).
 "$BM" send tui2 -k Up -k Enter || fail "select HTML failed"
-"$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui2 >&2; fail "HTML did not keep toggled state"; }
+"$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" screenshot tui2 >&2; fail "HTML did not keep toggled state"; }
 "$BM" send tui2 -k C-u --text "$TEST_ROOT/tui-enter-from-box.html" -k Tab -k Tab -k Tab -k Tab -k Tab ' ' || fail "Tab + Space off failed"
 "$BM" wait tui2 --match '[ ] CRT view' --timeout 5000 >/dev/null || fail "Space did not toggle off"
 "$BM" send tui2 ' ' || fail "Space back on failed"
 "$BM" wait tui2 --match '[x] CRT view' --timeout 5000 >/dev/null || fail "Space did not toggle back on"
 "$BM" send tui2 -k Enter || fail "Enter from focused checkbox failed"
-"$BM" wait tui2 --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek tui2 >&2; fail "Enter from focused checkbox did not save"; }
+"$BM" wait tui2 --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" screenshot tui2 >&2; fail "Enter from focused checkbox did not save"; }
 html_is_crt "$TEST_ROOT/tui-enter-from-box.html" || fail "Space-ticked TUI export did not have CRT checked"
 "$BM" end tui2 >/dev/null 2>&1 || true
 
@@ -235,8 +235,8 @@ html_is_crt "$TEST_ROOT/tui-enter-from-box.html" || fail "Space-ticked TUI expor
 open_crtrec_in_manager tui40 40 16
 "$BM" send tui40 x && "$BM" wait tui40 --match 'Clip' --timeout 5000 >/dev/null || fail "tui40 clip failed"
 "$BM" send tui40 -k Enter && "$BM" wait tui40 --match 'Choose a file type' --timeout 5000 >/dev/null || fail "tui40 format failed"
-"$BM" send tui40 -k Enter && "$BM" wait tui40 --match 'CRT view' --timeout 5000 >/dev/null || { "$BM" peek tui40 >&2; fail "tui40 save screen failed"; }
-"$BM" peek tui40 | grep -q 'Up/Down  Space  Enter  Esc' || { "$BM" peek tui40 >&2; fail "40x16 save screen dropped hint"; }
+"$BM" send tui40 -k Enter && "$BM" wait tui40 --match 'CRT view' --timeout 5000 >/dev/null || { "$BM" screenshot tui40 >&2; fail "tui40 save screen failed"; }
+"$BM" screenshot tui40 | grep -q 'Up/Down  Space  Enter  Esc' || { "$BM" screenshot tui40 >&2; fail "40x16 save screen dropped hint"; }
 "$BM" end tui40 >/dev/null 2>&1 || true
 
 # 9. MP4 with --crt and --no-crt (skip cleanly if ffmpeg with libx264 or python3 is unavailable).

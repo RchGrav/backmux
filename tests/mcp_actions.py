@@ -115,7 +115,7 @@ def screens():
         assert snapshot["format"] == fmt and snapshot["process"] == target
         assert marker in snapshot["text"] and "lines" not in snapshot
         assert ("0|" in snapshot["text"]) == (fmt == "ruler")
-        assert marker in action("peek", target=target, format=fmt)["data"]["text"]
+        assert marker in action("screenshot", target=target, format=fmt)["data"]["text"]
     r = action("step", target=target, events=[{"paste": "once"}], expect="timeout",
                when={"match": "absent", "timeout_ms": 100}, observe={"format": "png"})
     assert r["data"]["delivery"] == "sent" and r["error"]["cli_status"] == 7
@@ -125,13 +125,13 @@ def screens():
     assert not any(t["name"] in ("network", "sandbox", "secret") for t in direct_tools)
     direct_run = direct.request("tools/call", name="run", arguments=dict(argv=["--", "true"]))
     assert not direct_run["result"]["isError"], direct_run
-    direct.tool("peek", argv=[target, "--image", "-"])
+    direct.tool("screenshot", argv=[target, "--image", "-"])
     direct.image()
     direct.close()
     r = action("step", target=target, events=[{"mouse": "click", "row": 0, "col": 0}], expect="error")
     assert r["error"]["cli_status"] == 9 and r["data"]["delivery"] == "undelivered"
     action("resize", target=target, cols=64, rows=18)
-    assert action("peek", target=target)["data"]["cols"] == 64
+    assert action("screenshot", target=target)["data"]["cols"] == 64
     accepted = action("wait", target=target, background=True, expect="accepted")
     assert accepted["cursor"] == "1", accepted
     op = accepted["data"]["id"]
@@ -187,9 +187,9 @@ def screens():
     runs = action("record.runs", target=target)["data"]["runs"]
     assert runs[0]["recording"] == dict(run=1, process=target, start_ns=str(runs[0]["start_ns"]))
     elapsed = int(runs[0]["duration_ns"]) // 1_000_000
-    error = action("recording.peek", target=target, run=1, at_ms=elapsed + 1, expect="error")
+    error = action("recording.screenshot", target=target, run=1, at_ms=elapsed + 1, expect="error")
     assert error["error"]["code"] == "invalid_operand" and error["error"]["message"]
-    action("recording.peek", target=target, run=1, at_ms=0, format="png")
+    action("recording.screenshot", target=target, run=1, at_ms=0, format="png")
     client.image()
 
 

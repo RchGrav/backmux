@@ -79,15 +79,15 @@ test_bus_one_map() {
   for _ in $(seq 1 50); do map=$(mux_map_of "$p1"); [ "$(wc -w <<<"$map")" = 4 ] && break; sleep 0.1; done
   [[ "$map" == "11A:om1 11D:"*" 21A:om2 21D:"* ]] || { echo "the second terminal's panes are not in zone 2 of one map: $map" >&2; return 1; }
   wait_map_of "$p2" "$map" || return 1
-  out_has '┤ om1 ├' "$BACKMUX_TEST_BIN" peek term1 || { echo "the first terminal does not show om1" >&2; return 1; }
-  out_has '┤ om2 ├' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second terminal does not show om2" >&2; return 1; }
+  out_has '┤ om1 ├' "$BACKMUX_TEST_BIN" screenshot term1 || { echo "the first terminal does not show om1" >&2; return 1; }
+  out_has '┤ om2 ├' "$BACKMUX_TEST_BIN" screenshot term2 || { echo "the second terminal does not show om2" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send term2 y || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not get zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'OM1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not get zone 2" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k Escape || return 1
   wait_gone term2 'Window Panel' || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
@@ -98,7 +98,7 @@ test_bus_one_map() {
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 2 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not connect to om2 in zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'OM2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not connect to om2 in zone 2" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -122,8 +122,8 @@ test_bus_swap_across_workspaces() {
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:sw2 "*" 21A:sw1 "* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p1")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the first terminal's map: $(mux_map_of "$p1")" >&2; return 1; }
   [[ "$(mux_map_of "$p2")" == "11A:sw2 "*" 21A:sw1 "* ]] || { echo "the swap is not on the second terminal's map: $(mux_map_of "$p2")" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'SW2-UP' --timeout 5000 >/dev/null || { echo "the first terminal does not show sw2 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match 'SW1-UP' --timeout 5000 >/dev/null || { echo "the second terminal does not show sw1 after the swap" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'SW2-UP' --timeout 5000 >/dev/null || { echo "the first terminal does not show sw2 after the swap" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'SW1-UP' --timeout 5000 >/dev/null || { echo "the second terminal does not show sw1 after the swap" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -152,12 +152,12 @@ test_bus_every_zone_in_use() {
   wait_map_of "$p1" "$full" || return 1
   start_term term2 fz2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
-  p2=$(wait_new_mux "$p1") || { echo "the second terminal wrote no pane list" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match "every zone is in use: this terminal's map is its own" --timeout 5000 >/dev/null || { echo "the second terminal did not say, whole, that every zone is in use" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  p2=$(wait_new_mux "$p1") || { echo "the second terminal wrote no pane list" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match "every zone is in use: this terminal's map is its own" --timeout 5000 >/dev/null || { echo "the second terminal did not say, whole, that every zone is in use" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p2")" == "11A:fz2 11D:"* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p2")" == "11A:fz2 11D:"* ]] || { echo "the second terminal's map is not its own: $(mux_map_of "$p2")" >&2; return 1; }
   [ "$(mux_map_of "$p1")" = "$full" ] || { echo "the first terminal's map changed: $(mux_map_of "$p1")" >&2; return 1; }
-  out_has 'FZ2-UP' "$BACKMUX_TEST_BIN" peek term2 || { echo "the second terminal does not show fz2" >&2; return 1; }
+  out_has 'FZ2-UP' "$BACKMUX_TEST_BIN" screenshot term2 || { echo "the second terminal does not show fz2" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -255,8 +255,8 @@ test_bus_handover_with_three() {
   for _ in $(seq 1 50); do [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] && break; sleep 0.1; done
   [[ "$(mux_map_of "$p2")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the new primary's map: $(mux_map_of "$p2")" >&2; return 1; }
   [[ "$(mux_map_of "$p3")" == *" 21A:th3 "*" 31A:th2 "* ]] || { echo "the swap is not on the third terminal's map: $(mux_map_of "$p3")" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match 'TH3-UP' --timeout 5000 >/dev/null || { echo "the second terminal does not show th3" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term3 --match 'TH2-UP' --timeout 5000 >/dev/null || { echo "the third terminal does not show th2" >&2; "$BACKMUX_TEST_BIN" peek term3 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'TH3-UP' --timeout 5000 >/dev/null || { echo "the second terminal does not show th3" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term3 --match 'TH2-UP' --timeout 5000 >/dev/null || { echo "the third terminal does not show th2" >&2; "$BACKMUX_TEST_BIN" screenshot term3 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 
@@ -380,7 +380,7 @@ PY
   for _ in $(seq 1 50); do grep -q ready "$TEST_ROOT/fake-primary.txt" && break; sleep 0.1; done
   start_term term1 ov1 200 30 || { kill "$fake"; return 1; } # room for the whole notice
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k Enter || { kill "$fake"; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'backmux versions differ' --timeout 5000 >/dev/null || { echo "the terminal did not say another version holds the map" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; kill "$fake"; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'backmux versions differ' --timeout 5000 >/dev/null || { echo "the terminal did not say another version holds the map" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; kill "$fake"; return 1; }
   grep -q '^hello: hello pid=[0-9]* start=[0-9]* v=5$' "$TEST_ROOT/fake-primary.txt" || { echo "the hello did not give the bus version" >&2; cat "$TEST_ROOT/fake-primary.txt" >&2; kill "$fake"; return 1; }
   for _ in $(seq 1 50); do [ "$(mux_slots | wc -w)" = 2 ] && break; sleep 0.1; done
   [[ "$(mux_slots)" == "11A:ov1 11D:"* ]] || { echo "the terminal has no map of its own: $(mux_slots)" >&2; kill "$fake"; return 1; }
@@ -419,8 +419,8 @@ test_bus_two_workspaces_stay_idle() {
   # Ctrl-Space x leaves the second terminal quietly; its panes stay running and term1 stays attached
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k x || return 1
   for _ in $(seq 1 50); do [ "$(mux_pids | wc -l)" = 1 ] && break; sleep 0.1; done
-  [ "$(mux_pids | wc -l)" = 1 ] || { echo "Ctrl-Space x did not leave the second terminal" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term2 | grep -q '^backmux: detached'; then echo "leaving the TUI printed a CLI detach notice" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; fi
+  [ "$(mux_pids | wc -l)" = 1 ] || { echo "Ctrl-Space x did not leave the second terminal" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot term2 | grep -q '^backmux: detached'; then echo "leaving the TUI printed a CLI detach notice" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; fi
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' om2)" = running ] || { echo "om2 did not keep running" >&2; return 1; }
   [ "$("$BACKMUX_TEST_BIN" inspect --format '{{.State.Status}}' om1)" = running ] || { echo "om1 did not keep running" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
@@ -476,7 +476,7 @@ PY
   hz=$(getconf CLK_TCK); used=$(( (after - before) * 100 / (2 * hz) ))
   [ "$used" -lt 20 ] || { echo "the primary used ${used}% of a CPU" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send wz1 'still here' -k Enter >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait term1 --match 'still here' --timeout 5000 >/dev/null || { echo "the primary lost its pane's connection" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'still here' --timeout 5000 >/dev/null || { echo "the primary lost its pane's connection" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
 

@@ -22,7 +22,7 @@ wait_slots() {
 # The last line holding TEXT on a terminal's screen, as "COL ROW": the
 # Window Panel sits at the bottom, under any name bar with the same name.
 screen_pos_last() {
-  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c '
+  "$BACKMUX_TEST_BIN" screenshot "$1" --json | python3 -c '
 import json, sys
 found = None
 for row, line in enumerate(json.load(sys.stdin)["lines"]):
@@ -37,7 +37,7 @@ print(*found)' "$2"
 # The top-left corner of Terminal zones on a terminal's screen, as "COL ROW":
 # the corner under the start of its title bar, which reads "Terminal zones".
 zone_panel_pos() {
-  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c '
+  "$BACKMUX_TEST_BIN" screenshot "$1" --json | python3 -c '
 import json, sys
 lines = json.load(sys.stdin)["lines"]
 for row, line in enumerate(lines[:-1]):
@@ -53,7 +53,7 @@ wait_zone_panel() {
   local i
   for i in $(seq 1 50); do zone_panel_pos "$1" && return 0; sleep 0.1; done
   echo "Terminal zones did not open" >&2
-  "$BACKMUX_TEST_BIN" peek "$1" >&2
+  "$BACKMUX_TEST_BIN" screenshot "$1" >&2
   return 1
 }
 
@@ -96,22 +96,22 @@ test_zone_panel_and_an_empty_zone() {
   wait_mouse term || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   read -r zc zr < <(wait_zone_panel term) || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '┏━━━━━━┱──────┬──────┐' --timeout 5000 >/dev/null || { echo "zone 1 is not in heavy lines" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '┏━━━━━━┱──────┬──────┐' --timeout 5000 >/dev/null || { echo "zone 1 is not in heavy lines" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   read -r x y < <(zone_cell 1 3 "$zc" "$zr")
   "$BACKMUX_TEST_BIN" send term --mouse "click,$x,$y" || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 150 --timeout 3000 || return 1
   [ "$(mux_viewport)" = "0 0" ] || { echo "a click moved the window" >&2; return 1; }
-  zone_panel_pos term >/dev/null || { echo "a click closed Terminal zones" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  zone_panel_pos term >/dev/null || { echo "a click closed Terminal zones" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Right || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "6 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "6 0" ] || { echo "Right did not go to zone 2: $(mux_viewport)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --match '┌──────┲━━━━━━┱──────┐' --timeout 5000 >/dev/null || { echo "Terminal zones closed, or zone 2 is not in heavy lines" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '┌──────┲━━━━━━┱──────┐' --timeout 5000 >/dev/null || { echo "Terminal zones closed, or zone 2 is not in heavy lines" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   [ -z "$(slot_name 21A)" ] || { echo "Right gave the empty zone a terminal: $(mux_slots)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "0 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "0 0" ] || { echo "1 in Terminal zones did not go back to zone 1: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "1 did not open the Window Panel" >&2; return 1; }
-  out_has 'Terminal zones' "$BACKMUX_TEST_BIN" peek term || { echo "1 closed Terminal zones the prefix opened" >&2; return 1; }
+  out_has 'Terminal zones' "$BACKMUX_TEST_BIN" screenshot term || { echo "1 closed Terminal zones the prefix opened" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term t || return 1
   wait_gone term 'Window Panel' || { echo "t did not close the temporary Window Panel" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term w || return 1
@@ -131,29 +131,29 @@ test_windows_panel_drags_a_pane() {
   add_pane term mark-wptwo w2A || return 1
   wait_slots "11A:wpone 12A:wptwo " || return 1
   # The Window Panel goes to a window: the bar has no button for each one.
-  if "$BACKMUX_TEST_BIN" peek term | tail -1 | grep -q ' w[0-9] '; then echo "the bar has window buttons" >&2; "$BACKMUX_TEST_BIN" peek term | tail -1 >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot term | tail -1 | grep -q ' w[0-9] '; then echo "the bar has window buttons" >&2; "$BACKMUX_TEST_BIN" screenshot term | tail -1 >&2; return 1; fi
   wait_mouse term || return 1
-  info=$("$BACKMUX_TEST_BIN" peek term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 1)') || return 1
+  info=$("$BACKMUX_TEST_BIN" screenshot term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 1)') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((info + 6)),29" || return 1
   # wptwo is not on screen (window 2): its name shows only in the panel
   for i in $(seq 1 30); do screen_pos_last term wptwo >/dev/null && break; sleep 0.1; done
-  read -r c r < <(screen_pos_last term wptwo) || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r c r < <(screen_pos_last term wptwo) || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   read -r w1c w1r < <(screen_pos_last term wpone) || return 1
-  [ "$w1r" = "$r" ] && [ "$c" -gt "$w1c" ] || { echo "the Window Panel does not show windows 1 and 2 side by side" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$w1r" = "$r" ] && [ "$c" -gt "$w1c" ] || { echo "the Window Panel does not show windows 1 and 2 side by side" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # wptwo onto quad B of window 1: 8 columns right of quad A's name. wpone
   # fills window 1, so its name is on its third line, under what it runs
   # and an empty line: quad A's top line is 2 rows up.
   "$BACKMUX_TEST_BIN" send term --mouse "press,$c,$r" --mouse "drag,$((w1c + 8)),$((w1r - 2))" --mouse "release,$((w1c + 8)),$((w1r - 2))" || return 1
-  wait_slots "11A:wpone 11B:wptwo " || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  wait_slots "11A:wpone 11B:wptwo " || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # onto the zone map, then zone 5's window 1
-  read -r c r < <(screen_pos_last term wptwo) || { echo "the panel closed after a drag" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r c r < <(screen_pos_last term wptwo) || { echo "the panel closed after a drag" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "press,$c,$r" --mouse "drag,$((info + 9)),29" || return 1
   read -r zc zr < <(wait_zone_panel term) || { echo "dragging onto the zone map did not show the zones" >&2; return 1; }
   read -r x y < <(zone_cell 5 1 "$zc" "$zr")
   "$BACKMUX_TEST_BIN" send term --mouse "drag,$x,$y" --mouse "release,$x,$y" || return 1
-  wait_slots "11A:wpone 51A:wptwo " || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  wait_slots "11A:wpone 51A:wptwo " || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   [ "$(mux_viewport)" = "0 0" ] || return 1
-  out_has 'Window Panel' "$BACKMUX_TEST_BIN" peek term || { echo "the Window Panel closed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has 'Window Panel' "$BACKMUX_TEST_BIN" screenshot term || { echo "the Window Panel closed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end wpone wptwo term >/dev/null 2>&1 || true
 }
 
@@ -168,7 +168,7 @@ test_zone_panel_drop() {
   wait_slots "11A:ma 11B:mb " || return 1
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   read -r zc zr < <(wait_zone_panel term) || return 1
   read -r c r < <(screen_pos_last term mb) || return 1
@@ -188,7 +188,7 @@ test_zone_panel_drop() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,$x,$y" || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel · zone 5' --timeout 5000 || return 1
   [ "$(mux_viewport)" = "6 6" ] || return 1
-  out_has 'Window Panel' "$BACKMUX_TEST_BIN" peek term && zone_panel_pos term >/dev/null || { echo "a panel closed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has 'Window Panel' "$BACKMUX_TEST_BIN" screenshot term && zone_panel_pos term >/dev/null || { echo "a panel closed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ma mb term >/dev/null 2>&1 || true
 }
 
@@ -203,20 +203,20 @@ test_map_panels_float() {
   for i in $(seq 1 50); do [ -n "$(slot_name 11D)" ] && break; sleep 0.1; done
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   read -r c r < <(wait_zone_panel term) || return 1
   read -r wc wr < <(screen_pos_last term 'Window Panel') || { echo "opening Terminal zones closed the Window Panel" >&2; return 1; }
-  [ "$c" = "$((wc + 49))" ] || { echo "Terminal zones is not beside the Window Panel: $c, $wc" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$c" = "$((wc + 49))" ] || { echo "Terminal zones is not beside the Window Panel: $c, $wc" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "press,$((c + 3)),$((r - 1))" --mouse "drag,$((c - 7)),$((r - 6))" --mouse "release,$((c - 7)),$((r - 6))" || return 1
   for i in $(seq 1 30); do [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] && break; sleep 0.1; done
-  [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] || { echo "a drag on the title bar did not move the panel" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] || { echo "a drag on the title bar did not move the panel" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 10)),$((r - 6))" || return 1
   wait_gone term 'Terminal zones' || return 1
-  out_has 'Window Panel' "$BACKMUX_TEST_BIN" peek term || { echo "closing Terminal zones closed the Window Panel" >&2; return 1; }
+  out_has 'Window Panel' "$BACKMUX_TEST_BIN" screenshot term || { echo "closing Terminal zones closed the Window Panel" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k t || return 1
   for i in $(seq 1 30); do [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] && break; sleep 0.1; done
-  [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] || { echo "Terminal zones did not open where it was put" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$(zone_panel_pos term)" = "$((c - 10)) $((r - 5))" ] || { echo "Terminal zones did not open where it was put" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end fa term "$(slot_name 11B)" >/dev/null 2>&1 || true
 }
 
@@ -232,7 +232,7 @@ test_layout_keeps_each_window_setting() {
   "$BACKMUX_TEST_BIN" layout save hv >/dev/null 2>&1 || return 1
   ! grep -q '^wide' "$f" || { echo "a V window was saved as H" >&2; cat "$f" >&2; return 1; }
   wait_mouse term || return 1
-  read -r c r < <(screen_pos term '[|]') || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r c r < <(screen_pos term '[|]') || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[-]' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" layout save hv >/dev/null 2>&1 || return 1
@@ -242,7 +242,7 @@ test_layout_keeps_each_window_setting() {
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[|]' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" layout load hv >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match '[-]' --timeout 5000 >/dev/null || { echo "loading the layout did not bring H back" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '[-]' --timeout 5000 >/dev/null || { echo "loading the layout did not bring H back" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout rm hv >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" end hva hvb term >/dev/null 2>&1 || true
 }
@@ -262,11 +262,11 @@ test_map_zone_fills_before_the_next() {
   s=$(mux_slots)
   w=$(printf '%s' "$s" | tr ' ' '\n' | cut -d: -f1 | tr '\n' ' ')
   [ "$w" = "11A 11B 11C 11D 12A 12B 12C 12D 13A 13D " ] || { echo "ten terminals did not fill each window before the next: $w" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term | grep -q ' ZOOM '; then echo "a new pane was zoomed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot term | grep -q ' ZOOM '; then echo "a new pane was zoomed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^━ .*3D ━ ZOOM ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^━ .*3D ━ ZOOM ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Left || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^━ .*3A ━ ZOOM ' --timeout 5000 >/dev/null || { echo "Ctrl-Space z's zoom did not stay on" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^━ .*3A ━ ZOOM ' --timeout 5000 >/dev/null || { echo "Ctrl-Space z's zoom did not stay on" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   names=$(printf '%s' "$s" | tr ' ' '\n' | sed -n 's/^[0-9][0-9][A-D]://p' | tr '\n' ' ')
   # kill, not end: a shell ignores SIGTERM, and end waits 5 s on each of the ten
   # shellcheck disable=SC2086
@@ -284,14 +284,14 @@ test_bar_direction_button() {
   start_term term v1 180 30 || return 1
   add_pane term mark-v2 || return 1
   [ "$(mux_slots)" = "11A:v1 11D:v2 " ] || { echo "the diagonal split is not at 1D: $(mux_slots)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '[│┃]' --timeout 5000 >/dev/null || { echo "under V two diagonal panes are not side by side" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^[─━] \[|\] [─━] 1A [─━].*[┤┥] v1 [├┝]' "$BACKMUX_TEST_BIN" peek term || { echo "v1's name bar does not show [|]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term | tail -1 | grep -q ' [VH] '; then echo "the bar still has an H/V button" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" wait term --regex '[│┃]' --timeout 5000 >/dev/null || { echo "under V two diagonal panes are not side by side" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^[─━] \[|\] [─━] 1A [─━].*[┤┥] v1 [├┝]' "$BACKMUX_TEST_BIN" screenshot term || { echo "v1's name bar does not show [|]" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot term | tail -1 | grep -q ' [VH] '; then echo "the bar still has an H/V button" >&2; return 1; fi
   wait_mouse term || return 1
-  read -r c r < <(screen_pos term '[|]') || { echo "no [|]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r c r < <(screen_pos term '[|]') || { echo "no [|]" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
-  wait_gone term '│' || { echo "H did not put one pane above the other" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^[─━] \[-\] [─━] 1A [─━]' "$BACKMUX_TEST_BIN" peek term || { echo "the marker does not read [-]" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  wait_gone term '│' || { echo "H did not put one pane above the other" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^[─━] \[-\] [─━] 1A [─━]' "$BACKMUX_TEST_BIN" screenshot term || { echo "the marker does not read [-]" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   check_recording_size || return 1
   "$BACKMUX_TEST_BIN" end v1 v2 term >/dev/null 2>&1 || true
 }
@@ -300,7 +300,7 @@ test_bar_direction_button() {
 # end at the panel's bottom border, the last line with └ (or ┗ ┖ ┕, the
 # view's corner or edge there).
 panel_rows() {
-  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c '
+  "$BACKMUX_TEST_BIN" screenshot "$1" --json | python3 -c '
 import json, sys
 lines = json.load(sys.stdin)["lines"]
 for end in range(len(lines) - 1, 17, -1):
@@ -314,7 +314,7 @@ sys.exit(1)'
 # A click on the left braille map on the bar (the bar is the last ROWS row).
 open_windows_panel() {
   local info
-  info=$("$BACKMUX_TEST_BIN" peek "$1" | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 1)') || return 1
+  info=$("$BACKMUX_TEST_BIN" screenshot "$1" | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 1)') || return 1
   "$BACKMUX_TEST_BIN" send "$1" --mouse "click,$((info + 6)),$(($2 - 1))"
 }
 
@@ -325,7 +325,7 @@ test_panels_close_record_manager() {
   "$BACKMUX_TEST_BIN" detach --name pr -- sh -c 'exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --name pr2 -- sh -c 'exec cat' mark-pr2 >/dev/null || return 1
   start_term term pr 120 30 && add_pane term mark-pr2 w1B && wait_mouse term || return 1
-  map=$("$BACKMUX_TEST_BIN" peek term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 7)') || return 1
+  map=$("$BACKMUX_TEST_BIN" screenshot term | tail -1 | python3 -c 'import sys; print(sys.stdin.read().index(" Info ") + 7)') || return 1
   for target in windows zones chat; do
     "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
     wait_screen term 'Record Manager' || return 1
@@ -334,7 +334,7 @@ test_panels_close_record_manager() {
       zones) "$BACKMUX_TEST_BIN" send term --mouse "click,$((map + 3)),29" ;;
       chat) "$BACKMUX_TEST_BIN" send term -k C-Space -k c ;;
     esac
-    wait_gone term 'Record Manager' || { echo "opening $target did not close the Record Manager" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+    wait_gone term 'Record Manager' || { echo "opening $target did not close the Record Manager" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
     case $target in
       windows) wait_screen term 'Window Panel' ;;
       zones) wait_screen term 'Terminal zones' ;;
@@ -342,7 +342,7 @@ test_panels_close_record_manager() {
     esac || return 1
     "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
     wait_screen term 'Record Manager' || return 1
-    ! out_has 'Window Panel\|Terminal zones' "$BACKMUX_TEST_BIN" peek term || { echo "the Record Manager left a panel open" >&2; return 1; }
+    ! out_has 'Window Panel\|Terminal zones' "$BACKMUX_TEST_BIN" screenshot term || { echo "the Record Manager left a panel open" >&2; return 1; }
     "$BACKMUX_TEST_BIN" send term -k Escape || return 1
     wait_gone term 'Record Manager' || return 1
   done
@@ -364,7 +364,7 @@ test_windows_panel_marks_only_dividing_windows() {
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
   for i in $(seq 1 30); do rows=$(panel_rows term) && break; sleep 0.1; done
-  [ -n "$rows" ] || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ -n "$rows" ] || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   [ "$(grep -o '\[[|-]\]' <<<"$rows" | wc -l)" -eq 1 ] && head -1 <<<"$rows" | grep -q '^┌─\[|\]' ||
     { echo "the panel marks another window than window 1:" >&2; printf '%s\n' "$rows" >&2; return 1; }
   head -1 <<<"$rows" | grep -q '██.....███.....██' && sed -n '7p' <<<"$rows" | grep -q '██.............██' ||
@@ -373,7 +373,7 @@ test_windows_panel_marks_only_dividing_windows() {
   read -r c r < <(screen_pos_last term '[|]') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 1)),$r" || return 1
   for i in $(seq 1 30); do panel_rows term | head -1 | grep -q '^┌─\[-\]' && break; sleep 0.1; done
-  panel_rows term | head -1 | grep -q '^┌─\[-\]' || { echo "a click on [|] in the panel did not switch it" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  panel_rows term | head -1 | grep -q '^┌─\[-\]' || { echo "a click on [|] in the panel did not switch it" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end hm1 hm2 hm3 term >/dev/null 2>&1 || true
 }
 
@@ -398,7 +398,7 @@ test_keys_cross_zones() {
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "4 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "4 0" ] || { echo "Alt-Left did not cross back onto zone 1's window 3: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Up || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'the map ends there' --timeout 5000 >/dev/null || { echo "Alt-Up at the map's edge does not say so" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'the map ends there' --timeout 5000 >/dev/null || { echo "Alt-Up at the map's edge does not say so" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end cza term "$shell" >/dev/null 2>&1 || true
 }
 

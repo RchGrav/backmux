@@ -7,7 +7,7 @@
 
 # The column and row of text $2 on terminal $1's screen.
 text_at() {
-  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c '
+  "$BACKMUX_TEST_BIN" screenshot "$1" --json | python3 -c '
 import json, sys
 for row, line in enumerate(json.load(sys.stdin)["lines"]):
     col = line.find(sys.argv[1])
@@ -30,36 +30,36 @@ test_export_part_of_a_run() {
   wait_ms exp 3500 # a second is written two seconds after it ends
   start_term expterm exp 100 24 || return 1
   "$BACKMUX_TEST_BIN" send expterm -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait expterm --match '1 recorded run' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send expterm x && "$BACKMUX_TEST_BIN" wait expterm --match 'Clip Selection' --timeout 5000 >/dev/null || { echo "x did not open clip selection" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
-  ! out_has 'Trim' "$BACKMUX_TEST_BIN" peek expterm || { echo "the bar still says Trim" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expterm --match '1 recorded run' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expterm x && "$BACKMUX_TEST_BIN" wait expterm --match 'Clip Selection' --timeout 5000 >/dev/null || { echo "x did not open clip selection" >&2; "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
+  ! out_has 'Trim' "$BACKMUX_TEST_BIN" screenshot expterm || { echo "the bar still says Trim" >&2; return 1; }
   read -r tc row < <(text_at expterm '00:00:00:00') || return 1
   x0=$((tc + 12)) x1=99 # the bar: after the timecode, to the last column
   "$BACKMUX_TEST_BIN" send expterm --mouse "click,$((x0 + (x1 - x0) * 3 / 4)),$row" || return 1
   wait_gone expterm 'Clip Selection' || { echo "a press did not hide the Clip Selection window" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm --mouse "press,$((x0 + (x1 - x0) / 8)),$row" --mouse "drag,$((x0 + (x1 - x0) / 4)),$row" --mouse "release,$((x0 + (x1 - x0) / 4)),$row" || return 1
   "$BACKMUX_TEST_BIN" send expterm -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait expterm --regex 'HTML and MP4 use run 1, 00:00:0[0-9]:[0-9]{2} to 00:00:0[0-9]:[0-9]{2}\.' --timeout 5000 >/dev/null || { echo "the file type step does not name the part" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
-  ! out_has 'use run 1, 00:00:00:00 to' "$BACKMUX_TEST_BIN" peek expterm || { echo "the drag near the start did not move the start" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expterm --regex 'HTML and MP4 use run 1, 00:00:0[0-9]:[0-9]{2} to 00:00:0[0-9]:[0-9]{2}\.' --timeout 5000 >/dev/null || { echo "the file type step does not name the part" >&2; "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
+  ! out_has 'use run 1, 00:00:00:00 to' "$BACKMUX_TEST_BIN" screenshot expterm || { echo "the drag near the start did not move the start" >&2; "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k Escape && wait_gone expterm 'Choose a file type' || { echo "Esc did not go back to the clip" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k Enter -k Enter || return 1
   # The suffix follows the name. Reject a missing basename.
-  "$BACKMUX_TEST_BIN" wait expterm --match '.html' --timeout 5000 >/dev/null || { echo "the filename did not show the extension" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expterm --match '.html' --timeout 5000 >/dev/null || { echo "the filename did not show the extension" >&2; "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait expterm --match 'Enter a filename.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send expterm --text part || return 1
-  "$BACKMUX_TEST_BIN" wait expterm --match 'part.html ' --timeout 5000 >/dev/null || { echo "the filename was not edited in place" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expterm --match 'part.html ' --timeout 5000 >/dev/null || { echo "the filename was not edited in place" >&2; "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expterm -k C-u --text "$outdir/part.html" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait expterm --match 'Export complete' --timeout 10000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expterm --match 'Export complete' --timeout 10000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
   # opened from the list: Enter goes back to it
   "$BACKMUX_TEST_BIN" send expterm -k Enter && wait_gone expterm 'Export complete' || return 1
-  out_has 'Export saved' "$BACKMUX_TEST_BIN" peek expterm || { echo "the list is not back after the export" >&2; "$BACKMUX_TEST_BIN" peek expterm >&2; return 1; }
+  out_has 'Export saved' "$BACKMUX_TEST_BIN" screenshot expterm || { echo "the list is not back after the export" >&2; "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" manager export exp html "$outdir/whole.html" 1 || return 1
   [ "$(wc -c <"$outdir/part.html")" -lt "$(wc -c <"$outdir/whole.html")" ] || { echo "the part is not smaller than the whole run" >&2; return 1; }
   # Esc on the bar cancels the export
   "$BACKMUX_TEST_BIN" send expterm x && "$BACKMUX_TEST_BIN" wait expterm --match 'Clip Selection' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send expterm -k Escape && wait_gone expterm 'Clip Selection' || { echo "Esc did not cancel the export" >&2; return 1; }
-  out_has 'Record Manager' "$BACKMUX_TEST_BIN" peek expterm || return 1
+  out_has 'Record Manager' "$BACKMUX_TEST_BIN" screenshot expterm || return 1
   "$BACKMUX_TEST_BIN" end expterm exp >/dev/null 2>&1 || true
 }
 
@@ -72,19 +72,19 @@ test_export_clip_keys() {
   wait_ms expk 3500 # a second is written two seconds after it ends
   start_term expkterm expk 100 24 || return 1
   "$BACKMUX_TEST_BIN" send expkterm -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait expkterm --match '1 recorded run' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expkterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" send expkterm x && "$BACKMUX_TEST_BIN" wait expkterm --match 'Block Adjustment' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expkterm --match '1 recorded run' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot expkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expkterm x && "$BACKMUX_TEST_BIN" wait expkterm --match 'Block Adjustment' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot expkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expkterm -k Space && wait_gone expkterm 'Clip Selection' || { echo "a key did not hide the Clip Selection window" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expkterm '?' && "$BACKMUX_TEST_BIN" wait expkterm --match 'Clip Selection' --timeout 5000 >/dev/null || { echo "? did not show the Clip Selection window" >&2; return 1; }
   # Space chose the end: Up moves it back a block, the start stays
   "$BACKMUX_TEST_BIN" send expkterm -k Up -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait expkterm --match 'HTML and MP4 use run 1, 00:00:00:00 to ' --timeout 5000 >/dev/null || { echo "Up did not move the end" >&2; "$BACKMUX_TEST_BIN" peek expkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expkterm --match 'HTML and MP4 use run 1, 00:00:00:00 to ' --timeout 5000 >/dev/null || { echo "Up did not move the end" >&2; "$BACKMUX_TEST_BIN" screenshot expkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expkterm -k Escape && wait_gone expkterm 'Choose a file type' || return 1
   # Space again: the start, which Down moves forward a block
   "$BACKMUX_TEST_BIN" send expkterm -k Space -k Down -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait expkterm --regex 'HTML and MP4 use run 1, 00:00:0[0-9]:[0-9]{2} to ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek expkterm >&2; return 1; }
-  ! out_has 'use run 1, 00:00:00:00 to' "$BACKMUX_TEST_BIN" peek expkterm || { echo "Down did not move the start" >&2; "$BACKMUX_TEST_BIN" peek expkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait expkterm --regex 'HTML and MP4 use run 1, 00:00:0[0-9]:[0-9]{2} to ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot expkterm >&2; return 1; }
+  ! out_has 'use run 1, 00:00:00:00 to' "$BACKMUX_TEST_BIN" screenshot expkterm || { echo "Down did not move the start" >&2; "$BACKMUX_TEST_BIN" screenshot expkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send expkterm -k Escape && wait_gone expkterm 'Choose a file type' || return 1
-  "$BACKMUX_TEST_BIN" send expkterm -k Escape && "$BACKMUX_TEST_BIN" wait expkterm --match 'Record Manager' --timeout 5000 >/dev/null || { echo "Esc did not cancel the export" >&2; "$BACKMUX_TEST_BIN" peek expkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send expkterm -k Escape && "$BACKMUX_TEST_BIN" wait expkterm --match 'Record Manager' --timeout 5000 >/dev/null || { echo "Esc did not cancel the export" >&2; "$BACKMUX_TEST_BIN" screenshot expkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" end expkterm expk >/dev/null 2>&1 || true
 }

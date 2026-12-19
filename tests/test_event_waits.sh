@@ -116,8 +116,8 @@ print(f"  unknown sender: {reply!r} after {took:.2f} s, {used} switches", file=s
 bad |= not reply.startswith("ok") or not 1.9 <= took < 3 or used > 10
 sys.exit(bad)
 PY
-  out_has "latesend" "$BACKMUX_TEST_BIN" peek msgrcv || { echo "the message did not name its sender" >&2; return 1; }
-  out_has "hello from nobody" "$BACKMUX_TEST_BIN" peek msgrcv || { echo "the unnamed message was not delivered" >&2; return 1; }
+  out_has "latesend" "$BACKMUX_TEST_BIN" screenshot msgrcv || { echo "the message did not name its sender" >&2; return 1; }
+  out_has "hello from nobody" "$BACKMUX_TEST_BIN" screenshot msgrcv || { echo "the unnamed message was not delivered" >&2; return 1; }
 }
 
 # A foreground launch whose program closes its terminal, then ends 1.4 s
@@ -154,9 +154,9 @@ print(f"LATEEND rc={p.wait()} idle={idle}", flush=True)
 time.sleep(60)
 PY
   "$BACKMUX_TEST_BIN" -dt --size 110 12 --name lateattach -- python3 "$TEST_ROOT/lateend.py" "$BACKMUX_TEST_REAL_BIN" "$fifo" </dev/null >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait lateattach --match 'LATEEND rc=' --timeout 15000 || { "$BACKMUX_TEST_BIN" peek lateattach >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lateattach --match 'LATEEND rc=' --timeout 15000 || { "$BACKMUX_TEST_BIN" screenshot lateattach >&2; return 1; }
   local line
-  line=$("$BACKMUX_TEST_BIN" peek lateattach | grep -o 'LATEEND rc=[0-9]* idle=[0-9]*')
+  line=$("$BACKMUX_TEST_BIN" screenshot lateattach | grep -o 'LATEEND rc=[0-9]* idle=[0-9]*')
   echo "  $line" >&2
   "$BACKMUX_TEST_BIN" kill lateattach >/dev/null 2>&1 || true
   case "$line" in

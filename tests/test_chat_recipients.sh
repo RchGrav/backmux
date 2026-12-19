@@ -1,7 +1,7 @@
 # Sourced by test_backmux.sh. All recipients are local test harnesses.
 chat_expect_text() {
   "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 5000 >/dev/null ||
-    { echo "Missing $2 on $1" >&2; "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
+    { echo "Missing $2 on $1" >&2; "$BACKMUX_TEST_BIN" screenshot "$1" >&2; return 1; }
 }
 
 test_chat_recipients() {
@@ -16,7 +16,7 @@ test_chat_recipients() {
   chat_expect_text term 'Select recipient' || return 1
   "$b" send term --text charlie -k Enter --text draft3 -k Tab --text bravo -k Enter || return 1
   chat_expect_text term 'chat -> bravo' || return 1
-  if "$b" peek term | grep -F draft3; then return 1; fi
+  if "$b" screenshot term | grep -F draft3; then return 1; fi
   "$b" send term --text draft2 -k Tab || return 1
   chat_expect_text term '▸ charlie' || return 1
   "$b" send term -k Enter || return 1
@@ -38,7 +38,7 @@ test_chat_recipients() {
   done
   chat_expect_text bravo 'For context only.' || return 1
   chat_expect_text term 'delivered  bravo' || return 1
-  if "$b" peek delta | grep -F 'change the picker'; then return 1; fi
+  if "$b" screenshot delta | grep -F 'change the picker'; then return 1; fi
   local aid
   aid=$("$b" inspect alpha | sed -n 's/^  "id": "\(.*\)",$/\1/p')
   [ -n "$aid" ] || return 1
@@ -46,7 +46,7 @@ test_chat_recipients() {
   chat_expect_text term 'chan-ok' || return 1
   BACKMUX_ID="$aid" "$b" msg :user "direct response" || return 1
   chat_expect_text term '+1 new' || return 1
-  if "$b" peek term | grep -F 'direct response'; then return 1; fi
+  if "$b" screenshot term | grep -F 'direct response'; then return 1; fi
   "$b" send term -k Tab -k Enter || return 1
   chat_expect_text term '> draft2' || return 1
   "$b" send term -k Tab -k Enter || return 1

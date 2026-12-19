@@ -59,7 +59,7 @@ test_msg_sender_shared_program() {
   out=$(serve "$d" 0 "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv one")
   case "$out" in rc=0*) ;; *) echo "msg from the shared program failed: $out" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pa to rcv; reply: backmux msg --as rcv pa "\.\.\."\] one$' --timeout 5000 >/dev/null ||
-    { echo "not sent as pa" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
+    { echo "not sent as pa" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name pb -- python3 -c "$client" "$sock" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pb --match UP --timeout 5000 >/dev/null || return 1
   # two: refused, naming both, even with the first pane's BACKMUX_ID
@@ -70,7 +70,7 @@ test_msg_sender_shared_program() {
   out=$(serve "$d" 2 "BACKMUX_ID=$ida '$BACKMUX_TEST_REAL_BIN' msg --as pb rcv three")
   case "$out" in rc=0*) ;; *) echo "msg --as pb failed: $out" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from pb to rcv; reply: backmux msg --as rcv pb "\.\.\."\] three$' --timeout 5000 >/dev/null ||
-    { echo "not sent as pb" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
+    { echo "not sent as pb" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }
   out=$(serve "$d" 3 "'$BACKMUX_TEST_REAL_BIN' msg --as rcv rcv four")
   case "$out" in rc=1*"is not a pane this command runs for"*) ;; *) echo "msg --as a pane it does not run for was sent: $out" >&2; return 1 ;; esac
   # with no pane claimed (no BACKMUX_ID), nothing is traced: the sender is
@@ -78,7 +78,7 @@ test_msg_sender_shared_program() {
   out=$(serve "$d" 4 "env -u BACKMUX_ID -u BACKMUX_NAME '$BACKMUX_TEST_REAL_BIN' msg rcv five")
   case "$out" in rc=0*) ;; *) echo "msg with no pane claimed failed: $out" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from [a-z0-9_-]+ to rcv; .*\] five$' --timeout 5000 >/dev/null || return 1
-  if "$BACKMUX_TEST_BIN" peek rcv | grep -Eq 'msg from (pa|pb) to rcv; .*five'; then echo "traced with no pane claimed" >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot rcv | grep -Eq 'msg from (pa|pb) to rcv; .*five'; then echo "traced with no pane claimed" >&2; return 1; fi
   touch "$d/stop"
   "$BACKMUX_TEST_BIN" end rcv pa pb >/dev/null 2>&1 || true
 }
@@ -93,7 +93,7 @@ test_msg_sender_inside_a_pane() {
   "$BACKMUX_TEST_BIN" send inner --text "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv2 hi; '$BACKMUX_TEST_REAL_BIN' msg --as rcv2 rcv2 no; exit" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait inner --timeout 5000 >/dev/null 2>&1
   "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; reply: backmux msg --as rcv2 inner "\.\.\."\] hi$' --timeout 5000 >/dev/null ||
-    { echo "not sent as inner" >&2; "$BACKMUX_TEST_BIN" peek rcv2 >&2; return 1; }
+    { echo "not sent as inner" >&2; "$BACKMUX_TEST_BIN" screenshot rcv2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" logs inner | grep -q 'this command runs in inner, not rcv2' || { "$BACKMUX_TEST_BIN" logs inner >&2; return 1; }
   "$BACKMUX_TEST_BIN" end rcv2 >/dev/null 2>&1 || true
 }

@@ -26,7 +26,7 @@ def check(client):
     process = launched["process"]
     try:
         cli("wait", process, "--match", "CHILD ", "--timeout", "5000")
-        child = int(cli("peek", process).split("CHILD ")[1].split()[0])
+        child = int(cli("screenshot", process).split("CHILD ")[1].split()[0])
         native = cli("top", "tree", "-o", "pid=,ppid=")
         parents = dict(tuple(map(int, line.split())) for line in native.splitlines())
         assert parents.get(child) == launched["pid"], (child, parents)

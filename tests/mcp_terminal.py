@@ -47,7 +47,7 @@ def enter(text):
 
 
 def check_png(image, target):
-    raw = subprocess.check_output([binary, "peek", target, "--image", "-", "--scale", "1"], timeout=10)
+    raw = subprocess.check_output([binary, "screenshot", target, "--image", "-", "--scale", "1"], timeout=10)
     assert image == raw, "The native command and application returned different PNGs."
 
 
@@ -57,7 +57,7 @@ def exercise(host):
     target = cli("detach", "--name", name, "--size", "64", "15", "--",
                  sys.executable, str(Path(__file__).resolve()), "fixture", str(received))
     cli("wait", target, "--match", "READY", "--timeout", "5s")
-    assert host.action("peek", target=name)["data"]["output_seq"] == 7
+    assert host.action("screenshot", target=name)["data"]["output_seq"] == 7
     bad = host.action("send", target=name, events=[{"text": "wrong"}, {"key": "Unknown_Key"}], expect="error")
     assert bad["data"]["delivery"] == "undelivered", bad
     invalid = host.action("step", target=name, events=enter("wrong"), when={"regex": "["}, expect="error")
@@ -107,15 +107,15 @@ def exercise(host):
     assert final["condition"] == "match" and final["after_seq"] == done["output_seq"]
     missed = host.action("wait", target=name, expect="error", when={"match": "final marker", "since": final["after_seq"]})
     assert missed["error"]["cli_status"] == 8, missed
-    latest = host.action("peek", target=target, last_alt=True)["data"]
-    assert latest["lines"] == json.loads(cli("peek", target, "--last-alt", "--json"))["lines"]
+    latest = host.action("screenshot", target=target, last_alt=True)["data"]
+    assert latest["lines"] == json.loads(cli("screenshot", target, "--last-alt", "--json"))["lines"]
 
 
 def list_width(host):
     target = cli("detach", "--name", "ledger", "--size", "110", "12", "--", "sh", "-c",
                  '"$1" list sequence; echo list-ready; read -r line', "sh", binary)
     cli("wait", target, "--match", "list-ready", "--timeout", "5s")
-    lines = host.action("peek", target=target)["data"]["lines"]
+    lines = host.action("screenshot", target=target)["data"]["lines"]
     cli("send", target, "--enter")
     cli("wait", target, "--exit", "--timeout", "5s")
     assert lines[0].endswith("NAME") and lines[1].endswith("sequence") and lines[2] == "list-ready", lines
@@ -131,7 +131,7 @@ def soft_wraps(host):
         cli("wait", target, "--match", "NEEDLEword", "--timeout", "5s")
         hit = host.action("wait", target=target, when={"regex": "abc d[e]f", "timeout_ms": 5000})
         assert hit["data"]["condition"] == "match", hit
-        frame = host.action("peek", target=target)["data"]
+        frame = host.action("screenshot", target=target)["data"]
         assert frame["running"] == running and frame["lines"][1:4] == ["LEword", "123456789012345 abc", "def"]
     missed = host.action("wait", target=target, when={"match": "word123"}, expect="error")
     assert missed["error"]["cli_status"] == 8
@@ -144,17 +144,17 @@ def concurrent_captures():
     cli("wait", target, "--match", "READY", "--timeout", "5s")
     host = Client("--broker")
     try:
-        unmasked = host.action("peek", target=target)["data"]
+        unmasked = host.action("screenshot", target=target)["data"]
         assert unmasked["title"] == secret and secret in "".join(unmasked["lines"])
-        prior = subprocess.check_output([binary, "peek", target, "--image", "-", "--scale", "1"], timeout=10)
+        prior = subprocess.check_output([binary, "screenshot", target, "--image", "-", "--scale", "1"], timeout=10)
         cli("secret", "set", "frame-test", input=secret)
-        current = host.action("peek", target=target)["data"]
+        current = host.action("screenshot", target=target)["data"]
         assert secret not in current["title"] and secret not in "".join(current["lines"]), current
         assert current["output_seq"] == unmasked["output_seq"]
         # Concurrent first PNG renders in this host also initialize the checksum table.
-        handles = [host.action("peek", target=target, format="png", scale=1, background=True,
+        handles = [host.action("screenshot", target=target, format="png", scale=1, background=True,
                                expect="accepted")["data"]["id"] for _ in range(8)]
-        reference = subprocess.check_output([binary, "peek", target, "--image", "-", "--scale", "1"], timeout=10)
+        reference = subprocess.check_output([binary, "screenshot", target, "--image", "-", "--scale", "1"], timeout=10)
         assert reference != prior
         for handle in handles:
             result = host.follow(handle)

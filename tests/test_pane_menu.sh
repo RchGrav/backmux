@@ -9,9 +9,9 @@
 # A right click on NAME in the Window Panel, then until its menu shows.
 pane_menu() {
   local c r
-  read -r c r < <(screen_pos_last "$1" "$2") || { echo "$2 is not in the Window Panel" >&2; "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
+  read -r c r < <(screen_pos_last "$1" "$2") || { echo "$2 is not in the Window Panel" >&2; "$BACKMUX_TEST_BIN" screenshot "$1" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send "$1" --mouse "click,$c,$r,3" || return 1
-  "$BACKMUX_TEST_BIN" wait "$1" --match '│ Detach' --timeout 5000 >/dev/null || { echo "no menu for $2" >&2; "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$1" --match '│ Detach' --timeout 5000 >/dev/null || { echo "no menu for $2" >&2; "$BACKMUX_TEST_BIN" screenshot "$1" >&2; return 1; }
 }
 
 # A double click opens the Window Panel without moving the window.
@@ -29,10 +29,10 @@ test_zone_panel_double_click() {
   sleep 0.6
   "$BACKMUX_TEST_BIN" send term --mouse "click,$x,$y" || return 1
   sleep 0.5
-  ! out_has 'Window Panel' "$BACKMUX_TEST_BIN" peek term || { echo "two slow clicks opened the Window Panel" >&2; return 1; }
+  ! out_has 'Window Panel' "$BACKMUX_TEST_BIN" screenshot term || { echo "two slow clicks opened the Window Panel" >&2; return 1; }
   read -r x y < <(zone_cell 1 2 "$zc" "$zr")
   "$BACKMUX_TEST_BIN" send term --mouse "click,$x,$y" --mouse "click,$x,$y" || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "a double click did not open the Window Panel" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || { echo "a double click did not open the Window Panel" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   [ "$(mux_viewport)" = "0 0" ] || { echo "double click moved the window" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --idle 150 --timeout 5000 || return 1
@@ -62,23 +62,23 @@ test_windows_panel_menu() {
   pane_menu term pmb || return 1
   read -r c r < <(screen_pos term '│ Zoom') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 3)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait term --match ' ZOOM ' --timeout 5000 >/dev/null || { echo "Zoom did not zoom" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match ' ZOOM ' --timeout 5000 >/dev/null || { echo "Zoom did not zoom" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   pane_menu term pmb || return 1
-  out_has '│ Zoom off' "$BACKMUX_TEST_BIN" peek term || { echo "no Zoom off on the zoomed pane" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '│ Zoom off' "$BACKMUX_TEST_BIN" screenshot term || { echo "no Zoom off on the zoomed pane" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   wait_gone term ' ZOOM ' || return 1
   # Info: the Record Manager, on pmb's row; Edit: its form
   pane_menu term pmb || return 1
   "$BACKMUX_TEST_BIN" send term i || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { echo "Info did not open the Record Manager" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex 'pmb.*PMB|mark-pmb' --timeout 5000 >/dev/null || { echo "the Record Manager is not on pmb" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { echo "Info did not open the Record Manager" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'pmb.*PMB|mark-pmb' --timeout 5000 >/dev/null || { echo "the Record Manager is not on pmb" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Window Panel' --timeout 5000 >/dev/null || return 1
   pane_menu term pmb || return 1
   "$BACKMUX_TEST_BIN" send term e || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Working folder' --timeout 5000 >/dev/null || { echo "Edit did not open the form" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --match 'mark-pmb' --timeout 5000 >/dev/null || { echo "the form is not pmb's" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Working folder' --timeout 5000 >/dev/null || { echo "Edit did not open the form" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'mark-pmb' --timeout 5000 >/dev/null || { echo "the form is not pmb's" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
@@ -87,7 +87,7 @@ test_windows_panel_menu() {
   # Save: the name is asked on pmb's name bar
   pane_menu term pmb || return 1
   "$BACKMUX_TEST_BIN" send term s || return 1
-  "$BACKMUX_TEST_BIN" wait term --match ' Save as ' --timeout 5000 >/dev/null || { echo "Save did not ask for a name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match ' Save as ' --timeout 5000 >/dev/null || { echo "Save did not ask for a name" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term ' Save as ' || return 1
   # Kill: pmc leaves and is killed at once; Detach: pmb leaves and runs on

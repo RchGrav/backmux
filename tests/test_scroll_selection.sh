@@ -18,7 +18,7 @@ CLIP
 chmod +x "$root/bin/xclip"
 cp "$root/bin/xclip" "$root/bin/pbcopy"
 send() { "$bm" send host "$@"; }
-see() { "$bm" wait host --regex "$1" --timeout 5000 || { "$bm" peek host --ruler; exit 1; }; }
+see() { "$bm" wait host --regex "$1" --timeout 5000 || { "$bm" screenshot host --ruler; exit 1; }; }
 check() {
     python3 - "$root/clip" "$1" "$2" <<'PY'
 import signal, sys

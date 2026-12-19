@@ -255,7 +255,7 @@ def terminal(host):
 before = process.observe(target=inputs["target"])
 sent = request.submit(id=inputs["id"])
 delivery = request.read(id=inputs["id"])["result"]
-screen = peek(target=inputs["target"], format="text")
+screen = screenshot(target=inputs["target"], format="text")
 [before["execution"], sent["delivery"], delivery["data"]["delivery"], screen["text"]]
 """
     paused = local("script.run", source=code, pause_after_requests="request.read",
@@ -265,7 +265,7 @@ screen = peek(target=inputs["target"], format="text")
         resumed = local("script.resume", checkpoint=paused["checkpoint"])
         original, sent, recovered, screen = resumed["value"]
         assert original == execution and sent == recovered == "sent"
-        assert screen == host.action("peek", target=target, format="text")["data"]["text"]
+        assert screen == host.action("screenshot", target=target, format="text")["data"]["text"]
         assert "primary frame" in screen and log.read_bytes() == b"first\rsecond\rswitch\r"
     local("script.discard", checkpoint=paused["checkpoint"])
     # Lose the submitting host after delivery but before the wait completes.

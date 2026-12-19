@@ -25,7 +25,7 @@ attached launch is forwarded to its program. `-d` selects a detached launch.
   available through the attach client. Otherwise the launch streams output.
   The foreground command returns the program's exit status when it exits.
 - **Detached terminal (`detach`, `-dt`):** start a PTY process and print its
-  Backmux ID. `attach`, `peek`, and `send` can access it later.
+  Backmux ID. `attach`, `screenshot`, and `send` can access it later.
 - **Pipe-input process (`-i` without `-t`):** a broker owns the program's
   input pipe. Interactive input is line-edited; Ctrl-D on an empty line
   closes input. Piped input is streamed and its EOF closes program input.
@@ -162,7 +162,7 @@ Every failure after the reservation goes through `launch_undo`. It SIGKILLs the 
 ## Logs and following
 
 A plain process (no `-t`, no `-i`) has stdin on `/dev/null`, and its stdout and stderr go straight into `<id>.log`, with no copying process in between. With `-t`, the broker copies PTY output into the same log while also feeding its screen. With `-i`, the program's stdin is a pipe the broker holds and its output a pipe the broker copies into the log and the screen (with `\n` read as `\r\n`, as a PTY would), so console-backed processes support screen commands as well as log access.
-Plain processes have logs and exit waits, but no screen for `peek` or
+Plain processes have logs and exit waits, but no screen for `screenshot` or
 screen-based wait conditions.
 
 The launcher restores the default SIGINT and SIGQUIT dispositions before

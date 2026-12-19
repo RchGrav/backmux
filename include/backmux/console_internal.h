@@ -68,7 +68,7 @@ int backmux_console_emit_output(int fd, bool framed, unsigned stream, const char
 int backmux_console_replay_output(int fd, bool framed, const char *path, off_t start);
 void backmux_console_copy_external(int tty_fd, const char *data, size_t len);
 
-/* Control clients (backmux peek/send/wait/resize) open with this magic, then
+/* Control clients (backmux screenshot/send/wait/resize) open with this magic, then
  * send one be32-length-prefixed text request; the broker answers with one
  * be32-length-prefixed reply ("ok ...\n" | "error ...\n" | "timeout ...\n",
  * optionally followed by a binary body) and closes. Requests:

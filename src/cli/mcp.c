@@ -210,7 +210,7 @@ static int run(const char *self, char **argv, const char *in, size_t in_len, int
         dup2(in ? pi[0] : null, STDIN_FILENO);
         dup2(po[1], STDOUT_FILENO);
         dup2(pe[1], STDERR_FILENO);
-        if (!strcmp(argv[1], "peek")) setenv("BACKMUX_MCP_PEEK", "1", 1);
+        if (!strcmp(argv[1], "screenshot")) setenv("BACKMUX_MCP_PEEK", "1", 1);
         if (!strcmp(argv[1], "remote") && argv[2] && !strcmp(argv[2], "agent-auth"))
             setenv("BACKMUX_MCP_AUTH", "1", 1);
         execv(self, argv);
@@ -336,7 +336,7 @@ static void call_tool(const char *id, const char *params, const char *self) {
     FILE *f = open_memstream(&body, &n);
     if (f) {
         fputs("\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"", f);
-        bool png = !strcmp(name, "peek") && out.len >= 8 && !memcmp(out.buf, "\x89PNG\r\n\x1a\n", 8);
+        bool png = !strcmp(name, "screenshot") && out.len >= 8 && !memcmp(out.buf, "\x89PNG\r\n\x1a\n", 8);
         if (out.len && !png) put_text(f, out.buf, out.len);
         if (out.cut) fputs("\\n[output cut at 1 MiB]", f);
         if (err.len) fputs(out.len ? "\\nstderr:\\n" : "stderr:\\n", f), put_text(f, err.buf, err.len);

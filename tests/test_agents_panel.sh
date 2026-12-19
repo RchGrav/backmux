@@ -37,7 +37,7 @@ chmod +x "$tmp/bin/agy"
 export PATH="$tmp/bin:$PATH"
 expect() {
     "$bm" wait "${2:-host}" --match "$1" --timeout 6000 >/dev/null || {
-        "$bm" peek "${2:-host}" --ruler >&2
+        "$bm" screenshot "${2:-host}" --ruler >&2
         exit 1
     }
 }

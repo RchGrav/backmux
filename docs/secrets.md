@@ -4,7 +4,7 @@
 
 Status: implemented (2026-12-09). Backmux includes the encrypted user vault,
 `backmux secret` CLI, `--secret ENV=NAME` launch injection, and output masking
-across `peek`, `logs`, and the ACP/MCP brokers.
+across `screenshot`, `logs`, and the ACP/MCP brokers.
 
 This page describes how Backmux keeps secrets, such as API keys and sign-in
 tokens, and gives them to the programs that use them.
@@ -150,8 +150,8 @@ tokens, and gives them to the programs that use them.
    - persisted screen snapshots (`<id>.screen`, `<id>.altscreen`),
    - console message history (`<id>.msgs`).
    Backmux also masks active vault secrets on read or in transit in:
-   - plain `peek` text, with a named mask for matching values,
-   - `peek --image`, `--json` and `--ruler` output, with an asterisk in each matching screen cell,
+   - plain `screenshot` text, with a named mask for matching values,
+   - `screenshot --image`, `--json` and `--ruler` output, with an asterisk in each matching screen cell,
    - `logs` output (streaming across consecutive log records),
    - ACP broker agent stdout, stderr, event logs (`logs/<id>.acp.<N>`), and
      `.msgs` history,
@@ -168,7 +168,7 @@ tokens, and gives them to the programs that use them.
    rather than soft-wrapping), or values that have scrolled partly off screen.
    What each view shows:
    - Foreground `run` (without `-i` or `-t`), `logs`, `logs -f`,
-     `backmux --tail`, and `peek` show masked output; held prefix bytes appear
+     `backmux --tail`, and `screenshot` show masked output; held prefix bytes appear
      once the next bytes arrive. A stream ending with the first 4 or more
      bytes of a secret shows its `[secret:NAME]` label (for example,
      output ending in `"https"` against a URL secret becomes the label), while
@@ -185,7 +185,7 @@ tokens, and gives them to the programs that use them.
    limit closes an old pipe, background children still holding those pipes open
    receive `SIGPIPE` on their next write (or `EPIPE` if `SIGPIPE` is ignored).
    If Backmux cannot read an existing vault, it refuses image, JSON, ruler and MCP screen captures.
-   For processes launched with `--secret`, Backmux also refuses plain `peek` and `logs` output.
+   For processes launched with `--secret`, Backmux also refuses plain `screenshot` and `logs` output.
    For other processes, a plain text read can print a warning and return unmasked output.
 2. Masking limits: matching is exact-byte only. Secrets shorter than 8 bytes
    are not masked (to avoid garbling normal output). A value split across two

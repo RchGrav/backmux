@@ -358,7 +358,7 @@ try:
     run_bm(env_g, "config", "set", "chat-name", "alice")
     run_bm(env_g, "remote", "add", "here", "--", "sh", "-c")
     run_bm(env_g, "detach", "--size", "100", "24", "--name", "term1", "--", bm, "shell", "--name", "sh1", "/bin/sh")
-    assert wait_for(lambda: "Records" in run_bm(env_g, "peek", "term1", check=False).stdout)
+    assert wait_for(lambda: "Records" in run_bm(env_g, "screenshot", "term1", check=False).stdout)
     assert wait_for(lambda: os.path.exists(bus_sock(h_g)))
     opened_g = os.path.join(h_g, "opened.txt")
     url_g = f"https://claude.ai/oauth?redirect_uri=http%3A%2F%2F127.0.0.1%3A{pick_port()}%2Fcb"
@@ -366,9 +366,9 @@ try:
                               env=dict(env_g, BACKMUX_TEST_OPENED=opened_g, BACKMUX_TEST_APPROVAL_TIMEOUT_MS="1200"),
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
-        assert wait_for(lambda: "[Authorize]" in run_bm(env_g, "peek", "term1", check=False).stdout)
+        assert wait_for(lambda: "[Authorize]" in run_bm(env_g, "screenshot", "term1", check=False).stdout)
         run_bm(env_g, "send", "term1", "-k", "C-Space", "a")
-        screen = run_bm(env_g, "peek", "term1").stdout
+        screen = run_bm(env_g, "screenshot", "term1").stdout
         for label in ("[Authorize]", "[Deny]"):
             for r_i, ln in enumerate(screen.splitlines()):
                 c_i = ln.find(label)

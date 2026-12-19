@@ -48,7 +48,7 @@ fail() {
 
 # expect PANE TEXT: waits for TEXT on PANE's screen.
 expect() {
-  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
+  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 # has SCREEN REGEX WHAT: fails unless SCREEN has a line that matches REGEX.
@@ -69,7 +69,7 @@ expect ui-wide 'No changes in this session yet.'
 expect ui-wide 'idle · controller'
 "$BM" send ui-wide 'edit' --enter || fail "send edit failed"
 expect ui-wide 'Edited two files.'
-screen="$("$BM" peek ui-wide)"
+screen="$("$BM" screenshot ui-wide)"
 has "$screen" '⎿ \+1 −1 src/app.py' "first edit's counts"
 has "$screen" '⎿ \+2 −1 src/app.py' "second edit's counts"
 has "$screen" '⎿ \+3 −0 notes.md' "new file's counts"
@@ -77,7 +77,7 @@ has "$screen" '⎿ \+3 −0 notes.md' "new file's counts"
 # 3. Ctrl-G at 120x30: the list beside the diff, with the net counts.
 "$BM" send ui-wide -k C-g || fail "send C-g failed"
 expect ui-wide 'Diff · 2 files · +6 −2'
-screen="$("$BM" peek ui-wide)"
+screen="$("$BM" screenshot ui-wide)"
 has "$screen" '^ +▸ src/app.py +\+3 −2 │ @@ -1,13 \+1,14 @@' "selected file beside the hunk header"
 has "$screen" '^ +notes.md +\+3 −0 │' "second file"
 has "$screen" '│  4    −     name = "world"' "removed line with its old number"
@@ -96,14 +96,14 @@ expect ui-wide 'Diff · 2 files'
 # 4. Down selects notes.md, a new file.
 "$BM" send ui-wide -k Down || fail "send Down failed"
 expect ui-wide '▸ notes.md'
-screen="$("$BM" peek ui-wide)"
+screen="$("$BM" screenshot ui-wide)"
 has "$screen" '│ @@ -0,0 \+1,3 @@' "new file's hunk header"
 has "$screen" '│   1 \+ # Notes' "new file's first line"
 
 # 5. Esc closes the panel; the input rules and the status line are intact.
 "$BM" send ui-wide -k Escape || fail "send Esc failed"
 "$BM" wait ui-wide --idle 300 --timeout 5000 >/dev/null || true
-screen="$("$BM" peek ui-wide)"
+screen="$("$BM" screenshot ui-wide)"
 grep -q 'Diff · ' <<<"$screen" && fail "panel still shown after Esc: $screen"
 [ "$(grep -c '^────' <<<"$screen")" -eq 2 ] || fail "expected two input rules: $screen"
 has "$screen" '^> *$' "empty input line"
@@ -128,7 +128,7 @@ expect ui-narrow 'idle · read-only'
 expect ui-narrow 'Edited two files.'
 "$BM" send ui-narrow -k C-g || fail "send C-g to ui-narrow failed"
 expect ui-narrow 'Diff · 2 files · +6 −2'
-screen="$("$BM" peek ui-narrow)"
+screen="$("$BM" screenshot ui-narrow)"
 has "$screen" '^ +▸ src/app.py +\+3 −2$' "selected file on its own row"
 has "$screen" '^ +notes.md +\+3 −0$' "second file on its own row"
 has "$screen" '^ +@@ -1,13 \+1,14 @@' "hunk header below the list"
@@ -137,7 +137,7 @@ has "$screen" '^ +4    −     name = "world"' "removed line"
 expect ui-narrow '▸ notes.md'
 "$BM" send ui-narrow -k C-g || fail "send C-g to close failed"
 "$BM" wait ui-narrow --idle 300 --timeout 5000 >/dev/null || true
-screen="$("$BM" peek ui-narrow)"
+screen="$("$BM" screenshot ui-narrow)"
 grep -q 'Diff · ' <<<"$screen" && fail "panel still shown after Ctrl-G: $screen"
 [ "$(grep -c '^────' <<<"$screen")" -eq 2 ] || fail "expected two input rules: $screen"
 has "$screen" '^idle · read-only' "status line"
@@ -160,7 +160,7 @@ expect ui-preview 'Moved from old.svg · No text patch'
 expect ui-preview 'Resume session'
 "$BM" send ui-preview -k Tab
 expect ui-preview '> changes'
-screen="$("$BM" peek ui-preview)"
+screen="$("$BM" screenshot ui-preview)"
 has "$screen" '^ +Final changes\.$' "the revised reply in the preview"
 grep -q 'draftchanges' <<<"$screen" && fail "preview shows the draft: $screen"
 "$BM" send ui-preview -k Escape

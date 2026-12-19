@@ -4,7 +4,7 @@
 
 `backmux remote add NAME -- COMMAND` saves a remote machine, and
 `--host NAME` starts a terminal process on it. The process record, the
-output log, and the recording stay on this machine, so `ps`, `peek`, `send`,
+output log, and the recording stay on this machine, so `ps`, `screenshot`, `send`,
 `wait`, `end`, and the panes treat the process as any other terminal process.
 This page describes how that works and where to verify it.
 

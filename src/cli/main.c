@@ -368,8 +368,8 @@ int backmux_cli_main(int argc, char **argv) {
         rc = backmux_cmd_stats_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "logs")) {
         rc = backmux_cmd_view_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
-    } else if (!strcmp(canon, "peek")) {
-        rc = backmux_cmd_peek_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
+    } else if (!strcmp(canon, "screenshot")) {
+        rc = backmux_cmd_screenshot_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "send")) {
         rc = backmux_cmd_send_action(&inv, &user_store, &system_store, cmd_argc, cmd_argv);
     } else if (!strcmp(canon, "wait")) {

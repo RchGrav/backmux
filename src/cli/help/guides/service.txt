@@ -58,7 +58,7 @@ CHECK A SERVICE WHILE IT RUNS
 CHOOSE THE MODE YOU NEED
   -d       background program, log only; no screen or input, no exit code
   -dw      background program with an exit code for backmux wait
-  -dt      detached terminal; peek, send, and screen waits work
+  -dt      detached terminal; screenshot, send, and screen waits work
 
   For restart-on-failure behavior, use a non-terminal process:
 

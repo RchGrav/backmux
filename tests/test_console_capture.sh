@@ -23,11 +23,11 @@ check_capture() {
     "$bm" wait "$name" --match Records --timeout 6000
     "$bm" send "$name" -k C-Space r
     "$bm" wait "$name" --match "R Capture $expected" --timeout 6000 || {
-        "$bm" peek "$name" --ruler
+        "$bm" screenshot "$name" --ruler
         exit 1
     }
     if [[ $expected == Screen ]]; then
-        if "$bm" peek "$name" | grep -F 'R Capture Screen + effects'; then exit 1; fi
+        if "$bm" screenshot "$name" | grep -F 'R Capture Screen + effects'; then exit 1; fi
     fi
     if [[ $expected == Off ]]; then
         test ! -e "$BACKMUX_COMPOSITOR_REC_PATH"

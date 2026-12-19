@@ -58,7 +58,7 @@ fail() {
 
 expect() {
   "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null ||
-    fail "$1 never showed '$2': $("$BM" peek "$1")"
+    fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 count_services() {
@@ -219,7 +219,7 @@ run_matrix() {
   expect "${tag}-b" '> draft text'
   "$BM" send "${tag}-b" -k C-c
   "$BM" wait "${tag}-b" --idle 200 --timeout 2000 >/dev/null
-  if "$BM" peek "${tag}-b" | grep -q '> draft text'; then
+  if "$BM" screenshot "${tag}-b" | grep -q '> draft text'; then
     fail "($tag) Ctrl-C did not clear input"
   fi
   "$BM" send "${tag}-b" -k C-c
@@ -233,7 +233,7 @@ run_matrix() {
   expect "${tag}-d" 'read-only pane'
   "$BM" send "${tag}-d" --text "ab" -k Left -k C-d
   expect "${tag}-d" '> a'
-  if "$BM" peek "${tag}-d" | grep -q '> ab'; then
+  if "$BM" screenshot "${tag}-d" | grep -q '> ab'; then
     fail "($tag) Ctrl-D did not forward-delete 'b'"
   fi
   "$BM" send "${tag}-d" -k C-u

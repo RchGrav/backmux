@@ -124,12 +124,12 @@ args = ["mcp","--broker"]
         expect("Workspace access")
         send("Report available tools")
         expect("local-test-done")
-        assert "already defines" not in run("peek", "pane")
+        assert "already defines" not in run("screenshot", "pane")
         send("/mcp")
         expect("shared purpose")
         send("/mcp harness")
         expect("backmux_session_")
-        assert "other: 5 tools" not in run("peek", "pane")
+        assert "other: 5 tools" not in run("screenshot", "pane")
         assert config.read_text() == original
         assert not (home / "off.started").exists()
     finally:

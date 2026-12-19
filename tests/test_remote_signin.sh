@@ -62,8 +62,8 @@ signin_check_steps() {
   wait_screen siws 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send siws -k Tab -k Tab -k Tab -k Tab || return 1 # the fifth tab
   wait_screen siws 'c Check' || return 1
-  "$BACKMUX_TEST_BIN" peek siws | grep -q 'pwbox .*Sign-in' || { echo "the Remotes tab does not show Sign-in" >&2; "$BACKMUX_TEST_BIN" peek siws >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek siws | grep -q 'there .*Remote' || { "$BACKMUX_TEST_BIN" peek siws >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot siws | grep -q 'pwbox .*Sign-in' || { echo "the Remotes tab does not show Sign-in" >&2; "$BACKMUX_TEST_BIN" screenshot siws >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot siws | grep -q 'there .*Remote' || { "$BACKMUX_TEST_BIN" screenshot siws >&2; return 1; }
 }
 
 test_remote_signin() {

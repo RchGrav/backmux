@@ -597,7 +597,7 @@ and whether panes were added, removed or moved since the save. See
 `backmux help layout`.
 
 **One way to name a pane.** Every command takes a label as a target
-(`backmux msg 2C "..."`, `backmux peek 1B`, `backmux peek w2`), read from the terminal it runs
+(`backmux msg 2C "..."`, `backmux screenshot 1B`, `backmux screenshot w2`), read from the terminal it runs
 in or the only one showing panes, as well as a process name or id by the
 shortest prefix that is unique (`backmux help targets`); `backmux swap` and
 the compositor's requests resolve the same way. An exact name or id wins; anything that could mean

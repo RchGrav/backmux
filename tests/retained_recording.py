@@ -13,7 +13,7 @@ try:
     for run, text, absent in [(runs[0], "Editor run", "Second run"), (runs[1], "Second run", "Editor run")]:
         assert run["recording"]["process"] == sys.argv[2]
         elapsed = int(run["duration_ns"]) // 1_000_000
-        frame = action("recording.peek", target=target, run=run["run"], at_ms=elapsed)["data"]
+        frame = action("recording.screenshot", target=target, run=run["run"], at_ms=elapsed)["data"]
         assert frame["target"] == sys.argv[2] and text in frame["lines"] and absent not in frame["lines"], frame
         search = action("recording.search.open", target=target, run=run["run"], query=text)["data"]
         assert search["recording"] == run["recording"]

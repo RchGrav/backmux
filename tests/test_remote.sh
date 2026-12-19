@@ -15,7 +15,7 @@ record_field() {
 wait_screen() {
   "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 10000 >/dev/null && return 0
   echo "the screen of $1 never showed $2:" >&2
-  "$BACKMUX_TEST_BIN" peek "$1" >&2 2>&1 || true
+  "$BACKMUX_TEST_BIN" screenshot "$1" >&2 2>&1 || true
   return 1
 }
 
@@ -95,7 +95,7 @@ test_remote_terminal() {
   "$BACKMUX_TEST_BIN" send far -- 'AFTER-LOSS' || return 1
   "$BACKMUX_TEST_BIN" send far --key Enter || return 1
   wait_screen far AFTER-LOSS || return 1
-  [ "$("$BACKMUX_TEST_BIN" peek far | grep -c AFTER-LOSS)" = 2 ] || { echo "the input arrived more than once" >&2; "$BACKMUX_TEST_BIN" peek far >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" screenshot far | grep -c AFTER-LOSS)" = 2 ] || { echo "the input arrived more than once" >&2; "$BACKMUX_TEST_BIN" screenshot far >&2; return 1; }
   # ended: SIGHUP reaches the process there, its status comes back, and its folder goes
   "$BACKMUX_TEST_BIN" end far >/dev/null || return 1
   wait_status far 'Exited (129)' || return 1

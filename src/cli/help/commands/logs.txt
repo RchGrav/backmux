@@ -24,6 +24,6 @@ clears the search and exclusions. With --view --follow, the viewer applies
 the filters to new output. In a logical recording, click a line to exclude
 similar lines. Press Enter to play the selected occurrence. Press Esc to
 return from playback. In the viewer, press Ctrl-H for controls or Esc to close.
-Use peek to inspect the rendered screen.
+Use screenshot to inspect the rendered screen.
 [agent]
 Tasks: backmux help check

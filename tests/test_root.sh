@@ -27,7 +27,7 @@ fail() { echo "test_root: FAIL: $*" >&2; exit 1; }
 want="$(getent passwd 0 | cut -d: -f6)"
 "$BM" detach --name home-check -- sh -c 'echo "HOME=[$HOME]"; exec sleep 30' >/dev/null || fail "detach failed"
 "$BM" wait home-check --match 'HOME=[' --timeout 5000 >/dev/null || fail "home-check printed nothing"
-"$BM" peek home-check | grep -qF "HOME=[$want]" || fail "HOME is not $want: $("$BM" peek home-check | head -1)"
+"$BM" screenshot home-check | grep -qF "HOME=[$want]" || fail "HOME is not $want: $("$BM" screenshot home-check | head -1)"
 
 # 2. The chat name can be set before root's personal store exists.
 "$BM" config set chat-name roottest >/dev/null || fail "config set chat-name failed"
@@ -37,8 +37,8 @@ want="$(getent passwd 0 | cut -d: -f6)"
 # 3. Root's interface finds root's broker in the system store and controls it.
 "$BM" acp --serve --name rootagent -- python3 "$ROOT/tests/fake_acp_agent.py" >/dev/null || fail "acp --serve failed"
 "$BM" detach --name ui --size 90 24 -e "HOME=$HOME" -- "$BM" interface >/dev/null || fail "detach interface failed"
-"$BM" wait ui --match 'no agent' --timeout 8000 >/dev/null || fail "interface did not start: $("$BM" peek ui)"
+"$BM" wait ui --match 'no agent' --timeout 8000 >/dev/null || fail "interface did not start: $("$BM" screenshot ui)"
 "$BM" send ui '/agent rootagent' --enter >/dev/null
-"$BM" wait ui --match 'idle · controller' --timeout 8000 >/dev/null || fail "interface did not attach: $("$BM" peek ui)"
+"$BM" wait ui --match 'idle · controller' --timeout 8000 >/dev/null || fail "interface did not attach: $("$BM" screenshot ui)"
 
 echo "test_root: PASS (clean launch HOME, chat-name without a store, interface attaches to a root broker)"

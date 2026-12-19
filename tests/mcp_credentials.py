@@ -26,8 +26,8 @@ def credentials(client):
                                    argv=["sh", "-c", 'echo "$TOKEN"; echo READY; exec cat'],
                                    **{key: {"TOKEN": value}})["data"]["target"]
             masked.action("wait", target=target, when=dict(match="READY", timeout_ms=3000))
-            assert masked.action("peek", target=target)["data"]["lines"][0] == "*" * len(secret)
-            masked.action("peek", target=target, format="png", no_footer=True)
+            assert masked.action("screenshot", target=target)["data"]["lines"][0] == "*" * len(secret)
+            masked.action("screenshot", target=target, format="png", no_footer=True)
             images.append(masked.image())
             masked.action("process.end", target=target)
             page = action("logs.search", target=target)
@@ -35,7 +35,7 @@ def credentials(client):
             # The first client opened before this vault existed.
             run = action("record.runs", target=target)["data"]["runs"][0]
             elapsed = int(run["duration_ns"]) // 1_000_000
-            observed = action("recording.peek", target=target, run=1, at_ms=elapsed)
+            observed = action("recording.screenshot", target=target, run=1, at_ms=elapsed)
             assert observed["data"]["lines"][0] == "*" * len(secret), observed
             assert secret not in json.dumps(observed)
         assert images[0] == images[1]
@@ -95,17 +95,17 @@ def formatted_frames(client):
             cli("wait", target, "--match", "READY", "--timeout", "5000")
         cli("secret", "set", "quoted", input=secret)
         for target in targets:
-            lines = json.loads(cli("peek", target, "--json"))["lines"]
+            lines = json.loads(cli("screenshot", target, "--json"))["lines"]
             assert lines[:2] == ["*" * 12, "*" * (len(secret) - 12)], lines
-            ruler = cli("peek", target, "--ruler")
+            ruler = cli("screenshot", target, "--ruler")
             assert all(f"{i}|{line}" in ruler for i, line in enumerate(lines[:2])), ruler
             path = Path.home() / f"{target}.png"
-            cli("peek", target, "--image", str(path), "--scale", "1", "--no-footer")
+            cli("screenshot", target, "--image", str(path), "--scale", "1", "--no-footer")
             images.append(path.read_bytes())
-            client.action("peek", target=target, format="png", scale=1, no_footer=True)
+            client.action("screenshot", target=target, format="png", scale=1, no_footer=True)
             assert client.image() == images[-1]
         assert images[0] == images[1]
-        assert "[secret:quoted]" in cli("peek", targets[0])
+        assert "[secret:quoted]" in cli("screenshot", targets[0])
     finally:
         for target in targets:
             cli("end", target)

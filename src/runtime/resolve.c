@@ -61,7 +61,7 @@ bool backmux_record_matches_alias_intent(const char *command, const struct backm
     /* Screen verbs, and attach, resolve any matching process and then explain
      * what it lacks (no TTY, already ended) rather than claiming nothing
      * matched. */
-    if (!strcmp(command, "inspect") || !strcmp(command, "wait") || !strcmp(command, "peek") ||
+    if (!strcmp(command, "inspect") || !strcmp(command, "wait") || !strcmp(command, "screenshot") ||
         !strcmp(command, "send") || !strcmp(command, "resize") || !strcmp(command, "msg") ||
         !strcmp(command, "console")) {
         return true;

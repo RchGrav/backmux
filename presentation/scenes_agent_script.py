@@ -215,7 +215,7 @@ exec cat"""
         cli(bm, "msg", "worker", answer)
         result("backmux msg worker", answer)
         cli(bm, "wait", target, "--match", "Received " + answer, "--timeout", "5000")
-        screen(cli(bm, "peek", target))
+        screen(cli(bm, "screenshot", target))
     finally:
         cli(bm, "end", target)
     show("", 2.0)
@@ -285,7 +285,7 @@ def run_scene5_remote(bm):
         try:
             result("backmux detach --host lab", f"process={target}")
             cli(bm, "wait", target, "--match", "REMOTE-OK", "--timeout", "5000")
-            output = cli(bm, "peek", target)
+            output = cli(bm, "screenshot", target)
             if f"REMOTE-OK  sum=42  home={peer}" not in output:
                 raise RuntimeError(f"Unexpected peer output: {output}")
             screen(output.split("  home=", 1)[0])

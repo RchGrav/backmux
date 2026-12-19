@@ -65,7 +65,7 @@ Each word must match part of the group, name, description or an input field name
 A query can contain up to 256 characters. Supply either `method` or `query` to the local and Monty catalogs.
 Monty sees only the bindings enabled for that invocation. Include `script.catalog` in an explicit allowlist to search from a script.
 A result link shows how to reuse a value. The destination checks permissions when called.
-For example, local `peek` accepts text, ruler or JSON output. The MCP broker can also return a PNG attachment.
+For example, local `screenshot` accepts text, ruler or JSON output. The MCP broker can also return a PNG attachment.
 
 ## Find agents and harnesses
 
@@ -465,7 +465,7 @@ The parent checks the caller's permissions and validates each call against the s
 - `agent.list` reads running peers in the local store. `agent.harnesses` reads cached registry and installation metadata. Both can return information outside the project. Scripts need an explicit request grant to start a broker through delegation.
 - Managed processes can use `task.inbox` for project delegations and `message.received` for their own process history across executions. Message history can include other projects.
 - `project.current` and `history.list`, `history.search`, `history.read` and `history.context` use the caller's project. Scripts cannot start an ACP history adapter.
-- `process.list`, `process.observe`, `logs.read`, `logs.search`, `peek`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
+- `process.list`, `process.observe`, `logs.read`, `logs.search`, `screenshot`, `wait` and `recording.reconstruct` use the caller's local process and recording access. These operations can address records outside the current project. Omit them from `allow` for a project history query that requires no direct record access.
 - Scripts cannot select remote machines, request PNG output or call the operating system directly. A caller-approved launch can run a program with the caller’s permissions.
 - Each invocation uses an isolated interpreter in the Backmux executable. The host allows 64 application calls, 64 KiB of printed output and 4 MiB per interpreter message. The Monty execution limit is two seconds excluding time suspended in application calls. The worker also requests a five-second CPU limit and a 512 MiB address space limit.
 

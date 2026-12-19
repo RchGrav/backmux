@@ -9,7 +9,7 @@ TEST A TERMINAL APP
     backmux wait app --match "Main menu" --timeout 5000
     backmux send app 2 --enter
     backmux wait app --match "Saved" --timeout 5000 ||
-        backmux peek app --image fail.png
+        backmux screenshot app --image fail.png
     backmux end app
     backmux delete app
 
@@ -48,7 +48,7 @@ DRIVE SEVERAL SERIAL CONSOLES
     done
     backmux wait node3 --match "login:" --timeout 120000
     backmux send node3 root --enter
-    backmux peek node3
+    backmux screenshot node3
     backmux attach node3
 
   This assumes each disk boots a serial console and accepts that login.

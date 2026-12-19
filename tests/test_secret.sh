@@ -97,23 +97,23 @@ fi
 rec_log="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["log_path"])' "$rec_file")"
 [ "$(cat "$rec_log")" = "[secret:demo]" ] || fail "raw .log not masked on write: $(cat "$rec_log")"
 
-# 11. backmux logs and backmux peek mask active vault secrets as [secret:NAME].
+# 11. backmux logs and backmux screenshot mask active vault secrets as [secret:NAME].
 logs_out="$("$BM" logs secret-launch-test)"
 [ "$logs_out" = "[secret:demo]" ] || fail "expected masked logs '[secret:demo]', got: $logs_out"
 case "$logs_out" in
   *super-secret-launch-val-999*) fail "backmux logs leaked raw secret!" ;;
 esac
 
-"$BM" detach --name secret-peek-test --secret MY_API_KEY=demo -- sh -c 'printf "TOKEN=%s\n" "$MY_API_KEY"; sleep 5' >/dev/null
-"$BM" wait secret-peek-test --match 'TOKEN=' --timeout 5000 >/dev/null || true
-peek_out="$("$BM" peek secret-peek-test)"
-"$BM" kill secret-peek-test >/dev/null 2>&1 || true
+"$BM" detach --name secret-screenshot-test --secret MY_API_KEY=demo -- sh -c 'printf "TOKEN=%s\n" "$MY_API_KEY"; sleep 5' >/dev/null
+"$BM" wait secret-screenshot-test --match 'TOKEN=' --timeout 5000 >/dev/null || true
+peek_out="$("$BM" screenshot secret-screenshot-test)"
+"$BM" kill secret-screenshot-test >/dev/null 2>&1 || true
 case "$peek_out" in
   *"TOKEN=[secret:demo]"*) ;;
-  *) fail "expected masked peek 'TOKEN=[secret:demo]', got: $peek_out" ;;
+  *) fail "expected masked screenshot 'TOKEN=[secret:demo]', got: $peek_out" ;;
 esac
 case "$peek_out" in
-  *super-secret-launch-val-999*) fail "backmux peek leaked raw secret!" ;;
+  *super-secret-launch-val-999*) fail "backmux screenshot leaked raw secret!" ;;
 esac
 
 # 12. backmux recall preserves recipe.secrets and injects the decrypted secret again.
@@ -131,17 +131,17 @@ if grep -q 'super-secret-launch-val-999' "$recall_rec"; then
   fail "recalled record leaked raw secret value!"
 fi
 
-# 13. Narrow-pane soft-wrapped secret in backmux peek is masked as [secret:demo].
+# 13. Narrow-pane soft-wrapped secret in backmux screenshot is masked as [secret:demo].
 "$BM" detach --size 16 6 --name secret-wrap-test --secret MY_API_KEY=demo -- sh -c 'printf "%s\n" "$MY_API_KEY"; sleep 5' >/dev/null
 "$BM" wait secret-wrap-test --idle 200 --timeout 5000 >/dev/null || true
-wrap_out="$("$BM" peek secret-wrap-test)"
+wrap_out="$("$BM" screenshot secret-wrap-test)"
 "$BM" kill secret-wrap-test >/dev/null 2>&1 || true
 case "$wrap_out" in
   *"[secret:demo]"*) ;;
   *) fail "expected wrapped secret to mask as [secret:demo], got: $wrap_out" ;;
 esac
 case "$wrap_out" in
-  *super-secret-la*|*launch-val-999*) fail "narrow-pane peek leaked wrapped secret!" ;;
+  *super-secret-la*|*launch-val-999*) fail "narrow-pane screenshot leaked wrapped secret!" ;;
 esac
 
 # 14. backmux create --secret ... + backmux start retains secret reference and injects decrypted value.
@@ -308,7 +308,7 @@ esac
 case "$pty_logs_after_rm" in
   *"$f3_val"*) fail "compressed pty .log leaked plain secret after vault rm!" ;;
 esac
-pty_peek_after_rm="$("$BM" peek f3-pty-test)"
+pty_peek_after_rm="$("$BM" screenshot f3-pty-test)"
 stars="$(python3 -c 'import sys; print("*" * len(sys.argv[1]))' "$f3_val")"
 case "$pty_peek_after_rm" in
   *"pty=$stars"*"ptysplit=$stars"*) ;;
@@ -318,4 +318,4 @@ case "$pty_peek_after_rm" in
   *"$f3_val"*) fail "pty .screen leaked plain secret after vault rm!" ;;
 esac
 
-echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/peek/wrap masking, write-time .log/.screen masking, mcp secret refusal)"
+echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/screenshot/wrap masking, write-time .log/.screen masking, mcp secret refusal)"

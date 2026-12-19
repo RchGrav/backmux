@@ -39,7 +39,7 @@ test_terminal_is_recorded() {
   # the end of the recording is the screen as it is: the shell's lines, laid
   # out at its size
   "$THST_TEXT" "$f" --size 60x10 >"$TEST_ROOT/rec.end" || return 1
-  "$BACKMUX_TEST_BIN" peek rec >"$TEST_ROOT/rec.live" || return 1
+  "$BACKMUX_TEST_BIN" screenshot rec >"$TEST_ROOT/rec.live" || return 1
   grep -qx 'second-line' "$TEST_ROOT/rec.end" || { echo "the recording does not end on the live screen" >&2; cat "$TEST_ROOT/rec.end" >&2; return 1; }
   python3 - "$TEST_ROOT/rec.end" <<'PY' || return 1
 import pathlib, sys
@@ -48,7 +48,7 @@ start = lines.index("first-line")
 assert lines[start:start + 3] == ["first-line", "", "blank-tail"]
 PY
   [ "$(grep -v '^#' "$TEST_ROOT/rec.end" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')" = "$(sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' "$TEST_ROOT/rec.live")" ] ||
-    { echo "the recording's last screen differs from peek" >&2; cat "$TEST_ROOT/rec.end" "$TEST_ROOT/rec.live" >&2; return 1; }
+    { echo "the recording's last screen differs from screenshot" >&2; cat "$TEST_ROOT/rec.end" "$TEST_ROOT/rec.live" >&2; return 1; }
   # each moment as it was: the second line appears over two seconds after
   # the first, and just before it the screen has the first line only
   local a b
@@ -68,7 +68,7 @@ test_recording_resize_and_full_screen() {
   [ -x "$THST_TEXT" ] || { echo "thst_text is not built (make test builds it)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --size 60 10 --name rec2 -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send rec2 "printf '\\033[?1049h\\033[HFULL-SCREEN-%s' HERE; sleep 1; printf '\\033[?1049l'; echo back-again" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait rec2 --regex '^back-again$' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek rec2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait rec2 --regex '^back-again$' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot rec2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" resize rec2 72 12 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" send rec2 'echo after-resize' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait rec2 --regex '^after-resize$' --timeout 5000 >/dev/null || return 1
@@ -144,7 +144,7 @@ manager_watch_service() {
 test_manager_service_and_home() {
   local a="$TEST_ROOT/home-a" b="$TEST_ROOT/home-b"
   mkdir -p "$a" "$b" || return 1
-  manager_watch_service || { "$BACKMUX_TEST_BIN" peek watching >&2; return 1; }
+  manager_watch_service || { "$BACKMUX_TEST_BIN" screenshot watching >&2; return 1; }
   "$BACKMUX_TEST_BIN" purge all >/dev/null || return 1
   out_has 'true' "$BACKMUX_TEST_BIN" inspect --format '{{.State.Running}}' keeper || return 1
   "$BACKMUX_TEST_BIN" manager unprotect keeper session || return 1
@@ -230,12 +230,12 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" detach --size 90 20 --name pb -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pb 'trap "echo UNEXPECTED-RESIZE" WINCH' -k Enter || return 1
   "$BACKMUX_TEST_BIN" send pb 'for i in 1 2 3 4 5 6 7 8; do echo "tick $i"; sleep 0.5; done; echo LOOP"-"OVER' -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait pb --regex '^LOOP-OVER$' --timeout 15000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pb >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pb --regex '^LOOP-OVER$' --timeout 15000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot pb >&2; return 1; }
   wait_ms pb 3500 # a second is written two seconds after it ends
   start_term pbterm pb 90 20 || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pbterm --match 'Esc Live' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
-  out_has '^LOOP-OVER$' "$BACKMUX_TEST_BIN" peek pbterm || return 1
+  out_has '^LOOP-OVER$' "$BACKMUX_TEST_BIN" screenshot pbterm || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --regex '◀ [.]001×.*Reverse' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Left || return 1
@@ -257,20 +257,20 @@ test_playback_of_a_pane() {
   # it is going back: what the program printed last leaves the screen
   wait_gone pbterm 'LOOP-OVER' || { echo "playback did not move back" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm ' ' || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --regex 'PAUSED +[0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9] ' --timeout 5000 >/dev/null || { echo "Space did not pause on a timecode" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
-  out_has 'tick 1$' "$BACKMUX_TEST_BIN" peek pbterm || { echo "the paused screen is not the program's past" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pbterm --regex 'PAUSED +[0-9][0-9]:[0-9][0-9]:[0-9][0-9]:[0-9][0-9] ' --timeout 5000 >/dev/null || { echo "Space did not pause on a timecode" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
+  out_has 'tick 1$' "$BACKMUX_TEST_BIN" screenshot pbterm || { echo "the paused screen is not the program's past" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
   # typed while the past is shown: not for the program
   "$BACKMUX_TEST_BIN" send pbterm 'zzz' || return 1
   "$BACKMUX_TEST_BIN" send pbterm 'h' || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --match 'Return to the live pane' --timeout 5000 >/dev/null || { echo "h did not show playback's keys" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pbterm --match 'Return to the live pane' --timeout 5000 >/dev/null || { echo "h did not show playback's keys" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm 'x' || return 1
   wait_gone pbterm 'Return to the live pane' || return 1
   # the large timecode goes up and away on /
   "$BACKMUX_TEST_BIN" send pbterm '/' || return 1
-  "$BACKMUX_TEST_BIN" wait pbterm --regex '^ +██' --timeout 5000 >/dev/null || { echo "/ did not put the large timecode up" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pbterm --regex '^ +██' --timeout 5000 >/dev/null || { echo "/ did not put the large timecode up" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm '/' || return 1
   wait_ms pbterm 200
-  "$BACKMUX_TEST_BIN" peek pbterm >"$TEST_ROOT/playback-screen" || return 1
+  "$BACKMUX_TEST_BIN" screenshot pbterm >"$TEST_ROOT/playback-screen" || return 1
   if sed '$d' "$TEST_ROOT/playback-screen" | sed '$d' | grep -q '██'; then
     echo "the large timecode stayed on screen" >&2
     return 1
@@ -281,9 +281,9 @@ test_playback_of_a_pane() {
   read -r col row < <(screen_pos pbterm PAUSED) && col=$((col + 22)) || return 1
   "$BACKMUX_TEST_BIN" send pbterm --mouse "press,$col,$row" --mouse "drag,$((col + 11)),$((row - 2))" || return 1
   track=" $(printf '█%.0s' $(seq 1 11))▌"
-  "$BACKMUX_TEST_BIN" wait pbterm --match "$track" --timeout 5000 >/dev/null || { echo "the progress bar is not at half" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pbterm --match "$track" --timeout 5000 >/dev/null || { echo "the progress bar is not at half" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm --mouse "release,$((col + 11)),$((row - 2))" || return 1
-  out_has 'PAUSED' "$BACKMUX_TEST_BIN" peek pbterm || return 1
+  out_has 'PAUSED' "$BACKMUX_TEST_BIN" screenshot pbterm || return 1
 
   "$BACKMUX_TEST_BIN" send pbterm -k Right && "$BACKMUX_TEST_BIN" wait pbterm --match '▶ .001×' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Left && "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
@@ -294,10 +294,10 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" wait pbterm --regex '▶ 1[.]00×.*Forward' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send pbterm '.' '.' '.' '.' '.' '.' || return 1
   # caught up with the live end: paused there, still open after a reread (0.5 s), until Esc
-  "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null && sleep 0.6 && out_has 'PAUSED' "$BACKMUX_TEST_BIN" peek pbterm || { echo "playback did not stay paused at the live end" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null && sleep 0.6 && out_has 'PAUSED' "$BACKMUX_TEST_BIN" screenshot pbterm || { echo "playback did not stay paused at the live end" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm -k Escape && wait_gone pbterm 'PAUSED' || { echo "Esc did not leave playback at the live end" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait pbterm --regex '^LOOP-OVER$' --timeout 5000 >/dev/null || { echo "the live pane is not back" >&2; "$BACKMUX_TEST_BIN" peek pbterm >&2; return 1; }
-  ! out_has 'zzz' "$BACKMUX_TEST_BIN" peek pb || { echo "keys typed during playback reached the program" >&2; "$BACKMUX_TEST_BIN" peek pb >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pbterm --regex '^LOOP-OVER$' --timeout 5000 >/dev/null || { echo "the live pane is not back" >&2; "$BACKMUX_TEST_BIN" screenshot pbterm >&2; return 1; }
+  ! out_has 'zzz' "$BACKMUX_TEST_BIN" screenshot pb || { echo "keys typed during playback reached the program" >&2; "$BACKMUX_TEST_BIN" screenshot pb >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' || return 1
   check_playback_tools pbterm || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k Escape && wait_gone pbterm 'PAUSED' || return 1
@@ -318,9 +318,9 @@ test_live_clipboard() {
   start_term copy-workspace copy-pane 80 20 || return 1
   "$BACKMUX_TEST_BIN" send copy-workspace -k C-Space -k Enter || return 1
   local col row i
-  for i in $(seq 1 20); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek copy-workspace --json && break; sleep 0.1; done
+  for i in $(seq 1 20); do out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" screenshot copy-workspace --json && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" wait copy-workspace --match 'LIVE-COPY-2' --timeout 5000 >/dev/null || return 1
-  read -r col row < <("$BACKMUX_TEST_BIN" peek copy-workspace | awk 'match($0,/LIVE-COPY-2/){print RSTART-1, NR-1; exit}') || return 1
+  read -r col row < <("$BACKMUX_TEST_BIN" screenshot copy-workspace | awk 'match($0,/LIVE-COPY-2/){print RSTART-1, NR-1; exit}') || return 1
   local last=$((col + 10))
   "$BACKMUX_TEST_BIN" send copy-workspace --mouse "press,$col,$row" --mouse "drag,$last,$row" --mouse "release,$last,$row" || return 1
   "$BACKMUX_TEST_BIN" wait copy-workspace --idle 300 --timeout 5000 >/dev/null || return 1
@@ -342,14 +342,14 @@ test_scrollback_of_a_pane() {
   # the end of the output on the new screen before paging up.
   "$BACKMUX_TEST_BIN" -dt --size 40 10 --name sbterm -- "$BACKMUX_TEST_REAL_BIN" attach sb </dev/null >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-40 ' --timeout 5000 || {
-    "$BACKMUX_TEST_BIN" peek sbterm --ruler >&2
+    "$BACKMUX_TEST_BIN" screenshot sbterm --ruler >&2
     return 1
   }
   # A repaint at the old width overwrites the wrapped ends of these lines.
-  out_has '^p in a narrow pane' "$BACKMUX_TEST_BIN" peek sbterm || return 1
+  out_has '^p in a narrow pane' "$BACKMUX_TEST_BIN" screenshot sbterm || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k S-PageUp || return 1
-  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-3[0-5] ' --timeout 5000 >/dev/null || { echo "Shift-PgUp did not show the text reflowed" >&2; "$BACKMUX_TEST_BIN" peek sbterm >&2; return 1; }
-  out_has '^p in a narrow pane' "$BACKMUX_TEST_BIN" peek sbterm || return 1
+  "$BACKMUX_TEST_BIN" wait sbterm --regex '^old-line-3[0-5] ' --timeout 5000 >/dev/null || { echo "Shift-PgUp did not show the text reflowed" >&2; "$BACKMUX_TEST_BIN" screenshot sbterm >&2; return 1; }
+  out_has '^p in a narrow pane' "$BACKMUX_TEST_BIN" screenshot sbterm || return 1
   "$BACKMUX_TEST_BIN" send sbterm '?' || return 1
   "$BACKMUX_TEST_BIN" wait sbterm --match 'Copy selected text' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send sbterm -k Escape || return 1
@@ -384,8 +384,8 @@ test_archive_viewer_searches_both_ends() {
   "$BACKMUX_TEST_BIN" wait searchterm --match 'Log viewer' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send searchterm distinct || return 1
   "$BACKMUX_TEST_BIN" wait searchterm --match '2 matches' --timeout 12000 >/dev/null || return 1
-  out_has '^distinct first$' "$BACKMUX_TEST_BIN" peek searchterm || return 1
-  out_has '^distinct last$' "$BACKMUX_TEST_BIN" peek searchterm || return 1
+  out_has '^distinct first$' "$BACKMUX_TEST_BIN" screenshot searchterm || return 1
+  out_has '^distinct last$' "$BACKMUX_TEST_BIN" screenshot searchterm || return 1
   "$BACKMUX_TEST_BIN" send searchterm X || return 1
   "$BACKMUX_TEST_BIN" wait searchterm --match 'No matching lines' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send searchterm -k Backspace || return 1
@@ -398,7 +398,7 @@ test_archive_viewer_searches_both_ends() {
   "$BACKMUX_TEST_BIN" send searchterm -k C-r distinct -k C-v -k Space first || return 1
   "$BACKMUX_TEST_BIN" wait searchterm --match 'Filter: distinct first' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait searchterm --match '1 match' --timeout 5000 >/dev/null || return 1
-  out_has '^distinct first$' "$BACKMUX_TEST_BIN" peek searchterm || return 1
+  out_has '^distinct first$' "$BACKMUX_TEST_BIN" screenshot searchterm || return 1
   "$BACKMUX_TEST_BIN" send searchterm -k Escape || return 1
   "$BACKMUX_TEST_BIN" end searched >/dev/null 2>&1 || true
 
@@ -409,8 +409,8 @@ test_archive_viewer_searches_both_ends() {
   "$BACKMUX_TEST_BIN" wait raw-viewer --match 'Log viewer' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send raw-viewer rawmatch || return 1
   "$BACKMUX_TEST_BIN" wait raw-viewer --match '2 matches' --timeout 6000 >/dev/null || return 1
-  out_has '^rawmatch-first$' "$BACKMUX_TEST_BIN" peek raw-viewer || return 1
-  out_has '^rawmatch-last$' "$BACKMUX_TEST_BIN" peek raw-viewer || return 1
+  out_has '^rawmatch-first$' "$BACKMUX_TEST_BIN" screenshot raw-viewer || return 1
+  out_has '^rawmatch-last$' "$BACKMUX_TEST_BIN" screenshot raw-viewer || return 1
   "$BACKMUX_TEST_BIN" send raw-viewer -k Backspace -k Backspace -k Backspace -k Backspace -k Backspace -k Backspace || return 1
   "$BACKMUX_TEST_BIN" wait raw-viewer --regex '^Filter: ra *$' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait raw-viewer --match '2 matches' --timeout 5000 >/dev/null || return 1
@@ -427,15 +427,15 @@ test_scroll_focus() {
   add_pane term RIGHT || return 1
   "$b" send left --enter || return 1
   "$b" send right --enter || return 1
-  "$b" wait term --regex 'LEFT060.*RIGHT060' --timeout 5000 || { "$b" peek term --ruler; return 1; }
+  "$b" wait term --regex 'LEFT060.*RIGHT060' --timeout 5000 || { "$b" screenshot term --ruler; return 1; }
   "$b" send term --mouse click,10,4 --mouse scroll-up,10,4 || return 1
-  "$b" wait term --match LEFT043 --timeout 3000 || { "$b" peek term --ruler; return 1; }
+  "$b" wait term --match LEFT043 --timeout 3000 || { "$b" screenshot term --ruler; return 1; }
   "$b" send term --mouse click,75,4 --mouse scroll-up,75,4 || return 1
-  "$b" wait term --match RIGHT043 --timeout 3000 || { "$b" peek term --ruler; return 1; }
-  out_has LEFT060 "$b" peek term || return 1
+  "$b" wait term --match RIGHT043 --timeout 3000 || { "$b" screenshot term --ruler; return 1; }
+  out_has LEFT060 "$b" screenshot term || return 1
   "$b" send term --mouse click,10,4 -k S-PageUp -k Home || return 1
-  "$b" wait term --match LEFT001 --timeout 3000 || { "$b" peek term --ruler; return 1; }
-  out_has RIGHT060 "$b" peek term || return 1
+  "$b" wait term --match LEFT001 --timeout 3000 || { "$b" screenshot term --ruler; return 1; }
+  out_has RIGHT060 "$b" screenshot term || return 1
   "$b" end term left right >/dev/null 2>&1 || true
 }
 
@@ -466,7 +466,7 @@ test_colored_prompt_reflow() {
   "$b" wait view --regex '[┲┱]' --timeout 5000 || return 1
   "$b" send prompt 'PS1="\[\e[32m\]demo@laptop-work\[\e[m\]:\[\e[34m\]~/backmux-dir\[\e[m\]$ "; clear; for i in {01..19}; do echo "$i-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; done' --enter || return 1
   "$b" wait view --match 'demo@laptop-work:~/backmux-dir$' --timeout 5000 || return 1
-  before=$("$b" peek prompt) || return 1
+  before=$("$b" screenshot prompt) || return 1
   for next in 19 18 16 12 10 11 10 19 35 50; do
     printf -v evt '\033[<0;%d;6M\033[<32;%d;6M\033[<0;%d;6m' "$x" "$next" "$next"
     "$b" send view --text "$evt" || return 1
@@ -475,7 +475,7 @@ test_colored_prompt_reflow() {
     x=$next
   done
   "$b" wait view --match 01-ABCDEFGHIJKLMNOPQRSTUVWXYZ --timeout 5000 || return 1
-  [ "$before" = "$("$b" peek prompt)" ] || { "$b" peek prompt >&2; return 1; }
+  [ "$before" = "$("$b" screenshot prompt)" ] || { "$b" screenshot prompt >&2; return 1; }
   "$b" send prompt -k C-d || return 1
   "$b" wait prompt --exit --timeout 5000 >/dev/null || return 1
   archive=$(recording_of prompt) || return 1

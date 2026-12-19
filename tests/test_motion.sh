@@ -44,7 +44,7 @@ PY
   "$b" wait moving --idle 200 --timeout 5000 || return 1
   "$b" send moving -k C-Space -k Enter || return 1
   "$b" send moving 'exec python3 ~/motion.py' --enter || return 1
-  "$b" wait moving --regex '(│|┃)Size [0-9]+x1[0-9]' --timeout 4000 || { "$b" peek moving >&2; return 1; }
+  "$b" wait moving --regex '(│|┃)Size [0-9]+x1[0-9]' --timeout 4000 || { "$b" screenshot moving >&2; return 1; }
   child=$("$b" ps | awk 'NR==2{print $NF}') || return 1
   "$b" swap "$child" w9A || return 1
   "$b" send moving -k C-Space -k 1 || return 1
@@ -78,7 +78,7 @@ test_motion_orientations() {
       "$b" send motion --text "$(printf '\033[<0;%d;11M\033[<0;%d;11m' "$x" "$x")" || return 1
       "$b" wait motion --idle 160 --timeout 4000 || return 1
     fi
-    col=$("$b" peek motion | sed -n '2p' | python3 -c 'import sys
+    col=$("$b" screenshot motion | sed -n '2p' | python3 -c 'import sys
 print(1 + min((i for i,x in enumerate(sys.stdin.readline()) if x in "│┃"), key=lambda i: abs(i-49)))') || return 1
     "$b" send motion --text "$(printf '\033[<0;%d;6M\033[<32;%d;6M\033[<0;%d;6m' "$col" "$c")" || return 1
     "$b" wait motion --idle 160 --timeout 4000 || return 1
@@ -93,7 +93,7 @@ print(1 + min((i for i,x in enumerate(sys.stdin.readline()) if x in "│┃"), k
     fi
     "$b" wait motion --idle 160 --timeout 4000 || return 1
     [ "$(pane_cols ma)/$(pane_cols mb)/$(pane_cols mc)/$(pane_cols md)" = "$widths" ] ||
-      { echo "Expected widths $widths" >&2; "$b" peek motion >&2; return 1; }
+      { echo "Expected widths $widths" >&2; "$b" screenshot motion >&2; return 1; }
   done
   "$b" end motion ma mb mc md first >/dev/null 2>&1 || true
 }
@@ -109,10 +109,10 @@ test_motion_swap() {
   "$b" swap "$right" w1B || return 1
   "$b" send front 'clear; echo FOREGROUND; exec cat' --enter || return 1
   "$b" send "$right" 'clear; echo BACKGROUND; exec cat' --enter || return 1
-  "$b" wait switch --regex '^FOREGROUND +(│|┃)BACKGROUND' --timeout 4000 || { "$b" peek switch >&2; return 1; }
+  "$b" wait switch --regex '^FOREGROUND +(│|┃)BACKGROUND' --timeout 4000 || { "$b" screenshot switch >&2; return 1; }
   "$b" send switch --text $'\033[<0;5;4M\033[<0;5;4m\033[1;7C' || return 1
-  "$b" wait switch --regex '┏.*┓' --timeout 4000 || { "$b" peek switch --ruler >&2; return 1; }
-  "$b" wait switch --regex '┃FOREGROUND {40}┃' --timeout 4000 || { "$b" peek switch >&2; return 1; }
+  "$b" wait switch --regex '┏.*┓' --timeout 4000 || { "$b" screenshot switch --ruler >&2; return 1; }
+  "$b" wait switch --regex '┃FOREGROUND {40}┃' --timeout 4000 || { "$b" screenshot switch >&2; return 1; }
   "$b" wait switch --regex '^BACKGROUND {40}(│|┃)FOREGROUND *$' --timeout 4000 || return 1
   "$b" end switch front "$right" >/dev/null 2>&1 || true
 }
@@ -142,7 +142,7 @@ test_motion_controls() {
   "$b" wait motion --match '━ 1B ━' --timeout 4000 || return 1
   "$b" send motion --mouse click,39,5 --mouse click,39,5 || return 1
   "$b" wait motion --idle 160 --timeout 4000 || return 1
-  [ "$(pane_cols ga)" = 59 ] && out_has '━ 1B ━' "$b" peek motion || { "$b" peek motion >&2; return 1; }
+  [ "$(pane_cols ga)" = 59 ] && out_has '━ 1B ━' "$b" screenshot motion || { "$b" screenshot motion >&2; return 1; }
   "$b" end motion ga gb gc first >/dev/null 2>&1 || true
 }
 
@@ -215,9 +215,9 @@ PY
   done
   "$b" wait moving --match 'west 101' --timeout 5000 || return 1
   "$b" send moving -k M-Right || return 1
-  "$b" wait moving --regex '^west 50 {43}┃east 50' --timeout 5000 || { "$b" peek moving >&2; return 1; }
+  "$b" wait moving --regex '^west 50 {43}┃east 50' --timeout 5000 || { "$b" screenshot moving >&2; return 1; }
   "$b" send moving -k M-Right || return 1
-  "$b" wait moving --regex '^ +┃east 101' --timeout 5000 || { "$b" peek moving >&2; return 1; }
+  "$b" wait moving --regex '^ +┃east 101' --timeout 5000 || { "$b" screenshot moving >&2; return 1; }
   "$b" wait moving --regex '^east 101' --timeout 5000 || return 1
   "$b" wait west --regex '^west 50' --timeout 5000 || return 1
   "$b" end moving west east first >/dev/null 2>&1 || true
@@ -287,7 +287,7 @@ PY
     height=${pair#*x}
     "$b" resize host "$width" "$height" || return 1
     "$b" wait host --match "9D size ${width}x$((height - 2))" --timeout 4000 || return 1
-    "$b" peek host | grep -q '9D .*target' || { "$b" peek host >&2; return 1; }
+    "$b" screenshot host | grep -q '9D .*target' || { "$b" screenshot host >&2; return 1; }
     "$b" send host "$pair" --enter || return 1
     "$b" wait host --match "Received $pair" --timeout 3000 || return 1
   done
@@ -307,9 +307,9 @@ test_motion_zone() {
   "$b" send host -k C-Space -k t || return 1
   "$b" wait host --match 'Terminal zones' --timeout 5000 || return 1
   "$b" send host -k Right || return 1
-  "$b" wait host --match 'No processes here' --timeout 2000 || { "$b" peek host >&2; return 1; }
+  "$b" wait host --match 'No processes here' --timeout 2000 || { "$b" screenshot host >&2; return 1; }
   "$b" send host -k Left || return 1
-  "$b" wait host --match ZONE_READY --timeout 2000 || { "$b" peek host >&2; return 1; }
+  "$b" wait host --match ZONE_READY --timeout 2000 || { "$b" screenshot host >&2; return 1; }
 }
 
 test_motion_alt_resize() {
@@ -334,7 +334,7 @@ signal.pause()' || return 1
   for width in 99 97 96; do
     "$b" resize host "$width" 20 || return 1
     "$b" wait host --regex "^R01:[0-9]{$((width - 4))}$" --timeout 4000 || return 1
-    "$b" peek host --json | python3 -c '
+    "$b" screenshot host --json | python3 -c '
 import json, sys
 digits = "".join(str(j % 10) for j in range(4, int(sys.argv[1])))
 rows = json.load(sys.stdin)["lines"][1:14]

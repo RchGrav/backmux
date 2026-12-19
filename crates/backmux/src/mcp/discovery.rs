@@ -217,8 +217,8 @@ pub fn text_result(text: &str) -> Value {
 
 fn describe_backmux_task(task: &str) -> Option<&'static str> {
     match task {
-        "look" | "peek" => Some(r#"Inspect a terminal with backmux_call target=backmux args=["peek","<name>","--json"]."#),
-        "assist" => Some("Use peek for a process screen. For a shared terminal, use backmux_view when available."),
+        "look" | "screenshot" => Some(r#"Inspect a terminal with backmux_call target=backmux args=["screenshot","<name>","--json"]."#),
+        "assist" => Some("Use screenshot for a process screen. For a shared terminal, use backmux_view when available."),
         "test" => Some("Use process.launch with mode pty, a name and argv. Wait for output with wait."),
         "backmux_msg" => Some("Use backmux_msg with text and either target or a targets array. Target :user sends a message to the user's chat."),
         "backmux_delegate" => Some("Use backmux_delegate with agent and message. Supply harness to start a new process."),

@@ -20,7 +20,7 @@ PREPARE A RECEIVER
 
     backmux detach --name reviewer codex
     backmux wait reviewer --idle 1000
-    backmux peek reviewer
+    backmux screenshot reviewer
 
   Check that its prompt is ready. If it is already running as a process, use
   that process's name instead. backmux list shows running processes, not

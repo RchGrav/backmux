@@ -38,7 +38,7 @@ PIPE INPUT
 Without an interactive terminal, attach forwards stdin and follows output
 until the process ends. End of stdin does not close the process's input;
 a later attach can send more input. For scripted control, see backmux help
-send, peek, and wait. For interactive controls, see backmux help panes.
+send, screenshot, and wait. For interactive controls, see backmux help panes.
 
 EXIT STATUS
 An attach returns 0 on detach. If a process launched by run or create ends

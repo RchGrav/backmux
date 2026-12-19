@@ -1,4 +1,4 @@
-# Screens: peek, send, wait, resize, msg
+# Screens: screenshot, send, wait, resize, msg
 
 [Docs index](index.md) | [Repository README](../README.md) | Related: [Console](console.md), [Implementation invariants](SPEC.md)
 
@@ -21,7 +21,7 @@ headless screen, with line feeds translated for display.
 | `src/console/broker.c` | Owns the PTY; one attach client plus up to 64 control clients (more are answered `error busy`, which is safe to retry because nothing was done; clients retry with backoff for up to 10 s); waits, queued messages, the final screen. |
 | `src/console/mux.c`, `compose.c`, `chat.c` | The attach-client pane compositor, interactive help, and chat window ([shell.md](shell.md)). |
 | `src/console/control.c` | The client side of a control request. |
-| `src/runtime/screen_cmds.c` | `backmux peek / send / wait / resize / msg`. |
+| `src/runtime/screen_cmds.c` | `backmux screenshot / send / wait / resize / msg`. |
 | `src/runtime/inbox.c`, `src/store/inbox.c` | Outside sender identity, inbox history, `inbox --wait`, `monitor`, and reply waits. |
 
 ## The control protocol
@@ -70,7 +70,7 @@ wait is still awaited.
 
 After a terminal program exits, its broker drains the remaining output before recording the exit status.
 A process exit event can arrive before the broker saves the final screen.
-In that interval, `wait` and `peek` watch the process record and broker for up to two seconds.
+In that interval, `wait` and `screenshot` watch the process record and broker for up to two seconds.
 A shorter `wait --timeout` still applies.
 The sequence check for `wait --since` applies to the saved screen too.
 
@@ -167,14 +167,14 @@ libvterm keeps them.
 
 When no more output can come, the broker writes the final snapshot to
 `<id>.screen` beside `<id>.log`. It rewrites it once the program is reaped,
-so the file records the exit. `backmux peek` reads it for ended processes, and
+so the file records the exit. `backmux screenshot` reads it for ended processes, and
 purge removes it with `<id>.altscreen` and `<id>.msgs`.
 
 Full-screen programs draw on the alternate screen and switch back when they
 exit, which leaves the normal screen showing none of what they displayed.
 When output contains the switch-back (`CSI ?1049l`, `?1047l`, `?47l`), the
 broker feeds the screen up to it, keeps a snapshot of that last full-screen
-frame, then feeds the rest. `backmux peek --last-alt` asks for it (`peek
+frame, then feeds the rest. `backmux screenshot --last-alt` asks for it (`peek
 alt=1`); at exit it is saved as `<id>.altscreen`. Only the first
 switch-back in each read of output is seen, and only while the alternate
 screen is active; a sequence split across two reads is missed.

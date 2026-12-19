@@ -142,7 +142,7 @@ the sign-in routing (design, section 9.7, item 8).
 
 Each branch is reviewed by Claude: the code read against this page and the
 design, `make ci`, and the interface driven in a scratch HOME with
-`backmux send` and checked with `backmux peek --image`.
+`backmux send` and checked with `backmux screenshot --image`.
 
 1. **ui-shell**: `backmux interface`, the welcome, the input between rules,
    input history, the status line (left side), `/help` and `/exit`, the
@@ -190,5 +190,5 @@ design, `make ci`, and the interface driven in a scratch HOME with
 8. **ui-mcp**: the MCP calls of the session (design, section 6.7).
 
 Branches 1-3 need no agent and can be built while the broker (design step
-1) is built. Each branch adds its tests: screen checks through `peek`, and
+1) is built. Each branch adds its tests: screen checks through `screenshot`, and
 unit tests for the update parser against recorded ACP messages.

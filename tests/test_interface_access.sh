@@ -60,7 +60,7 @@ fail() {
 
 expect() {
   "$BM" wait "$1" --match "$2" --timeout "${3:-10000}" >/dev/null ||
-    fail "$1 never showed '$2': $("$BM" peek "$1")"
+    fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 serve_args() {

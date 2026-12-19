@@ -22,7 +22,7 @@ link_chat_steps() {
   "$BACKMUX_TEST_BIN" config set wizard skipped >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" config set chat-name hereme >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" detach --size 120 30 --name pcws -- "$BACKMUX_TEST_REAL_BIN" shell --name pcsh /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait pcws --match 'hereme' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pcws --match 'hereme' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot pcws >&2; return 1; }
   # an agent there, and a message the person had from it there before:
   # history here, not new
   fake_harness gemini || return 1
@@ -33,7 +33,7 @@ link_chat_steps() {
   # the machine that links takes the other machine's chat name
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   for i in $(seq 1 100); do [ "$(chat_name_on_bar pcws)" = groupme ] && break; sleep 0.1; done
-  [ "$(chat_name_on_bar pcws)" = groupme ] || { echo "the chat name here is not the other machine's" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
+  [ "$(chat_name_on_bar pcws)" = groupme ] || { echo "the chat name here is not the other machine's" >&2; "$BACKMUX_TEST_BIN" screenshot pcws >&2; return 1; }
   out_has '^groupme$' "$BACKMUX_TEST_BIN" config get chat-name || { echo "the setting keeps another name" >&2; return 1; }
   out_has '^groupme$' link_there config get chat-name || { echo "the other machine's name changed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pcws -k C-Space c || return 1
@@ -43,7 +43,7 @@ link_chat_steps() {
   link_wait_file "$(ls "$(link_store_here)"/chat-*.log)" "$(printf OLD-WORDS | od -An -tx1 | tr -d ' \n')" || return 1
   link_wait_file "$(link_store_here)/there.list" " agentp gemini " || return 1
   wait_screen pcws 'agentp@there  gemini' || return 1
-  if "$BACKMUX_TEST_BIN" peek pcws | grep 'agentp@there' | grep -q ' new'; then echo "history from there shows as new" >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot pcws | grep 'agentp@there' | grep -q ' new'; then echo "history from there shows as new" >&2; "$BACKMUX_TEST_BIN" screenshot pcws >&2; return 1; fi
   # chat here, on the agent there, with text not sent yet
   "$BACKMUX_TEST_BIN" send pcws --text agentp -k Enter || return 1
   wait_screen pcws '-> agentp@there' || return 1
@@ -51,16 +51,16 @@ link_chat_steps() {
   wait_screen pcws 'UNSENT-WORDS' || return 1
   # chat opened there moves there, with the text, on the same conversation
   link_there detach --size 120 30 --name pctws -- "$BACKMUX_TEST_REAL_BIN" shell --name pctsh /bin/sh >/dev/null || return 1
-  link_there wait pctws --match 'groupme' --timeout 5000 >/dev/null || { link_there peek pctws >&2; return 1; }
+  link_there wait pctws --match 'groupme' --timeout 5000 >/dev/null || { link_there screenshot pctws >&2; return 1; }
   link_there send pctws -k C-Space -k c || return 1
-  for i in $(seq 1 100); do out_has 'UNSENT-WORDS' link_there peek pctws && break; sleep 0.1; done
-  out_has 'UNSENT-WORDS' link_there peek pctws || { echo "the unsent text did not move there" >&2; link_there peek pctws >&2; "$BACKMUX_TEST_BIN" peek pcws >&2; return 1; }
-  out_has '-> agentp ' link_there peek pctws || { echo "chat there is not on agentp" >&2; link_there peek pctws >&2; return 1; }
+  for i in $(seq 1 100); do out_has 'UNSENT-WORDS' link_there screenshot pctws && break; sleep 0.1; done
+  out_has 'UNSENT-WORDS' link_there screenshot pctws || { echo "the unsent text did not move there" >&2; link_there screenshot pctws >&2; "$BACKMUX_TEST_BIN" screenshot pcws >&2; return 1; }
+  out_has '-> agentp ' link_there screenshot pctws || { echo "chat there is not on agentp" >&2; link_there screenshot pctws >&2; return 1; }
   wait_gone pcws 'UNSENT-WORDS' || { echo "chat here still shows the text" >&2; return 1; }
   # and back: opened here again, chat leaves there
   "$BACKMUX_TEST_BIN" send pcws -k C-Space -k c || return 1
-  for i in $(seq 1 100); do out_has 'UNSENT-WORDS' link_there peek pctws || break; sleep 0.1; done
-  if out_has 'UNSENT-WORDS' link_there peek pctws; then echo "chat there stayed open" >&2; link_there peek pctws >&2; return 1; fi
+  for i in $(seq 1 100); do out_has 'UNSENT-WORDS' link_there screenshot pctws || break; sleep 0.1; done
+  if out_has 'UNSENT-WORDS' link_there screenshot pctws; then echo "chat there stayed open" >&2; link_there screenshot pctws >&2; return 1; fi
   wait_screen pcws 'UNSENT-WORDS' || return 1
 }
 
@@ -141,8 +141,8 @@ test_link_acp() {
   local rc=0
   link_acp_steps || rc=$?
   if [ "$rc" != 0 ]; then
-    "$BACKMUX_TEST_BIN" peek client >&2 || true
-    "$BACKMUX_TEST_BIN" peek desk >&2 || true
+    "$BACKMUX_TEST_BIN" screenshot client >&2 || true
+    "$BACKMUX_TEST_BIN" screenshot desk >&2 || true
     "$BACKMUX_TEST_BIN" logs byhost >&2 || true
   fi
   link_cleanup

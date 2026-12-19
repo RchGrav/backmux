@@ -45,16 +45,16 @@ fi
 "$BM" config set wizard skipped >/dev/null
 "$BM" -dt --name capture --size 110 30 -- "$(realpath "$BM")" shell /bin/sh </dev/null >/dev/null
 capture_screen() {
-  "$BM" wait capture --match "$1" --timeout 8000 >/dev/null || { "$BM" peek capture >&2; fail "$1"; }
+  "$BM" wait capture --match "$1" --timeout 8000 >/dev/null || { "$BM" screenshot capture >&2; fail "$1"; }
 }
 capture_screen 'Records'
 "$BM" send capture -k C-Space R
 capture_screen 'Compositor capture: GUI'
-"$BM" peek capture --json | grep -q '"mouse": "move"' || fail "missing free motion in clean capture"
+"$BM" screenshot capture --json | grep -q '"mouse": "move"' || fail "missing free motion in clean capture"
 "$BM" send capture --mouse move,8,6 --mouse move,10,7 --mouse move,16,8 --mouse press,16,8 --mouse move,17,9 --mouse release,17,9
 "$BM" send capture -k C-Space R
 capture_screen 'Compositor capture: full'
-"$BM" peek capture --json | grep -q '"mouse": "move"' || fail "missing free motion with effects"
+"$BM" screenshot capture --json | grep -q '"mouse": "move"' || fail "missing free motion with effects"
 "$BM" send capture --mouse move,18,8 --mouse move,24,10 --mouse scroll-up,24,10
 socket=
 if command -v node >/dev/null 2>&1 && [ -z "${BACKMUX_TEST_SOCKETS_DENIED:-}" ]; then
@@ -84,7 +84,7 @@ JS
 fi
 "$BM" send capture -k C-Space R
 capture_screen 'Compositor capture: off'
-"$BM" peek capture --json | grep -q '"mouse": "drag"' || fail "mouse mode not restored"
+"$BM" screenshot capture --json | grep -q '"mouse": "drag"' || fail "mouse mode not restored"
 "$BM" send capture -k C-Space r
 capture_screen 'Record Manager'
 "$BM" send capture x
@@ -258,7 +258,7 @@ fi
 # 9. Record Manager TUI: Save Export + Browse... -> Select Folder -> New Folder -> Save + persist CRT & dest.
 "$BM" detach --name mgr --size 100 28 -- "$BM" manager >/dev/null || fail "start mgr"
 "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "mgr did not open"
-if ! "$BM" peek mgr | grep -q 'plainrec'; then
+if ! "$BM" screenshot mgr | grep -q 'plainrec'; then
   "$BM" send mgr -k Tab || fail "Tab to Ended"
 fi
 "$BM" wait mgr --match 'plainrec' --timeout 5000 >/dev/null || fail "plainrec not listed"
@@ -268,7 +268,7 @@ fi
 # 9a. Reusable Folder Browser in Edit form (e -> Working folder -> Ctrl-O -> Select Folder -> Esc).
 "$BM" send mgr e && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "edit form did not open"
 "$BM" send mgr -k Down -k Down -k Down -k Down -k C-o || fail "open form browser failed"
-"$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "edit form Select Folder did not open"; }
+"$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" screenshot mgr >&2; fail "edit form Select Folder did not open"; }
 "$BM" resize mgr 40 7 >/dev/null
 "$BM" wait mgr --match 'Resize to 32x15' --timeout 5000 >/dev/null || fail "folder browser has no resize instruction"
 "$BM" send mgr -k Escape && "$BM" wait mgr --match 'Working folder' --timeout 5000 >/dev/null || fail "the selected field left the editor"
@@ -278,23 +278,23 @@ fi
 # 9b. Save Export: Cancel in Select Folder leaves Destination unchanged; New Folder + Select updates it.
 "$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "clip did not open"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Choose a file type' --timeout 5000 >/dev/null || fail "format did not open"
-"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Visible Player Controls' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "HTML Save Export did not show Visible Player Controls"; }
+"$BM" send mgr -k Enter && "$BM" wait mgr --match 'Visible Player Controls' --timeout 5000 >/dev/null || { "$BM" screenshot mgr >&2; fail "HTML Save Export did not show Visible Player Controls"; }
 
 "$BM" send mgr --text short -k Down -k C-u --text "$TEST_ROOT/out" -k Down -k Enter || fail "open Browse failed"
-"$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "Select Folder did not open"; }
+"$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || { "$BM" screenshot mgr >&2; fail "Select Folder did not open"; }
 # Cancel via Esc keeps Destination unchanged ($TEST_ROOT/out).
 "$BM" send mgr -k Escape && "$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || fail "Cancel Select Folder failed"
-"$BM" peek mgr | grep -q '/out' || fail "Cancel changed Destination"
+"$BM" screenshot mgr | grep -q '/out' || fail "Cancel changed Destination"
 
 # Reopen Browse -> New Folder -> create "exports" -> Select.
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Select Folder' --timeout 5000 >/dev/null || fail "reopen Select Folder failed"
 "$BM" send mgr -k Tab -k Tab -k Enter || fail "open New Folder failed"
-"$BM" wait mgr --match 'Create a folder in' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "New Folder did not open"; }
+"$BM" wait mgr --match 'Create a folder in' --timeout 5000 >/dev/null || { "$BM" screenshot mgr >&2; fail "New Folder did not open"; }
 "$BM" send mgr --text 'exports' -k Enter || fail "create folder failed"
-"$BM" wait mgr --match 'out/exports' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "browser did not enter new folder"; }
+"$BM" wait mgr --match 'out/exports' --timeout 5000 >/dev/null || { "$BM" screenshot mgr >&2; fail "browser did not enter new folder"; }
 "$BM" send mgr -k Tab -k Tab -k Tab -k Enter || fail "select folder failed"
-"$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "did not return to Save Export"; }
-"$BM" peek mgr | grep -q 'out/exports' || { "$BM" peek mgr >&2; fail "Destination did not update to out/exports"; }
+"$BM" wait mgr --match 'Save Export' --timeout 5000 >/dev/null || { "$BM" screenshot mgr >&2; fail "did not return to Save Export"; }
+"$BM" screenshot mgr | grep -q 'out/exports' || { "$BM" screenshot mgr >&2; fail "Destination did not update to out/exports"; }
 
 # Change Speed (0.0001), Font (64), untick CRT, tick Autoplay, then Save.
 "$BM" send mgr -k Tab -k Tab -k C-u --text '0.0001' -k Tab -k C-u --text '64' -k Tab ' ' -k Tab ' ' || fail "edit HTML playback prefs failed"
@@ -303,7 +303,7 @@ fi
 "$BM" send mgr -k Tab -k Tab -k Tab -k Tab ' ' -k Tab -k Tab ' ' || fail "select wide and disable search"
 "$BM" wait mgr --match '[x] Wide 16:9' --timeout 5000 >/dev/null || fail "wide checkbox"
 "$BM" send mgr -k Enter || fail "save export failed"
-"$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "TUI export did not complete"; }
+"$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" screenshot mgr >&2; fail "TUI export did not complete"; }
 [ -s "$TEST_ROOT/out/exports/short.html" ] || fail "exported HTML missing in new folder"
 grep -Fq '"speed":0.0001,' "$TEST_ROOT/out/exports/short.html" || fail "rounded TUI speed"
 grep -q 'data-views="11"' "$TEST_ROOT/out/exports/short.html" || fail "TUI did not include classic and wide"
@@ -327,9 +327,9 @@ grep -q 'export-dest .*out/exports' "$HOME/.config/backmux/config" || fail "expo
 # With CRT initially off, add just the LCD and leave the recorded pointer enabled.
 "$BM" send mgr --text 'chapters' -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab -k Tab ' '
 "$BM" wait mgr --match '[x] LCD' --timeout 5000 >/dev/null || fail "LCD checkbox"
-"$BM" peek mgr | grep -Fq '[x] Pointer' || fail "pointer checkbox"
+"$BM" screenshot mgr | grep -Fq '[x] Pointer' || fail "pointer checkbox"
 "$BM" send mgr -k Enter
-"$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" peek mgr >&2; fail "chapter export"; }
+"$BM" wait mgr --match 'Export complete' --timeout 10000 >/dev/null || { "$BM" screenshot mgr >&2; fail "chapter export"; }
 file="$TEST_ROOT/out/exports/chapters.html"
 grep -q 'data-views="17"' "$file" || fail "TUI did not include terminal and LCD"
 grep -q '"name":"First frame"' "$file" && grep -q '"name":"Repeat"' "$file" || fail "chapter names"
@@ -339,15 +339,15 @@ grep -q '"name":"First frame"' "$file" && grep -q '"name":"Repeat"' "$file" || f
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Record Manager' --timeout 5000 >/dev/null || fail "dismiss export complete"
 "$BM" send mgr x && "$BM" wait mgr --match 'Clip Selection' --timeout 5000 >/dev/null || fail "reopen clip"
 "$BM" send mgr -k Enter && "$BM" wait mgr --match 'Choose a file type' --timeout 5000 >/dev/null || fail "reopen format"
-"$BM" send mgr -k Enter && "$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || { "$BM" peek mgr >&2; fail "saved Autoplay not loaded back"; }
-"$BM" peek mgr | grep -q '0.0001' || { "$BM" peek mgr >&2; fail "saved speed 0.0001 not loaded back"; }
-"$BM" peek mgr | grep -q '64' || { "$BM" peek mgr >&2; fail "saved font 64 not loaded back"; }
+"$BM" send mgr -k Enter && "$BM" wait mgr --match '[x] Autoplay' --timeout 5000 >/dev/null || { "$BM" screenshot mgr >&2; fail "saved Autoplay not loaded back"; }
+"$BM" screenshot mgr | grep -q '0.0001' || { "$BM" screenshot mgr >&2; fail "saved speed 0.0001 not loaded back"; }
+"$BM" screenshot mgr | grep -q '64' || { "$BM" screenshot mgr >&2; fail "saved font 64 not loaded back"; }
 "$BM" end mgr >/dev/null 2>&1 || true
 
 # 10. Compact layout (40x16): Tab skips hidden HTML controls (Filename -> Dest -> Browse -> CRT -> Save -> Cancel -> Filename).
 "$BM" detach --name mgr40 --size 40 16 -- "$BM" manager >/dev/null || fail "start mgr40"
 "$BM" wait mgr40 --match 'Record Manager' --timeout 5000 >/dev/null || fail "mgr40 did not open"
-if ! "$BM" peek mgr40 | grep -q 'plainrec'; then
+if ! "$BM" screenshot mgr40 | grep -q 'plainrec'; then
   "$BM" send mgr40 -k Tab || fail "mgr40 Tab to Ended"
 fi
 "$BM" send mgr40 '/' --text plainrec -k Enter || fail "mgr40 filter"
@@ -357,7 +357,7 @@ fi
 "$BM" send mgr40 -k Enter && "$BM" wait mgr40 --match 'CRT view' --timeout 5000 >/dev/null || fail "mgr40 save"
 # 3 Tabs from Filename -> Destination -> Browse -> CRT view (Space toggles [ ] CRT view -> [x] CRT view)
 "$BM" send mgr40 -k Tab -k Tab -k Tab ' ' || fail "mgr40 Tab to CRT failed"
-"$BM" wait mgr40 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" peek mgr40 >&2; fail "mgr40 compact Tab did not land on CRT view"; }
+"$BM" wait mgr40 --match '[x] CRT view' --timeout 5000 >/dev/null || { "$BM" screenshot mgr40 >&2; fail "mgr40 compact Tab did not land on CRT view"; }
 # Enter cannot submit an invisible Save Export dialog. Restoring the
 # terminal keeps the draft and the selected field.
 "$BM" send mgr40 -k Tab -k Tab -k Tab -k C-u --text "draft.html"

@@ -6,7 +6,7 @@
 
 # The column of the first line between two panes on row 10 of a terminal.
 divider_col() {
-  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["lines"][10].replace("┃","│").find("│"))'
+  "$BACKMUX_TEST_BIN" screenshot "$1" --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["lines"][10].replace("┃","│").find("│"))'
 }
 
 test_zone_swap_keeps_sizes_and_layout() {
@@ -23,7 +23,7 @@ test_zone_swap_keeps_sizes_and_layout() {
   # and zone 1 saved as the layout zl
   "$BACKMUX_TEST_BIN" send term1 --text $'\033[<0;'$((c + 1))$';10M\033[<32;'$((c - 9))$';10M\033[<32;'$((c - 19))$';10M\033[<0;'$((c - 19))$';10m' || return 1
   for i in $(seq 1 50); do moved=$(divider_col term1); [ "$moved" -lt "$c" ] && break; sleep 0.1; done
-  [ "$moved" -lt "$c" ] || { echo "the drag did not move the line" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  [ "$moved" -lt "$c" ] || { echo "the drag did not move the line" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" layout save zl >/dev/null 2>&1 || return 1
   start_term term2 zs2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
@@ -36,18 +36,18 @@ test_zone_swap_keeps_sizes_and_layout() {
   "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send term2 n || return 1
   wait_gone term2 'currently in use' || return 1
-  out_has 'ZS2-UP' "$BACKMUX_TEST_BIN" peek term2 || return 1
+  out_has 'ZS2-UP' "$BACKMUX_TEST_BIN" screenshot term2 || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'currently in use' --timeout 5000 || return 1
   local x y
   read -r x y < <(screen_pos term2 '[ YES ]') || return 1
   "$BACKMUX_TEST_BIN" send term2 --mouse "click,$((x + 3)),$y" || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not go to zone 2" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term1 --match 'took zone 1' --timeout 5000 >/dev/null || { echo "no notice in the first terminal" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not take zone 1" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not go to zone 2" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'took zone 1' --timeout 5000 >/dev/null || { echo "no notice in the first terminal" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term2 -k Escape || return 1
   for i in $(seq 1 50); do [ "$(divider_col term2)" = "$moved" ] && break; sleep 0.1; done
-  [ "$(divider_col term2)" = "$moved" ] || { echo "zone 1's sizes did not come with it: the line is at $(divider_col term2), not $moved" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  [ "$(divider_col term2)" = "$moved" ] || { echo "zone 1's sizes did not come with it: the line is at $(divider_col term2), not $moved" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   # zone 1's layout, saved in the first terminal, is zl here too, unchanged
   layout_row_shows term2 'Zone 1: zl  ' zl || { echo "the second terminal does not know zone 1's layout" >&2; return 1; }
   # and back: the first terminal takes zone 1 again
@@ -56,8 +56,8 @@ test_zone_swap_keeps_sizes_and_layout() {
   "$BACKMUX_TEST_BIN" send term1 1 || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'currently in use' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send term1 y || return 1
-  "$BACKMUX_TEST_BIN" wait term1 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not take zone 1 back" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not go back to zone 2" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'ZS1-UP' --timeout 5000 >/dev/null || { echo "the first terminal did not take zone 1 back" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'ZS2-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not go back to zone 2" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term1 -k Escape || return 1
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
 }
@@ -78,14 +78,14 @@ test_terminal_on_an_empty_zone_stays() {
   "$BACKMUX_TEST_BIN" send term1 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term1 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term1 3 || return 1
-  "$BACKMUX_TEST_BIN" wait term1 --match 'Window Panel · zone 3' --timeout 5000 >/dev/null || { echo "the first terminal did not show empty zone 3" >&2; "$BACKMUX_TEST_BIN" peek term1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term1 --match 'Window Panel · zone 3' --timeout 5000 >/dev/null || { echo "the first terminal did not show empty zone 3" >&2; "$BACKMUX_TEST_BIN" screenshot term1 >&2; return 1; }
   start_term term2 ez2 120 30 || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k Enter || return 1
   p2=$(wait_new_mux "$p1") || return 1
   "$BACKMUX_TEST_BIN" send term2 -k C-Space -k t || return 1
   "$BACKMUX_TEST_BIN" wait term2 --match 'Terminal zones' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term2 1 || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'EZ1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not show zone 1" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'EZ1-UP' --timeout 5000 >/dev/null || { echo "the second terminal did not show zone 1" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   sleep 1
   kill -0 "$p1" 2>/dev/null || { echo "the first terminal exited when its last pane went to the second" >&2; return 1; }
   "$BACKMUX_TEST_BIN" ps -q | xargs -r "$BACKMUX_TEST_BIN" kill >/dev/null 2>&1 || true
@@ -100,7 +100,7 @@ test_zone_panel_live_drop() {
   printf '# Backmux layout 7\nview 1 0 3 2\npane 1A anchor\npane 2A pullme\n' >"$f" || return 1
   actor_chown "$HOME/.config" || return 1
   "$b" -dt --name term1 --size 104 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name starterone /bin/sh || return 1
-  "$b" wait term1 --match starterone --timeout 5000 || { "$b" peek term1 --ruler; return 1; }
+  "$b" wait term1 --match starterone --timeout 5000 || { "$b" screenshot term1 --ruler; return 1; }
   p1=$(wait_new_mux) || return 1
   wait_bus_holder "$p1" || return 1
   "$b" layout load positions || return 1
@@ -119,7 +119,7 @@ test_zone_panel_live_drop() {
   for t in term1 term2; do
     read -r zc zr < <(zone_panel_pos "$t") || return 1
     read -r x y < <(zone_cell 2 1 "$zc" "$zr")
-    "$b" peek "$t" --json | python3 -c '
+    "$b" screenshot "$t" --json | python3 -c '
 import sys,json
 x,y=map(int,sys.argv[1:])
 line=json.load(sys.stdin)["lines"][y]
@@ -180,7 +180,7 @@ test_zone_panel_pull_fallback() {
   "$b" send term1 --text 'focusbefore' || return 1
   "$b" wait term1 --match 'focusbefore' --timeout 5000 || return 1
   "$b" send term1 -k C-Space -k r --text /bringback -k Enter -k Enter || return 1
-  "$b" wait term1 --match 'Placed at 2A' --timeout 5000 || { "$b" peek term1 --ruler; return 1; }
+  "$b" wait term1 --match 'Placed at 2A' --timeout 5000 || { "$b" screenshot term1 --ruler; return 1; }
   grep -qx 'viewport 0 0' "$HOME/.local/state/backmux/chat/mux.$p1" || return 1
   grep -q '^12A .* bringback' "$HOME/.local/state/backmux/chat/mux.$p1" || return 1
   "$b" send term1 --text 'after' || return 1
@@ -189,7 +189,7 @@ test_zone_panel_pull_fallback() {
   remaining=$(awk '$1 == "21D" {print $3}' "$HOME/.local/state/backmux/chat/mux.$p2")
   [ -n "$remaining" ] || return 1
   "$b" send term1 -k C-Space -k r --text "/$remaining" -k Enter -k Enter || return 1
-  "$b" wait term1 --match 'Zone 1 is full' --timeout 5000 || { "$b" peek term1 --ruler; return 1; }
+  "$b" wait term1 --match 'Zone 1 is full' --timeout 5000 || { "$b" screenshot term1 --ruler; return 1; }
   grep -q "^21D .* $remaining here" "$HOME/.local/state/backmux/chat/mux.$p2" || return 1
   "$b" ps -q | xargs -r "$b" kill >/dev/null 2>&1 || true
 }

@@ -91,7 +91,7 @@ task.activity(task=selection["id"], handoff=selection["event"], wait_ms=5000)
         result = host.follow(job["data"]["id"])
         sent = host.action("request.read", id=key)["data"]["result"]
         rc = cli("wait", target, "--exit", "--timeout", "8s")
-        assert rc == "0", cli("peek", target)
+        assert rc == "0", cli("screenshot", target)
         page = json.loads(Path("receipt").read_text())
         row, = page["events"]
         assert row["seq"] == sent["task"]["event"] and row["task"] == task

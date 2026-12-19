@@ -23,7 +23,7 @@ listener owned by anyone but root or the socket's owner, so a swapped-in
 listener cannot impersonate the broker. The broker:
 
 - compresses captured output and records its stream and timestamp in the output index;
-- feeds the same bytes to a headless terminal, which `backmux peek`, `send`,
+- feeds the same bytes to a headless terminal, which `backmux screenshot`, `send`,
   `wait`, `resize`, and `msg` use (see [screen.md](screen.md));
 - serves one attach client at a time, plus short-lived control clients and
   nested-attach registrations. A new attach closes the previous client's
@@ -132,7 +132,7 @@ exit status, as a launch without `-t` does. An inline `-it` launch leaves the
 program's output where the program wrote it. When an attach on the alternate
 screen ends, such as `backmux shell` or `backmux attach`, the terminal shows
 the screen from before the attach. Backmux does not print the process's last
-screen over it; `backmux peek` shows that screen, and `backmux logs` shows the
+screen over it; `backmux screenshot` shows that screen, and `backmux logs` shows the
 output. An attached Docker-style launch returns the program's exit status
 when available. An attach to an already ended process returns status 8. Use
 `backmux logs` for its retained output.
@@ -181,7 +181,7 @@ directions.
 `backmux -i <cmd>` (without `-t`) puts the program on pipes under a broker:
 its stdin is a pipe the broker holds, and its stdout and stderr a pipe the
 broker records in the log and feeds to the headless screen (reading `\n` as `\r\n`,
-as a PTY would, so `peek` and `wait --match` work). Why a broker for a
+as a PTY would, so `screenshot` and `wait --match` work). Why a broker for a
 program without a PTY: so the program never holds your terminal (handed your
 terminal directly, it would keep reading your keystrokes after you left), so
 Ctrl-Space ] can detach it, and so `backmux attach` can reconnect its input
@@ -208,7 +208,7 @@ Some sandboxes refuse Unix-domain sockets: `socket`, `bind`, or `listen`
 fails with `EPERM`, `EACCES`, or `EAFNOSUPPORT`. There the broker serves
 the same console over FIFOs instead, automatically.
 `BACKMUX_CONSOLE_TRANSPORT=fifo` forces that transport for tests. FIFO is a
-supported way to operate a process when sockets are unavailable: peek, send,
+supported way to operate a process when sockets are unavailable: screenshot, send,
 wait, resize, msg, and attach with detach and reattach retain their usual
 behavior. A successful test with sockets available does not exercise the
 automatic fallback; the socket-denied tests below cover that condition.
@@ -241,7 +241,7 @@ by `poll()`.
 
 When the program can produce no more output — it exited, or it closed its
 terminal and runs on — the broker stops listening at once (either transport)
-and saves the final screen before waiting for the process, so `backmux peek`
+and saves the final screen before waiting for the process, so `backmux screenshot`
 answers immediately with that screen and says whether the program still runs.
 
 ## Across PID namespaces
@@ -264,7 +264,7 @@ uses the shared store and the process's broker instead of consulting that PID:
   inspect a lock is not evidence that it was released. A plain `-d` process has
   no supervisor; its output descriptors carry the lock, but its program may
   close them, so even a successfully observed unlocked log proves no exit.
-- **Control:** `peek`, `send`, `wait`, `resize`, and `msg` talk to the broker
+- **Control:** `screenshot`, `send`, `wait`, `resize`, and `msg` talk to the broker
   through the console endpoint, a path both shells reach. `attach` uses the
   same endpoint. They can try that connection even when status is `Unknown`:
   a broker can still answer when this shell cannot inspect the process's pid or

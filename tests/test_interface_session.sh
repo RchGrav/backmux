@@ -49,7 +49,7 @@ fail() {
 
 # expect PANE TEXT: waits for TEXT on PANE's screen.
 expect() {
-  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
+  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
@@ -86,7 +86,7 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 "$BM" send ui-a 'What is two plus two?' --enter || fail "send prompt failed"
 expect ui-a 'Fake reply to What is two plus two?.'
-screen="$("$BM" peek ui-a)"
+screen="$("$BM" screenshot ui-a)"
 grep -q '> What is two plus two?' <<<"$screen" || fail "prompt echo missing: $screen"
 grep -q 'Reasoning · Weighing the question' <<<"$screen" || fail "folded reasoning missing: $screen"
 grep -q 'idle · controller' <<<"$screen" || fail "status left missing: $screen"
@@ -94,7 +94,7 @@ grep -q 'idle · controller' <<<"$screen" || fail "status left missing: $screen"
 # 4. The agent's command is in the menu by plain name, and choosing it sends /review.
 "$BM" send ui-a --text '/re' || fail "send /re failed"
 expect ui-a '/review'
-"$BM" peek ui-a | grep -q 'Review the changes' || fail "command description missing: $("$BM" peek ui-a)"
+"$BM" screenshot ui-a | grep -q 'Review the changes' || fail "command description missing: $("$BM" screenshot ui-a)"
 "$BM" send ui-a -k C-u || fail "send C-u failed"
 "$BM" send ui-a '/review src' --enter || fail "send /review failed"
 expect ui-a 'Fake reply to /review src.'
@@ -119,7 +119,7 @@ broker_id="$("$BM" list 2>/dev/null | awk '$3 == "Service" && /Running/ { print 
 "$BM" send ui-b "/agent $broker_id" --enter || fail "send /agent to ui-b failed"
 expect ui-b 'read-only pane'
 expect ui-b 'idle · read-only'
-screen="$("$BM" peek ui-b)"
+screen="$("$BM" screenshot ui-b)"
 asked="$(grep -n '> What is two plus two?' <<<"$screen" | head -1 | cut -d: -f1)"
 replied="$(grep -n 'Fake reply to What is two plus two?.' <<<"$screen" | head -1 | cut -d: -f1)"
 [ -n "$asked" ] && [ -n "$replied" ] && [ "$asked" -lt "$replied" ] ||

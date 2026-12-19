@@ -27,7 +27,7 @@ def pixel_reader(data):
 
 
 def capture(target, *flags):
-    return subprocess.check_output([binary, "peek", target, "--image", "-", *flags], timeout=10)
+    return subprocess.check_output([binary, "screenshot", target, "--image", "-", *flags], timeout=10)
 
 
 def half(actual, original, color):

@@ -257,6 +257,6 @@ changes since the recorded checkpoint. Update the handoff when a path changes.
 # Terminal verification
 
 Use the coordinate rulers for Backmux screenshots. Keep the default ruler
-when running `backmux peek <target> --image <file>`. Use `--ruler` for a
+when running `backmux screenshot <target> --image <file>`. Use `--ruler` for a
 text capture when checking pointer coordinates. Follow [DESIGN.md](DESIGN.md)
 for pane controls, line weights, map colors and motion.

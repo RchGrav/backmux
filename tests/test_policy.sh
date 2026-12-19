@@ -54,7 +54,7 @@ fail() {
 }
 
 expect() {
-  "$BM" wait "$1" --match "$2" --timeout 10000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
+  "$BM" wait "$1" --match "$2" --timeout 10000 >/dev/null || fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 stop_brokers() {
@@ -224,7 +224,7 @@ expect ui-skip2 'idle · controller · skipping permissions'
 "$BM" send ui-skip2 'tools' --enter
 expect ui-skip2 'Removed.'
 grep -q '"optionId": "allow-once"' "$ANS_SKIP" || fail "skip-permissions did not allow tool call"
-"$BM" peek ui-skip2 | grep -q 'Permission request' && fail "permission box appeared under --dangerously-skip-permissions"
+"$BM" screenshot ui-skip2 | grep -q 'Permission request' && fail "permission box appeared under --dangerously-skip-permissions"
 
 python3 - "$BM" "$SKIP_BID" "$XDG_STATE_HOME/backmux/logs/${SKIP_BID}.acp.1" <<'PY'
 import json, subprocess, sys
@@ -256,7 +256,7 @@ expect ui-sb 'idle · no agent'
 expect ui-sb 'idle · controller · policy: default'
 "$BM" send ui-sb 'tools' --enter
 expect ui-sb 'Removed.'
-"$BM" peek ui-sb | grep -q 'Permission request' && fail "default policy should not prompt"
+"$BM" screenshot ui-sb | grep -q 'Permission request' && fail "default policy should not prompt"
 "$BM" end ui-sb >/dev/null 2>&1 || true
 stop_brokers
 echo "  PASS: default /agent runs under default policy"

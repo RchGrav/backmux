@@ -54,7 +54,7 @@ fail() {
 }
 
 expect() {
-  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
+  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 wait_file_lines() {
@@ -95,7 +95,7 @@ WORKDIR="$(cd "$TMP/open-cwd" && pwd -P)"
 "$BM" -dt --size 120 30 --name term -- "$BM" shell --name myshell /bin/sh </dev/null >/dev/null ||
   fail "failed to start workspace terminal"
 expect term '┥ myshell ┝'
-if "$BM" peek term | grep -q 'Chat'; then
+if "$BM" screenshot term | grep -q 'Chat'; then
   "$BM" send term -k C-Space c >/dev/null || true
 fi
 
@@ -195,7 +195,7 @@ expect ui-a 'Fake reply to Hello operator.'
 "$BM" send ui-a 'Second turn' --enter || fail "send turn 2 failed"
 expect ui-a 'Fake reply to Second turn.'
 
-screen="$("$BM" peek ui-a)"
+screen="$("$BM" screenshot ui-a)"
 grep -q '> Hello operator' <<<"$screen" || fail "turn 1 user prompt missing from UI: $screen"
 grep -q '> Second turn' <<<"$screen" || fail "turn 2 user prompt missing from UI: $screen"
 if grep -q 'Backmux operator context' <<<"$screen"; then

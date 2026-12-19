@@ -137,7 +137,7 @@ def run_one(binary, workload, seconds, home, size):
         if not cp.exists():
             time.sleep(0.005)
             continue
-        live = subprocess.run([binary, "peek", "wl"], env=env, capture_output=True, text=True).stdout
+        live = subprocess.run([binary, "screenshot", "wl"], env=env, capture_output=True, text=True).stdout
         ack = time.monotonic_ns()
         (sync / ("ack-%d" % k)).write_text("")
         checks.append({"k": k, "ack_s": (ack - opened) / 1e9, "live": lines_of(live)})

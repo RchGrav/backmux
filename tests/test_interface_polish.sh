@@ -44,7 +44,7 @@ fail() {
 
 expect() {
   "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null \
-    || fail "$1 never showed '$2': $("$BM" peek "$1")"
+    || fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 # Verify that the status line sits on the very last row (H) with zero trailing
@@ -54,7 +54,7 @@ assert_clean_bottom() {
   local pane="$1" rows="$2" status_re="$3" context="$4"
   shift 4
   local screen
-  screen="$("$BM" peek "$pane")"
+  screen="$("$BM" screenshot "$pane")"
   python3 - "$rows" "$status_re" "$context" "$screen" "$@" <<'PY'
 import re, sys
 
@@ -111,7 +111,7 @@ PY
 assert_primary_screen() {
   local pane="$1" context="$2"
   local meta
-  meta="$("$BM" peek "$pane" --json)"
+  meta="$("$BM" screenshot "$pane" --json)"
   grep -Eq '"alt_screen":[[:space:]]*false' <<<"$meta" \
     || fail "($context) interface entered alternate screen: $meta"
 }

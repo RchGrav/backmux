@@ -16,21 +16,21 @@ START AND INSPECT
     backmux -dt --name editor --size 80 24 -- \
       vi -u NONE -N -i NONE -c 'set mouse=a ttymouse=sgr'
     backmux wait editor --idle 300
-    backmux peek editor --ruler
-    backmux peek editor --image before.png --cursor-ring
+    backmux screenshot editor --ruler
+    backmux screenshot editor --image before.png --cursor-ring
 
   -dt starts a detached terminal process. --size sets its initial dimensions.
-  peek reads the visible screen; --ruler adds zero-based coordinates, and
+  screenshot reads the visible screen; --ruler adds zero-based coordinates, and
   --image writes a color PNG.
 
 ACT AND VERIFY
     backmux send editor i 'Backmux test' -k Escape --wait 300
     backmux wait editor --match 'Backmux test'
     backmux send editor --mouse click,4,0
-    backmux peek editor --json
+    backmux screenshot editor --json
     backmux resize editor 100 30
     backmux wait editor --idle 300
-    backmux peek editor --image after.png --cursor-ring
+    backmux screenshot editor --image after.png --cursor-ring
 
   send applies text and keys in order. Mouse coordinates are column,row;
   the app must enable mouse reporting (otherwise send exits 9). --json
@@ -45,7 +45,7 @@ ACT AND VERIFY
 FINISH OR HAND OVER
     backmux send editor ':q!' --enter
     backmux wait editor
-    backmux peek editor --last-alt
+    backmux screenshot editor --last-alt
     backmux delete editor
 
   wait without a condition waits for exit and prints the program's code.
@@ -67,4 +67,4 @@ WHEN A SCREEN IS MISLEADING
   Use backmux logs app | cat -v to inspect the raw output. Some apps read
   Escape followed quickly by another key as Alt: send Escape separately.
 
-Next: backmux help share. Details: backmux help peek, send, wait, resize.
+Next: backmux help share. Details: backmux help screenshot, send, wait, resize.

@@ -16,7 +16,7 @@ pub fn install_command_help(command: CommandHelp) -> Result<(), CommandHelp> {
 }
 
 pub(super) const BASIC: &[&str] = &[
-    "list", "ps", "info", "inspect", "peek", "logs", "wait", "msg", "inbox", "help", "ports",
+    "list", "ps", "info", "inspect", "screenshot", "logs", "wait", "msg", "inbox", "help", "ports",
     "stats", "resize",
 ];
 
@@ -214,7 +214,7 @@ impl Config {
         let mut spec = self.describe_action(name)?;
         let fields = &mut spec["inputSchema"]["properties"];
         match name {
-            "peek" => {
+            "screenshot" => {
                 fields["format"]["enum"] = json!(["text", "json", "ruler"]);
                 spec["description"] = json!("Read the process screen as text or JSON.");
             }

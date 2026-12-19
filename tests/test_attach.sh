@@ -34,13 +34,13 @@ test_tagged_rows_open_beside_each_other() {
     "$BACKMUX_TEST_BIN" send term -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up || return 1
     for i in $(seq 1 24); do
       "$BACKMUX_TEST_BIN" wait term --idle 200 --timeout 2000 >/dev/null 2>&1 || true
-      "$BACKMUX_TEST_BIN" peek term | grep -q "mark-$n" && break
+      "$BACKMUX_TEST_BIN" screenshot term | grep -q "mark-$n" && break
       "$BACKMUX_TEST_BIN" send term -k Down || return 1
     done
-    "$BACKMUX_TEST_BIN" peek term | grep -q "mark-$n" || { echo "the Record Manager never showed mark-$n" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" screenshot term | grep -q "mark-$n" || { echo "the Record Manager never showed mark-$n" >&2; return 1; }
     "$BACKMUX_TEST_BIN" send term ' ' || return 1
   done
-  "$BACKMUX_TEST_BIN" wait term --match '2 tagged' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '2 tagged' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   wait_gone term 'Record Manager' || return 1
   mux_slots | grep -Eq '^11A:ua 11B:u[bc] 11D:u[bc] $' || { echo "tagged rows: $(mux_slots)" >&2; return 1; }
@@ -63,7 +63,7 @@ test_attach_into_the_window_on_screen() {
   wait_mouse term || return 1
   open_windows_panel term 30 || return 1
   for i in $(seq 1 30); do panel_rows term | grep -q ewone && break; sleep 0.1; done
-  read -r ac ar < <(screen_pos_last term ewone) || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  read -r ac ar < <(screen_pos_last term ewone) || { echo "the Window Panel did not open" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # pane 2, 16 columns right of pane 1's subquad A
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((ac + 16)),$((ar - 1))" || return 1
   [ "$(mux_viewport)" = "0 0" ] || return 1
@@ -71,7 +71,7 @@ test_attach_into_the_window_on_screen() {
   for i in $(seq 1 30); do [ "$(mux_viewport)" = "2 0" ] && break; sleep 0.1; done
   [ "$(mux_viewport)" = "2 0" ] || { echo "Enter on empty pane 2 did not show it: $(mux_viewport)" >&2; return 1; }
   pick_pane term mark-ewtwo || return 1
-  wait_slots "11A:ewone 11D:$shell 12A:ewtwo " || { echo "the attach did not go into pane 2 on screen" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  wait_slots "11A:ewone 11D:$shell 12A:ewtwo " || { echo "the attach did not go into pane 2 on screen" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   [ "$(mux_viewport)" = "2 0" ] || { echo "the screen left pane 2: $(mux_viewport)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end ewone ewtwo term "$shell" >/dev/null 2>&1 || true
 }

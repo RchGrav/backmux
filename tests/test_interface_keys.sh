@@ -55,7 +55,7 @@ fail() {
 
 expect() {
   "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null ||
-    fail "$1 never showed '$2': $("$BM" peek "$1")"
+    fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 file_mode() {
@@ -85,14 +85,14 @@ run_matrix() {
   expect "${tag}-1" 'Ctrl-R'
   "$BM" send "${tag}-1" --text "?"
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  if "$BM" peek "${tag}-1" | grep -q 'Keyboard shortcuts'; then
+  if "$BM" screenshot "${tag}-1" | grep -q 'Keyboard shortcuts'; then
     fail "($tag) second ? did not close shortcuts panel"
   fi
   "$BM" send "${tag}-1" --text "?"
   expect "${tag}-1" 'Keyboard shortcuts'
   "$BM" send "${tag}-1" -k Esc
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  if "$BM" peek "${tag}-1" | grep -q 'Keyboard shortcuts'; then
+  if "$BM" screenshot "${tag}-1" | grep -q 'Keyboard shortcuts'; then
     fail "($tag) Esc did not close shortcuts panel"
   fi
   "$BM" send "${tag}-1" --text "why?"
@@ -105,26 +105,26 @@ run_matrix() {
   expect "${tag}-1" '> one two three'
   "$BM" send "${tag}-1" -k C-w
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  "$BM" peek "${tag}-1" | grep -q '> one two$' || fail "($tag) Ctrl-W failed: $("$BM" peek "${tag}-1")"
+  "$BM" screenshot "${tag}-1" | grep -q '> one two$' || fail "($tag) Ctrl-W failed: $("$BM" screenshot "${tag}-1")"
   "$BM" send "${tag}-1" --text $'\x1bb'
   "$BM" send "${tag}-1" --text $'\x1bd'
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  "$BM" peek "${tag}-1" | grep -q '> one$' || fail "($tag) Alt-B/Alt-D failed: $("$BM" peek "${tag}-1")"
+  "$BM" screenshot "${tag}-1" | grep -q '> one$' || fail "($tag) Alt-B/Alt-D failed: $("$BM" screenshot "${tag}-1")"
   # Ctrl-Y yanks "two", Alt-Y cycles to "three".
   "$BM" send "${tag}-1" -k C-y
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  "$BM" peek "${tag}-1" | grep -q '> one two$' || fail "($tag) Ctrl-Y failed: $("$BM" peek "${tag}-1")"
+  "$BM" screenshot "${tag}-1" | grep -q '> one two$' || fail "($tag) Ctrl-Y failed: $("$BM" screenshot "${tag}-1")"
   "$BM" send "${tag}-1" --text $'\x1by'
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  "$BM" peek "${tag}-1" | grep -q '> one three$' || fail "($tag) Alt-Y failed: $("$BM" peek "${tag}-1")"
+  "$BM" screenshot "${tag}-1" | grep -q '> one three$' || fail "($tag) Alt-Y failed: $("$BM" screenshot "${tag}-1")"
   # Ctrl-_ (0x1f) undoes Alt-Y back to "one two ".
   "$BM" send "${tag}-1" --text $'\x1f'
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  "$BM" peek "${tag}-1" | grep -q '> one two$' || fail "($tag) Ctrl-_ undo failed: $("$BM" peek "${tag}-1")"
+  "$BM" screenshot "${tag}-1" | grep -q '> one two$' || fail "($tag) Ctrl-_ undo failed: $("$BM" screenshot "${tag}-1")"
   # Ctrl-A then Alt-F then Ctrl-K kills " two ".
   "$BM" send "${tag}-1" -k C-a --text $'\x1bf' -k C-k
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  "$BM" peek "${tag}-1" | grep -q '> one$' || fail "($tag) Ctrl-A/Alt-F/Ctrl-K failed: $("$BM" peek "${tag}-1")"
+  "$BM" screenshot "${tag}-1" | grep -q '> one$' || fail "($tag) Ctrl-A/Alt-F/Ctrl-K failed: $("$BM" screenshot "${tag}-1")"
   "$BM" send "${tag}-1" -k C-c
 
   # 1c. Backslash + Enter inserts newline; Ctrl-U kills only current line.
@@ -133,8 +133,8 @@ run_matrix() {
   expect "${tag}-1" '  second'
   "$BM" send "${tag}-1" -k C-u
   "$BM" wait "${tag}-1" --idle 200 --timeout 2000 >/dev/null
-  "$BM" peek "${tag}-1" | grep -q '> first' || fail "($tag) Ctrl-U cleared line 0 instead of current line"
-  if "$BM" peek "${tag}-1" | grep -q '  second'; then
+  "$BM" screenshot "${tag}-1" | grep -q '> first' || fail "($tag) Ctrl-U cleared line 0 instead of current line"
+  if "$BM" screenshot "${tag}-1" | grep -q '  second'; then
     fail "($tag) Ctrl-U did not kill line 1"
   fi
   "$BM" send "${tag}-1" -k C-c
@@ -142,7 +142,7 @@ run_matrix() {
   # 1d. Ctrl-S stashes non-empty input and restores on empty input.
   "$BM" send "${tag}-1" --text "stashed prompt" -k C-s
   expect "${tag}-1" 'Prompt stashed'
-  if "$BM" peek "${tag}-1" | grep -q '> stashed prompt'; then
+  if "$BM" screenshot "${tag}-1" | grep -q '> stashed prompt'; then
     fail "($tag) Ctrl-S did not clear input"
   fi
   "$BM" send "${tag}-1" -k C-s
@@ -208,7 +208,7 @@ run_matrix() {
   expect "${tag}-other" 'idle · controller'
   "$BM" send "${tag}-other" -k Up
   "$BM" wait "${tag}-other" --idle 200 --timeout 2000 >/dev/null
-  if "$BM" peek "${tag}-other" | grep -q "alpha history ${tag}"; then
+  if "$BM" screenshot "${tag}-other" | grep -q "alpha history ${tag}"; then
     fail "($tag) history leaked across folders"
   fi
   "$BM" send "${tag}-other" '/exit' --enter
@@ -270,11 +270,11 @@ mcp_cmd() {
     [ -s "$TMP/response" ] && return 0
     sleep 0.1
   done
-  fail "mcp-call timed out waiting for $TMP/response: $("$BM" peek host)"
+  fail "mcp-call timed out waiting for $TMP/response: $("$BM" screenshot host)"
 }
 request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backmux_view","arguments":{"mouse":"drag,59,20,46,20"}}}'
 mcp_cmd "$request"
-"$BM" peek --mux >"$TMP/frame"
+"$BM" screenshot --mux >"$TMP/frame"
 python3 - "$TMP/response" "$TMP/frame" <<'PY'
 import base64, json, sys
 reply = json.load(open(sys.argv[1]))

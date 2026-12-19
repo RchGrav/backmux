@@ -104,7 +104,7 @@ test_connect_key_terminal() {
     [ -n "$id" ] && break
     sleep 0.1
   done
-  [ -n "$id" ] || { echo "no process runs on lab-box" >&2; "$BACKMUX_TEST_BIN" peek conn >&2; return 1; }
+  [ -n "$id" ] || { echo "no process runs on lab-box" >&2; "$BACKMUX_TEST_BIN" screenshot conn >&2; return 1; }
   # Type only after the machine's shell prints its prompt: input typed while
   # the session sets up its terminal can be discarded with the old settings.
   "$BACKMUX_TEST_BIN" wait conn --match '$' --timeout 10000 >/dev/null || return 1

@@ -198,10 +198,10 @@ with it.
 
 TARGETS ON A MACHINE
 A target <name>@<machine> runs the command on that machine:
-backmux peek build@pi runs backmux peek build there, over the machine's
-command, and returns its output and exit code. backmux must be installed
-there; the machine need not be linked. This works for attach, delete, end,
-exec, info, inspect, kill, logs, msg, peek, ports, recall, rename, resize,
+backmux screenshot build@pi runs backmux screenshot build on pi.
+The machine returns the output and exit code. Install Backmux there.
+The link is optional. Remote commands include attach, delete, end,
+exec, info, inspect, kill, logs, msg, screenshot, ports, recall, rename, resize,
 restart, save, send, set, start, stats, stop, tail, top, unset, and wait.
 The target is the first word after the command's options.
 

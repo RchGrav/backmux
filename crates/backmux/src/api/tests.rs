@@ -170,7 +170,7 @@ fn validation_identifies_the_field_without_returning_submitted_values() {
             "region must be one of",
         ),
         (
-            "peek",
+            "screenshot",
             json!({"target":"x","scale":0}),
             "scale must be at least 1",
         ),
@@ -185,7 +185,7 @@ fn validation_identifies_the_field_without_returning_submitted_values() {
         ..Config::default()
     };
     let e = restricted
-        .validate("peek", &json!({"target":"x","machine":"sensitive"}))
+        .validate("screenshot", &json!({"target":"x","machine":"sensitive"}))
         .unwrap_err();
     assert!(e.to_string().contains("control session"));
 }
@@ -454,7 +454,7 @@ fn local_client_methods_share_descriptions_and_respect_the_embedding_scope() {
     let restricted = limited.call("bmux.help", json!({})).unwrap();
     for name in services::client_actions() {
         let spec = app.call("bmux.help", json!({"method":name})).unwrap();
-        if !matches!(name,"peek"|"logs.read") {
+        if !matches!(name,"screenshot"|"logs.read") {
             assert_eq!(spec["inputSchema"],app.describe(name).unwrap()["inputSchema"]);
         }
         let row = json!([name, spec["description"]]);
@@ -501,7 +501,7 @@ fn local_catalog_exposes_callable_links_and_single_reply_formats() {
         }
     }
     for (method, args) in [
-        ("peek", json!({"target":"test","format":"png"})),
+        ("screenshot", json!({"target":"test","format":"png"})),
         ("logs.read", json!({"target":"test","follow":true})),
     ] {
         let scoped = app.call("bmux.help", json!({"method":method})).unwrap();
@@ -523,8 +523,8 @@ fn monty_bindings_require_explicit_review() {
     reads.sort_unstable();
     assert_eq!(reads, [
         "access.self", "agent.harnesses", "agent.list", "history.context", "history.list", "history.read", "history.search",
-        "logs.read", "logs.search", "message.received", "peek", "process.list", "process.observe", "project.current",
-        "recording.reconstruct", "request.read", "script.catalog", "task.activity",
+        "logs.read", "logs.search", "message.received", "process.list", "process.observe", "project.current",
+        "recording.reconstruct", "request.read", "screenshot", "script.catalog", "task.activity",
         "task.current", "task.inbox", "task.list", "wait",
     ]);
 }

@@ -54,12 +54,12 @@ grep -q 'requires a terminal' "$TMP/notty.err" || fail "missing terminal error: 
 (cd "$WORK" && "$BM" detach --name ui-test --size 80 40 -e "PATH=/usr/bin:/bin" -- "$BM" interface >/dev/null) || fail "detach ui-test failed"
 "$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "welcome/status never appeared"
 "$BM" wait ui-test --match 'No agent harnesses found' --timeout 5000 >/dev/null \
-  || fail "first start did not open first-run setup: $("$BM" peek ui-test)"
+  || fail "first start did not open first-run setup: $("$BM" screenshot ui-test)"
 "$BM" send ui-test -k Escape || fail "send Esc to first-run setup failed"
 "$BM" wait ui-test --match 'Setup skipped' --timeout 5000 >/dev/null || fail "Esc did not skip setup"
 [ "$("$BM" config get wizard)" = skipped ] || fail "Esc did not save wizard skipped"
 
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q 'Backmux' <<<"$screen" || fail "welcome missing Backmux title: $screen"
 grep -q '/help for interface help' <<<"$screen" || fail "welcome missing tips: $screen"
 grep -q '────────' <<<"$screen" || fail "missing horizontal rules: $screen"
@@ -69,7 +69,7 @@ grep -q 'idle · no agent' <<<"$screen" || fail "missing status line: $screen"
 # is 40 rows, so the whole table stays on the screen).
 "$BM" send ui-test '/help' --enter || fail "send /help failed"
 "$BM" wait ui-test --match 'Leave the interface' --timeout 5000 >/dev/null || fail "/help output missing"
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q 'Ctrl-J / Shift-Enter' <<<"$screen" || fail "/help missing Ctrl-J row: $screen"
 grep -q 'Esc Esc' <<<"$screen" || fail "/help missing Esc Esc row: $screen"
 grep -q '/help' <<<"$screen" || fail "/help missing /help row: $screen"
@@ -81,29 +81,29 @@ grep -q '!<command>' <<<"$screen" || fail "/help missing !<command> row: $screen
 "$BM" wait ui-test --match 'bang-ok' --timeout 5000 >/dev/null || fail "!echo output missing"
 "$BM" send ui-test '!echo bang-err >&2; exit 7' --enter || fail "send !exit 7 failed"
 "$BM" wait ui-test --match 'exit status 7' --timeout 5000 >/dev/null || fail "nonzero exit status missing"
-screen="$("$BM" peek ui-test)"
-grep -q 'bang-ok' <<<"$screen" || fail "!echo stdout missing in peek: $screen"
-grep -q 'bang-err' <<<"$screen" || fail "!exit stderr missing in peek: $screen"
-grep -q 'exit status 7' <<<"$screen" || fail "exit status 7 missing in peek: $screen"
+screen="$("$BM" screenshot ui-test)"
+grep -q 'bang-ok' <<<"$screen" || fail "!echo stdout missing in screenshot: $screen"
+grep -q 'bang-err' <<<"$screen" || fail "!exit stderr missing in screenshot: $screen"
+grep -q 'exit status 7' <<<"$screen" || fail "exit status 7 missing in screenshot: $screen"
 
 # 4b2. !CMD runs with $SHELL (SHELL=/bin/sh above): $0 names the shell.
 "$BM" send ui-test '!echo "shell=$0"' --enter || fail "send !echo \$0 failed"
-"$BM" wait ui-test --match 'shell=/bin/sh' --timeout 5000 >/dev/null || fail "!CMD did not run \$SHELL: $("$BM" peek ui-test)"
+"$BM" wait ui-test --match 'shell=/bin/sh' --timeout 5000 >/dev/null || fail "!CMD did not run \$SHELL: $("$BM" screenshot ui-test)"
 
 # 4c. /list runs the Backmux CLI command and shows the running ui-test process.
 "$BM" send ui-test '/list' --enter || fail "send /list failed"
 "$BM" wait ui-test --match 'ui-test' --timeout 5000 >/dev/null || fail "/list output missing ui-test"
-screen="$("$BM" peek ui-test)"
-grep -q 'ui-test' <<<"$screen" || fail "/list missing ui-test in peek: $screen"
+screen="$("$BM" screenshot ui-test)"
+grep -q 'ui-test' <<<"$screen" || fail "/list missing ui-test in screenshot: $screen"
 
 # 4d. `/` opens the filtered command menu; Tab completes `/list` and closes the menu.
 "$BM" send ui-test --text '/li' || fail "send /li failed"
 "$BM" wait ui-test --match 'Backmux commands (' --timeout 5000 >/dev/null || fail "/ menu did not open"
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q 'List processes' <<<"$screen" || fail "/ menu missing List processes: $screen"
 "$BM" send ui-test -k Tab || fail "send Tab in / menu failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q '> /list' <<<"$screen" || fail "Tab did not complete /list: $screen"
 if grep -q 'Backmux commands (' <<<"$screen"; then
   fail "/ menu stayed open after Tab: $screen"
@@ -113,21 +113,21 @@ fi
 
 # 4d2. The menu lists /wizard.
 "$BM" send ui-test --text '/wi' || fail "send /wi failed"
-"$BM" wait ui-test --match '/wizard' --timeout 2000 >/dev/null || fail "/ menu does not list /wizard: $("$BM" peek ui-test)"
+"$BM" wait ui-test --match '/wizard' --timeout 2000 >/dev/null || fail "/ menu does not list /wizard: $("$BM" screenshot ui-test)"
 "$BM" send ui-test -k C-u || fail "send C-u failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
 
 # 4e. `@` opens file completion (skipping .git); Tab inserts the relative path.
 "$BM" send ui-test --text '!cat @alpha' || fail "send !cat @alpha failed"
 "$BM" wait ui-test --match 'alpha-notes.txt' --timeout 5000 >/dev/null || fail "@ completion popup did not open"
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q 'Files (' <<<"$screen" || fail "@ completion header missing: $screen"
 if grep -q '\.git' <<<"$screen"; then
   fail "@ completion leaked .git entry: $screen"
 fi
 "$BM" send ui-test -k Tab || fail "send Tab in @ completion failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q '> !cat alpha-notes.txt' <<<"$screen" || fail "Tab did not insert relative path: $screen"
 "$BM" send ui-test -k Enter || fail "send Enter after @ completion failed"
 "$BM" wait ui-test --match 'hello-from-alpha' --timeout 5000 >/dev/null || fail "!cat alpha-notes.txt output missing"
@@ -135,9 +135,9 @@ grep -q '> !cat alpha-notes.txt' <<<"$screen" || fail "Tab did not insert relati
 # 5. Plain text with no agent attached prints a notice instead of sending anywhere.
 "$BM" send ui-test 'hello from test' --enter || fail "send plain text failed"
 "$BM" wait ui-test --match 'No agent is attached' --timeout 5000 >/dev/null || fail "no-agent notice missing"
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q '> hello from test' <<<"$screen" || fail "user message echo missing: $screen"
-grep -q 'No agent is attached' <<<"$screen" || fail "no-agent notice missing in peek: $screen"
+grep -q 'No agent is attached' <<<"$screen" || fail "no-agent notice missing in screenshot: $screen"
 
 # 6. Multi-line input with Ctrl-J and clear with Esc Esc.
 "$BM" send ui-test --text 'line1' -k C-j --text 'line2' || fail "send multiline failed"
@@ -146,7 +146,7 @@ grep -q 'No agent is attached' <<<"$screen" || fail "no-agent notice missing in 
 sleep 0.1
 "$BM" send ui-test -k Escape || fail "send second Esc failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 if grep -q 'line2' <<<"$screen"; then
   fail "Esc Esc did not clear multiline input: $screen"
 fi
@@ -154,7 +154,7 @@ fi
 # 7. Up arrow recalls previous input from history, then Esc Esc clears it.
 "$BM" send ui-test -k Up || fail "send Up failed"
 "$BM" wait ui-test --idle 250 --timeout 2000 >/dev/null || true
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 grep -q 'hello from test' <<<"$screen" || fail "Up arrow did not recall history: $screen"
 "$BM" send ui-test -k Escape || fail "send first Esc after Up failed"
 sleep 0.1
@@ -169,9 +169,9 @@ sleep 0.1
 "$BM" send ui-test 'through-the-attach' --enter || fail "send text through attach failed"
 "$BM" wait ui-cat --match 'through-the-attach' --timeout 5000 >/dev/null || fail "text did not reach the attached cat"
 "$BM" send ui-test -k C-Space --text ']' || fail "send detach keys failed"
-"$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "interface did not return after detach: $("$BM" peek ui-test)"
+"$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "interface did not return after detach: $("$BM" screenshot ui-test)"
 "$BM" wait ui-test --idle 300 --timeout 2000 >/dev/null || true
-screen="$("$BM" peek ui-test)"
+screen="$("$BM" screenshot ui-test)"
 [ "$(grep -c '────────' <<<"$screen")" -ge 2 ] || fail "rules missing after /attach: $screen"
 grep -q 'idle · no agent' <<<"$screen" || fail "status line missing after /attach: $screen"
 grep -q '> /attach ui-cat' <<<"$screen" || fail "/attach echo missing: $screen"
@@ -181,7 +181,7 @@ grep -q '> /attach ui-cat' <<<"$screen" || fail "/attach echo missing: $screen"
 "$BM" send ui-test '/tail ui-cat' --enter || fail "send /tail failed"
 "$BM" wait ui-test --idle 400 --timeout 5000 >/dev/null || true
 "$BM" send ui-test -k C-c || fail "send C-c to /tail failed"
-"$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "interface did not return after /tail: $("$BM" peek ui-test)"
+"$BM" wait ui-test --match 'idle · no agent' --timeout 5000 >/dev/null || fail "interface did not return after /tail: $("$BM" screenshot ui-test)"
 "$BM" info ui-test | grep -q 'running' || fail "Ctrl-C ended the interface"
 "$BM" end ui-cat >/dev/null 2>&1 || true
 
@@ -210,26 +210,26 @@ chmod +x "$TMP/fakebin/claude"
   || fail "detach ui-wz failed"
 "$BM" wait ui-wz --match 'idle · no agent' --timeout 5000 >/dev/null || fail "ui-wz did not start"
 "$BM" wait ui-wz --idle 300 --timeout 2000 >/dev/null || true
-if "$BM" peek ui-wz | grep -q 'First run'; then
-  fail "the offer returned after a skip: $("$BM" peek ui-wz)"
+if "$BM" screenshot ui-wz | grep -q 'First run'; then
+  fail "the offer returned after a skip: $("$BM" screenshot ui-wz)"
 fi
 "$BM" send ui-wz '/wizard' --enter || fail "send /wizard failed"
-"$BM" wait ui-wz --match 'Set up Backmux · Step 1 of 6' --timeout 5000 >/dev/null || fail "/wizard did not open: $("$BM" peek ui-wz)"
-screen="$("$BM" peek ui-wz)"
+"$BM" wait ui-wz --match 'Set up Backmux · Step 1 of 6' --timeout 5000 >/dev/null || fail "/wizard did not open: $("$BM" screenshot ui-wz)"
+screen="$("$BM" screenshot ui-wz)"
 grep -q 'Installed        Claude Code' <<<"$screen" || fail "fake claude not listed as installed: $screen"
 grep -q 'Not found        ' <<<"$screen" || fail "missing harnesses not listed: $screen"
 "$BM" send ui-wz -k Enter || fail "send Enter on step 1 failed"
 "$BM" wait ui-wz --match 'Step 2 of 6' --timeout 3000 >/dev/null || fail "step 2 missing"
 "$BM" send ui-wz -k Down -k Enter || fail "choose no agents failed"
-"$BM" wait ui-wz --match 'Chat name        wzuser' --timeout 3000 >/dev/null || fail "chat name did not default to \$USER: $("$BM" peek ui-wz)"
+"$BM" wait ui-wz --match 'Chat name        wzuser' --timeout 3000 >/dev/null || fail "chat name did not default to \$USER: $("$BM" screenshot ui-wz)"
 "$BM" send ui-wz -k BSpace -k BSpace -k BSpace -k BSpace -k BSpace -k BSpace --text 'wiz-name' -k Enter \
   || fail "type chat name failed"
-"$BM" wait ui-wz --match 'Step 4 of 5' --timeout 3000 >/dev/null || fail "step 4 missing: $("$BM" peek ui-wz)"
+"$BM" wait ui-wz --match 'Step 4 of 5' --timeout 3000 >/dev/null || fail "step 4 missing: $("$BM" screenshot ui-wz)"
 "$BM" send ui-wz -k Enter || fail "choose Later failed"
 "$BM" wait ui-wz --match 'Step 5 of 5' --timeout 3000 >/dev/null || fail "step 5 missing"
 "$BM" send ui-wz -k Enter || fail "choose the shell failed"
 "$BM" wait ui-wz --match 'Summary' --timeout 3000 >/dev/null || fail "summary missing"
-screen="$("$BM" peek ui-wz)"
+screen="$("$BM" screenshot ui-wz)"
 grep -q 'Agent features   off (no agents)' <<<"$screen" || fail "summary missing agent features: $screen"
 grep -q 'Chat name        wiz-name' <<<"$screen" || fail "summary missing chat name: $screen"
 grep -q 'Start with       the shell (panes)' <<<"$screen" || fail "summary missing start with: $screen"
@@ -238,7 +238,7 @@ grep -q 'Start with       the shell (panes)' <<<"$screen" || fail "summary missi
 "$BM" send ui-wz -k Enter || fail "send Enter on step 5 failed"
 "$BM" wait ui-wz --match 'Summary' --timeout 3000 >/dev/null || fail "summary missing after back"
 "$BM" send ui-wz -k Enter || fail "send Enter to save failed"
-"$BM" wait ui-wz --match 'Setup saved' --timeout 5000 >/dev/null || fail "save failed: $("$BM" peek ui-wz)"
+"$BM" wait ui-wz --match 'Setup saved' --timeout 5000 >/dev/null || fail "save failed: $("$BM" screenshot ui-wz)"
 [ "$("$BM" config get agent-features)" = off ] || fail "agent-features not off"
 [ "$("$BM" config get chat-name)" = wiz-name ] || fail "chat-name not saved"
 [ "$("$BM" config get start)" = shell ] || fail "start not saved"
@@ -246,8 +246,8 @@ grep -q 'Start with       the shell (panes)' <<<"$screen" || fail "summary missi
 "$BM" wait ui-wz --match 'idle · no agents' --timeout 3000 >/dev/null || fail "status line does not say no agents"
 "$BM" send ui-wz --text '/mc' || fail "send /mc failed"
 "$BM" wait ui-wz --idle 250 --timeout 2000 >/dev/null || true
-if "$BM" peek ui-wz | grep -q '/mcp'; then
-  fail "the menu lists /mcp with agent features off: $("$BM" peek ui-wz)"
+if "$BM" screenshot ui-wz | grep -q '/mcp'; then
+  fail "the menu lists /mcp with agent features off: $("$BM" screenshot ui-wz)"
 fi
 "$BM" send ui-wz -k C-u || fail "send C-u failed"
 # A hidden command typed whole runs as typed: the notice, never /wizard, whose
@@ -256,9 +256,9 @@ fi
 "$BM" wait ui-wz --idle 250 --timeout 2000 >/dev/null || true
 "$BM" send ui-wz -k Enter || fail "send Enter after /agent failed"
 "$BM" wait ui-wz --match '/agent is an agent command, and agent features are off' --timeout 3000 >/dev/null \
-  || fail "/agent then Enter did not give the agents-off notice: $("$BM" peek ui-wz)"
-if "$BM" peek ui-wz | grep -q 'Set up Backmux · Step 1'; then
-  fail "/agent then Enter opened the wizard: $("$BM" peek ui-wz)"
+  || fail "/agent then Enter did not give the agents-off notice: $("$BM" screenshot ui-wz)"
+if "$BM" screenshot ui-wz | grep -q 'Set up Backmux · Step 1'; then
+  fail "/agent then Enter opened the wizard: $("$BM" screenshot ui-wz)"
 fi
 "$BM" send ui-wz 'hello agents' --enter || fail "send plain text failed"
 "$BM" wait ui-wz --match 'Agent features are off' --timeout 3000 >/dev/null || fail "agents-off notice missing"
@@ -275,8 +275,8 @@ fi
 [ "$("$BM" config get start)" = shell ] || fail "config get start != shell"
 "$BM" config set start interface >/dev/null || fail "config set start interface (2) failed"
 "$BM" detach --name ui-bare --size 100 30 -- env -u BACKMUX_ID "$BM" >/dev/null || fail "detach ui-bare failed"
-"$BM" wait ui-bare --match 'idle ·' --timeout 5000 >/dev/null || fail "bare backmux did not open interface: $("$BM" peek ui-bare)"
-screen="$("$BM" peek ui-bare)"
+"$BM" wait ui-bare --match 'idle ·' --timeout 5000 >/dev/null || fail "bare backmux did not open interface: $("$BM" screenshot ui-bare)"
+screen="$("$BM" screenshot ui-bare)"
 grep -q '─' <<<"$screen" || fail "bare backmux interface missing rules: $screen"
 grep -q 'Backmux ' <<<"$screen" || fail "bare backmux interface missing welcome line: $screen"
 "$BM" end ui-bare >/dev/null || fail "end ui-bare failed"
@@ -294,8 +294,8 @@ grep -q 'Backmux ' <<<"$screen" || fail "bare backmux interface missing welcome 
 "$BM" wait ui-attach --match 'SRC_READY' --timeout 5000 >/dev/null || fail "ui-attach did not attach"
 "$BM" send ui-attach -k C-Space -k '/' || fail "send Ctrl-Space / to plain attach failed"
 "$BM" wait ui-attach --match 'idle ·' --timeout 5000 >/dev/null \
-  || fail "Ctrl-Space / from plain attach did not open interface: $("$BM" peek ui-attach)"
-screen="$("$BM" peek ui-attach)"
+  || fail "Ctrl-Space / from plain attach did not open interface: $("$BM" screenshot ui-attach)"
+screen="$("$BM" screenshot ui-attach)"
 grep -q '1D' <<<"$screen" || fail "Ctrl-Space / pane did not land in quad 1D: $screen"
 grep -q 'Backmux ' <<<"$screen" || fail "Ctrl-Space / interface missing welcome line: $screen"
 # The interface prints the resolved folder (/private/var on macOS) and may wrap it.
@@ -305,11 +305,11 @@ flat="${screen//$'\n'/}"; flat="${flat//│/}"; flat="${flat// /}"
 # The new interface pane has focus: /help renders and /exit closes it.
 "$BM" send ui-attach '/help' --enter || fail "send /help to new interface pane failed"
 "$BM" wait ui-attach --match 'Leave the interface' --timeout 5000 >/dev/null \
-  || fail "new interface pane did not receive /help: $("$BM" peek ui-attach)"
+  || fail "new interface pane did not receive /help: $("$BM" screenshot ui-attach)"
 "$BM" send ui-attach '/exit' --enter || fail "send /exit to new interface pane failed"
 "$BM" wait ui-attach --idle 300 --timeout 3000 >/dev/null || true
-if "$BM" peek ui-attach | grep -q '1D'; then
-  fail "interface pane remained after /exit: $("$BM" peek ui-attach)"
+if "$BM" screenshot ui-attach | grep -q '1D'; then
+  fail "interface pane remained after /exit: $("$BM" screenshot ui-attach)"
 fi
 "$BM" end ui-attach ui-src >/dev/null 2>&1 || true
 
@@ -320,7 +320,7 @@ fi
 "$BM" wait ui-mux --match 'MUX_READY' --timeout 5000 >/dev/null || fail "ui-mux did not start"
 "$BM" send ui-mux -k C-Space -k '?' || fail "send Ctrl-Space ? failed"
 "$BM" wait ui-mux --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || fail "help overlay did not open"
-help_screen="$("$BM" peek ui-mux)"
+help_screen="$("$BM" screenshot ui-mux)"
 grep -Eq '/ +Open the interface' <<<"$help_screen" || fail "80x24 help overlay missing interface key: $help_screen"
 grep -q 'Apply tmux layout' <<<"$help_screen" || fail "80x24 help overlay clipped bottom line: $help_screen"
 "$BM" send ui-mux -k Escape || fail "dismiss help failed"
@@ -328,10 +328,10 @@ grep -q 'Apply tmux layout' <<<"$help_screen" || fail "80x24 help overlay clippe
 "$BM" send ui-mux -k C-Space -k c || fail "focus chat failed"
 "$BM" send ui-mux -k Escape || fail "hide chat failed"
 "$BM" send ui-mux -k C-Space -k '/' || fail "send first Ctrl-Space / in mux failed"
-"$BM" wait ui-mux --match '1D' --timeout 5000 >/dev/null || fail "first Ctrl-Space / did not open 1D: $("$BM" peek ui-mux)"
-"$BM" wait ui-mux --match 'idle ·' --timeout 5000 >/dev/null || fail "first Ctrl-Space / missing interface status: $("$BM" peek ui-mux)"
+"$BM" wait ui-mux --match '1D' --timeout 5000 >/dev/null || fail "first Ctrl-Space / did not open 1D: $("$BM" screenshot ui-mux)"
+"$BM" wait ui-mux --match 'idle ·' --timeout 5000 >/dev/null || fail "first Ctrl-Space / missing interface status: $("$BM" screenshot ui-mux)"
 "$BM" send ui-mux -k C-Space -k '/' || fail "send second Ctrl-Space / in mux failed"
-"$BM" wait ui-mux --match '1B' --timeout 5000 >/dev/null || fail "second Ctrl-Space / did not open 1B: $("$BM" peek ui-mux)"
+"$BM" wait ui-mux --match '1B' --timeout 5000 >/dev/null || fail "second Ctrl-Space / did not open 1B: $("$BM" screenshot ui-mux)"
 "$BM" end ui-mux >/dev/null 2>&1 || true
 
 # Under BACKMUX_CONSOLE_TRANSPORT=fifo, ACP broker commands refuse to start or attach.

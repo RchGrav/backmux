@@ -174,7 +174,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     // Drive
     tty("attach", "Attach to a running process", "<target>", true),
     tty("console", "Attach to a running process (alias for /attach)", "<target>", true),
-    cmd("peek", "Read a process's screen", "<target> [options]", true),
+    cmd("screenshot", "Read a process's screen", "<target> [options]", true),
     cmd("send", "Send text, keys, mouse input", "<target> [text/options]", true),
     cmd("wait", "Wait for text, quiet, or exit", "<target> [options]", true),
     cmd("resize", "Change a terminal's size", "<target> <cols> <rows>", true),

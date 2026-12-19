@@ -176,7 +176,7 @@ renamed = specs.split("help_renamed[][2]", 1)[1].split("};", 1)[0]
 for old, new in re.findall(r'\{"([a-z]+)", "([a-z]+)"\}', renamed):
     assert help_output("help", old) == help_output("help", new), (old, new)
 
-for command in ("peek", "send", "wait", "msg", "inbox", "monitor"):
+for command in ("screenshot", "send", "wait", "msg", "inbox", "monitor"):
     result = subprocess.run([binary, command, "x", "--bogus"], capture_output=True)
     assert result.returncode != 0, (command, "invalid flag accepted")
     assert all(len(line) <= 80 for line in result.stderr.decode().splitlines()), command

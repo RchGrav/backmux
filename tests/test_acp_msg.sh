@@ -335,7 +335,7 @@ wait_broker_ready "$CHAT_ID" "$CHAT_LOG" 1
 "$BM" detach --name chathost --size 120 30 -- "$BM" shell /bin/sh >/dev/null
 chat_expect() {
   "$BM" wait chathost --regex "$1" --timeout 8000 >/dev/null ||
-    { "$BM" peek chathost >&2; fail "chat did not show $1"; }
+    { "$BM" screenshot chathost >&2; fail "chat did not show $1"; }
 }
 chat_expect 'Records'
 "$BM" send chathost -k C-Space -k c

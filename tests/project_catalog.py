@@ -40,7 +40,7 @@ def audit(host):
     assert {k for k, s in definitions.items() if s.get("bmux")} == local.keys() & methods.keys()
     links({**methods, **local})
     narrowed = {k for k, s in local.items() if s["inputSchema"] != broker[k]["inputSchema"]}
-    assert narrowed == {"peek", "logs.read"}, narrowed
+    assert narrowed == {"screenshot", "logs.read"}, narrowed
 
     # This caller has no managed process and no approved requests.
     script = {s["name"]: s for s in host.action("script.catalog")["data"]["actions"]}

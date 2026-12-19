@@ -2,7 +2,7 @@
 /* runtime/shim_relay.h - the relay for a process that a shim runs on a
  * remote machine (backmux/link.h, src/shim). The relay is the program of
  * the process's broker here: what it writes to its terminal is what the
- * process printed there, so the broker's screen, log, attach, peek and send
+ * process printed there, so the broker's screen, log, attach, screenshot and send
  * work as for any terminal. The recording is the shim's (shim_apply.c). */
 #include "backmux/config.h"
 #include "backmux/types.h"

@@ -31,8 +31,8 @@ Each attached process or shell has a home subquad. Its name bar shows
 the address. For example, 2C means pane 2, bottom left. Add z3 to select
 that position in zone 3. Commands accept these labels as targets.
 
-    backmux peek 2C
-    backmux peek 2Cz3
+    backmux screenshot 2C
+    backmux screenshot 2Cz3
 
 HOW PROCESSES SHARE A PANE
 A single process or shell fills its pane. A free subquad goes to a

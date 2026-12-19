@@ -259,14 +259,14 @@ test_manager_click_selects_and_attaches() {
   "$BACKMUX_TEST_BIN" detach --name lkone -- sh -c 'echo LKONE-UP; exec cat' >/dev/null || return 1
   start_term lkterm lk0 140 30 || return 1
   "$BACKMUX_TEST_BIN" send lkterm -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait lkterm --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lkterm --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot lkterm >&2; return 1; }
   wait_mouse lkterm || return 1
-  read -r c r < <(screen_pos lkterm 'lkone ') || { echo "no lkone in the Record Manager" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  read -r c r < <(screen_pos lkterm 'lkone ') || { echo "no lkone in the Record Manager" >&2; "$BACKMUX_TEST_BIN" screenshot lkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lkterm --mouse "click,$((c + 1)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait lkterm --match "echo LKONE-UP; exec cat'  in" --timeout 5000 >/dev/null || { echo "a click did not select lkone" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
-  out_has 'Enter Attach' "$BACKMUX_TEST_BIN" peek lkterm || { echo "the keys do not offer to attach" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lkterm --match "echo LKONE-UP; exec cat'  in" --timeout 5000 >/dev/null || { echo "a click did not select lkone" >&2; "$BACKMUX_TEST_BIN" screenshot lkterm >&2; return 1; }
+  out_has 'Enter Attach' "$BACKMUX_TEST_BIN" screenshot lkterm || { echo "the keys do not offer to attach" >&2; "$BACKMUX_TEST_BIN" screenshot lkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lkterm --mouse "click,$((c + 1)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait lkterm --match 'LKONE-UP' --timeout 5000 >/dev/null || { echo "a click on the selected entry did not attach it" >&2; "$BACKMUX_TEST_BIN" peek lkterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lkterm --match 'LKONE-UP' --timeout 5000 >/dev/null || { echo "a click on the selected entry did not attach it" >&2; "$BACKMUX_TEST_BIN" screenshot lkterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait lkterm --match 'LK0-UP' --timeout 5000 >/dev/null || return 1
   wait_slots "11A:lk0 11D:lkone " || return 1
   wait_gone lkterm 'Record Manager' || { echo "the Record Manager stayed up after attaching" >&2; return 1; }
@@ -313,7 +313,7 @@ EOF
     "$BACKMUX_TEST_REAL_BIN" attach oauth-pane >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send clip-ws -k C-Space -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait clip-ws --match '┤ oauth-pane ├' --timeout 10000 >/dev/null ||
-    { echo "the oauth-pane pane never showed" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
+    { echo "the oauth-pane pane never showed" >&2; "$BACKMUX_TEST_BIN" screenshot clip-ws >&2; return 1; }
   wait_mouse clip-ws || return 1
   read -r col row < <(screen_pos clip-ws 'oauth-pane') && "$BACKMUX_TEST_BIN" send clip-ws --mouse "click,$col,$((row + 2))" || return 1
   "$BACKMUX_TEST_BIN" send oauth-pane "printf '\\033[2J\\033[H%s\\n' '$url'" -k Enter || return 1
@@ -324,7 +324,7 @@ EOF
   "$BACKMUX_TEST_BIN" send clip-ws --mouse "press,$col,$row" --mouse "drag,$end_col,$end_row" --mouse "release,$end_col,$end_row" || return 1
   for i in $(seq 1 30); do [ -f "$out" ] && break; sleep 0.1; done
   [ "$(cat "$out" 2>/dev/null)" = "${clip_prefix}$url" ] ||
-    { echo "wrapped URL copy mismatch: $(cat "$out" 2>/dev/null)" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
+    { echo "wrapped URL copy mismatch: $(cat "$out" 2>/dev/null)" >&2; "$BACKMUX_TEST_BIN" screenshot clip-ws >&2; return 1; }
 
   rm -f "$out"
   "$BACKMUX_TEST_BIN" detach --name osc-app -- sh -c ': mark-osc; stty -echo; read -r x; printf "\033]52;c;UFJPR1JBTS1PU0M1Mg==\a\033[?1002h\033[?1006hMOUSE-TUI-CODE\n"; sleep 30' >/dev/null || return 1
@@ -334,11 +334,11 @@ EOF
   "$BACKMUX_TEST_BIN" send clip-ws '/osc-app' -k Enter -k Enter || return 1
   wait_gone clip-ws 'Record Manager' || return 1
   # it writes to the clipboard once a key reaches it: a write while no one is attached is not kept
-  "$BACKMUX_TEST_BIN" wait clip-ws --match 'osc-app' --timeout 5000 >/dev/null || { echo "osc-app is not shown: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; "$BACKMUX_TEST_BIN" list all >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait clip-ws --match 'osc-app' --timeout 5000 >/dev/null || { echo "osc-app is not shown: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" screenshot clip-ws >&2; "$BACKMUX_TEST_BIN" list all >&2; return 1; }
   "$BACKMUX_TEST_BIN" send clip-ws -k Enter || return 1
   for i in $(seq 1 100); do [ -f "$out" ] && break; sleep 0.1; done
   [ "$(cat "$out" 2>/dev/null)" = "${clip_prefix}PROGRAM-OSC52" ] ||
-    { echo "program OSC 52 not forwarded: $(cat "$out" 2>/dev/null) (panes: $(mux_slots))" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
+    { echo "program OSC 52 not forwarded: $(cat "$out" 2>/dev/null) (panes: $(mux_slots))" >&2; "$BACKMUX_TEST_BIN" screenshot clip-ws >&2; return 1; }
 
   rm -f "$out"
   "$BACKMUX_TEST_BIN" wait clip-ws --match 'MOUSE-TUI-CODE' --timeout 5000 >/dev/null || return 1
@@ -347,7 +347,7 @@ EOF
   "$BACKMUX_TEST_BIN" send clip-ws --text "$(printf '\033[<8;%d;%dM\033[<40;%d;%dM\033[<8;%d;%dm' "$((col + 1))" "$((row + 1))" "$end_col" "$((row + 1))" "$end_col" "$((row + 1))")" || return 1
   for i in $(seq 1 30); do [ -f "$out" ] && break; sleep 0.1; done
   [ "$(cat "$out" 2>/dev/null)" = "${clip_prefix}MOUSE-TUI-CODE" ] ||
-    { echo "Alt-drag over mouse TUI failed: $(cat "$out" 2>/dev/null)" >&2; "$BACKMUX_TEST_BIN" peek clip-ws >&2; return 1; }
+    { echo "Alt-drag over mouse TUI failed: $(cat "$out" 2>/dev/null)" >&2; "$BACKMUX_TEST_BIN" screenshot clip-ws >&2; return 1; }
   "$BACKMUX_TEST_BIN" end clip-ws oauth-pane osc-app >/dev/null 2>&1 || true
 }
 
@@ -367,8 +367,8 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 1 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM1-UP' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || return 1
-  out_has 'Info  ⠁⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" peek zmterm ||
-    { echo "braille maps not pinned next to Info" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
+  out_has 'Info  ⠁⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" screenshot zmterm ||
+    { echo "braille maps not pinned next to Info" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   map_col=$(screen_pos zmterm '⠁⠀ ⠁⠀' | cut -d' ' -f1)
 
   # Zoom zm1. The prefix and Right select zm2, which is then the zoomed
@@ -376,9 +376,9 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k z || return 1
   wait_gone zmterm 'ZM2-UP' || return 1
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k Right || return 1
-  "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || { echo "the prefix and Right did not select zm2 while zoomed" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || { echo "the prefix and Right did not select zm2 while zoomed" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   wait_gone zmterm 'ZM1-UP' || { echo "selecting a pane turned zoom off" >&2; return 1; }
-  out_has ' ZOOM ' "$BACKMUX_TEST_BIN" peek zmterm || { echo "the name bar does not show ZOOM" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
+  out_has ' ZOOM ' "$BACKMUX_TEST_BIN" screenshot zmterm || { echo "the name bar does not show ZOOM" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send zmterm 'in-zm2' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait zm2 --match 'in-zm2' --timeout 5000 >/dev/null || return 1
 
@@ -391,15 +391,15 @@ test_zoom_navigation_and_putty_keys() {
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k 2 || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM3-UP' --timeout 5000 >/dev/null || return 1
   # Window 2 in Zone 1: left map is window 2 (⠈⠀), right map is zone 1 (⠁⠀), column unchanged.
-  out_has 'Info  ⠈⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" peek zmterm ||
-    { echo "window/zone braille order wrong" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
+  out_has 'Info  ⠈⠀ ⠁⠀ ' "$BACKMUX_TEST_BIN" screenshot zmterm ||
+    { echo "window/zone braille order wrong" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   [ "$(screen_pos zmterm '⠈⠀ ⠁⠀' | cut -d' ' -f1)" = "$map_col" ] ||
-    { echo "braille maps shifted horizontally" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
+    { echo "braille maps shifted horizontally" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   # CSI-u Ctrl-Space, then 1: window 1, zoomed on one of its panes. Ctrl-Space z
   # turns zoom off and both show.
   "$BACKMUX_TEST_BIN" send zmterm --text $'\033[32;5u1' || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --regex 'ZM[12]-UP' --timeout 5000 >/dev/null || return 1
-  out_has ' ZOOM ' "$BACKMUX_TEST_BIN" peek zmterm || { echo "showing a window turned zoom off" >&2; "$BACKMUX_TEST_BIN" peek zmterm >&2; return 1; }
+  out_has ' ZOOM ' "$BACKMUX_TEST_BIN" screenshot zmterm || { echo "showing a window turned zoom off" >&2; "$BACKMUX_TEST_BIN" screenshot zmterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send zmterm -k C-Space -k z || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM1-UP' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait zmterm --match 'ZM2-UP' --timeout 5000 >/dev/null || return 1
@@ -413,11 +413,11 @@ test_scrollback_holds_and_playback_buttons() {
   start_term holdterm hold 80 12 || return 1
   "$BACKMUX_TEST_BIN" send holdterm -k S-PageUp -k Home && "$BACKMUX_TEST_BIN" wait holdterm --regex '^held-1$' --timeout 5000 >/dev/null || return 1
   sleep 0.5 # more lines printed: the place shown must not follow them
-  out_has '^held-1$' "$BACKMUX_TEST_BIN" peek holdterm || { echo "the scrollback moved while the program printed" >&2; return 1; }
+  out_has '^held-1$' "$BACKMUX_TEST_BIN" screenshot holdterm || { echo "the scrollback moved while the program printed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send holdterm --text $'\033[<65;5;5M\033[<65;5;5M' || return 1
   "$BACKMUX_TEST_BIN" wait holdterm --regex '^held-12$' --timeout 5000 >/dev/null || { echo "the wheel did not scroll while the program printed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send holdterm -k End -k C-Space -k , && "$BACKMUX_TEST_BIN" wait holdterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
-  local row=$(($("$BACKMUX_TEST_BIN" peek holdterm | grep -n PAUSED | cut -d: -f1) - 1))
+  local row=$(($("$BACKMUX_TEST_BIN" screenshot holdterm | grep -n PAUSED | cut -d: -f1) - 1))
   "$BACKMUX_TEST_BIN" send holdterm --mouse "click,2,$row" || return 1
   "$BACKMUX_TEST_BIN" wait holdterm --regex '\|\|  ▶▶  ◀ ' --timeout 5000 >/dev/null || { echo "Rewind did not play backward" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send holdterm --mouse "click,6,$row" --mouse "click,25,$row" || return 1
@@ -437,7 +437,7 @@ test_prefix_lf_opens_pane() {
   "$BACKMUX_TEST_BIN" wait lf-ws --match '$' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send lf-ws -k C-Space --text $'\n' || return 1
   "$BACKMUX_TEST_BIN" wait lf-ws --match '┤ lf-pane ├' --timeout 10000 >/dev/null ||
-    { echo "the prefix then LF opened no pane" >&2; "$BACKMUX_TEST_BIN" peek lf-ws >&2; return 1; }
+    { echo "the prefix then LF opened no pane" >&2; "$BACKMUX_TEST_BIN" screenshot lf-ws >&2; return 1; }
   "$BACKMUX_TEST_BIN" end lf-ws lf-pane >/dev/null 2>&1 || true
 }
 
@@ -448,20 +448,20 @@ test_primary_scrollback_wheel() {
   "$b" send wheel "seq -f PARENT%03g 60; python3 -c 'print(\"\\033[2J\\033[HREADY\"); input(); print(\"\\033[?2026h\" + \"\\n\".join(\"ROW%03d\" % i for i in range(60)) + \"\\033[?2026l\"); input()'" --enter || return 1
   "$b" wait wheel --regex '^READY' --timeout 5000 || return 1
   "$b" send wheel --mouse scroll-up,5,5 || return 1
-  out_has '^READY' "$b" peek wheel || return 1
+  out_has '^READY' "$b" screenshot wheel || return 1
   "$b" send wheel -k Enter || return 1
   "$b" wait wheel --match ROW059 --timeout 5000 || return 1
   "$b" send wheel --mouse scroll-up,5,5 || return 1
-  "$b" wait wheel --match ROW043 --timeout 3000 || { "$b" peek wheel; return 1; }
+  "$b" wait wheel --match ROW043 --timeout 3000 || { "$b" screenshot wheel; return 1; }
   "$b" send wheel -k Home || return 1
   "$b" wait wheel --match ROW000 --timeout 5000 || return 1
-  if out_has PARENT "$b" peek wheel; then return 1; fi
+  if out_has PARENT "$b" screenshot wheel; then return 1; fi
   "$b" send wheel -k End -k C-Space -k , || return 1
   "$b" wait wheel --match PAUSED --timeout 5000 || return 1
   "$b" send wheel -k End || return 1
-  "$b" wait wheel --match ROW059 --timeout 3000 || { "$b" peek wheel; return 1; }
+  "$b" wait wheel --match ROW059 --timeout 3000 || { "$b" screenshot wheel; return 1; }
   "$b" send wheel --mouse scroll-up,5,5 || return 1
-  "$b" wait wheel --match ROW043 --timeout 5000 || { "$b" peek wheel; return 1; }
+  "$b" wait wheel --match ROW043 --timeout 5000 || { "$b" screenshot wheel; return 1; }
   "$b" send wheel --mouse scroll-down,5,5 || return 1
   "$b" wait wheel --match ROW059 --timeout 5000 || return 1
   "$b" end wheel primary >/dev/null 2>&1 || true
@@ -484,7 +484,7 @@ test_playback_adjacent_regions() {
   "$b" wait sides-view --regex 'L27 +R27' --timeout 5000 || return 1
   "$b" send sides-view --mouse scroll-down,9,4 || return 1
   "$b" wait sides-view --regex 'L30 +R27' --timeout 5000 || return 1
-  out_has 'LEFT .*RIGHT' "$b" peek sides-view || return 1
+  out_has 'LEFT .*RIGHT' "$b" screenshot sides-view || return 1
   "$b" send sides-view q || return 1
   "$b" manager export sides html "$page" --no-autoplay || return 1
   if [ -n "${CHROMIUM:-}" ]; then
@@ -535,7 +535,7 @@ PY
       "$b" send "view-$name" --text "$begin" || return 1
       "$b" send "view-$name" --text "$end$digit" --enter || return 1
       "$b" wait "app-$name" --match "DATA ${expected}3$digit END" --timeout 5000 ||
-        { "$b" peek "app-$name" --ruler >&2; return 1; }
+        { "$b" screenshot "app-$name" --ruler >&2; return 1; }
     done
     "$b" end "view-$name" "app-$name" >/dev/null 2>&1 || true
   done
@@ -556,14 +556,14 @@ with open(os.path.expanduser("~/tracking"), "w") as log:
 PY
   "$b" send inner 'python3 ~/track.py' --enter || return 1
   "$b" wait outer --match TRACKING --timeout 5000 || return 1
-  out_has '"mouse": "move"' "$b" peek inner --json || return 1
+  out_has '"mouse": "move"' "$b" screenshot inner --json || return 1
   "$b" send outer --text $'\033[<35;32;23M' --enter || return 1
   "$b" wait outer --regex '^SHELL> *$' --timeout 5000 || return 1
   grep -qF '35;32;22M' "$HOME/tracking" || return 1
-  out_has '"mouse": "none"' "$b" peek inner --json || return 1
-  out_has '"alt_screen": false' "$b" peek inner --json || return 1
+  out_has '"mouse": "none"' "$b" screenshot inner --json || return 1
+  out_has '"alt_screen": false' "$b" screenshot inner --json || return 1
   "$b" send outer --text $'\033[<35;32;23M\033[<35;33;23M' || return 1
   "$b" send outer 'echo NORMAL' --enter || return 1
-  "$b" wait inner --regex '^NORMAL *$' --timeout 5000 || { "$b" peek inner --ruler >&2; return 1; }
+  "$b" wait inner --regex '^NORMAL *$' --timeout 5000 || { "$b" screenshot inner --ruler >&2; return 1; }
   "$b" end outer inner >/dev/null 2>&1 || true
 }

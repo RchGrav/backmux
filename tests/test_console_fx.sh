@@ -92,7 +92,7 @@ grep -qx 'fx-speed 10' "$HOME/.config/backmux/config" || fail "Reading the speed
 
 # 2. Test the slider independently of the Slide setting.
 "$BM" detach --name fxhost --size 100 30 -- "$BM" shell /bin/sh >/dev/null || fail "launch fxhost failed"
-"$BM" wait fxhost --regex 'Records|Info| WX | Weather ' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "compositor bar did not appear"; }
+"$BM" wait fxhost --regex 'Records|Info| WX | Weather ' --timeout 8000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "compositor bar did not appear"; }
 
 for value in 0 9 10 19 501 -1 25.5; do
   if "$BM" config set fx-speed "$value" >/dev/null 2>&1; then fail "fx-speed accepted $value"; fi
@@ -121,8 +121,8 @@ if "$BM" config get slide >/dev/null 2>&1; then fail "Ctrl-Space p changed slide
 
 # 3. Effects menu (prefix + e): Screen effect gated by Special effects Off -> On.
 seq="$("$BM" send fxhost --seq -k C-Space e)" || fail "prefix + e failed"
-"$BM" wait fxhost --since "$seq" --match 'Special effects' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Effects menu did not open"; }
-"$BM" peek fxhost | grep -q 'Special effects[[:space:]]*Off' || { "$BM" peek fxhost >&2; fail "Special effects should default Off"; }
+"$BM" wait fxhost --since "$seq" --match 'Special effects' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "Effects menu did not open"; }
+"$BM" screenshot fxhost | grep -q 'Special effects[[:space:]]*Off' || { "$BM" screenshot fxhost >&2; fail "Special effects should default Off"; }
 
 "$BM" wait fxhost --match 'aurora' --timeout 5000 >/dev/null || fail "missing aurora preview"
 seq="$("$BM" send fxhost --seq --keys "Up Right")"
@@ -131,19 +131,19 @@ seq="$("$BM" send fxhost --seq --keys "Up Right")"
 "$BM" send fxhost --keys "Left Down"
 # Attempting to enable ripple while Special effects is Off must keep Screen effect off.
 "$BM" send fxhost --keys "Down Down Down Down Down Down Space" >/dev/null || fail "attempt ripple while Off failed"
-if "$BM" peek fxhost | grep -q 'Screen effect[[:space:]]*ripple'; then
+if "$BM" screenshot fxhost | grep -q 'Screen effect[[:space:]]*ripple'; then
   fail "ripple activated while Special effects was Off"
 fi
 
 # Toggle Special effects On, then enable ripple across the screen.
 seq="$("$BM" send fxhost --seq --keys "Up Up Up Up Up Up Enter")" || fail "toggle Special effects On failed"
-"$BM" wait fxhost --since "$seq" --regex 'Special effects[[:space:]]+On' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Special effects did not toggle On"; }
+"$BM" wait fxhost --since "$seq" --regex 'Special effects[[:space:]]+On' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "Special effects did not toggle On"; }
 "$BM" wait fxhost --match '(clock)' --timeout 3000 >/dev/null || fail "Missing local clock"
 [ "$("$BM" config get zone1-fx)" = "on" ] || fail "fx not persisted as on"
 if "$BM" config get slide >/dev/null 2>&1; then fail "prefix + e unexpectedly wrote slide"; fi
 
 seq="$("$BM" send fxhost --seq --keys "Down Down Down Down Down Down Space")" || fail "enable ripple failed"
-"$BM" wait fxhost --since "$seq" --regex 'Screen effect[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "Screen effect did not switch to ripple"; }
+"$BM" wait fxhost --since "$seq" --regex 'Screen effect[[:space:]]+ripple' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "Screen effect did not switch to ripple"; }
 for effect in storm fog breeze snow sand sun flock ocean Off ripple; do
   seq="$("$BM" send fxhost --seq -k Right)"
   "$BM" wait fxhost --since "$seq" --regex "Screen effect[[:space:]]+$effect" --timeout 5000 >/dev/null ||
@@ -157,18 +157,18 @@ for effect in ripple storm fog breeze snow sand sun flock ocean Off; do
 done
 seq=$("$BM" send fxhost --seq --keys 'Left f')
 "$BM" wait fxhost --since "$seq" --regex 'Screen effect +ocean' --timeout 5000 >/dev/null || fail "Expand Ocean"
-"$BM" peek fxhost | grep -Eq 'Active pane +Off' || fail "Duplicate local Ocean"
+"$BM" screenshot fxhost | grep -Eq 'Active pane +Off' || fail "Duplicate local Ocean"
 # The same effect can move between scopes without drawing two copies.
 "$BM" send fxhost --keys 'Down Left'
 "$BM" wait fxhost --regex 'Active pane +flock' --timeout 5000 || fail "Duplicate pane Ocean"
 "$BM" send fxhost --keys 'Right f'
 "$BM" wait fxhost --regex 'Active pane +ocean' --timeout 5000 || fail "Move Ocean to one pane"
-"$BM" peek fxhost | grep -Eq 'Screen effect +Off' || fail "Screen Ocean still running"
+"$BM" screenshot fxhost | grep -Eq 'Screen effect +Off' || fail "Screen Ocean still running"
 "$BM" send fxhost -k c
 "$BM" wait fxhost --match 'Arrows pan' --timeout 5000 || fail "Pane camera controls"
 "$BM" send fxhost --keys 'Right a Up Left'
 "$BM" wait fxhost --regex 'Screen effect +ocean' --timeout 5000 || fail "Restore shared Ocean"
-"$BM" peek fxhost | grep -Eq 'Active pane +Off' || fail "Local Ocean still running"
+"$BM" screenshot fxhost | grep -Eq 'Active pane +Off' || fail "Local Ocean still running"
 seq=$("$BM" send fxhost --seq -k c)
 "$BM" wait fxhost --since "$seq" --match 'Arrows pan' --timeout 5000 >/dev/null || fail "Camera controls"
 seq=$("$BM" send fxhost --seq --keys 'Left Down Right Up a Right Right Down Down')
@@ -219,41 +219,41 @@ seq="$("$BM" send fxhost --seq --keys "Down Left")"
 # start immediately from the same row. Escape returns to the menu.
 seq=$("$BM" send fxhost --keys "Right Enter" --seq)
 "$BM" wait fxhost --since "$seq" --regex 'Records|Info| WX | Weather ' --timeout 2000 >/dev/null || fail "Preview did not hide the menu"
-if "$BM" peek fxhost | grep -q "Special effects"; then fail "Menu covered the preview"; fi
+if "$BM" screenshot fxhost | grep -q "Special effects"; then fail "Menu covered the preview"; fi
 "$BM" wait fxhost --regex 'Screen effect +ripple' --timeout 6500 >/dev/null || fail "Preview lost ripple or the menu"
 seq=$("$BM" send fxhost --keys "Left Enter" --seq)
 "$BM" wait fxhost --since "$seq" --regex 'Records|Info| WX | Weather ' --timeout 2000 >/dev/null || fail "Second preview did not start"
 "$BM" send fxhost -k Escape
 "$BM" wait fxhost --match disintegrate --timeout 3000 >/dev/null || fail "Lost preview selection"
-"$BM" peek fxhost | grep -Eq 'Screen effect +ripple' || fail "Interrupted preview lost ripple"
+"$BM" screenshot fxhost | grep -Eq 'Screen effect +ripple' || fail "Interrupted preview lost ripple"
 "$BM" send fxhost --keys "Down Right Right Right Right Right Right Right Right Right Right"
 "$BM" wait fxhost --regex 'Animation speed +100%' --timeout 3000 >/dev/null || fail "Restore speed"
 
 
 "$BM" send fxhost -k Escape >/dev/null || fail "Esc close failed"
 "$BM" send fxhost --text "printf '%s_%s\n' FMT RIPPLE1" -k Enter >/dev/null || fail "send printf under ripple failed"
-"$BM" wait fxhost --match 'FMT_RIPPLE1' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "printf output under ripple failed"; }
+"$BM" wait fxhost --match 'FMT_RIPPLE1' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "printf output under ripple failed"; }
 
 "$BM" resize fxhost 90 26 >/dev/null || fail "resize during ripple failed"
 "$BM" send fxhost --text "printf '%s_%s\n' FMT RESIZE2" -k Enter >/dev/null || fail "send printf after resize failed"
-"$BM" wait fxhost --match 'FMT_RESIZE2' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "printf output after resize failed"; }
+"$BM" wait fxhost --match 'FMT_RESIZE2' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "printf output after resize failed"; }
 
 # 4. Separate alt-screen enter (burn) and leave (melt) transitions.
 "$BM" send fxhost --text "printf '\033[?1049h%s_%s\n' ALT SCREENON" -k Enter >/dev/null || fail "enter altscreen failed"
-"$BM" wait fxhost --match 'ALT_SCREENON' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "altscreen enter (burn) did not render"; }
+"$BM" wait fxhost --match 'ALT_SCREENON' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "altscreen enter (burn) did not render"; }
 
 "$BM" send fxhost --text "printf '\033[?1049l%s_%s\n' FMT MELTDONE" -k Enter >/dev/null || fail "leave altscreen failed"
-"$BM" wait fxhost --match 'FMT_MELTDONE' --timeout 5000 >/dev/null || { "$BM" peek fxhost >&2; fail "altscreen leave (melt) did not render"; }
+"$BM" wait fxhost --match 'FMT_MELTDONE' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "altscreen leave (melt) did not render"; }
 
 # Ctrl-Space k closes an idle shell without displaying an exit notice.
 before=$("$BM" ps -q | sort)
 seq="$("$BM" send fxhost --seq -k C-Space -k Enter)" || fail "open second pane failed"
-"$BM" wait fxhost --since "$seq" --match '1D' --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "second pane did not open"; }
+"$BM" wait fxhost --since "$seq" --match '1D' --timeout 8000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "second pane did not open"; }
 
 second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 [ -n "$second" ] && [[ "$second" != *$'\n'* ]] || fail "expected one new process for the second pane"
 "$BM" send fxhost -k C-Space k >/dev/null || fail "Ctrl-Space k failed"
-"$BM" wait "$second" --exit --timeout 8000 >/dev/null || { "$BM" peek fxhost >&2; fail "the second shell did not exit"; }
+"$BM" wait "$second" --exit --timeout 8000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "the second shell did not exit"; }
 
 "$BM" send fxhost --text 'exit' -k Enter >/dev/null || fail "exit fxhost failed"
 "$BM" wait fxhost --exit --timeout 8000 >/dev/null || fail "fxhost did not exit cleanly"
@@ -263,7 +263,7 @@ second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 "$BM" config set zone1-fx-attach off >/dev/null
 "$BM" detach --name drainhost --size 120 30 -- "$BM" shell /bin/sh
 "$BM" wait drainhost --match Records --timeout 8000
-bar=$("$BM" peek drainhost --ruler | tail -1)
+bar=$("$BM" screenshot drainhost --ruler | tail -1)
 buttons=${bar#*|}
 before=${buttons%%Effects*}
 if [[ "$before" == "$buttons" ]]; then before=${buttons%%FX*}; fi
@@ -274,15 +274,15 @@ if [[ "$before" == "$buttons" ]]; then before=${buttons%%FX*}; fi
 "$BM" wait drainhost --regex 'Screen effect +storm' --timeout 5000
 "$BM" send drainhost -k Escape
 "$BM" wait drainhost --match DRAIN --timeout 10000 || fail "Missing drain"
-bar=$("$BM" peek drainhost --ruler | tail -1)
+bar=$("$BM" screenshot drainhost --ruler | tail -1)
 buttons=${bar#*|}
 before=${buttons%% DRAIN *}
 left=${#before}
 maps=${before: -6}
 seq=$("$BM" send drainhost --seq --mouse "click,$left,29")
 "$BM" wait drainhost --since "$seq" --regex "$maps"'.[^D]' --timeout 4000 ||
-  { "$BM" peek drainhost --ruler >&2; fail "Drain did not open"; }
-if "$BM" peek drainhost | grep -q DRAIN; then fail "Drain stayed closed"; fi
+  { "$BM" screenshot drainhost --ruler >&2; fail "Drain did not open"; }
+if "$BM" screenshot drainhost | grep -q DRAIN; then fail "Drain stayed closed"; fi
 seq=$("$BM" send drainhost --seq --mouse "click,$((left + 6)),29")
 "$BM" wait drainhost --since "$seq" --match DRAIN --timeout 4000 || fail "Drain did not close"
 # Switch Water flow to Per pane across split panes and confirm DRAIN remains operational.
@@ -343,17 +343,17 @@ fi
 
 "$BM" detach --name outer --size 100 30 -- /bin/sh >/dev/null || fail "launch outer shell failed"
 "$BM" send outer --text "$BM shell --name nested /bin/sh" -k Enter >/dev/null || fail "start nested backmux shell failed"
-"$BM" wait outer --regex 'Records|Info| WX | Weather ' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "nested backmux shell did not start"; }
+"$BM" wait outer --regex 'Records|Info| WX | Weather ' --timeout 8000 >/dev/null || { "$BM" screenshot outer >&2; fail "nested backmux shell did not start"; }
 
 "$BM" send outer --text "printf '%s_%s\n' ATTACH KEYOK" -k Enter >/dev/null || fail "send key during attach failed"
-"$BM" wait outer --match 'ATTACH_KEYOK' --timeout 5000 >/dev/null || { "$BM" peek outer >&2; fail "key was dropped during attach effect"; }
+"$BM" wait outer --match 'ATTACH_KEYOK' --timeout 5000 >/dev/null || { "$BM" screenshot outer >&2; fail "key was dropped during attach effect"; }
 
 seq="$("$BM" send outer --seq -k C-Space r)" || fail "open Record Manager failed"
-"$BM" wait outer --since "$seq" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BM" peek outer >&2; fail "Record Manager did not open"; }
+"$BM" wait outer --since "$seq" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BM" screenshot outer >&2; fail "Record Manager did not open"; }
 "$BM" send outer '/' --text target_proc -k Enter >/dev/null || fail "filter target_proc failed"
-"$BM" wait outer --match 'target_proc' --timeout 5000 >/dev/null || { "$BM" peek outer >&2; fail "target_proc not listed"; }
+"$BM" wait outer --match 'target_proc' --timeout 5000 >/dev/null || { "$BM" screenshot outer >&2; fail "target_proc not listed"; }
 "$BM" send outer -k Enter >/dev/null || fail "attach target_proc failed"
-"$BM" wait outer --match 'TARGET_READY' --timeout 5000 >/dev/null || { "$BM" peek outer >&2; fail "Record Manager attach onto single idle shell failed"; }
+"$BM" wait outer --match 'TARGET_READY' --timeout 5000 >/dev/null || { "$BM" screenshot outer >&2; fail "Record Manager attach onto single idle shell failed"; }
 
 # Detach via prefix + x (starts the crt-off animation); once crt-off is
 # running, type a marker command for the outer shell DURING the animation and
@@ -362,7 +362,7 @@ MARKER="$TEST_ROOT/outer_kept_marker"
 "$BM" send outer -k C-Space x >/dev/null || fail "prefix + x detach failed"
 sleep 0.1
 "$BM" send outer --text "touch '$MARKER'; printf '%s_%s\n' OUTER KEPT" -k Enter >/dev/null || fail "send outer-shell command during crt-off failed"
-"$BM" wait outer --match 'OUTER_KEPT' --timeout 8000 >/dev/null || { "$BM" peek outer >&2; fail "outer shell did not receive stdin typed during crt-off"; }
+"$BM" wait outer --match 'OUTER_KEPT' --timeout 8000 >/dev/null || { "$BM" screenshot outer >&2; fail "outer shell did not receive stdin typed during crt-off"; }
 [ -f "$MARKER" ] || fail "marker file was not created by stdin typed during crt-off"
 
 # Ctrl-Space x keeps both processes running. Check the original shell before cleanup.

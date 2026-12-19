@@ -182,7 +182,7 @@ terminal inspection and control interface.
 
 Capture and examine a screenshot of the application using:
 
-    backmux peek APP --image /tmp/backmux-APP.png --cursor-ring
+    backmux screenshot APP --image /tmp/backmux-APP.png --cursor-ring
 
 Use the Backmux interface to inspect and interact with the application
 as needed to assist the user.
@@ -195,7 +195,7 @@ Reply to the user using:
 With the box ticked and nothing typed, the request alone is sent. Why not
 the screen's text, as the box sent before: text pasted into a prompt is
 stale the moment it lands and loses colors and the cursor, while an agent
-told how to peek sees the app live, as an image, and can drive it.
+told how to screenshot sees the app live, as an image, and can drive it.
 
 ## Delivery and history
 
@@ -239,7 +239,7 @@ attached process into a local screen, lays out the panes, and draws the chat
 window and help panels over them. `compose.c` emits changed cells and the
 appropriate terminal modes and cursor.
 
-These overlays exist only in the person's display. `peek`, screen-based
+These overlays exist only in the person's display. `screenshot`, screen-based
 `wait` conditions, saved program screens, and program logs do not contain
 chat or compositor help. Typing while chat has focus edits the draft;
 typing while a pane has focus goes to that pane's program.

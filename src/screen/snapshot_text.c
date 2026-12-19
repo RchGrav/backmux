@@ -27,7 +27,7 @@ void backmux_snapshot_row_text(const struct backmux_snapshot *snap, int row, cha
 }
 
 /* A space at the right edge can separate two words on a wrapped line.
- * Preserve explicit spaces there. Keep the display rows intact for peek. */
+ * Preserve explicit spaces there. Keep the display rows intact for screenshot. */
 char *backmux_snapshot_search_text(const struct backmux_snapshot *snap) {
     if (!snap->cols || !snap->rows) return NULL;
     size_t cap = (size_t)snap->cols * BACKMUX_CELL_UTF8 + 1;

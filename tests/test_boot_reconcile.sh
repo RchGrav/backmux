@@ -79,14 +79,14 @@ assert d["State"]["ExitCode"] is None, d["State"]' "$TEST_ROOT/oldterm.inspect.j
 
   # Record Manager must show oldterm under Ended (Running 0, Ended 1) with state Lost.
   BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" detach --size 100 22 --name mgrboot -- "$BACKMUX_TEST_REAL_BIN" manager >/dev/null || return 1
-  BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" wait mgrboot --match 'Record Manager' --timeout 5000 >/dev/null || { BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" peek mgrboot >&2; return 1; }
+  BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" wait mgrboot --match 'Record Manager' --timeout 5000 >/dev/null || { BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" screenshot mgrboot >&2; return 1; }
   BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" send mgrboot / oldterm -k Enter || return 1
-  BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" wait mgrboot --match 'Record Manager · filter oldterm' --timeout 5000 >/dev/null || { BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" peek mgrboot >&2; return 1; }
+  BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" wait mgrboot --match 'Record Manager · filter oldterm' --timeout 5000 >/dev/null || { BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" screenshot mgrboot >&2; return 1; }
   # Filtered counts must be Running 0 and Ended 1.
-  out_has 'Running 0 .*Ended 1' env BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" peek mgrboot || { echo "expected Running 0 and Ended 1 for lost record" >&2; BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" peek mgrboot >&2; return 1; }
+  out_has 'Running 0 .*Ended 1' env BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" screenshot mgrboot || { echo "expected Running 0 and Ended 1 for lost record" >&2; BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" screenshot mgrboot >&2; return 1; }
   # Ensure we are on Ended tab and verify oldterm displays Lost (not Running or a fake exit code).
-  for _ in 1 2 3; do out_has '□ oldterm ' env BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" peek mgrboot && break; BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" send mgrboot -k Tab; sleep 0.2; done
-  out_has '□ oldterm .*Lost' env BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" peek mgrboot || { echo "Ended tab did not display Lost state for oldterm" >&2; BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" peek mgrboot >&2; return 1; }
+  for _ in 1 2 3; do out_has '□ oldterm ' env BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" screenshot mgrboot && break; BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" send mgrboot -k Tab; sleep 0.2; done
+  out_has '□ oldterm .*Lost' env BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" screenshot mgrboot || { echo "Ended tab did not display Lost state for oldterm" >&2; BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" screenshot mgrboot >&2; return 1; }
   BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" end mgrboot >/dev/null 2>&1 || true
   BACKMUX_BOOT_ID_PATH="$bootfile" "$BACKMUX_TEST_BIN" purge lost >/dev/null 2>&1 || true
 }

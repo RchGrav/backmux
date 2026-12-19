@@ -5,7 +5,7 @@
 # rule (AGENTS.md).
 
 # A program that closes its terminal but runs on: the console stops taking
-# requests at once (no stall), peek shows the last screen and says the program
+# requests at once (no stall), screenshot shows the last screen and says the program
 # still runs, send says why it cannot, and wait --exit still gets the code.
 test_console_closed_terminal_is_reported() {
   # On macOS a running session leader keeps its controlling terminal (and
@@ -18,8 +18,8 @@ test_console_closed_terminal_is_reported() {
     "$BACKMUX_TEST_BIN" wait "ct$mode" --match before-close --timeout 5000 || return 1
     sleep 0.3
     start=$SECONDS
-    "$BACKMUX_TEST_BIN" peek "ct$mode" >"$TEST_ROOT/ct.out" 2>"$TEST_ROOT/ct.err" || { cat "$TEST_ROOT/ct.err" >&2; return 1; }
-    [ $((SECONDS - start)) -le 1 ] || { echo "$mode: peek stalled $((SECONDS - start))s" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" screenshot "ct$mode" >"$TEST_ROOT/ct.out" 2>"$TEST_ROOT/ct.err" || { cat "$TEST_ROOT/ct.err" >&2; return 1; }
+    [ $((SECONDS - start)) -le 1 ] || { echo "$mode: screenshot stalled $((SECONDS - start))s" >&2; return 1; }
     grep -qx before-close "$TEST_ROOT/ct.out" && grep -q 'still running' "$TEST_ROOT/ct.err" || { cat "$TEST_ROOT/ct.out" "$TEST_ROOT/ct.err" >&2; return 1; }
     set +e
     "$BACKMUX_TEST_BIN" send "ct$mode" x 2>"$TEST_ROOT/ct.err"; rc=$?
@@ -105,7 +105,7 @@ for word in ("first", "second"):
         os.close(pidfd)
     run("wait", target, "--regex", "^END-" + word + "$", "--timeout", "5s")
     assert run("wait", target, "--exit", "--timeout", "5s") == "19"
-    frame = json.loads(run("peek", target, "--json"))
+    frame = json.loads(run("screenshot", target, "--json"))
     seq = frame["output_seq"]
     run("wait", target, "--match", "END-" + word, "--since", str(seq - 1))
     run("wait", target, "--match", "END-" + word, "--since", str(seq), expect=8)

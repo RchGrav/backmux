@@ -25,7 +25,7 @@ fn incompatible_archive_reports_its_format_without_mutation() {
     fs::write(&path, &bytes).unwrap();
     for (operation, args) in [
         ("record.runs", json!({"target":ID})),
-        ("recording.peek", json!({"target":ID,"run":1,"at_ms":0})),
+        ("recording.screenshot", json!({"target":ID,"run":1,"at_ms":0})),
     ] {
         let result = host.call(operation, args, None).unwrap();
         assert_eq!(result.body["error"]["code"], "unsupported_recording");
@@ -54,21 +54,21 @@ fn list_and_play_without_starting_a_command() {
     assert_eq!(row["exit_code"], 0);
     assert_eq!(row["duration_ns"], B.to_string());
     assert!(second["data"]["next"].is_null());
-    let mut peek = |run, at_ms, format| {
+    let mut screenshot = |run, at_ms, format| {
         host.call(
-            "recording.peek",
+            "recording.screenshot",
             json!({"target":ID,"run":run,"at_ms":at_ms,"format":format}),
             None,
         )
         .unwrap()
         .body
     };
-    let older = peek(1, 0u64, "text");
+    let older = screenshot(1, 0u64, "text");
     assert!(older["data"]["text"]
         .as_str()
         .unwrap()
         .starts_with("earlier run\n"));
-    let current = peek(2, 0, "json");
+    let current = screenshot(2, 0, "json");
     assert_eq!(
         current["data"]["lines"][0],
         "*".repeat(TOKEN.len()),
@@ -76,11 +76,11 @@ fn list_and_play_without_starting_a_command() {
     );
     assert!(!current.to_string().contains("earlier"));
     assert_eq!(
-        peek(2, u64::MAX, "text")["error"]["code"],
+        screenshot(2, u64::MAX, "text")["error"]["code"],
         "invalid_operand"
     );
-    assert_eq!(peek(3, 0, "text")["error"]["code"], "not_found");
-    assert_eq!(peek(2, 0, "png")["error"]["code"], "renderer_unavailable");
+    assert_eq!(screenshot(3, 0, "text")["error"]["code"], "not_found");
+    assert_eq!(screenshot(2, 0, "png")["error"]["code"], "renderer_unavailable");
 }
 
 fn request(cursor: Option<&Value>) -> ViewRequest {
@@ -173,7 +173,7 @@ fn late_vault_creation_replaces_the_mask_and_invalidates_saved_pages() {
         "vault_changed"
     );
     let args = json!({"target":ID,"run":2,"at_ms":0});
-    let current = h.call("recording.peek", args.clone(), None).unwrap().body;
+    let current = h.call("recording.screenshot", args.clone(), None).unwrap().body;
     assert_eq!(current["data"]["lines"][0], "*".repeat(TOKEN.len()));
     assert!(h.vault.is_none());
     assert_eq!(
@@ -182,7 +182,7 @@ fn late_vault_creation_replaces_the_mask_and_invalidates_saved_pages() {
     );
     fs::write(vault, b"unreadable").unwrap();
     assert_eq!(
-        h.call("recording.peek", args, None).unwrap().body["error"]["code"],
+        h.call("recording.screenshot", args, None).unwrap().body["error"]["code"],
         "mask_unavailable"
     );
     assert_eq!(search(&mut h, "close", json!({"id":id}))["status"], "ok");

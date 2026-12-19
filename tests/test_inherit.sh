@@ -12,7 +12,7 @@ test_exec_leaves_no_hook() {
   "$BACKMUX_TEST_BIN" send hookless 'echo READY' --enter || return 1
   "$BACKMUX_TEST_BIN" wait hookless --regex '^READY$' --timeout 5000 >/dev/null || return 1
   [ "$("$BACKMUX_TEST_BIN" exec hookless /bin/sh -c 'echo "pc=${PROMPT_COMMAND:-none}"')" = "pc=none" ] ||
-    { echo "exec in sh failed, or a prompt hook reached the program" >&2; "$BACKMUX_TEST_BIN" peek hookless >&2; return 1; }
+    { echo "exec in sh failed, or a prompt hook reached the program" >&2; "$BACKMUX_TEST_BIN" screenshot hookless >&2; return 1; }
   "$BACKMUX_TEST_BIN" send hookless 'abc' || return 1
   if "$BACKMUX_TEST_BIN" exec hookless /bin/true 2>"$TEST_ROOT/hookless.err"; then echo "exec typed over text on the shell's line" >&2; return 1; fi
   grep -q "command line holds text" "$TEST_ROOT/hookless.err" || { cat "$TEST_ROOT/hookless.err" >&2; return 1; }
@@ -28,7 +28,7 @@ test_exec_big_input_and_foreground_keys() {
   "$BACKMUX_TEST_BIN" send bigin 'echo READY' --enter || return 1
   "$BACKMUX_TEST_BIN" wait bigin --regex '^READY$' --timeout 5000 >/dev/null || return 1
   n=$(head -c 120000 /dev/zero | tr '\0' a | timeout 20 "$BACKMUX_TEST_BIN" exec -i bigin cat | wc -c) || true
-  [ "$n" = 120000 ] || { echo "exec -i cat returned $n bytes of 120000" >&2; "$BACKMUX_TEST_BIN" peek bigin >&2; return 1; }
+  [ "$n" = 120000 ] || { echo "exec -i cat returned $n bytes of 120000" >&2; "$BACKMUX_TEST_BIN" screenshot bigin >&2; return 1; }
   "$BACKMUX_TEST_BIN" send bigin 'cat' --enter || return 1
   for n in $(seq 1 50); do "$BACKMUX_TEST_BIN" exec bigin /bin/true 2>/dev/null || break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send bigin 'typed to cat' --enter -k C-d || return 1
@@ -56,7 +56,7 @@ test_new_terminal_inherits_no_workspace_file() {
     [ -n "$name" ] && break
     sleep 0.1
   done
-  [ -n "$name" ] || { echo "Ctrl-Space Enter opened no pane" >&2; "$BACKMUX_TEST_BIN" peek inhterm >&2; return 1; }
+  [ -n "$name" ] || { echo "Ctrl-Space Enter opened no pane" >&2; "$BACKMUX_TEST_BIN" screenshot inhterm >&2; return 1; }
   pid=$("$BACKMUX_TEST_BIN" inspect "$name" | sed -n 's/.*"pid": \([0-9]*\).*/\1/p' | head -n1)
   [ -n "$pid" ] || return 1
   # tmpfile() removes its file at once, so an inherited one shows as deleted

@@ -9,7 +9,7 @@ export BACKMUX_TEST_SYSTEM_STATE_DIR="$root/sys"
 mkdir -p "$root"/{run,sys}
 trap '"$bm" purge all >/dev/null || true; rm -rf "$root"' EXIT
 send() { "$bm" send host "$@"; }
-see() { "$bm" wait host --regex "$1" --timeout 6000 || { "$bm" peek host --ruler; exit 1; }; }
+see() { "$bm" wait host --regex "$1" --timeout 6000 || { "$bm" screenshot host --ruler; exit 1; }; }
 "$bm" config set wizard skipped
 for query in 'Cambridge, MA' 'New York' 02139; do
     "$bm" config set fx-location "$query"
@@ -20,17 +20,17 @@ done
 "$bm" config set slide off
 "$bm" detach --size 150 26 --name host -- "$bm" shell /bin/sh
 see Records
-if "$bm" peek host | grep -Eq 'Weather| WX |ALERT'; then exit 1; fi
+if "$bm" screenshot host | grep -Eq 'Weather| WX |ALERT'; then exit 1; fi
 send -k C-Space e
 see 'Weather +On .*needs Special effects'
 send --keys 'Down Down Down Down Down'
 see 'Weather appears when Special effects is on'
 send --keys 'Up Up Up Up Up Enter'
 see 'Special effects +On'
-if "$bm" peek host | grep -q 'needs Special effects'; then exit 1; fi
+if "$bm" screenshot host | grep -q 'needs Special effects'; then exit 1; fi
 send -k Escape
 see ' Weather '
-left=$("$bm" peek host --ruler | tail -1)
+left=$("$bm" screenshot host --ruler | tail -1)
 left=${left#*|}
 left=${left%%Weather*}
 send --mouse "click,${#left},25"
@@ -52,5 +52,5 @@ see ' Records '
 send -k C-Space e --keys 'Down Down Down Down Down Enter Escape'
 see ' Records '
 test "$("$bm" config get zone1-fx-weather)" = off
-if "$bm" peek host | grep -Eq 'Weather| WX '; then exit 1; fi
+if "$bm" screenshot host | grep -Eq 'Weather| WX '; then exit 1; fi
 echo 'Weather controls passed'

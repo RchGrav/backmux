@@ -8,7 +8,7 @@ LAUNCH PROGRAMS
 DRIVE A TERMINAL FROM THE SHELL
   backmux detach --name demo sh    Start a shell in the background
   backmux send demo 'date' --enter Run a command in that shell
-  backmux peek demo                Read the screen
+  backmux screenshot demo          Read the screen
   backmux send demo 'exit' --enter Close the shell
   backmux wait demo                Print its exit code
 

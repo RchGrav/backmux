@@ -68,13 +68,13 @@ expect() {
   local bm_home="$1" name="$2" pat="$3"
   HOME="$bm_home" XDG_STATE_HOME="$bm_home/.local/state" XDG_CONFIG_HOME="$bm_home/.config" \
     "$BM" wait "$name" --match "$pat" --timeout 8000 >/dev/null \
-    || fail "$name never showed '$pat': $(HOME="$bm_home" XDG_STATE_HOME="$bm_home/.local/state" XDG_CONFIG_HOME="$bm_home/.config" "$BM" peek "$name")"
+    || fail "$name never showed '$pat': $(HOME="$bm_home" XDG_STATE_HOME="$bm_home/.local/state" XDG_CONFIG_HOME="$bm_home/.config" "$BM" screenshot "$name")"
 }
 
 peek_case() {
   local bm_home="$1" name="$2"
   HOME="$bm_home" XDG_STATE_HOME="$bm_home/.local/state" XDG_CONFIG_HOME="$bm_home/.config" \
-    "$BM" peek "$name"
+    "$BM" screenshot "$name"
 }
 
 send_case() {

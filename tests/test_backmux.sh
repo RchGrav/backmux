@@ -2201,14 +2201,14 @@ test_tail_ctrl_c_detaches_from_tail_and_keeps_run() {
 # Driven from a -dt process, so the keys come from a real terminal.
 test_foreground_keys_interrupt_or_detach() {
   "$BACKMUX_TEST_BIN" -dt --name kdrv -- "$BACKMUX_TEST_REAL_BIN" -w --name trapper -- sh -c 'trap "echo got-INT; exit 6" INT; echo armed; while :; do sleep 0.2; done' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait kdrv --match armed --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kdrv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait kdrv --match armed --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot kdrv >&2; return 1; }
   "$BACKMUX_TEST_BIN" send kdrv -k C-c || return 1
   "$BACKMUX_TEST_BIN" wait trapper --exit --timeout 5000 >/dev/null || return 1
-  out_has '"exit_code": 6' "$BACKMUX_TEST_BIN" inspect trapper || { echo "Ctrl-C did not reach the program" >&2; "$BACKMUX_TEST_BIN" peek kdrv >&2; return 1; }
+  out_has '"exit_code": 6' "$BACKMUX_TEST_BIN" inspect trapper || { echo "Ctrl-C did not reach the program" >&2; "$BACKMUX_TEST_BIN" screenshot kdrv >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name kdrv2 -- "$BACKMUX_TEST_REAL_BIN" -w --name keeper -- sh -c 'echo keeper-up; while :; do sleep 0.3; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait kdrv2 --match keeper-up --timeout 8000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send kdrv2 -k C-Space -k ']' || return 1
-  "$BACKMUX_TEST_BIN" wait kdrv2 --match 'keeper keeps running; follow it again: backmux --tail keeper' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kdrv2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait kdrv2 --match 'keeper keeps running; follow it again: backmux --tail keeper' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot kdrv2 >&2; return 1; }
   out_has 'Running ' "$BACKMUX_TEST_BIN" list all keeper || { echo "detaching stopped the process" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end keeper kdrv kdrv2 >/dev/null 2>&1 || true
 }
@@ -2256,9 +2256,9 @@ done
 EOF
   chmod 755 "$TEST_ROOT/responder.sh"
   "$BACKMUX_TEST_BIN" -dt --name resp -- "$TEST_ROOT/responder.sh" >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" wait resp --match responder-up --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek resp >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait resp --match responder-up --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot resp >&2; return 1; }
   rc=0; out=$(BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg resp "what is 2+2" --wait-reply --timeout 10000 2>"$TEST_ROOT/op.err") || rc=$?
-  [ "$rc" -eq 0 ] || { echo "--wait-reply: rc=$rc" >&2; cat "$TEST_ROOT/op.err" >&2; "$BACKMUX_TEST_BIN" peek resp >&2; return 1; }
+  [ "$rc" -eq 0 ] || { echo "--wait-reply: rc=$rc" >&2; cat "$TEST_ROOT/op.err" >&2; "$BACKMUX_TEST_BIN" screenshot resp >&2; return 1; }
   grep -q 'from resp\] answer to: what is 2+2' <<<"$out" || { echo "no reply: [$out]" >&2; return 1; }
   grep -q 'outside any managed process' "$TEST_ROOT/op.err" || { echo "the first message did not say how replies come" >&2; cat "$TEST_ROOT/op.err" >&2; return 1; }
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg resp "again" >/dev/null 2>"$TEST_ROOT/op2.err" || return 1
@@ -2454,12 +2454,12 @@ PY
 test_bare_launch_is_a_call_with_headed_messages() {
   local rc
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name udrv -- "$BACKMUX_TEST_REAL_BIN" --name umode -- sh -c 'echo umode-ready; while IFS= read -r l; do echo "typed:$l"; done' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait udrv --match umode-ready --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek udrv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait udrv --match umode-ready --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot udrv >&2; return 1; }
   if "$BACKMUX_TEST_BIN" inspect umode | grep -q '"chat": true'; then echo "a process carries chat" >&2; return 1; fi
   out_has '"tty": true' "$BACKMUX_TEST_BIN" inspect umode || return 1
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg umode 'for the program' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait umode --regex 'typed:\[msg from [a-z0-9_-]+ to umode; reply: backmux msg --as umode [a-z0-9_-]+ "\.\.\."\] for the program' --timeout 5000 >/dev/null ||
-    { echo "the message was not typed behind its header" >&2; "$BACKMUX_TEST_BIN" peek umode >&2; return 1; }
+    { echo "the message was not typed behind its header" >&2; "$BACKMUX_TEST_BIN" screenshot umode >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" set umode agent >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || { echo "set agent is gone, yet exited $rc" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end umode udrv >/dev/null 2>&1 || true
@@ -2484,17 +2484,17 @@ test_pipe_input_streams_and_ends() {
 # Ctrl-D is end of input, and Ctrl-C reaches a program on pipes as SIGINT.
 test_pipe_input_keys_detach_and_attach() {
   "$BACKMUX_TEST_BIN" -dt --name pdrv -- "$BACKMUX_TEST_REAL_BIN" -i --name piper -- sh -c 'echo pipe-ready; while IFS= read -r l; do echo "got:$l"; done; echo eof-seen' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait pdrv --match pipe-ready --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pdrv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pdrv --match pipe-ready --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot pdrv >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pdrv abc -k BSpace -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait pdrv --match 'got:ab' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pdrv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pdrv --match 'got:ab' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot pdrv >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pdrv -k C-Space -k ']' || return 1
-  "$BACKMUX_TEST_BIN" wait pdrv --exit --timeout 5000 >/dev/null || { echo "the detach did not end the attach" >&2; "$BACKMUX_TEST_BIN" peek pdrv >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek pdrv | grep -q 'detached from'; then echo "a plain detach printed a note" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" wait pdrv --exit --timeout 5000 >/dev/null || { echo "the detach did not end the attach" >&2; "$BACKMUX_TEST_BIN" screenshot pdrv >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot pdrv | grep -q 'detached from'; then echo "a plain detach printed a note" >&2; return 1; fi
   out_has 'Running ' "$BACKMUX_TEST_BIN" list all piper || { echo "detaching stopped the process" >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name pdrv2 -- "$BACKMUX_TEST_REAL_BIN" attach piper >/dev/null || return 1
   sleep 0.5
   "$BACKMUX_TEST_BIN" send pdrv2 again -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait pdrv2 --match 'got:again' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek pdrv2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait pdrv2 --match 'got:again' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot pdrv2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send pdrv2 -k C-d || return 1
   "$BACKMUX_TEST_BIN" wait piper --exit --timeout 5000 >/dev/null || return 1
   out_has 'eof-seen' "$BACKMUX_TEST_BIN" logs piper || { echo "Ctrl-D was not end of input" >&2; return 1; }
@@ -2510,15 +2510,15 @@ test_pipe_input_keys_detach_and_attach() {
 test_pipe_input_detached_then_attached() {
   "$BACKMUX_TEST_BIN" -di --name later -- sh -c 'echo later-ready; while IFS= read -r l; do echo "got:$l"; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --name ldrv -- "$BACKMUX_TEST_REAL_BIN" attach later >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait ldrv --match later-ready --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek ldrv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait ldrv --match later-ready --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot ldrv >&2; return 1; }
   "$BACKMUX_TEST_BIN" send ldrv typed-later -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait ldrv --match 'got:typed-later' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek ldrv >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait ldrv --match 'got:typed-later' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot ldrv >&2; return 1; }
   "$BACKMUX_TEST_BIN" end later ldrv >/dev/null 2>&1 || true
 }
 
 
 # -i never lets a program that does not read its input lock up its broker:
-# output keeps flowing (a program that prints more than it reads), and peek
+# output keeps flowing (a program that prints more than it reads), and screenshot
 # answers while the program ignores a large piped input.
 test_pipe_input_never_blocks_the_broker() {
   local n
@@ -2529,7 +2529,7 @@ test_pipe_input_never_blocks_the_broker() {
   local i
   for i in $(seq 1 50); do "$BACKMUX_TEST_BIN" inspect deaf >/dev/null 2>&1 && break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" wait deaf --match deaf-up --timeout 5000 >/dev/null || return 1
-  out_has 'deaf-up' "$BACKMUX_TEST_BIN" peek deaf || { echo "peek did not answer while the program ignored its input" >&2; return 1; }
+  out_has 'deaf-up' "$BACKMUX_TEST_BIN" screenshot deaf || { echo "screenshot did not answer while the program ignored its input" >&2; return 1; }
   wait
 }
 
@@ -2560,7 +2560,7 @@ test_pipe_input_enter_is_a_newline() {
   "$BACKMUX_TEST_BIN" -di --name liner -- sh -c 'while IFS= read -r l; do echo "got:[$l]"; done' >/dev/null || return 1
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg liner 'hello agent' || return 1
   "$BACKMUX_TEST_BIN" send liner sent-text --enter || return 1
-  "$BACKMUX_TEST_BIN" wait liner --match 'got:[sent-text]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek liner >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait liner --match 'got:[sent-text]' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot liner >&2; return 1; }
   # The screen shows a line before the log reader can: look again for up to 15 s.
   local i; for i in $(seq 1 150); do out_has 'hello agent\]' "$BACKMUX_TEST_BIN" logs liner && break; sleep 0.1; done
   out_has 'hello agent\]' "$BACKMUX_TEST_BIN" logs liner || { echo "msg did not end its line" >&2; "$BACKMUX_TEST_BIN" logs liner >&2; return 1; }
@@ -2676,7 +2676,7 @@ test_piped_attach_keeps_di_input_open() {
 # wait --match finds text that wrapped at the right edge.
 test_wait_match_spans_a_soft_wrap() {
   "$BACKMUX_TEST_BIN" -dt --name narrow --size 20 5 -- sh -c 'printf "0123456789abcdefNEEDLEword\n"; sleep 30' >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait narrow --match NEEDLEword --timeout 3000 >/dev/null || { "$BACKMUX_TEST_BIN" peek narrow >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait narrow --match NEEDLEword --timeout 3000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot narrow >&2; return 1; }
   "$BACKMUX_TEST_BIN" end narrow >/dev/null 2>&1 || true
 }
 
@@ -2735,7 +2735,7 @@ test_ambiguous_id_prefix_lists_and_exits_6() {
   for i in $(seq 1 20); do "$BACKMUX_TEST_BIN" -d true >/dev/null; done
   c=$(ls "$HOME/.local/state/backmux/"*.json | xargs -n1 basename | cut -c1 | sort | uniq -d | head -1)
   [ -n "$c" ] || { skip "no two ids share a first digit"; return; }
-  for v in inspect logs end peek wait save delete; do
+  for v in inspect logs end screenshot wait save delete; do
     rc=0; "$BACKMUX_TEST_BIN" "$v" "$c" >/dev/null 2>"$TEST_ROOT/amb.err" || rc=$?
     [ "$rc" -eq 6 ] || { echo "$v $c: rc=$rc (want 6)" >&2; cat "$TEST_ROOT/amb.err" >&2; return 1; }
     grep -q "more than one process matches '$c'" "$TEST_ROOT/amb.err" || { cat "$TEST_ROOT/amb.err" >&2; return 1; }
@@ -2765,7 +2765,7 @@ test_shortened_top_level_words() {
   out_has 'quokka-ran' "$BACKMUX_TEST_BIN" lo quokka || { echo "lo is not logs" >&2; return 1; }
   rc=0; "$BACKMUX_TEST_BIN" p >/dev/null 2>"$TEST_ROOT/sh.err" || rc=$?
   [ "$rc" -eq 6 ] || { echo "p: rc=$rc (want 6)" >&2; return 1; }
-  grep -q 'peek' "$TEST_ROOT/sh.err" && grep -q 'purge' "$TEST_ROOT/sh.err" || { cat "$TEST_ROOT/sh.err" >&2; return 1; }
+  grep -q 'screenshot' "$TEST_ROOT/sh.err" && grep -q 'purge' "$TEST_ROOT/sh.err" || { cat "$TEST_ROOT/sh.err" >&2; return 1; }
   # she is backmux shell (it printed the help: shell was checked before the
   # word was expanded); without a terminal, the shell's own refusal
   rc=0; "$BACKMUX_TEST_BIN" she </dev/null >"$TEST_ROOT/she.out" 2>&1 || rc=$?
@@ -3246,7 +3246,7 @@ test_sudo_system_start_of_home_executable_uses_user_store() {
 # every file root writes there stays the user's: the record after the exit
 # stamp, the log, the saved screen (written by a root broker, possibly before
 # the launch's own chown runs - the program ends at once), and the record
-# after a sudo rename. The user can still peek the ended process.
+# after a sudo rename. The user can still screenshot the ended process.
 test_sudo_home_tty_call_files_stay_users() {
   [ "$ROOT_ACTOR_AVAILABLE" -eq 1 ] || skip "no root actor"
   local app out id store json log screen owner f
@@ -3269,7 +3269,7 @@ test_sudo_home_tty_call_files_stay_users() {
     owner=$(root_file_owner "$f") || return 1
     [ "$owner" = "$TEST_UID:$TEST_GID" ] || { echo "$f is owned by $owner, not the user" >&2; return 1; }
   done
-  as_user "$BACKMUX_TEST_REAL_BIN" peek "$id" 2>&1 | grep -q 'home-tty-ran' || { echo "the user cannot peek the ended process" >&2; return 1; }
+  as_user "$BACKMUX_TEST_REAL_BIN" screenshot "$id" 2>&1 | grep -q 'home-tty-ran' || { echo "the user cannot screenshot the ended process" >&2; return 1; }
   as_sudo_from_user "$BACKMUX_TEST_REAL_BIN" rename "user:$id" hometty >/dev/null 2>&1 || { echo "sudo rename failed" >&2; return 1; }
   json=$(root_record_path "$id" "$store") || return 1
   owner=$(root_file_owner "$json") || return 1
@@ -4495,8 +4495,8 @@ test_msg_between_calls() {
   else
     "$BACKMUX_TEST_BIN" -dt --name worker -- /bin/sh -c "\"$BACKMUX_TEST_REAL_BIN\" msg lead 'task done'; sleep 30" >/dev/null || return 1
   fi
-  "$BACKMUX_TEST_BIN" wait lead --match 'LEAD GOT' --timeout 10000 || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] task done$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lead --match 'LEAD GOT' --timeout 10000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] task done$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   # --received is the process's history: by id, the sender and the full text.
   local mid
   mid=$("$BACKMUX_TEST_BIN" msg lead --received | awk '/task done$/ {print $1; exit}')
@@ -4508,13 +4508,13 @@ test_msg_between_calls() {
   # A sender named by its process's name is that process: the header is addressing.
   BACKMUX_ID= BACKMUX_NAME=worker "$BACKMUX_TEST_BIN" msg lead 'by name' || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'by name' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] by name$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from worker to lead; reply: backmux msg --as lead worker "\.\.\."\] by name$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   "$BACKMUX_TEST_BIN" msg lead --received | grep -Eq '^[0-9a-f]{6} .* worker +by name$' || { "$BACKMUX_TEST_BIN" msg lead --received >&2; return 1; }
   # msg prints the id it was delivered under
   mid=$(env -u BACKMUX_ID -u BACKMUX_NAME "$BACKMUX_TEST_BIN" msg lead "$(printf 'two\nlines')") || return 1
-  "$BACKMUX_TEST_BIN" wait lead --match 'two lines' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lead --match 'two lines' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   # from outside any managed process: the sender's own name, which it can be answered by
-  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from [a-z0-9_-]+ to lead; reply: backmux msg --as lead [a-z0-9_-]+ "\.\.\."\] two lines$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from [a-z0-9_-]+ to lead; reply: backmux msg --as lead [a-z0-9_-]+ "\.\.\."\] two lines$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   "$BACKMUX_TEST_BIN" msg lead --received "$mid" | grep -qx 'two' || { echo "msg printed no id --received knows" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end lead worker >/dev/null 2>&1 || true
 }
@@ -4530,10 +4530,10 @@ test_msg_claim_cannot_forge_or_crash() {
   local store="$HOME/.local/state/backmux" lid lpath
   printf 'not json' >"$store/$(printf 'f%.0s' $(seq 12)).json"
   BACKMUX_ID= BACKMUX_NAME=nosuchcall "$BACKMUX_TEST_BIN" msg lead 'past a corrupt record' || return 1
-  "$BACKMUX_TEST_BIN" wait lead --match 'past a corrupt record' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lead --match 'past a corrupt record' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   BACKMUX_ID=$'x\nabcdef 1795129200 1 lead_agent' "$BACKMUX_TEST_BIN" msg lead 'forged' || return 1
-  "$BACKMUX_TEST_BIN" wait lead --match 'forged' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek lead | grep -Eq '^LEAD GOT: \[msg from outside backmux\] forged$' || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait lead --match 'forged' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot lead | grep -Eq '^LEAD GOT: \[msg from outside backmux\] forged$' || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   if "$BACKMUX_TEST_BIN" msg lead --received abcdef >/dev/null 2>&1; then echo "a forged claim wrote a line of its own" >&2; return 1; fi
   lid=$("$BACKMUX_TEST_BIN" inspect lead | sed -n 's/^  "id": "\(.*\)",$/\1/p')
   lpath="$store/$lid.msgs"
@@ -4542,19 +4542,19 @@ test_msg_claim_cannot_forge_or_crash() {
   local mid
   mid=$(BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg lead 'after a big log') || return 1
   "$BACKMUX_TEST_BIN" wait lead --match 'after a big log' --timeout 5000 || return 1
-  [ -n "$mid" ] || { "$BACKMUX_TEST_BIN" peek lead >&2; return 1; }
+  [ -n "$mid" ] || { "$BACKMUX_TEST_BIN" screenshot lead >&2; return 1; }
   "$BACKMUX_TEST_BIN" msg lead --received "$mid" | grep -qx 'after a big log' || { echo "--received lost a message past 1 MiB" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end lead >/dev/null 2>&1 || true
 }
 
 # A PNG too large to render safely is refused, not allocated (or wrapped on
 # 32-bit targets).
-test_peek_image_refuses_oversize() {
+test_screenshot_image_refuses_oversize() {
   "$BACKMUX_TEST_BIN" -dt --size 1000 1000 --name big -- /bin/sh -c 'echo big-ready; sleep 30' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait big --match big-ready --timeout 5000 || return 1
   W=$(actor_dir) || return 1
   local rc=0
-  "$BACKMUX_TEST_BIN" peek big --image "$W/huge.png" --scale 4 2>"$W/err" || rc=$?
+  "$BACKMUX_TEST_BIN" screenshot big --image "$W/huge.png" --scale 4 2>"$W/err" || rc=$?
   [ "$rc" -eq 3 ] || { echo "expected exit 3, got $rc" >&2; cat "$W/err" >&2; return 1; }
   grep -q 'failed to write image' "$W/err" || { cat "$W/err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end big >/dev/null 2>&1 || true
@@ -4568,10 +4568,10 @@ test_msg_strips_control_characters() {
   "$BACKMUX_TEST_BIN" wait ctl --match ctl-ready --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" resize ctl 200 24 || return 1
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg ctl -- "$(printf 'one\033]0;HIJACK\007two\033[2Jthree\r')" || return 1
-  "$BACKMUX_TEST_BIN" wait ctl --match 'three' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek ctl >&2; return 1; }
-  ! "$BACKMUX_TEST_BIN" peek ctl --json | grep -q '"title": "HIJACK"' || { echo "a message set the terminal title" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait ctl --match 'three' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot ctl >&2; return 1; }
+  ! "$BACKMUX_TEST_BIN" screenshot ctl --json | grep -q '"title": "HIJACK"' || { echo "a message set the terminal title" >&2; return 1; }
   # whole sequences go, not just their ESC (no "]0;HIJACK" or "[2J" residue)
-  "$BACKMUX_TEST_BIN" peek ctl | grep -q 'onetwothree>' || { "$BACKMUX_TEST_BIN" peek ctl >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot ctl | grep -q 'onetwothree>' || { "$BACKMUX_TEST_BIN" screenshot ctl >&2; return 1; }
   local mid
   mid=$("$BACKMUX_TEST_BIN" msg ctl --received | awk '{print $1; exit}')
   ! "$BACKMUX_TEST_BIN" msg ctl --received "$mid" | LC_ALL=C grep -q "$(printf '\033')" || { echo "--received printed an escape" >&2; return 1; }
@@ -4586,18 +4586,18 @@ test_screen_verbs_keep_literal_eq_text() {
   "$BACKMUX_TEST_BIN" resize eq 200 24 || return 1
   "$BACKMUX_TEST_BIN" send eq -- --foo=bar || return 1
   "$BACKMUX_TEST_BIN" send eq --enter || return 1
-  "$BACKMUX_TEST_BIN" wait eq --match 'GOT:--foo=bar' --timeout=5000 || { "$BACKMUX_TEST_BIN" peek eq >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait eq --match 'GOT:--foo=bar' --timeout=5000 || { "$BACKMUX_TEST_BIN" screenshot eq >&2; return 1; }
   "$BACKMUX_TEST_BIN" send eq --timeout=5000 --text --a=b --enter || return 1
-  "$BACKMUX_TEST_BIN" wait eq --match 'GOT:--a=b' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek eq >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait eq --match 'GOT:--a=b' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot eq >&2; return 1; }
   "$BACKMUX_TEST_BIN" send eq --paste '--p=q' --enter || return 1
-  "$BACKMUX_TEST_BIN" wait eq --match 'GOT:--p=q' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek eq >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait eq --match 'GOT:--p=q' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot eq >&2; return 1; }
   # A short value flag's value is taken as typed too.
   W=$(actor_dir) || return 1
-  (cd "$W" && "$BACKMUX_TEST_BIN" peek eq -o "--odd=name.png") || { echo "peek -o did not take its value as typed" >&2; return 1; }
-  [ -s "$W/--odd=name.png" ] || { echo "peek -o wrote no image" >&2; return 1; }
+  (cd "$W" && "$BACKMUX_TEST_BIN" screenshot eq -o "--odd=name.png") || { echo "screenshot -o did not take its value as typed" >&2; return 1; }
+  [ -s "$W/--odd=name.png" ] || { echo "screenshot -o wrote no image" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send eq -k Enter || return 1
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg eq -- check --flag=1 || return 1
-  "$BACKMUX_TEST_BIN" wait eq --match 'check --flag=1' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek eq >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait eq --match 'check --flag=1' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot eq >&2; return 1; }
   "$BACKMUX_TEST_BIN" end eq >/dev/null 2>&1 || true
 }
 
@@ -4662,7 +4662,7 @@ test_tty_call_defaults_term() {
     "$BACKMUX_TEST_BIN" -dt --name t6 -- /usr/bin/env >/dev/null || return 1
   TMUX=/tmp/tmux-x/default,1,0 "$BACKMUX_TEST_BIN" -dw --name t7 -- /usr/bin/env >/dev/null || return 1
   for c in t1 t2 t3 t4 t5 t6 t7; do "$BACKMUX_TEST_BIN" wait "$c" --timeout 5000 >/dev/null || { echo "wait $c failed" >&2; return 1; }; done
-  # logs, not peek: the environment can scroll past the 24-row screen. Each
+  # logs, not screenshot: the environment can scroll past the 24-row screen. Each
   # process's environment goes to a file first: grep -q on a pipe hangs up at its
   # first match, which fails the pipeline (pipefail) when the environment is
   # large. And only the variables in question are shown on failure - the
@@ -4691,15 +4691,15 @@ test_cursor_control_keys_and_mouse() {
   seq -f 'line %g of a file long enough to click anywhere on it' 1 60 >"$W/f.txt"
   "$BACKMUX_TEST_BIN" -dt --name v -- "$editor" -u NONE -N -i NONE -c 'set mouse=a' -c 'set ttymouse=sgr' "$W/f.txt" >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait v --idle 400 --timeout 8000 || return 1
-  "$BACKMUX_TEST_BIN" peek v --json | grep -q '"mouse": "drag"' || { "$BACKMUX_TEST_BIN" peek v --json >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot v --json | grep -q '"mouse": "drag"' || { "$BACKMUX_TEST_BIN" screenshot v --json >&2; return 1; }
   "$BACKMUX_TEST_BIN" send v -k Down -k Down -k Right -k Right -k Right --wait 200 || return 1
-  "$BACKMUX_TEST_BIN" peek v --json | grep -q '"cursor": {"row": 2, "col": 3,' || { "$BACKMUX_TEST_BIN" peek v --json | grep cursor >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot v --json | grep -q '"cursor": {"row": 2, "col": 3,' || { "$BACKMUX_TEST_BIN" screenshot v --json | grep cursor >&2; return 1; }
   "$BACKMUX_TEST_BIN" send v --mouse click,20,10 --wait 200 || return 1
-  "$BACKMUX_TEST_BIN" peek v --json | grep -q '"cursor": {"row": 10, "col": 20,' || return 1
+  "$BACKMUX_TEST_BIN" screenshot v --json | grep -q '"cursor": {"row": 10, "col": 20,' || return 1
   "$BACKMUX_TEST_BIN" send v --mouse press,5,3 --mouse drag,30,5 --mouse release,30,5 --wait 300 || return 1
-  "$BACKMUX_TEST_BIN" peek v | tail -1 | grep -q -- '-- VISUAL --' || { "$BACKMUX_TEST_BIN" peek v | tail -2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot v | tail -1 | grep -q -- '-- VISUAL --' || { "$BACKMUX_TEST_BIN" screenshot v | tail -2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send v -k Escape --mouse scroll-down,10,10 --wait 300 || return 1
-  "$BACKMUX_TEST_BIN" peek v | head -1 | grep -qv '^line 1 ' || return 1
+  "$BACKMUX_TEST_BIN" screenshot v | head -1 | grep -qv '^line 1 ' || return 1
   "$BACKMUX_TEST_BIN" send v ':q!' --enter || return 1
   "$BACKMUX_TEST_BIN" wait v --timeout 5000 >/dev/null || return 1
 }
@@ -4744,7 +4744,7 @@ test_whiptail_form_by_keyboard() {
   "$BACKMUX_TEST_BIN" send wt -k Tab -k Tab -k S-Tab --wait 200 || return 1
   "$BACKMUX_TEST_BIN" send wt -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait wt --match 'RESULT' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" peek wt | grep -qF 'rc=0 RESULT:"2"' || { "$BACKMUX_TEST_BIN" peek wt >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot wt | grep -qF 'rc=0 RESULT:"2"' || { "$BACKMUX_TEST_BIN" screenshot wt >&2; return 1; }
   "$BACKMUX_TEST_BIN" end wt >/dev/null 2>&1 || true
 }
 
@@ -4821,11 +4821,11 @@ print("RESULT:" + curses.wrapper(main)); sys.stdout.flush(); time.sleep(20)
 PY
   W=$(actor_dir) || return 1
   "$BACKMUX_TEST_BIN" -dt --name cl -- python3 "$TEST_ROOT/checklist.py" "$W/mouse-events.log" >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait cl --match 'OK' --timeout 15000 || { "$BACKMUX_TEST_BIN" peek cl --json >&2; "$BACKMUX_TEST_BIN" logs cl >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait cl --idle 300 --timeout 5000 || { "$BACKMUX_TEST_BIN" peek cl >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait cl --match 'OK' --timeout 15000 || { "$BACKMUX_TEST_BIN" screenshot cl --json >&2; "$BACKMUX_TEST_BIN" logs cl >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait cl --idle 300 --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot cl >&2; return 1; }
   "$BACKMUX_TEST_BIN" send cl --mouse click,8,4 --wait 300 || return 1
   "$BACKMUX_TEST_BIN" wait cl --match '[X] Option B' --timeout 5000 || {
-    "$BACKMUX_TEST_BIN" peek cl >&2; echo "mouse events:" >&2; cat "$W/mouse-events.log" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" screenshot cl >&2; echo "mouse events:" >&2; cat "$W/mouse-events.log" >&2; return 1; }
   grep -q 'bstate=' "$W/mouse-events.log" || return 1
   "$BACKMUX_TEST_BIN" end cl >/dev/null 2>&1 || true
 }
@@ -4838,18 +4838,18 @@ test_micro_mouse_editing() {
   mkdir -p "$W/mcfg" && echo '{"clipboard": "internal"}' >"$W/mcfg/settings.json" && { [ "${USER_ACTOR_NEEDS_SUDO:-0}" -ne 1 ] || chown -R "$TEST_UID:$TEST_GID" "$W/mcfg"; } # micro's own clipboard, not this machine's X one
   seq -f 'alpha bravo charlie delta %g' 1 80 >"$W/m.txt"
   "$BACKMUX_TEST_BIN" -dt --name mi -- micro -config-dir "$W/mcfg" "$W/m.txt" >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait mi --match 'delta 5' --timeout 8000 || { echo "micro did not show the file" >&2; "$BACKMUX_TEST_BIN" peek mi --json >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait mi --idle 500 --timeout 5000 || { echo "micro's screen did not settle" >&2; "$BACKMUX_TEST_BIN" peek mi --json >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait mi --match 'delta 5' --timeout 8000 || { echo "micro did not show the file" >&2; "$BACKMUX_TEST_BIN" screenshot mi --json >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait mi --idle 500 --timeout 5000 || { echo "micro's screen did not settle" >&2; "$BACKMUX_TEST_BIN" screenshot mi --json >&2; return 1; }
   "$BACKMUX_TEST_BIN" send mi --mouse click,12,2 --wait 300 || return 1
-  "$BACKMUX_TEST_BIN" peek mi --json | grep -q '"cursor": {"row": 2, "col": 12,' || { "$BACKMUX_TEST_BIN" peek mi --json | grep cursor >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot mi --json | grep -q '"cursor": {"row": 2, "col": 12,' || { "$BACKMUX_TEST_BIN" screenshot mi --json | grep cursor >&2; return 1; }
   "$BACKMUX_TEST_BIN" send mi --mouse click,11,1 --mouse click,11,1 --wait 300 || return 1
   "$BACKMUX_TEST_BIN" send mi -k C-c -k End -k Enter -k C-v --wait 300 || return 1
-  "$BACKMUX_TEST_BIN" peek mi | sed -n 3p | grep -qE '^ *3 bravo$' || { "$BACKMUX_TEST_BIN" peek mi | head -4 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot mi | sed -n 3p | grep -qE '^ *3 bravo$' || { "$BACKMUX_TEST_BIN" screenshot mi | head -4 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send mi --mouse press,9,4 --mouse drag,10,5 --mouse release,10,5 --wait 300 || return 1
   "$BACKMUX_TEST_BIN" send mi -k Delete --wait 300 || return 1
-  "$BACKMUX_TEST_BIN" peek mi | grep -qE '^ *5 alpha ravo charlie delta 5$' || { "$BACKMUX_TEST_BIN" peek mi | head -7 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot mi | grep -qE '^ *5 alpha ravo charlie delta 5$' || { "$BACKMUX_TEST_BIN" screenshot mi | head -7 >&2; return 1; }
   "$BACKMUX_TEST_BIN" send mi --mouse scroll-down,10,10 --wait 300 || return 1
-  "$BACKMUX_TEST_BIN" peek mi | head -1 | grep -qv '^ *1 ' || return 1
+  "$BACKMUX_TEST_BIN" screenshot mi | head -1 | grep -qv '^ *1 ' || return 1
   "$BACKMUX_TEST_BIN" end mi >/dev/null 2>&1 || true
 }
 
@@ -4858,7 +4858,7 @@ test_micro_mouse_editing() {
 test_wait_idle_needs_first_output_and_symlink_launch() {
   "$BACKMUX_TEST_BIN" -dt --name slow -- /bin/sh -c 'sleep 1.5; echo drawn-late; sleep 30' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait slow --idle 400 --timeout 8000 || return 1
-  "$BACKMUX_TEST_BIN" peek slow | grep -qx 'drawn-late' || { echo "idle passed before first output" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot slow | grep -qx 'drawn-late' || { echo "idle passed before first output" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end slow >/dev/null 2>&1 || true
   mkdir -p "$TEST_ROOT/bin"
   printf '#!/bin/sh\necho "argv0=$0"\n' >"$TEST_ROOT/bin/real-tool"
@@ -4875,7 +4875,7 @@ test_wait_idle_needs_first_output_and_symlink_launch() {
 test_wait_match_since_ignores_stale_screen() {
   "$BACKMUX_TEST_BIN" -dt --name stale -- /bin/sh -c 'stty -echo; echo "BLUE BACKGROUND"; while IFS= read -r l; do echo "again: $l"; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait stale --match 'BLUE BACKGROUND' --timeout 5000 || return 1
-  seq=$("$BACKMUX_TEST_BIN" peek stale --json | sed -n 's/.*"output_seq": \([0-9]*\).*/\1/p')
+  seq=$("$BACKMUX_TEST_BIN" screenshot stale --json | sed -n 's/.*"output_seq": \([0-9]*\).*/\1/p')
   set +e
   "$BACKMUX_TEST_BIN" wait stale --match 'BLUE BACKGROUND' --since "$seq" --timeout 600 2>/dev/null; rc=$?
   set -e
@@ -4889,12 +4889,12 @@ test_wait_match_since_ignores_stale_screen() {
 # the image beside a narrow terminal: a 10x3 screen at scale 1, no ruler, puts
 # CURSOR and SIZE on two lines (160 px wide: the longer one; 3 rows + gutter +
 # 2 lines = 96 px high).
-test_peek_image_footer_wraps_on_narrow_screens() {
+test_screenshot_image_footer_wraps_on_narrow_screens() {
   "$BACKMUX_TEST_BIN" -dt --name narrow -- /bin/sh -c 'stty -echo; sleep 20' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" resize narrow 10 3 || return 1
   "$BACKMUX_TEST_BIN" wait narrow --idle 300 --timeout 5000 >/dev/null 2>&1 || true
   W=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" peek narrow --image "$W/n.png" --scale 1 --no-ruler || return 1
+  "$BACKMUX_TEST_BIN" screenshot narrow --image "$W/n.png" --scale 1 --no-ruler || return 1
   python3 - "$W/n.png" <<'PY' || return 1
 import struct, sys
 w, h = struct.unpack(">II", open(sys.argv[1], "rb").read()[16:24])
@@ -4906,11 +4906,11 @@ PY
 # Screenshot fidelity: a rounded corner is an arc - it reaches the bottom and
 # right edge midpoints like a square corner does, but leaves the cell centre
 # (where a square corner's lines would meet) empty.
-test_peek_image_rounded_corner() {
+test_screenshot_image_rounded_corner() {
   "$BACKMUX_TEST_BIN" -dt --name arc -- /bin/sh -c 'printf "\342\225\255\n"; sleep 20' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait arc --idle 300 --timeout 5000 || return 1
   W=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" peek arc --image "$W/a.png" --scale 2 --no-ruler --no-footer || return 1
+  "$BACKMUX_TEST_BIN" screenshot arc --image "$W/a.png" --scale 2 --no-ruler --no-footer --no-cursor-ring || return 1
   python3 - "$W/a.png" <<'PY' || return 1
 import struct, sys, zlib
 d = open(sys.argv[1], "rb").read()
@@ -4936,12 +4936,12 @@ PY
 # Screenshot fidelity: a double-width emoji draws the anti-aliased Noto mask
 # (many shades, not 1-bit), and invisible characters draw nothing: a
 # variation selector, zero-width space, or joiner leaves the cell unchanged.
-test_peek_image_emoji_and_invisibles() {
+test_screenshot_image_emoji_and_invisibles() {
   # row 0: U+2705 U+FE0F   row 1: U+2705   row 2: a U+200B   row 3: a
   "$BACKMUX_TEST_BIN" -dt --name invis -- /bin/sh -c 'printf "\342\234\205\357\270\217\n\342\234\205\na\342\200\213\na\n"; sleep 20' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait invis --idle 300 --timeout 5000 || return 1
   W=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" peek invis --image "$W/i.png" --scale 2 --no-ruler --no-footer || return 1
+  "$BACKMUX_TEST_BIN" screenshot invis --image "$W/i.png" --scale 2 --no-ruler --no-footer --no-cursor-ring || return 1
   python3 - "$W/i.png" <<'PY' || return 1
 import struct, sys, zlib
 d = open(sys.argv[1], "rb").read()
@@ -4968,12 +4968,12 @@ PY
 # Screenshot fidelity: scripts beyond Latin/CJK draw real glyphs (Hebrew,
 # Ethiopic - a wide Unifont glyph in a single cell - a sextant, a math letter),
 # and a wide glyph squeezed into one cell keeps ink in both halves.
-test_peek_image_draws_other_scripts() {
+test_screenshot_image_draws_other_scripts() {
   # U+05D0 alef, U+1230 se, U+1FB00 sextant, U+1D400 bold A, U+E000 (private: missing)
   "$BACKMUX_TEST_BIN" -dt --name scripts -- /bin/sh -c 'printf "\327\220\n\341\210\260\n\360\237\254\200\n\360\235\220\200\n\356\200\200\n"; sleep 20' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait scripts --idle 300 --timeout 5000 || return 1
   W=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" peek scripts --image "$W/s.png" --scale 1 --no-ruler --no-footer || return 1
+  "$BACKMUX_TEST_BIN" screenshot scripts --image "$W/s.png" --scale 1 --no-ruler --no-footer --no-cursor-ring || return 1
   python3 - "$W/s.png" <<'PY' || return 1
 import struct, sys, zlib
 d = open(sys.argv[1], "rb").read()
@@ -5000,11 +5000,11 @@ PY
 }
 
 # Screenshot fidelity: CJK and emoji draw real glyphs, not the missing box.
-test_peek_image_draws_cjk_and_emoji() {
+test_screenshot_image_draws_cjk_and_emoji() {
   "$BACKMUX_TEST_BIN" -dt --name glyphs -- /bin/sh -c 'printf "\347\225\214\n\360\237\232\200\n\356\200\200\n\342\240\277\n"; sleep 20' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait glyphs --idle 300 --timeout 5000 || return 1
   W=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" peek glyphs --image "$W/g.png" --scale 1 --no-ruler --no-footer || return 1
+  "$BACKMUX_TEST_BIN" screenshot glyphs --image "$W/g.png" --scale 1 --no-ruler --no-footer --no-cursor-ring || return 1
   python3 - "$W/g.png" <<'PY' || return 1
 import struct, sys, zlib
 d = open(sys.argv[1], "rb").read()
@@ -5042,39 +5042,39 @@ test_msg_delivers_at_once_to_a_busy_receiver() {
   env -u BACKMUX_ID -u BACKMUX_NAME "$BACKMUX_TEST_BIN" msg busy "while you work" || return 1
   t1=$(date +%s)
   [ $((t1 - t0)) -le 2 ] || { echo "msg took $((t1 - t0)) s against a busy screen" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait busy --match 'while you work]' --timeout 3000 || { "$BACKMUX_TEST_BIN" peek busy >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait busy --match 'while you work]' --timeout 3000 || { "$BACKMUX_TEST_BIN" screenshot busy >&2; return 1; }
   "$BACKMUX_TEST_BIN" end busy >/dev/null 2>&1 || true
 }
 
 # The last alternate-screen frame survives a return to the main screen:
-# peek --last-alt reads it while the process runs and after exit.
-test_peek_last_alt_frame() {
+# screenshot --last-alt reads it while the process runs and after exit.
+test_screenshot_last_alt_frame() {
   "$BACKMUX_TEST_BIN" -dt --name fs -- /bin/sh -c 'printf "\033[?1049hFULLSCREEN FRAME\n"; sleep 0.4; printf "\033[?1049l"; echo back to normal; sleep 1' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait fs --match 'back to normal' --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" peek fs --last-alt | head -1 | grep -qx 'FULLSCREEN FRAME' || { "$BACKMUX_TEST_BIN" peek fs --last-alt >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot fs --last-alt | head -1 | grep -qx 'FULLSCREEN FRAME' || { "$BACKMUX_TEST_BIN" screenshot fs --last-alt >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait fs --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek fs 2>"$TEST_ROOT/fs.err" | grep -qx 'back to normal' || return 1
+  "$BACKMUX_TEST_BIN" screenshot fs 2>"$TEST_ROOT/fs.err" | grep -qx 'back to normal' || return 1
   grep -q -- '--last-alt' "$TEST_ROOT/fs.err" || return 1
-  "$BACKMUX_TEST_BIN" peek fs --last-alt | head -1 | grep -qx 'FULLSCREEN FRAME' || return 1
+  "$BACKMUX_TEST_BIN" screenshot fs --last-alt | head -1 | grep -qx 'FULLSCREEN FRAME' || return 1
   "$BACKMUX_TEST_BIN" -dt --name plain -- /bin/sh -c 'echo no alt; sleep 0.2' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait plain --timeout 5000 >/dev/null || return 1
-  set +e; "$BACKMUX_TEST_BIN" peek plain --last-alt >/dev/null 2>&1; rc=$?; set -e
+  set +e; "$BACKMUX_TEST_BIN" screenshot plain --last-alt >/dev/null 2>&1; rc=$?; set -e
   [ "$rc" -eq 5 ] || return 1
 }
 
-# ---- the screen verbs: peek / send / wait / resize -------------------------
+# ---- the screen verbs: screenshot / send / wait / resize -------------------------
 
 # A TTY process's screen reads back as plain text, with a ruler, and as JSON.
-test_peek_text_ruler_and_json() {
+test_screenshot_text_ruler_and_json() {
   "$BACKMUX_TEST_BIN" -dt --name scr -- /bin/sh -c 'printf "\033[1;32malpha\033[0m\nbeta\n"; sleep 30' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait scr --match beta --timeout 5000 || return 1
-  out=$("$BACKMUX_TEST_BIN" peek scr) || return 1
+  out=$("$BACKMUX_TEST_BIN" screenshot scr) || return 1
   [ "$(printf '%s\n' "$out" | sed -n 1p)" = alpha ] || { printf '%s\n' "$out" >&2; return 1; }
   [ "$(printf '%s\n' "$out" | sed -n 2p)" = beta ] || return 1
-  [ "$("$BACKMUX_TEST_BIN" peek scr | wc -l | tr -d ' ')" -eq 24 ] || { echo "expected 24 rows" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek scr --ruler | sed -n 3p | grep -qx ' 0|alpha' || return 1
-  "$BACKMUX_TEST_BIN" peek scr --json >"$TEST_ROOT/peek.json" || return 1
-  python3 - "$TEST_ROOT/peek.json" <<'PY' || { cat "$TEST_ROOT/peek.json" >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" screenshot scr | wc -l | tr -d ' ')" -eq 24 ] || { echo "expected 24 rows" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot scr --ruler | sed -n 3p | grep -qx ' 0|alpha' || return 1
+  "$BACKMUX_TEST_BIN" screenshot scr --json >"$TEST_ROOT/screenshot.json" || return 1
+  python3 - "$TEST_ROOT/screenshot.json" <<'PY' || { cat "$TEST_ROOT/screenshot.json" >&2; return 1; }
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["name"] == "scr" and d["running"] is True and d["exit_code"] is None
@@ -5091,9 +5091,9 @@ test_send_text_keys_and_wait() {
   "$BACKMUX_TEST_BIN" -dt --name typer -- /bin/sh -c 'stty -echo; echo ready; while IFS= read -r l; do printf "got:%s\n" "$l"; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait typer --match ready --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send typer "hello world" --enter --wait 200 --timeout 5000 || return 1
-  "$BACKMUX_TEST_BIN" peek typer | grep -qx 'got:hello world' || { "$BACKMUX_TEST_BIN" peek typer >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot typer | grep -qx 'got:hello world' || { "$BACKMUX_TEST_BIN" screenshot typer >&2; return 1; }
   "$BACKMUX_TEST_BIN" send typer --text --not-a-flag -k Enter --wait 200 || return 1
-  "$BACKMUX_TEST_BIN" peek typer | grep -qx 'got:--not-a-flag' || return 1
+  "$BACKMUX_TEST_BIN" screenshot typer | grep -qx 'got:--not-a-flag' || return 1
   set +e
   "$BACKMUX_TEST_BIN" send typer -k NoSuchKey 2>"$TEST_ROOT/badkey.err"; rc=$?
   set -e
@@ -5107,7 +5107,7 @@ test_send_keys_follow_cursor_key_mode() {
   "$BACKMUX_TEST_BIN" -dt --name keys -- /bin/sh -c 'printf "\033[?1h"; stty raw -echo; echo ready; dd bs=1 count=3 2>/dev/null | od -An -c; sleep 5' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait keys --match ready --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send keys -k Up || return 1
-  "$BACKMUX_TEST_BIN" wait keys --regex '033 +O +A' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek keys >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait keys --regex '033 +O +A' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot keys >&2; return 1; }
   "$BACKMUX_TEST_BIN" end keys >/dev/null 2>&1 || true
 }
 
@@ -5116,7 +5116,7 @@ test_send_paste_brackets_when_requested() {
   "$BACKMUX_TEST_BIN" -dt --name paste -- /bin/sh -c 'printf "\033[?2004h"; stty raw -echo; echo ready; dd bs=1 count=15 2>/dev/null | od -An -c; sleep 5' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait paste --match ready --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send paste --paste 'a b' || return 1
-  "$BACKMUX_TEST_BIN" wait paste --regex '033 +\[ +2 +0 +0 +~ +a' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek paste >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait paste --regex '033 +\[ +2 +0 +0 +~ +a' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot paste >&2; return 1; }
   "$BACKMUX_TEST_BIN" end paste >/dev/null 2>&1 || true
 }
 
@@ -5149,7 +5149,7 @@ test_wait_timeout_ended_and_exit_code() {
 test_wait_idle_settles() {
   "$BACKMUX_TEST_BIN" -dt --name settle -- /bin/sh -c 'for i in 1 2 3 4 5; do echo "step $i"; sleep 0.1; done; sleep 30' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait settle --idle 400 --timeout 8000 || return 1
-  "$BACKMUX_TEST_BIN" peek settle | grep -qx 'step 5' || { "$BACKMUX_TEST_BIN" peek settle >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot settle | grep -qx 'step 5' || { "$BACKMUX_TEST_BIN" screenshot settle >&2; return 1; }
   "$BACKMUX_TEST_BIN" end settle >/dev/null 2>&1 || true
 }
 
@@ -5166,7 +5166,7 @@ test_wait_bare_idle() {
 # --help after the target prints the full help (usage and prose), exit 0.
 test_help_after_target() {
   local v out
-  for v in peek send wait resize msg logs; do
+  for v in screenshot send wait resize msg logs; do
     out=$("$BACKMUX_TEST_BIN" "$v" some_call --help) || { echo "$v: --help after target failed" >&2; return 1; }
     [ "$(grep -c . <<<"$out")" -ge 2 ] || { echo "$v: usage only, no help text" >&2; return 1; }
   done
@@ -5220,7 +5220,7 @@ test_wait_more_clients_than_slots() {
 }
 
 # The FIFO console (for environments that deny Unix sockets) keeps everything:
-# peek/send/resize, a msg named by its sender's process, attach/detach/reattach, and a
+# screenshot/send/resize, a msg named by its sender's process, attach/detach/reattach, and a
 # half-made channel is swept with the process.
 test_fifo_console_full_capability() {
   local ep mid n
@@ -5230,10 +5230,10 @@ test_fifo_console_full_capability() {
   "$BACKMUX_TEST_BIN" wait ff --match ready --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" resize ff 200 24 || return 1
   "$BACKMUX_TEST_BIN" send ff hello --enter --wait 300 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek ff | grep -qx 'GOT hello' || { "$BACKMUX_TEST_BIN" peek ff >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot ff | grep -qx 'GOT hello' || { "$BACKMUX_TEST_BIN" screenshot ff >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --name fw -- /bin/sh -c "\"$BACKMUX_TEST_REAL_BIN\" msg ff 'from worker'; sleep 5" >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait ff --match 'from worker' --timeout 10000 || { "$BACKMUX_TEST_BIN" peek ff >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek ff | grep -q '^GOT \[msg from fw to ff; reply: backmux msg --as ff fw' || { "$BACKMUX_TEST_BIN" peek ff >&2; echo "sender not named over FIFO" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait ff --match 'from worker' --timeout 10000 || { "$BACKMUX_TEST_BIN" screenshot ff >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot ff | grep -q '^GOT \[msg from fw to ff; reply: backmux msg --as ff fw' || { "$BACKMUX_TEST_BIN" screenshot ff >&2; echo "sender not named over FIFO" >&2; return 1; }
   mid=$("$BACKMUX_TEST_BIN" msg ff --received | awk '/from worker$/ {print $1; exit}')
   "$BACKMUX_TEST_BIN" msg ff --received "$mid" | grep -qx 'from: fw' || { "$BACKMUX_TEST_BIN" msg ff --received >&2; return 1; }
   for n in 1 2; do
@@ -5243,7 +5243,7 @@ test_fifo_console_full_capability() {
     "$BACKMUX_TEST_BIN" send "fv$n" -k C-Space -k ']' >/dev/null || return 1
     [ "$("$BACKMUX_TEST_BIN" wait "fv$n" --exit --timeout 5000)" = 0 ] || { echo "attach $n did not detach cleanly" >&2; return 1; }
   done
-  [ "$("$BACKMUX_TEST_BIN" peek ff | grep -c '^GOT via-attach-')" = 2 ] || { "$BACKMUX_TEST_BIN" peek ff >&2; return 1; }
+  [ "$("$BACKMUX_TEST_BIN" screenshot ff | grep -c '^GOT via-attach-')" = 2 ] || { "$BACKMUX_TEST_BIN" screenshot ff >&2; return 1; }
   as_user /bin/sh -c 'mkdir "$1" && mkfifo "$1/in" "$1/out"' sh "$ep.abcdef" || return 1
   "$BACKMUX_TEST_BIN" end ff fw >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" delete ff 2>/dev/null || return 1
@@ -5262,7 +5262,7 @@ test_fifo_console_access() {
   id=$("$BACKMUX_TEST_BIN" inspect fa | sed -n 's/^  "id": "\(.*\)",$/\1/p')
   ep=$("$BACKMUX_TEST_BIN" inspect fa | sed -n 's/.*"console_sock": "\(.*\)",/\1/p')
   as_sudo_from_user "$BACKMUX_TEST_REAL_BIN" send "user:$id" from-root --enter --wait 300 >/dev/null || { echo "root could not drive the user's FIFO process" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek fa | grep -qx 'got:from-root' || { "$BACKMUX_TEST_BIN" peek fa >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot fa | grep -qx 'got:from-root' || { "$BACKMUX_TEST_BIN" screenshot fa >&2; return 1; }
   if id nobody >/dev/null 2>&1 && "$SUDO_BIN" -n -u nobody true >/dev/null 2>&1; then
     cdir=$(dirname "$ep")
     chmod 0711 "$ACTOR_HOME" "$ACTOR_HOME/.local" "$ACTOR_HOME/.local/state" "$ACTOR_HOME/.local/state/backmux" || return 1
@@ -5286,7 +5286,7 @@ PY
     case "$ack" in *R*|*SECRET*) echo "an unrelated user was answered: $ack" >&2; return 1 ;; esac
   fi
   "$BACKMUX_TEST_BIN" send fa owner-ok --enter --wait 300 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek fa | grep -qx 'got:owner-ok' || return 1
+  "$BACKMUX_TEST_BIN" screenshot fa | grep -qx 'got:owner-ok' || return 1
   "$BACKMUX_TEST_BIN" end fa >/dev/null 2>&1 || true
 }
 
@@ -5406,7 +5406,7 @@ test_other_pid_namespace_follows_chain_of_command() {
   sleep 0.4
   out=$(in_new_pid_ns /bin/sh -c '
     "$1" list | grep -Eq "Running .* nst$" && "$1" list | grep -Eq "Running .* nsd$" || { echo "not shown as running"; exit 1; }
-    "$1" send nst from-ns --enter --wait 300 >/dev/null && "$1" peek nst | grep -qx got:from-ns || { echo "send/peek failed"; exit 1; }
+    "$1" send nst from-ns --enter --wait 300 >/dev/null && "$1" screenshot nst | grep -qx got:from-ns || { echo "send/screenshot failed"; exit 1; }
     # No broker for a non-TTY process: from here it can be seen, not ended.
     if msg=$("$1" end nsd 2>&1); then echo "ended a -d process from another namespace"; exit 1; fi
     case "$msg" in *"not running in this environment"*) ;; *) echo "no explanation for -d: $msg"; exit 1 ;; esac
@@ -5488,7 +5488,7 @@ test_foreign_namespace_unknown_console_remains_usable() {
   as_user mv "$log" "$log.hidden" || return 1
   out=$(in_new_pid_ns /bin/sh -c '
     "$1" inspect nsconsole | grep -q '\''"state": "unknown"'\'' || { "$1" inspect nsconsole; exit 1; }
-    "$1" peek nsconsole | grep -qx ready || exit 1
+    "$1" screenshot nsconsole | grep -qx ready || exit 1
     "$1" send nsconsole from-namespace --enter --wait 100 >/dev/null || exit 1
     "$1" wait nsconsole --match "GOT from-namespace" --timeout 3000 || exit 1
     "$1" -dt --name nsviewer -- "$1" attach nsconsole >/dev/null || exit 1
@@ -5499,7 +5499,7 @@ test_foreign_namespace_unknown_console_remains_usable() {
     [ "$("$1" wait nsviewer --exit --timeout 5000)" = 0 ] || exit 1
     "$1" logs nsviewer | grep -q "detached from nsconsole; its process state is unknown" || exit 1
     "$1" resize nsconsole 100 30 || exit 1
-    screen=$("$1" peek nsconsole --json) || exit 1
+    screen=$("$1" screenshot nsconsole --json) || exit 1
     printf "%s\n" "$screen" | grep -q '\''"rows": 30'\'' || { echo "$screen"; exit 1; }
     printf "%s\n" "$screen" | grep -q '\''"cols": 100'\'' || { echo "$screen"; exit 1; }
     BACKMUX_NAME=nsobserver "$1" msg nsconsole message-through-unknown >/dev/null || exit 1
@@ -5574,7 +5574,7 @@ test_foreign_namespace_unreachable_console_is_not_ended() {
       case "$result" in *"cannot reach"*) ;; *) echo "$result"; return 1 ;; esac
       case "$result" in *ended*) echo "$result"; return 1 ;; esac
     }
-    expect_unreachable "$1" peek nsmissing || exit 1
+    expect_unreachable "$1" screenshot nsmissing || exit 1
     expect_unreachable "$1" send nsmissing hello || exit 1
     expect_unreachable "$1" resize nsmissing 100 30 || exit 1
     expect_unreachable "$1" wait nsmissing --match ready --timeout 500 || exit 1
@@ -5593,8 +5593,8 @@ test_resize_delivers_sigwinch() {
   "$BACKMUX_TEST_BIN" -dt --name sized -- /bin/sh -c 'trap "echo SIZE:\$(stty size)" WINCH; echo ready; while :; do sleep 0.1; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait sized --match ready --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" resize sized 100 30 || return 1
-  "$BACKMUX_TEST_BIN" wait sized --match 'SIZE:30 100' --timeout 5000 || { "$BACKMUX_TEST_BIN" peek sized >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek sized --json | grep -q '"size_set_by": "resize"' || return 1
+  "$BACKMUX_TEST_BIN" wait sized --match 'SIZE:30 100' --timeout 5000 || { "$BACKMUX_TEST_BIN" screenshot sized >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot sized --json | grep -q '"size_set_by": "resize"' || return 1
   "$BACKMUX_TEST_BIN" resize sized 90x20 || return 1
   "$BACKMUX_TEST_BIN" wait sized --match 'SIZE:20 90' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" end sized >/dev/null 2>&1 || true
@@ -5630,31 +5630,31 @@ first_size() {
   "$BACKMUX_TEST_BIN" wait "$1" --regex '^[0-9]+ [0-9]+$' --timeout 8000 >/dev/null || return 1
   # the first size line, not row 1: a launch on a terminal starts inline,
   # on the row where the cursor was
-  "$BACKMUX_TEST_BIN" peek "$1" | grep -m1 -E '^[0-9]+ [0-9]+$'
+  "$BACKMUX_TEST_BIN" screenshot "$1" | grep -m1 -E '^[0-9]+ [0-9]+$'
 }
 
 # --size COLS ROWS: the PTY and backmux's screen are that size before the program
 # starts; it is where the process starts, not a lock, and redial replays it.
 test_size_flag_sets_first_size() {
   "$BACKMUX_TEST_BIN" -dt --size 120 40 --name s1 -- /bin/sh -c 'stty size; sleep 30' </dev/null >/dev/null || return 1
-  [ "$(first_size s1)" = "40 120" ] || { "$BACKMUX_TEST_BIN" peek s1 >&2; return 1; }
-  out_has '"rows": 40,' "$BACKMUX_TEST_BIN" peek s1 --json || return 1
-  out_has '"cols": 120,' "$BACKMUX_TEST_BIN" peek s1 --json || return 1
-  [ "$("$BACKMUX_TEST_BIN" peek s1 | wc -l | tr -d ' ')" -eq 40 ] || { echo "the screen is not 40 rows" >&2; return 1; }
+  [ "$(first_size s1)" = "40 120" ] || { "$BACKMUX_TEST_BIN" screenshot s1 >&2; return 1; }
+  out_has '"rows": 40,' "$BACKMUX_TEST_BIN" screenshot s1 --json || return 1
+  out_has '"cols": 120,' "$BACKMUX_TEST_BIN" screenshot s1 --json || return 1
+  [ "$("$BACKMUX_TEST_BIN" screenshot s1 | wc -l | tr -d ' ')" -eq 40 ] || { echo "the screen is not 40 rows" >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --size 90x20 --name s2 -- /bin/sh -c 'stty size; sleep 30' </dev/null >/dev/null || return 1
   [ "$(first_size s2)" = "20 90" ] || { echo "--size 90x20 not honored" >&2; return 1; }
   "$BACKMUX_TEST_BIN" -dt --size=70 18 --name s3 -- /bin/sh -c 'stty size; sleep 30' </dev/null >/dev/null || return 1
   [ "$(first_size s3)" = "18 70" ] || { echo "--size=70 18 not honored" >&2; return 1; }
   "$BACKMUX_TEST_BIN" resize s1 100 30 || return 1
-  out_has '"cols": 100,' "$BACKMUX_TEST_BIN" peek s1 --json || { echo "--size locked the size" >&2; return 1; }
+  out_has '"cols": 100,' "$BACKMUX_TEST_BIN" screenshot s1 --json || { echo "--size locked the size" >&2; return 1; }
   # Redialed (detached again), the recipe's size comes back with it.
   "$BACKMUX_TEST_BIN" kill s2 >/dev/null 2>&1 || return 1; "$BACKMUX_TEST_BIN" wait s2 --exit --timeout 8000 >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" -dt s2 </dev/null >/dev/null || { echo "redial failed" >&2; return 1; }
-  out_has '"cols": 90,' "$BACKMUX_TEST_BIN" peek s2 --json || { echo "redial did not replay --size" >&2; return 1; }
-  out_has '"rows": 20,' "$BACKMUX_TEST_BIN" peek s2 --json || return 1
+  out_has '"cols": 90,' "$BACKMUX_TEST_BIN" screenshot s2 --json || { echo "redial did not replay --size" >&2; return 1; }
+  out_has '"rows": 20,' "$BACKMUX_TEST_BIN" screenshot s2 --json || return 1
   "$BACKMUX_TEST_BIN" kill s2 >/dev/null 2>&1 || return 1; "$BACKMUX_TEST_BIN" wait s2 --exit --timeout 8000 >/dev/null 2>&1 || true
   "$BACKMUX_TEST_BIN" -dt --size 50 10 s2 </dev/null >/dev/null || return 1
-  out_has '"cols": 50,' "$BACKMUX_TEST_BIN" peek s2 --json || { echo "--size on a redial did not override the recipe" >&2; return 1; }
+  out_has '"cols": 50,' "$BACKMUX_TEST_BIN" screenshot s2 --json || { echo "--size on a redial did not override the recipe" >&2; return 1; }
 }
 
 # The initial size, in order: --size, the saved detach-size (detached launches
@@ -5679,7 +5679,7 @@ test_detach_size_default_and_precedence() {
   [ "$(first_size fg)" = "21 77" ] || { echo "a foreground launch used the saved default" >&2; return 1; }
   # A new default never touches a process that is already running.
   "$BACKMUX_TEST_BIN" config set detach-size 50 12 2>/dev/null || return 1
-  out_has '"cols": 100,' "$BACKMUX_TEST_BIN" peek d1 --json || { echo "config set resized a running process" >&2; return 1; }
+  out_has '"cols": 100,' "$BACKMUX_TEST_BIN" screenshot d1 --json || { echo "config set resized a running process" >&2; return 1; }
   # Without a default: the invoking terminal when there is one, else 80x24.
   "$BACKMUX_TEST_BIN" config unset detach-size 2>/dev/null || return 1
   if "$BACKMUX_TEST_BIN" config get detach-size >/dev/null 2>&1; then echo "unset left the default" >&2; return 1; fi
@@ -5765,13 +5765,13 @@ test_invalid_sizes_start_nothing() {
     set -e
     [ "$rc" -eq 1 ] || { echo "resize '$bad' exited $rc" >&2; return 1; }
   done
-  out_has '"cols": 80,' "$BACKMUX_TEST_BIN" peek live --json || { echo "a refused resize changed the size" >&2; return 1; }
+  out_has '"cols": 80,' "$BACKMUX_TEST_BIN" screenshot live --json || { echo "a refused resize changed the size" >&2; return 1; }
 }
 
 # ---- panes, floating windows, and chat ------------------------------------
 
 # The person's terminal: an outer TTY process running backmux attach TARGET, so
-# `backmux peek TERM` is exactly what they would see and `backmux send TERM`
+# `backmux screenshot TERM` is exactly what they would see and `backmux send TERM`
 # types and clicks as they would.
 start_term() {
   local term="$1" process="$2" cols="${3:-100}" rows="${4:-24}"
@@ -5785,9 +5785,9 @@ start_term() {
 wait_attached() {
   local term="$1" process="$2" i line
   for i in $(seq 1 80); do
-    if out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" peek "$term" --json; then
-      line=$("$BACKMUX_TEST_BIN" peek "$process" 2>/dev/null | grep -v '^[[:space:]]*$' | head -1 || true)
-      if [ -z "$line" ] || "$BACKMUX_TEST_BIN" peek "$term" | grep -qF -- "$line"; then
+    if out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" screenshot "$term" --json; then
+      line=$("$BACKMUX_TEST_BIN" screenshot "$process" 2>/dev/null | grep -v '^[[:space:]]*$' | head -1 || true)
+      if [ -z "$line" ] || "$BACKMUX_TEST_BIN" screenshot "$term" | grep -qF -- "$line"; then
         "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 3000 >/dev/null 2>&1 || true
         return 0
       fi
@@ -5795,7 +5795,7 @@ wait_attached() {
     sleep 0.1
   done
   echo "$term never showed $process" >&2
-  "$BACKMUX_TEST_BIN" peek "$term" >&2
+  "$BACKMUX_TEST_BIN" screenshot "$term" >&2
   return 1
 }
 
@@ -5816,14 +5816,14 @@ wait_launched() {
 pick_pane() {
   local term="$1" mark="$2" i
   "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k "${3:-r}" || return 1
-  "$BACKMUX_TEST_BIN" wait "$term" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$term" --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot "$term" >&2; return 1; }
   # the list opens on the active pane's entry: start from the top
   "$BACKMUX_TEST_BIN" send "$term" -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up -k Up || return 1
   # Each step waits for the screen to settle: a slow runner stepped past the row between two looks.
   # The mark is looked for on the selected row's launch line ("...  in DIR"), not the rows' Command.
   for i in $(seq 1 24); do
     "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 2000 >/dev/null 2>&1 || true
-    if "$BACKMUX_TEST_BIN" peek "$term" | MARK="$mark" awk 'index($0, ENVIRON["MARK"]) && index($0, "  in ") { f = 1 } END { exit !f }'; then
+    if "$BACKMUX_TEST_BIN" screenshot "$term" | MARK="$mark" awk 'index($0, ENVIRON["MARK"]) && index($0, "  in ") { f = 1 } END { exit !f }'; then
       "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
       wait_gone "$term" 'Record Manager' || return 1
       "$BACKMUX_TEST_BIN" wait "$term" --idle 300 --timeout 3000 >/dev/null 2>&1 || true
@@ -5832,7 +5832,7 @@ pick_pane() {
     "$BACKMUX_TEST_BIN" send "$term" -k Down || return 1
   done
   echo "the Record Manager never showed $mark" >&2
-  "$BACKMUX_TEST_BIN" peek "$term" >&2
+  "$BACKMUX_TEST_BIN" screenshot "$term" >&2
   return 1
 }
 
@@ -5854,7 +5854,7 @@ add_pane() {
 # A backmux shell opens with chat up and the keyboard on the shell: the
 # prefix then c gives chat the keyboard, and Esc puts it away.
 put_chat_away() {
-  "$BACKMUX_TEST_BIN" wait "$1" --match 'chat ->' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$1" --match 'chat ->' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot "$1" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send "$1" -k C-Space -k c || return 1
   sleep 0.2
   "$BACKMUX_TEST_BIN" send "$1" -k Escape || return 1
@@ -5864,7 +5864,7 @@ put_chat_away() {
 # Where a piece of text sits on a TTY process's screen: "COL ROW" of its first
 # occurrence, in cells from zero.
 screen_pos() {
-  "$BACKMUX_TEST_BIN" peek "$1" --json | python3 -c '
+  "$BACKMUX_TEST_BIN" screenshot "$1" --json | python3 -c '
 import json, sys
 for row, line in enumerate(json.load(sys.stdin)["lines"]):
     col = line.find(sys.argv[1])
@@ -5879,7 +5879,7 @@ sys.exit(1)' "$2"
 wait_mouse() {
   local i
   for i in $(seq 1 80); do
-    out_has '"mouse": "\(click\|drag\|move\)"' "$BACKMUX_TEST_BIN" peek "$1" --json && return 0
+    out_has '"mouse": "\(click\|drag\|move\)"' "$BACKMUX_TEST_BIN" screenshot "$1" --json && return 0
     sleep 0.1
   done
   echo "$1 never asked for the mouse" >&2
@@ -5895,19 +5895,19 @@ wait_pos() {
     sleep 0.1
   done
   echo "'$2' never reached $3,$4 on $1's screen (it is at: $(screen_pos "$1" "$2" 2>/dev/null))" >&2
-  "$BACKMUX_TEST_BIN" peek "$1" >&2
+  "$BACKMUX_TEST_BIN" screenshot "$1" >&2
   return 1
 }
 
 wait_gone() {
   local i
   for i in $(seq 1 80); do
-    "$BACKMUX_TEST_BIN" peek "$1" >"$TEST_ROOT/wait_gone.txt" 2>/dev/null || true
+    "$BACKMUX_TEST_BIN" screenshot "$1" >"$TEST_ROOT/wait_gone.txt" 2>/dev/null || true
     grep -qF -- "$2" "$TEST_ROOT/wait_gone.txt" || return 0
     sleep 0.1
   done
   echo "'$2' never left $1's screen" >&2
-  "$BACKMUX_TEST_BIN" peek "$1" >&2
+  "$BACKMUX_TEST_BIN" screenshot "$1" >&2
   return 1
 }
 
@@ -5920,33 +5920,33 @@ wait_gone() {
 test_inline_launch_keeps_the_screen() {
   "$BACKMUX_TEST_BIN" detach --size 80 16 --name term -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term 'echo line-one; echo line-two' -k Enter || { echo "could not type into the new pane" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '^line-two$' --timeout 5000 >/dev/null || { echo "the shell did not print its two lines in 5 s" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^line-two$' --timeout 5000 >/dev/null || { echo "the shell did not print its two lines in 5 s" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term "\"$BACKMUX_TEST_REAL_BIN\" call --name inl -- /bin/sh" -k Enter || { echo "could not type the launch" >&2; return 1; }
-  wait_launched term inl || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^line-one$' "$BACKMUX_TEST_BIN" peek term || { echo "the launch wiped the screen" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '"alt_screen": false' "$BACKMUX_TEST_BIN" peek term --json || { echo "the launch took the alternate screen" >&2; return 1; }
+  wait_launched term inl || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^line-one$' "$BACKMUX_TEST_BIN" screenshot term || { echo "the launch wiped the screen" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '"alt_screen": false' "$BACKMUX_TEST_BIN" screenshot term --json || { echo "the launch took the alternate screen" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^line-one' "$BACKMUX_TEST_BIN" peek term || { echo "chat wiped the screen" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^line-one' "$BACKMUX_TEST_BIN" screenshot term || { echo "chat wiped the screen" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # one program and chat for a moment: no bar, no name bar (its size stays)
-  if "$BACKMUX_TEST_BIN" peek term | grep -q ' Info \|┤ inl ├'; then echo "chat over one program brought the bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot term | grep -q ' Info \|┤ inl ├'; then echo "chat over one program brought the bar" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; fi
   # Esc puts chat away: chat works from the keyboard alone
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'chat ->' || { echo "Esc did not put chat away" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 'echo inside' -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^inside$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^inside$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 'exit' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait inl --exit --timeout 5000 >/dev/null 2>&1 || true
   sleep 0.5
-  [ "$("$BACKMUX_TEST_BIN" peek term | grep -c '^inside$')" -eq 1 ] || { echo "the last screen was reprinted" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^line-two$' "$BACKMUX_TEST_BIN" peek term || return 1
+  [ "$("$BACKMUX_TEST_BIN" screenshot term | grep -c '^inside$')" -eq 1 ] || { echo "the last screen was reprinted" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^line-two$' "$BACKMUX_TEST_BIN" screenshot term || return 1
   # Split the alternate-screen sequence and print the marker after both writes.
   # Detach must restore the original screen even when the sequence spans reads.
   "$BACKMUX_TEST_BIN" send term "\"$BACKMUX_TEST_REAL_BIN\" call --name full -- sh -c 'printf \"\\033[?104\"; sleep 0.3; printf \"9h\\033[H\\033[2JFULL-%s\" SCREEN; exec cat'" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match FULL-SCREEN --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match FULL-SCREEN --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   wait_gone term FULL-SCREEN || return 1
-  out_has '^line-one$' "$BACKMUX_TEST_BIN" peek term || { echo "detaching did not bring the screen back" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '^line-one$' "$BACKMUX_TEST_BIN" screenshot term || { echo "detaching did not bring the screen back" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" end full term >/dev/null 2>&1 || true
 }
 
@@ -5964,11 +5964,11 @@ test_attach_list_only_living() {
   "$BACKMUX_TEST_BIN" detach --name host -- sh -c 'exec cat' >/dev/null || return 1
   start_term term host || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' alive  *cat  *Running ' "$BACKMUX_TEST_BIN" peek term || { echo "a living process is not listed as running cat" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  ! out_has ' corpse ' "$BACKMUX_TEST_BIN" peek term || { echo "a dead process is listed on Running" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has ' alive  *cat  *Running ' "$BACKMUX_TEST_BIN" screenshot term || { echo "a living process is not listed as running cat" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  ! out_has ' corpse ' "$BACKMUX_TEST_BIN" screenshot term || { echo "a dead process is listed on Running" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Tab || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex " corpse  *sh -c 'exec sleep 300'.*Ended " --timeout 5000 >/dev/null || { echo "a dead process is not listed as ended, with what it ran" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex " corpse  *sh -c 'exec sleep 300'.*Ended " --timeout 5000 >/dev/null || { echo "a dead process is not listed as ended, with what it ran" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" end alive host term >/dev/null 2>&1 || true
 }
@@ -5985,16 +5985,16 @@ test_detach_says_so_and_split_is_clean() {
   "$BACKMUX_TEST_BIN" detach --size 100 20 --name dterm -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send dterm "echo PERSON-LINE" -k Enter || return 1
   "$BACKMUX_TEST_BIN" send dterm "\"$BACKMUX_TEST_REAL_BIN\" call --name dinl -- /bin/sh" -k Enter || return 1
-  wait_launched dterm dinl || { "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
+  wait_launched dterm dinl || { "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send dterm -k C-Space -k ']' || return 1
-  "$BACKMUX_TEST_BIN" wait dterm --regex '^backmux: detached dinl$' --timeout 5000 >/dev/null || { echo "detach said nothing" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait dterm --regex '^backmux: detached dinl$' --timeout 5000 >/dev/null || { echo "detach said nothing" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
   # attach again, split: nothing stale shows through
   "$BACKMUX_TEST_BIN" send dterm "\"$BACKMUX_TEST_REAL_BIN\" attach dinl" -k Enter || return 1
   wait_attached dterm dinl || return 1
   add_pane dterm mark-dside w1B || return 1
   "$BACKMUX_TEST_BIN" wait dterm --match 'DSIDE-UP' --timeout 5000 >/dev/null || return 1
-  if "$BACKMUX_TEST_BIN" peek dterm | grep -q 'PERSON-LINE'; then echo "stale text over the panes" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; fi
-  out_has '^─ 1A ─.*┤ dinl ├.*┲━ 1B ━.*┥ dside ┝' "$BACKMUX_TEST_BIN" peek dterm || { echo "the name bars are not A dinl, B dside (with no [|]: A and B make columns either way)" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot dterm | grep -q 'PERSON-LINE'; then echo "stale text over the panes" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; fi
+  out_has '^─ 1A ─.*┤ dinl ├.*┲━ 1B ━.*┥ dside ┝' "$BACKMUX_TEST_BIN" screenshot dterm || { echo "the name bars are not A dinl, B dside (with no [|]: A and B make columns either way)" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
   # a click on the right pane focuses it; the prefix then q detaches that
   # pane (dside) only; dinl is plain attach again, and the next one leaves
   wait_mouse dterm || return 1
@@ -6003,14 +6003,14 @@ test_detach_says_so_and_split_is_clean() {
   "$BACKMUX_TEST_BIN" send dterm -k C-Space -k ']' || return 1
   wait_gone dterm '┃' || { echo "detaching a pane did not close it" >&2; return 1; }
   out_has 'Running .* dside$' "$BACKMUX_TEST_BIN" list || { echo "the detached pane's process stopped" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek dterm | grep -q '^backmux: detached'; then echo "a pane's detach left the terminal" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot dterm | grep -q '^backmux: detached'; then echo "a pane's detach left the terminal" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send dterm -k C-Space -k ']' || return 1
-  "$BACKMUX_TEST_BIN" wait dterm --regex '^backmux: detached dinl$' --timeout 5000 >/dev/null || { echo "the last detach did not say so" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait dterm --regex '^backmux: detached dinl$' --timeout 5000 >/dev/null || { echo "the last detach did not say so" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
   # the split was on the alternate screen: the person's own screen is back
   # as it was - their line whole, no split lines, no picker, no footers
-  out_has '^PERSON-LINE$' "$BACKMUX_TEST_BIN" peek dterm || { echo "the person's screen did not come back" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
-  out_has 'call --name dinl -- /bin/sh$' "$BACKMUX_TEST_BIN" peek dterm || { echo "the person's command line was cut" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek dterm | grep -q '│\|Processes\|┤ dinl ├\| Info '; then echo "the split left marks on the person's screen" >&2; "$BACKMUX_TEST_BIN" peek dterm >&2; return 1; fi
+  out_has '^PERSON-LINE$' "$BACKMUX_TEST_BIN" screenshot dterm || { echo "the person's screen did not come back" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
+  out_has 'call --name dinl -- /bin/sh$' "$BACKMUX_TEST_BIN" screenshot dterm || { echo "the person's command line was cut" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot dterm | grep -q '│\|Processes\|┤ dinl ├\| Info '; then echo "the split left marks on the person's screen" >&2; "$BACKMUX_TEST_BIN" screenshot dterm >&2; return 1; fi
   "$BACKMUX_TEST_BIN" end dside dinl dterm >/dev/null 2>&1 || true
 }
 
@@ -6022,10 +6022,10 @@ test_kill_9_gives_the_terminal_back() {
   "$BACKMUX_TEST_BIN" detach --name "$app" -- sh -c 'echo APP-UP; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" detach --size 100 24 --name term -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term "exec_attach() { \"$BACKMUX_TEST_REAL_BIN\" attach $app; }; exec_attach" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match APP-UP --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match APP-UP --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" peek term --json || { echo "the compositor did not ask for the mouse" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '"mouse": "drag"' "$BACKMUX_TEST_BIN" screenshot term --json || { echo "the compositor did not ask for the mouse" >&2; return 1; }
   cpid=""
   for i in $(seq 1 20); do
     cpid=$(pgrep -f "$BACKMUX_TEST_REAL_BIN attach $app\$" | head -1)
@@ -6035,11 +6035,11 @@ test_kill_9_gives_the_terminal_back() {
   [ -n "$cpid" ] || { echo "no attach client to kill" >&2; return 1; }
   kill -9 "$cpid"
   for i in $(seq 1 40); do
-    out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json && break
+    out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" screenshot term --json && break
     sleep 0.1
   done
-  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json || { echo "mouse reporting was left on" >&2; "$BACKMUX_TEST_BIN" peek term --json >&2; return 1; }
-  out_has '"alt_screen": false' "$BACKMUX_TEST_BIN" peek term --json || { echo "left on the alternate screen" >&2; return 1; }
+  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" screenshot term --json || { echo "mouse reporting was left on" >&2; "$BACKMUX_TEST_BIN" screenshot term --json >&2; return 1; }
+  out_has '"alt_screen": false' "$BACKMUX_TEST_BIN" screenshot term --json || { echo "left on the alternate screen" >&2; return 1; }
   out_has "Running .* $app\$" "$BACKMUX_TEST_BIN" list || { echo "the process did not run on" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end "$app" term >/dev/null 2>&1 || true
 }
@@ -6054,7 +6054,7 @@ arrange_panes() {
   # the last pane named is made the active one (Ctrl-Space g lists panes by address)
   n=$(mux_slots | tr ' ' '\n' | grep -n ":$last\$" | cut -d: -f1)
   "$BACKMUX_TEST_BIN" send "$term" -k C-Space -k g || return 1
-  "$BACKMUX_TEST_BIN" wait "$term" --match 'Go to pane' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$term" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$term" --match 'Go to pane' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot "$term" >&2; return 1; }
   for ((k = 1; k < ${n:-1}; k++)); do "$BACKMUX_TEST_BIN" send "$term" -k Down || return 1; done
   "$BACKMUX_TEST_BIN" send "$term" -k Enter || return 1
   wait_gone "$term" 'Go to pane' || return 1
@@ -6067,30 +6067,30 @@ test_panes_attach_beside_and_hand_back() {
   # takes it, and that terminal lets go
   start_term other p2 || return 1
   start_term term p1 || return 1
-  if "$BACKMUX_TEST_BIN" peek term | grep -q '│'; then echo "a lone process was split" >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot term | grep -q '│'; then echo "a lone process was split" >&2; return 1; fi
   # Move the attachment to B to test a vertical divider.
   add_pane term mark-two w1B || return 1
-  "$BACKMUX_TEST_BIN" wait other --timeout 8000 >/dev/null 2>&1 || { echo "the other terminal kept p2" >&2; "$BACKMUX_TEST_BIN" peek other >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --match 'P2-UP' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait other --timeout 8000 >/dev/null 2>&1 || { echo "the other terminal kept p2" >&2; "$BACKMUX_TEST_BIN" screenshot other >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'P2-UP' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   [ "$(mux_slots)" = "11A:p1 11B:p2 " ] || { echo "the attached pane did not take the split's quad: $(mux_slots)" >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --match '┃' --timeout 5000 >/dev/null || { echo "no split once p2 was put beside p1" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match '┃' --timeout 5000 >/dev/null || { echo "no split once p2 was put beside p1" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   p1col=$(screen_pos term P1-UP | cut -d' ' -f1); p2col=$(screen_pos term P2-UP | cut -d' ' -f1)
   [ "$p2col" -gt "$p1col" ] || { echo "the new pane is not on the right ($p2col vs $p1col)" >&2; return 1; }
   # keys go to the focused pane: the new one
   "$BACKMUX_TEST_BIN" send term to-two --enter || return 1
-  "$BACKMUX_TEST_BIN" wait p2 --regex '^to-two$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek p2 >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek p1 | grep -q 'to-two'; then echo "keys reached the unfocused pane" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" wait p2 --regex '^to-two$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot p2 >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot p1 | grep -q 'to-two'; then echo "keys reached the unfocused pane" >&2; return 1; fi
   # a click on the left pane moves focus there; the click itself is not typed
   wait_mouse term || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((p1col + 2)),5" || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term to-one --enter || return 1
-  "$BACKMUX_TEST_BIN" wait p1 --regex '^to-one$' --timeout 5000 >/dev/null || { echo "the click did not move focus" >&2; "$BACKMUX_TEST_BIN" peek p1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait p1 --regex '^to-one$' --timeout 5000 >/dev/null || { echo "the click did not move focus" >&2; "$BACKMUX_TEST_BIN" screenshot p1 >&2; return 1; }
   # p2 ends: one pane is left, and that is plain attach again
   "$BACKMUX_TEST_BIN" end p2 >/dev/null 2>&1 || return 1
   wait_gone term '┃' || return 1
   "$BACKMUX_TEST_BIN" send term back-plain --enter || return 1
-  "$BACKMUX_TEST_BIN" wait p1 --regex '^back-plain$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek p1 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait p1 --regex '^back-plain$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot p1 >&2; return 1; }
   # detach with panes up: the active pane (p3) lets go, p1 is plain attach
   # again, the next detach ends the attach; everything keeps running
   "$BACKMUX_TEST_BIN" detach --name p3 -- sh -c 'echo P3-UP; exec cat' mark-three >/dev/null || return 1
@@ -6098,7 +6098,7 @@ test_panes_attach_beside_and_hand_back() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   wait_gone term '┃' || { echo "detaching a pane did not close it" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
-  "$BACKMUX_TEST_BIN" wait term --timeout 8000 >/dev/null 2>&1 || { echo "detach did not end the attach: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --timeout 8000 >/dev/null 2>&1 || { echo "detach did not end the attach: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   out_has 'Running .* p1$' "$BACKMUX_TEST_BIN" list || return 1
   out_has 'Running .* p3$' "$BACKMUX_TEST_BIN" list || return 1
   "$BACKMUX_TEST_BIN" end p1 p3 >/dev/null 2>&1 || true
@@ -6140,15 +6140,15 @@ test_panes_windows_and_swap() {
   # back to window 1, where the four sit A B / C D
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 1 || return 1
   for i in $(seq 1 30); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
-  "$BACKMUX_TEST_BIN" wait term --match W4-UP --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match W4-UP --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   c1=$(screen_pos term W1-UP | cut -d' ' -f1); c2=$(screen_pos term W2-UP | cut -d' ' -f1)
   r1=$(screen_pos term W1-UP | cut -d' ' -f2); r3=$(screen_pos term W3-UP | cut -d' ' -f2)
   [ "$c1" -lt "$c2" ] || { echo "A is not left of B ($c1 vs $c2)" >&2; return 1; }
-  [ "$r3" -gt "$r1" ] && [ "$(screen_pos term W3-UP | cut -d' ' -f1)" = "$c1" ] || { echo "C is not under A" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  [ "$(screen_pos term W4-UP | cut -d' ' -f1)" = "$c2" ] || { echo "D is not under B" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  [ "$r3" -gt "$r1" ] && [ "$(screen_pos term W3-UP | cut -d' ' -f1)" = "$c1" ] || { echo "C is not under A" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  [ "$(screen_pos term W4-UP | cut -d' ' -f1)" = "$c2" ] || { echo "D is not under B" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # swap A and C by their letters
-  "$BACKMUX_TEST_BIN" wait term --regex ' 1A .*(┤|┥) q1 (├|┝)' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has ' 1C .*[┤┥] q3 [├┝]' "$BACKMUX_TEST_BIN" peek term || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1A .*(┤|┥) q1 (├|┝)' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has ' 1C .*[┤┥] q3 [├┝]' "$BACKMUX_TEST_BIN" screenshot term || return 1
   "$BACKMUX_TEST_BIN" swap w1A,w1C 2>/dev/null || return 1
   for i in $(seq 1 30); do [ "$(mux_slots)" = "11A:q3 11B:q2 11C:q1 11D:q4 12A:q5 " ] && break; sleep 0.1; done
   [ "$(mux_slots)" = "11A:q3 11B:q2 11C:q1 11D:q4 12A:q5 " ] || { echo "swap a c: $(mux_slots)" >&2; return 1; }
@@ -6167,7 +6167,7 @@ test_panes_windows_and_swap() {
   [ "$(mux_view)" = 0 ] || { echo "the view followed the pane sent away" >&2; return 1; }
   # Ctrl-Space 1-9: an empty window says so; a window with panes is shown
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 7 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'pane 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'pane 7 is empty' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k 2 || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 1 ] && break; sleep 0.1; done
   [ "$(mux_view)" = 1 ] || { echo "Ctrl-Space 2 did not show window 2" >&2; return 1; }
@@ -6178,7 +6178,7 @@ test_panes_windows_and_swap() {
   [ "$(mux_view)" = 1 ] || { echo "the view followed the moved pane" >&2; return 1; }
   # pane mode g: the panes by name; Enter on the first goes to its window
   "$BACKMUX_TEST_BIN" send term -k C-Space -k g || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' 1A +q5 ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1A +q5 ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
   wait_gone term 'Go to pane' || return 1
   for i in $(seq 1 20); do [ "$(mux_view)" = 0 ] && break; sleep 0.1; done
@@ -6186,7 +6186,7 @@ test_panes_windows_and_swap() {
   # z: the active pane fills the screen, and back
   "$BACKMUX_TEST_BIN" wait term --match '┃' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
-  wait_gone term '┃' || { echo "z did not fill the screen: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek term --json >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  wait_gone term '┃' || { echo "z did not fill the screen: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" screenshot term --json >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┃' --timeout 5000 >/dev/null || { echo "z did not toggle back" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
@@ -6209,44 +6209,44 @@ test_footers_lock_rearrange_and_names() {
   add_pane term mark-yak || return 1
   add_pane term mark-xray || return 1
   arrange_panes term yak w1B xray w1C || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' 1C .*┥ xray ┝' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '^─ .[|-]. ─ 1A ─.*┤ zed ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  out_has '┬─ 1B ─.*┤ yak ├' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' 1C .*┥ xray ┝' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^─ .[|-]. ─ 1A ─.*┤ zed ├' "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '┬─ 1B ─.*┤ yak ├' "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k i || return 1
   wait_gone term '┤ zed ├' || { echo "i did not hide the name bars" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k i || return 1
   "$BACKMUX_TEST_BIN" wait term --match '┤ zed ├' --timeout 5000 >/dev/null || { echo "i did not bring the name bars back" >&2; return 1; }
-  out_has ' Info ' "$BACKMUX_TEST_BIN" peek term || { echo "no bar with panes up" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has ' Info ' "$BACKMUX_TEST_BIN" screenshot term || { echo "no bar with panes up" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k b || return 1
   wait_gone term ' Info ' || { echo "b did not hide the bar" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k b || return 1
   "$BACKMUX_TEST_BIN" wait term --match ' Info ' --timeout 5000 >/dev/null || { echo "b did not bring the bar back" >&2; return 1; }
   # the active pane is xray (the last one arranged): lock it
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '\' || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^━ 1C ━ LOCKED .*┥ xray ┝' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '^━ 1C ━ LOCKED .*┥ xray ┝' --timeout 5000 >/dev/null || { echo "no LOCKED in the name bar" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
   "$BACKMUX_TEST_BIN" send term to-xray --enter || return 1
-  "$BACKMUX_TEST_BIN" wait xray --match 'to-xray' --timeout 5000 >/dev/null || { echo "locked, Alt-Right still moved the keys" >&2; "$BACKMUX_TEST_BIN" peek xray >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait xray --match 'to-xray' --timeout 5000 >/dev/null || { echo "locked, Alt-Right still moved the keys" >&2; "$BACKMUX_TEST_BIN" screenshot xray >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '\' || return 1
   wait_gone term LOCKED || { echo "the prefix did not unlock" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k M-Right || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term to-yak --enter || return 1
-  "$BACKMUX_TEST_BIN" wait yak --match 'to-yak' --timeout 5000 >/dev/null || { echo "Alt-Right did not move to B" >&2; "$BACKMUX_TEST_BIN" peek yak >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait yak --match 'to-yak' --timeout 5000 >/dev/null || { echo "Alt-Right did not move to B" >&2; "$BACKMUX_TEST_BIN" screenshot yak >&2; return 1; }
   # rename B: Esc gives up, Enter renames
   "$BACKMUX_TEST_BIN" send term -k C-Space -k n || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┥ yak ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┥ yak ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term ' Rename ' || return 1
   out_has 'Running .* yak$' "$BACKMUX_TEST_BIN" list || { echo "Esc renamed it" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k n -k Backspace --text m -k Enter || return 1
   for i in $(seq 1 30); do out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list && break; sleep 0.1; done
-  out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list || { echo "n did not rename yak to yam" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex '┲━ 1B ━.*┥ yam ┝' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has 'Running .* yam$' "$BACKMUX_TEST_BIN" list || { echo "n did not rename yak to yam" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex '┲━ 1B ━.*┥ yam ┝' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # a click in the name box types a new name over it; a click elsewhere keeps it
   read -r c r < <(screen_pos term '┥ yam ┝') || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,$((c + 3)),$r" || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┥ yam ' --timeout 5000 >/dev/null || { echo "a click in the name box did not ask for a name" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' Rename .*┥ yam ' --timeout 5000 >/dev/null || { echo "a click in the name box did not ask for a name" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --text zzz || return 1
   "$BACKMUX_TEST_BIN" send term --mouse "click,5,10" || return 1
   wait_gone term ' Rename ' || { echo "a click elsewhere did not keep the name" >&2; return 1; }
@@ -6256,15 +6256,15 @@ test_footers_lock_rearrange_and_names() {
   "$BACKMUX_TEST_BIN" send term -k M-Left || return 1
   sleep 0.3
   "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex ' Save as .*┥ zed ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex ' Save as .*┥ zed ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term ' Save as ' || return 1
   out_has '"saved": false' "$BACKMUX_TEST_BIN" inspect zed || { echo "Esc saved it" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' -k Enter || return 1
   for i in $(seq 1 30); do out_has '"saved": true' "$BACKMUX_TEST_BIN" inspect zed && break; sleep 0.1; done
-  out_has '"saved": true' "$BACKMUX_TEST_BIN" inspect zed || { echo "; Enter did not save zed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '"saved": true' "$BACKMUX_TEST_BIN" inspect zed || { echo "; Enter did not save zed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # saved already: ; updates the launch record at once, with no prompt
-  "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' && "$BACKMUX_TEST_BIN" wait term --match 'Updated the saved launch record.' --timeout 5000 >/dev/null && ! out_has ' Save as ' "$BACKMUX_TEST_BIN" peek term || { echo "; on a saved pane did not update it at once" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space --text ';' && "$BACKMUX_TEST_BIN" wait term --match 'Updated the saved launch record.' --timeout 5000 >/dev/null && ! out_has ' Save as ' "$BACKMUX_TEST_BIN" screenshot term || { echo "; on a saved pane did not update it at once" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space -k ']' || return 1
   "$BACKMUX_TEST_BIN" end zed yam xray term >/dev/null 2>&1 || true
 }
@@ -6281,29 +6281,29 @@ test_chat_is_the_persons() {
   "$BACKMUX_TEST_BIN" detach --name other -- sh -c 'echo OTHER-UP; exec cat' >/dev/null || return 1
   start_term term other || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '[a-z0-9_-]+ chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  me=$("$BACKMUX_TEST_BIN" peek term | grep -o '[a-z0-9_-]* chat -> ' | head -1 | cut -d' ' -f1)
+  "$BACKMUX_TEST_BIN" wait term --regex '[a-z0-9_-]+ chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  me=$("$BACKMUX_TEST_BIN" screenshot term | grep -o '[a-z0-9_-]* chat -> ' | head -1 | cut -d' ' -f1)
   [ -n "$me" ] || return 1
   # Type in the recipient list to filter it. Enter opens the conversation.
-  "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex 'rcv +codex' --timeout 5000 >/dev/null || { echo "the agent is not listed with its harness" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek term | grep -q '  other'; then echo "a program that is no agent is listed" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'rcv +codex' --timeout 5000 >/dev/null || { echo "the agent is not listed with its harness" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot term | grep -q '  other'; then echo "a program that is no agent is listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term --text rcv -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'chat -> rcv · codex' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'chat -> rcv · codex' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 'with header' --enter || return 1
   "$BACKMUX_TEST_BIN" wait rcv --regex "^typed:\\[msg from $me to rcv; reply: backmux msg --as rcv $me \"\\.\\.\\.\"\\] with header\$" --timeout 5000 >/dev/null ||
-    { echo "the message did not arrive behind its header" >&2; "$BACKMUX_TEST_BIN" peek rcv >&2; return 1; }
+    { echo "the message did not arrive behind its header" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }
   # a reply, as an agent would send it, lands in chat
   rid=$("$BACKMUX_TEST_BIN" inspect rcv | sed -n 's/^  "id": "\(.*\)",$/\1/p')
   BACKMUX_ID="$rid" "$BACKMUX_TEST_BIN" msg "$me" 'pong from rcv' >/dev/null 2>&1 || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'pong from rcv' --timeout 5000 >/dev/null || { echo "the reply did not reach chat" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek other | grep -q 'chat ->\|pong'; then echo "chat was drawn into a program's screen" >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" wait term --match 'pong from rcv' --timeout 5000 >/dev/null || { echo "the reply did not reach chat" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot other | grep -q 'chat ->\|pong'; then echo "chat was drawn into a program's screen" >&2; return 1; fi
   # another terminal opens chat: it moves there, with the conversation and the unsent draft
   "$BACKMUX_TEST_BIN" send term 'draft that moves' && "$BACKMUX_TEST_BIN" wait term --match 'draft that moves' --timeout 5000 >/dev/null || { echo "the draft was not typed" >&2; return 1; }
   start_term term2 rcv && "$BACKMUX_TEST_BIN" send term2 -k C-Space -k c || return 1
-  "$BACKMUX_TEST_BIN" wait term2 --match 'chat -> rcv' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  out_has 'pong from rcv' "$BACKMUX_TEST_BIN" peek term2 || { echo "the conversation did not follow" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term2 --match 'draft that moves' --timeout 5000 >/dev/null || { echo "the draft did not move with chat" >&2; "$BACKMUX_TEST_BIN" peek term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'chat -> rcv' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
+  out_has 'pong from rcv' "$BACKMUX_TEST_BIN" screenshot term2 || { echo "the conversation did not follow" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term2 --match 'draft that moves' --timeout 5000 >/dev/null || { echo "the draft did not move with chat" >&2; "$BACKMUX_TEST_BIN" screenshot term2 >&2; return 1; }
   wait_gone term 'chat ->' && "$BACKMUX_TEST_BIN" send term2 -k C-Space -k c || return 1
   wait_gone term2 'chat ->' || return 1
   "$BACKMUX_TEST_BIN" end rcv other >/dev/null 2>&1 || true
@@ -6317,20 +6317,20 @@ test_chat_close_and_drag() {
   "$BACKMUX_TEST_BIN" detach --name cx -- sh -c 'echo CX-UP; exec cat' >/dev/null || return 1
   start_term term cx || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'chat -> ' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   top=$(screen_pos term 'chat -> ' | cut -d' ' -f2)
   "$BACKMUX_TEST_BIN" send term --mouse "press,60,$top" --mouse "drag,30,$((top + 6))" --mouse "release,30,$((top + 6))" || return 1
   for i in $(seq 1 30); do [ "$(screen_pos term 'chat -> ' | cut -d' ' -f2)" = $((top + 6)) ] && break; sleep 0.1; done
-  [ "$(screen_pos term 'chat -> ' | cut -d' ' -f2)" = $((top + 6)) ] || { echo "the title bar did not drag" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  read -r col row < <("$BACKMUX_TEST_BIN" peek term --json | python3 -c '
+  [ "$(screen_pos term 'chat -> ' | cut -d' ' -f2)" = $((top + 6)) ] || { echo "the title bar did not drag" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  read -r col row < <("$BACKMUX_TEST_BIN" screenshot term --json | python3 -c '
 import json, sys
 for r, line in enumerate(json.load(sys.stdin)["lines"]):
     if "\u00d7" in line: print(line.index("\u00d7"), r); break')
   [ -n "$col" ] || { echo "no x on chat" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term --mouse "click,$col,$row" || return 1
   wait_gone term 'chat -> ' || { echo "the x did not close chat" >&2; return 1; }
-  for i in $(seq 1 30); do out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json && break; sleep 0.1; done
-  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json || { echo "closing chat left the compositor up" >&2; return 1; }
+  for i in $(seq 1 30); do out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" screenshot term --json && break; sleep 0.1; done
+  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" screenshot term --json || { echo "closing chat left the compositor up" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end cx term >/dev/null 2>&1 || true
 }
 
@@ -6341,8 +6341,8 @@ test_shell_is_a_call() {
   local rc args i
   "$BACKMUX_TEST_BIN" -dt --size 80 24 --name term -- "$BACKMUX_TEST_REAL_BIN" shell --name work --size 70 20 /bin/sh -c 'echo "ARGS:$0:$1:$2"; while IFS= read -r l; do echo "typed:$l"; done' zero --name -d </dev/null >/dev/null || return 1
   # work is created by the shell inside term: wait on term's screen until its pane shows, then on work
-  "$BACKMUX_TEST_BIN" wait term --match 'ARGS:zero:--name:-d' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait work --match 'ARGS:zero:--name:-d' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" peek work >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'ARGS:zero:--name:-d' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait work --match 'ARGS:zero:--name:-d' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot work >&2; return 1; }
   out_has '"shell": true' "$BACKMUX_TEST_BIN" inspect work || { "$BACKMUX_TEST_BIN" inspect work >&2; return 1; }
   if "$BACKMUX_TEST_BIN" inspect work | grep -q '"chat": true'; then echo "a shell carries chat" >&2; return 1; fi
   BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg work 'echo at the prompt' >/dev/null 2>&1 || return 1
@@ -6474,8 +6474,8 @@ echo IT_DONE; sleep 60
 EOF
   chmod +x "$TEST_ROOT/it-rc.sh"
   "$BACKMUX_TEST_BIN" -dt --size 100 20 --name itterm -- "$TEST_ROOT/it-rc.sh" </dev/null >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait itterm --match IT_DONE --timeout 20000 || { "$BACKMUX_TEST_BIN" peek itterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek itterm > "$TEST_ROOT/it-rc.out" || return 1
+  "$BACKMUX_TEST_BIN" wait itterm --match IT_DONE --timeout 20000 || { "$BACKMUX_TEST_BIN" screenshot itterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot itterm > "$TEST_ROOT/it-rc.out" || return 1
   grep -q '^IT_QUICK_RC=7$' "$TEST_ROOT/it-rc.out" || { echo "-it did not exit as a fast command did" >&2; cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
   grep -q '^IT_SLOW_RC=4$' "$TEST_ROOT/it-rc.out" || { echo "-it did not exit as its command did" >&2; cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
   grep -q '^IT_TRUE_RC=0$' "$TEST_ROOT/it-rc.out" || { cat "$TEST_ROOT/it-rc.out" >&2; return 1; }
@@ -6504,8 +6504,8 @@ echo ENDINGS_DONE; sleep 60
 EOF
   chmod +x "$TEST_ROOT/endings.sh"
   "$BACKMUX_TEST_BIN" -dt --size 110 20 --name endterm -- "$TEST_ROOT/endings.sh" </dev/null >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait endterm --match ENDINGS_DONE --timeout 30000 || { "$BACKMUX_TEST_BIN" peek endterm >&2; return 1; }
-  "$BACKMUX_TEST_BIN" peek endterm > "$TEST_ROOT/endings.out" || return 1
+  "$BACKMUX_TEST_BIN" wait endterm --match ENDINGS_DONE --timeout 30000 || { "$BACKMUX_TEST_BIN" screenshot endterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" screenshot endterm > "$TEST_ROOT/endings.out" || return 1
   if grep -q '^bg-last-words$' "$TEST_ROOT/endings.out"; then echo "the last screen of a process that ended while attached was printed" >&2; cat "$TEST_ROOT/endings.out" >&2; return 1; fi
   # it ended while attached: attach exits 8, as wait does for an ended process
   grep -q '^ATTACH_RC=8$' "$TEST_ROOT/endings.out" || { cat "$TEST_ROOT/endings.out" >&2; return 1; }
@@ -6523,9 +6523,9 @@ EOF
   chmod +x "$TEST_ROOT/closing.sh"
   "$BACKMUX_TEST_BIN" -dt --size 110 12 --name closeterm -- "$TEST_ROOT/closing.sh" </dev/null >/dev/null || return 1
   # well before the program's own 60 s are up
-  "$BACKMUX_TEST_BIN" wait closeterm --match 'CLOSER_RC=0' --timeout 15000 || { echo "an attach to a program that closed its terminal was not let go" >&2; "$BACKMUX_TEST_BIN" peek closeterm >&2; return 1; }
-  out_has '^before-closing$' "$BACKMUX_TEST_BIN" peek closeterm || { echo "its inline output was lost" >&2; "$BACKMUX_TEST_BIN" peek closeterm >&2; return 1; }
-  out_has 'closer is still running but its console is unavailable' "$BACKMUX_TEST_BIN" peek closeterm || { "$BACKMUX_TEST_BIN" peek closeterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait closeterm --match 'CLOSER_RC=0' --timeout 15000 || { echo "an attach to a program that closed its terminal was not let go" >&2; "$BACKMUX_TEST_BIN" screenshot closeterm >&2; return 1; }
+  out_has '^before-closing$' "$BACKMUX_TEST_BIN" screenshot closeterm || { echo "its inline output was lost" >&2; "$BACKMUX_TEST_BIN" screenshot closeterm >&2; return 1; }
+  out_has 'closer is still running but its console is unavailable' "$BACKMUX_TEST_BIN" screenshot closeterm || { "$BACKMUX_TEST_BIN" screenshot closeterm >&2; return 1; }
   out_has ' closer$' "$BACKMUX_TEST_BIN" list -l || { echo "the program did not run on" >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill closer >/dev/null 2>&1 || true
 }
@@ -6612,7 +6612,7 @@ test_attach_again_after_client_vanishes() {
   "$BACKMUX_TEST_BIN" wait quiet --match QUIET-UP --timeout 8000 || return 1
   # an attach on a terminal, killed along with it (a closed window)
   "$BACKMUX_TEST_BIN" -dt --name window -- "$BACKMUX_TEST_REAL_BIN" attach quiet </dev/null >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait window --match QUIET-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" peek window >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait window --match QUIET-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot window >&2; return 1; }
   "$BACKMUX_TEST_BIN" kill window >/dev/null 2>&1 || return 1
   console_free quiet QUIET-UP || { echo "a killed attach client kept the console" >&2; return 1; }
   # an attach whose input had already ended (it only reads), then killed
@@ -6633,11 +6633,11 @@ test_attach_messages_say_what_happened() {
   # attached from inside another process
   "$BACKMUX_TEST_BIN" -dt --size 120 12 --name around -- /bin/sh </dev/null >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send around "\"$BACKMUX_TEST_REAL_BIN\" attach app" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait around --match APP-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" peek around >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait around --match APP-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot around >&2; return 1; }
   # a newer attach takes the process; the one that had it lets go, silently,
   # and the process runs on
   "$BACKMUX_TEST_BIN" -dt --size 120 6 --name second -- "$BACKMUX_TEST_REAL_BIN" attach app </dev/null >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" wait second --match APP-UP --timeout 8000 >/dev/null || { echo "the newer attach did not get the process" >&2; "$BACKMUX_TEST_BIN" peek second >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait second --match APP-UP --timeout 8000 >/dev/null || { echo "the newer attach did not get the process" >&2; "$BACKMUX_TEST_BIN" screenshot second >&2; return 1; }
   # The older attach lets go at once over a socket; over FIFO on macOS, at its
   # next probe (250 ms: poll there never reports a FIFO's writer closing).
   # Keys typed before then went to it, so type until the shell has them.
@@ -6646,15 +6646,15 @@ test_attach_messages_say_what_happened() {
     "$BACKMUX_TEST_BIN" send around 'echo LEFT' -k Enter || return 1
     "$BACKMUX_TEST_BIN" wait around --regex '^LEFT$' --timeout 1500 >/dev/null 2>&1 && break
   done
-  "$BACKMUX_TEST_BIN" wait around --regex '^LEFT$' --timeout 100 >/dev/null || { echo "the older attach did not let go" >&2; "$BACKMUX_TEST_BIN" peek around >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek around | grep -q 'backmux:'; then echo "the hand-over printed a note" >&2; "$BACKMUX_TEST_BIN" peek around >&2; return 1; fi
+  "$BACKMUX_TEST_BIN" wait around --regex '^LEFT$' --timeout 100 >/dev/null || { echo "the older attach did not let go" >&2; "$BACKMUX_TEST_BIN" screenshot around >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot around | grep -q 'backmux:'; then echo "the hand-over printed a note" >&2; "$BACKMUX_TEST_BIN" screenshot around >&2; return 1; fi
   # leaving says nothing either: the process runs on, as list shows
   "$BACKMUX_TEST_BIN" send second -k C-Space -k ']' || return 1
   "$BACKMUX_TEST_BIN" wait second --timeout 8000 >/dev/null 2>&1 || return 1
   out_has 'Running .* app$' "$BACKMUX_TEST_BIN" list || return 1
   # a process cannot be attached from inside itself
   "$BACKMUX_TEST_BIN" send around "\"$BACKMUX_TEST_REAL_BIN\" attach around; echo RC=\$?" -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait around --match 'backmux: cannot attach to around from inside the same managed process' --timeout 8000 || { "$BACKMUX_TEST_BIN" peek around >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait around --match 'backmux: cannot attach to around from inside the same managed process' --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot around >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait around --regex '^RC=3$' --timeout 8000 || return 1
   # names, not hex IDs
   "$BACKMUX_TEST_BIN" end app 2>"$TEST_ROOT/end.err" || return 1
@@ -6681,15 +6681,15 @@ test_nested_attach_detaches_innermost_first() {
     wait_call "around-$t" || return 1
     if [ "$t" = sh ]; then "$BACKMUX_TEST_BIN" wait "term-$t" --match ' Info ' --timeout 5000 >/dev/null || return 1; fi
     "$BACKMUX_TEST_BIN" send "term-$t" 'echo READY' -k Enter || return 1
-    "$BACKMUX_TEST_BIN" wait "term-$t" --regex '^READY$' --timeout 8000 || { "$BACKMUX_TEST_BIN" peek "term-$t" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" wait "term-$t" --regex '^READY$' --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot "term-$t" >&2; return 1; }
     "$BACKMUX_TEST_BIN" send "term-$t" "\"$BACKMUX_TEST_REAL_BIN\" attach inner" -k Enter || return 1
-    "$BACKMUX_TEST_BIN" wait "term-$t" --match INNER-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" peek "term-$t" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" wait "term-$t" --match INNER-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot "term-$t" >&2; return 1; }
     # the keys reach the inner attach: it detaches, the outer one stays
     "$BACKMUX_TEST_BIN" send "term-$t" -k C-Space -k ']' || return 1
     wait_gone "term-$t" INNER-UP || { echo "($t) the inner attach did not let go" >&2; return 1; }
     out_has " term-$t\$" "$BACKMUX_TEST_BIN" list -l || { echo "($t) the detach keys detached the outer process instead" >&2; "$BACKMUX_TEST_BIN" list all >&2; return 1; }
     "$BACKMUX_TEST_BIN" send "term-$t" 'echo BACK-HERE' -k Enter || return 1
-    "$BACKMUX_TEST_BIN" wait "term-$t" --regex '^BACK-HERE$' --timeout 8000 || { echo "($t) not back in the outer process" >&2; "$BACKMUX_TEST_BIN" peek "term-$t" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" wait "term-$t" --regex '^BACK-HERE$' --timeout 8000 || { echo "($t) not back in the outer process" >&2; "$BACKMUX_TEST_BIN" screenshot "term-$t" >&2; return 1; }
     console_free inner INNER-UP || { echo "($t) the inner process stayed attached" >&2; return 1; }
     # nothing nested now: the same keys detach the outer process, which runs on
     "$BACKMUX_TEST_BIN" send "term-$t" -k C-Space -k ']' || return 1
@@ -6697,23 +6697,23 @@ test_nested_attach_detaches_innermost_first() {
     out_has " around-$t\$" "$BACKMUX_TEST_BIN" list -l || { echo "($t) detaching ended the outer process" >&2; return 1; }
     # picked up again, attached inside again - and then its terminal is gone
     "$BACKMUX_TEST_BIN" -dt --size 100 24 --name "again-$t" -- "$BACKMUX_TEST_REAL_BIN" attach "around-$t" </dev/null >/dev/null || return 1
-    "$BACKMUX_TEST_BIN" wait "again-$t" --match BACK-HERE --timeout 8000 || { "$BACKMUX_TEST_BIN" peek "again-$t" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" wait "again-$t" --match BACK-HERE --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot "again-$t" >&2; return 1; }
     "$BACKMUX_TEST_BIN" send "again-$t" "\"$BACKMUX_TEST_REAL_BIN\" attach inner" -k Enter || return 1
-    "$BACKMUX_TEST_BIN" wait "again-$t" --match INNER-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" peek "again-$t" >&2; return 1; }
+    "$BACKMUX_TEST_BIN" wait "again-$t" --match INNER-UP --timeout 8000 || { "$BACKMUX_TEST_BIN" screenshot "again-$t" >&2; return 1; }
     "$BACKMUX_TEST_BIN" kill "again-$t" >/dev/null 2>&1 || return 1
     console_free inner INNER-UP || { echo "($t) an attach buried in an unattended process kept the console" >&2; return 1; }
     out_has " around-$t\$" "$BACKMUX_TEST_BIN" list -l || { echo "($t) the outer process ended with its terminal" >&2; return 1; }
   done
 }
 
-# peek --image writes a PNG; without ruler or footer at scale 1 it is exactly
+# screenshot --image writes a PNG; without ruler or footer at scale 1 it is exactly
 # 8x16 pixels per cell.
-test_peek_image_png() {
+test_screenshot_image_png() {
   "$BACKMUX_TEST_BIN" -dt --name pic -- /bin/sh -c 'printf "\033[44m box \033[0m \342\224\214\342\224\200\342\224\220\n"; sleep 30' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pic --match box --timeout 5000 || return 1
   W=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" peek pic --image "$W/full.png" --cursor-ring || return 1
-  "$BACKMUX_TEST_BIN" peek pic --image "$W/bare.png" --scale 1 --no-ruler --no-footer || return 1
+  "$BACKMUX_TEST_BIN" screenshot pic --image "$W/full.png" || return 1
+  "$BACKMUX_TEST_BIN" screenshot pic --image "$W/bare.png" --scale 1 --no-ruler --no-footer --no-cursor-ring || return 1
   python3 - "$W/full.png" "$W/bare.png" <<'PY' || return 1
 import struct, sys, zlib
 def ihdr(path):
@@ -6735,12 +6735,12 @@ PY
   "$BACKMUX_TEST_BIN" end pic >/dev/null 2>&1 || true
 }
 
-# After the process ends, peek shows its last screen; delete removes it.
-test_peek_after_exit_and_purge() {
+# After the process ends, screenshot shows its last screen; delete removes it.
+test_screenshot_after_exit_and_purge() {
   "$BACKMUX_TEST_BIN" -dt --name gone -- /bin/sh -c 'echo last words; sleep 0.3' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait gone --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek gone | grep -qx 'last words' || return 1
-  "$BACKMUX_TEST_BIN" peek gone --json | grep -q '"running": false' || return 1
+  "$BACKMUX_TEST_BIN" screenshot gone | grep -qx 'last words' || return 1
+  "$BACKMUX_TEST_BIN" screenshot gone --json | grep -q '"running": false' || return 1
   local id
   id=$("$BACKMUX_TEST_BIN" inspect gone | sed -n 's/^  "id": "\(.*\)",$/\1/p')
   [ -f "$HOME/.local/state/backmux/$id.screen" ] || return 1
@@ -6752,7 +6752,7 @@ test_peek_after_exit_and_purge() {
 test_screen_verbs_need_a_tty() {
   "$BACKMUX_TEST_BIN" -d --name notty -- /bin/sh -c 'sleep 30' >/dev/null || return 1
   set +e
-  "$BACKMUX_TEST_BIN" peek notty 2>"$TEST_ROOT/notty.err"; rc=$?
+  "$BACKMUX_TEST_BIN" screenshot notty 2>"$TEST_ROOT/notty.err"; rc=$?
   set -e
   [ "$rc" -eq 10 ] && grep -q 'no terminal screen' "$TEST_ROOT/notty.err" || { echo "rc=$rc (want 10)" >&2; cat "$TEST_ROOT/notty.err" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end notty >/dev/null 2>&1 || true
@@ -6813,7 +6813,7 @@ run_test "--print spans --all and multiple explicit targets" test_print_over_all
 run_test "stop refuses a record with a tampered pgid<=1 (exit 5)" test_signal_refuses_tampered_pgid
 run_test "public-index write failure rolls back the start" test_public_index_write_rollback
 run_test "msg: a claim cannot forge a .msgs line or crash the broker" test_msg_claim_cannot_forge_or_crash
-run_test "peek --image refuses a framebuffer too large to render" test_peek_image_refuses_oversize
+run_test "screenshot --image refuses a framebuffer too large to render" test_screenshot_image_refuses_oversize
 run_test "send/wait/msg keep literal --x=y text" test_screen_verbs_keep_literal_eq_text
 run_test "msg strips terminal control characters" test_msg_strips_control_characters
 run_test "argv and env over 4 KiB survive exit and redial" test_long_argv_and_env_survive
@@ -6997,7 +6997,7 @@ run_test "drop and prune are purge: the sweep, no names" test_drop_alias_matches
 run_test "root's plain -d is seen live by other users" test_global_plain_d_seen_live_by_users
 run_test "sudo purge sweeps an orphan public entry" test_orphan_public_entry_swept
 run_test "unless-stopped restarts crashes but stays down after end" test_restart_unless_stopped
-run_test "peek prints the screen as text, with a ruler, and as JSON" test_peek_text_ruler_and_json
+run_test "screenshot prints the screen as text, with a ruler, and as JSON" test_screenshot_text_ruler_and_json
 run_test "send types text and keys; --wait checks new output and idle time" test_send_text_keys_and_wait
 run_test "send encodes arrows for the program's cursor-key mode" test_send_keys_follow_cursor_key_mode
 run_test "send --paste brackets only when the program asked" test_send_paste_brackets_when_requested
@@ -7010,7 +7010,7 @@ run_test "process names may not start with a dash" test_name_rejects_leading_das
 run_test "send: too much text fails with a clear message" test_send_too_large_says_so
 run_test "wait: more clients than broker slots still get answers" test_wait_more_clients_than_slots
 run_test "resize delivers SIGWINCH and updates the screen" test_resize_delivers_sigwinch
-run_test "peek --image writes a well-formed PNG" test_peek_image_png
+run_test "screenshot --image writes a well-formed PNG" test_screenshot_image_png
 run_test "--size is the terminal the program first sees; redial replays it" test_size_flag_sets_first_size
 run_test "initial size: --size, saved detach-size, invoking terminal, 80x24" test_detach_size_default_and_precedence
 run_test "an invalid size starts nothing and replaces nothing" test_invalid_sizes_start_nothing
@@ -7025,7 +7025,7 @@ run_test "chat is the person's: messages behind the header, replies come back, i
 run_test "the grid: half-window slides, o and O, a new pane in the next window when the active one is full" test_grid_new_terminals
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
 register_layout_tests
-run_test "labels name panes for every verb (peek w1B, msg w1b, peek w2); a label that is also a name is refused" test_places_name_panes_for_every_verb
+run_test "labels name panes for every verb (screenshot w1B, msg w1b, screenshot w2); a label that is also a name is refused" test_places_name_panes_for_every_verb
 run_test "Record Manager attaches in A, D, B, C order and preserves the other panes" test_attach_preserves_existing_panes
 run_test "Enter opens tagged rows in separate free subquads" test_tagged_rows_open_beside_each_other
 run_test "Attaching after opening an empty pane places the process in that pane" test_attach_into_the_window_on_screen
@@ -7055,7 +7055,7 @@ run_test "purge all ends a board of shells at once, and finishes when run inside
 run_test "a terminal is recorded from its start: each moment reads back" test_terminal_is_recorded
 run_test "a recording holds a resize and a full-screen program" test_recording_resize_and_full_screen
 run_test "a wide glyph with one half overwritten records as empty; later moments rebuild" test_recording_overwritten_wide_glyph
-run_test "stacked combining characters survive peek, the saved screen and the recording" test_stacked_combining_characters
+run_test "stacked combining characters survive screenshot, the saved screen and the recording" test_stacked_combining_characters
 run_test "every step of a spinner plays, one after another, from one beat" test_recording_keeps_every_spinner_step
 run_test "clicks and deferred motion survive immediate exit and relaunch" test_mouse_early_exit
 run_test "the exported player spreads ordered writes after immediate exit" test_v6_ordered_early_exit
@@ -7120,7 +7120,7 @@ run_test "the polite name help shows resolves as a target" test_friendly_names_r
 run_test "a console is free again once its attach client is gone" test_attach_again_after_client_vanishes
 run_test "nested attach: the detach keys let go of the innermost first" test_nested_attach_detaches_innermost_first
 run_test "a newer attach takes the process; leaving is quiet; names, not ids" test_attach_messages_say_what_happened
-run_test "peek shows the last screen after exit; delete removes it" test_peek_after_exit_and_purge
+run_test "screenshot shows the last screen after exit; delete removes it" test_screenshot_after_exit_and_purge
 run_test "a terminal's record follows its shell: directory, workload, pipeline, last observation" test_terminal_state_follows_the_shell
 run_test "Bash stops receiving mouse reports when a foreground job exits" test_shell_mouse_return
 run_test "a terminal's workload argv is kept whole: spaces, empty, 20000 characters" test_terminal_workload_argv_is_exact
@@ -7143,11 +7143,11 @@ run_test "an ncurses program takes mouse clicks" test_curses_mouse_checklist
 run_test "micro: click, double-click, drag select, wheel" test_micro_mouse_editing
 run_test "wait --idle needs first output; symlinked programs keep their name" test_wait_idle_needs_first_output_and_symlink_launch
 run_test "wait --match --since ignores a stale screen" test_wait_match_since_ignores_stale_screen
-run_test "peek --image draws CJK and emoji glyphs" test_peek_image_draws_cjk_and_emoji
-run_test "peek --image draws Hebrew, Ethiopic, sextants, math letters" test_peek_image_draws_other_scripts
-run_test "peek --image: Noto emoji, and invisible characters draw nothing" test_peek_image_emoji_and_invisibles
-run_test "peek --image draws rounded corners as arcs" test_peek_image_rounded_corner
-run_test "peek --image wraps the footer on narrow screens" test_peek_image_footer_wraps_on_narrow_screens
+run_test "screenshot --image draws CJK and emoji glyphs" test_screenshot_image_draws_cjk_and_emoji
+run_test "screenshot --image draws Hebrew, Ethiopic, sextants, math letters" test_screenshot_image_draws_other_scripts
+run_test "screenshot --image: Noto emoji, and invisible characters draw nothing" test_screenshot_image_emoji_and_invisibles
+run_test "screenshot --image draws rounded corners as arcs" test_screenshot_image_rounded_corner
+run_test "screenshot --image wraps the footer on narrow screens" test_screenshot_image_footer_wraps_on_narrow_screens
 run_test "inspect reports the observed state, keeping the recorded one" test_inspect_reports_observed_state
 run_test "plain -d leaves nothing behind; -dw keeps a waiter" test_plain_d_leaves_nothing_behind_dw_waits
 run_test "another PID namespace: status and control go through the supervisor" test_other_pid_namespace_follows_chain_of_command
@@ -7164,7 +7164,7 @@ run_test "a restarted process keeps its console while the previous run's broker 
 register_signal_wait_tests; register_event_wait_tests
 run_test "FIFO console: root drives a user's process; others get nothing" test_fifo_console_access
 run_test "msg delivers at once to a receiver that never goes quiet" test_msg_delivers_at_once_to_a_busy_receiver
-run_test "peek --last-alt keeps the last alternate-screen frame" test_peek_last_alt_frame
+run_test "screenshot --last-alt keeps the last alternate-screen frame" test_screenshot_last_alt_frame
 finish_tests
 echo "----------------------------------------------------------------"
 echo "summary: $PASSES passed, $FAILS failed, $SKIPS skipped"

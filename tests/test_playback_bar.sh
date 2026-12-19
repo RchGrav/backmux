@@ -23,7 +23,7 @@ played_cursor() {
   for x in 1 2 3 4 5 6 8 10 13 16 21 26 34 38 41; do
     "$BACKMUX_TEST_BIN" send "$term" --mouse "press,$((col + x)),$row" --mouse "release,$((col + x)),$row" || return 1
     "$BACKMUX_TEST_BIN" wait "$term" --idle 200 --timeout 5000 >/dev/null || return 1
-    f=$("$BACKMUX_TEST_BIN" peek "$term" | awk '/PAUSED/ {sub(/.*PAUSED */, ""); split($1, t, ":"); print ((t[1] * 60 + t[2]) * 60 + t[3]) * 60 + t[4]; exit}')
+    f=$("$BACKMUX_TEST_BIN" screenshot "$term" | awk '/PAUSED/ {sub(/.*PAUSED */, ""); split($1, t, ":"); print ((t[1] * 60 + t[2]) * 60 + t[3]) * 60 + t[4]; exit}')
     case "$kind:$(( f % 60 < 30 )):$(( f < 84 ? 1 : f > 120 ? 2 : 0 ))" in
       blink:1:*) want='"row": 4, "col": 6, "visible": true' ;;
       blink:0:*) want='"row": 4, "col": 6, "visible": false' ;;
@@ -31,7 +31,7 @@ played_cursor() {
       hide:1:2) want='"visible": false' ;;
       *) continue ;; # around the hide, or the blink's other half
     esac
-    out_has "\"cursor\": {.*$want}" "$BACKMUX_TEST_BIN" peek "$term" --json || { echo "$term at frame $f: not $want" >&2; "$BACKMUX_TEST_BIN" peek "$term" --json >&2; return 1; }
+    out_has "\"cursor\": {.*$want}" "$BACKMUX_TEST_BIN" screenshot "$term" --json || { echo "$term at frame $f: not $want" >&2; "$BACKMUX_TEST_BIN" screenshot "$term" --json >&2; return 1; }
     case "$seen" in *" $want "*) ;; *) seen="$seen$want " n=$((n + 1)) ;; esac
     [ "$n" -lt 2 ] || return 0
   done
@@ -51,9 +51,9 @@ test_playback_bar_keeps_its_end() {
   wait_ms pg 4000
   start_term pgterm pg 90 20 || return 1
   "$BACKMUX_TEST_BIN" send pgterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pgterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
-  before=$("$BACKMUX_TEST_BIN" peek pgterm | tail -1)
+  before=$("$BACKMUX_TEST_BIN" screenshot pgterm | tail -1)
   wait_ms pgterm 2500
-  after=$("$BACKMUX_TEST_BIN" peek pgterm | tail -1)
+  after=$("$BACKMUX_TEST_BIN" screenshot pgterm | tail -1)
   [ "$before" = "$after" ] || { printf 'the paused playback bar moved:\n%s\n%s\n' "$before" "$after" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end pgterm pg >/dev/null 2>&1 || true
 }
@@ -86,12 +86,12 @@ check_playback_tools() {
   "$b" wait "$term" --match 'Find tick 4' --timeout 5000 >/dev/null || return 1
   "$b" send "$term" -k Enter || return 1
   "$b" wait "$term" --match PAUSED --timeout 5000 >/dev/null || return 1
-  out_has '^tick 4' "$b" peek "$term" || return 1
+  out_has '^tick 4' "$b" screenshot "$term" || return 1
   if [ "$term" = manager-play ]; then
     "$b" resize "$term" 23 12 || return 1
     "$b" send "$term" j || return 1
     "$b" wait "$term" --match 'Pause' --timeout 5000 >/dev/null || return 1
-    out_has 'PAUSED' "$b" peek "$term" || return 1
+    out_has 'PAUSED' "$b" screenshot "$term" || return 1
     "$b" send "$term" j || return 1
   fi
 }

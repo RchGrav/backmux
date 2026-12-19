@@ -85,7 +85,7 @@ def discovery(client):
         a for a in actions.values() if "machine" in a["description"].lower()]
     assert not client.action("script.run", source='script.catalog(query="wait_ms")',
                              allow=["script.catalog"])["data"]["value"]["actions"]
-    client.invalid(action="script.catalog", arguments={"method":"peek", "query":"peek"})
+    client.invalid(action="script.catalog", arguments={"method":"screenshot", "query":"screenshot"})
     assert "bmux.sessions.inspect" in dict(json.loads(cli("bmux", "bmux.help", '{"query":"agent.status"}')))
     assert "process.launch" in client.tool("backmux_catalog", query="process.launch")
     assert "process.observe" in client.tool("backmux_catalog", query="process.observe machine")
@@ -100,7 +100,7 @@ def discovery(client):
                  "history.read(session='acp:codex-acp:test-v2')", "history.search(query='x', limit=0)",
                  "process.observe(target='x@host')", "process.list(machine='other')",
                  "logs.read(target='x', follow=True)", "logs.search(target='x@host')",
-                 "logs.read(target='x', machine='box')", "peek(target='x', format='png')"]:
+                 "logs.read(target='x', machine='box')", "screenshot(target='x', format='png')"]:
         reply = client.action("script.run", source=code, expect="error")
         assert reply["error"]["code"] in ("invalid_arguments", "access_denied"), reply
     assert not Path("calls").exists()
@@ -143,8 +143,8 @@ def waiting(client):
     try:
         for fmt in ("json", "text", "ruler"):
             args = dict(target=terminal["target"], format=fmt)
-            frame = local("peek", **args)
-            broker = client.action("peek", **args)["data"]
+            frame = local("screenshot", **args)
+            broker = client.action("screenshot", **args)["data"]
             assert frame["format"] == broker["format"] == fmt and frame["process"] == terminal["target"]
     finally:
         client.action("process.end", target=terminal["execution"])

@@ -18,7 +18,7 @@ link_remotes_steps() {
   wait_screen lrws 'Record Manager' || return 1
   "$BACKMUX_TEST_BIN" send lrws -k Tab -k Tab -k Tab -k Tab || return 1 # the fifth tab
   wait_screen lrws 'c Check' || return 1
-  out_has 'there .*Remote' "$BACKMUX_TEST_BIN" peek lrws || { "$BACKMUX_TEST_BIN" peek lrws >&2; return 1; }
+  out_has 'there .*Remote' "$BACKMUX_TEST_BIN" screenshot lrws || { "$BACKMUX_TEST_BIN" screenshot lrws >&2; return 1; }
   # l links it, apart from the terminal
   "$BACKMUX_TEST_BIN" send lrws l || return 1
   link_wait_file "$(link_store_here)/there.status" "linked" || return 1
@@ -65,7 +65,7 @@ link_remotes_steps() {
   link_wait_file "$(link_store_here)/there.list" " farsh " || return 1
   "$BACKMUX_TEST_BIN" send lrws -k Enter || return 1
   wait_screen lrws 'farsh@there' || return 1
-  out_has '@there' "$BACKMUX_TEST_BIN" peek lrws || return 1
+  out_has '@there' "$BACKMUX_TEST_BIN" screenshot lrws || return 1
   # a linked machine added here, renamed: the link connects again under the new name
   [ "$("$BACKMUX_TEST_BIN" remote rename there yonder)" = "Renamed there to yonder." ] || return 1
   link_wait_file "$(link_store_here)/yonder.list" " farsh " || return 1
@@ -190,7 +190,7 @@ link_recordings_steps() {
   wait_screen lrcws 'FAR-LINE-150' || return 1
   "$BACKMUX_TEST_BIN" send lrcws -k S-PageUp -k Home || return 1
   "$BACKMUX_TEST_BIN" wait lrcws --regex 'FAR-LINE-1( |$)' --timeout 10000 >/dev/null ||
-    { echo "the scrollback did not show the first line from there" >&2; "$BACKMUX_TEST_BIN" peek lrcws >&2; return 1; }
+    { echo "the scrollback did not show the first line from there" >&2; "$BACKMUX_TEST_BIN" screenshot lrcws >&2; return 1; }
   have="$(link_store_here)/cache/there/$id.thst.have"
   link_wait_file "$have" 'ino ' || return 1
   grep -Eq '^[0-9]+ [1-9][0-9]*$' "$have" || { echo "no bytes of the recording were copied here" >&2; cat "$have" >&2; return 1; }
@@ -198,7 +198,7 @@ link_recordings_steps() {
   "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k ',' || return 1
   wait_screen lrcws 'Esc Live' || { echo "playback of the pane from there did not start" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws -k End || return 1
-  wait_screen lrcws FAR-LINE-150 || { "$BACKMUX_TEST_BIN" peek lrcws >&2; return 1; }
+  wait_screen lrcws FAR-LINE-150 || { "$BACKMUX_TEST_BIN" screenshot lrcws >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws q || return 1
   # p plays an ended process's recording there
   "$BACKMUX_TEST_BIN" send lrcws -k C-Space -k r || return 1
@@ -284,29 +284,29 @@ link_rename_steps() {
   link_there send tws -k C-Space -k r || return 1
   link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   link_there send tws --text /nearsh -k Enter || return 1
-  link_there wait tws --match "nearsh@$host" --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_there wait tws --match "nearsh@$host" --timeout 5000 >/dev/null || { link_there screenshot tws >&2; return 1; }
   link_there send tws -k Enter || return 1
-  link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_there wait tws --match 'NEAR-UP' --timeout 10000 >/dev/null || { link_there screenshot tws >&2; return 1; }
   # renamed with the command
   if link_there remote rename there near 2>"$TEST_ROOT/err"; then echo "a machine that does not link there was renamed" >&2; return 1; fi
   grep -q 'no remote machine is named there, and no machine of that name links this one' "$TEST_ROOT/err" || { cat "$TEST_ROOT/err" >&2; return 1; }
   [ "$(link_there remote rename "$host" near)" = "Renamed $host to near." ] || return 1
   link_wait_file "$(link_store_there)/near.list" "p $nid tty 0 nearsh " || return 1
   [ ! -e "$(link_store_there)/$host.list" ] || { echo "the list is still kept under the old name" >&2; return 1; }
-  link_there wait tws --match '┥ nearsh@near ┝' --timeout 5000 >/dev/null || { echo "the pane did not take the new name" >&2; link_there peek tws >&2; return 1; }
+  link_there wait tws --match '┥ nearsh@near ┝' --timeout 5000 >/dev/null || { echo "the pane did not take the new name" >&2; link_there screenshot tws >&2; return 1; }
   link_there send tws --text RENAMED-TYPED -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait nearsh --match RENAMED-TYPED --timeout 5000 >/dev/null || { echo "the stream did not last through the rename" >&2; return 1; }
-  link_there peek nearsh@near | grep -q RENAMED-TYPED || { echo "peek nearsh@near did not run here" >&2; return 1; }
-  link_there peek "nearsh@$host" | grep -q RENAMED-TYPED || { echo "the old name does not reach the machine" >&2; return 1; }
+  link_there screenshot nearsh@near | grep -q RENAMED-TYPED || { echo "screenshot nearsh@near did not run here" >&2; return 1; }
+  link_there screenshot "nearsh@$host" | grep -q RENAMED-TYPED || { echo "the old name does not reach the machine" >&2; return 1; }
   # renamed in the Remotes tab
   link_there send tws -k C-Space -k r || return 1
   link_there wait tws --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   link_there send tws / -k C-u -k Enter -k Tab -k Tab -k Tab -k Tab || return 1
-  link_there wait tws --match 'r Rename' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_there wait tws --match 'r Rename' --timeout 5000 >/dev/null || { link_there screenshot tws >&2; return 1; }
   link_there send tws -k r -k C-u --text nearby -k Enter || return 1
-  link_there wait tws --match 'Renamed near to nearby.' --timeout 5000 >/dev/null || { link_there peek tws >&2; return 1; }
+  link_there wait tws --match 'Renamed near to nearby.' --timeout 5000 >/dev/null || { link_there screenshot tws >&2; return 1; }
   link_wait_file "$(link_store_there)/nearby.list" "p $nid tty 0 nearsh " || return 1
-  link_there peek nearsh@near | grep -q RENAMED-TYPED || { echo "a name renamed twice does not reach the machine" >&2; return 1; }
+  link_there screenshot nearsh@near | grep -q RENAMED-TYPED || { echo "a name renamed twice does not reach the machine" >&2; return 1; }
 }
 
 test_link_rename() {

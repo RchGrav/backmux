@@ -100,8 +100,8 @@ def run(home):
         try:
             bm("wait", pane, "--match", label, "--timeout", "12000")
         except AssertionError:
-            raise AssertionError(f"Expected {label}\n"+bm("peek",pane,"--ruler")) from None
-        return bm("peek",pane,"--ruler")
+            raise AssertionError(f"Expected {label}\n"+bm("screenshot",pane,"--ruler")) from None
+        return bm("screenshot",pane,"--ruler")
     def send(*args,data=None):
         bm("send",pane,*args,data=data)
 

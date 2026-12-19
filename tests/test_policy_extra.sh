@@ -77,7 +77,7 @@ echo "  PASS: invalid policy keys fail closed on launch"
 "$BM" wait ui-scope --regex 'idle · controller.*fakeb' --timeout 10000 >/dev/null || fail "fakeb did not attach"
 "$BM" send ui-scope 'tools' --enter
 "$BM" wait ui-scope --regex 'Permission request|Removed\.' --timeout 10000 >/dev/null || fail "fakeb did not prompt"
-if "$BM" peek ui-scope | grep -q 'Removed\.' || grep -qs '"allow-once"' "$TEST_ROOT/t2b.jsonl"; then
+if "$BM" screenshot ui-scope | grep -q 'Removed\.' || grep -qs '"allow-once"' "$TEST_ROOT/t2b.jsonl"; then
   fail "/permissions allow-all leaked from fakea to fakeb"
 fi
 end_all

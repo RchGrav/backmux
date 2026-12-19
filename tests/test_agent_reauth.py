@@ -99,7 +99,7 @@ def run(home, version):
         try:
             bm("wait","pane","--match",text,"--timeout","10000")
         except subprocess.CalledProcessError:
-            raise AssertionError(text+" missing\n"+bm("peek","pane","--ruler")) from None
+            raise AssertionError(text+" missing\n"+bm("screenshot","pane","--ruler")) from None
 
     def send(*args):
         bm("send","pane",*args)

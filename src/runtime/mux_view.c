@@ -17,7 +17,7 @@ static int request(const struct backmux_store *store, const char *action) {
         fprintf(stderr, "backmux: use send --mux --mouse move,COL,ROW or see backmux help send\n");
         return 1;
     }
-    if (backmux_ask_terminal(store, req, 3000, "peek --mux", answer, sizeof(answer)) != 0) return 1;
+    if (backmux_ask_terminal(store, req, 3000, "screenshot --mux", answer, sizeof(answer)) != 0) return 1;
     if (strncmp(answer, "ok", 2)) {
         fprintf(stderr, "backmux: %s\n", answer);
         return 1;

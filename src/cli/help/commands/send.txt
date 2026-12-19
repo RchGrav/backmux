@@ -8,7 +8,7 @@ usage: backmux send <target> [<text>]... [--text <text>] [-k <key>]...
 Send text, keys, mouse input
 
 WHOLE TERMINAL
-  Use backmux peek --mux --image screen.png to locate the target.
+  Use backmux screenshot --mux --image screen.png to locate the target.
   Use zero-based columns and rows. The actions are move, click, scroll-up,
   scroll-down and drag. A drag includes the destination column and row.
   For example, backmux send --mux --mouse drag,59,20,46,20 drags to the left.

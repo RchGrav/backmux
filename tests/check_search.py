@@ -27,7 +27,7 @@ def wait(name, text):
     try:
         bm("wait", name, "--match", text, "--timeout", "10000")
     except subprocess.SubprocessError:
-        print(bm("peek", name))
+        print(bm("screenshot", name))
         raise
 
 
@@ -36,8 +36,8 @@ def send(name, *args):
 
 
 def capture(name, file):
-    bm("peek", name, "--image", output / (file + ".png"))
-    (output / (file + ".txt")).write_text(bm("peek", name))
+    bm("screenshot", name, "--image", output / (file + ".png"))
+    (output / (file + ".txt")).write_text(bm("screenshot", name))
 
 
 def start(name, *args, width=100):
@@ -62,7 +62,7 @@ def exercise():
     for edge in ("Home", "End"):
         send("player", "-k", edge, "f", "-k", "C-r", "marker")
         wait("player", "marker  Ready")
-        rows = bm("peek", "player").splitlines()
+        rows = bm("screenshot", "player").splitlines()
         assert [r for r in rows if r.startswith("marker")] == [r for r in data if "marker" in r], rows
         send("player", "-k", "Escape")
         wait("player", "PAUSED")
@@ -132,8 +132,8 @@ def exercise():
     play("regions", "side", width=80)
     send("regions", "fL0")
     wait("regions", "L0  Ready")
-    assert bm("peek", "regions").splitlines()[:10] == [f"L{i:02d}" for i in range(10)]
-    assert bm("peek", "regions").count("L05") == 1
+    assert bm("screenshot", "regions").splitlines()[:10] == [f"L{i:02d}" for i in range(10)]
+    assert bm("screenshot", "regions").count("L05") == 1
     send("regions", "-k", "Escape")
     wait("regions", "PAUSED")
     send("regions", "-k", "End")
@@ -151,7 +151,7 @@ def exercise():
     send("regions", "L05")
     wait("regions", "L05  Ready")
     for token in ("LEFT", "RIGHT", "L05", "R30", "R39", "DONE"):
-        assert token in bm("peek", "regions"), token
+        assert token in bm("screenshot", "regions"), token
     capture("regions", "native-region")
     send("regions", "--enter")
     wait("regions", "PAUSED")
@@ -179,7 +179,7 @@ def exercise():
     send("live", "for n in {1..50}; do echo ARRIVAL_MARK$n; done", "--enter")
     wait("live", "ARRIVAL_MARK50")
     wait("outer", "ARRIVAL_MARK10")
-    assert "FIRST_MARK" in bm("peek", "outer")
+    assert "FIRST_MARK" in bm("screenshot", "outer")
     send("outer", "-k", "End")
     wait("outer", "ARRIVAL_MARK50")
     start("logterm", "bash", "--norc")

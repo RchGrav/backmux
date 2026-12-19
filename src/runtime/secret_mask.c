@@ -6,7 +6,7 @@
 #include "backmux_ffi.h"
 
 /* runtime/secret_mask.c - masks active vault secret values as [secret:NAME]
- * in user-facing command output such as `backmux peek` and `backmux logs`
+ * in user-facing command output such as `backmux screenshot` and `backmux logs`
  * (docs/secrets.md, section 7). */
 
 #define BACKMUX_MASK_MAX_CHANNELS 4
@@ -84,7 +84,7 @@ int backmux_secret_mask_write(struct backmux_secret_masker *m, int fd, const voi
     return rc;
 }
 
-/* Masks `peek` text output, joining ONLY rows explicitly marked as soft-wrapped
+/* Masks `screenshot` text output, joining ONLY rows explicitly marked as soft-wrapped
  * (`wrapped_rows[r + 1] == true`, from `BACKMUX_CELL_WRAPPED`) so a secret that
  * wraps across a narrow pane width is replaced with [secret:NAME] without
  * joining unrelated full-width rows. */

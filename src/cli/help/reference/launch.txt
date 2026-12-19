@@ -38,7 +38,7 @@ stdout/stderr. Use -i without -t for pipe input.
   -dw    background process with recorded exit status (server -w)
   -di    detached pipe-input process; attach can supply input later
 
-Terminal and pipe-input processes support peek, send, and msg, and record
+Terminal and pipe-input processes support screenshot, send, and msg, and record
 exit codes. Pipe-input mode requires no active restart policy; it provides
 a screen model without a terminal.
 --rm and active restart policies also retain exit tracking. Plain -d without

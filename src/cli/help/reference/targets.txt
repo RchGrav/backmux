@@ -13,7 +13,7 @@ for the same position in zone 3. With the w prefix, the letter can be
 uppercase or lowercase. Use w2 only when pane 2 has one occupant.
 
     backmux msg 2C "Ready"
-    backmux peek w2
+    backmux screenshot w2
 
 Backmux reads labels from the current terminal or the only terminal
 showing the map. If a label also matches a process name, Backmux reports

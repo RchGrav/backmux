@@ -331,8 +331,8 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 ## 6. The Backmux interface
 
 1. The Backmux interface is a program in an ordinary managed terminal.
-   Recording, `peek`, `send`, layouts, and remote panes work with it
-   unchanged, and an agent can test it with `peek` and `send`. The C pane
+   Recording, `screenshot`, `send`, layouts, and remote panes work with it
+   unchanged, and an agent can test it with `screenshot` and `send`. The C pane
    compositor knows nothing about ACP. **(agreed)**
 2. The screen has an output area, and below it an input area between two
    horizontal lines, as an agent harness has. **(decided)** A recording of
@@ -582,7 +582,7 @@ review)**:
   and a `Quota exceeded` error that says which limit was reached and when
   it resets; the watchdog uses it from agents that advertise `quota`.
 - **Evidence on posts.** A post can attach artifacts that do not change
-  after posting: a git diff, a test log, or a `peek --image` PNG. A
+  after posting: a git diff, a test log, or a `screenshot --image` PNG. A
   verifier or judge reads the artifacts, not the producer's summary of
   them.
 
@@ -675,13 +675,13 @@ or ACP, for example debugging full-screen terminal programs.
    (`src/cli/mcp.c`). Each tool takes the command's arguments as a list.
    An editor's agent can therefore start a full-screen program with
    `detach`, type into it with `send`, wait with `wait`, and read it with
-   `peek`. `backmux acp` offers a harness to an editor (section 2).
-2. Screens as images: a tool result is text only today. `peek` with an
+   `screenshot`. `backmux acp` offers a harness to an editor (section 2).
+2. Screens as images: a tool result is text only today. `screenshot` with an
    image will return the PNG as MCP image content, so the editor's agent
    sees the screen, with its rulers and cursor mark. Secret values on the
    screen are masked in the screen's cells before the PNG is drawn; text
    masking alone would not reach an image. **(agreed, from agy's review)**
-3. Typed tools for the debugging loop: `peek`, `send`, `wait`, `detach`,
+3. Typed tools for the debugging loop: `screenshot`, `send`, `wait`, `detach`,
    `resize` and `logs` get their own input schemas (target, keys, match,
    timeout), in addition to the argument-list form, so an editor's agent
    calls them correctly without reading help pages.
@@ -704,12 +704,12 @@ or ACP, for example debugging full-screen terminal programs.
    migration guide, 2026-12-09):
    - In v1, a client can offer terminals (`clientCapabilities.terminal`,
      `terminal/create`). When Backmux is the client, such a terminal runs
-     as a managed process, so it is recorded, read with `peek`, and
+     as a managed process, so it is recorded, read with `screenshot`, and
      attached in a pane like any other.
    - v2 removes client terminals and the client file system. A client that
      wants to offer command execution provides an MCP server in
      `mcpServers`. Backmux's own MCP server is that server: its `detach`,
-     `send`, `wait` and `peek` tools give a v2 agent managed terminals.
+     `send`, `wait` and `screenshot` tools give a v2 agent managed terminals.
 9. v2 rules for the MCP servers that the broker adds: each entry has
    `"type": "stdio"` (or `"http"`), each name is unique, and a stdio
    `command` must be an absolute path. Today the broker's default
@@ -945,7 +945,7 @@ The draft proposes a CI system for Backmux.
 2. Each job is a managed process, on this machine, on a remote machine
    through the shim (`--host`), or on a linked machine. Its output is
    logged and recorded, so a failed job can be played back, read with
-   `peek`, and attached in a pane while it runs.
+   `screenshot`, and attached in a pane while it runs.
 3. Each job runs in a sandbox (section 9.5) and in its own worktree of the
    commit under test.
 4. Results: a run and each job have a state (queued, running, passed,
@@ -1055,7 +1055,7 @@ These are proposals **(filled in)**.
 5. Tests: the broker against a fake ACP agent that sends every update type;
    replay after a restart; a controller hand-over; a permission request
    with no controller connected; and the interface driven with `send` and
-   checked with `peek`.
+   checked with `screenshot`.
 
 ## 12. Proposed defaults
 

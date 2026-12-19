@@ -27,7 +27,7 @@ void chat_self_label(const struct chat *c, char *out, size_t n) {
  * how to look at it with backmux and how to answer. Why not the screen's
  * text (what the box sent before): a screen pasted into a prompt is stale
  * the moment it lands and loses its colors and cursor, while an agent told
- * how to peek sees it live, as an image, and can drive it. */
+ * how to screenshot sees it live, as an image, and can drive it. */
 static char *with_assist(const struct chat *c, const char *key, const char *text, size_t len, size_t *out_len) {
     char name[CHAT_LABEL_LEN], as[ALIAS_MAX_LEN + 2] = "@", session[sizeof(name) + sizeof(as)], me[sizeof(session)];
     const char *at = strchr(key, '@'); /* an agent there names this machine */
@@ -46,7 +46,7 @@ static char *with_assist(const struct chat *c, const char *key, const char *text
         "\n"
         "Capture and examine a screenshot of the application using:\n"
         "\n"
-        "    backmux peek %s --image /tmp/backmux-%s.png --cursor-ring\n"
+        "    backmux screenshot %s --image /tmp/backmux-%s.png --cursor-ring\n"
         "\n"
         "Use the Backmux interface to inspect and interact with the application\n"
         "as needed to assist the user.\n"

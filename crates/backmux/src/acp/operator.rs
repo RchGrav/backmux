@@ -60,7 +60,7 @@ pub fn build_operator_primer(self_name: &str, location: &str) -> String {
          {memory}\n\
          Message with backmux_msg. If blocked, tell :user which operation failed and what access it needs. If chat is unavailable, explain in your reply. Assign work with backmux_delegate.\n\
          For a shared terminal use backmux_view. The user grants access with /view on and revokes it with /view off.\n\
-         Shell: backmux open [--name N] [--cwd DIR] -- <cmd...> opens a visible pane. Use backmux help <topic> for open | panes | swap | layout | peek | send | acp | secret | messaging | remote.",
+         Shell: backmux open [--name N] [--cwd DIR] -- <cmd...> opens a visible pane. Use backmux help <topic> for open | panes | swap | layout | screenshot | send | acp | secret | messaging | remote.",
         memory = super::system_prompt::MEMORY,
     )
 }

@@ -96,7 +96,7 @@ To look for the last alternate screen, request `"last_alt":true` in the capture 
 
 For native commands, request `cli.VERB` from `backmux_describe`. Pass each argument separately, for example `{"target":"backmux","args":["logs","editor","--tail","20"]}`. Native help includes interactive and privileged forms. A command may require a terminal or additional access.
 
-For upstream tools, use `{"target":"server/tool","arguments":{}}`. An upstream tool named `peek` keeps its server prefix.
+For upstream tools, use `{"target":"server/tool","arguments":{}}`. An upstream tool named `screenshot` keeps its server prefix.
 
 ### Reuse a result
 
@@ -127,10 +127,10 @@ For pagination, follow the reply's `next` instructions. Check `done` and `failed
 | Group | Operations and effects |
 | --- | --- |
 | `process` | Use `process.create` to retain a launch record or `process.launch` to start a program. Modes are `pty`, `pipe`, `job` and `service`. Use `process.exec` at an idle managed shell prompt. |
-| `tui` | Read with `peek`, send ordered events with `send`, wait with `wait`, combine them with `step`, or change dimensions with `resize`. |
+| `tui` | Read with `screenshot`, send ordered events with `send`, wait with `wait`, combine them with `step`, or change dimensions with `resize`. |
 | `workspace` | Select a handle from `terminal.list`. Inspect `zone.list` and `pane.list`. Move, swap, focus, lock, zoom or detach panes. Use `viewer.open` for interactive output. |
 | `layout` | Save one zone, inspect saved members with `layout.show`, load, rename or remove the layout. Loading can start programs. |
-| `records` | Inspect records and runs, protect retained data, export files, search logs or read a frame with `recording.peek`. |
+| `records` | Inspect records and runs, protect retained data, export files, search logs or read a frame with `recording.screenshot`. |
 | `agents` | Start an ACP broker, attach as controller, inspect options, prompt, steer, cancel, review events or changes, and release control. |
 | `remote` | Register a machine command, check connectivity, manage links, install a harness or start sign-in. The user completes sign-in. |
 | `tasks` | [Select a project task](scripting.md#work-on-a-shared-project-task), link a session or wait for events with `task.activity`. Check `access.self` for the participant. |

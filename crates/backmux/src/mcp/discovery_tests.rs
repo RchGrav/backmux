@@ -9,7 +9,7 @@ use crate::vault::mask::SecretMasker;
 fn backmux_call_allows_standard_control_commands_and_blocks_interactive_ones() {
     let cfg = crate::api::Config {
         verbs: [
-            "list", "peek", "run", "detach", "send", "end", "stop", "models", "provider",
+            "list", "screenshot", "run", "detach", "send", "end", "stop", "models", "provider",
             "bmux", "config", "acp", "shell", "attach", "secret", "connect",
         ]
         .into_iter()
@@ -18,8 +18,8 @@ fn backmux_call_allows_standard_control_commands_and_blocks_interactive_ones() {
         ..Default::default()
     };
     let allowed = [
-        vec!["peek", "pane1"],
-        vec!["peek", "--mux", "--image", "-"],
+        vec!["screenshot", "pane1"],
+        vec!["screenshot", "--mux", "--image", "-"],
         vec!["send", "pane1", "hello"],
         vec!["send", "--mux", "--mouse", "click,1,2"],
         vec!["run", "sh", "-c", "id"],

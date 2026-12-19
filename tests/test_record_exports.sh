@@ -34,7 +34,7 @@ PYTEST
   "$BACKMUX_TEST_BIN" wait replay --match 'Run 2/2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send replay -k End || return 1
   "$BACKMUX_TEST_BIN" wait replay --match 'Second run' --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek replay > "$TEST_ROOT/second.frame" || return 1
+  "$BACKMUX_TEST_BIN" screenshot replay > "$TEST_ROOT/second.frame" || return 1
   if grep -q 'Editor run' "$TEST_ROOT/second.frame"; then return 1; fi
   "$BACKMUX_TEST_BIN" send replay q || return 1
   "$BACKMUX_TEST_BIN" wait replay --exit --timeout 5000 >/dev/null || return 1
@@ -64,10 +64,10 @@ SH
   PATH="$dest:$PATH" start_term term holder 96 23 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Record Manager' --timeout 5000 >/dev/null || return 1
-  out_has '1 recorded run' "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  out_has '1 recorded run' "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # the Keep Running cell: off for a terminal; Space turns it on, then off
   "$BACKMUX_TEST_BIN" send term -k Right -k Right -k Right -k Right || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is on: purge all leaves the process running.' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term ' ' && "$BACKMUX_TEST_BIN" wait term --match 'Keep Running is off: purge all ends the process.' --timeout 5000 >/dev/null || return 1
   # editor has only a log and a recording left: its row is on Ended
@@ -75,7 +75,7 @@ SH
   "$BACKMUX_TEST_BIN" send term /editor -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait term --match '2 recorded runs' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term ',' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Run 2/2' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Run 2/2' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term '[' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Run 1/2' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send term x && "$BACKMUX_TEST_BIN" wait term --match 'Clip Selection' --timeout 5000 >/dev/null || return 1

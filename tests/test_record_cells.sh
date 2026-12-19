@@ -31,7 +31,7 @@ test_recording_overwritten_wide_glyph() {
 }
 
 # Stacked combining characters: a cell keeps all eight here (up to 30),
-# where it kept two before. The live peek (HSNAP3 over the socket), the
+# where it kept two before. The live screenshot (HSNAP3 over the socket), the
 # saved screen of the ended process (an HSNAP3 file), and the recording
 # (libth's cell text) all show every one, in order.
 test_stacked_combining_characters() {
@@ -44,19 +44,19 @@ test_stacked_combining_characters() {
   ' >/dev/null || return 1
   local i
   for i in $(seq 1 40); do
-    "$BACKMUX_TEST_BIN" peek stacked 2>/dev/null | grep -qF "$want" && break
+    "$BACKMUX_TEST_BIN" screenshot stacked 2>/dev/null | grep -qF "$want" && break
     sleep 0.1
   done
-  "$BACKMUX_TEST_BIN" peek stacked | grep -qF "$want" || {
+  "$BACKMUX_TEST_BIN" screenshot stacked | grep -qF "$want" || {
     echo "the live screen lost combining characters:" >&2
-    "$BACKMUX_TEST_BIN" peek stacked | od -c | head >&2
+    "$BACKMUX_TEST_BIN" screenshot stacked | od -c | head >&2
     return 1
   }
   "$BACKMUX_TEST_BIN" wait stacked --timeout 8000 >/dev/null 2>&1 || true
   name_ended_soon stacked || return 1
-  "$BACKMUX_TEST_BIN" peek stacked | grep -qF "$want" || {
+  "$BACKMUX_TEST_BIN" screenshot stacked | grep -qF "$want" || {
     echo "the saved screen lost combining characters:" >&2
-    "$BACKMUX_TEST_BIN" peek stacked 2>&1 | od -c | head >&2
+    "$BACKMUX_TEST_BIN" screenshot stacked 2>&1 | od -c | head >&2
     return 1
   }
   local f t
@@ -137,14 +137,14 @@ test_pane_playback_shows_a_beat_across_the_beat() {
     "$BACKMUX_TEST_BIN" send "$name-view" -k Home $(printf -- '-k Right %.0s' $(seq 1 16)) || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠸' --timeout 20000 >/dev/null || {
       echo "$mode: playback did not show the spinner's fourth step" >&2
-      "$BACKMUX_TEST_BIN" peek "$name-view" >&2
+      "$BACKMUX_TEST_BIN" screenshot "$name-view" >&2
       return 1
     }
     "$BACKMUX_TEST_BIN" send "$name-view" ' ' || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
-    "$BACKMUX_TEST_BIN" peek "$name-view" | grep -q 'steps ⠸' || {
+    "$BACKMUX_TEST_BIN" screenshot "$name-view" | grep -q 'steps ⠸' || {
       echo "$mode: pausing changed the selected step" >&2
-      "$BACKMUX_TEST_BIN" peek "$name-view" >&2
+      "$BACKMUX_TEST_BIN" screenshot "$name-view" >&2
       return 1
     }
     "$BACKMUX_TEST_BIN" end "$name-view" "$name" >/dev/null 2>&1 || true
@@ -271,7 +271,7 @@ test_recording_follows_every_scroll() {
   ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait scrolls --timeout 8000 >/dev/null 2>&1 || true
   name_ended_soon scrolls || return 1
-  "$BACKMUX_TEST_BIN" peek scrolls | sed 's/ *$//' >"$TEST_ROOT/scrolls.live" || return 1
+  "$BACKMUX_TEST_BIN" screenshot scrolls | sed 's/ *$//' >"$TEST_ROOT/scrolls.live" || return 1
   grep -qx 'end' "$TEST_ROOT/scrolls.live" || { echo "the terminal did not end on its last line" >&2; cat "$TEST_ROOT/scrolls.live" >&2; return 1; }
   "$BACKMUX_TEST_BIN" manager export scrolls html "$page" >/dev/null || return 1
   python3 tests/html_screens.py "$page" last >"$TEST_ROOT/scrolls.recorded" || return 1
@@ -296,7 +296,7 @@ os.write(1, b"\033[5;1Habc\033[1;1Hx\033[3;1H" + b"\r".join(bytes([c]) for c in 
   "$BACKMUX_TEST_BIN" wait ordered-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send ordered-view ' ' || return 1
   "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek ordered-view | grep -q '^ab *$' || return 1
+  "$BACKMUX_TEST_BIN" screenshot ordered-view | grep -q '^ab *$' || return 1
   "$BACKMUX_TEST_BIN" send ordered-view q || return 1
   "$BACKMUX_TEST_BIN" manager export ordered html "$page" || return 1
   node - "$page" "$LIBTH_WEB" <<'JS'
@@ -348,7 +348,7 @@ JS
   "$BACKMUX_TEST_BIN" wait line-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send line-view ' ' || return 1
   "$BACKMUX_TEST_BIN" wait line-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" peek line-view | grep -q '^ab *$' || return 1
+  "$BACKMUX_TEST_BIN" screenshot line-view | grep -q '^ab *$' || return 1
   "$BACKMUX_TEST_BIN" send line-view q
 }
 
@@ -370,9 +370,9 @@ PY
   "$b" send promptapp 'python3 ~/scroll-prompt.py' --enter || return 1
   "$b" wait promptview --regex '^PROMPT-HERE' --timeout 5000 || return 1
   "$b" send promptview --mouse scroll-up,5,5 || return 1
-  "$b" wait promptview --regex '^HISTORY00' --timeout 5000 || { "$b" peek promptview; return 1; }
-  if out_has '^PROMPT-HERE' "$b" peek promptview; then
-    "$b" peek promptview
+  "$b" wait promptview --regex '^HISTORY00' --timeout 5000 || { "$b" screenshot promptview; return 1; }
+  if out_has '^PROMPT-HERE' "$b" screenshot promptview; then
+    "$b" screenshot promptview
     return 1
   fi
   "$b" send promptview --mouse scroll-down,5,5 || return 1
@@ -409,11 +409,11 @@ PY
   "$b" wait mixview --regex '^LINE02' --timeout 5000 || return 1
   echo next >"$HOME/step"
   "$b" wait mixapp --regex '^CHANGED' --timeout 5000 || return 1
-  "$b" wait mixview --regex '^LATEST' --timeout 3000 || { "$b" peek mixview; return 1; }
-  out_has '^CHANGED' "$b" peek mixview && return 1
+  "$b" wait mixview --regex '^LATEST' --timeout 3000 || { "$b" screenshot mixview; return 1; }
+  out_has '^CHANGED' "$b" screenshot mixview && return 1
   echo next >"$HOME/step"
-  "$b" wait mixview --regex '^UPDATED' --timeout 3000 || { "$b" peek mixview; return 1; }
-  "$b" peek mixview | awk '/^LINE02/{a=NR} /^EVICTED/{b=NR} /^LATEST/{c=NR} /^UPDATED/{d=NR}
+  "$b" wait mixview --regex '^UPDATED' --timeout 3000 || { "$b" screenshot mixview; return 1; }
+  "$b" screenshot mixview | awk '/^LINE02/{a=NR} /^EVICTED/{b=NR} /^LATEST/{c=NR} /^UPDATED/{d=NR}
       END {exit !(a && b==a+3 && c==a+6 && d==a+8)}' || return 1
   "$b" send mixview -k End || return 1
   "$b" wait mixview --regex '^NEXTROW' --timeout 5000 || return 1
@@ -461,17 +461,17 @@ PY
   "$b" -dt --size 80 18 --name paintview -- "$BACKMUX_TEST_REAL_BIN" shell --name paintapp bash --norc </dev/null >/dev/null || return 1
   "$b" wait paintview --match paintapp --timeout 5000 || return 1
   "$b" send paintapp 'python3 ~/redraw.py' --enter || return 1
-  "$b" wait paintview --regex '^LINE059' --timeout 5000 || { "$b" peek paintview; return 1; }
+  "$b" wait paintview --regex '^LINE059' --timeout 5000 || { "$b" screenshot paintview; return 1; }
   for i in 60 61 62 63; do
     echo next >"$HOME/step"
     "$b" wait paintapp --regex "^LINE0$i" --timeout 5000 || return 1
     if [ "$i" = 60 ]; then
       "$b" wait paintview --regex '^LINE060' --timeout 5000 || return 1
       "$b" send paintview --mouse scroll-up,5,5 || return 1
-      "$b" wait paintview --regex '^LINE041' --timeout 3000 || { "$b" peek paintview; return 1; }
+      "$b" wait paintview --regex '^LINE041' --timeout 3000 || { "$b" screenshot paintview; return 1; }
     fi
-    "$b" wait paintview --regex "^LINE0$((i-3))" --timeout 3000 || { "$b" peek paintview; return 1; }
-    "$b" peek paintview | awk '/^LINE041/{a=NR} /^LINE044/{b=NR} END {exit !(a && b==a+3)}' || return 1
+    "$b" wait paintview --regex "^LINE0$((i-3))" --timeout 3000 || { "$b" screenshot paintview; return 1; }
+    "$b" screenshot paintview | awk '/^LINE041/{a=NR} /^LINE044/{b=NR} END {exit !(a && b==a+3)}' || return 1
   done
   echo next >"$HOME/step"
   "$b" wait paintapp --regex '^RESUMED' --timeout 5000 || return 1

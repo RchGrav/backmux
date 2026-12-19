@@ -55,7 +55,7 @@ with Path(store, "logs", broker + ".acp.1").open("w") as log:
 PY
 expect() {
     "$bm" wait host --match "$1" --timeout 6000 >/dev/null || {
-        "$bm" peek host --ruler >&2
+        "$bm" screenshot host --ruler >&2
         exit 1
     }
 }
@@ -70,7 +70,7 @@ send -k Tab -k Enter
 expect '▸ …'
 expect 'review.rs'
 # Drag the visible handle beyond the default width, then verify the saved size.
-read -r x y < <("$bm" peek host | python3 -c '
+read -r x y < <("$bm" screenshot host | python3 -c '
 import sys
 for y, row in enumerate(sys.stdin):
     if "◢" in row:

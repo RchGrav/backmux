@@ -50,7 +50,7 @@ fail() {
 
 # expect PANE TEXT: waits for TEXT on PANE's screen.
 expect() {
-  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" peek "$1")"
+  "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null || fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 "$BM" config set wizard skipped >/dev/null || fail "config set wizard failed"
@@ -72,7 +72,7 @@ expect ui-b 'idle · read-only'
 # the permission box with both options.
 "$BM" send ui-a 'tools' --enter || fail "send tools failed"
 expect ui-a 'Permission request'
-screen="$("$BM" peek ui-a)"
+screen="$("$BM" screenshot ui-a)"
 grep -q '✓ Read README.md  README.md:1' <<<"$screen" || fail "tool line missing: $screen"
 grep -q '# Fake project' <<<"$screen" || fail "folded output missing: $screen"
 grep -q '☑ Read the README' <<<"$screen" || fail "plan entry 1 missing: $screen"
@@ -85,19 +85,19 @@ grep -q 'waiting for you (1) · controller' <<<"$screen" || fail "status missing
 
 # 3. The watching pane waits for the controller and shows no box.
 expect ui-b "waiting for tester's interface · read-only"
-"$BM" peek ui-b | grep -q 'Permission request' && fail "watching pane shows a box: $("$BM" peek ui-b)"
+"$BM" screenshot ui-b | grep -q 'Permission request' && fail "watching pane shows a box: $("$BM" screenshot ui-b)"
 
 # 4. Input keeps focus: plain 'x', '2', and Esc do NOT answer; Alt+2 rejects; the turn ends.
 "$BM" send ui-a --text 'x2' || fail "send x2 failed"
 "$BM" send ui-a -k Escape || fail "send Esc failed"
 "$BM" wait ui-a --idle 250 --timeout 2000 >/dev/null || true
 [ ! -s "$ANSWERS" ] || fail "plain text or Esc answered the permission: $(cat "$ANSWERS")"
-screen="$("$BM" peek ui-a)"
+screen="$("$BM" screenshot ui-a)"
 grep -q '^> x2' <<<"$screen" || fail "input did not keep focus while box was open: $screen"
 "$BM" send ui-a --text $'\0332' || fail "send Alt+2 failed"
 expect ui-a 'idle · controller'
 grep -q '"optionId": "reject-once"' "$ANSWERS" || fail "the agent got no reject: $(cat "$ANSWERS" 2>/dev/null)"
-screen="$("$BM" peek ui-a)"
+screen="$("$BM" screenshot ui-a)"
 grep -q '✗ Run Remove the build folder' <<<"$screen" || fail "failed tool line missing: $screen"
 grep -q 'Permission for Remove the build folder' <<<"$screen" && fail "redundant permission line printed: $screen"
 grep -q '☑ Remove the build folder' <<<"$screen" || fail "printed plan missing: $screen"
@@ -134,7 +134,7 @@ expect ui-preview 'idle · controller'
 
 "$BM" send ui-preview work --enter
 expect ui-preview '☑ Run tests'
-screen="$("$BM" peek ui-preview)"
+screen="$("$BM" screenshot ui-preview)"
 for line in 'Final work.' 'Result ✓ Passed' 'Compiling library' 'Subagent · Reviewer · idle'; do
   grep -Fq "$line" <<<"$screen" || fail "Missing '$line' in the preview session. $screen"
 done

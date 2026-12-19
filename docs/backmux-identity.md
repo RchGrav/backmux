@@ -62,7 +62,7 @@ the recorded exit code, or `-1` when the process ended without one.
 | List processes | `list` shows running and unknown-state processes in the selected scope; `list all` includes stopped records. |
 | Inspect a record | `info NAME` shows readable details and environment variable names; `inspect NAME` prints the JSON record, including recorded values. |
 | Read output | `logs NAME` reads captured output; `tail NAME` follows new output from a running process. |
-| Inspect a screen | `peek NAME`, `peek NAME --json`, `peek NAME --image FILE` |
+| Inspect a screen | `screenshot NAME`, `screenshot NAME --json`, `screenshot NAME --image FILE` |
 | Provide input | `send NAME` supports text, keys, paste, and mouse events; `msg NAME TEXT` delivers a message. |
 | Wait for a result | `wait NAME` waits for exit; screen conditions include `--match`, `--regex`, and `--idle`. |
 | Resize a terminal | `resize NAME COLS ROWS` |
@@ -72,7 +72,7 @@ the recorded exit code, or `-1` when the process ended without one.
 
 Only one interactive client attaches to a process at a time. A new attach
 replaces the previous client without stopping the program. Independent
-`peek`, `send`, and other control requests remain available while attached.
+`screenshot`, `send`, and other control requests remain available while attached.
 A pipe-input process also has a broker and can be attached; a plain server
 has logs but no screen or input console.
 

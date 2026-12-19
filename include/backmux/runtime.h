@@ -175,7 +175,7 @@ int backmux_cmd_view_action(const struct backmux_invocation *inv,
 
 /* The screen verbs (src/runtime/screen_cmds.c): argv holds the target and
  * the verb's own flags. */
-int backmux_cmd_peek_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
+int backmux_cmd_screenshot_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                          const struct backmux_store *system_store, int argc, char **argv);
 int backmux_cmd_send_action(const struct backmux_invocation *inv, const struct backmux_store *user_store,
                          const struct backmux_store *system_store, int argc, char **argv);
@@ -202,9 +202,9 @@ bool backmux_inbox_target(const struct backmux_store *store, const char **word);
  * Returns -1, having said why, when AS is not one of them or several are
  * found without it. */
 int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN]);
-#define BACKMUX_PEEK_USAGE \
-    "usage: backmux peek <target> [--text | --ruler | --json] [--last-alt]\n" \
-    "       backmux peek --mux [--text | --ruler]\n" \
+#define BACKMUX_SCREENSHOT_USAGE \
+    "usage: backmux screenshot <target> [--text | --ruler | --json] [--last-alt]\n" \
+    "       backmux screenshot --mux [--text | --ruler]\n" \
     "       Image options: [--image FILE] [--scale N] [--no-ruler] [--no-footer]\n" \
     "                      [--no-cursor-ring] [--no-mouse-marker]"
 

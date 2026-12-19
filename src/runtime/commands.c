@@ -136,7 +136,7 @@ static enum run_state after_attach(const struct backmux_invocation *inv, const s
     if (program_ended(state)) watch_record(store, r, 3000, exit_stamped, NULL);
     /* The terminal stays as the attach left it: the screen from before the
      * attach, or inline, what the program wrote. The program's saved last
-     * screen is not printed over it; backmux peek and backmux logs show it.
+     * screen is not printed over it; backmux screenshot and backmux logs show it.
      * Output that no attach showed is printed from the log. */
     if (closed && unseen) (void)backmux_print_run_log(r);
     if (state == STATE_RUNNING && closed)

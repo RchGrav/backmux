@@ -14,7 +14,7 @@
 #include <ctype.h>
 #include "screen_saved.h"
 
-/* The screen verbs: backmux peek / send / wait / resize. Each resolves one process,
+/* The screen verbs: backmux screenshot / send / wait / resize. Each resolves one process,
  * then talks to its console broker over the control protocol. An ended process's
  * last screen is read from <id>.screen beside its log. */
 
@@ -128,7 +128,7 @@ static int control(const struct screen_target *t, const char *req, size_t len, u
             }
             if (st == STATE_RUNNING)
                 fprintf(stderr, "backmux: %s closed its terminal, so its console takes no more requests "
-                                "(the program is still running; backmux peek shows its last screen)\n", t->label);
+                                "(the program is still running; backmux screenshot shows its last screen)\n", t->label);
             else
                 fprintf(stderr, "backmux: %s has ended\n", t->label);
             return WAIT_EXIT_ENDED;
@@ -204,7 +204,7 @@ static int load_snapshot(const struct screen_target *t, struct backmux_snapshot 
         struct backmux_snapshot alt;
         if (backmux_saved_frame(&t->target.store, &t->r, true, &alt) == 0) {
             backmux_snapshot_free(&alt);
-            fprintf(stderr, "backmux: note: view %s's saved alternate-screen frame with backmux peek %s --last-alt\n",
+            fprintf(stderr, "backmux: note: view %s's saved alternate-screen frame with backmux screenshot %s --last-alt\n",
                     t->label, t->label);
         }
         return 0;
@@ -291,8 +291,8 @@ static char **split_eq_flags(int argc, char **argv, int *out_argc, const char *c
     return out;
 }
 
-static const char *const peek_value_flags[] = {"--image", "-o", "--scale", NULL};
-static const char *const peek_optional_flags[] = {NULL};
+static const char *const screenshot_value_flags[] = {"--image", "-o", "--scale", NULL};
+static const char *const screenshot_optional_flags[] = {NULL};
 static const char *const send_value_flags[] = {"-k", "--key", "--keys", "--text", "--paste", "--mouse",
                                                "--wait", "--timeout", NULL};
 static const char *const send_optional_flags[] = {NULL};
@@ -301,11 +301,11 @@ static const char *const wait_optional_flags[] = {"--idle", NULL};
 static const char *const msg_value_flags[] = {"--timeout", "--as", NULL};
 static const char *const msg_optional_flags[] = {"--received", NULL};
 
-/* ---- peek ----------------------------------------------------------------- */
+/* ---- screenshot ----------------------------------------------------------------- */
 
-static const char peek_usage[] = BACKMUX_PEEK_USAGE "\n";
+static const char screenshot_usage[] = BACKMUX_SCREENSHOT_USAGE "\n";
 
-static int peek_action_impl(const struct backmux_invocation *inv,
+static int screenshot_action_impl(const struct backmux_invocation *inv,
                          const struct backmux_store *user_store,
                          const struct backmux_store *system_store,
                          int argc,
@@ -341,16 +341,16 @@ static int peek_action_impl(const struct backmux_invocation *inv,
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             return BACKMUX_RC_SHOW_HELP;
         } else if (a[0] == '-' && a[1]) {
-            fprintf(stderr, "backmux: error: unknown flag '%s'\n%s", a, peek_usage);
+            fprintf(stderr, "backmux: error: unknown flag '%s'\n%s", a, screenshot_usage);
             return 1;
         } else if (!token) token = a;
         else {
-            fputs(peek_usage, stderr);
+            fputs(screenshot_usage, stderr);
             return 1;
         }
     }
     if (mux ? (token || json || last_alt) : !token) {
-        fputs(peek_usage, stderr);
+        fputs(screenshot_usage, stderr);
         return 1;
     }
     struct screen_target t = {0};
@@ -360,7 +360,7 @@ static int peek_action_impl(const struct backmux_invocation *inv,
         rc = backmux_mux_snapshot(user_store, &snap);
         if (rc) return rc;
     } else {
-        rc = open_screen_target(inv, user_store, system_store, "peek", token, &t);
+        rc = open_screen_target(inv, user_store, system_store, "screenshot", token, &t);
         if (rc != 0) return rc;
         rc = load_snapshot(&t, &snap, last_alt);
         if (rc != 0) {
@@ -551,7 +551,7 @@ static int send_action_impl(const struct backmux_invocation *inv,
     if (!t.r.has_console) {
         rc = no_screen(&t);
     } else if (state_ended(t.st)) {
-        fprintf(stderr, "backmux: %s has ended - see 'backmux peek %s'\n", t.label, t.label);
+        fprintf(stderr, "backmux: %s has ended - see 'backmux screenshot %s'\n", t.label, t.label);
         rc = WAIT_EXIT_ENDED;
     } else {
         unsigned char *reply = NULL;
@@ -1063,7 +1063,7 @@ out:
         return rc;                                                                           \
     }
 
-SCREEN_VERB_ENTRY(peek)
+SCREEN_VERB_ENTRY(screenshot)
 SCREEN_VERB_ENTRY(send)
 SCREEN_VERB_ENTRY(wait)
 SCREEN_VERB_ENTRY(msg)

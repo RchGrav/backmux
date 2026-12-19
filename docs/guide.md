@@ -23,7 +23,7 @@ command help; `?` inside a navigation or layout mode shows its controls.
 
 The inspection workflow is:
 
-1. Read the screen with `peek`, optionally using `--ruler`, `--json`, or
+1. Read the screen with `screenshot`, optionally using `--ruler`, `--json`, or
    `--image FILE`.
 2. Send text, keys, paste, or mouse input with `send`.
 3. Use `wait` for a screen condition, output idle interval, or process exit.
@@ -46,7 +46,7 @@ backmux lets a plain shell script launch it, drive it with keys and mouse,
 assert on the screen, and fail with a screenshot — in CI, on Linux and macOS.
 
 **Agents can supervise agents.** Run several harnesses under backmux and they can
-check on each other with `backmux peek` and coordinate with `backmux msg`. Every message's
+check on each other with `backmux screenshot` and coordinate with `backmux msg`. Every message's
 header identifies the sender and reply command. A lead agent can start workers, watch
 their screens, and get their reports back — through the existing screen and messaging commands.
 
@@ -80,10 +80,10 @@ the mouse pointer:
 backmux detach --size 80 24 --name ed -- vi -u NONE -n \
   -c 'set nonumber mouse=a' "$demo_dir/hello.c"
 backmux wait ed --idle
-backmux peek ed --ruler
+backmux screenshot ed --ruler
 backmux send ed --mouse click,25,4
 backmux send ed ciw agents -k Escape :w --enter --wait 300
-backmux peek ed --ruler
+backmux screenshot ed --ruler
 ```
 
 Vim reports the mouse only with `mouse` set, so the launch command sets it.
@@ -92,7 +92,7 @@ Vim builds. Coordinates are zero-based: column 25, row 4. Inspect the screen
 before choosing coordinates for a different layout. When a program has mouse
 reporting off, `backmux send --mouse` delivers nothing and exits 9.
 
-`backmux peek --ruler` prints the screen with coordinates, for selecting input positions. Before the edit, the first rows are:
+`backmux screenshot --ruler` prints the screen with coordinates, for selecting input positions. Before the edit, the first rows are:
 
 ```text
    0         1         2         3         4         5         6         7
@@ -105,7 +105,7 @@ reporting off, `backmux send --mouse` delivers nothing and exits 9.
  5|    for (int i = 0; i < 3; i++)
 ```
 
-`backmux peek --json` includes whether the process is still running and its exit
+`backmux screenshot --json` includes whether the process is still running and its exit
 code, cursor position and visibility, window title,
 alternate screen, mouse tracking mode, bracketed paste, cursor-key mode, an
 output counter, how long the screen has been idle, whether the size came from
@@ -150,7 +150,7 @@ starts, not a lock, and a size outside 1-1000 is refused before anything runs.
 
 ## Screenshots agents can read
 
-`backmux peek <process> --image screen.png` renders the live screen to a PNG with
+`backmux screenshot <process> --image screen.png` renders the live screen to a PNG with
 true colors, bold/underline/inverse, box drawing, Braille, and supported
 wide and combining characters. Embedded font subsets include characters
 from CJK, Hebrew, Arabic, Indic, Thai, and other scripts, plus anti-aliased
@@ -168,7 +168,7 @@ include:
 
 *Illustrative renderer screenshots from an earlier revision.*
 
-![backmux peek --image of a 60x8 screen: bold, underline, inverse and true color; CJK, Hebrew, Arabic and Thai; emoji; box drawing and Braille.](images/unicode-render.png)
+![backmux screenshot --image of a 60x8 screen: bold, underline, inverse and true color; CJK, Hebrew, Arabic and Thai; emoji; box drawing and Braille.](images/unicode-render.png)
 
 Hebrew and Arabic are drawn in stored cell order, which is what `send` and
 `--mouse` coordinates address. Each cell is drawn on its own, so Arabic letters
@@ -177,9 +177,9 @@ are not joined, and an emoji skin-tone modifier shows as a cell of its own.
 ![A whiptail checklist driven by backmux send, its cursor marked in red on the rulers.](images/whiptail-form.png)
 
 `--scale N`, `--no-ruler`, and `--no-footer` adjust it. After a program exits,
-`backmux peek` still shows its **last screen** for inspection after exit.
+`backmux screenshot` still shows its **last screen** for inspection after exit.
 Full-screen programs (vim, less, htop) draw on the alternate screen and switch
-back on exit; `backmux peek --last-alt` shows the last frame they displayed.
+back on exit; `backmux screenshot --last-alt` shows the last frame they displayed.
 
 ## Send keys, paste text, and use the mouse
 
@@ -247,7 +247,7 @@ assigning work:
 ```sh
 backmux detach --name worker -- claude
 backmux wait worker --idle
-backmux peek worker
+backmux screenshot worker
 backmux msg worker "Review the current diff. Report findings with backmux msg lead."
 ```
 
@@ -329,7 +329,7 @@ A message addressed to `work` itself is typed into the shell.
 Press **Ctrl-Space c** again while chat has focus to hide it. Drag the title
 bar to move it, drag the lower-right corner to resize it, or click the close
 control. **Ctrl-S** asks the agent to inspect the app on screen.
-Use `backmux peek --mux` to include visible chat in a terminal capture.
+Use `backmux screenshot --mux` to include visible chat in a terminal capture.
 A capture of an individual pane excludes the chat overlay.
 
 Use **Ctrl-Space r** to open the Record Manager and attach another running
@@ -349,12 +349,12 @@ Paste this into your agent's instruction file (`CLAUDE.md`, `AGENTS.md`,
 To run, inspect, or test anything interactive (editors, TUIs, REPLs, installers,
 other agents), never run it directly — run it under backmux:
 - Start: `backmux detach --name NAME -- CMD ARGS...`
-- Look: `backmux peek NAME` (text) · `backmux peek NAME --ruler` (coordinates) ·
-  `backmux peek NAME --image /tmp/NAME.png` (screenshot, then read the image)
+- Look: `backmux screenshot NAME` (text) · `backmux screenshot NAME --ruler` (coordinates) ·
+  `backmux screenshot NAME --image /tmp/NAME.png` (screenshot, then read the image)
 - Type: `backmux send NAME "text" -k Enter` · keys: Enter Tab Escape Up Down
   Left Right PageUp F1-F24, C-c, M-x · `--paste TEXT` · `--mouse click,COL,ROW`
   · curses apps (htop, ...): send `-k Escape` in a `send` of its own
-- Wait (no sleep), and always before you peek: `backmux wait NAME --match "text"` ·
+- Wait (no sleep), and always before you screenshot: `backmux wait NAME --match "text"` ·
   `--idle` · `backmux send NAME ... --wait 300`
 - Finish: `backmux end NAME` · exit code: `backmux wait NAME`
 - Talk to another agent: `backmux msg NAME "..."`. Inside a process, your name is
@@ -378,7 +378,7 @@ trap 'backmux end ui >/dev/null 2>&1; backmux delete ui >/dev/null 2>&1' EXIT
 backmux detach --name ui -- ./my-tui --demo
 backmux wait ui --match "Main menu" --timeout 10000
 backmux send ui -k Down -k Down -k Enter --wait 300
-backmux wait ui --match "Settings saved" || { backmux peek ui --image failure.png; backmux end ui; exit 1; }
+backmux wait ui --match "Settings saved" || { backmux screenshot ui --image failure.png; backmux end ui; exit 1; }
 backmux send ui q            # the TUI's own quit key
 test "$(backmux wait ui)" = 0
 ```
@@ -442,7 +442,7 @@ backmux delete checks
 ```
 
 `make test` here is your project's test command. Neither `-d` nor `-dw`
-creates a terminal, so use logs instead of `peek`, and `end` instead of
+creates a terminal, so use logs instead of `screenshot`, and `end` instead of
 sending keystrokes. `backmux attach` picks up processes placed on
 a PTY (`backmux CMD`, `-it`, `-dt`) and processes placed with `-i`, because those
 have a console broker. Each managed process has its own session and process group. Backmux
@@ -455,12 +455,12 @@ the process to that user's store instead, including with `--system`; see
 
 ## Choose the right view
 
-Use `peek` for the screen the terminal app currently presents. Text is useful
+Use `screenshot` for the screen the terminal app currently presents. Text is useful
 for reading and assertions; JSON adds cursor position and terminal state;
 PNG preserves colors and provides coordinate rulers for visual inspection.
 Use `logs` for the output history, including output that has scrolled away.
 
-An attached user and an agent using `peek` and `send` operate the same
+An attached user and an agent using `screenshot` and `send` operate the same
 program. `attach` provides an interactive view; it does not copy the app
 into a second session. A new attach replaces the previous interactive
 client; independent screen and input commands remain available.
@@ -472,7 +472,7 @@ output, and exit status without a central daemon. The broker owns the
 program's pseudo-terminal, appends every output byte to the process's log, and
 feeds the same bytes to a headless terminal — vendored
 [libvterm](../third_party/libvterm/) — to maintain the modeled terminal screen.
-`peek`, `send`, `wait`, `resize`, and `msg` talk to the broker over the
+`screenshot`, `send`, `wait`, `resize`, and `msg` talk to the broker over the
 process's private Unix socket (peer credentials checked), or over private
 FIFOs where a sandbox denies Unix sockets. When the program
 exits, the broker saves its final screen beside the log. The attach-client compositor draws panes and chat over those screens when
@@ -520,7 +520,7 @@ ask for your password.
 
 **Does it work in sandboxes that block Unix sockets?** Yes. Where
 `socket(AF_UNIX)` is denied, each process's
-console runs over FIFOs instead, automatically, for `peek`, `send`, `wait`, `resize`, `msg`, and `attach`.
+console runs over FIFOs instead, automatically, for `screenshot`, `send`, `wait`, `resize`, `msg`, and `attach`.
 `BACKMUX_CONSOLE_TRANSPORT=fifo` forces that mode anywhere. Details:
 [docs/console.md](console.md#where-unix-sockets-are-denied).
 

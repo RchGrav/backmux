@@ -62,7 +62,7 @@ fail() {
 
 expect() {
   "$BM" wait "$1" --match "$2" --timeout 8000 >/dev/null \
-    || fail "$1 never showed '$2': $("$BM" peek "$1")"
+    || fail "$1 never showed '$2': $("$BM" screenshot "$1")"
 }
 
 # Detect current platform key matching Rust Platform::current().
@@ -171,7 +171,7 @@ expect ui-reg 'Cleared default-agent'
 
 "$BM" send ui-reg '/agent' --enter || fail "send /agent failed"
 expect ui-reg 'Available to install'
-screen="$("$BM" peek ui-reg)"
+screen="$("$BM" screenshot ui-reg)"
 grep -q 'Installed' <<<"$screen" || fail "picker missing Installed group: $screen"
 grep -q 'Slow Demo' <<<"$screen" || fail "picker missing Slow Demo: $screen"
 grep -q 'Registry Demo' <<<"$screen" || fail "picker missing Registry Demo: $screen"
@@ -182,7 +182,7 @@ fi
 # Move to reg-demo (2nd item), press Enter -> confirmation prompt (no sha256).
 "$BM" send ui-reg -k Down -k Enter || fail "select reg-demo failed"
 expect ui-reg 'no digest in the registry'
-screen="$("$BM" peek ui-reg)"
+screen="$("$BM" screenshot ui-reg)"
 grep -q 'local file' <<<"$screen" || fail "confirm prompt missing host/source: $screen"
 grep -q 'Command:' <<<"$screen" || fail "confirm prompt missing command: $screen"
 # Cancel once with 'n'.
@@ -337,7 +337,7 @@ EOF
 expect ui-agy 'idle · no agent'
 "$BM" send ui-agy '/agent' --enter || fail "send /agent (agy) failed"
 expect ui-agy 'Google Antigravity'
-screen="$("$BM" peek ui-agy)"
+screen="$("$BM" screenshot ui-agy)"
 grep -q 'Google Antigravity  *installed' <<<"$screen" \
   || fail "local agy was not detected as installed: $screen"
 if grep -q 'antigravity-acp' <<<"$screen"; then

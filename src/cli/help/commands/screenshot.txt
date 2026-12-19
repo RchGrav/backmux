@@ -1,7 +1,7 @@
-usage: backmux peek <target> [--json] [--ruler] [--last-alt]
+usage: backmux screenshot <target> [--json] [--ruler] [--last-alt]
                  [--image <file> [--no-ruler] [--cursor-ring] [--scale <n>]
                                [--no-footer] [--no-mouse-marker] [--text]]
-       backmux peek --mux [--image <file>] [--ruler]
+       backmux screenshot --mux [--image <file>] [--ruler]
 
 Read a process or terminal
 

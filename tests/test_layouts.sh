@@ -13,7 +13,7 @@ layout_row_shows() {
   "$BACKMUX_TEST_BIN" send "$1" -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait "$1" --match 'Record Manager' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send "$1" "/${3:-work}" -k Enter -k S-Tab -k S-Tab || return 1
-  "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek "$1" >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait "$1" --match "$2" --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot "$1" >&2; return 1; }
   [ -z "${4:-}" ] || return 0
   # one Esc clears the filter and the next closes; sent together they would
   # arrive as one sequence
@@ -100,7 +100,7 @@ test_layouts_one_zone_by_name() {
   layout_row_shows term 'Zone 1: work  ' || { echo "the zone is shown changed right after it was loaded" >&2; return 1; }
   # the prefix then s saves the zone over its layout: fresh1 now with its ID, saved
   "$BACKMUX_TEST_BIN" send term -k C-Space -k s || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'saved layout' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'saved layout' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   fresh=$("$BACKMUX_TEST_BIN" inspect --format '{{.Id}}' fresh1) || return 1
   grep -q "^pane 2B fresh1 $fresh\$" "$f" && ! grep -q '^record ' "$f" && grep -q '"saved": true' "$(record_path "$fresh")" || { echo "s did not save the zone over work" >&2; cat "$f" >&2; return 1; }
   printf '# Backmux layout 4\nview 0 0\n' >"$HOME/.config/backmux/layouts/old" && actor_chown "$HOME/.config/backmux/layouts/old" || return 1
@@ -201,7 +201,7 @@ test_layouts_autoload() {
   for i in $(seq 1 80); do mux_slots | grep -q . || break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm2 -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell2 /bin/sh </dev/null >/dev/null || return 1
   for i in $(seq 1 80); do mux_slots | grep -q 'fresh2' && mux_slots | grep -q myshell2 && break; sleep 0.1; done
-  mux_slots | grep -Eq '^11A:a1 11B:fresh2 ' || { echo "the first terminal did not load zone 1's layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" peek sterm2 >&2; return 1; }
+  mux_slots | grep -Eq '^11A:a1 11B:fresh2 ' || { echo "the first terminal did not load zone 1's layout: $(mux_slots)" >&2; "$BACKMUX_TEST_BIN" screenshot sterm2 >&2; return 1; }
   # a later terminal starts its own shell and loads nothing
   count=$("$BACKMUX_TEST_BIN" ps -q | wc -l)
   "$BACKMUX_TEST_BIN" -dt --size 120 30 --name sterm3 -- "$BACKMUX_TEST_REAL_BIN" shell --name myshell3 /bin/sh </dev/null >/dev/null || return 1
@@ -245,9 +245,9 @@ test_layouts_delete_key() {
   "$BACKMUX_TEST_BIN" layout save gone1 >/dev/null 2>&1 && "$BACKMUX_TEST_BIN" layout save gone2 >/dev/null 2>&1 || return 1
   layout_row_shows term 'gone1' gone1 open || return 1
   "$BACKMUX_TEST_BIN" send term -k d || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Press d or Delete again to delete layout gone1' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Press d or Delete again to delete layout gone1' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Delete || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Deleted layout gone1' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Deleted layout gone1' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   [ ! -e "$d/gone1" ] && [ -e "$d/gone2" ] || { echo "d then Delete did not delete only gone1" >&2; ls "$d" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   wait_gone term 'filter gone1' || return 1

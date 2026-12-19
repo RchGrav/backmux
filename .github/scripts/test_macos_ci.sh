@@ -61,7 +61,7 @@ run_native_smoke() {
   rm -rf "$tmp"
 }
 
-# The screen verbs on a TTY process: -dt, wait --match, send, peek text and PNG,
+# The screen verbs on a TTY process: -dt, wait --match, send, screenshot text and PNG,
 # the saved final screen, and docker-wait exit codes.
 run_screen_smoke() {
   local tmp home h
@@ -75,9 +75,9 @@ run_screen_smoke() {
   h send scr hello --enter --wait 300 --timeout 10000 >/dev/null 2>&1 || true
   h wait scr --timeout 10000 >"$tmp/code" || fail "screen smoke: exit wait failed"
   [ "$(cat "$tmp/code")" = 3 ] || fail "screen smoke: exit code $(cat "$tmp/code"), want 3"
-  h peek scr >"$tmp/screen" || fail "screen smoke: peek of the ended process failed"
+  h screenshot scr >"$tmp/screen" || fail "screen smoke: screenshot of the ended process failed"
   grep -qx 'got:hello' "$tmp/screen" || { cat "$tmp/screen" >&2; fail "screen smoke: typed line missing"; }
-  h peek scr --image "$tmp/scr.png" || fail "screen smoke: peek --image failed"
+  h screenshot scr --image "$tmp/scr.png" || fail "screen smoke: screenshot --image failed"
   head -c 8 "$tmp/scr.png" | od -An -c | grep -q 'P   N   G' || fail "screen smoke: image is not a PNG"
   rm -rf "$tmp"
 }

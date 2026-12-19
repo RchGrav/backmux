@@ -19,7 +19,7 @@ calls = [
     {"id": 5, "method": "tools/call", "params": {"name": "wait", "arguments": {"argv": ["mcp1", "--match", "from-mcp", "--timeout", "5000"]}}},
     {"id": 6, "method": "tools/call", "params": {"name": "wait", "arguments": {"argv": ["mcp1", "--match", "NEVER-THERE"], "timeout_ms": 500}}},
     {"id": 7, "method": "tools/call", "params": {"name": "attach", "arguments": {"argv": ["mcp1"]}}},
-    {"id": 8, "method": "tools/call", "params": {"name": "peek", "arguments": {"argv": ["no-such-process"]}}},
+    {"id": 8, "method": "tools/call", "params": {"name": "screenshot", "arguments": {"argv": ["no-such-process"]}}},
     {"id": 9, "method": "no/such/method"},
     {"id": 10, "method": "tools/call", "params": {"name": "msg", "arguments": {"argv": ["mcp1", "stale-client"]}}},
     {"id": 11, "method": "tools/call", "params": {"name": "msg", "arguments": {"argv": ["--as", "mcp1", "mcp1", "stale-client"]}}},
@@ -37,18 +37,18 @@ for i in (10, 11):
     assert error['message'] in answers[1]['result']['instructions']
 print('answers', len(answers))
 print('server', answers[1]['result']['serverInfo']['name'])
-print('tools', all(n in names for n in ('ps', 'peek', 'help')), any(n in names for n in ('attach', 'shell', 'interface', 'manager', 'top', 'mcp', 'acp', 'secret')))
+print('tools', all(n in names for n in ('ps', 'screenshot', 'help')), any(n in names for n in ('attach', 'shell', 'interface', 'manager', 'top', 'mcp', 'acp', 'secret')))
 print('ps', 'mcp1' in text_of(3), answers[3]['result']['isError'])
 print('send', answers[4]['result']['isError'])
 print('wait', answers[5]['result']['isError'])
 print('timeout', answers[6]['result']['isError'], 'stopped after 500 ms' in text_of(6))
 print('attach', answers[7]['error']['code'])
-print('peek', answers[8]['result']['isError'], 'exit code' in text_of(8))
+print('screenshot', answers[8]['result']['isError'], 'exit code' in text_of(8))
 print('method', answers[9]['error']['code'])
 PY
 ) || { echo "the MCP client failed: $out" >&2; return 1; }
   for want in 'answers 11' 'server backmux' 'tools True False' 'ps True False' 'send False' 'wait False' \
-              'timeout True True' 'attach -32602' 'peek True True' 'method -32601'; do
+              'timeout True True' 'attach -32602' 'screenshot True True' 'method -32601'; do
     grep -qx "$want" <<<"$out" || { echo "backmux mcp: no \"$want\" in: $out" >&2; return 1; }
   done
   "$BACKMUX_TEST_BIN" kill mcp1 >/dev/null 2>&1 || true
@@ -287,12 +287,12 @@ test_mcp_terminal() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_terminal.py"
 }
 
-test_mcp_peek() {
-  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_peek.py"
+test_mcp_screenshot() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_screenshot.py"
 }
 
 register_mcp_tests() {
-  run_test "Agent captures show the cursor and mouse over the original cells" test_mcp_peek
+  run_test "Agent captures show the cursor and mouse over the original cells" test_mcp_screenshot
   run_test "Local log reads and follows retain process identity and separate output streams" test_mcp_logs
   run_test "Outside sender inbox reads and monitors preserve message boundaries and cancellation" test_mcp_inbox
   run_test "Saved upstream registrations and broker discovery report their separate lifetimes" test_mcp_upstreams

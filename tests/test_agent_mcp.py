@@ -97,7 +97,7 @@ def exercise(home):
         expect("idle · no agent")
         send("/mcp")
         expect("shared purpose")
-        assert "hidden-tag" not in run("peek", "pane")
+        assert "hidden-tag" not in run("screenshot", "pane")
         send("/mcp mode fast brokered")
         expect("fast is brokered")
         send("/mcp mode fast direct")
@@ -111,7 +111,7 @@ def exercise(home):
         ]:
             send(f'/agent {name} -- python3 "{agent}" --test-modes{flags}')
             expect(banner)
-            assert "already in use" not in run("peek", "pane")
+            assert "already in use" not in run("screenshot", "pane")
             send(f"mcp-call {name} " + json.dumps(request))
             expect(done)
             assert "shared-pong" in (home / name).read_text()

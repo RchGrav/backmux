@@ -57,14 +57,14 @@ fail() {
 
 expect() {
   "$BM" wait "$1" --match "$2" --timeout "${3:-10000}" >/dev/null \
-    || fail "$1 never showed '$2':"$'\n'"$("$BM" peek "$1")"
+    || fail "$1 never showed '$2':"$'\n'"$("$BM" screenshot "$1")"
 }
 
 SNAP_FILE="$TMP/last_snap.txt"
 
 snap() {
   local pane="$1" name="$2"
-  "$BM" peek "$pane" >"$SNAP_FILE"
+  "$BM" screenshot "$pane" >"$SNAP_FILE"
   if [ -n "$CAPTURE_DIR" ]; then
     mkdir -p "$CAPTURE_DIR"
     cp "$SNAP_FILE" "$CAPTURE_DIR/${name}.txt"
@@ -129,7 +129,7 @@ PY
   # Visual Up moves up one wrapped visual row (not history) so typing inserts there.
   "$BM" send "$pane" -k Up --text 'UPPER_MARK ' || fail "send Up in wrapped input ($tag) failed"
   "$BM" wait "$pane" --idle 250 --timeout 2000 >/dev/null || true
-  screen="$("$BM" peek "$pane")"
+  screen="$("$BM" screenshot "$pane")"
   grep -q 'UPPER_MARK' <<<"$screen" || fail "($tag) visual Up edit missing: $screen"
   grep -q 'END_WRAP_VISIBLE' <<<"$screen" || fail "($tag) visual Up jumped to history instead of visual line: $screen"
 
@@ -216,14 +216,14 @@ PY
   grep -q 'click' "$SNAP_FILE" && fail "($tag) hint still advertises click:\n$(cat "$SNAP_FILE")"
   grep -q '^> /li' "$SNAP_FILE" || fail "($tag) input text '/li' not visible while permission open:\n$(cat "$SNAP_FILE")"
   # Verify no mouse capture is enabled.
-  "$BM" peek "$pane" --json | grep -Eq '"mouse":[[:space:]]*"none"' \
-    || fail "($tag) mouse capture was enabled: $("$BM" peek "$pane" --json)"
+  "$BM" screenshot "$pane" --json | grep -Eq '"mouse":[[:space:]]*"none"' \
+    || fail "($tag) mouse capture was enabled: $("$BM" screenshot "$pane" --json)"
 
   # Typing plain digits and pressing Esc go to input / do NOT answer permission!
   "$BM" send "$pane" --text ' 2' -k Escape || fail "send ' 2' + Esc ($tag) failed"
   "$BM" wait "$pane" --idle 250 --timeout 2000 >/dev/null || true
   [ ! -s "$answers" ] || fail "($tag) plain digit or Esc answered permission: $(cat "$answers")"
-  "$BM" peek "$pane" | grep -q '^> /li 2' || fail "($tag) typing during permission did not reach input"
+  "$BM" screenshot "$pane" | grep -q '^> /li 2' || fail "($tag) typing during permission did not reach input"
 
   # Alt+2 chooses option 2 (Reject) while keeping input text intact (U2: no separate Permission line)!
   "$BM" send "$pane" --text $'\0332' || fail "send Alt+2 ($tag) failed"
@@ -256,7 +256,7 @@ PY
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
   "$BM" send "$pane" -k Escape || fail "send Esc to close Ctrl-O ($tag) failed"
   "$BM" wait "$pane" --idle 250 --timeout 2000 >/dev/null || true
-  "$BM" peek "$pane" | grep -q 'Detailed transcript' && fail "($tag) U1 Ctrl-O stayed open after Esc"
+  "$BM" screenshot "$pane" | grep -q 'Detailed transcript' && fail "($tag) U1 Ctrl-O stayed open after Esc"
 
   # --- Item 2 & 2b: Long agent message (never capped) + watcher replay tail ---
   "$BM" send "$pane" 'long' --enter || fail "send long ($tag) failed"

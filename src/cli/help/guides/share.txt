@@ -45,6 +45,6 @@ JOIN AN APP YOUR AGENT STARTED
     backmux attach app
 
   Ctrl-Space ] detaches and leaves it running. A new attach replaces the
-  previous client; peek, send, and resize keep working while attached.
+  previous client; screenshot, send, and resize keep working while attached.
 
 Next: backmux help panes. Details: backmux help attach, msg, recall.

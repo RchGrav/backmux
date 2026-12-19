@@ -140,7 +140,7 @@ impl<'a> Runner<'a> {
         if let Some(pid) = self.terminal_pid {
             cmd.env("BACKMUX_MCP_TERMINAL_PID", pid.to_string());
         }
-        if args[0] == "peek" {
+        if args[0] == "screenshot" {
             cmd.env("BACKMUX_MCP_PEEK", "1");
         }
         if self.exec_result {
@@ -250,7 +250,7 @@ impl<'a> Runner<'a> {
         } else {
             (None, out.as_slice())
         };
-        let png = (self.frame || args.first().is_some_and(|v| v == "peek"))
+        let png = (self.frame || args.first().is_some_and(|v| v == "screenshot"))
             && out.starts_with(b"\x89PNG\r\n\x1a\n");
         Ok(Output {
             metadata,

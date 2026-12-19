@@ -13,7 +13,7 @@ test_end_a_pane() {
   wait_slots "11A:ena " || return 1
   "$b" send term -k C-Space -k k || return 1
   "$b" wait term --match 'Do you want to terminate running' --timeout 5000 || return 1
-  "$b" peek term | grep -q 'cat\.' || return 1
+  "$b" screenshot term | grep -q 'cat\.' || return 1
   "$b" send term --text $'\033[200~pasted\r\n\033[201~' || return 1
   "$b" send term -k Esc || return 1
   wait_gone term 'Terminate' || return 1
@@ -43,31 +43,31 @@ test_lead_key_commands_and_cancel() {
   start_term term kp 80 24 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space || return 1
-  "$BACKMUX_TEST_BIN" wait kp --match '^@' --timeout 5000 >/dev/null || { echo "the prefix twice did not send one" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait kp --match '^@' --timeout 5000 >/dev/null || { echo "the prefix twice did not send one" >&2; "$BACKMUX_TEST_BIN" screenshot kp >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space --text k || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Terminate' --timeout 5000 || return 1
   "$BACKMUX_TEST_BIN" send term -k Esc || return 1
   wait_gone term Terminate || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space --text j --text y || return 1
-  "$BACKMUX_TEST_BIN" wait kp --match '^@y' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait kp --match '^@y' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot kp >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-Space --text v || return 1
   "$BACKMUX_TEST_BIN" wait kp --match '^@y^V' --timeout 5000 || return 1
-  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'j'; then echo "a cancelled key reached the program" >&2; "$BACKMUX_TEST_BIN" peek kp >&2; return 1; fi
-  if "$BACKMUX_TEST_BIN" peek kp | grep -q '\^@\^@'; then echo "the prefix twice sent two" >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot kp | grep -q 'j'; then echo "a cancelled key reached the program" >&2; "$BACKMUX_TEST_BIN" screenshot kp >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot kp | grep -q '\^@\^@'; then echo "the prefix twice sent two" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term -k C-Space --text '?' || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || { echo "the prefix then ? showed no keys" >&2; "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'Keys after Ctrl-Space' --timeout 5000 >/dev/null || { echo "the prefix then ? showed no keys" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   for label in 'Switch process in pane' 'Toggle the zoom bar' 'Show Help Screen' 'Playback Controls' 'Second press sends Ctrl-Space'; do
-    out_has "$label" "$BACKMUX_TEST_BIN" peek term || { "$BACKMUX_TEST_BIN" peek term >&2; return 1; }
+    out_has "$label" "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   done
-  if "$BACKMUX_TEST_BIN" peek term | grep -q 'Ctrl-P'; then echo "the keys name Ctrl-P" >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot term | grep -q 'Ctrl-P'; then echo "the keys name Ctrl-P" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term --text z || return 1
   wait_gone term 'Keys after Ctrl-Space' || return 1
   # back to plain attach: the compositor's mouse reporting is off again, so
   # no movement is typed into the program
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
-  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" peek term --json || { echo "mouse reporting left on after the keys went" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" peek kp | grep -q 'z'; then echo "the key that put the keys away reached the program" >&2; return 1; fi
+  out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" screenshot term --json || { echo "mouse reporting left on after the keys went" >&2; return 1; }
+  if "$BACKMUX_TEST_BIN" screenshot kp | grep -q 'z'; then echo "the key that put the keys away reached the program" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term --text w || return 1
-  "$BACKMUX_TEST_BIN" wait kp --match 'w' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" peek kp >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait kp --match 'w' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot kp >&2; return 1; }
   "$BACKMUX_TEST_BIN" end kp >/dev/null 2>&1 || true
 }
