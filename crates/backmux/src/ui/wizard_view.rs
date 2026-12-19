@@ -91,7 +91,7 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
                 if !selectable.iter().any(|a| a.installed && same_harness_or_id(&a.id, h.name))
                     && !installed_names.iter().any(|n| n.eq_ignore_ascii_case(h.name))
                 {
-                    installed_names.push(h.name.to_string());
+                    installed_names.push(crate::acp::harnesses::harness_label(h.name).to_string());
                 }
             }
             let installed_refs: Vec<&str> = installed_names.iter().map(String::as_str).collect();
@@ -156,7 +156,7 @@ pub fn wizard_lines(w: &Wizard) -> (Vec<Line<'static>>, Option<(usize, usize)>) 
             if a.agents {
                 lines.push(row(
                     "Default agent",
-                    a.default_agent.as_deref().unwrap_or("none (start idle)").to_string(),
+                    a.default_agent.as_deref().map(crate::acp::harnesses::harness_label).unwrap_or("none (start idle)").to_string(),
                 ));
             }
             lines.push(row("Chat name", a.chat_name.clone()));
@@ -359,7 +359,7 @@ mod tests {
         let step1 = text(&wizard_lines(&w).0);
         assert!(step1.contains("Installed        Google Antigravity"), "{step1}");
         assert!(step1.contains("Available        2 more in /agent"), "{step1}");
-        assert!(!step1.contains("Claude Agent"), "must not show full available wall: {step1}");
+        assert!(!step1.contains("Claude Code"), "must not show full available wall: {step1}");
         w.handle_key(WizardKey::Enter);
         w.handle_key(WizardKey::Enter);
         assert_eq!(w.step(), Step::DefaultAgent);
@@ -369,7 +369,7 @@ mod tests {
         assert!(t.contains("Step 3 of 6"), "{t}");
         assert!(t.contains("Google Antigravity (installed)"));
         assert!(t.contains("None (start idle)"));
-        assert!(t.contains("Claude Agent (available)"));
+        assert!(t.contains("Claude Code (available)"));
         assert!(t.contains("plain-id (available)"));
         for k in [
             WizardKey::Enter,
@@ -382,6 +382,6 @@ mod tests {
         assert_eq!(w.step(), Step::Summary);
         assert_eq!(w.answers().default_agent.as_deref(), Some("antigravity-acp"));
         let sum = text(&wizard_lines(&w).0);
-        assert!(sum.contains("Default agent    antigravity-acp"));
+        assert!(sum.contains("Default agent    Google Antigravity"));
     }
 }

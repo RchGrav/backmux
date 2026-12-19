@@ -103,7 +103,8 @@ static void draw_jump(struct mux *m) {
         const struct comp_style *st = k == m->pick_sel ? &ST_SEL : &ST_BOX;
         char line[ALIAS_MAX_LEN + 128], at[16];
         mux_pane_where(m, p, at, sizeof(at));
-        const char *harness = mux_pane_harness(p);
+        char harness[AGENT_NAME_MAX];
+        bm_agent_display_name(mux_pane_harness(p), BM_SHORT_HARNESS_NAME, harness, sizeof(harness));
         snprintf(line, sizeof(line), " %-9s %-*s %-10s", at, w - 26 > 4 ? w - 26 : 4, p->name,
                  *harness ? harness : p->program);
         comp_fill(m->comp, y + 2 + k, x + 1, w - 2, st);

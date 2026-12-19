@@ -44,7 +44,7 @@ impl AgentStatus {
     // Keep the remote machine, provider and context visible before adding
     // optional settings. Never split a setting's label from its value.
     fn fit(&self, width: usize) -> String {
-        let harness = label(&self.harness);
+        let mut harness = label(crate::acp::harnesses::harness_label(&self.harness));
         let provider = self
             .provider
             .as_deref()
@@ -52,7 +52,11 @@ impl AgentStatus {
             .filter(|s| !s.is_empty());
         let model = self.model.as_deref().map(label).filter(|s| !s.is_empty());
         let machine = self.machine.as_deref().map(label).filter(|s| !s.is_empty());
-        let min = display_width(&harness) + provider.as_deref().map_or(0, |s| 3 + display_width(s));
+        let provider_width = provider.as_deref().map_or(0, |s| 3 + display_width(s));
+        if display_width(&harness) + provider_width > width {
+            harness = label(crate::acp::harnesses::compact_harness_label(&self.harness));
+        }
+        let min = display_width(&harness) + provider_width;
         let mut tail = String::new();
         if let Some(host) = machine {
             if min + 3 + display_width(&host) <= width {
@@ -338,7 +342,7 @@ mod tests {
         );
         assert_eq!(
             s.right_text(),
-            "claude · opus · thinking: high · mode: Plan · speed: fast · pi"
+            "Claude Code · opus · thinking: high · mode: Plan · speed: fast · pi"
         );
         let named = StatusState {
             session: SessionState::Running { controlling: false },
@@ -361,7 +365,7 @@ mod tests {
             named.left_text(),
             "running · read-only · policy: strict"
         );
-        assert_eq!(named.right_text(), "codex · thinking: low");
+        assert_eq!(named.right_text(), "Codex · thinking: low");
         assert_eq!(
             named.left_line(22).to_string(),
             "running · read-only"
@@ -407,11 +411,13 @@ mod tests {
             assert!(!fit.ends_with(':') && !fit.ends_with('·'), "{fit}");
         }
         assert_eq!(
-            agent.fit(53),
-            "claude-acp · Offline · claude-haiku-5-5 · 52% context"
+            agent.fit(54),
+            "Claude Code · Offline · claude-haiku-5-5 · 52% context"
         );
-        assert_eq!(agent.fit(34), "claude-acp · Offline · 52% context");
-        assert_eq!(agent.fit(32), "claude-acp · Offline · 52% ctx");
+        assert_eq!(agent.fit(35), "Claude Code · Offline · 52% context");
+        assert_eq!(agent.fit(32), "Claude Code · Offline · 52% ctx");
         assert_eq!(agent.fit(12), "Offline");
+        let agent = AgentStatus { harness: "antigravity-acp".into(), ..agent };
+        assert_eq!(agent.fit(21), "Antigravity · Offline");
     }
 }

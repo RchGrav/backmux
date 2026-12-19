@@ -434,7 +434,7 @@ impl AgentPane {
             crate::bmux::profiles::ConnectionMode::Direct => {
                 let mut entries = vec![TranscriptEntry::Dim(format!(
                     "Starting {} · {} · Direct (harness login)…",
-                    profile.name, profile.harness
+                    profile.name, crate::acp::harnesses::harness_label(&profile.harness)
                 ))];
                 let mut args = Vec::new();
                 if let Some(policy) = profile.policy {
@@ -464,7 +464,7 @@ impl AgentPane {
                 }
                 let mut entries = vec![TranscriptEntry::Dim(format!(
                     "Starting {} · {} · {}…",
-                    profile.name, profile.harness, profile.connection.summary()
+                    profile.name, crate::acp::harnesses::harness_label(&profile.harness), profile.connection.summary()
                 ))];
                 entries.extend(self.launch_broker(&profile.harness, &route.command(), profile.policy.as_deref()));
                 entries

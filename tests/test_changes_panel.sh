@@ -41,7 +41,7 @@ from pathlib import Path
 
 store, path = sys.argv[1:]
 broker = "123456abcdef"
-record = dict(id=broker, name="demo", argv=["backmux", "acp", "_serve", "--cwd", str(Path.cwd()), "--", "demo"])
+record = dict(id=broker, name="demo", argv=["backmux", "acp", "_serve", "--agent", "codex-acp", "--cwd", str(Path.cwd()), "--", "demo"])
 Path(store, broker + ".json").write_text(json.dumps(record))
 with Path(store, "logs", broker + ".acp.1").open("w") as log:
     for i, word in enumerate(["first", "second", "failed"]):
@@ -66,7 +66,10 @@ send() { "$bm" send host "$@"; }
 expect starter
 send -k C-Space A
 expect 'Changes (1)'
-send -k Tab -k Enter
+send -k Tab
+expect 'Codex'
+send -k Enter
+expect 'Changes · demo via Codex'
 expect '▸ …'
 expect 'review.rs'
 # Drag the visible handle beyond the default width, then verify the saved size.

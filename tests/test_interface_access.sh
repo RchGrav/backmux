@@ -69,7 +69,7 @@ serve_args() {
 
 open_ui() {
   (cd "$WORK" && "$BM" detach --name "$1" --size 90 30 -- "$BM" interface >/dev/null) || fail "detach $1 failed"
-  expect "$1" 'Google Antigravity · ACP connected' 20000
+  expect "$1" 'Agent via Google Antigravity · Connected' 20000
 }
 
 close_ui() {
@@ -85,7 +85,7 @@ for size in '80 24' '120 40'; do
   read -r cols rows <<<"$size"
   pane="prefix-$cols"
   (cd "$WORK" && "$BM" detach --name "$pane" --size "$cols" "$rows" -e BACKMUX_PREFIX_KEY=Ctrl-Space -- "$BM" interface >/dev/null)
-  expect "$pane" 'Google Antigravity · ACP connected' 20000
+  expect "$pane" 'Agent via Google Antigravity · Connected' 20000
   "$BM" send "$pane" --paste 'first prompt' --enter
   expect "$pane" 'Fake reply to first prompt.' 20000
   close_ui "$pane"
@@ -101,7 +101,7 @@ close_ui acc-def
 
 # 3. Explicit --policy system works and runs tool calls without prompting.
 (cd "$WORK" && "$BM" detach --name acc-sys --size 90 30 -- "$BM" interface >/dev/null) || fail "detach acc-sys failed"
-expect acc-sys 'Google Antigravity · ACP connected' 20000
+expect acc-sys 'Agent via Google Antigravity · Connected' 20000
 "$BM" send acc-sys '/agent --policy system agy' --enter >/dev/null
 expect acc-sys 'policy: system' 20000
 case "$(serve_args)" in *'--policy system'*) ;; *) fail "system role not passed: $(serve_args)" ;; esac

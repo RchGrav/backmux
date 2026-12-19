@@ -58,18 +58,9 @@ pub(super) struct AgentForm {
     pub catalog_error: Option<String>,
 }
 
-const FALLBACK_HARNESSES: &[(&str, &str)] = &[
-    ("claude-acp", "Claude Code"),
-    ("codex-acp", "Codex"),
-    ("opencode", "OpenCode"),
-    ("gemini", "Gemini CLI"),
-    ("goose", "Goose"),
-    ("kilo", "Kilo"),
-    ("qwen-code", "Qwen Code"),
-    ("pi-acp", "Pi"),
-    ("fast-agent", "fast-agent"),
-    ("cline", "Cline"),
-    ("amp-acp", "Amp"),
+const FALLBACK_HARNESSES: &[&str] = &[
+    "claude-acp", "codex-acp", "opencode", "gemini", "goose", "kilo",
+    "qwen-code", "pi-acp", "fast-agent", "cline", "amp-acp",
 ];
 
 pub(super) fn load_harnesses(store: &Path) -> Vec<HarnessChoice> {
@@ -96,10 +87,10 @@ pub(super) fn load_harnesses(store: &Path) -> Vec<HarnessChoice> {
         }
     }
     if out.is_empty() {
-        for &(id, name) in FALLBACK_HARNESSES {
+        for &id in FALLBACK_HARNESSES {
             out.push(HarnessChoice {
                 id: id.into(),
-                display_name: name.into(),
+                display_name: crate::acp::harnesses::harness_label(id).into(),
                 status: "registry".into(),
                 proxy_verified: harness::verified_proxy(id),
                 summary: harness::proxy_summary(id),
@@ -173,7 +164,7 @@ impl AgentForm {
                     0,
                     HarnessChoice {
                         id: profile.harness.clone(),
-                        display_name: profile.harness.clone(),
+                        display_name: crate::acp::harnesses::harness_label(&profile.harness).into(),
                         status: "custom".into(),
                         proxy_verified: harness::verified_proxy(&profile.harness),
                         summary: harness::proxy_summary(&profile.harness),

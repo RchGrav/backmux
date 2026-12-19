@@ -234,7 +234,7 @@ impl CommandMenu {
                             slash_name: format!("{pfx}{}", cmd.name),
                             description: cmd.description.clone(),
                             usage: cmd.usage.clone(),
-                            source_label: cmd.harness.clone(),
+                            source_label: crate::acp::harnesses::harness_label(&cmd.harness).into(),
                             requires_args: false,
                             is_harness: true,
                         },
@@ -397,7 +397,7 @@ mod tests {
         ]);
         menu.sync_from_input(&["/help".to_string()]);
         assert_eq!(menu.items().len(), 2);
-        assert!(menu.items()[1].is_harness && menu.items()[1].source_label == "claude");
+        assert!(menu.items()[1].is_harness && menu.items()[1].source_label == "Claude Code");
         assert!(!menu.items()[0].is_harness && menu.items()[0].source_label == "Backmux");
 
         menu.sync_from_input(&["/he".to_string()]);

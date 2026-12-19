@@ -456,7 +456,11 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 
 ## 8. Sign-in and agent install
 
-**ACP connected** means the adapter opened a session. An account report can
+**Agent via Codex** identifies the harness providing the agent. The agent has
+its own name for chat and session selection. Backmux keeps the registry ID
+(`codex-acp`) for launch requests and saved settings.
+
+**Connected** means the adapter opened a session. An account report can
 be stale. The first prompt can still fail if a login expired. When an agent
 started here rejects a prompt for authentication, the controlling interface
 opens sign-in for the local direct connection. Remote agents and proxy routes

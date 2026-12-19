@@ -6286,10 +6286,10 @@ test_chat_is_the_persons() {
   [ -n "$me" ] || return 1
   # Type in the recipient list to filter it. Enter opens the conversation.
   "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --regex 'rcv +codex' --timeout 5000 >/dev/null || { echo "the agent is not listed with its harness" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --regex 'rcv +Codex' --timeout 5000 >/dev/null || { echo "the agent is not listed with its harness" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" screenshot term | grep -q '  other'; then echo "a program that is no agent is listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term --text rcv -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'chat -> rcv · codex' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'chat -> rcv · Codex' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term 'with header' --enter || return 1
   "$BACKMUX_TEST_BIN" wait rcv --regex "^typed:\\[msg from $me to rcv; reply: backmux msg --as rcv $me \"\\.\\.\\.\"\\] with header\$" --timeout 5000 >/dev/null ||
     { echo "the message did not arrive behind its header" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }

@@ -36,19 +36,8 @@ impl AgentsPanel {
             .current_harness()
             .map(|h| {
                 let tag = if h.proxy_verified { "Provider" } else { "Agent only" };
-                let full = format!("{} ({}) · {tag}", h.display_name, h.id);
-                if 15 + full.chars().count() <= body_cols {
-                    full
-                } else {
-                    let short = format!("{} · {tag}", h.display_name);
-                    let max_val = body_cols.saturating_sub(15).max(12);
-                    if short.chars().count() <= max_val {
-                        short
-                    } else {
-                        let keep = max_val.saturating_sub(tag.len() + 3).max(4);
-                        format!("{} · {tag}", pad(&h.display_name, keep).trim_end())
-                    }
-                }
+                let keep = body_cols.saturating_sub(15 + tag.len() + 3).max(4);
+                format!("{} · {tag}", pad(&h.display_name, keep).trim_end())
             })
             .unwrap_or_else(|| "(none)".into());
         let conn_label = match (&form.missing_provider, form.current_provider()) {
@@ -254,22 +243,13 @@ impl AgentsPanel {
             let role = if pos == sel { CellRole::Selected } else { CellRole::Normal };
             let mark = if pos == sel { "▸" } else { " " };
             let cap = if h.proxy_verified { "Provider  " } else { "Agent only" };
-            let line = if w >= 66 {
-                format!(
-                    "{mark} {}{cap}  {}{}",
-                    pad(&h.display_name, 20),
-                    pad(&h.status, 14),
-                    pad(&h.id, w.saturating_sub(49).max(10))
-                )
-            } else {
-                let name_w = 16.min(w.saturating_sub(24).max(10));
-                let stat_w = w.saturating_sub(name_w + 15).max(8);
-                format!(
-                    "{mark} {}{cap} {}",
-                    pad(&h.display_name, name_w),
-                    pad(&h.status, stat_w)
-                )
-            };
+            let name_w = 30.min(w.saturating_sub(28).max(10));
+            let stat_w = w.saturating_sub(name_w + 15);
+            let line = format!(
+                "{mark} {} {cap} {}",
+                pad(&h.display_name, name_w),
+                pad(&h.status, stat_w)
+            );
             rows.push(plain(role, line));
         }
         while rows.len() + 2 < body_rows {

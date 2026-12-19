@@ -49,27 +49,44 @@ global_is() { test "$("$bm" config get default-agent)" = "$1"; }
 "$bm" detach --name host --size 120 40 -- "$bm" shell --name starter /bin/sh
 expect starter
 send -k C-Space A
-expect 'Global agent antigravity-acp'
+expect 'Global agent Google Antigravity'
+check_labels() {
+    local screen
+    screen="$("$bm" screenshot host --text)"
+    if grep -q -- '-acp' <<<"$screen"; then
+        printf 'Registry ID in agent display:\n%s\n' "$screen" >&2
+        exit 1
+    fi
+}
+check_labels
+global_is antigravity-acp
 # Move Agents, click the exposed shell, then move the pointer back over
 # the panel. Only a click should return the keyboard to Agents.
 send --mouse press,20,4 --mouse drag,28,7 --mouse release,28,7
 send --mouse click,4,2 --mouse move,30,12
 send 'echo focus-$((40+2))' -k Enter
 expect 'focus-42'
-expect 'Global agent antigravity-acp'
+expect 'Global agent Google Antigravity'
 send --mouse click,28,7 -k Escape
 send -k C-Space /
 expect 'idle · controller'
-send -k C-Space w
+expect 'Agent via Google Antigravity · Connected'
+check_labels
+send -k C-Space c
+expect 'Select recipient'
+"$bm" wait host --regex '[a-z_]+ +Agent via Antigra' --timeout 6000 >/dev/null
+check_labels
+send -k Escape -k C-Space w
 expect 'Window Panel'
 # The seven-column program strip shows the harness of the attached broker.
-expect 'antigr…'
+expect 'Antigr…'
 send -k Escape
 send -k C-Space A
-expect 'Global agent antigravity-acp'
+expect 'Global agent Google Antigravity'
 send e
 expect 'Save profile from'
 expect 'Launch policy   default'
+check_labels
 # Keep a partially edited profile while the shell has the keyboard.
 send -k Enter -k C-u review
 send --mouse click,4,2 'echo draft-$((40+3))' -k Enter
@@ -78,7 +95,7 @@ send --mouse click,28,7 er -k Enter s
 expect "Saved profile 'reviewer'"
 global_is antigravity-acp
 send g
-expect 'reviewer is now the global agent (previously antigravity-acp)'
+expect 'reviewer is now the global agent (previously Google Antigravity)'
 global_is profile:reviewer
 send -k Down g
 expect '[x] Start automatically'

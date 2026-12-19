@@ -221,7 +221,7 @@ pub(super) fn apply_completed_save(
             let summary = if a.agents {
                 format!(
                     "Setup saved: agent features on, default agent {}, chat name {}, start {}.",
-                    a.default_agent.as_deref().unwrap_or("none"),
+                    a.default_agent.as_deref().map(crate::acp::harnesses::harness_label).unwrap_or("none"),
                     a.chat_name,
                     a.start.value()
                 )

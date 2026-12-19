@@ -42,7 +42,7 @@ link_chat_steps() {
   wait_screen pcws '1 new' || { link_chat_said; return 1; }
   link_wait_file "$(ls "$(link_store_here)"/chat-*.log)" "$(printf OLD-WORDS | od -An -tx1 | tr -d ' \n')" || return 1
   link_wait_file "$(link_store_here)/there.list" " agentp gemini " || return 1
-  wait_screen pcws 'agentp@there  gemini' || return 1
+  wait_screen pcws 'agentp@there  Gemini CLI' || return 1
   if "$BACKMUX_TEST_BIN" screenshot pcws | grep 'agentp@there' | grep -q ' new'; then echo "history from there shows as new" >&2; "$BACKMUX_TEST_BIN" screenshot pcws >&2; return 1; fi
   # chat here, on the agent there, with text not sent yet
   "$BACKMUX_TEST_BIN" send pcws --text agentp -k Enter || return 1
@@ -112,7 +112,7 @@ link_acp_steps() {
   "$BACKMUX_TEST_BIN" detach --size 120 32 --name desk -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait desk --match 'Keyboard shortcuts' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send desk -k C-Space c || return 1
-  "$BACKMUX_TEST_BIN" wait desk --regex 'reviewer@there +ACP' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait desk --regex 'reviewer@there +Agent' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send desk reviewer --enter || return 1
   "$BACKMUX_TEST_BIN" wait desk --match 'chat -> reviewer@there' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send desk "from-chat" --enter || return 1

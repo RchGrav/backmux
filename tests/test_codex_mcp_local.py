@@ -119,7 +119,7 @@ args = ["mcp","--broker"]
     try:
         expect("idle · no agent")
         send("/agent codex -- " + str(wrapper))
-        expect("Codex · ACP connected")
+        expect("Agent via Codex · Connected")
         send("/mode workspace-write")
         expect("Workspace access")
         send("Report available tools")

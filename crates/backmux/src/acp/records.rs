@@ -59,6 +59,7 @@ impl FolderSession {
             self.first_prompt.as_deref().unwrap_or(""),
             self.record_name.as_deref().unwrap_or(""),
             self.harness.as_str(),
+            crate::acp::harnesses::harness_label(&self.harness),
             self.broker_id.as_str(),
         ];
         hay.iter().any(|s| s.to_ascii_lowercase().contains(&q))

@@ -68,7 +68,7 @@ pub(super) fn build_visible_rows(menu: &CommandMenu, max_rows: usize) -> Vec<Men
                 }
             } else {
                 match &item.group {
-                    CommandGroup::Harness(h) => format!("{h} commands"),
+                    CommandGroup::Harness(h) => format!("{} commands", crate::acp::harnesses::harness_label(h)),
                     CommandGroup::Interface => "Interface commands".to_string(),
                     CommandGroup::Backmux => "Backmux commands".to_string(),
                 }

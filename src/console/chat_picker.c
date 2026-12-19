@@ -15,7 +15,8 @@ static int pick_record(const char *id, const char *path, struct backmux_run_reco
     if (!chat_record_live(r) || !backmux_agent_of_record(r, agent, sizeof(agent))) return 0;
     struct pick_entry *e = &c->picks[c->npicks++];
     memset(e, 0, sizeof(*e));
-    snprintf(e->agent, sizeof(e->agent), "%s", agent);
+    bm_agent_display_name(agent, backmux_record_is_acp_broker(r) ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
+                          e->agent, sizeof(e->agent));
     e->kind = TH_CALL;
     snprintf(e->key, sizeof(e->key), "%s", id);
     if (r->has_name && r->name[0]) snprintf(e->label, sizeof(e->label), "%s", r->name);
@@ -37,7 +38,8 @@ static bool pick_linked(const struct link_row *row, void *vctx) {
     snprintf(key, sizeof(key), "%s@%s", row->name[0] ? row->name : row->id, row->machine);
     snprintf(e->key, sizeof(e->key), "%s", key);
     snprintf(e->label, sizeof(e->label), "%.*s", (int)sizeof(e->label) - 1, key);
-    snprintf(e->agent, sizeof(e->agent), "%s", row->agent);
+    bm_agent_display_name(row->agent, row->kind == LINK_ACP ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
+                          e->agent, sizeof(e->agent));
     e->running = true;
     return false;
 }
@@ -62,15 +64,18 @@ static bool thread_is_agent(struct chat *c, struct chat_thread *t) {
         struct backmux_run_record r;
         char path[BACKMUX_PATH_MAX];
         if (backmux_load_record_by_id(c->host.store->record_dir, t->key, &r, path, sizeof(path)) != 0) return false;
-        bool agent = backmux_agent_of_record(&r, t->agent, sizeof(t->agent));
+        char id[AGENT_NAME_MAX];
+        bool agent = backmux_agent_of_record(&r, id, sizeof(id));
+        if (agent) bm_agent_display_name(id, backmux_record_is_acp_broker(&r) ? BM_MANAGED_AGENT_NAME : BM_HARNESS_NAME,
+                                         t->agent, sizeof(t->agent));
         backmux_free_run_record(&r);
         return agent;
     }
     if (t->kind == TH_OPERATOR) {
-        char program[64];
+        char program[64], id[AGENT_NAME_MAX];
         if (backmux_inbox_owner(c->host.store, t->key, program, sizeof(program)) == 0 &&
-            backmux_agent_name(program, t->agent, sizeof(t->agent)))
-            return true;
+            backmux_agent_name(program, id, sizeof(id)))
+            bm_agent_display_name(id, BM_HARNESS_NAME, t->agent, sizeof(t->agent));
         /* a sender outside any process is an agent's harness (runtime/inbox.c
          * names its inbox after the first program above backmux) */
         return true;

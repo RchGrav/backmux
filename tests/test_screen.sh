@@ -152,17 +152,17 @@ test_chat_agents_only_and_assist() {
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait term --regex 'b1 +mybot' --timeout 5000 >/dev/null || { echo "the --agent harness is not listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
-  out_has 'g1  *gemini' "$BACKMUX_TEST_BIN" screenshot term || { echo "a known harness is not listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has 'g1  *Gemini CLI' "$BACKMUX_TEST_BIN" screenshot term || { echo "a known harness is not listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   out_has 'childapp  registrybot' "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   local col
   col=$(screen_pos term registrybot | cut -d' ' -f1) || return 1
   [ "$(screen_pos term mybot | cut -d' ' -f1)" = "$col" ] &&
-    [ "$(screen_pos term gemini | cut -d' ' -f1)" = "$col" ] ||
+    [ "$(screen_pos term "Gemini CLI" | cut -d' ' -f1)" = "$col" ] ||
     { echo "Program names start in different columns." >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" screenshot term | grep -q 'plainapp\|  term '; then echo "a program that is no agent is listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; fi
   me=$("$BACKMUX_TEST_BIN" screenshot term | grep -o '[a-z0-9_-]* chat -> ' | head -1 | cut -d' ' -f1)
   "$BACKMUX_TEST_BIN" send term --text g1 -k Enter || return 1
-  "$BACKMUX_TEST_BIN" wait term --match 'chat -> g1 · gemini' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'chat -> g1 · Gemini CLI' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   # Assist: Ctrl-S ticks the box; the text goes first, then the request
   "$BACKMUX_TEST_BIN" send term -k C-s || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[x] Assist' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
@@ -431,17 +431,17 @@ test_chat_picker_assist_and_first_tab() {
   start_term term plainapp 110 30 || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k c || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Select recipient' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
-  "$BACKMUX_TEST_BIN" wait term --match 'g2  gemini' --timeout 5000 >/dev/null || { echo "the agents are not listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait term --match 'g2  Gemini CLI' --timeout 5000 >/dev/null || { echo "the agents are not listed" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k C-s || return 1
   "$BACKMUX_TEST_BIN" wait term --match '[x] Assist' --timeout 5000 >/dev/null || { echo "Ctrl-S did not tick Assist in the picker" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   out_has 'Select recipient' "$BACKMUX_TEST_BIN" screenshot term || { echo "Ctrl-S closed the picker" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term -k Down -k Tab || return 1
   chat_expect_text term 'Tab List' || return 1
-  chat_expect_text term '▸ g2  gemini' || return 1
+  chat_expect_text term '▸ g2  Gemini CLI' || return 1
   "$BACKMUX_TEST_BIN" send term -k Tab || return 1
   chat_expect_text term 'Tab Search' || return 1
   "$BACKMUX_TEST_BIN" send term -k Enter || return 1
-  chat_expect_text term 'chat -> g2 · gemini' || return 1
+  chat_expect_text term 'chat -> g2 · Gemini CLI' || return 1
   chat_expect_text term '[x] Assist' || return 1
   "$BACKMUX_TEST_BIN" end g1 g2 plainapp term >/dev/null 2>&1 || true
 }

@@ -18,6 +18,11 @@ enum bm_agent_mode { BM_AGENT_LABEL, BM_AGENT_INPUT, BM_AGENT_PROGRAM };
 bool bm_agent_match(const char *home, const char *extra, const char *const *argv, int argc,
                     int mode, char *out, size_t n);
 
+/* Display only. Borrow id and a separate caller-owned output buffer of n
+ * bytes for this call. Use the original ID for addressing and lookup. */
+enum bm_agent_display { BM_HARNESS_NAME, BM_MANAGED_AGENT_NAME, BM_SHORT_HARNESS_NAME };
+void bm_agent_display_name(const char *id, int mode, char *out, size_t n);
+
 /* On success the caller owns *buf and releases it with bm_bytes_free(*buf, *len).
  * A missing registry returns NULL and zero bytes. The error buffer is borrowed. */
 int bm_mcp_registry_bytes(uint8_t **buf, size_t *len, char *err, size_t err_cap);

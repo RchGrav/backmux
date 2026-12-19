@@ -18,7 +18,7 @@ use super::session_mgr::{
     restart_ended_broker, write_terminal_title, FolderSession, SoleShutdown,
 };
 use super::setup::UiSettings;
-use crate::acp::harnesses::find_harness;
+use crate::acp::harnesses::harness_label;
 use crate::acp::registry::resolve_home_dir;
 
 impl AgentPane {
@@ -50,7 +50,7 @@ impl AgentPane {
             self.launch_policy.clone(),
             self.wake.clone(),
         ));
-        let display = find_harness(default_agent).map_or(default_agent, |s| s.display_name);
+        let display = harness_label(default_agent);
         vec![TranscriptEntry::Notice(format!(
             "Starting {display}… (Esc to cancel)"
         ))]

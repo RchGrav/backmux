@@ -418,7 +418,7 @@ impl Session {
             self.commands = Some(cmds);
         }
         let mut out = vec![Effect::Print(vec![
-            TranscriptEntry::Notice(format!("Started a new session with {}.", self.target.harness)),
+            TranscriptEntry::Notice(format!("Started a new session via {}.", self.display_name())),
             blank(),
         ])];
         self.flush_queued_prompts(&mut out);

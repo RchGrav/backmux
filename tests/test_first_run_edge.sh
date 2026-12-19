@@ -156,7 +156,7 @@ chmod +x "$h2/bin/agy"
 expect "$h2" edge-wiz 'Start with Google Antigravity? (installed, sign-in unverified)'
 send_case "$h2" edge-wiz '/wizard' --enter
 expect "$h2" edge-wiz 'Set up Backmux · Step 1 of'
-if peek_case "$h2" edge-wiz | grep -q '· ACP connected'; then
+if peek_case "$h2" edge-wiz | grep -q '· Connected'; then
   fail "typing /wizard on first-run screen started an agent instead of opening wizard"
 fi
 end_case "$h2" edge-wiz
@@ -239,7 +239,7 @@ HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \
   -e "PATH=$h5/bin:/usr/bin:/bin" -e USER=paneuser \
   -e "BACKMUX_ACP_REGISTRY_FILE=$REG_EMPTY" \
   -- "$BM" interface >/dev/null) || fail "detach edge-pane-a failed"
-expect "$h5" edge-pane-a '· ACP connected'
+expect "$h5" edge-pane-a '· Connected'
 
 # Start Pane B with `-c` so it attaches to Pane A's running broker as watching.
 (cd "$WORK" && HOME="$h5" XDG_STATE_HOME="$h5/.local/state" XDG_CONFIG_HOME="$h5/.config" \

@@ -122,7 +122,7 @@ pub(super) fn submit_input_with(
                 let mut entries = vec![TranscriptEntry::UserMessage(input)];
                 if let Some((session, _)) = &ctx.agent.attached {
                     entries.extend(session.usage.describe().lines().map(|s| TranscriptEntry::Plain(s.into())));
-                    let harness = super::format_ui::sanitize_agent_text(&session.target.harness);
+                    let harness = super::format_ui::sanitize_agent_text(session.display_name());
                     if let Some(route) = session.route() {
                         let kind = if route.offline { "Proxy (offline simulation)" } else { "Proxy via Backmux gateway" };
                         entries.push(TranscriptEntry::Plain(format!(

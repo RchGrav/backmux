@@ -71,7 +71,7 @@ impl AgentPane {
         match act {
             PickerAction::Login(id, method, label) => {
                 let mut entries = vec![TranscriptEntry::Notice(format!(
-                    "{id} · {label}. Complete sign-in with the agent."
+                    "{} · {label}. Complete sign-in with the agent.", crate::acp::harnesses::harness_label(&id)
                 ))];
                 entries.extend(self.launch_broker(&id, &[crate::acp::auth::LOGIN.into(), method], None));
                 entries
@@ -114,10 +114,10 @@ impl AgentPane {
                         return vec![TranscriptEntry::Notice(e)];
                     }
                 };
-                let agent_id = prompt.agent.id.clone();
+                let display = prompt.agent.display_name().to_owned();
                 self.pending = Some(PendingTask::spawn_install(home, *prompt, self.wake.clone()));
                 vec![TranscriptEntry::Notice(format!(
-                    "Installing {agent_id}… (Esc to cancel)"
+                    "Installing {display}… (Esc to cancel)"
                 ))]
             }
             PickerAction::Start { harness, notice } => {

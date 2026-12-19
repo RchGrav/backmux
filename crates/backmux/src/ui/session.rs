@@ -26,7 +26,7 @@ use super::session_stream::{Live, Stream};
 use super::status::SessionState;
 use super::transcript_view::DetailedTranscript;
 use super::turn::Turn;
-use crate::acp::harnesses::find_harness;
+use crate::acp::harnesses::harness_label;
 use crate::acp::registry::resolve_home_dir;
 
 /// The request an outstanding ID belongs to.
@@ -156,15 +156,16 @@ impl Session {
     }
 
     pub(super) fn display_name(&self) -> &str {
-        find_harness(self.harness()).map_or(self.harness(), |s| s.display_name)
+        harness_label(self.harness())
     }
 
     fn ready_banner(&self) -> String {
-        let mut parts = vec![self.display_name().to_string(), "ACP connected".into()];
+        let mut parts = vec![format!("Agent via {}", self.display_name()), "Connected".into()];
         let conn = match self.route() {
             Some(r) if r.offline => "proxy: offline simulation".to_string(),
             Some(r) => format!("proxy: {}", r.provider),
-            None => self.key_provider.as_ref().map_or_else(||"direct (harness login)".into(),|p|format!("direct · {p}")),
+            None => self.key_provider.as_ref()
+                .map_or_else(|| "direct".into(), |p| format!("direct · {p}")),
         };
         parts.push(conn);
         if let Some(model) = self

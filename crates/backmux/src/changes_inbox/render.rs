@@ -75,10 +75,11 @@ impl ChangesInbox {
         }
     }
 
-    fn render_agents(&self, rows_cap: usize, _cols_cap: usize, vp: usize) -> RenderedInbox {
+    fn render_agents(&self, rows_cap: usize, cols_cap: usize, vp: usize) -> RenderedInbox {
+        let name_width = cols_cap.saturating_sub(56).clamp(15, 24);
         let total_files: usize = self.agents.iter().map(|a| a.files.len()).sum();
         let title = format!(
-            "ACP Changes · {} agent{} · {} file{}",
+            "Changes · {} agent{} · {} file{}",
             self.agents.len(),
             if self.agents.len() == 1 { "" } else { "s" },
             total_files,
@@ -87,13 +88,13 @@ impl ChangesInbox {
         let mut rows: Vec<Vec<InboxSpan>> = Vec::with_capacity(rows_cap);
         rows.push(vec![sp(
             CellRole::Dim,
-            "  Agent                     Harness    Files   Changes       State",
+            format!("   {:<name_width$}  Harness             Files   Changes       State", "Agent"),
         )]);
 
         if self.agents.is_empty() {
             rows.push(vec![sp(
                 CellRole::Dim,
-                "  No ACP agent file changes recorded in this store yet.",
+                "  No agent file changes recorded in this store yet.",
             )]);
         } else {
             for idx in self.scroll..(self.scroll + vp).min(self.agents.len()) {
@@ -112,8 +113,9 @@ impl ChangesInbox {
                 let state = if ag.running { "running" } else { "ended" };
                 rows.push(vec![
                     sp(mark_role, format!(" {mark} ")),
-                    sp(base, format!("{:<24.24}  ", ag.title)),
-                    sp(if sel { CellRole::Selected } else { CellRole::Accent }, format!("{:<9.9}  ", ag.harness)),
+                    sp(base, format!("{:<name_width$.name_width$}  ", ag.title)),
+                    sp(if sel { CellRole::Selected } else { CellRole::Accent },
+                       format!("{:<18.18}  ", crate::acp::harnesses::harness_label(&ag.harness))),
                     sp(base, format!("{:>4}    ", ag.files.len())),
                     sp(if sel { CellRole::SelStatAdd } else { CellRole::StatAdd }, format!("+{:<5}", ag.added)),
                     sp(if sel { CellRole::SelStatDel } else { CellRole::StatDel }, format!("-{:<6} ", ag.removed)),
@@ -143,9 +145,9 @@ impl ChangesInbox {
             return self.render_agents(rows_cap, cols_cap, vp);
         };
         let title = format!(
-            "ACP Changes · {} ({}) · {} file{}",
+            "Changes · {} via {} · {} file{}",
             ag.title,
-            ag.harness,
+            crate::acp::harnesses::harness_label(&ag.harness),
             ag.files.len(),
             if ag.files.len() == 1 { "" } else { "s" }
         );

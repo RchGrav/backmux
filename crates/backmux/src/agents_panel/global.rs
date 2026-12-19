@@ -11,7 +11,7 @@ pub(super) fn configured() -> Option<String> {
 }
 
 pub(super) fn label(value: &str) -> &str {
-    value.strip_prefix("profile:").unwrap_or(value)
+    value.strip_prefix("profile:").unwrap_or_else(|| crate::acp::harnesses::harness_label(value))
 }
 
 impl AgentForm {
@@ -55,19 +55,20 @@ impl AgentsPanel {
         let mut form = if let Some(p) = self.profiles.get(self.selected) {
             AgentForm::edit_profile(&self.store, p)
         } else {
-            let (profile, note) =
+            let (profile, source, note) =
                 if let Some(live) = self.live.get(self.selected - self.profiles.len()) {
-                    (live.profile.clone(), live.note.clone())
+                    (live.profile.clone(), live.profile.name.clone(), live.note.clone())
                 } else if let Some(id) = self.registry_default() {
                     (
                         AgentProfile {
-                            name: id.into(),
+                            name: profiles::generate_name(id, &self.profiles),
                             harness: id.into(),
                             connection: profiles::ConnectionMode::Direct,
                             cwd: None,
                             policy: None,
                             keep: false,
                         },
+                        label(id).to_owned(),
                         None,
                     )
                 } else {
@@ -75,7 +76,7 @@ impl AgentsPanel {
                 };
             let mut form = AgentForm::edit_profile(&self.store, &profile);
             form.editing_original = None;
-            form.source = Some(profile.name);
+            form.source = Some(source);
             if self
                 .profiles
                 .iter()

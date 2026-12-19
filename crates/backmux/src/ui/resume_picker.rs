@@ -292,7 +292,7 @@ impl ResumePicker {
         let end = (start + max_visible).min(self.filtered.len());
         let harness_col = self.filtered[start..end]
             .iter()
-            .map(|&idx| display_width(&self.all[idx].harness))
+            .map(|&idx| display_width(crate::acp::harnesses::harness_label(&self.all[idx].harness)))
             .max()
             .unwrap_or(6)
             .clamp(6, 16);
@@ -327,7 +327,7 @@ impl ResumePicker {
             let title = truncate_display(&s.display_title(), title_col);
             let title_pad = " ".repeat(title_col.saturating_sub(display_width(&title)));
             let harness = truncate_display(
-                &super::session_mgr::sanitize_session_name(&s.harness),
+                &super::session_mgr::sanitize_session_name(crate::acp::harnesses::harness_label(&s.harness)),
                 harness_col,
             );
             let harness_pad = " ".repeat(harness_col.saturating_sub(display_width(&harness)));

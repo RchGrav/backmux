@@ -152,7 +152,7 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
         None => {
             let msg = match &settings.default_agent {
                 Some(id) if id.starts_with("profile:") => format!("Global agent profile: {}.", &id[8..]),
-                Some(id) => format!("Default agent: {id}."),
+                Some(id) => format!("Default agent: {}.", crate::acp::harnesses::harness_label(id)),
                 None => "No default agent is set. Run /agent default <id> to set one.".into(),
             };
             vec![TranscriptEntry::Notice(msg)]
@@ -171,7 +171,7 @@ pub fn handle_default_cmd(value: Option<&str>, settings: &UiSettings) -> Vec<Tra
                 )];
             }
             match save_setting(DEFAULT_AGENT_KEY, id) {
-                Ok(()) => vec![TranscriptEntry::Notice(format!("Default agent set to {id}."))],
+                Ok(()) => vec![TranscriptEntry::Notice(format!("Default agent set to {}.", crate::acp::harnesses::harness_label(id)))],
                 Err(e) => vec![TranscriptEntry::Notice(format!("Cannot set default-agent: {e}"))],
             }
         }

@@ -63,12 +63,12 @@ fn picker_groups_installed_before_available_and_marks_default() {
     let text = render(&picker, 140, 35);
     let rows = text.lines().collect::<Vec<_>>();
     assert!(rows[4].contains("Google Antigravity") && rows[4].contains("installed · default"), "{text}");
-    assert!(rows[5].contains("Claude Agent") && rows[5].contains("available · npx"));
+    assert!(rows[5].contains("Claude Code") && rows[5].contains("available · npx"));
     assert!(rows[6].contains("plain-id") && rows[6].contains("available · npx"));
     let col = |line:&str, needle:&str|line.split_once(needle).unwrap().0.chars().count();
     assert_eq!(col(rows[4],"installed"), col(rows[5],"available"));
-    assert!(!text.contains("antigravity-acp (Google Antigravity)"));
-    assert!(!text.contains("claude-acp (Claude Agent)"));
+    assert!(!text.contains("antigravity-acp"));
+    assert!(!text.contains("claude-acp"));
 
     assert_eq!(picker.selected_entry().unwrap().agent.id, "antigravity-acp");
     picker.select_next();

@@ -88,7 +88,7 @@ fn joined_v1() -> Session {
     assert!(matches!(&done[0], TranscriptEntry::Styled(l) if l.to_string() == "earlier reply"));
     let joined = feed(&mut s, json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1",
         "configOptions": options(), "_meta": {"backmux": {"role": "controller"}}}}));
-    assert_eq!(printed(&joined)[0], TranscriptEntry::Dim("fake · ACP connected · direct (harness login) · opus · sign-in unverified".into()));
+    assert_eq!(printed(&joined)[0], TranscriptEntry::Dim("Agent via fake · Connected · direct · opus · sign-in unverified".into()));
     s
 }
 

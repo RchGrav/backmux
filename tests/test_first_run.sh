@@ -216,7 +216,7 @@ EOF
   expect "$h1" "fr1-$tag" '▸ The shell (panes)'
   send_case "$h1" "fr1-$tag" -k Enter
   expect "$h1" "fr1-$tag" '/wizard changes these settings'
-  expect "$h1" "fr1-$tag" '· ACP connected'
+  expect "$h1" "fr1-$tag" '· Connected'
   [ "$(cfg_get "$h1" default-agent)" = "claude-acp" ] || fail "fr1-$tag default-agent mismatch"
   [ "$(cfg_get "$h1" start)" = "shell" ] || fail "fr1-$tag start != shell (default until chosen)"
   [ "$(cfg_get "$h1" chat-name)" = "fruser" ] || fail "fr1-$tag chat-name != fruser"
@@ -241,7 +241,7 @@ EOF
   pick_default_access "$h2" "fr2-$tag"
   expect "$h2" "fr2-$tag" 'What should bare backmux open?'
   send_case "$h2" "fr2-$tag" -k Down -k Enter
-  expect "$h2" "fr2-$tag" '· ACP connected'
+  expect "$h2" "fr2-$tag" '· Connected'
   expect "$h2" "fr2-$tag" 'Saved defaults'
   [ -f "$marker" ] || fail "fr2-$tag login command did not run"
   [ "$(cfg_get "$h2" default-agent)" = "antigravity-acp" ] || fail "fr2-$tag default-agent mismatch"
@@ -299,7 +299,7 @@ EOF
   expect "$h4" "fr4-$tag" 'idle · no agent'
   # Set default-agent while idle, verify /list still works, then submit prompt.
   send_case "$h4" "fr4-$tag" '/agent default antigravity-acp' --enter
-  expect "$h4" "fr4-$tag" 'Default agent set to antigravity-acp'
+  expect "$h4" "fr4-$tag" 'Default agent set to Google Antigravity'
   send_case "$h4" "fr4-$tag" '/list' --enter
   expect "$h4" "fr4-$tag" "fr4-$tag"
   send_case "$h4" "fr4-$tag" 'hello auto prompt' --enter
@@ -384,7 +384,7 @@ EOF
   send_case "$h5" "fr5-$tag" -k Down -k Enter
   expect "$h5" "fr5-$tag" 'Summary'
   send_case "$h5" "fr5-$tag" -k Enter
-  expect "$h5" "fr5-$tag" 'Setup saved: agent features on, default agent claude-acp'
+  expect "$h5" "fr5-$tag" 'Setup saved: agent features on, default agent Claude Code'
   pick_access "$h5" "fr5-$tag"
   expect "$h5" "fr5-$tag" 'Starting Claude Code'
   [ "$(cfg_get "$h5" default-agent)" = "claude-acp" ] || fail "fr5-$tag wizard default-agent != claude-acp"
@@ -418,7 +418,7 @@ EOF
   expect "$h6" "fr6-$tag" 'Source: binary archive'
   [ ! -e "$h6/.cache/backmux/agents/claude-acp/0.116.0/.approved" ] || fail "adapter installed before approval"
   send_case "$h6" "fr6-$tag" y
-  expect "$h6" "fr6-$tag" '· ACP connected'
+  expect "$h6" "fr6-$tag" '· Connected'
   expect "$h6" "fr6-$tag" 'Saved defaults'
   [ -f "$h6/.cache/backmux/agents/claude-acp/0.116.0/.approved" ] \
     || fail "fr6-$tag did not write .approved marker"

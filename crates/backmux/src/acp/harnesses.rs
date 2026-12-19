@@ -189,6 +189,49 @@ pub fn find_harness(name: &str) -> Option<&'static HarnessSpec> {
     })
 }
 
+/// Name of the harness providing an agent. Never use this for lookups,
+/// saved settings, launch arguments or commands the user will copy.
+pub fn harness_label(id: &str) -> &str {
+    registry_label(id, "")
+}
+
+/// Name for the narrow program strip in the window map and compact status.
+pub fn compact_harness_label(id: &str) -> &str {
+    match harness_label(id) {
+        "Google Antigravity" => "Antigravity",
+        label => label,
+    }
+}
+
+/// Prefer the same name before and after installation. When no registry title
+/// is available (such as a resumed session), fall back to the harness ID.
+pub fn registry_label<'a>(id: &'a str, name: &'a str) -> &'a str {
+    if let Some(spec) = find_harness(id) {
+        return spec.display_name;
+    }
+    let title = name.trim();
+    let label = if title.is_empty() || title == id || (id == "pi-acp" && title == "pi ACP") {
+        match id {
+            "amp-acp" => "Amp",
+            "pi-acp" => "Pi",
+            "cline" => "Cline",
+            "glm-acp-agent" => "GLM Agent",
+            "goose" => "Goose",
+            "kilo" => "Kilo",
+            "qwen-code" => "Qwen Code",
+            "opencode-v2" => "OpenCode",
+            _ => id,
+        }
+    } else {
+        title
+    };
+    label
+        .strip_suffix("-acp")
+        .or_else(|| label.strip_suffix(" ACP"))
+        .filter(|base| !base.is_empty())
+        .unwrap_or(label)
+}
+
 /// Returns true when `a` and `b` refer to the same agent, either directly
 /// (case-insensitive) or by matching the same built-in `HarnessSpec`.
 pub fn same_harness_or_id(a: &str, b: &str) -> bool {
@@ -249,6 +292,20 @@ impl HarnessSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_names_do_not_define_registry_identity() {
+        assert_eq!(harness_label("codex-acp"), "Codex");
+        assert_eq!(registry_label("claude-acp", "Claude Agent"), "Claude Code");
+        assert_eq!(find_harness("Codex").unwrap().registry_id, "codex-acp");
+        assert_eq!(harness_label("amp-acp"), "Amp");
+        assert_eq!(harness_label("pi-acp"), "Pi");
+        assert_eq!(registry_label("pi-acp", "pi ACP"), "Pi");
+        assert_eq!(registry_label("other-acp", "Other Tool ACP"), "Other Tool");
+        assert_eq!(harness_label("other-acp"), "other");
+        assert_eq!(harness_label("other-acp-nightly"), "other-acp-nightly");
+        assert!(!same_harness_or_id("other-acp", "other"));
+    }
 
     #[test]
     fn registry_contains_expected_harnesses_and_codex_isolation() {

@@ -67,12 +67,7 @@ pub struct RegistryAgent {
 
 impl RegistryAgent {
     pub fn display_name(&self) -> &str {
-        let trimmed = self.name.trim();
-        if trimmed.is_empty() {
-            &self.id
-        } else {
-            trimmed
-        }
+        crate::acp::harnesses::registry_label(&self.id, &self.name)
     }
 }
 

@@ -83,15 +83,7 @@ impl AgentEntry {
         matches!(self.availability, AgentAvailability::Available(_))
     }
 
-    /// Display name for UI lists: for an installed built-in harness, prefers
-    /// the harness's well-known name (e.g. "Claude Code"); otherwise returns
-    /// the registry entry's own display name.
     pub fn display_name(&self) -> &str {
-        if self.is_installed() {
-            if let Some(spec) = find_harness(&self.agent.id) {
-                return spec.display_name;
-            }
-        }
         self.agent.display_name()
     }
 

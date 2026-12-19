@@ -151,7 +151,7 @@ PY
   expect "$pane" 'idle · controller'
   "$BM" wait "$pane" --idle 200 --timeout 2000 >/dev/null || true
   snap "$pane" "${tag}_u6_quiet_start"
-  grep -q 'fake · ACP connected · direct' "$SNAP_FILE" || fail "($tag) U6 missing connection status:\n$(cat "$SNAP_FILE")"
+  grep -q 'Agent via fake · Connected · direct' "$SNAP_FILE" || fail "($tag) U6 missing connection status:\n$(cat "$SNAP_FILE")"
   grep -q 'Starting fake as agent' "$SNAP_FILE" && fail "($tag) U6 noisy Starting line:\n$(cat "$SNAP_FILE")"
   grep -q 'Attached to fake (agent' "$SNAP_FILE" && fail "($tag) U6 noisy Attached line:\n$(cat "$SNAP_FILE")"
 

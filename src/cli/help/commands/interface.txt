@@ -260,7 +260,7 @@ Agent connections
   Open /agent. Select an agent with the arrow keys.
   Enter uses the agent's own sign-in or API key.
   Press p to check the account, sign in or select a compatible provider.
-  ACP connected means the agent opened a session. A prompt can still fail
+  Connected means the agent opened a session. A prompt can still fail
   if the login expired. On a local sign-in failure, choose a sign-in method.
   For terminal login, review the command and press y. After success, send
   your prompt again in the new session. Esc cancels before launch.

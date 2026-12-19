@@ -248,7 +248,7 @@ impl AgentPane {
                     let out = match result {
                         Ok(InstallOutcome::Installed { install_dir, .. }) => {
                             let mut v = vec![TranscriptEntry::Notice(format!(
-                                "Installed {agent_id} into {}.",
+                                "Installed {} into {}.", crate::acp::harnesses::harness_label(&agent_id),
                                 install_dir.display()
                             ))];
                             v.extend(self.launch_broker(&agent_id, &[], None));

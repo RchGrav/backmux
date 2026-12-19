@@ -398,7 +398,7 @@ pub(super) fn resolve_default_start(
     let changed = entry.is_some_and(|e| e.registry_changed());
     if !installed {
         return Err(format!(
-            "Default agent '{agent_id}' is not installed. Run /agent to install it."
+            "Default agent '{}' is not installed. Run /agent to install it.", crate::acp::harnesses::harness_label(agent_id)
         ));
     }
     if cancel.is_cancelled() {

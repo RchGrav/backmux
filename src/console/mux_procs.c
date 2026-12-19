@@ -90,8 +90,10 @@ static void acp_command_summary(const struct backmux_run_record *r, char *out, s
         }
     }
     const char *label = (agent[0] && strcmp(agent, "ACP") != 0) ? agent
-                        : (prog_after_dd && prog_after_dd[0]) ? prog_after_dd : "acp";
-    snprintf(out, n, "%s \xc2\xb7 %s", is_operator ? "agent" : "subagent", label);
+                        : (prog_after_dd && prog_after_dd[0]) ? prog_after_dd : "";
+    char display[AGENT_NAME_MAX];
+    bm_agent_display_name(label, BM_HARNESS_NAME, display, sizeof(display));
+    snprintf(out, n, "%s%s%s", is_operator ? "Agent" : "Subagent", display[0] ? " via " : "", display);
 }
 
 static void command_now(const struct backmux_run_record *r, int cat, char *out, size_t n) {

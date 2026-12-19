@@ -1,25 +1,19 @@
 //! Span renderer for the floating Agents toolbar panel (Agents list, New/Edit
 //! form, Harness & Model sub-pickers, and delegated Changes tab).
 
+use crate::acp::harnesses::harness_label;
 use crate::changes_inbox::{CellRole, InboxSpan, RenderedInbox};
 
 use super::{AgentsMode, AgentsPanel, PanelTab};
 
 pub(super) fn pad(s: &str, width: usize) -> String {
-    let mut out = String::new();
-    let mut n = 0;
-    for ch in s.chars() {
-        if n + 1 >= width && width > 1 {
-            out.push('…');
-            n += 1;
-            break;
-        }
-        out.push(ch);
-        n += 1;
-    }
-    while n < width {
-        out.push(' ');
-        n += 1;
+    let mut out: String = s.chars().take(width).collect();
+    let len = out.chars().count();
+    if len < width {
+        out.push_str(&" ".repeat(width - len));
+    } else if width > 0 && out.len() < s.len() {
+        out.pop();
+        out.push('…');
     }
     out
 }
@@ -135,7 +129,7 @@ impl AgentsPanel {
         let mut rows = vec![self.tab_header()];
         let w = body_cols.max(40);
         let name_w = 18.min(w / 4);
-        let harn_w = 18.min(w / 5);
+        let harn_w = 18.min(w / 4);
         let stat_w = 8;
         let conn_w = w.saturating_sub(name_w + harn_w + stat_w + 5).max(5);
 
@@ -189,7 +183,7 @@ impl AgentsPanel {
                         format!(
                             "{mark}{} {} {} {}",
                             pad(&p.name, name_w),
-                            pad(&p.harness, harn_w),
+                            pad(harness_label(&p.harness), harn_w),
                             pad(&p.connection.summary(), conn_w),
                             pad(st, stat_w)
                         ),
@@ -200,7 +194,7 @@ impl AgentsPanel {
                         format!(
                             "{mark}{} {} {} {}",
                             pad(&live.profile.name, name_w),
-                            pad(&live.profile.harness, harn_w),
+                            pad(harness_label(&live.profile.harness), harn_w),
                             pad(&live.profile.connection.summary(), conn_w),
                             pad("Running", stat_w)
                         ),
@@ -208,7 +202,7 @@ impl AgentsPanel {
                 } else if let Some(id) = self.registry_default() {
                     rows.push(plain(role, format!(
                         "{mark}{} {} {} Global",
-                        pad(id, name_w), pad(id, harn_w), pad("Direct (registry default)", conn_w)
+                        pad("Default agent", name_w), pad(harness_label(id), harn_w), pad("Direct (registry default)", conn_w)
                     )));
                 }
             }

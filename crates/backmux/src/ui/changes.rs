@@ -57,7 +57,7 @@ fn list_changes(store: &Path, cwd: &Path) -> Loaded {
                     .map(|r| sanitize_agent_text(&r.session_id))
                     .unwrap_or_default()
             };
-            let harness = sanitize_agent_text(&session.harness);
+            let harness = sanitize_agent_text(crate::acp::harnesses::harness_label(&session.harness));
             rows.push(Row {
                 title: format!(
                     "{harness} · {state} · {} · Log {} · {title}",

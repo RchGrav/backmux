@@ -3,6 +3,7 @@
  * an attached process or shell. The view rectangle outlines the window.
  * See docs/map-spec.md, section 10. */
 #include "mux.h"
+#include "backmux/app.h"
 #include "mux_agent_color.h"
 
 #define QW 7                     /* a subquad's columns */
@@ -63,7 +64,9 @@ static void put_centered(struct mux *m, int y, int tx0, int tx1, const char *t, 
 static void pane_box(struct mux *m, const struct pane *p, int ty0, int ty1, int tx0, int tx1) {
     const char *harness = mux_pane_harness(p);
     struct comp_style agent = mux_agent_style(harness, true);
-    const char *runs = *harness ? harness : p->program;
+    char label[AGENT_NAME_MAX];
+    bm_agent_display_name(harness, BM_SHORT_HARNESS_NAME, label, sizeof(label));
+    const char *runs = *harness ? label : p->program;
     int h = ty1 - ty0;
     bool top = runs[0] && (h >= 3 || (h == 2 && mux_text_cols(p->name) <= tx1 - tx0));
     const struct comp_style *st = top ? &ST_BOX : &agent;

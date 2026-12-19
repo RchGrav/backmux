@@ -1,5 +1,6 @@
 //! Adapter between the console's process snapshots and the ACP registry.
 use backmux::acp::{
+    harnesses::{compact_harness_label, harness_label},
     identity::{program_name, AgentMatcher},
     registry,
 };
@@ -41,13 +42,32 @@ thread_local! {
 
 fn write_name(name: &str, out: *mut c_char, n: usize) -> bool {
     if !out.is_null() && n > 0 {
-        let len = name.len().min(n - 1);
+        let len = name.floor_char_boundary(n - 1);
         unsafe {
             std::ptr::copy_nonoverlapping(name.as_ptr(), out.cast(), len);
             *out.add(len) = 0;
         }
     }
     true
+}
+
+/// # Safety
+/// Borrow the NUL-terminated ID for this call. The caller provides a distinct,
+/// writable output buffer of `n` bytes and retains ownership of both buffers.
+#[no_mangle]
+pub unsafe extern "C" fn bm_agent_display_name(
+    id: *const c_char,
+    mode: c_int,
+    out: *mut c_char,
+    n: usize,
+) {
+    let id = CStr::from_ptr(id).to_str().unwrap_or("");
+    let label = if mode == 0 { harness_label(id) } else { compact_harness_label(id) };
+    match (mode, label) {
+        (_, "ACP") => write_name("Agent", out, n),
+        (1, s) if !s.is_empty() => write_name(&format!("Agent via {s}"), out, n),
+        (_, s) => write_name(s, out, n),
+    };
 }
 
 /// # Safety

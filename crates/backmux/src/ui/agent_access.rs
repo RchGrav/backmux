@@ -10,7 +10,7 @@ use super::agent_pane::AgentPane;
 use super::agent_pane_setup::PendingFirstRunSave;
 use super::agent_picker::prepare_install_action;
 use super::commands::TranscriptEntry;
-use crate::acp::harnesses::find_harness;
+use crate::acp::harnesses::harness_label;
 use crate::acp::registry::{resolve_home_dir, InstallMethod, RegistryAgent};
 
 /// How the agent starts once the access screen has a role.
@@ -73,13 +73,13 @@ impl AgentPane {
         if let Some(name) = default_agent.strip_prefix("profile:") {
             return self.start_profile(name);
         }
-        let label = find_harness(default_agent).map_or(default_agent, |s| s.display_name).to_string();
+        let label = harness_label(default_agent).to_string();
         self.ask_access(default_agent, &label, AccessThen::Default)
     }
 
     /// Opens the access screen, then runs `/agent <agent_id>`.
     pub fn ask_access_then_agent_command(&mut self, agent_id: &str) -> Vec<TranscriptEntry> {
-        let label = find_harness(agent_id).map_or(agent_id, |s| s.display_name).to_string();
+        let label = harness_label(agent_id).to_string();
         self.ask_access(agent_id, &label, AccessThen::AgentCommand)
     }
 

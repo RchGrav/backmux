@@ -69,13 +69,10 @@ impl Browser {
         };
         let mut info = vec![
             Line::styled(clean(entry.display_name()), accent()),
-            Line::from(vec![
-                Span::styled(clean(&agent.id), Style::new().fg(Color::Gray)),
-                Span::styled(
-                    format!("   Registry version {}", clean(&agent.version)),
-                    Style::new().fg(Color::DarkGray),
-                ),
-            ]),
+            Line::styled(
+                format!("Registry version {}", clean(&agent.version)),
+                Style::new().fg(Color::DarkGray),
+            ),
             Line::default(),
             field("Source", source),
             field("Enter", "Uses the agent's own sign-in or API key"),

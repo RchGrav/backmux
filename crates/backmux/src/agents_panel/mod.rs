@@ -257,7 +257,7 @@ impl AgentsPanel {
         if let Some(p) = self.profiles.get(self.selected) {
             match &p.connection {
                 profiles::ConnectionMode::Direct => {
-                    format!("Agent settings: runs {} with its own sign-in or API key (no proxy).", p.harness)
+                    format!("Agent settings: runs {} with its own sign-in or API key (no proxy).", crate::acp::harnesses::harness_label(&p.harness))
                 }
                 profiles::ConnectionMode::Proxy(_) => {
                     let short_via = harness::proxy_summary(&p.harness)
