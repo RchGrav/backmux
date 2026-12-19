@@ -10,6 +10,7 @@ pub(super) struct Claim {
     pub attempt: i64,
     pub workspace: PathBuf,
     pub prompt: String,
+    pub render_error: Option<Reply>,
     pub plan: Value,
 }
 pub(super) enum Choice {
@@ -56,7 +57,7 @@ impl Journal {
         )?;
         Ok(json!({"id":id,"queued":true}))
     }
-    pub(super) fn choose(&self, x: &Value) -> Result<Choice> {
+    pub(super) fn choose(&self, x: &Value, flow: &workflow::Flow, slots: bool) -> Result<Choice> {
         let mut stmt=self.db.prepare("SELECT id,revision,state FROM issues WHERE state IN ('approved','in-progress')
  AND (?1 IS NULL OR id=?1) ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id").map_err(failure)?;
         let mut next = None;
@@ -67,11 +68,32 @@ impl Journal {
                 row.get(1).map_err(failure)?,
                 row.get(2).map_err(failure)?,
             );
-            if self.blocked(id)? {
+            if self.blocked(id)? || !flow.tracker.routes(self, id, &state)? {
                 continue;
             }
             let last = self.last(id, rev)?;
-            if state == "approved" && last.is_null() {
+            let mut room = slots;
+            // An approved issue moves to in-progress as part of claiming it.
+            // Account for both the candidate state and the resulting live state.
+            for key in [state.as_str(), "in-progress"] {
+                if let Some(cap) = flow
+                    .limits
+                    .max_concurrent_agents_by_state
+                    .get(key)
+                    .and_then(Value::as_i64)
+                {
+                    let count: i64 = self
+                        .db
+                        .query_row(
+                            "SELECT count(*) FROM todo_runs WHERE status='running'",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .map_err(failure)?;
+                    room &= count < cap;
+                }
+            }
+            if room && state == "approved" && last.is_null() {
                 return Ok(Choice::Start(id, "implementation".into(), 1));
             }
             let Some(due) = last["due_ms"].as_i64() else {
@@ -81,8 +103,31 @@ impl Journal {
                 next = Some(due.min(next.unwrap_or(i64::MAX)));
                 continue;
             }
+            if !room {
+                if due != 0 {
+                    let later = now() + 1000.min(flow.limits.max_retry_backoff_ms);
+                    self.db
+                        .execute(
+                            "UPDATE todo_runs SET due_ms=? WHERE run=?",
+                            params![later, last["run"].as_i64()],
+                        )
+                        .map_err(failure)?;
+                    self.db
+                        .execute(
+                            "INSERT OR REPLACE INTO todo_waits VALUES(?,?)",
+                            params![last["run"].as_i64(), "no available orchestrator slots"],
+                        )
+                        .map_err(failure)?;
+                    next = Some(later.min(next.unwrap_or(i64::MAX)));
+                }
+                continue;
+            }
             let (role, attempt) = match last["status"].as_str() {
                 Some("ready-review") => ("review", 1),
+                Some("continuation") => (
+                    last["role"].as_str().unwrap(),
+                    last["attempt"].as_i64().unwrap() + 1,
+                ),
                 Some("retry") => (
                     last["role"].as_str().unwrap(),
                     last["attempt"].as_i64().unwrap() + 1,
@@ -109,14 +154,15 @@ impl Journal {
         attempt: i64,
         ctx: &supervisor::Context,
         flow: &workflow::Flow,
+        x: &Value,
         runner: &Runner<'_>,
     ) -> Result<Claim> {
         let issue = self.summary(id)?;
         let rev = issue["revision"].as_i64().unwrap();
         let last = self.last(id, rev)?;
-        let workspace = workspace::location(ctx.path, ctx.project, id, rev);
+        let workspace = workspace::location(ctx.path, ctx.project, id, rev, flow);
         let review = role == "review";
-        let x = ctx.args;
+
         let mut plan = json!({"cwd":workspace});
         let agent = if let Some(s) = x[if review { "reviewer" } else { "harness" }].as_str() {
             plan["harness"] = json!(s);
@@ -128,10 +174,18 @@ impl Journal {
                 .as_str()
                 .ok_or_else(|| invalid("Missing ACP command."))?
         };
-        let prompt = flow.render(self, id, &role, attempt - 1)?["prompt"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let (prompt, render_error) = match flow.render(self, id, &role, attempt - 1) {
+            Ok(v) => (v["prompt"].as_str().unwrap().to_owned(), None),
+            Err(e)
+                if matches!(
+                    e.body["error"]["code"].as_str(),
+                    Some("template_render_error" | "template_parse_error")
+                ) =>
+            {
+                (String::new(), Some(e))
+            }
+            Err(e) => return Err(e),
+        };
         let prompt = if let Some(mask) = runner.masker {
             mask.mask_str(&prompt)
         } else {
@@ -172,6 +226,7 @@ impl Journal {
             attempt,
             workspace,
             prompt,
+            render_error,
             plan,
         })
     }

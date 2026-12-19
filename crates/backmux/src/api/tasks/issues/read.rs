@@ -42,7 +42,8 @@ fn page(
 
 impl Journal {
     pub(super) fn summary(&self, id: i64) -> Result<Value, Reply> {
-        self.db
+        let mut item = self
+            .db
             .query_row(
                 &format!("SELECT {FIELDS} FROM issues i WHERE i.id=?1"),
                 [id],
@@ -52,7 +53,9 @@ impl Journal {
             .map_err(failure)?
             .ok_or_else(|| {
                 Reply::fail("issue_not_found", "No such issue in this project.", "issue")
-            })
+            })?;
+        item["labels"] = json!(self.labels(id)?);
+        Ok(item)
     }
 
     pub(super) fn issue_list(&self, args: &Value) -> Result<Value, Reply> {
@@ -79,7 +82,11 @@ impl Journal {
                 summary,
             )
             .map_err(failure)?;
-        page(rows, limit, "issues", "id")
+        let mut out = page(rows, limit, "issues", "id")?;
+        for row in out["issues"].as_array_mut().unwrap() {
+            row["labels"] = json!(self.labels(row["id"].as_i64().unwrap())?);
+        }
+        Ok(out)
     }
 
     pub(super) fn issue_show(&self, args: &Value) -> Result<Value, Reply> {

@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS issues(
   assignee TEXT, revision INTEGER NOT NULL, duplicate_of INTEGER REFERENCES issues(id),
   updated_ms INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS issue_labels(
+ issue INTEGER NOT NULL REFERENCES issues(id), label TEXT NOT NULL, PRIMARY KEY(issue,label));
 CREATE TABLE IF NOT EXISTS issue_events(
   seq INTEGER PRIMARY KEY, issue INTEGER NOT NULL REFERENCES issues(id), time_ms INTEGER NOT NULL,
   actor TEXT NOT NULL, task TEXT REFERENCES tasks(id), action TEXT NOT NULL, state TEXT NOT NULL,
@@ -78,7 +80,7 @@ impl Runner<'_> {
         journal.db.execute_batch(SCHEMA).map_err(failure)?;
         let mut args = x.clone();
         if let Some(mask) = self.masker {
-            for field in ["title", "note", "assignee", "query"] {
+            for field in ["title", "note", "assignee", "query", "labels"] {
                 if let Some(value) = args.get_mut(field) {
                     mask_json_value(value, mask);
                 }
@@ -106,6 +108,21 @@ impl Runner<'_> {
 }
 
 impl Journal {
+    fn labels(&self,id:i64)->Result<Vec<String>,Reply>{
+        let mut q=self.db.prepare("SELECT label FROM issue_labels WHERE issue=? ORDER BY label").map_err(failure)?;
+        let rows=q.query_map([id],|r|r.get(0)).map_err(failure)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(failure)
+    }
+    fn set_labels(&self,id:i64,args:&Value)->Result<String,Reply>{
+        let values=args["labels"].as_array().ok_or_else(||invalid("Supply labels as an array."))?;
+        self.db.execute("DELETE FROM issue_labels WHERE issue=?",[id]).map_err(failure)?;
+        for value in values{
+            let label=value.as_str().unwrap_or_default().trim().to_lowercase();
+            if label.is_empty() || label.chars().any(char::is_control){return Err(invalid("Use nonempty, single line labels."));}
+            self.db.execute("INSERT OR IGNORE INTO issue_labels VALUES(?,?)",params![id,label]).map_err(failure)?;
+        }
+        Ok(self.labels(id)?.join(", "))
+    }
     fn record_issue(
         &self,
         name: &str,
@@ -129,9 +146,11 @@ impl Journal {
                     params![title, priority, time],
                 )
                 .map_err(failure)?;
+            let created_id=self.db.last_insert_rowid();
+            if args.get("labels").is_some(){self.set_labels(created_id,args)?;}
             let detail = args["note"].as_str().unwrap_or(title);
             (
-                self.db.last_insert_rowid(),
+                created_id,
                 "create",
                 format!("[{priority}] {detail}"),
             )

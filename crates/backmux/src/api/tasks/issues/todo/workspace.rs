@@ -1,20 +1,38 @@
 //! Reuse a linked checkout for the same project, issue and approved revision.
-//! Never discard a worktree. It can contain the only copy of an agent's edits.
+//! Only a checkout created and registered here can be retired by the supervisor.
 use super::*;
 use std::{
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     process::Command,
 };
-pub(super) fn location(db: &Path, project: &Project, id: i64, rev: i64) -> PathBuf {
+pub(super) fn location(
+    db: &Path,
+    project: &Project,
+    id: i64,
+    rev: i64,
+    flow: &workflow::Flow,
+) -> PathBuf {
     let base = db.parent().unwrap().parent().unwrap().join("todo");
-    base.join(format!("{}-{id}-r{rev}", project.scope))
+    flow.root
+        .as_ref()
+        .unwrap_or(&base)
+        .join(format!("{}-{id}-r{rev}", project.scope))
 }
-pub(super) fn prepare(project: &Project, path: &Path) -> Result<bool> {
+pub(super) fn prepare(
+    project: &Project,
+    path: &Path,
+    db: &Path,
+    id: i64,
+    rev: i64,
+) -> Result<bool> {
     let parent = path.parent().unwrap();
     let bad = || {
         invalid("Cannot prepare a private linked Git worktree. Check the project, permissions and workspace path.")
     };
+    if parent == project.root || parent.components().any(|c| c.as_os_str() == ".git") {
+        return Err(bad());
+    }
     fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)
@@ -25,7 +43,6 @@ pub(super) fn prepare(project: &Project, path: &Path) -> Result<bool> {
         || meta.uid() != unsafe { libc::geteuid() }
         || meta.mode() & 0o077 != 0
         || parent.canonicalize().map_err(|_| bad())? != parent
-        || path.starts_with(&project.root)
     {
         return Err(bad());
     }
@@ -53,6 +70,36 @@ pub(super) fn prepare(project: &Project, path: &Path) -> Result<bool> {
             return Err(bad());
         }
     }
+    let identity = validate(project, path)?;
+    let j = open(db, false)?;
+    if created {
+        j.db.execute(
+            "INSERT OR REPLACE INTO todo_workspaces VALUES(?,?,?,?,'preparing',?,NULL)",
+            params![path.to_str(), id, rev, identity, now()],
+        )
+        .map_err(failure)?;
+    } else {
+        let valid:bool=j.db.query_row("SELECT EXISTS(SELECT 1 FROM todo_workspaces WHERE path=? AND issue=? AND revision=? AND identity=? AND status IN ('active','retained'))",
+            params![path.to_str(),id,rev,identity],|r|r.get(0)).map_err(failure)?;
+        if !valid {
+            return Err(invalid("Checkout was replaced or initialization failed. Inspect it before moving it aside."));
+        }
+    }
+    Ok(created)
+}
+
+pub(super) fn mark(db: &Path, path: &Path, status: &str, detail: Option<&str>) -> Result<()> {
+    open(db, false)?
+        .db
+        .execute(
+            "UPDATE todo_workspaces SET status=?,changed_ms=?,detail=? WHERE path=?",
+            params![status, now(), detail, path.to_str()],
+        )
+        .map_err(failure)?;
+    Ok(())
+}
+pub(super) fn validate(project: &Project, path: &Path) -> Result<String> {
+    let bad = || invalid("Expected a linked worktree inside the private workspace root.");
     if path.canonicalize().map_err(|_| bad())? != path
         || !path
             .join(".git")
@@ -62,5 +109,9 @@ pub(super) fn prepare(project: &Project, path: &Path) -> Result<bool> {
     {
         return Err(bad());
     }
-    Ok(created)
+    let meta = path.symlink_metadata().map_err(|_| bad())?;
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(bad());
+    }
+    Ok(format!("{}:{}", meta.dev(), meta.ino()))
 }

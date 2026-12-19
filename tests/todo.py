@@ -37,6 +37,10 @@ def test():
     subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
                     "commit", "-qm", "initial", "--allow-empty"], check=True)
     assert api("todo.status")["issues"] == []
+    result=json.loads(cli("api","todo.run",json.dumps(dict(all=True,command=fake)),ok=False))
+    assert result["error"]["code"]=="missing_workflow_file"
+    cli("todo", "init")
+    cli("todo", "init", ok=False)
     a = approve("Reproduce the problem")
     b = approve("Check the fix")
     cli("todo", "block", str(b), str(a))
@@ -127,7 +131,7 @@ def test():
     os.mkfifo(fifo)
     with os.fdopen(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), "rb") as marker:
         proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(
-            all=True, command=fake + ["--log", str(fifo)], watch=True))],
+            all=True, command=fake + ["--log", str(fifo)], watch=True, jobs=1, hooks=True))],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             assert select.select([marker], [], [], 10)[0], "watch did not start a turn"
@@ -147,18 +151,20 @@ def test():
     reload_and_reconcile()
     hooks_and_retry()
     recovery()
+    conformance()
+    cleanup()
 
 
 def reload_and_reconcile():
     a = approve("Watch first checkout")
     b = approve("Watch next checkout")
     workflow = Path("WORKFLOW.md")
-    workflow.write_text("slow first workflow")
+    workflow.write_text("---\nhooks:\n  after_run: echo cancelled >> finished\n---\nslow first workflow")
     fifo = Path.cwd() / "watch"
     os.mkfifo(fifo)
     with os.fdopen(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), "rb") as marker:
         proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(
-            all=True, command=fake + ["--log", str(fifo)], watch=True))],
+            all=True, command=fake + ["--log", str(fifo)], watch=True, jobs=1, hooks=True))],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             assert select.select([marker], [], [], 10)[0]
@@ -168,7 +174,9 @@ def reload_and_reconcile():
             cli("todo", "defer", str(a), "hold this change")
             assert select.select([marker], [], [], 10)[0]
             assert b"second workflow" in marker.readline()
-            assert api("todo.runs", id=a)["runs"][-1]["status"] == "stopped"
+            stopped = api("todo.runs", id=a)["runs"][-1]
+            assert stopped["status"] == "stopped" and stopped["steps"][-1]["phase"] == "after_run"
+            assert (Path(stopped["workspace"]) / "finished").read_text() == "cancelled\n"
             assert api("todo.runs", id=b)["runs"][-1]["status"] == "running"
             api("todo.stop")
             out, err = proc.communicate(timeout=10)
@@ -222,6 +230,95 @@ test""")
     assert all(r["steps"][0]["phase"] == "before_run" for r in attempts)
     assert all(r["execution"] is None for r in attempts)
     print("Parallel jobs, managed hooks, continuation and bounded retries passed", flush=True)
+
+
+def conformance():
+    flow = Path("WORKFLOW.md")
+    id1 = approve("Route by label")
+    id2 = approve("Invalid template data")
+    id3 = approve("Wrong label")
+    cli("todo", "labels", str(id1), " Bug ", "TERMINAL", "bug")
+    assert api("todo.show", id=id1)["issue"]["labels"] == ["bug", "terminal"]
+    api("todo.update", id=id2, action="labels", labels=["bug", "terminal"])
+    flow.write_text("""---
+tracker:
+  kind: backmux
+  required_labels: [" BUG", Terminal]
+  provider: {extension: 42}
+  active_states: [APPROVED, " In-Progress "]
+agent:
+  max_concurrent_agents_by_state: {" APPROVED ": 1, bad: nope, ignored: 0}
+  max_attempts: 1
+polling:
+  interval_ms: 500
+workspace:
+  root: $TODO_TEST_WORKSPACES
+acp:
+  stall_timeout_ms: 0
+  command: """ + json.dumps(fake + ["--todo-usage"]) + """
+extra_setting: yes
+---
+{% if issue.title == "Invalid template data" %}{{ issue.unknown }}{% else %}{{ issue.identifier }}{% endif %}""")
+    os.environ["TODO_TEST_WORKSPACES"] = str(Path.home() / "custom")
+    settings = api("todo.preview", id=id1)["settings"]
+    assert settings["max_concurrent_agents_by_state"] == {"approved": 1}
+    assert settings["stall_timeout_ms"] == 0
+    result = api("todo.run", all=True, hooks=True)
+    assert (result["failed"], result["handoff"]) == (1, 1), result
+    run, = api("todo.runs", id=id1)["runs"]
+    assert Path(run["workspace"]).parent == Path(os.environ["TODO_TEST_WORKSPACES"])
+    assert api("todo.runs", id=id3)["runs"] == []
+    cli("todo", "defer", str(id3), "Out of scope")
+    assert api("todo.runs", id=id2)["runs"][0]["execution"] is None
+    status = api("todo.status")
+    assert status["agent_totals"]["total_tokens"] == 100, (status["agent_totals"], run["tokens"])
+    assert run["tokens"]["context_used"] == 42
+    assert status["rate_limits"]["remaining"] == 9
+    assert "BM-" in cli("todo", "preview", "WORKFLOW.md", str(id1))
+    for text, code in [("---\n[1,2]\n---\nx","workflow_front_matter_not_a_map"),
+                       ("---\nbroken: [\n---\nx","workflow_parse_error"),
+                       ("{{ issue.unknown }}","template_render_error"),
+                       ("{{ issue.title | bad_filter }}","template_parse_error")]:
+        flow.write_text(text)
+        error = json.loads(cli("api", "todo.preview", json.dumps(dict(id=id1)), ok=False))["error"]
+        assert error["code"] == code, error
+    print("Typed workflow errors, label routing, isolated render failures, workspace root and usage passed", flush=True)
+
+
+def cleanup():
+    clean_id = approve("Remove clean checkout")
+    changed_id = approve("Keep ignored files")
+    commit_id = approve("Keep detached work")
+    Path("WORKFLOW.md").write_text("""---
+hooks:
+  before_remove: exit 6
+  after_create: test -d .
+---
+Check {{ issue.identifier }}""")
+    for iid in (clean_id, changed_id, commit_id):
+        first = api("todo.deploy", id=iid, hooks=True)
+        path = Path(first["workspace"])
+        assert api("todo.run", id=iid, command=fake, hooks=True)["handoff"] == 1
+        if iid == clean_id:
+            clean_path = path
+        elif iid == changed_id:
+            preserved = path / ".agents/skills/backmux-debug/NOTICE"
+            preserved.write_text("preserve a local edit")
+        else:
+            detached = path
+            subprocess.run(["git", "-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                            "commit", "-qm", "private", "--allow-empty"], check=True)
+        cli("todo", "verify", str(iid), "Checked")
+        cli("todo", "close", str(iid), "Complete")
+    assert api("todo.run", all=True, command=fake, hooks=True)["attempts"] == 0
+    assert not clean_path.exists() and preserved.read_text() == "preserve a local edit"
+    assert detached.exists()
+    snap = api("todo.status")
+    by_id = {r["id"]: r for r in snap["workspaces"]}
+    assert by_id[changed_id]["status"] == by_id[commit_id]["status"] == "retained"
+    assert by_id[clean_id]["status"] == "removed"
+    assert [r["status"] for r in snap["lifecycle"] if r["phase"] == "before_remove"] == ["failed"] * 3
+    print("Startup cleanup, failed pre-removal hook, ignored files and unmerged history passed")
 
 
 def recovery():

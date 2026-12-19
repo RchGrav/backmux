@@ -7,7 +7,7 @@ pub(super) struct Jobs {
     spec: Hooks,
     phase: &'static str,
     execution: Value,
-    outcome: Option<Result<String>>,
+    outcome: Option<(Result<String>, bool)>,
 }
 impl Jobs {
     pub fn new(spec: &Hooks) -> Self {
@@ -27,19 +27,11 @@ impl Jobs {
 }
 impl Live {
     pub(super) fn setup(&mut self, c: &Context, wake: &Notification, created: bool) -> Result<()> {
-        if let Some(script) = self.jobs.spec.after_create.clone() {
-            let done: bool = open(c.path, false)?
-                .db
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM todo_steps s JOIN todo_runs r USING(run)
-                WHERE r.issue=? AND r.revision=? AND s.phase='after_create' AND s.status='ok')",
-                    params![self.claim.id, self.claim.revision],
-                    |row| row.get(0),
-                )
-                .map_err(failure)?;
-            if created || !done {
+        if created {
+            if let Some(script) = self.jobs.spec.after_create.clone() {
                 return self.job(c, wake, "after_create", script);
             }
+            workspace::mark(c.path, &self.claim.workspace, "active", None)?;
         }
         self.before(c, wake)
     }
@@ -50,6 +42,9 @@ impl Live {
         }
         self.agent(c, wake)
     }
+    pub(super) fn finalizing(&self) -> bool {
+        self.jobs.outcome.is_some()
+    }
     fn job(
         &mut self,
         c: &Context,
@@ -57,6 +52,7 @@ impl Live {
         phase: &'static str,
         script: String,
     ) -> Result<()> {
+        workspace::validate(c.project, &self.claim.workspace)?;
         let result = call(
             &mut self.host,
             "process.launch",
@@ -116,9 +112,12 @@ impl Live {
         self.jobs.execution = Value::Null;
         self.recorded(c, "ok", "exit 0")?;
         match self.jobs.phase {
-            "after_create" => self.before(c, wake)?,
+            "after_create" => {
+                workspace::mark(c.path, &self.claim.workspace, "active", None)?;
+                self.before(c, wake)?;
+            }
             "before_run" => self.agent(c, wake)?,
-            _ => return self.jobs.outcome.take().unwrap().map(Some),
+            _ => return Ok(Some(String::new())),
         }
         Ok(None)
     }
@@ -128,7 +127,7 @@ impl Live {
         c: &Context,
         wake: &Notification,
         mut result: Result<String>,
-        stop: bool,
+        mut stop: bool,
     ) -> Result<bool> {
         self.end_job()?;
         if stop {
@@ -143,18 +142,18 @@ impl Live {
             )?;
         }
         if let Some(outcome) = self.jobs.outcome.take() {
-            result = outcome;
-        } else if !stop && self.turn > 0 && self.jobs.phase != "after_run" {
+            (result, stop) = outcome;
+        } else if self.prepared && self.jobs.phase != "after_run" {
             if let Some(script) = self.jobs.spec.after_run.clone() {
                 terminate(&mut self.host, &self.execution)?;
                 self.execution = Value::Null;
-                self.jobs.outcome = Some(result);
+                self.jobs.outcome = Some((result, stop));
                 match self.job(c, wake, "after_run", script) {
                     Ok(()) => return Ok(false),
                     Err(_) => {
                         self.end_job()?;
                         self.recorded(c, "failed", "Cannot launch after_run.")?;
-                        result = self.jobs.outcome.take().unwrap();
+                        (result, stop) = self.jobs.outcome.take().unwrap();
                     }
                 }
             }

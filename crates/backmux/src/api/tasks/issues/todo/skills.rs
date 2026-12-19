@@ -113,6 +113,26 @@ fn write_once(dir: &File, name: &str, value: &str) -> io::Result<()> {
     }
 }
 
+pub(super) fn files(skill: &Value) -> Vec<(&'static str, &str)> {
+    let mut files = vec![
+        ("SKILL.md", skill["content"].as_str().unwrap()),
+        ("LICENSE", bundled!("third_party/symphony/LICENSE")),
+        ("NOTICE", bundled!("third_party/symphony/NOTICE")),
+    ];
+    if skill["name"] == "backmux-land" {
+        files.push((
+            "land_watch.py",
+            bundled!("third_party/symphony/.codex/skills/land/land_watch.py"),
+        ));
+        files.push((
+            ".gitignore",
+            "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/land_watch.py\n",
+        ));
+    } else {
+        files.push((".gitignore", "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n"));
+    }
+    files
+}
 pub(super) fn deploy(workspace: &Path, plan: &Value) -> Result<()> {
     let top = File::from(
         openat(CWD, workspace, DIRECTORY, Mode::empty())
@@ -136,22 +156,9 @@ pub(super) fn deploy(workspace: &Path, plan: &Value) -> Result<()> {
                 invalid(&format!("Cannot deploy {root}/{name}. Check permissions or move conflicting files aside."))
             };
             let sub = directory(&dir, name).map_err(conflict)?;
-            let mut ignore = String::from("/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n");
-            if name == "backmux-land" {
-                write_once(
-                    &sub,
-                    "land_watch.py",
-                    bundled!("third_party/symphony/.codex/skills/land/land_watch.py"),
-                )
-                .map_err(conflict)?;
-                ignore.push_str("/land_watch.py\n");
+            for (file, content) in files(skill) {
+                write_once(&sub, file, content).map_err(conflict)?;
             }
-            write_once(&sub, "LICENSE", bundled!("third_party/symphony/LICENSE"))
-                .map_err(conflict)?;
-            write_once(&sub, "NOTICE", bundled!("third_party/symphony/NOTICE"))
-                .map_err(conflict)?;
-            write_once(&sub, "SKILL.md", skill["content"].as_str().unwrap()).map_err(conflict)?;
-            write_once(&sub, ".gitignore", &ignore).map_err(conflict)?;
         }
     }
     Ok(())
@@ -170,10 +177,33 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
     if j.last(id, rev)?["status"] == "running" {
         return Err(invalid("Recover the interrupted run first."));
     }
-    let workspace = workspace::location(path, &project, id, rev);
     drop(j);
+    let flow = workflow::load(&project.root, x)?;
+    let workspace = workspace::location(path, &project, id, rev, &flow);
     let plan = plan(r, x)?;
-    workspace::prepare(&project, &workspace)?;
+    if flow.hooks.after_create.is_some()
+        && (x["hooks"] != true || !r.config.allows("run") || !r.config.allows("stop"))
+    {
+        return Err(invalid(
+            "Review the after_create hook and pass --hooks to authorize it.",
+        ));
+    }
+    let created = workspace::prepare(&project, &workspace, path, id, rev)?;
+    if created {
+        if let Some(script) = &flow.hooks.after_create {
+            supervisor::lifecycle(
+                r.config,
+                path,
+                &workspace,
+                id,
+                "after_create",
+                script,
+                flow.hooks.timeout_ms,
+            )?;
+        }
+        workspace::validate(&project, &workspace)?;
+        workspace::mark(path, &workspace, "active", None)?;
+    }
     deploy(&workspace, &plan)?;
     Ok(
         json!({"id":id,"revision":rev,"workspace":workspace,"roots":plan["roots"],"skills":plan["skills"]}),

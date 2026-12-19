@@ -22,6 +22,7 @@ use std::{
 const DEADLINE: Duration = Duration::from_secs(30);
 
 pub(in crate::api) struct Session {
+    deadline:Duration,
     _connection: Connection,
     writer: Sender<String>,
     route: Arc<Mutex<Router>>,
@@ -35,6 +36,7 @@ pub(super) struct Ticket {
     writer: Sender<String>,
     route: Arc<Mutex<Router>>,
     id: u64,
+    deadline:Duration,
     rx: Receiver<Packet>,
 }
 
@@ -80,7 +82,7 @@ impl Ticket {
         let timeout = if op.is_some() {
             Duration::from_secs(86400)
         } else {
-            DEADLINE
+            self.deadline
         };
         loop {
             match self.rx.recv_timeout(timeout).map_err(|e| match e {
@@ -104,8 +106,11 @@ impl Ticket {
 
 impl Session {
     pub fn connect(path: &Path, masker: Arc<SecretMasker>, observe: bool) -> Result<Self> {
-        let mut conn = Connection::open(path.to_owned(), DEADLINE);
-        match conn.recv_timeout(DEADLINE).map_err(failed)? {
+        Self::connect_with_timeout(path,masker,observe,DEADLINE)
+    }
+    pub fn connect_with_timeout(path:&Path,masker:Arc<SecretMasker>,observe:bool,deadline:Duration)->Result<Self>{
+        let mut conn=Connection::open(path.to_owned(),deadline);
+        match conn.recv_timeout(deadline).map_err(failed)? {
             ConnEvent::Connected => {}
             ConnEvent::Closed(e) => return Err(failed(e)),
             _ => return Err(failed("Unexpected broker handshake.")),
@@ -141,6 +146,7 @@ impl Session {
             })
             .map_err(failed)?;
         let mut client = Self {
+            deadline,
             _connection: conn,
             writer,
             route,
@@ -191,6 +197,7 @@ impl Session {
             return Err(router::read_only());
         }
         let ticket = Ticket {
+            deadline:self.deadline,
             writer: self.writer.clone(),
             route: self.route.clone(),
             id,

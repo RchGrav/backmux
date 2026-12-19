@@ -13,10 +13,12 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
             .map_err(|_| format!("Expected a number, got {s}."))
     };
     match op {
-        "skills" | "deploy" | "run" | "preview" | "status" | "runs" | "stop" | "retry" => {
+        "init" | "skills" | "deploy" | "run" | "preview" | "status" | "runs" | "stop" | "retry" => {
             while let Some(k) = words.next() {
                 let key = if let Some(opt) = k.strip_prefix("--") {
                     opt.replace('-', "_")
+                } else if matches!(op, "run" | "preview" | "deploy") && k.ends_with(".md") {
+                    "workflow".into()
                 } else {
                     "id".into()
                 };
@@ -36,7 +38,11 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                         _ => number(v)?,
                     }
                 } else {
-                    number(k)?
+                    if key == "workflow" {
+                        json!(k)
+                    } else {
+                        number(k)?
+                    }
                 };
                 params[key] = value;
             }
@@ -60,7 +66,9 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
     }
     let mut out = Vec::new();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    if let Some(skills) = d["skills"].as_array() {
+    if let Some(created) = d["created"].as_str() {
+        out.push(format!("Created {created}"));
+    } else if let Some(skills) = d["skills"].as_array() {
         if let Some(root) = d["workspace"].as_str() {
             out.push(format!("Deployed to {root}"));
         }

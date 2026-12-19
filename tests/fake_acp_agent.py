@@ -235,6 +235,10 @@ for line in sys.stdin:
             if not b.get("text", "").startswith(("[Backmux operator context]\n", "[Backmux project instructions]\n"))
         ]
         asked = " ".join(b.get("text", "") for b in user_blocks)
+        if "--todo-usage" in sys.argv:
+            for _ in range(2):
+                update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,
+                       totalTokens=100, rateLimits={"remaining": 9})
         if asked.strip() == "continue-test":
             update("agent_message_chunk", content=text("TODO_CONTINUE one more turn"))
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})

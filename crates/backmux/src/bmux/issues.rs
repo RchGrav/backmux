@@ -34,6 +34,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                     .next()
                     .ok_or_else(|| format!("Provide a value for {key}."))?;
                 params[field] = match (action, field) {
+                    ("create", "labels") => json!(val.split(',').collect::<Vec<_>>()),
                     ("list" | "show", "limit" | "after") => number(Some(val), field)?,
                     ("list", "query" | "priority" | "state" | "assignee")
                     | ("create", "priority" | "note") => json!(val),
@@ -72,6 +73,9 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 "block" | "unblock" | "duplicate" => {
                     params["related"] = number(words.next(), "related issue")?
                 }
+                "labels" => {
+                    params["labels"] = json!(words.by_ref().collect::<Vec<_>>());
+                }
                 "priority" => {
                     params["priority"] = json!(words.next().ok_or("Provide a priority.")?);
                     if words.len() != 0 {
@@ -106,6 +110,12 @@ fn summary(issue: &Value) -> String {
     }
     if let Some(owner) = issue["assignee"].as_str() {
         line.push_str(&format!("  · {owner}"));
+    }
+    if let Some(labels) = issue["labels"].as_array().filter(|v| !v.is_empty()) {
+        line.push_str(&format!(
+            "  · {}",
+            labels.iter().map(text).collect::<Vec<_>>().join(", ")
+        ));
     }
     if let Some(id) = issue["duplicate_of"].as_i64() {
         line.push_str(&format!("  · duplicate of #{id}"));

@@ -1,0 +1,121 @@
+//! ACP context occupancy is a gauge, not a lifetime token counter. Persist
+//! absolute session counters per attempt, never sum repeated notifications.
+use super::*;
+pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
+    for event in events.as_array().into_iter().flatten() {
+        let update = &event["params"]["update"];
+        let Some(kind) = update["sessionUpdate"].as_str() else {
+            continue;
+        };
+        if !matches!(
+            kind,
+            "usage" | "usage_update" | "rate_limits" | "rate_limit_update"
+        ) {
+            continue;
+        }
+        let value = |snake: &str, camel: &str| {
+            update
+                .get(snake)
+                .or_else(|| update.get(camel))
+                .and_then(Value::as_i64)
+                .filter(|v| *v >= 0)
+        };
+        let input = value("input_tokens", "inputTokens");
+        let output = value("output_tokens", "outputTokens");
+        let total =
+            value("total_tokens", "totalTokens").or_else(|| Some(input?.saturating_add(output?)));
+        let limits = update
+            .get("rateLimits")
+            .or_else(|| update.get("rate_limits"))
+            .or_else(|| kind.starts_with("rate_limit").then_some(update))
+            .filter(|v| v.is_object())
+            .map(Value::to_string);
+        let j = open(path, false)?;
+        j.db.execute(
+            "INSERT INTO todo_usage(run,input,output,total,used,capacity,limits,changed_ms)
+            SELECT ?1,?2,?3,?4,?5,?6,?7,?8 FROM todo_runs WHERE run=?1 AND session=?9
+            ON CONFLICT(run) DO UPDATE SET
+            input=max(ifnull(input,0),ifnull(excluded.input,0)),
+            output=max(ifnull(output,0),ifnull(excluded.output,0)),
+            total=max(ifnull(total,0),ifnull(excluded.total,0)),
+            used=coalesce(excluded.used,used),capacity=coalesce(excluded.capacity,capacity),
+            limits=coalesce(excluded.limits,limits),changed_ms=excluded.changed_ms",
+            params![
+                run,
+                input,
+                output,
+                total,
+                value("used", "used"),
+                value("size", "size"),
+                limits,
+                now(),
+                event["params"]["sessionId"].as_str()
+            ],
+        )
+        .map_err(failure)?;
+    }
+    Ok(())
+}
+impl Journal {
+    pub(super) fn usage(&self, run: i64) -> Result<Value> {
+        self.db.query_row("SELECT input,output,total,used,capacity FROM todo_usage WHERE run=?",[run],|r|Ok(json!({
+            "input_tokens":r.get::<_,Option<i64>>(0)?,"output_tokens":r.get::<_,Option<i64>>(1)?,
+            "total_tokens":r.get::<_,Option<i64>>(2)?,"context_used":r.get::<_,Option<i64>>(3)?,"context_size":r.get::<_,Option<i64>>(4)?
+        }))).optional().map_err(failure).map(Option::unwrap_or_default)
+    }
+    pub(super) fn snapshot(&self, mut data: Value) -> Result<Value> {
+        let mut running = vec![];
+        let mut retrying = vec![];
+        let mut q=self.db.prepare("SELECT r.run,r.issue,r.role,r.attempt,r.session,r.started_ms,r.due_ms,
+            coalesce(w.error,CASE WHEN r.status='retry' THEN r.output END),i.state,r.status,
+            (SELECT count(*) FROM todo_steps WHERE run=r.run AND phase='turn')
+            FROM todo_runs r JOIN issues i ON i.id=r.issue LEFT JOIN todo_waits w ON w.run=r.run
+            WHERE r.status='running' OR (r.due_ms IS NOT NULL AND i.state='in-progress' AND i.revision=r.revision)
+            ORDER BY r.due_ms,r.run").map_err(failure)?;
+        let rows=q.query_map([],|r|{
+            let id=r.get::<_,i64>(1)?;
+            let due=r.get::<_,Option<i64>>(6)?;
+            let attempt=r.get::<_,i64>(3)?;
+            let status=r.get::<_,String>(9)?;
+            let next=if due==Some(0)||status=="ready-review"{1}else{attempt+i64::from(due.is_some())};
+            Ok(json!({"run":r.get::<_,i64>(0)?,"issue_id":id,"issue_identifier":format!("BM-{id}"),
+                "role":r.get::<_,String>(2)?,"attempt":next,"session_id":r.get::<_,Option<String>>(4)?,
+                "started_ms":r.get::<_,i64>(5)?,"due_at_ms":due,"error":r.get::<_,Option<String>>(7)?,
+                "state":r.get::<_,String>(8)?,"status":status,"turn_count":r.get::<_,i64>(10)?}))
+        }).map_err(failure)?;
+        for row in rows {
+            let mut row = row.map_err(failure)?;
+            if row["due_at_ms"].is_null() {
+                row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
+                running.push(row);
+            } else {
+                if row["status"] == "ready-review" {
+                    row["role"] = json!("review");
+                }
+                retrying.push(row);
+            }
+        }
+        let totals=self.db.query_row("SELECT coalesce(sum(u.input),0),coalesce(sum(u.output),0),coalesce(sum(u.total),0),
+            coalesce(sum(max(0,coalesce(r.finished_ms,?)-r.started_ms)),0)/1000.0 FROM todo_runs r LEFT JOIN todo_usage u ON u.run=r.run",
+            [now()],|r|Ok(json!({"input_tokens":r.get::<_,i64>(0)?,"output_tokens":r.get::<_,i64>(1)?,
+                "total_tokens":r.get::<_,i64>(2)?,"seconds_running":r.get::<_,f64>(3)?}))).map_err(failure)?;
+        let limits:Option<String>=self.db.query_row("SELECT limits FROM todo_usage WHERE limits IS NOT NULL ORDER BY changed_ms DESC,run DESC LIMIT 1",[],|r|r.get(0)).optional().map_err(failure)?;
+        data["rate_limits"] = limits
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        data["running"] = json!(running);
+        data["retrying"] = json!(retrying);
+        data["agent_totals"] = totals;
+        data["generated_ms"] = json!(now());
+        let mut q=self.db.prepare("SELECT path,issue,revision,status,detail,changed_ms FROM todo_workspaces ORDER BY changed_ms DESC LIMIT 25").map_err(failure)?;
+        let spaces=q.query_map([],|r|Ok(json!({"path":r.get::<_,String>(0)?,"id":r.get::<_,i64>(1)?,"revision":r.get::<_,i64>(2)?,
+            "status":r.get::<_,String>(3)?,"detail":r.get::<_,Option<String>>(4)?,"changed_ms":r.get::<_,i64>(5)?}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        data["workspaces"] = json!(spaces);
+        let mut q=self.db.prepare("SELECT path,phase,status,started_ms,finished_ms,execution FROM todo_lifecycle ORDER BY seq DESC LIMIT 25").map_err(failure)?;
+        let hooks=q.query_map([],|r|Ok(json!({"workspace":r.get::<_,String>(0)?,"phase":r.get::<_,String>(1)?,
+            "status":r.get::<_,String>(2)?,"started_ms":r.get::<_,i64>(3)?,"finished_ms":r.get::<_,Option<i64>>(4)?,
+            "execution":r.get::<_,Option<String>>(5)?.and_then(|v|serde_json::from_str::<Value>(&v).ok())}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        data["lifecycle"] = json!(hooks);
+        Ok(data)
+    }
+}

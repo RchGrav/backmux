@@ -1,6 +1,7 @@
 //! One project journal for manual issue work and supervised ACP attempts.
 mod queue;
 mod skills;
+mod snapshot;
 mod supervisor;
 mod workflow;
 mod workspace;
@@ -20,6 +21,16 @@ CREATE TABLE IF NOT EXISTS todo_runs(
  status TEXT NOT NULL, started_ms INTEGER NOT NULL, finished_ms INTEGER, due_ms INTEGER,
  workspace TEXT, execution TEXT, session TEXT, output TEXT, prompt TEXT,
  task TEXT REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS todo_workspaces(
+ path TEXT PRIMARY KEY, issue INTEGER NOT NULL REFERENCES issues(id), revision INTEGER NOT NULL,
+ identity TEXT NOT NULL, status TEXT NOT NULL, changed_ms INTEGER NOT NULL, detail TEXT);
+CREATE TABLE IF NOT EXISTS todo_lifecycle(
+ seq INTEGER PRIMARY KEY, path TEXT NOT NULL, phase TEXT NOT NULL, started_ms INTEGER NOT NULL,
+ finished_ms INTEGER, execution TEXT, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS todo_usage(
+ run INTEGER PRIMARY KEY REFERENCES todo_runs(run), input INTEGER, output INTEGER, total INTEGER,
+ used INTEGER, capacity INTEGER, limits TEXT, changed_ms INTEGER);
+CREATE TABLE IF NOT EXISTS todo_waits(run INTEGER PRIMARY KEY REFERENCES todo_runs(run), error TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS todo_steps(
  step INTEGER PRIMARY KEY, run INTEGER NOT NULL REFERENCES todo_runs(run),
  phase TEXT NOT NULL, status TEXT NOT NULL, started_ms INTEGER NOT NULL, finished_ms INTEGER,
@@ -75,13 +86,19 @@ impl Runner<'_> {
             "runs" => open(&path, false)?.runs(x)?,
             "preview" => {
                 let p = project(self)?;
+                if x["workflow"].as_str().is_some_and(|s| {
+                    s != "builtin" && (!s.starts_with("WORKFLOW") || s.contains('/'))
+                }) && !self.issue_reviewer(&self.participant()?)
+                {
+                    return Err(invalid("Use a project WORKFLOW file."));
+                }
                 let flow = workflow::load(&p.root, x)?;
                 let j = open(&path, false)?;
                 let role = x["role"].as_str().unwrap_or("implementation");
                 let id = x["id"].as_i64().unwrap();
                 flow.render(&j, id, role, x["attempt"].as_i64().unwrap_or(0))?
             }
-            "deploy" | "run" | "stop" | "retry" => {
+            "init" | "deploy" | "run" | "stop" | "retry" => {
                 let actor = self.participant()?;
                 if !self.issue_reviewer(&actor) {
                     return Err(Reply::fail(
@@ -97,7 +114,9 @@ impl Runner<'_> {
                         name,
                     ));
                 }
-                if action == "deploy" {
+                if action == "init" {
+                    workflow::init(&project(self)?.root)?
+                } else if action == "deploy" {
                     skills::prepare(self, &path, x)?
                 } else if action == "run" {
                     supervisor::run(self, &path, &project(self)?, &actor, x)?
@@ -197,6 +216,7 @@ impl Journal {
                 "prompt":r.get::<_,Option<String>>(5)?,"output":r.get::<_,Option<String>>(6)?
             }))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
             row["steps"] = json!(events);
+            row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
         }
         Ok(page(rows, x, "run", "runs"))
     }
@@ -279,7 +299,7 @@ impl Journal {
             .optional()
             .map_err(failure)?;
         let active = owner.is_some() && lock_path(path).exists() && lock(path).is_err();
-        Ok(
+        self.snapshot(
             json!({"counts":counts,"issues":work,"next":more.then_some(after.saturating_add(limit)),
  "since_ms":since,"changes":changes,"change_count":n,
  "supervisor":{"workflow_error":workflow_error,"active":active,"id":owner,"running":running,"recovery_needed":!active&&running>0}}),
