@@ -195,14 +195,15 @@ mod platform {
             if lines.is_null() {
                 return None;
             }
-            Some(render(
+            let text = render(
                 lines,
                 &Reader {
                     full: true,
                     ..Default::default()
                 },
                 0,
-            ))
+            );
+            super::pages::screen(&text, verb, true, 1).ok()
         }
     }
 
