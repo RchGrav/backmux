@@ -211,39 +211,50 @@ fn assert_pending_clear_queues_msg_until_new_session(
     let (b2a_r, b2a_w) = pipe_pair();
     let (a2b_r, mut a2b_w) = pipe_pair();
     let (clear_seen_tx, clear_seen_rx) = mpsc::channel();
-    let (release_clear_tx, release_clear_rx) = mpsc::channel();
-    let (drained_sid_tx, drained_sid_rx) = mpsc::channel();
+    let (wire_tx, wire_rx) = mpsc::channel();
 
     let agent = thread::spawn(move || {
-        let mut reader = BufReader::new(b2a_r);
-        let mut line = String::new();
-        let mut new_count = 0usize;
-        while reader.read_line(&mut line).unwrap_or(0) > 0 {
-            let m: Value = serde_json::from_str(line.trim()).unwrap();
-            line.clear();
+        let mut replacement = None;
+        let mut prompt = None;
+        let mut initialized = false;
+        for line in BufReader::new(b2a_r).lines() {
+            let m: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            let reply = |id: &Value, result: Value, w: &mut super::server_tests::PipeWriter| {
+                writeln!(w, "{}", json!({"jsonrpc":"2.0","id":id,"result":result})).unwrap();
+            };
             match m["method"].as_str() {
                 Some("initialize") => {
                     let caps = if steering {
-                        json!({"steering": true})
+                        json!({"_meta":{"steering_supported":true}})
                     } else {
                         json!({})
                     };
-                    let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": proto_ver, "agentCapabilities": caps}}));
+                    reply(&m["id"], json!({"protocolVersion":proto_ver,"agentCapabilities":caps}), &mut a2b_w);
+                }
+                Some("session/new") if !initialized => {
+                    initialized = true;
+                    reply(&m["id"], json!({"sessionId":"s-1"}), &mut a2b_w);
                 }
                 Some("session/new") => {
-                    new_count += 1;
-                    if new_count == 1 {
-                        let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s-1"}}));
-                    } else {
-                        let _ = clear_seen_tx.send(());
-                        let _ = release_clear_rx.recv_timeout(Duration::from_secs(5));
-                        let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"sessionId": "s-2"}}));
-                    }
+                    replacement = Some(m["id"].clone());
+                    clear_seen_tx.send(()).unwrap();
+                }
+                Some("_test/release") => {
+                    wire_tx.send(m.clone()).unwrap();
+                    reply(&replacement.take().unwrap(), json!({"sessionId":"s-2"}), &mut a2b_w);
                 }
                 Some("session/prompt") => {
-                    let sid = m["params"]["sessionId"].as_str().unwrap_or("").to_string();
-                    let _ = drained_sid_tx.send(sid);
-                    let _ = writeln!(a2b_w, "{}", json!({"jsonrpc": "2.0", "id": m["id"], "result": {"stopReason": "end_turn"}}));
+                    wire_tx.send(m.clone()).unwrap();
+                    if steering {
+                        prompt = Some(m["id"].clone());
+                    } else {
+                        reply(&m["id"], json!({"stopReason":"end_turn"}), &mut a2b_w);
+                    }
+                }
+                Some("_session/steering") => {
+                    wire_tx.send(m.clone()).unwrap();
+                    reply(&m["id"], json!({"accepted":true}), &mut a2b_w);
+                    reply(&prompt.take().unwrap(), json!({"stopReason":"end_turn"}), &mut a2b_w);
                 }
                 _ => {}
             }
@@ -280,22 +291,31 @@ fn assert_pending_clear_queues_msg_until_new_session(
     }));
     let (_, msg_resp) = sender.recv_until_id(10);
     assert_eq!(msg_resp["result"]["status"], "queued");
-    // Short bounded wait on the channel proves non-delivery while /clear is
-    // held at the barrier (negative assertion: no event arrives on s-1).
-    assert!(
-        drained_sid_rx.recv_timeout(Duration::from_millis(80)).is_err(),
-        "queued msg must not drain while /clear is pending"
-    );
-
-    let _ = release_clear_tx.send(());
+    // The agent continues reading while it holds the replacement reply.
+    // This notification follows all earlier writes on the same stdin pipe.
+    ctrl.send(&json!({"jsonrpc":"2.0","method":"_test/release","params":{}}));
+    let next = || wire_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(next()["method"], "_test/release", "message escaped before replacement");
     let (_, cleared) = ctrl.recv_until_id(2);
     assert_eq!(cleared["result"]["sessionId"], "s-2");
-    let drained_sid = drained_sid_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(drained_sid, "s-2");
+    let drained = next();
+    assert_eq!(drained["method"], "session/prompt");
+    assert_eq!(drained["params"]["sessionId"], "s-2");
+    assert_eq!(drained["params"]["_meta"]["backmux"]["msg"]["id"], msg_resp["result"]["id"]);
+    if steering {
+        sender.send(&json!({"jsonrpc":"2.0","id":11,"method":"_backmux/msg",
+                            "params":{"from":"alice","text":"steer the new turn"}}));
+        let (_, result) = sender.recv_until_id(11);
+        assert_eq!(result["result"]["status"], "sent");
+        let steer = next();
+        assert_eq!(steer["method"], "_session/steering");
+        assert_eq!(steer["params"]["sessionId"], "s-2");
+        assert_eq!(steer["params"]["_meta"]["backmux"]["msg"]["id"], result["result"]["id"]);
+    }
 
     drop(ctrl);
     broker.shutdown_and_join().unwrap();
-    let _ = agent.join();
+    agent.join().unwrap();
 }
 
 #[test]
