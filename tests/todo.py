@@ -105,7 +105,7 @@ def test():
     (checkout / ".other").unlink()
     log = Path.cwd() / "discovery.jsonl"
     prompts = Path.cwd() / "prompts.jsonl"
-    adapter = fake + ["--skills-log", str(log), "--log", str(prompts)]
+    adapter = fake + ["--skills-log", str(log), "--log", str(prompts), "--context-only"]
     print("Monty bundle, deployment, collision and symlink checks passed", flush=True)
     print("Tracker, approval, dependencies, preview and Monty passed", flush=True)
     run = api("todo.run", all=True, command=adapter, review_command=adapter, jobs=2, max_attempts=1)
@@ -120,6 +120,10 @@ def test():
         assert len(session["skills"]) == 21
     impl, review = runs
     assert impl["role"] == "implementation" and review["role"] == "review"
+    for attempt in runs:
+        assert attempt["tokens"]["context_used"] == 42
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            assert attempt["tokens"][key] is None, attempt["tokens"]
     assert impl["workspace"] == review["workspace"] != os.getcwd()
     assert impl["execution"]["process"] != review["execution"]["process"]
     assert impl["session"] and review["session"] and impl["task"] == review["task"]

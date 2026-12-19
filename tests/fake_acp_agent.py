@@ -235,6 +235,9 @@ for line in sys.stdin:
             if not b.get("text", "").startswith(("[Backmux operator context]\n", "[Backmux project instructions]\n"))
         ]
         asked = " ".join(b.get("text", "") for b in user_blocks)
+        if "--context-only" in sys.argv:
+            for used in (35, 42):
+                update("usage_update", used=used, size=1000)
         if "--todo-usage" in sys.argv:
             for _ in range(2):
                 update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,
