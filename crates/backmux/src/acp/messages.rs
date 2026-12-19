@@ -133,6 +133,10 @@ impl Answer {
         true
     }
 
+    pub fn last_message(&self) -> &str {
+        self.parts.last().map_or("", String::as_str)
+    }
+
     pub fn text(&self) -> String {
         self.parts.concat()
     }
@@ -160,6 +164,7 @@ mod tests {
             answer.update(&update, usize::MAX);
         }
         assert_eq!(answer.text(), "first final.");
+        assert_eq!(answer.last_message(), "");
         assert!(!answer.truncated);
     }
 
@@ -173,6 +178,7 @@ mod tests {
             );
         }
         assert_eq!(answer.text(), "Hi你");
+        assert_eq!(answer.last_message(), "Hi你");
         assert!(answer.truncated);
     }
 }

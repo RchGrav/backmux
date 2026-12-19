@@ -168,6 +168,25 @@ def test():
     cleanup()
     terminal_reconcile()
     continuation_retry()
+    agent_reports()
+
+
+def agent_reports():
+    for report, status, turns in [
+        ("TODO_BLOCKED Needs a decision.", "failed", 1),
+        ("TODO_CONTINUE Check again.", "handoff", 2),
+        ("The example contains TODO_CONTINUE.", "handoff", 1),
+        ("TODO_BLOCKEDNESS is a longer word.", "handoff", 1),
+    ]:
+        issue = approve("Check report routing")
+        Path("WORKFLOW.md").write_text("report-test " + report)
+        api("todo.run", id=issue, command=fake, max_attempts=1)
+        row, = api("todo.runs", id=issue)["runs"]
+        assert row["status"] == status and len(row["steps"]) == turns, row
+        assert row["steps"][0]["output"] == report, row["steps"]
+        if turns == 2:
+            assert "continuation turn #2" in row["output"], row
+    print("Todo routed the final agent message after progress updates")
 
 
 def reload_and_reconcile():

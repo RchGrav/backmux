@@ -15,6 +15,21 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 
+fn report(data: &Value) -> Option<&str> {
+    let text = data["text"].as_str()?;
+    let start = match data.get("final_message_start") {
+        Some(n) => usize::try_from(n.as_u64()?).ok()?,
+        None => 0,
+    };
+    text.get(start..).map(str::trim)
+}
+
+fn control(msg: &str) -> Option<&str> {
+    msg.split_whitespace()
+        .next()
+        .map(|s| s.strip_suffix(':').unwrap_or(s))
+}
+
 pub(super) struct Context<'a> {
     pub path: &'a Path,
     pub cwd: PathBuf,
@@ -195,12 +210,12 @@ impl Live {
                             .unwrap_or("ACP turn did not complete."),
                     ));
                 }
-                let msg = result["data"]["text"].as_str().unwrap_or("").trim();
+                let msg = report(&result["data"]).unwrap_or_default();
                 if msg.is_empty() || result["data"]["truncated"] == true {
                     return Err(error("Missing or truncated ACP report."));
                 }
                 self.recorded(c, "ok", msg)?;
-                if msg.starts_with("TODO_CONTINUE") && self.turn < self.limits.max_turns {
+                if control(msg) == Some("TODO_CONTINUE") && self.turn < self.limits.max_turns {
                     self.check(c)?;
                     let prompt = format!(
                         include_str!(concat!(
@@ -235,12 +250,12 @@ impl Live {
                 None,
             ),
             Ok(s)
-                if s.starts_with("TODO_CONTINUE")
+                if control(&s) == Some("TODO_CONTINUE")
                     && self.claim.attempt < self.limits.max_attempts =>
             {
                 ("continuation", s, Some(now() + 1000))
             }
-            Ok(s) if s.starts_with("TODO_BLOCKED") || s.starts_with("TODO_CONTINUE") => {
+            Ok(s) if matches!(control(&s), Some("TODO_BLOCKED" | "TODO_CONTINUE")) => {
                 ("failed", s, None)
             }
             Ok(s) if self.claim.role == "implementation" && self.review => {
@@ -361,4 +376,30 @@ pub(super) fn run(
  "supervisor":c.owner,"attempts":row.get::<_,i64>(0)?,"handoff":row.get::<_,i64>(1)?,
  "failed":row.get::<_,i64>(2)?,"stopped":row.get::<_,i64>(3)?
  }))).map_err(failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_word_of_the_last_message_controls_routing() {
+        for marker in ["TODO_BLOCKED", "TODO_CONTINUE"] {
+            let last = format!("{marker} details");
+            let data =
+                json!({"text":format!("Progress…{last}"), "final_message_start":"Progress…".len()});
+            let msg = report(&data).unwrap();
+            assert_eq!(msg, last);
+            assert_eq!(control(msg), Some(marker));
+            assert_ne!(control(&format!("{marker}_EXTRA")), Some(marker));
+            assert_ne!(control(&format!("Mention {marker}")), Some(marker));
+        }
+        assert_eq!(report(&json!({"text":" done "})), Some("done"));
+        assert_eq!(
+            report(&json!({"text":"progress","final_message_start":8})),
+            Some("")
+        );
+        assert_eq!(report(&json!({"text":"…","final_message_start":1})), None);
+        assert_eq!(control("TODO_BLOCKED: reason"), Some("TODO_BLOCKED"));
+    }
 }
