@@ -7,11 +7,11 @@ use crate::acp::agent_writer::MAX_AGENT_WRITE_BYTES;
 use crate::acp::client::AcpError;
 use crate::acp::event_log::{EventDir, EventRecord};
 use crate::acp::msg_client::validate_prompt_line_size;
-use crate::acp::msgs_log::{append_msgs_history, resolve_unique_msg_id_with_set};
+use crate::acp::msgs_log::resolve_unique_msg_id_with_set;
 use crate::acp::protocol::{JsonRpcId, JsonRpcResponse, ERR_MSG_QUEUE_FULL, ERR_MSG_RATE_LIMIT};
 use crate::acp::queue::{
     file_stamp, find_duplicate_key_pos, generate_idempotency_key, now_ms, queue_path,
-    remove_queued_msg, reset_msgs_to_pending, set_queued_msg_state, MsgState, QueueError,
+    reset_msgs_to_pending, set_queued_msg_state, MsgState, QueueError,
     QueueLock, QueuedMsg, MAX_QUEUE_BYTES, MAX_QUEUE_LEN,
 };
 use crate::acp::server_client::ClientId;
@@ -144,12 +144,12 @@ impl BrokerState {
         if let Some(key) = parsed.idempotency_key.as_deref() {
             if let Some(i) = find_duplicate_key_pos(&snap.entries, key) {
                 let dup = &snap.entries[i];
-                let body = if dup.state == MsgState::Sending && self.is_active_msg(&dup.id) {
+                let body = if dup.state == MsgState::Sending && self.is_active_msg(dup) {
                     json!({"id": dup.id, "status": "sent"})
                 } else {
                     let pos = snap.entries[..=i]
                         .iter()
-                        .filter(|e| !self.is_active_msg(&e.id))
+                        .filter(|e| !self.is_active_msg(e))
                         .count()
                         .max(1);
                     self.queued_reply_json(&dup.id, pos)
@@ -157,7 +157,9 @@ impl BrokerState {
                 self.send_json_to(client_id, &JsonRpcResponse::ok(req_id, body));
                 return Ok(());
             }
-            if let Some(prev_id) = self.lookup_delivered_key(key) {
+            if let Some(prev_id) = self.lookup_delivered_key(key).or_else(|| {
+                find_duplicate_key_pos(&snap.receipts, key).map(|i| snap.receipts[i].id.clone())
+            }) {
                 self.send_json_to(
                     client_id,
                     &JsonRpcResponse::ok(req_id, json!({"id": prev_id, "status": "sent"})),
@@ -168,7 +170,7 @@ impl BrokerState {
         let waiting_count = snap
             .entries
             .iter()
-            .filter(|e| !self.is_active_msg(&e.id))
+            .filter(|e| !self.is_active_msg(e))
             .count();
         if waiting_count >= MAX_QUEUE_LEN {
             self.send_json_to(
@@ -193,8 +195,12 @@ impl BrokerState {
             && steering_advertised_in(&self.cached_init_result);
         let send_now = can_direct || can_steer;
 
-        let assigned_id =
-            resolve_unique_msg_id_with_set(parsed.id.as_deref(), &snap.entries, &self.delivered_ids);
+        let Some(assigned_id) =
+            resolve_unique_msg_id_with_set(parsed.id.as_deref(), &snap, &self.delivered_ids)
+        else {
+            self.send_json_to(client_id, &JsonRpcResponse::err(req_id, -32603, "no message IDs available"));
+            return Ok(());
+        };
         let entry = QueuedMsg {
             id: assigned_id,
             idempotency_key: parsed.idempotency_key.unwrap_or_else(generate_idempotency_key),
@@ -270,32 +276,9 @@ impl BrokerState {
         let real_len = serde_json::to_string(&send_val).map(|s| s.len() + 1).unwrap_or(usize::MAX);
         if real_len > MAX_AGENT_WRITE_BYTES {
             let reason = "not delivered: too large for this agent's session";
-            let key = entry.effective_idempotency_key().to_string();
-            self.delivered_keys.insert(key.clone(), entry.id.clone());
-            self.delivered_ids.insert(entry.id.clone());
             let masked_text = self.event_log.mask_str(&entry.text);
             let body = format!("{reason} (message: {masked_text})");
-            let from_call = !entry.operator && entry.from_id.is_some();
-            if let Err(e) = append_msgs_history(
-                &self.store_dir,
-                &self.broker_id,
-                &entry.id,
-                entry.ts_ms / 1000,
-                from_call,
-                entry.from.as_deref(),
-                &body,
-                Some(&key),
-                false,
-            ) {
-                eprintln!("backmux: warning: failed to append too-large message to .msgs: {e}");
-            }
-            match remove_queued_msg(&self.store_dir, &self.broker_id, &entry.id) {
-                Ok(Some(stamp)) => self.last_queue_stamp = stamp,
-                Ok(None) => {}
-                Err(e) => {
-                    eprintln!("backmux: warning: failed to remove too-large message from queue: {e}")
-                }
-            }
+            self.save_receipt(entry.clone(), body, false);
             eprintln!("backmux: warning: ACP message {} {reason}", entry.id);
             self.record_and_broadcast_broker_event(json!({
                 "type": "msg_failed",
@@ -400,9 +383,11 @@ impl BrokerState {
         }
     }
 
-    fn is_active_msg(&self, msg_id: &str) -> bool {
-        self.pending_msg_writes.values().any(|p| p.msg_id == msg_id)
-            || self.in_flight_msgs.values().any(|m| m.id == msg_id)
+    fn is_active_msg(&self, msg: &QueuedMsg) -> bool {
+        let msg_id = &msg.id;
+        self.delivered_keys.get(msg.effective_idempotency_key()) == Some(msg_id)
+            || self.pending_msg_writes.values().any(|p| &p.msg_id == msg_id)
+            || self.in_flight_msgs.values().any(|m| &m.id == msg_id)
     }
 
     /// Confirms delivery ONLY when the agent answers this message's own request `id`.
@@ -411,9 +396,6 @@ impl BrokerState {
         let Some(msg) = self.in_flight_msgs.remove(&agent_id) else {
             return;
         };
-        let key = msg.effective_idempotency_key().to_string();
-        self.delivered_keys.insert(key.clone(), msg.id.clone());
-        self.delivered_ids.insert(msg.id.clone());
         let masked_text = self.event_log.mask_str(&msg.text);
         let body = match agent_error {
             Some(err_msg) => {
@@ -421,25 +403,7 @@ impl BrokerState {
             }
             None => masked_text,
         };
-        let from_call = !msg.operator && msg.from_id.is_some();
-        if let Err(e) = append_msgs_history(
-            &self.store_dir,
-            &self.broker_id,
-            &msg.id,
-            msg.ts_ms / 1000,
-            from_call,
-            msg.from.as_deref(),
-            &body,
-            Some(&key),
-            agent_error.is_none(),
-        ) {
-            eprintln!("backmux: warning: failed to append to .msgs history: {e}");
-        }
-        match remove_queued_msg(&self.store_dir, &self.broker_id, &msg.id) {
-            Ok(Some(stamp)) => self.last_queue_stamp = stamp,
-            Ok(None) => {}
-            Err(e) => eprintln!("backmux: warning: failed to remove delivered message from queue: {e}"),
-        }
+        self.save_receipt(msg, body, agent_error.is_none());
     }
 
     /// Flips all remaining unanswered in-flight entries back to `Pending` ONCE on exit.
@@ -472,7 +436,7 @@ impl BrokerState {
                 &self.store_dir,
                 &self.broker_id,
             );
-            let Some(idx) = snap.entries.iter().position(|e| !self.is_active_msg(&e.id)) else {
+            let Some(idx) = snap.entries.iter().position(|e| !self.is_active_msg(e)) else {
                 return;
             };
             snap.entries[idx].state = MsgState::Sending;

@@ -53,7 +53,18 @@ static int screen_settermprop_cb(VTermProp prop, VTermValue *val, void *user) {
     return 1;
 }
 
+void backmux_screen_before_alt_exit(struct backmux_screen *s, void (*callback)(void *), void *ctx) {
+    s->before_alt_exit = callback;
+    s->alt_ctx = ctx;
+}
+
+static void before_alt_exit(void *user) {
+    struct backmux_screen *s = user;
+    if (s->before_alt_exit) s->before_alt_exit(s->alt_ctx);
+}
+
 const VTermScreenCallbacks backmux_screen_callbacks = {
+    .before_alt_exit = before_alt_exit,
     .settermprop = screen_settermprop_cb,
     .bell = screen_bell_cb,
 };

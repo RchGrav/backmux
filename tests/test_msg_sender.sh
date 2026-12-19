@@ -100,7 +100,12 @@ test_msg_sender_inside_a_pane() {
   "$BACKMUX_TEST_BIN" end rcv2 >/dev/null 2>&1 || true
 }
 
+test_msg_terminal_delivery_ids() {
+  as_user env BACKMUX_TEST_BIN="$BACKMUX_TEST_REAL_BIN" python3 - <"$(dirname "${BASH_SOURCE[0]}")/test_terminal_message_ids.py"
+}
+
 register_msg_sender_tests() {
+  run_test "Terminal delivery IDs remain unique after collisions and restarts" test_msg_terminal_delivery_ids
   run_test "msg: from a program several panes share, the sender is the one connected pane, or --as among several" test_msg_sender_shared_program
   run_test "msg: inside a pane, the pane is the sender whatever BACKMUX_ID says" test_msg_sender_inside_a_pane
 }

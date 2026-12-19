@@ -287,7 +287,8 @@ where
     });
 
     // Scan `.msgs` ONCE at broker startup to populate delivered keys and IDs in memory.
-    let msgs_index = load_msgs_index(&opts.store_dir, &opts.broker_id, now_ms() / 1000);
+    let mut msgs_index = load_msgs_index(&opts.store_dir, &opts.broker_id, now_ms() / 1000);
+    super::receipt_recovery::recover(&opts.store_dir, &opts.broker_id, &mut msgs_index);
 
     // Phase 1: service `_backmux/ping` and `_backmux/msg` while initializing.
     let mut pre = PreInitState::new(msgs_index.delivered_keys, msgs_index.delivered_ids);

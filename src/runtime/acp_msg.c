@@ -177,6 +177,8 @@ struct msg_print_ctx {
     const char *want;
     struct backmux_secret_masker *masker;
     bool found;
+    char *single;
+    size_t single_len;
     int failed;
     bm_message_emit emit;
     void *context;
@@ -192,6 +194,12 @@ static void print_entry(void *vctx,
                                size_t text_len) {
     struct msg_print_ctx *c = vctx;
     if (c->failed || (c->want && strcmp(id, c->want) != 0)) return;
+    /* The API rejects non-unique results. The CLI must withhold the first
+     * matching message until it has ruled out a duplicate in older logs. */
+    if (c->single) {
+        c->failed = EEXIST;
+        return;
+    }
     uint8_t *masked = NULL;
     size_t masked_len = 0;
     const char *disp = text;
@@ -223,7 +231,7 @@ static void print_entry(void *vctx,
         .id = id, .sender = from, .timestamp = ts_secs, .status = status,
         .text = disp, .length = disp_len, .fetched = c->fetched,
     };
-    FILE *out = c->emit ? open_memstream(&rendered, &size) : stdout;
+    FILE *out = c->emit || c->want ? open_memstream(&rendered, &size) : stdout;
     if (!out) {
         c->failed = ENOMEM;
         goto done;
@@ -256,10 +264,14 @@ static void print_entry(void *vctx,
             fprintf(out, "%s  %s  %-20s [%s]%s %s%s\n", id, at, who, st, receipt, preview, disp_len > 60 ? "..." : "");
         }
     }
-    if (c->emit) {
+    if (c->emit || c->want) {
         bool failed = ferror(out);
         if (fclose(out) || failed) c->failed = EIO;
-        else {
+        else if (!c->emit) {
+            c->single = rendered;
+            c->single_len = size;
+            rendered = NULL;
+        } else {
             row.rendered = rendered;
             row.rendered_length = size;
             c->failed = c->emit(c->context, &row);
@@ -353,6 +365,9 @@ static int read_history(const struct backmux_store *target_store,
         }
     }
     backmux_secret_masker_close(masker);
+    if (ctx.single && !rc && !ctx.failed &&
+        fwrite(ctx.single, 1, ctx.single_len, stdout) != ctx.single_len) ctx.failed = EIO;
+    free(ctx.single);
     if (ctx.receipts && !rc && !ctx.failed && ctx.found && want && !ctx.fetched &&
         (emit || fflush(stdout) == 0)) {
         char caller[ID_STR_LEN], execution[33];
@@ -362,7 +377,9 @@ static int read_history(const struct backmux_store *target_store,
     }
     bm_receipts_free(ctx.receipts);
     if (ctx.failed) {
-        if (!emit) fputs("backmux: cannot mask the received messages\n", stderr);
+        if (!emit && ctx.failed == EEXIST)
+            fprintf(stderr, "backmux: %s: message ID %s is ambiguous. List messages with --received.\n", target_label, want);
+        else if (!emit) fputs("backmux: cannot read the received messages\n", stderr);
         return ctx.failed;
     }
     if (rc) return EIO;

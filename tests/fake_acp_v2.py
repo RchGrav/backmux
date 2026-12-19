@@ -109,6 +109,11 @@ def prompt(rid, blocks):
     state("running")
     if asked == "work":
         work(counter)
+    elif asked == "long review":
+        rows = "".join(f"row-{n:03d} " + "x" * 55 + "\n" for n in range(100))
+        update("tool_call_update", toolCallId=f"review-{counter}", title="Write long.txt",
+               name="edit", kind="edit", status="completed",
+               content=[dict(type="diff", path="long.txt", newText=rows)])
     elif asked == "changes":
         changes(counter)
     elif asked == "background":

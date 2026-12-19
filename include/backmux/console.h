@@ -130,6 +130,7 @@ struct backmux_control {
     int (*confirm)(void *);
     void *context;
     bool submitted;
+    bool queue_connect; /* Let an unbounded CLI call wait in the kernel accept queue. */
 };
 int backmux_console_exchange(const char *path, const char *request, size_t len, unsigned char **reply,
                              size_t *reply_len, struct backmux_control *control);

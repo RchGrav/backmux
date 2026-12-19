@@ -2,10 +2,9 @@
 
 use std::cell::Cell;
 
+use super::history::MAX_HISTORY_ENTRIES;
 use super::input_edit::EditState;
 use super::input_wrap::{byte_col_for_visual_col, wrap_input};
-
-const MAX_HISTORY_ENTRIES: usize = 500;
 
 /// Multi-line text input with cursor movement, history, readline editing, and
 /// `Esc Esc` clear.

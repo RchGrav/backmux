@@ -251,6 +251,8 @@ pub unsafe extern "C" fn bm_acp_queue_for_each(
             let c_status = match item.state {
                 MsgState::Pending => c"queued".as_ptr(),
                 MsgState::Sending => c"sending".as_ptr(),
+                MsgState::Acknowledged => c"acknowledged".as_ptr(),
+                MsgState::Failed => c"failed".as_ptr(),
             };
             let err_ptr = std::ptr::null();
             let bytes = item.text.as_bytes();

@@ -180,7 +180,7 @@ Still open:
 | `src/runtime/mux_cmd.c:281-282`, `src/console/mux_layouts.c:371-375` | `backmux swap` and layout commands write a request file. The client checks for the result every 50 ms, and the terminal checks for requests every 250 ms. |
 | `src/runtime/remote_agent.c:358`, `src/runtime/remote_auth_approval.c:99-122` | Checks for a sign-in approval answer every 50 to 100 ms. |
 | `src/console/mux_pane.c:212-229` | Retries every 50 ms while another terminal hands a pane over. |
-| `src/runtime/screen_cmds.c:73-96`, `src/runtime/shell_run.c:63-70`, `src/runtime/chat_send.c:43-63` | The sender retries every 20 to 500 ms while the broker is busy. Proposed: the broker queues the request. |
+| `src/runtime/shell_run.c:63-70`, `src/console/chat_send.c:43-63` | The sender retries every 20 to 500 ms while the broker is busy. Proposed: the broker queues the request. |
 
 ### Table 6: idle timers in long-running programs
 

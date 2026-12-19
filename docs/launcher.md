@@ -191,27 +191,34 @@ The shorthand `backmux <id|name>` can also relaunch a stored process, or
 reconnect to one that is running. It is resolved only for a single word,
 with no `--` and no `--name`. The word matches by ID prefix or by name, in your own store first, then (as root) in the system store. A word that is none of these, and no program on PATH either, may be the start of exactly one process's name or verb (`backmux hel` for helper, `backmux li` for list); several fits are listed and nothing runs (exit 6). That order keeps every word that meant something before meaning the same thing.
 
-Recall reuses the stored executable, arguments, environment overrides,
-working directory, launch mode, terminal size, restart policy, and name.
+Recall retains the Backmux ID, name, environment overrides, launch mode,
+terminal size and restart policy. It appends to the same log.
 
-A terminal is rebuilt from its last observed state (`terminal` in the
-record, [Store](store.md)), because a saved terminal is the person's work,
-not its launch line: a hosting shell starts in the directory last observed
-(its cds are the person's navigation) and gets typed at its prompt its environment source (`set NAME
-source=FILE`, sourced with `.`, or `source` in fish) and the workload it was
-running, with its exact argv (single-quoted for the shell), through `sh -c
-'cd "$1" && shift && exec "$@"'` when the workload's directory differs, so
-the shell's own directory stays put. The broker types it once the shell's
-line editor takes the terminal out of canonical mode, or after 1.5 s for a
-shell that never does: input typed ahead in canonical mode is cut at the line
-discipline's limit. Each typed line starts with a space, which bash, zsh and
-fish keep out of the history. Not rebuilt, and said on stderr: a pipeline,
-an argument holding a control character, and anything for csh. A program
-launched directly is relaunched as launched, where it was launched (its
-arguments, passed as typed, are relative to that directory). The
-last observation stays in the record until the new run is observed.
-It retains the Backmux ID and appends to the same log. Explicit
-mode flags on the bare target shorthand can override the stored launch
+For a local terminal, recall uses the program, arguments and directory
+that Backmux last observed. For example, if a shell runs `exec cat`,
+recall starts `cat` directly. The launch recipe still identifies the shell.
+Services, remote processes and terminals without an observed command use
+the command in the launch recipe. See [Terminal state](store.md#terminal-state).
+
+For a hosting shell, Backmux tries to restore the foreground program
+with its arguments. In Bourne-style shells and fish, Backmux first loads
+any configured environment source (`backmux set NAME source=FILE`). If the
+program used a different directory, Backmux starts it there in a subshell.
+PowerShell skips the source file and runs the command in the shell's
+directory. Backmux skips pipelines, programs with control characters in
+their arguments and restoration input for csh and tcsh.
+
+The broker waits for the shell to leave canonical input mode before
+sending the restoration input, with a 1.5 second deadline. For Bourne-style
+shells and fish, it prefixes the line with a space so shells configured
+to ignore such lines can omit it from history.
+
+Setting `program` or `args` overrides the observed command. Setting `shell`
+starts that shell and runs the configured program in it. An explicit
+working directory takes precedence over the observed directory. If the
+observed directory is gone, recall tries the launch directory.
+
+Explicit mode flags on the bare target shorthand can override the stored launch
 mode. A recalled `shell` still requires an interactive terminal.
 
 For a running process, the bare target shorthand attaches to its console

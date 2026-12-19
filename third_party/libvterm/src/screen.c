@@ -545,6 +545,11 @@ static int settermprop(VTermProp prop, VTermValue *val, void *user)
     if(val->boolean && !screen->buffers[BUFIDX_ALTSCREEN])
       return 0;
 
+    /* Backmux reads the outgoing cells and cursor while they still agree
+     * with the active buffer in VTermState. */
+    if(!val->boolean && screen->buffer == screen->buffers[BUFIDX_ALTSCREEN] &&
+       screen->callbacks && screen->callbacks->before_alt_exit)
+      (*screen->callbacks->before_alt_exit)(screen->cbdata);
     screen->buffer = val->boolean ? screen->buffers[BUFIDX_ALTSCREEN] : screen->buffers[BUFIDX_PRIMARY];
     /* only send a damage event on disable; because during enable there's an
      * erase that sends a damage anyway
