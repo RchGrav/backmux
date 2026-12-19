@@ -28,7 +28,9 @@ Process records and logs sit directly under the user-store directory:
   <id>.screen, <id>.altscreen    a terminal process's last screens
   <id>.thst                      terminal history or brokered pipe output (0600)
   <id>.history                   retained media name, age, and protection flags
-  <id>.msgs                      a console-backed process's message log
+  <id>.msgs                      message history for a terminal process or an agent
+  <id>.acp.queue                 pending messages and agent outcomes awaiting storage
+  <id>.acp.queue.lock            lock for updates to the message queue
   .<id>.reserve                  present only while a process is being created
   .<id>.exit.tmp                 an --rm process's exit note
   inbox/                        named inboxes for outside senders
@@ -37,6 +39,11 @@ Process records and logs sit directly under the user-store directory:
   console/                       0700
     <id>.sock                    a console-backed process's endpoint
 ```
+
+The agent broker saves each masked outcome in the queue before appending it to message history.
+If the append fails, the broker retries at startup or when it saves the next outcome.
+It excludes completed messages from delivery and keeps their IDs reserved.
+`backmux msg <target> --received <id>` can show a saved outcome before it reaches history.
 
 Use `backmux logs` to read compressed output. A process started without a broker writes a log that ordinary file tools can read directly.
 An existing log keeps its earlier output in the format in which it was written.
