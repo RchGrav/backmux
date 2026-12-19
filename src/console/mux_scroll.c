@@ -390,6 +390,9 @@ static int page_key(const unsigned char *k, size_t n) {
 bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
     struct mux_scroll *s = m->scroll;
     if (!s) return false;
+    /* Focus reports belong to the application. They are not typing and
+     * must not return the viewport to live output or cancel a drag. */
+    if (seq_is(k, n, "\033[I") || seq_is(k, n, "\033[O")) return false;
     int page = s->rows > 1 ? s->rows - 1 : 1, dir = page_key(k, n);
     int mod;
     char arrow = mux_arrow_of(k, n, &mod, false);

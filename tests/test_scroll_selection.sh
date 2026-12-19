@@ -50,6 +50,9 @@ send --mouse scroll-up,5,5 --mouse scroll-up,5,5
 see ROW039
 send --mouse press,0,5 --mouse drag,5,9 --mouse scroll-down,5,9
 see ROW057
+# A focus notification must leave the current history selection intact.
+send --text $'\033[O\033[I'
+see ROW042
 send --mouse release,5,9
 check 43 50
 
