@@ -312,6 +312,7 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_session.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_sessions.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_agents_panel.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_changes_panel.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_project_history.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_access.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_interface_keys.sh

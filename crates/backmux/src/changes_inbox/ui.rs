@@ -108,6 +108,7 @@ pub struct ChangesInbox {
     pub(super) view: InboxView,
     pub(super) selected: usize,
     pub(super) scroll: usize,
+    pub(super) path_page: usize,
     pub(super) filter_editing: bool,
     pub(super) filter_query: String,
     pub(super) exclusions: Vec<Vec<u32>>,
@@ -125,6 +126,7 @@ impl ChangesInbox {
             view: InboxView::Agents,
             selected: 0,
             scroll: 0,
+            path_page: 0,
             filter_editing: false,
             filter_query: String::new(),
             exclusions: Vec::new(),
@@ -215,6 +217,7 @@ impl ChangesInbox {
         }
         self.refresh();
         self.open = true;
+        self.path_page = 0;
         self.filter_editing = false;
         self.selected = 0;
         self.scroll = 0;

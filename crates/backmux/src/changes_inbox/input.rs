@@ -40,8 +40,8 @@ impl ChangesInbox {
     pub(super) fn viewport_rows(body_rows: usize, view: &InboxView, filter_shown: bool) -> usize {
         let chrome = match view {
             InboxView::Agents => 2,
-            InboxView::Files { .. } => 3,
-            InboxView::File { .. } => 3 + usize::from(filter_shown),
+            InboxView::Files { .. } => 5,
+            InboxView::File { .. } => 5 + usize::from(filter_shown),
         };
         body_rows.saturating_sub(chrome).max(1)
     }
@@ -61,6 +61,14 @@ impl ChangesInbox {
 
         if self.filter_editing {
             return self.handle_filter_key(key, vp);
+        }
+
+        if key == b"v" && self.current_file().is_some() {
+            self.path_page = self.path_page.wrapping_add(1);
+            return InboxAction::Redraw;
+        }
+        if matches!(self.view, InboxView::Files { .. }) {
+            self.path_page = 0;
         }
 
         // Escape closes the floating window (or clears active filter first if set? Esc closes window cleanly; 'c' clears exclusions).
@@ -299,6 +307,9 @@ impl ChangesInbox {
             self.filter_editing || !self.filter_query.is_empty() || !self.exclusions.is_empty();
         let vp = Self::viewport_rows(body_rows, &self.view, filter_shown);
 
+        if wheel || (!motion && !release) {
+            self.path_page = 0;
+        }
         if wheel {
             let down = (b & 1) != 0;
             if down {
@@ -331,7 +342,7 @@ impl ChangesInbox {
                 if body_row == 0 && body_col <= 12 {
                     return self.handle_key(b"\x7f", body_rows, home);
                 }
-                if body_row >= 2 && body_row < body_rows.saturating_sub(1) {
+                if body_row >= 2 && body_row < body_rows.saturating_sub(3) {
                     let idx = self.scroll + (body_row - 2);
                     if idx < self.list_len() {
                         self.selected = idx;
@@ -357,7 +368,7 @@ impl ChangesInbox {
                     }
                     return InboxAction::Redraw;
                 }
-                let list_top = 2 + usize::from(filter_shown);
+                let list_top = 4 + usize::from(filter_shown);
                 if body_row >= list_top && body_row < body_rows.saturating_sub(1) {
                     let idx = self.scroll + (body_row - list_top);
                     if idx < self.list_len() {

@@ -101,6 +101,8 @@ static void open_panel_tab(struct mux *m, bool open_agents) {
     int y = (m->arows - h) / 2;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
+    m->changes_win.min_w = 48;
+    m->changes_win.min_h = 12;
     float_open(&m->changes_win, x, y, w, h);
     float_fit(&m->changes_win, w, h, m->arows, m->tcols);
     focus_changes(m, true);
@@ -194,7 +196,7 @@ bool mux_changes_mouse(struct mux *m, int b, int row, int col, bool release) {
     if (m->changes_win.grab == FW_NONE &&
         (m->pn.held != PANEL_NONE || (m->chat && chat_dragging(m->chat)) ||
          (mux_selecting(m) && (release || (b & 32))))) return false;
-    /* Let bottom-bar clicks pass through unless dragging the window's title bar. */
+    /* Let bottom-bar clicks pass through unless dragging the window. */
     if (m->changes_win.grab == FW_NONE && mux_bar_on(m) && row == m->trows - 1) return false;
 
     if (!release && (b & 99) == 0)
@@ -253,6 +255,8 @@ void mux_changes_draw(struct mux *m, struct comp_want *want) {
         int put = comp_text(m->comp, f->y + 1 + r, f->x + col_off, f->w - col_off, sp->text, sp->len, st);
         col_off += put;
     }
+    if (f->h > 1 && f->w > 1)
+        comp_put(m->comp, f->y + f->h - 1, f->x + f->w - 1, 0x25e2, &ST_BOX_DIM);
     if (focused || float_part_at(f, want->cursor_row, want->cursor_col) != FP_NONE)
         want->cursor_visible = false;
 }

@@ -16,6 +16,8 @@ void float_open(struct float_win *f, int x, int y, int w, int h) {
 }
 
 void float_fit(struct float_win *f, int w, int h, int rows, int cols) {
+    if (f->user_w) w = f->user_w < cols ? f->user_w : cols;
+    if (f->user_h) h = f->user_h < rows ? f->user_h : rows;
     f->w = w, f->h = h;
     f->x = f->ux, f->y = f->uy;
     if (f->x > cols - w) f->x = cols - w;
@@ -47,12 +49,28 @@ enum float_event float_pointer(struct float_win *f, int b, int row, int col, boo
     if (f->grab == FW_NONE) {
         if (motion || release) return FE_NONE;
         enum float_part part = float_part_at(f, row, col);
+        if (part == FP_BODY && f->min_w && f->min_h && (b & 3) == 0 &&
+            row == f->y + f->h - 1 && col >= f->x + f->w - 2) {
+            f->grab = FW_RESIZE;
+            f->grab_dx = f->x + f->w - 1 - col;
+            return FE_TOOK;
+        }
         if (part != FP_TITLE && part != FP_CLOSE) return FE_NONE;
         f->grab = part == FP_CLOSE ? FW_CLOSE : FW_MOVE;
         f->grab_dx = col - f->x, f->grab_dy = row - f->y;
         return FE_TOOK;
     }
-    if (motion && f->grab == FW_MOVE) {
+    if (motion && f->grab == FW_RESIZE) {
+        int w = col - f->x + 1 + f->grab_dx;
+        int h = row - f->y + 1;
+        if (w < f->min_w) w = f->min_w;
+        if (h < f->min_h) h = f->min_h;
+        f->user_w = w > cols - f->x ? cols - f->x : w;
+        f->user_h = h > rows - f->y ? rows - f->y : h;
+        f->ux = f->x, f->uy = f->y;
+        f->placed = true;
+        float_fit(f, f->user_w, f->user_h, rows, cols);
+    } else if (motion && f->grab == FW_MOVE) {
         /* where it lands (kept on the terminal) is where it now belongs */
         f->ux = col - f->grab_dx, f->uy = row - f->grab_dy;
         float_fit(f, f->w, f->h, rows, cols);

@@ -14,7 +14,9 @@ struct float_win {
     bool placed;    /* the person moved it: (ux, uy) is where it belongs, kept after closing */
     int ux, uy;     /* where it belongs: where the person put it, or where it opened */
     int x, y, w, h; /* as last fitted to the terminal: the whole window, the title bar its top row */
-    enum { FW_NONE, FW_MOVE, FW_CLOSE } grab; /* a press on the title bar, until its release */
+    int min_w, min_h; /* positive dimensions enable the bottom right resize handle */
+    int user_w, user_h; /* preferred dimensions survive a temporarily smaller terminal */
+    enum { FW_NONE, FW_MOVE, FW_CLOSE, FW_RESIZE } grab;
     int grab_dx, grab_dy;                     /* FW_MOVE: the press, from the window's top left */
 };
 
@@ -33,9 +35,8 @@ enum float_part float_part_at(const struct float_win *f, int row, int col);
  * the keyboard (chat's colors for a window with and without it). */
 void float_draw_title(const struct float_win *f, struct compositor *comp, const char *title, bool focused);
 const struct comp_style *float_title_style(bool focused); /* the title bar's colors, for what is drawn on it */
-/* An SGR pointer report (b, 0-based row and col): a press on the title bar
- * and what follows it until the release. FE_NONE when the report is not
- * the title bar's. rows and cols bound a move. */
+/* Handle a title bar or resize drag through release. Rows and columns
+ * bound the window. The owner handles FE_NONE in the body. */
 enum float_event float_pointer(struct float_win *f, int b, int row, int col, bool release, int rows, int cols);
 
 #endif /* BACKMUX_CONSOLE_FLOATWIN_H */

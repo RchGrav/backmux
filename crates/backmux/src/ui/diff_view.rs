@@ -384,7 +384,7 @@ pub fn diff_visual_lines(diff: &FileDiff, width: u16, wrap: bool, h_scroll: usiz
 
 /// Splits `text` into display-width-bounded slices, preferring spaces as break
 /// points and falling back to char boundaries for long tokens.
-pub(super) fn wrap_text_chunks(text: &str, width: usize) -> Vec<&str> {
+pub(crate) fn wrap_text_chunks(text: &str, width: usize) -> Vec<&str> {
     let width = width.max(1);
     if text.is_empty() || display_width(text) <= width {
         return vec![text];
