@@ -48,6 +48,7 @@ is available without a network connection or separate documentation files.
 
 - [Rex and Backmux](rex-comparison.md) compares recovery, remote work, agent activity and scripting, with proposals for further testing.
 - [Agents panel proposal](agents-panel-spec.md) covers background activity, file review, permissions and session management.
+- [Agent verification](agent-verification-20261219.md) records local checks for messaging, file review, selection and account access.
 - [Web interface proposal](web-interface-spec.md) covers remote agents, terminal sharing, recording playback and administration.
 - [Architecture research](architecture/README.md) covers the code at `a9ad0ec`, the experiments and the proposed roadmap.
 - [Application interface](internal-api.md) tracks the current implementation and remaining API consolidation work.
