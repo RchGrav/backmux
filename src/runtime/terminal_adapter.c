@@ -25,25 +25,84 @@ int bm_terminal_keys(const char *const *keys, size_t count) {
 
 /* Recall can replace the listener at the same path. Check after connecting
  * and before writing. A later replacement cannot receive this connection. */
-static int confirm_record(const struct backmux_store *store, const struct backmux_run_record *wanted) {
+static int confirm_record(const struct backmux_store *store, const struct backmux_run_record *wanted,
+                          enum run_state *state) {
     struct backmux_run_record current;
     char path[BACKMUX_PATH_MAX];
     if (backmux_load_record_by_id(store->record_dir, wanted->id, &current, path, sizeof(path)))
         return ENOENT;
     bool same = backmux_same_execution(&current, wanted) && current.broker_pid == wanted->broker_pid &&
                 current.has_console && !strcmp(current.console_sock, wanted->console_sock);
+    if (same && state) {
+        char boot[128];
+        *state = backmux_eval_state(&current, backmux_boot_id_or_null(boot));
+    }
     backmux_free_run_record(&current);
     return same ? 0 : ESTALE;
 }
 
-struct signal_target {
+struct console_target {
     const struct backmux_store *store;
     const struct backmux_run_record *record;
 };
 
-static int confirm_signal(void *context) {
-    struct signal_target *target = context;
-    return confirm_record(target->store, target->record);
+static int confirm_console(void *context) {
+    struct console_target *target = context;
+    return confirm_record(target->store, target->record, NULL);
+}
+
+/* Only a refused connection or an explicit busy frame proves the broker
+ * did not act. A lost acknowledgement must never repeat input. */
+static bool rejected(int result, const unsigned char *reply, size_t len, bool submitted) {
+    if (result) return !submitted && errno == ECONNREFUSED;
+    return len == sizeof("error busy\n") - 1 && !memcmp(reply, "error busy\n", len);
+}
+
+int backmux_screen_request(const struct backmux_store *store, const struct backmux_run_record *record,
+                           const char *request, size_t len, unsigned char **reply, size_t *reply_len) {
+    struct console_target target = {store, record};
+    struct backmux_control ctl = {.wake = -1, .queue_connect = true};
+    int rc = backmux_console_exchange(record->console_sock, request, len, reply, reply_len, &ctl);
+    if (!rejected(rc, *reply, *reply_len, ctl.submitted)) return rc;
+    int saved = errno;
+    int64_t deadline = backmux_monotonic_ms() + 10000;
+    ctl.confirm = confirm_console;
+    ctl.context = &target;
+    struct backmux_event_watch watch;
+    backmux_event_watch_init(&watch);
+    bool capacity = backmux_event_watch_add_endpoint(&watch, record->console_sock);
+    pid_t pid = backmux_record_watch_pid(record);
+    if (pid <= 0 || !backmux_event_watch_add_pid(&watch, pid))
+        (void)backmux_event_watch_add_dir(&watch, store->record_dir);
+
+    /* Check once after arming. A slot may already have opened between
+     * the rejection and the watch. Further attempts need an event. */
+    for (;;) {
+        enum run_state state = STATE_UNKNOWN;
+        int error = confirm_record(store, record, &state);
+        if (error || state == STATE_EXITED || state == STATE_STALE || state == STATE_FAILED) {
+            free(*reply);
+            *reply = NULL;
+            *reply_len = 0;
+            saved = error ? error : ENOENT;
+            rc = -1;
+            break;
+        }
+        if ((rc && state != STATE_RUNNING) || backmux_monotonic_ms() >= deadline) break;
+        free(*reply);
+        rc = backmux_console_exchange(record->console_sock, request, len, reply, reply_len, &ctl);
+        saved = errno;
+        if (!rejected(rc, *reply, *reply_len, ctl.submitted) || !capacity) break;
+        unsigned events;
+        do {
+            int64_t left = deadline - backmux_monotonic_ms();
+            events = left <= 0 ? BACKMUX_EVENT_TIMEOUT : backmux_event_watch_wait(&watch, (int)left);
+        } while (events == BACKMUX_EVENT_SIGNAL);
+        if (!(events & (BACKMUX_EVENT_PID | BACKMUX_EVENT_PATH))) break;
+    }
+    backmux_event_watch_close(&watch);
+    errno = saved;
+    return rc;
 }
 
 /* A console process running where this shell cannot see its pid (another PID
@@ -54,8 +113,8 @@ int backmux_signal_through_broker(const struct backmux_store *store, const struc
     snprintf(req, sizeof(req), "signal sig=%d", sig);
     unsigned char *reply = NULL;
     size_t len = 0;
-    struct signal_target target = {store, r};
-    struct backmux_control ctl = {.wake = -1, .confirm = confirm_signal, .context = &target};
+    struct console_target target = {store, r};
+    struct backmux_control ctl = {.wake = -1, .confirm = confirm_console, .context = &target};
     bool ok = backmux_console_exchange(r->console_sock, req, strlen(req), &reply, &len, &ctl) == 0 && reply &&
               strncmp((const char *)reply, "ok", 2) == 0;
     free(reply);
@@ -67,7 +126,7 @@ static int confirm(void *context) {
     const struct backmux_run_record *wanted = &target->record;
     char store[LINKED_TOKEN_LEN + 1];
     if (linked_self_id(&target->store, store) || strcmp(store, target->store_id)) return ESTALE;
-    return confirm_record(&target->store, wanted);
+    return confirm_record(&target->store, wanted, NULL);
 }
 
 int bm_terminal_exchange(struct bm_process_snapshot *target, const unsigned char *request, size_t len,

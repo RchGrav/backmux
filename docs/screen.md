@@ -18,9 +18,10 @@ headless screen, with line feeds translated for display.
 | `src/screen/marks.c` | The process's table of combining characters, which cells name by an ID. |
 | `src/screen/lines.c` | Box-drawing lines on a grid of cells: each cell keeps a light or heavy weight per arm and is drawn as the one piece with those arms, so crossing lines join. The terminal's map panels use it. |
 | `src/screen/render.c` | Snapshot to PNG: 8x16 cells (GNU Unifont subset, Noto Emoji subset for wide emoji, procedural box drawing/blocks/Braille), ruler, cursor ring, mouse reticle, footer, and a small fixed-Huffman deflate encoder. |
-| `src/console/broker.c` | Owns the PTY; one attach client plus up to 64 control clients (more are answered `error busy`, which is safe to retry because nothing was done; clients retry with backoff for up to 10 s); waits, queued messages, the final screen. |
+| `src/console/broker.c` | Owns the PTY, one attach client, up to 64 control clients, queued messages and the final screen. It rejects excess requests with `error busy` before reading input and signals capacity by updating the socket or FIFO timestamps when a slot opens. |
 | `src/console/mux.c`, `compose.c`, `chat.c` | The attach-client pane compositor, interactive help, and chat window ([shell.md](shell.md)). |
-| `src/console/control.c` | The client side of a control request. |
+| `src/console/control.c` | Sends requests and reads broker replies. |
+| `src/runtime/terminal_adapter.c` | After a connection refusal or a busy reply, CLI screen commands watch for capacity or process exit for up to 10 seconds. They check the execution again before retrying. A lost acknowledgement never causes an automatic resend. |
 | `src/runtime/screen_cmds.c` | `backmux screenshot / send / wait / resize / msg`. |
 | `src/runtime/inbox.c`, `src/store/inbox.c` | Outside sender identity, inbox history, `inbox --wait`, `monitor`, and reply waits. |
 

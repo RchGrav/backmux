@@ -1408,7 +1408,7 @@ static void broker_serve(struct broker *b) {
     /* The program's exit wakes the loop (a pidfd, or a kqueue on macOS), armed before the first look. */
     struct backmux_event_watch ew;
     backmux_event_watch_init(&ew);
-    bool exit_watched = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target);
+    bool capacity_waiters = false, exit_watched = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target);
     while (1) {
         if (!b->target_done) reap_target(b, false);
 
@@ -1449,6 +1449,11 @@ static void broker_serve(struct broker *b) {
         if (b->initial_input && timeout > 50) timeout = 50;
         for (int i = 0; i < BROKER_MAX_CONTROL; i++) {
             ctl_idx[i] = -1;
+            /* One change wakes every client waiting for a free slot. */
+            if (capacity_waiters && ctl[i].fd < 0) {
+                (void)utimensat(AT_FDCWD, b->sock_path, NULL, AT_SYMLINK_NOFOLLOW);
+                capacity_waiters = false;
+            }
             if (ctl[i].fd < 0) continue;
             ctl_idx[i] = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = ctl[i].fd, .events = POLLIN};
@@ -1523,6 +1528,10 @@ static void broker_serve(struct broker *b) {
             int next = fifo ? backmux_fifo_accept(b->listener, b->sock_path, &kind, &output, &fifo_uid, &fifo_pid)
                             : accept(b->listener, NULL, NULL);
             if (!fifo) output = next;
+#ifdef __APPLE__
+            /* A full Unix accept queue can refuse a connect on macOS. */
+            if (!fifo && next >= 0) capacity_waiters = true;
+#endif
             if (next >= 0 && fifo && !uid_allowed(b, fifo_uid)) {
                 (void)!write(output, "D", 1);
                 close(output);
@@ -1551,17 +1560,8 @@ static void broker_serve(struct broker *b) {
                 } else if (!fifo && (set_fd_nonblocking(next) != 0 || !authorize_client(b, next))) {
                     close(next);
                 } else if (slot < 0) {
-                    /* Full: say so in protocol, so the client knows nothing
-                     * was done and can retry, instead of seeing a bare reset. */
-                    static const char busy[] = "error busy\n";
-                    unsigned char frame[4 + sizeof(busy) - 1];
-                    console_store_be32(frame, (uint32_t)(sizeof(busy) - 1));
-                    memcpy(frame + 4, busy, sizeof(busy) - 1);
-                    if (fifo) {
-                        (void)!write(output, "B", 1);
-                        close(output);
-                    } else (void)!write(next, frame, sizeof(frame));
-                    close(next);
+                    capacity_waiters = true;
+                    backmux_control_busy(next, output);
                 } else {
                     /* Every connection starts undecided; its first bytes
                      * route it to control or attach (polled next pass). */

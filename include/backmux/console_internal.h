@@ -134,6 +134,8 @@ int backmux_open_channel(const char *path, char kind, int *output);
 int backmux_open_control_channel(const char *path, char kind, int *output, const struct backmux_control *ctl);
 int backmux_control_socket(const char *path, const struct backmux_control *ctl);
 int backmux_channel_ready(int fd, short events, int listener, int wake, int64_t deadline);
+/* Send the busy response and close both channel ends. */
+void backmux_control_busy(int fd, int output);
 ssize_t backmux_channel_write(int fd, const void *bytes, size_t len);
 
 /* Whether a recorded process is alive, as far as this shell can see: its

@@ -74,6 +74,11 @@ int backmux_report_ambiguous(const struct backmux_store *store, const char *toke
 int backmux_count_name_prefix(const struct backmux_store *store, const char *prefix, const char *command,
                            char matched[ID_STR_LEN]);
 enum run_state backmux_eval_state(const struct backmux_run_record *r, const char *current_boot);
+/* Wait for control capacity only when the broker has taken no action.
+ * As for backmux_console_request, the caller owns the reply on success. */
+int backmux_screen_request(const struct backmux_store *store, const struct backmux_run_record *record,
+                           const char *request, size_t len, unsigned char **reply, size_t *reply_len);
+
 /* A place ("2C") on the terminal showing panes, as its process (mux_cmd.c). */
 int backmux_place_to_id(const struct backmux_store *user_store, const char *word, char *id, size_t idn, char *name, size_t nn);
 /* Whether a running process was launched in a different PID namespace.
