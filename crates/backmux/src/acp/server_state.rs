@@ -60,6 +60,7 @@ pub struct BrokerState {
     pub(crate) pending_new_session: Option<i64>,
     pub(crate) store_dir: PathBuf,
     pub(crate) broker_id: String,
+    pub(crate) mcp: super::server::mcp::Observations,
     pub(crate) has_backmux_mcp: bool,
     pub(crate) session_cwd: String,
     pub(crate) mcp_servers: Vec<McpServerConfig>,
@@ -132,6 +133,7 @@ impl BrokerState {
             pending_new_session: None,
             store_dir,
             broker_id,
+            mcp: Default::default(),
             has_backmux_mcp,
             session_cwd,
             mcp_servers,
@@ -186,6 +188,7 @@ impl BrokerState {
     /// A client's connection ended. A write that failed first is reported as
     /// `client_closed`; a controller's end records `controller_changed`.
     pub fn handle_client_disconnected(&mut self, client_id: ClientId) {
+        self.mcp.remove(client_id);
         if self.clients.get(&client_id).is_some_and(|c| c.writer.queue.write_failed()) {
             self.drop_client(client_id, PushError::Closed);
             return;
@@ -479,6 +482,7 @@ impl BrokerState {
     /// for a full queue, `client_closed` for a closed socket or a failed
     /// write. A controller's removal also records `controller_changed`.
     pub(crate) fn drop_client(&mut self, client_id: ClientId, why: PushError) {
+        self.mcp.remove(client_id);
         let Some(handle) = self.clients.remove(&client_id) else {
             return;
         };

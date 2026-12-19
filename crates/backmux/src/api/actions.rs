@@ -145,9 +145,13 @@ impl Runner<'_> {
                 return self.config_action(&field("setting"), action);
             }
             "access.self" => {
+                let participant = self.participant()?;
+                let mcp = participant["process"].as_str()
+                    .and_then(|id| crate::acp::server::mcp::status(&cfg.store_dir, id));
                 return Ok(Reply::ok(json!({
                     "broker":cfg.session_id,
-                    "participant":self.participant()?,
+                    "participant":participant,
+                    "mcp":mcp,
                     "project":self.history("project.current",&json!({})).ok().map(|r|r.body["data"].clone()),
                     "machine":"local",
                     "mcp_euid":unsafe { libc::geteuid() },

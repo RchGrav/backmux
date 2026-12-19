@@ -53,7 +53,7 @@ pub unsafe extern "C" fn bm_mcp_run_server(
 
         let session_id = match opt_cstr(cfg_ref.session_id, "session_id") {
             Ok(Some(s)) => s,
-            Ok(None) => "default".to_string(),
+            Ok(None) => std::env::var("BACKMUX_ID").unwrap_or_else(|_| "default".into()),
             Err((code, msg)) => {
                 write_error(err, err_cap, &msg);
                 return code;
@@ -120,6 +120,7 @@ pub unsafe extern "C" fn bm_mcp_run_server(
             expose,
             backmux_bin,
             caller: crate::api::CallerScope {
+                explicit_session: !cfg_ref.session_id.is_null(),
                 operator: std::env::var("BACKMUX_ROLE").as_deref() == Ok("operator"),
                 ..Default::default()
             },

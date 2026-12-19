@@ -69,6 +69,7 @@ impl BrokerState {
             "gateway": self.gateway.as_ref().map(|g| g.snapshot()),
             "activeTurns": self.running_prompts.len().max(usize::from(self.turn_active())),
             "mcpConfigured": self.has_backmux_mcp,
+            "mcp": self.mcp.status(Some(self.has_backmux_mcp)),
             "builtinSystem": matches!(&self.policy, crate::acp::policy::BrokerPolicy::Named(p) if p.builtin_system),
             "policyMode": self.policy.mode_str(),
             "policyName": self.policy.policy_name(),
@@ -370,6 +371,12 @@ impl BrokerState {
         method: &str,
         id: Option<&JsonRpcId>,
     ) -> bool {
+        if let Some(result) = self.mcp.handle(client_id, method, Some(self.has_backmux_mcp)) {
+            if let Some(id) = id.cloned() {
+                self.send_json_to(client_id, &JsonRpcResponse::ok(id, result));
+            }
+            return true;
+        }
         match method {
             "_backmux/ping" => {
                 if let Some(req_id) = id.cloned() {

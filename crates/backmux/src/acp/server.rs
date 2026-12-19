@@ -7,6 +7,8 @@
 //! marking messages delivered, persists a masked `0600` event log in segments
 //! `<store>/logs/<id>.acp.<N>`, and serves 1 controller + N read-only observers.
 
+pub(crate) mod mcp;
+
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::io::AsRawFd;
@@ -288,6 +290,7 @@ where
 
     // Phase 1: service `_backmux/ping` and `_backmux/msg` while initializing.
     let mut pre = PreInitState::new(msgs_index.delivered_keys, msgs_index.delivered_ids);
+    pre.mcp.remote = opts.host.is_some();
     let mut init_res: Option<Result<(), AcpError>> = None;
 
     for event in &rx {
@@ -441,6 +444,7 @@ where
         },
     );
     state.gateway = startup.gateway;
+    state.mcp = pre.mcp;
     if let Some(snapshot) = hs.state {
         state.observe_foreground(&snapshot);
     }

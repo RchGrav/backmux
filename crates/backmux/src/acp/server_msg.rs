@@ -45,7 +45,7 @@ impl BrokerState {
 
     fn build_agent_msg_request(&mut self, entry: &QueuedMsg, use_steering: bool) -> (i64, Value) {
         let recipient = self.recipient_label();
-        let prompt_text = format_msg_prompt_text(entry, &recipient, self.has_backmux_mcp);
+        let prompt_text = format_msg_prompt_text(entry, &recipient, self.mcp.message_tool());
         let agent_id = self.alloc_agent_req_id();
         let mut msg_meta = json!({
             "id": entry.id,

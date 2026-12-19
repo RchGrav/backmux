@@ -109,16 +109,8 @@ pub fn validate_prompt_line_size(entry: &QueuedMsg, recipient: &str) -> Result<(
     } else {
         recipient.to_string()
     };
-    let prompt_text = match entry.from.as_deref().filter(|s| !s.is_empty()) {
-        Some(sender) if entry.reply => {
-            format!(
-                "[msg from {sender} to {rec}; reply: backmux msg --as {rec} {sender} \"...\"] {}",
-                entry.text
-            )
-        }
-        Some(sender) => format!("[msg from {sender} to {rec}] {}", entry.text),
-        None => format!("[msg to {rec}] {}", entry.text),
-    };
+    // The tool reply hint is longer than the CLI fallback.
+    let prompt_text = super::server_pre_init::format_msg_prompt_text(entry, &rec, true);
     let mut meta = json!({
         "id": if entry.id.is_empty() { "000000" } else { &entry.id },
         "from": entry.from,

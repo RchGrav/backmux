@@ -252,6 +252,20 @@ Backmux marks replies read when it accepts them into the operation stream.
 After `operation.cancel`, read the remaining events on the same connection.
 If the operation reaches its output limit, start another monitor to receive the first unaccepted reply.
 
+## Check the session MCP connection
+
+Read `data.mcp` in `agent.status` or in `access.self` from a managed agent.
+In `agent.list`, check `mcp` on the broker entry in `data.peers`.
+
+- `configured` records whether the broker offered its MCP server during ACP session setup. It is null while setup is pending.
+- `connected` indicates whether the broker currently observes a local session MCP server that completed initialization with the harness.
+- `message_tool` indicates whether a connected server returned `backmux_msg` in its tool list. The harness decides which tools the model sees.
+
+A server reports its connection only when its explicit `--session` ID matches the managed process that launched it.
+The broker removes the observation when the server disconnects.
+For a remote harness, both observation fields are null.
+If the broker cannot report status, the observation is unavailable.
+
 ## Check the local transport
 
 Before starting an Agent Client Protocol (ACP) broker, call `access.self`.

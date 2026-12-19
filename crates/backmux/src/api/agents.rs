@@ -126,7 +126,9 @@ impl Host {
                     "session_methods":{"list":observer.support.list,"resume":observer.support.resume,
                         "load":observer.support.load,"close":observer.support.close,
                         "steer":observer.support.version==2 || steering_advertised_in(&observer.init)},
-                    "mcp":{"configured":meta["mcpConfigured"],"connected":null},"access":meta,
+                    "mcp":meta.get("mcp").cloned().unwrap_or_else(|| json!({
+                        "configured":meta["mcpConfigured"],"connected":null,"message_tool":null
+                    })),"access":meta,
                     "queue_depth":queue::read_queued_msgs(store,id).ok().map(|v|v.len())
                 })));
             }

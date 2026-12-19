@@ -69,6 +69,8 @@ is_hex6() {
   [[ "$1" =~ ^[0-9a-f]{6}$ ]]
 }
 
+TEST_ROOT="$TEST_ROOT" BACKMUX_ACTOR_HOME="$HOME" python3 -B "$ROOT/tests/acp_mcp_observation.py" "$BM"
+
 # ---- 1. Idle ACP broker + --no-enter refusal + --stdin NUL + --received ----
 LOG1="$TEST_ROOT/agent1.jsonl"
 GATE1="$TEST_ROOT/gate1"
@@ -95,7 +97,7 @@ msg = prompts[0]
 mid = sys.argv[2]
 assert msg["method"] == "session/prompt", msg
 text = msg["params"]["prompt"][0]["text"]
-assert "reply with the backmux_msg tool to" in text, text
+assert "reply: backmux msg " in text and "--as" not in text, text
 assert text.endswith("] hello idle"), text
 meta = msg["params"]["_meta"]["backmux"]["msg"]
 assert meta["id"] == mid and meta["reply"] is True, meta
@@ -236,7 +238,7 @@ assert "error" in resps[3], resps[3]
 prompts = [m for m in (json.loads(l) for l in open(sys.argv[2])) if m.get("method") == "session/prompt"]
 prompt = prompts[0]
 text = prompt["params"]["prompt"][0]["text"]
-assert "[msg from alpha to beta; reply with the backmux_msg tool to alpha] HOLD from mcp tool" == text, text
+assert '[msg from alpha to beta; reply: backmux msg alpha "..."] HOLD from mcp tool' == text, text
 PY
 touch "$GATE2"
 wait_log_lines "$LOG2" 2
@@ -353,7 +355,7 @@ for reply in replies[1:3]:
     receipt = json.loads(reply["result"]["content"][0]["text"])
     assert receipt == {"status": "inbox"}, receipt
 PY
-grep -q 'reply with the backmux_msg tool to chatuser' "$CHAT_LOG" || fail "missing chat reply address"
+grep -q 'reply: backmux msg chatuser' "$CHAT_LOG" || fail "missing chat reply address"
 # Esc belongs to chat even when the Record Manager opens immediately.
 "$BM" send chathost -k Escape -k C-Space r
 chat_expect 'Record Manager'

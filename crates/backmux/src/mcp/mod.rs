@@ -127,9 +127,16 @@ impl McpServer {
         mut reader: R,
         writer: W,
     ) -> Result<(), McpError> {
+        let cfg = &self.host.config;
+        // An inherited name or --session alone cannot establish the caller's broker.
+        let bound = cfg.caller.explicit_session && self.expose.is_empty()
+            && native::Runner::new(cfg, None).participant()
+                .is_ok_and(|p| p["process"] == cfg.session_id);
         let writer = Arc::new(std::sync::Mutex::new(writer));
         std::thread::scope(|scope| {
             let mut readers:Option<readers::Readers> = None;
+            let mut reporter = crate::acp::server::mcp::Reporter::default();
+            let mut initialized = false;
             let result = (|| {
                 loop {
                     let line = match read_bounded_line_recovering(&mut reader, MAX_LINE_BYTES)
@@ -177,6 +184,10 @@ impl McpServer {
                     };
 
                     if val.get("id").is_none() {
+                        if initialized && val["method"] == "notifications/initialized" {
+                            let cfg = &self.host.config;
+                            reporter.report(&cfg.store_dir, &cfg.session_id, false);
+                        }
                         if let Some(group) = &readers {
                             group.notification(&val);
                         }
@@ -208,11 +219,23 @@ impl McpServer {
                         }
                         continue;
                     }
+                    let initialize = bound && req.method == "initialize";
+                    let listing = initialized && req.method == "tools/list";
                     let resp = self.handle_request(req);
                     write_response(&mut *writer.lock().unwrap(), &resp)?;
+                    if initialize && resp.result.is_some() {
+                        initialized = true;
+                    }
+                    if listing && resp.result.as_ref().and_then(|r| r["tools"].as_array())
+                        .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == "backmux_msg"))
+                    {
+                        let cfg = &self.host.config;
+                        reporter.report(&cfg.store_dir, &cfg.session_id, true);
+                    }
                 }
                 Ok(())
             })();
+            drop(reporter);
             let flushed = readers.map_or(Ok(()), readers::Readers::finish);
             self.host.close();
             result.and(flushed)

@@ -179,7 +179,7 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     }
 
     bm_mcp_server_cfg_t cfg = {
-        .session_id = session_id ? session_id : getenv("BACKMUX_ID"),
+        .session_id = session_id,
         .registry_path = NULL,
         .vault_path = vault_path[0] ? vault_path : NULL,
         .backmux_bin = self,

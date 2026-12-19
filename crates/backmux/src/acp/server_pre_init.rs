@@ -159,6 +159,7 @@ fn reply_err(
 
 /// Mutable state tracked during Phase 1 (before agent `initialize` completes).
 pub(crate) struct PreInitState {
+    pub mcp: super::server::mcp::Observations,
     pub clients: HashMap<ClientId, ClientWriter>,
     pub registered: HashSet<ClientId>,
     pub owner_client_id: Option<ClientId>,
@@ -179,6 +180,7 @@ impl PreInitState {
         delivered_ids: HashSet<String>,
     ) -> Self {
         Self {
+            mcp: Default::default(),
             clients: HashMap::new(),
             registered: HashSet::new(),
             owner_client_id: None,
@@ -199,6 +201,7 @@ impl PreInitState {
             w.abort();
         }
         self.registered.remove(&cid);
+        self.mcp.remove(cid);
         if self.owner_client_id == Some(cid) {
             self.owner_client_id = None;
             if self.registered.is_empty() {
@@ -282,6 +285,12 @@ pub(crate) fn handle_pre_init_client_line(
     };
     let method = val.get("method").and_then(Value::as_str).unwrap_or("");
     let id: Option<JsonRpcId> = val.get("id").and_then(|v| serde_json::from_value(v.clone()).ok());
+    if let Some(result) = pre.mcp.handle(client_id, method, None) {
+        if let Some(id) = id {
+            reply_ok(&mut pre.clients, client_id, id, result);
+        }
+        return;
+    }
     match method {
         "_backmux/ping" => {
             if let Some(req_id) = id {
@@ -448,7 +457,7 @@ pub(crate) fn mask_json_value(val: &mut Value, mask: &impl Fn(&str) -> String) {
 pub(crate) fn format_msg_prompt_text(
     entry: &QueuedMsg,
     recipient: &str,
-    has_backmux_mcp: bool,
+    message_tool: bool,
 ) -> String {
     let Some(sender) = entry.from.as_deref().filter(|s| !s.is_empty()) else {
         return format!("[msg to {recipient}] {}", entry.text);
@@ -456,14 +465,14 @@ pub(crate) fn format_msg_prompt_text(
     if !entry.reply {
         return format!("[msg from {sender} to {recipient}] {}", entry.text);
     }
-    if has_backmux_mcp {
+    if message_tool {
         format!(
             "[msg from {sender} to {recipient}; reply with the backmux_msg tool to {sender}] {}",
             entry.text
         )
     } else {
         format!(
-            "[msg from {sender} to {recipient}; reply: backmux msg --as {recipient} {sender} \"...\"] {}",
+            "[msg from {sender} to {recipient}; reply: backmux msg {sender} \"...\"] {}",
             entry.text
         )
     }

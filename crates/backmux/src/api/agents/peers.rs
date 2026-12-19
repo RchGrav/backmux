@@ -55,6 +55,7 @@ pub(super) fn collect_peers(
             "cwd": parsed.as_ref().and_then(|b| b.cwd.as_deref()),
             "host": parsed.as_ref().and_then(|b| b.host.as_deref()),
             "queue_depth": queue_depth,
+            "mcp": crate::acp::server::mcp::status(store, id),
         }));
     }
     let Some(source) = runner.local_processes("") else {

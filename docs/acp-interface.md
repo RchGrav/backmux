@@ -223,10 +223,10 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 
 ## 5. Messages to an ACP agent
 
-1. `backmux msg` stays the one command that people and agents use to send a
-   message. ACP agents with Backmux's MCP server injected can also call the
-   `backmux_msg` tool, which binds sender identity from `--session` and
-   invokes `backmux msg --as <id>`. **(built)**
+1. People and agents can send a message with `backmux msg`. A local ACP
+   broker suggests `backmux_msg` only while a session MCP server that listed
+   the tool remains connected. The tool supplies the broker ID from
+   `--session` to `backmux msg --as <id>`. See [MCP connection status](mcp.md#check-the-session-mcp-connection).
 2. When the target record is an ACP broker (`acp_broker` or `acp _serve`),
    `backmux msg` routes over `<store>/console/<id>.acp.sock` via
    `_backmux/msg` (never stealing controller role or emitting
