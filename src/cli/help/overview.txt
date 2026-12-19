@@ -10,7 +10,6 @@ DRIVE A TERMINAL FROM THE SHELL
   backmux send demo 'date' --enter Run a command in that shell
   backmux screenshot demo          Read the screen
   backmux send demo 'exit' --enter Close the shell
-  backmux wait demo                Print its exit code
 
 MANAGE PROCESSES
   backmux list [all]               List running processes or include ended ones
@@ -22,7 +21,6 @@ FIND HELP
   backmux help vault               Save a provider API key
   backmux help harnesses           Find agents and choose a connection
   backmux help agents              Browse tasks for agents
-  backmux help aliases             Find Docker-style command names
   backmux help keyboard            Find terminal shortcuts
 [inside]
 In an attached terminal, press Ctrl-Space, release it, then press ? for help.

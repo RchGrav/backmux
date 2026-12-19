@@ -22,7 +22,7 @@ for key in ("BACKMUX_ID", "BACKMUX_NAME", "BACKMUX_PARENT", "BACKMUX_ROLE"):
     ENV.pop(key, None)
 ENV["BACKMUX_TEST_HELP_READER"] = "person"
 
-def help_output(*args):
+def screen(*args):
     result = subprocess.run([binary, *args], capture_output=True, check=False, env=ENV)
     assert result.returncode == 0, (args, result.returncode, result.stderr)
     assert not result.stderr, (args, result.stderr)
@@ -30,6 +30,31 @@ def help_output(*args):
     for number, line in enumerate(result.stdout.decode().splitlines(), 1):
         assert len(line) <= 80, (args, number, len(line), line)
     return result.stdout
+
+def help_output(*args):
+    output = b""
+    page = 1
+    call = args
+    while True:
+        data = screen(*call)
+        header = re.match(rb"Page (\d+) of (\d+) +(?:Next|First) +backmux (help [^\n]+)\n\n", data)
+        if not header:
+            assert page == 1 and len(data.splitlines()) <= 24, (args, page, data)
+            return data
+        assert int(header[1]) == page and 1 < int(header[2]) < 100, (args, header)
+        body = data[header.end():]
+        assert body and len(body.splitlines()) <= 24, (args, body)
+        output += body
+        call = header[3].decode().split()
+        if page == int(header[2]):
+            assert call[-2:] == ["--page", "1"], call
+            return output
+        page += 1
+        assert call[-2:] == ["--page", str(page)], call
+
+for bad in ["0", "-1", "123456", "3oops", ""]:
+    res = subprocess.run([binary, "help", "run", "--page", bad], env=ENV, capture_output=True)
+    assert res.returncode and not res.stdout and b"page" in res.stderr.lower(), bad
 
 # A page as --full prints it: tag lines and lines about the reader left out.
 KEYS = r"\{!?(name|name_raw|parent|parent_raw|last_from|last_from_raw|last_at|inbox|inbox_raw|next|vault|vault_help)\}"

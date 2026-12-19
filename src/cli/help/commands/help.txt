@@ -1,4 +1,4 @@
-usage: backmux help [--full] [topic | search words...]
+usage: backmux help [--full] [--page N] [topic | search words...]
 
 Show help on a topic
 
@@ -9,6 +9,7 @@ Show help on a topic
   backmux help agents           Choose an agent task
   backmux help agents reply     Read one task
   backmux help all              List topics
+  backmux help run --page 2     Read the next page of run options
   backmux help --full all       List commands with descriptions
 
 Bare help checks the parent process for an agent harness. Use --full with

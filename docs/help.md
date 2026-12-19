@@ -147,3 +147,15 @@ make lint
 Render the overview, affected command pages and guides, and the interactive
 help modes after editing. See [CI parity](CI-PARITY.md) for platform and
 privilege coverage.
+
+## Help page size
+
+Keep each command, guide and task page within 80 display columns and 24 rows.
+A header may use up to two additional rows followed by one blank row.
+Put the purpose and common actions first. Link related topics by command name.
+Longer references break between sections where possible. The header gives the
+next command, such as `backmux help run --page 2`. Use `--full` for the combined
+reference. Page numbers refer to the current terminal width and reader.
+
+The CLI tests follow the links and compare the complete text to the source.
+The keyboard panel reads its source directly and manages its own scrolling.

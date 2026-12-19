@@ -22,11 +22,9 @@ const char *const *backmux_help_lines(const char *name) {
 }
 
 int backmux_help_print_view(const char *name, const struct backmux_help_view *view) {
-    const char *const *lines = backmux_help_lines(name);
-    if (!lines) return -1;
+    if (!backmux_help_exists(name)) return -1;
     fflush(stdout); /* The overview can start with a version line from stdio. */
-    bm_print_help(lines, view);
-    return 0;
+    return bm_print_help(&name, 1, view) ? 0 : 1;
 }
 
 int backmux_help_print(const char *name) {

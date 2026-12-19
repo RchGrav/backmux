@@ -152,7 +152,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"rm", NULL, 0, -1, SPEC_FORCE | SPEC_STRICT | SPEC_PS_DOCKER, usage_rm},
     {"save", NULL, 1, 1, SPEC_STRICT, "usage: backmux save <target>"},
     {"rename", NULL, 2, 2, SPEC_STRICT, "usage: backmux rename <target> <name>"},
-    {"help", NULL, 0, -1, 0, "usage: backmux help [--full] [topic | search words...]"},
+    {"help", NULL, 0, -1, 0, "usage: backmux help [--full] [--page N] [topic | search words...]"},
 };
 
 static const struct backmux_cli_command_spec *find_public_command_spec(const char *s) {
@@ -300,13 +300,16 @@ static int search_help(const char *query, const struct backmux_help_view *view, 
     return BACKMUX_EXIT_USAGE;
 }
 
-int backmux_show_help_for(const char *topic, bool full) {
+static int show_page(const char *topic, bool full, size_t page) {
     struct backmux_help_view view;
     backmux_help_reader_view(&view, full);
+    view.page = page;
     if (!topic || !*topic) {
         if (view.operator_role) {
             return backmux_help_print_view("operator", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
         }
+        if (!view.agent && page > 1)
+            return backmux_help_print_view("overview", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
         if (!view.agent) {
             backmux_usage();
             return 0;
@@ -329,21 +332,23 @@ int backmux_show_help_for(const char *topic, bool full) {
     if (!strcmp(topic, "interface-keys")) topic = "interface-keyboard";
     if (!strcasecmp(topic, "keys") || (full && !strcmp(topic, "keyboard"))) { /* the keys pages, one source with the Ctrl-Space ? panel */
         static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more", "keys/mouse", "keys/interface-keyboard"};
-        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
-            if (backmux_help_print_view(keys[i], &view) != 0) return BACKMUX_EXIT_USAGE;
-        return 0;
+        return bm_print_help(keys, sizeof(keys) / sizeof(keys[0]), &view) ? 0 : BACKMUX_EXIT_USAGE;
     }
     static const char *const sections[] = {"guides/", "reference/", "extra/", "tasks/", "menus/", "keys/"};
     char name[96];
     for (size_t i = 0; i < sizeof(sections) / sizeof(sections[0]); i++)
         if (backmux_checked_snprintf(name, sizeof(name), "%s%s", sections[i], topic) == 0 &&
-            backmux_help_print_view(name, &view) == 0)
-            return 0;
+            backmux_help_exists(name))
+            return backmux_help_print_view(name, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     const struct backmux_cli_command_spec *spec = find_public_command_spec(topic);
     if (spec && backmux_checked_snprintf(name, sizeof(name), "commands/%s", spec->canon ? spec->canon : spec->name) == 0 &&
-        backmux_help_print_view(name, &view) == 0)
-        return 0;
+        backmux_help_exists(name))
+        return backmux_help_print_view(name, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     return search_help(topic, &view, false);
+}
+
+int backmux_show_help_for(const char *topic, bool full) {
+    return show_page(topic, full, 1);
 }
 
 int backmux_show_help(const char *topic) {
@@ -353,10 +358,18 @@ int backmux_show_help(const char *topic) {
 /* Forward the query as data. Searching never executes a suggested command. */
 int backmux_help_command(int argc, char **argv) {
     bool full = false, search = false, tasks = false;
+    size_t page = 1;
     char query[256] = "";
     for (int i = 0; i < argc; i++) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--full")) full = true;
+        else if (!strcmp(arg, "--page")) {
+            if (++i >= argc || !*argv[i] || strlen(argv[i]) > 6 ||
+                strspn(argv[i], "0123456789") != strlen(argv[i]) || !(page = strtoul(argv[i], NULL, 10))) {
+                fputs("Use --page with a positive page number.\n", stderr);
+                return BACKMUX_EXIT_USAGE;
+            }
+        }
         else if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) continue;
         else if (!*query && !search && (!strcmp(arg, "search") || !strcmp(arg, "--search"))) search = true;
         else if (!*query && !search && !tasks && (!strcmp(arg, "agent") || !strcmp(arg, "agents"))) tasks = true;
@@ -368,13 +381,13 @@ int backmux_help_command(int argc, char **argv) {
             }
         }
     }
-    if (!*query) return backmux_show_help_for(tasks ? "agents" : search ? "help" : NULL, full);
+    if (!*query) return show_page(tasks ? "agents" : search ? "help" : NULL, full, page);
     bool phrase = strpbrk(query, " \t") != NULL;
     if (!search && !phrase) {
         char task[96];
         if (!tasks || (backmux_checked_snprintf(task, sizeof(task), "tasks/%s", query) == 0 &&
                        backmux_help_exists(task)))
-            return backmux_show_help_for(query, full);
+            return show_page(query, full, page);
     }
     struct backmux_help_view view;
     backmux_help_reader_view(&view, false);

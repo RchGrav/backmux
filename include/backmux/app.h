@@ -140,8 +140,8 @@ enum bm_termination { BM_END, BM_STOP, BM_KILL };
 int bm_terminate(const char *store, const char *process, const char *execution, bool system, int action, bool *inactive);
 void bm_launch_published(void *context, const struct bm_launch_publication *publication);
 
-/* Borrow the null-terminated page and optional reader variables for this call. */
-void bm_print_help(const char *const *lines, const struct backmux_help_view *view);
+/* Borrow names and reader variables until return. A missing page or write error returns false. */
+bool bm_print_help(const char *const *names, size_t count, const struct backmux_help_view *view);
 /* Borrows the sentinel-terminated page table and NUL-terminated query for
  * this call. Returns true if the search printed at least one match. */
 bool bm_search_help(const struct backmux_help_page *pages, const char *query,

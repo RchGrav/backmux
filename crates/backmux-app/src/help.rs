@@ -1,6 +1,7 @@
 //! Render compiled help for the current reader or for action discovery.
 //! Only a narrow terminal needs additional line breaks.
 mod layout;
+mod pages;
 mod search;
 
 #[derive(Default)]
@@ -137,6 +138,7 @@ mod platform {
         _operator_role: bool,
         vars: *const Var,
         count: usize,
+        page: usize,
     }
 
     extern "C" {
@@ -165,7 +167,7 @@ mod platform {
         let mut index = Index::default();
         while !(*pages).name.is_null() {
             let name = CStr::from_ptr((*pages).name).to_string_lossy();
-            let text = render((*pages).lines, Reader::default(), 0);
+            let text = render((*pages).lines, &Reader::default(), 0);
             index.add(&name, &text);
             pages = pages.add(1);
         }
@@ -174,7 +176,7 @@ mod platform {
     }
 
     // The compiled page is immutable, ends with a null pointer and remains valid until exit.
-    unsafe fn render(mut lines: *const *const c_char, reader: Reader, cols: usize) -> String {
+    unsafe fn render(mut lines: *const *const c_char, reader: &Reader, cols: usize) -> String {
         let source = std::iter::from_fn(|| {
             let line = *lines;
             if line.is_null() {
@@ -195,7 +197,7 @@ mod platform {
             }
             Some(render(
                 lines,
-                Reader {
+                &Reader {
                     full: true,
                     ..Default::default()
                 },
@@ -205,7 +207,11 @@ mod platform {
     }
 
     #[no_mangle]
-    unsafe extern "C" fn bm_print_help(lines: *const *const c_char, view: *const View) {
+    unsafe extern "C" fn bm_print_help(
+        names: *const *const c_char,
+        count: usize,
+        view: *const View,
+    ) -> bool {
         let mut reader = Reader {
             full: true,
             ..Default::default()
@@ -232,10 +238,37 @@ mod platform {
         } else {
             0
         };
-        let text = render(lines, reader, cols);
-        let mut out = io::stdout().lock();
-        let _ = out.write_all(text.as_bytes());
-        let _ = out.flush();
+        let names = slice::from_raw_parts(names, count);
+        let name = CStr::from_ptr(names[0]).to_string_lossy();
+        let topic = match name.as_ref() {
+            _ if count > 1 => "keys",
+            "index" | "topics" => "all",
+            "tasks/index" => "agents",
+            "overview" => "",
+            "keys/interface-keyboard" => "interface-keys",
+            _ => name.rsplit('/').next().unwrap_or_default(),
+        };
+        let mut text = String::new();
+        for &name in names {
+            let lines = backmux_help_lines(name);
+            if lines.is_null() {
+                return false;
+            }
+            text.push_str(&render(lines, &reader, cols));
+        }
+        let page = view.as_ref().map_or(1, |v| v.page.max(1));
+        match super::pages::screen(&text, topic, reader.full, page) {
+            Ok(text) => {
+                let mut out = io::stdout().lock();
+                out.write_all(text.as_bytes())
+                    .and_then(|_| out.flush())
+                    .is_ok()
+            }
+            Err(limit) => {
+                eprintln!("Page {page} is out of range. Choose a page from 1 to {limit}.");
+                false
+            }
+        }
     }
 }
 #[cfg(not(test))]

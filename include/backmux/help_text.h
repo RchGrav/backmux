@@ -39,6 +39,7 @@ struct backmux_help_view {
     bool operator_role;        /* BACKMUX_ROLE=operator: full command/pane help */
     const struct backmux_help_var *vars;
     size_t nvars;
+    size_t page; /* 0 and 1 select the first screen. */
 };
 int backmux_help_print_view(const char *name, const struct backmux_help_view *view);
 
