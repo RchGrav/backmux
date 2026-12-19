@@ -22,6 +22,13 @@ A shared MCP server may lack the calling pane's ID, so this mode omits the `msg`
 
 For adapters that accept stdio servers, Backmux supplies `backmux mcp --session ID --control` through the Agent Client Protocol (ACP).
 The session ID identifies the sender when the agent uses Backmux tools.
+
+Cline 3.0.77 accepts the ACP server list but loads its tools from a settings file.
+For local Cline sessions, the broker supplies a private copy through `CLINE_MCP_SETTINGS_PATH`.
+It adds the session command and direct servers, preserves disabled entries and leaves the original file unchanged.
+Edits to the copy last only for that session. Normal broker shutdown removes the copy.
+A routed model uses its separate gateway settings.
+
 [Codex ACP 2.13.0](https://github.com/agentclientprotocol/codex-acp/blob/71ac83e8f1cef0ebf2d9d4187c534c8005ac2dd2/src/CodexAcpClient.ts#L1330) skips duplicate server names, including disabled entries.
 Backmux gives the Codex connection a separate name such as `backmux_session_0123456789ab`.
 For a local Codex launch, Backmux disables named servers from the user's Codex configuration in the child process through `CODEX_CONFIG`.

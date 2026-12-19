@@ -85,11 +85,8 @@ pub fn supported(id: &str) -> bool {
 pub(crate) const CLINE_MCP: &str = "BMUX_CLINE_MCP_SETTINGS";
 
 pub(crate) fn cline_settings(server: &crate::acp::protocol::McpServerConfig) -> String {
-    let env: std::collections::BTreeMap<_, _> =
-        server.env.iter().map(|v| (&v.name, &v.value)).collect();
-    json!({"mcpServers":{&server.name:{
-        "command":server.command, "args":server.args, "env":env, "disabled":false
-    }}}).to_string()
+    let entry = crate::acp::cline::server_entry(server);
+    json!({"mcpServers":{&server.name:entry}}).to_string()
 }
 
 // Claude Code selects request features by model family. The gateway still
@@ -272,7 +269,7 @@ max_context_size = 128000
         "cline" => {
             isolate_home(cmd);
             cmd.env("CLINE_DATA_DIR", home.join(".cline/data"));
-            cmd.env_remove(CLINE_MCP);
+            cmd.env_remove(CLINE_MCP).env_remove(crate::acp::cline::SETTINGS_PATH);
             if let Ok(settings) = std::env::var(CLINE_MCP) {
                 config(".cline/data/settings/cline_mcp_settings.json", settings)?;
             }

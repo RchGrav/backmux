@@ -346,6 +346,7 @@ pub(crate) fn run_with_credentials(
         })
         .transpose()
         .map_err(|e| remove_sock(AcpError::Protocol(e)))?;
+    let _cline_settings = super::cline::configure(&broker_cfg, &mut env_pairs);
     let (process, agent_stdin, agent_stdout, agent_stderr) =
         spawn_agent_process(config, &argv, &env_pairs).map_err(remove_sock)?;
 

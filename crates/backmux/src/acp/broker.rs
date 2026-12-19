@@ -198,6 +198,7 @@ pub fn run_stdio_broker(config: &AcpBrokerConfig, vault: Option<&Vault>) -> Resu
         ),
     };
 
+    let _cline_settings = super::cline::configure(config, &mut env_pairs);
     let mut cmd = if let Some(host) = &config.host {
         validate_remote_env(&env_pairs)?;
         let remote_harness = if config.command.is_empty() {

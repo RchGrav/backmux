@@ -7,6 +7,7 @@ pub(crate) mod auth;
 pub mod broker;
 pub mod changes;
 pub mod client;
+pub(crate) mod cline;
 mod codex;
 pub mod config;
 pub mod connection;
