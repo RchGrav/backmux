@@ -8,6 +8,46 @@ output log, and the recording stay on this machine, so `ps`, `screenshot`, `send
 `wait`, `end`, and the panes treat the process as any other terminal process.
 This page describes how that works and where to verify it.
 
+## Demo with Claude Code on Boat
+
+Run the [demo](../scripts/boat_claude_demo.py) from the repository root on
+x86-64 Linux with Python 3.9 or newer, Backmux and a signed-in Boat CLI.
+The script opens a Backmux terminal if needed. Keep the
+[Python helper](../scripts/boat_demo_support.py) beside the script.
+
+```sh
+python3 scripts/boat_claude_demo.py
+```
+
+This creates a small sandbox for one hour without account environment
+variables, snapshots or monitoring. Pass a Boat sandbox ID as the only
+argument to use an existing sandbox with its current lifetime.
+Boat usage and Claude requests count against your accounts.
+
+1. The script copies Backmux to the sandbox, installs the Claude ACP adapter
+   and checks Claude sign-in. If prompted, press Ctrl-Space then a to
+   authorize sign-in. Complete it in the browser.
+2. Ask Claude in the new pane to run `hostname` and check its public IP.
+   Compare the hostname with the one the script printed. The IP identifies
+   the outbound connection and may be shared.
+3. When Claude finishes, return to the script pane. Press Enter to send a
+   second prompt and disconnect SSH. Leave the agent pane open.
+4. Wait a few seconds and press Enter to reconnect. The script checks the
+   Claude PID and start time, broker PID and ACP session. It looks for the
+   reply code in remote ACP events and reconstructs a frame from the local
+   recording. Comparing the UTC timestamps assumes both clocks agree.
+5. Press Enter to open playback. Press End, then `?` to rewind at 8×.
+   Press `.` repeatedly to advance faster. Space pauses and Esc exits.
+
+The helper suspends the local relay and closes its SSH connection.
+It resumes that relay on reconnect or Ctrl-C. Replacing the relay can
+split the recording. The remote holder records the interface while offline.
+The ACP event log stays on Boat. The terminal recording stays here.
+
+Use `backmux manager play <id>` to replay later and `backmux end <id>`
+to end the demo process. Both commands take the local ID printed by the script.
+The Boat sandbox and the saved remote registration have separate lifetimes.
+
 ## How a machine runs the process
 
 The first launch on a machine runs one shell command there over the

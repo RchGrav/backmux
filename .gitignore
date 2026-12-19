@@ -96,3 +96,6 @@ dkms.conf
 
 # Stakpak session files
 .stakpak/session*
+
+# Local Python script imports
+/scripts/__pycache__/
