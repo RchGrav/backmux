@@ -138,7 +138,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Adaptive help | `backmux help` detects whether a person or agent asks and whether it runs inside or outside Backmux, showing the matching workflow first. |
 | MCP server and broker | `backmux mcp` exposes non-terminal commands as MCP tools (`claude mcp add backmux -- backmux mcp`). `backmux mcp add\|ls\|rm` and `--broker` aggregate upstream MCP servers with context-efficient discovery and secret masking. |
 | ACP broker | `backmux acp` bridges an editor's ACP client to local or remote harnesses (`claude`, `codex`, `opencode`, `agy`, `gemini`) with optional MCP injection (`--session`) and vault masking (`--vault`). |
-| [Project issues and ACP runs](docs/todo.md) | `backmux todo` shows recent decisions, blockers, approved work and agent reports. Use a separate harness for review. |
+| [Project issues and ACP runs](docs/todo.md) | `backmux todo` tracks issues, workpads and PRs. Run the OpenAI Symphony workflow through ACP. |
 
 ### Remote machines and linking
 
