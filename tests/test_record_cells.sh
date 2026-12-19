@@ -132,9 +132,10 @@ test_pane_playback_shows_a_beat_across_the_beat() {
     start_term "$name-view" "$name" 40 8 || return 1
     "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
-    # From the first moment, forward at 1/1000x, then 15 steps up: about
-    # 1/36x, so a beat takes about 2 s.
-    "$BACKMUX_TEST_BIN" send "$name-view" -k Home $(printf -- '-k Right %.0s' $(seq 1 16)) || return 1
+    # The first Right starts at .001x. Eight more multiply by 1.5
+    # each (.0256x). At .438x a step can pass between wait and send.
+    "$BACKMUX_TEST_BIN" send "$name-view" -k Home $(printf -- '-k Right %.0s' $(seq 1 9)) || return 1
+    "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠹' --timeout 20000 >/dev/null || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match 'steps ⠸' --timeout 20000 >/dev/null || {
       echo "$mode: playback did not show the spinner's fourth step" >&2
       "$BACKMUX_TEST_BIN" screenshot "$name-view" >&2
