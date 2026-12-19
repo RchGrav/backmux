@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from mcp_driver import Client, cli
+from mcp_driver import Client, binary, cli
 
 # Select the human help reader in the test executable even when launched under a harness.
 os.environ["BACKMUX_TEST_HELP_READER"] = "person"
@@ -111,7 +111,7 @@ other = local("project.current")
 assert local("task.current")["task"] == project_task
 assert "Lost edits" in cli("issue", "list", "--state", "proposed")
 assert "Track the input." in cli("issue", "show", "1")
-denied = subprocess.run([sys.argv[1], "issue", "approve", "1", "1"],
+denied = subprocess.run([binary, "issue", "approve", "1", "1"],
                         env=dict(os.environ, BACKMUX_TEST_HELP_READER="agent"),
                         text=True, capture_output=True, timeout=10)
 assert denied.returncode and "Ask the user" in denied.stderr, denied
