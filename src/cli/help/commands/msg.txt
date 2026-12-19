@@ -102,6 +102,10 @@ the first new inbox message. It does not correlate replies with a request or
 restrict them to one sender. Delivery does not establish task completion;
 application input queueing depends on the receiving program.
 
+In an Antigravity CLI terminal, Backmux sends Alt+M when the new message
+appears in a queue of Backmux messages with the send shortcut. A mixed queue
+keeps its normal timing. --no-enter leaves the message in the input box.
+
 ACP BROKER DELIVERY AND QUEUEING
 An idle ACP broker, or a busy ACP v2 broker, forwards a message immediately
 as a session/prompt when its queue is empty, and prints nothing on stderr.

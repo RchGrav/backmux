@@ -254,6 +254,15 @@ identity. Console access checks admit root, the process owner, and the
 authorized invoking sudo user. A process with equivalent access can type
 the same text through `send`.
 
+In a busy Antigravity CLI terminal, Enter queues a message for the next turn.
+Alt+M sends the whole queue during the current turn. After submitting a message,
+the terminal broker watches screen updates for up to two seconds. It sends
+Alt+M once if the queue grows, the newest preview matches the sender header
+and all visible entries have Backmux headers. The foreground program must
+still be Antigravity. Other input cancels the check. An unrecognized prompt
+keeps the normal queue timing. This shortcut does not apply to `--no-enter`
+or to ACP sessions.
+
 Each delivered message is appended to `<id>.msgs` as `ID UNIXTIME FROMCALL
 SENDER HEXTEXT` (FROMCALL is 1 when the sender is a managed process).
 `backmux msg --received` reads it: the process's message history. Delivery is

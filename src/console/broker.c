@@ -103,6 +103,7 @@ struct broker {
     int64_t sent_ms[BROKER_MSG_RATE];
     int sent_idx;
     struct bm_terminal_history *msg_history;
+    struct bm_agy_delivery *agy_delivery;
     int64_t sender_due; /* the oldest message waits on its sender's record until then (0: it does not) */
     struct backmux_event_watch sender_watch; /* armed while it waits: a record write wakes the loop */
     int sender_fd;
@@ -143,6 +144,7 @@ static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     if (b->ep.in_fd >= 0) close(b->ep.in_fd);
     if (b->ep.out_fd >= 0 && b->ep.out_fd != b->ep.in_fd) close(b->ep.out_fd);
     if (b->ep.err_fd >= 0) close(b->ep.err_fd);
+    bm_agy_update(&b->agy_delivery, NULL);
     bm_terminal_history_free(b->msg_history);
     free(b->inq);
     if (b->logfd >= 0) close(b->logfd);
@@ -230,6 +232,7 @@ static int program_input(struct broker *b, const void *buf, size_t n, bool keys)
         return -1;
     }
     if (keys) {
+        if (b->agy_delivery) bm_agy_update(&b->agy_delivery, NULL);
         backmux_shell_exec_key(b->shell_exec, b->ep.in_fd, b->target, buf, n);
         backmux_recorder_input(&b->rec, b->screen, buf, n);
     }
@@ -801,16 +804,21 @@ static void handle_signal(struct broker *b, struct control_client *c, const char
     control_replyf(c, "ok\n");
 }
 
-static bool screen_matches(struct broker *b, struct wait_request *w) {
+static char *screen_text(struct broker *b) {
     struct backmux_snapshot snap;
-    if (backmux_screen_snapshot(b->screen, &snap) != 0) return false;
+    if (backmux_screen_snapshot(b->screen, &snap) != 0) return NULL;
     char *text = backmux_snapshot_search_text(&snap);
+    backmux_snapshot_free(&snap);
+    return text;
+}
+
+static bool screen_matches(struct broker *b, struct wait_request *w) {
+    char *text = screen_text(b);
     bool hit = false;
     if (text) {
         hit = w->match_regex ? (w->re_ok && regexec(&w->re, text, 0, NULL, 0) == 0) : strstr(text, w->match) != NULL;
         free(text);
     }
-    backmux_snapshot_free(&snap);
     return hit;
 }
 
@@ -1013,6 +1021,21 @@ static void msg_done(struct pending_msg *m, const char *id, const char *kind) {
     memset(m, 0, sizeof(*m));
 }
 
+static bool foreground_agy(struct broker *b) {
+    char name[AGENT_NAME_MAX];
+    return b->ep.pty && b->ep.in_fd >= 0 &&
+           backmux_agent_in_foreground(b->ep.in_fd, b->target, name, sizeof(name)) &&
+           (!strcmp(name, "agy") || !strcmp(name, "antigravity"));
+}
+
+static void agy_redraw(struct broker *b) {
+    char *text = screen_text(b);
+    bool send = bm_agy_update(&b->agy_delivery, text);
+    free(text);
+    if (send && foreground_agy(b) && backmux_screen_send_key(b->screen, "M-m") == 0)
+        flush_screen_output(b);
+}
+
 static void deliver_msg(struct broker *b, struct pending_msg *m, const char *from, const char *sender_id) {
     char id[7], header[600];
     bool inbox = !b->chat && m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target);
@@ -1056,7 +1079,11 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
     free(full);
     /* Enter: a carriage return on a PTY (its terminal makes it a newline), the
      * newline itself for a program on pipes. */
-    if (m->submit) (void)program_write(b, b->ep.pty ? "\r" : "\n", 1);
+    if (m->submit && program_write(b, b->ep.pty ? "\r" : "\n", 1) == 0 && foreground_agy(b)) {
+        char *text = screen_text(b);
+        if (text) b->agy_delivery = bm_agy_submit(header, text);
+        free(text);
+    }
     msg_done(m, id, "delivered");
 }
 
@@ -1609,6 +1636,7 @@ static void broker_serve(struct broker *b) {
                     if (backmux_screen_take_clipboard(b->screen, &clip, &clip_len)) free(clip);
                     if (cl.fd >= 0 && !cl.no_terminal) backmux_screen_discard_output(b->screen);
                     else flush_screen_output(b);
+                    if (b->agy_delivery) agy_redraw(b);
                     if (cl.fd >= 0 && !cl.needs_repaint) {
                         if ((reset && !cl.stream && backmux_console_emit_output(cl.output, cl.split_output, channel, reset, strlen(reset))) ||
                             backmux_console_emit_output(cl.output, cl.split_output, channel, buf, (size_t)n)) drop_attach(b, &cl);
