@@ -41,12 +41,12 @@ static int noop(void *ctx) {
 
 static int io_read(void *ctx, uint64_t offset, void *data, size_t len) {
     const struct backmux_recording_io *io = ctx;
-    return io->read_at(io->ctx, BACKMUX_RECORDING_THST, offset, data, len);
+    return io->read_at(io->ctx, BACKMUX_RECORDING_RUNS, offset, data, len);
 }
 
 static int io_size(void *ctx, uint64_t *size) {
     const struct backmux_recording_io *io = ctx;
-    return io->size(io->ctx, BACKMUX_RECORDING_THST, size);
+    return io->size(io->ctx, BACKMUX_RECORDING_RUNS, size);
 }
 
 th_reader *backmux_archive_open_io(const struct backmux_recording_io *io) {
@@ -61,7 +61,7 @@ th_reader *viewer_open_archive(const char *log_path, int *fd) {
     size_t len = strlen(log_path);
     *fd = -1;
     if (len < 5 || strcmp(log_path + len - 4, ".log") ||
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.thst", (int)(len - 4), log_path) != 0) return NULL;
+        backmux_checked_snprintf(path, sizeof(path), "%.*s.runs", (int)(len - 4), log_path) != 0) return NULL;
     return viewer_open_archive_file(path, fd);
 }
 

@@ -32,13 +32,13 @@ User-local layout, directly under the base:
 - beside each log of a terminal process: its last screen (`<64hex>.screen`) and its
   last full-screen frame (`<64hex>.altscreen`), both HSNAP3 (see
   [screen.md](screen.md)), and its delivered-message log (`<64hex>.msgs`);
-- a THST version 5 archive (`<id>.thst`, mode 0600) for the run timeline,
-  span boundaries and logical text. Screen spans use the ordered THK6 moves
-  in `<id>.th5` (mode 0600). The `.th5.tail` and `.th5.closing` files
-  can hold work in progress. See [libth's recording specification](../crates/libth/SPEC.md).
+- a terminal recording (`<id>.th6`) and its process start and exit times
+  (`<id>.runs`), both mode 0600. The open and closing chunks use
+  `.th6.tail` and `.th6.closing`. See the
+  [recording specification](../crates/libth/SPEC.md).
   A relaunch appends a run to a compatible archive. If libth reports an
   unsupported timeline, Backmux preserves the old recording files in a
-  private `<id>.thst.saved.XXXXXX` directory before starting fresh.
+  private `<id>.runs.saved.XXXXXX` directory before starting fresh.
   An unfinished remote replay with a nonzero saved offset cannot switch
   archives. The output log and its index remain separate.
 - transient dot-files: `.<id>.reserve` while a process is being created, and
@@ -51,7 +51,7 @@ User-local layout, directly under the base:
 
 Root-managed layout: the base is 0755. `runs/`, `logs/`, and `console/` are
 0700 root-only, keeping private command lines, environment, and invocation
-metadata out of the public projection. The `.screen`, `.altscreen`, `.msgs`, and `.thst` files sit beside the log in
+metadata out of the public projection. The `.screen`, `.altscreen`, `.msgs`, and `.runs` files sit beside the log in
 `logs/`. `public/` is 0755, with one 0644 redacted projection per global
 process, so every user can list global processes without reading their records.
 

@@ -96,11 +96,12 @@ pub fn run() {
     layer_changes();
 }
 
-// Index 196 and literal red must stay distinct. An attribute-only change,
+// Map literal red to index 196. Keep index 255 distinct. An attribute-only change,
 // a return to the previous state and a color-only change each survive.
 fn layer_changes() {
     let red = color_rgb(255, 0, 0);
-    let idx = color_indexed(196);
+    assert_eq!(red, color_indexed(196));
+    let idx = color_indexed(255);
     let mut rec = Recorder::new(1, 8, 0);
     let mut expected = vec![];
     let mut last = None;

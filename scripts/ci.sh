@@ -94,7 +94,7 @@ must bash scripts/lint_lines.sh
 mark_ok "line-lint"
 
 # The Rust workspace (Cargo.toml): libth, the terminal history library. Its
-# tests are its conformance suite (crates/libth/SPEC.md, section 19.1).
+# tests are its conformance suite (crates/libth/SPEC.md).
 step "libth (cargo test, clippy)"
 if command -v cargo >/dev/null 2>&1; then
   must cargo test --quiet -p libth

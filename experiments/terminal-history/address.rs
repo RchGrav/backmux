@@ -18,7 +18,7 @@ impl Grid {
     pub fn width(self) -> usize {
         match self.cells() {
             ..=65_536 => 2,
-            ..=16_777_216 => 3,
+            65_537..=16_777_216 => 3,
             _ => 4,
         }
     }

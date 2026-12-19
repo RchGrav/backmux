@@ -57,8 +57,8 @@ uint16_t remote_get_u16(const unsigned char *p);
  * (src/runtime/shim_relay.c). Its holder owns the process's terminal and
  * records it, and writes everything this machine needs, in order, to the
  * process's spool log: the terminal's output, the recorder's calls to its
- * archive writer (libth's call log, SPEC.md A22), and its format-5
- * recording in spool mode (A21). The relay applies the log here and
+ * archive writer, and its Format 6
+ * recording in spool mode. The relay applies the log here and
  * acknowledges how far it got; the holder deletes what was acknowledged and
  * keeps the rest through a lost connection. After a reconnection it sends
  * the log again from the acknowledged offset. Terminal and control frames
@@ -117,10 +117,10 @@ enum shim_state_flags {
 enum shim_record {
     SHIM_REC_OUTPUT = 'o',    /* what the terminal printed */
     SHIM_REC_CALLS = 'c',     /* whole frames of the archive writer's call log */
-    SHIM_REC_TH5_HEAD = 'h',  /* the format-5 file's header */
-    SHIM_REC_TH5_TAIL = 't',  /* u64 chunk start, u64 offset in the tail file, then its bytes */
-    SHIM_REC_TH5_CHUNK = 'k', /* a closed chunk: the bytes of its chunk file */
-    SHIM_REC_TH5_END = 'e',   /* u64: the recording's end time */
+    SHIM_REC_TH6_HEAD = 'h',  /* the Format 6 file's header */
+    SHIM_REC_TH6_TAIL = 't',  /* u64 chunk start, u64 offset in the tail file, then its bytes */
+    SHIM_REC_TH6_CHUNK = 'k', /* a closed chunk: the bytes of its chunk file */
+    SHIM_REC_TH6_END = 'e',   /* u64: the recording's end time */
     SHIM_REC_EXIT = 'x',      /* u32: the process's wait status */
     SHIM_REC_RUN = 'r',       /* the recording starts a new run here (SHIM_HELLO) */
 };

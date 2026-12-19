@@ -15,12 +15,12 @@
 const struct export_choice export_choices[] = {
     [EXPORT_HTML] = {"html", "HTML page", ".html"},
     [EXPORT_VIDEO] = {"video", "MP4 video", ".mp4"},
-    [EXPORT_ARCHIVE] = {"archive", "Archive (all runs)", ".thst"},
+    [EXPORT_ARCHIVE] = {"archive", "Archive (all runs)", ".th6"},
     [EXPORT_LOG] = {"log", "Output log", ".log"},
 };
 
 static bool recording_path(const struct mux *m, const struct backmux_session_item *item, char *path, size_t size) {
-    return item->recording && backmux_checked_snprintf(path, size, "%s/%s.thst", m->store->log_dir, item->id) == 0;
+    return item->recording && backmux_checked_snprintf(path, size, "%s/%s.runs", m->store->log_dir, item->id) == 0;
 }
 
 void mux_manager_selected(struct mux *m) {

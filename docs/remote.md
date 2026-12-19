@@ -110,7 +110,7 @@ The files on the machine:
 | `~/.cache/backmux/remote/<hash>/backmux-shim` | The shim. `<hash>` is the first 12 hex digits of the SHA-256 of its compressed bytes, so a machine runs only the shim that this build speaks with. A copy removes the other hash folders. |
 | `~/.cache/backmux/remote/spool/<ID>/sock` | The holder's socket. `<ID>` is the Backmux ID. |
 | `~/.cache/backmux/remote/spool/<ID>/log.<offset>` | Spool log segments of whole records, about 4 MiB each, named by the offset of their first byte in 16 hex digits. |
-| `~/.cache/backmux/remote/spool/<ID>/rec.th5*`, `rec.<n>.th5*` | The screens, recorded in libth's spool mode: the header, the open chunk (`.tail`), closed chunks (`.chunk-<start>`), and the end time (`.end`). Each new recording run (below) has a file of its own. |
+| `~/.cache/backmux/remote/spool/<ID>/rec.th6*`, `rec.<n>.th6*` | The screens, recorded in libth's spool mode: the header, the open chunk (`.tail`), closed chunks (`.chunk-<start>`), and the end time (`.end`). Each new recording run (below) has a file of its own. |
 
 The holder deletes the folder after the relay acknowledges the whole log,
 including the exit status. It deletes the folder before it closes the
@@ -225,26 +225,15 @@ there, and the record shows Lost.
 
 The holder records the process with Backmux's own recorder
 (`src/console/record.c`), so the recording has the process's own times.
-The archive writer is libth's call log (libth SPEC.md A22): each call goes
-into the spool log, and the relay replays the calls on `<ID>.thst` with
-`th_calls_apply`. The screens are recorded in libth's spool mode (A21). The
-relay copies the open chunk to `<ID>.th5.tail` and puts each closed chunk
-into `<ID>.th5` with `th_rec_rx_chunk`, which compresses it here
-(`src/runtime/shim_apply.c`).
+The holder sends the run start and exit events through the spool log.
+The relay applies them to `<ID>.runs`. It copies the open chunk to
+`<ID>.th6.tail` and compresses each closed chunk into `<ID>.th6`
+(`src/runtime/shim_apply.c`). The output log is separate.
 
-The hello's earliest recording time is the later of the archive's last
-moment and the screens' end time. A relaunch therefore records after
-everything that the files already hold, as a relaunch here does.
-
-The replay maps the call log's ids to the archive writer's ids in the
-relay's memory, so a new relay cannot go on with calls that an old relay
-began. A hello with a new session therefore makes the holder end its
-recording run, write an `r` record, and start another run. The new relay
-skips calls until that record. The archive thus has a break between the old
-relay's place and the reconnection: the output log and the screens have
-that stretch, and the archive does not. The new run starts no earlier than
-the latest time that the old run recorded, because the recorder's times
-can be ahead of the wall clock after the wall clock is set back.
+A relaunch starts after the latest time in the run directory and screen
+recording. When the relay changes session, the holder starts another run.
+The relay waits for the corresponding run boundary before applying new
+run events.
 
 The broker here answers the program's terminal queries, because it shows
 the terminal. The holder discards its own screen's answers, so the program

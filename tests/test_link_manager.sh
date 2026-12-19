@@ -171,11 +171,11 @@ link_recordings_steps() {
   link_there -d --name farsvc -- sh -c 'echo SERVICE' >/dev/null || return 1 # a service keeps a log, and no recording
   id=$(link_there inspect --format '{{.Id}}' farsh) && eid=$(link_there inspect --format '{{.Id}}' farend) || return 1
   # the file server: a size, a range, and nothing for what is not there
-  out=$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 's thst') || return 1
+  out=$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 's runs') || return 1
   [[ "$out" =~ ^o\ [0-9]+\ [0-9]+$ ]] || { echo "size: $out" >&2; return 1; }
-  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 'r thst 0 4')" = 'd 4' ] || { echo "a range was not answered" >&2; return 1; }
-  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 'r thst 0 99999999999')" = n ] || { echo "a range past the end was answered" >&2; return 1; }
-  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there 0123456789ab 's thst')" = n ] || { echo "a missing file was answered" >&2; return 1; }
+  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 'r runs 0 4')" = 'd 4' ] || { echo "a range was not answered" >&2; return 1; }
+  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there "$id" 'r runs 0 99999999999')" = n ] || { echo "a range past the end was answered" >&2; return 1; }
+  [ "$(link_files_ask "$BACKMUX_TEST_BIN" there 0123456789ab 's runs')" = n ] || { echo "a missing file was answered" >&2; return 1; }
   "$BACKMUX_TEST_BIN" remote link there >/dev/null || return 1
   link_wait_file "$(link_store_here)/there.list" "p $id tty 0 farsh " || return 1
   link_wait_file "$(link_store_here)/there.list" "p $eid ended 0 farend " || return 1
@@ -191,7 +191,7 @@ link_recordings_steps() {
   "$BACKMUX_TEST_BIN" send lrcws -k S-PageUp -k Home || return 1
   "$BACKMUX_TEST_BIN" wait lrcws --regex 'FAR-LINE-1( |$)' --timeout 10000 >/dev/null ||
     { echo "the scrollback did not show the first line from there" >&2; "$BACKMUX_TEST_BIN" screenshot lrcws >&2; return 1; }
-  have="$(link_store_here)/cache/there/$id.thst.have"
+  have="$(link_store_here)/cache/there/$id.runs.have"
   link_wait_file "$have" 'ino ' || return 1
   grep -Eq '^[0-9]+ [1-9][0-9]*$' "$have" || { echo "no bytes of the recording were copied here" >&2; cat "$have" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send lrcws q || return 1
@@ -219,7 +219,7 @@ link_recordings_steps() {
     echo "a process with no recording left files here" >&2; return 1
   fi
   # a copy goes once the process is no longer listed there
-  [ -e "$(link_store_here)/cache/there/$eid.thst.have" ] || { echo "the played recording was not copied" >&2; ls -la "$(link_store_here)/cache/there" >&2; return 1; }
+  [ -e "$(link_store_here)/cache/there/$eid.runs.have" ] || { echo "the played recording was not copied" >&2; ls -la "$(link_store_here)/cache/there" >&2; return 1; }
   link_there rm farend >/dev/null || return 1
   for _ in $(seq 1 100); do grep -q " $eid " "$(link_store_here)/there.list" || break; sleep 0.1; done
   "$BACKMUX_TEST_BIN" send lrcws -k Escape || return 1 # the filter goes, then the list
@@ -237,7 +237,7 @@ link_recordings_steps() {
   for _ in $(seq 1 100); do list=$(ls "$(link_store_there)"/*.list 2>/dev/null | sed -n 1p); [ -n "$list" ] && break; sleep 0.1; done
   host=$(basename "$list" .list)
   link_wait_file "$list" "p $nid tty 0 nearrec " || return 1
-  out=$(link_files_ask link_there "$host" "$nid" 's thst') || return 1
+  out=$(link_files_ask link_there "$host" "$nid" 's runs') || return 1
   [[ "$out" =~ ^o\ [0-9]+\ [0-9]+$ ]] || { echo "back over the link: $out" >&2; return 1; }
   # remote rm stops the link and removes the machine's copies
   local link_pid=""

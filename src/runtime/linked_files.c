@@ -13,8 +13,8 @@
  * one line each, about the files of process ID in the store's log folder:
  *   s FILE              "o SIZE INODE", or "n" when the file is not there
  *   r FILE OFFSET LEN   "d LEN" and the LEN bytes, or "n"
- * FILE is thst (ID.thst), th5 (ID.th5), closing (ID.th5.closing), or tail
- * (ID.th5.tail). LEN is at most LINKED_FILES_READ_MAX. Each request opens
+ * FILE is runs (ID.runs), th6 (ID.th6), closing (ID.th6.closing), or tail
+ * (ID.th6.tail). LEN is at most LINKED_FILES_READ_MAX. Each request opens
  * the file again: closing and tail are replaced while the recording runs.
  *
  * The terminal reads them through backmux remote _files NAME ID: over the
@@ -22,8 +22,8 @@
  * back ("files TOKEN ID" up the link, linked_streams.c), whose other end
  * runs backmux remote _reverse NAME TOKEN ID --files. */
 
-static const char *const kinds[] = {"thst", "th5", "closing", "tail"};
-static const char *const suffixes[] = {".thst", ".th5", ".th5.closing", ".th5.tail"};
+static const char *const kinds[] = {"runs", "th6", "closing", "tail"};
+static const char *const suffixes[] = {".runs", ".th6", ".th6.closing", ".th6.tail"};
 
 /* One request line, without its newline; -1 at the end of input. */
 static int read_line(int fd, char *line, size_t cap) {

@@ -85,9 +85,9 @@ struct recording_player *recording_player_open_link(struct link_files *link, uin
     link_files_io(link, &io);
     uint64_t stable;
     if (backmux_recording_open_io(&p->recording, &io) == 0) {
-        if (th_reader_committed_end(p->recording.reader, &stable) == TH_OK) link_files_stable(link, BACKMUX_RECORDING_THST, stable);
+        if (th_reader_committed_end(p->recording.reader, &stable) == TH_OK) link_files_stable(link, BACKMUX_RECORDING_RUNS, stable);
         if (p->recording.moves.play && th_play_kept_end(p->recording.moves.play, &stable) == TH_OK)
-            link_files_stable(link, BACKMUX_RECORDING_TH5, stable);
+            link_files_stable(link, BACKMUX_RECORDING_TH6, stable);
         if (th_reader_run_count(p->recording.reader, &p->run_count) == TH_OK &&
             select_run(p, run ? run : p->run_count, now)) return p;
     }
@@ -151,10 +151,14 @@ bool recording_player_range_part(const struct recording_player *p, uint64_t *fro
     return p->ranging && (p->from != p->start || p->to != p->end);
 }
 
-bool recording_player_line(struct recording_player *p, uint64_t line) {
-    if (th_search_line(p->recording.reader, line, &p->search.hit) != TH_OK) return false;
-    p->search.landed = true;
-    p->at = th_search_time(p->recording.reader, p->recording.moves.play, p->search.hit, p->start, p->end);
+bool recording_player_time(struct recording_player *p, uint64_t at, const char *text) {
+    if (!p || !at) return false;
+    p->at = at < p->start ? p->start : at > p->end ? p->end : at;
+    th_scope scope = {p->start, p->end, p->at, -1, -1};
+    if (text && *text && th_search_log_line(p->path, scope, text, &p->search.hit)) {
+        p->search.landed = true;
+        p->at = th_search_time(p->recording.reader, p->recording.moves.play, p->search.hit, p->start, p->end);
+    }
     return true;
 }
 
@@ -165,7 +169,7 @@ int recording_player_watch_fd(struct recording_player *p) {
 }
 
 void recording_player_growth(struct recording_player *p) {
-    (void)backmux_event_watch_drain(&p->search.watch);
+    play_search_watch(&p->search);
     uint64_t start, end, runs;
     if (th_reader_refresh(p->recording.reader) != TH_OK ||
         th_reader_run_count(p->recording.reader, &runs) != TH_OK || p->run != runs) return;

@@ -1,13 +1,4 @@
-/* console/record_moves.c - the screen as terminal moves.
- *
- * The screen of a terminal is recorded in libth's Format 6 (th_rec.h), in
- * NAME.th5 beside the archive NAME.thst. The screen model reports each
- * change as the program makes it, and each goes to libth in that order.
- * libth drops a write that changes nothing and writes nothing while the
- * screen is still.
- *
- * The foreground application and terminal controls select screen spans.
- * record_text.c records logical lines separately so they can reflow. */
+/* Record each terminal change once in the Format 6 stream. */
 #include "record_internal.h"
 #include "th_rec.h"
 
@@ -25,7 +16,7 @@ static uint32_t moves_color(const struct backmux_cell *c, bool fg) {
     /* The index is kept where the program chose one: playback then draws
      * with the viewer's palette, as the live terminal does. */
     if (c->flags & is_indexed) return TH_REC_COLOR_INDEXED(fg ? c->fg_idx : c->bg_idx);
-    return TH_REC_COLOR_RGB(((uint32_t)rgb[0] << 16) | ((uint32_t)rgb[1] << 8) | rgb[2]);
+    return th_rec_palette(rgb[0], rgb[1], rgb[2]);
 }
 
 /* One cell of the screen as libth's. A cell that shows only its background
@@ -60,17 +51,17 @@ static void moves_cell(const struct backmux_cell *c, char *text, th_rec_cell *ou
 /* A failed recorder lets go: the terminal goes on, and what reached the
  * file stays readable. */
 static void moves_fail(struct backmux_recorder *r) {
-    (void)backmux_capture_gap(r->log_path, ".th5", r->moves_through);
+    (void)backmux_capture_gap(r->log_path, ".th6", r->moves_through);
     if (r->moves) th_rec_abort(r->moves);
     r->moves = NULL;
 }
 
-void record_moves_open(struct backmux_recorder *r, const char *th5, uint64_t now, bool spool) {
+void record_moves_open(struct backmux_recorder *r, const char *th6, uint64_t now, bool spool) {
     int rows = 0, cols = 0;
     backmux_screen_size(r->screen, &rows, &cols);
     if (rows <= 0 || cols <= 0) { moves_fail(r); return; }
-    if ((spool ? th_rec_create_spool(th5, (uint16_t)rows, (uint16_t)cols, now, &r->moves)
-               : th_rec_append(th5, (uint16_t)rows, (uint16_t)cols, now, BACKMUX_MOVES_LEVEL, &r->moves)) != TH_OK) {
+    if ((spool ? th_rec_create_spool(th6, (uint16_t)rows, (uint16_t)cols, now, &r->moves)
+               : th_rec_append(th6, (uint16_t)rows, (uint16_t)cols, now, BACKMUX_MOVES_LEVEL, &r->moves)) != TH_OK) {
         r->moves = NULL;
         moves_fail(r);
         return;
@@ -80,7 +71,7 @@ void record_moves_open(struct backmux_recorder *r, const char *th5, uint64_t now
     r->moves_alternate = false;
     /* Under sudo the recording in a person's store stays that person's. */
     struct stat st;
-    if (geteuid() == 0 && r->fd >= 0 && fstat(r->fd, &st) == 0 && st.st_uid != 0 && chown(th5, st.st_uid, st.st_gid) != 0) {
+    if (geteuid() == 0 && r->fd >= 0 && fstat(r->fd, &st) == 0 && st.st_uid != 0 && chown(th6, st.st_uid, st.st_gid) != 0) {
         /* best effort: the file stays root's */
     }
 }
@@ -132,18 +123,6 @@ static uint8_t cursor_flags(const struct backmux_screen *screen, bool visible) {
                               ((style <= 2 ? 0 : style <= 4 ? 1 : 2) << 2));
 }
 
-/* Cursor-only operations between writes share the same stream. A held
- * update or ordered beat publishes its final cursor with the completed screen. */
-void record_moves_cursor(void *context, int row, int col, bool visible) {
-    struct backmux_recorder *r = context;
-    if (!r->moves || r->moves_held_until_ns || r->moves_until_ns || row < 0 || row >= r->moves_rows ||
-        col < 0 || col > r->moves_cols) return;
-    uint64_t now = record_now(r);
-    uint8_t flags = cursor_flags(r->screen, visible);
-    if (th_rec_cursor(r->moves, now, (uint16_t)row, (uint16_t)col) != TH_OK ||
-        th_rec_cursor_flags(r->moves, now, flags) != TH_OK) moves_fail(r);
-}
-
 static bool ordered_end(struct backmux_recorder *r) {
     if (!r->moves_until_ns) return true;
     r->moves_until_ns = 0;
@@ -168,6 +147,20 @@ static bool ordered_begin(struct backmux_recorder *r, uint64_t now) {
     }
     r->moves_until_ns = now + TH_BEAT_NS - (now - r->moves_origin_ns) % TH_BEAT_NS;
     return true;
+}
+
+/* The live tail can be read before the terminal reaches the end of its
+ * beat. Expose only real mutations until the resting cursor is known. */
+void record_moves_publish(struct backmux_recorder *r) {
+    if (r->moves && th_rec_flush(r->moves) != TH_OK) moves_fail(r);
+}
+
+void record_moves_cursor(void *context, int row, int col, bool visible) {
+    struct backmux_recorder *r = context;
+    (void)row;
+    (void)col;
+    (void)visible;
+    if (r->moves && !r->moves_held_until_ns) (void)ordered_begin(r, record_now(r));
 }
 
 /* Stage damage at a single timestamp until the update is released.
@@ -199,8 +192,7 @@ void record_moves_cells(void *context, const struct backmux_screen_change *chang
         moves_fail(r);
 }
 
-/* A full-width move flushes the staged cells before the scroll. This
- * retains rows that leave a partial region during a synchronized update. */
+/* Preserve displaced rows before applying a full-width move. */
 bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
     struct backmux_recorder *r = context;
     int dest = move->dest_top, source = move->src_top, count = move->count;
@@ -212,14 +204,14 @@ bool record_moves_rows(void *context, const struct backmux_screen_move *move) {
     uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
     int up = source - dest;
     if (move->left != 0 || move->right + 1 != move->cols) {
-        th_region_change region = {.top = top, .bottom = bottom, .left = move->left,
-                                   .right = move->right, .rows_up = up};
-        if (!moves_place(r, now, move->rows, move->cols, move->alternate) ||
-            th_rec_region(r->moves, now, &region) != TH_OK) moves_fail(r);
         return false; /* libvterm reports the destination as cell damage */
     }
-    if (top == 0 && up > 0 && !move->alternate)
+    if (top == 0 && up > 0 && !move->alternate) {
+        r->fixed = false;
+        r->displaced = true;
         r->inherited_rows = r->inherited_rows > up ? r->inherited_rows - up : 0;
+        if (bottom < move->rows - 1) r->hybrid = true;
+    }
     if (!moves_place(r, now, move->rows, move->cols, move->alternate)) {
         moves_fail(r);
         return true;
@@ -248,11 +240,30 @@ static uint8_t bm6t_mouse_bits(enum backmux_mouse_mode mode) {
 static bool moves_metadata(struct backmux_recorder *r, const struct backmux_screen *screen,
                            uint64_t now, enum backmux_mouse_mode mouse) {
     const char *title = backmux_screen_title(screen);
-    uint8_t extra[256 + 6] = {0, 'B', 'M', '6', 'T', (uint8_t)((r->agent ? 1 : 0) |
-                              bm6t_mouse_bits(mouse) | (r->scoped ? 4 : 0))};
-    size_t len = strnlen(title, sizeof(extra) - 6);
-    memcpy(extra + 6, title, len);
-    return th_rec_extra(r->moves, now, extra, len + 6) == TH_OK;
+    bool soft = !r->moves_alternate && !r->fixed && (mouse == BACKMUX_MOUSE_NONE || r->hybrid);
+    uint8_t extra[8 + (BACKMUX_TERM_MAX_DIM + 7) / 8 + 256] = {0, 'B', 'M', '6', 'T'};
+    extra[5] = (r->agent ? 1 : 0) | bm6t_mouse_bits(mouse) | (r->scoped ? 4 : 0) |
+               (soft ? (r->hybrid ? 64 : 32) : 0);
+    size_t n = 6;
+    if (soft) {
+        size_t mask = 0;
+        if (r->moves_rows > BACKMUX_TERM_MAX_DIM) return false;
+        for (int row = 0; row + 1 < r->moves_rows; row++) {
+            if (backmux_screen_row_continues(screen, row + 1)) {
+                extra[8 + row / 8] |= 1u << (row % 8);
+                mask = 1 + row / 8;
+            }
+        }
+        if (mask) {
+            extra[5] |= 128;
+            extra[6] = (uint8_t)mask;
+            extra[7] = (uint8_t)(mask >> 8);
+            n = 8 + mask;
+        }
+    }
+    size_t len = strnlen(title, 256);
+    memcpy(extra + n, title, len);
+    return th_rec_extra(r->moves, now, extra, n + len) == TH_OK;
 }
 
 /* The whole screen as it is now, with the cursor and the title, as one
@@ -276,44 +287,34 @@ void record_moves_sync(struct backmux_recorder *r, const struct backmux_screen *
 }
 
 void record_moves_discard(struct backmux_recorder *r) {
-    if (!r->moves || r->text.active || (!r->moves_held_until_ns && !ordered_end(r)) || !stage_held(r)) return;
+    if (!r->moves || (!r->moves_held_until_ns && !ordered_end(r)) || !stage_held(r)) return;
     uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
-    th_region_change clear = {.action = TH_REGION_CLEAR_ALL};
-    if (th_rec_region(r->moves, now, &clear) != TH_OK) moves_fail(r);
+    uint8_t boundary[] = {0, 'B', 'M', '6', 'A', 0, 0};
+    if (th_rec_extra(r->moves, now, boundary, sizeof(boundary)) != TH_OK) moves_fail(r);
 }
 
 void record_moves_reset_inherited(struct backmux_recorder *r) {
+    if (r->foreground_job && !r->scoped) {
+        r->scoped = true;
+        record_moves_discard(r);
+    }
     if (!r->inherited_rows) return;
     r->inherited_rows = 0;
-    if (!r->moves || !r->scoped || r->text.active || r->moves_alternate) return;
+    if (!r->moves || !r->scoped || r->moves_alternate) return;
     if (!r->moves_held_until_ns && !ordered_end(r)) return;
     uint8_t mark[] = {0, 'B', 'M', '6', 'A', 0, 0};
     uint64_t now = r->held_start_ns ? r->held_start_ns : record_now(r);
     if (th_rec_extra(r->moves, now, mark, sizeof(mark)) != TH_OK) moves_fail(r);
 }
 
-/* A screen span opens: the screen as it is now, recorded at the end of the
- * beat before, where libth allows it. A player then finds it in place as
- * the beat starts, and spreads only the program's own changes across the
- * beat; recorded in the beat, it would be drawn in as the beat plays. */
-void record_moves_open_span(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
-    uint64_t at = now;
-    if (r->moves && th_rec_before_beat(r->moves, now, &at) != TH_OK) at = now;
+/* A foreground job starts at the current screen, on the same clock. */
+void record_moves_open_span(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t at) {
     record_moves_sync(r, screen, at);
     if (r->moves && r->scoped) {
         unsigned skip = r->moves_alternate ? 0 : (unsigned)r->inherited_rows;
         uint8_t mark[] = {0, 'B', 'M', '6', 'A', (uint8_t)skip, (uint8_t)(skip >> 8)};
         if (th_rec_extra(r->moves, at, mark, sizeof(mark)) != TH_OK) moves_fail(r);
     }
-}
-
-/* The start of the beat `now` falls in; `now` when that beat is the
- * recording's first, when the screens have reached it already, or with no
- * screens recorded. */
-uint64_t record_moves_beat_start(struct backmux_recorder *r, uint64_t now) {
-    uint64_t before = now;
-    if (!r->moves || th_rec_before_beat(r->moves, now, &before) != TH_OK || before >= now) return now;
-    return before + 1;
 }
 
 /* Ends a hold: the screen as it is now, recorded at `at`, as the cells
@@ -330,20 +331,17 @@ void record_moves_end_read(struct backmux_recorder *r) {
     (void)ordered_end(r);
 }
 
-/* The program is about to leave the screen: an update it still holds is
- * recorded as the screen shows it now, and the screen model reports no
- * more changes, so the primary screen it restores is not recorded here. */
+/* End the previous update before a buffer switch. Keep the hooks
+ * attached so restoring the primary screen is captured as well. */
 void record_moves_leave(struct backmux_recorder *r) {
-    if (!r->pty || r->text.active) return;
     (void)ordered_end(r);
     record_moves_hold(r, record_now(r), false);
-    backmux_screen_set_hooks(r->screen, NULL, NULL);
 }
 
 /* After a run of the program's output: where the cursor rests, how it
  * looks, the title, and everything so far to the file system. */
 void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen *screen, uint64_t now) {
-    if (!r->moves || r->text.active) return; /* lines of text: no screen is recorded */
+    if (!r->moves) return;
     if (r->moves_held_until_ns) {
         if (now >= r->moves_held_until_ns) moves_release(r, now); /* the hold's time is up */
         return;
@@ -370,7 +368,7 @@ void record_moves_settle(struct backmux_recorder *r, const struct backmux_screen
  * displaced rows and the final screen together. A program that never ends its update is recorded again after a
  * second, as a terminal would show it again. */
 void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
-    if (!r->moves || r->text.active) return; /* lines of text: no screen is recorded */
+    if (!r->moves) return;
     if (held) {
         if (!ordered_end(r)) return;
         if (r->moves_held_until_ns < now + TH_SECOND_NS) r->moves_held_until_ns = now + TH_SECOND_NS;
@@ -394,7 +392,7 @@ void record_moves_hold(struct backmux_recorder *r, uint64_t now, bool held) {
  * same change, so no empty screen is recorded. Every other change is
  * recorded as a move. */
 void record_moves_clear(struct backmux_recorder *r) {
-    if (!r->moves || r->text.active || r->moves_update_held || !ordered_end(r)) return;
+    if (!r->moves || r->moves_update_held || !ordered_end(r)) return;
     uint64_t now = record_now(r);
     if (r->moves_held_until_ns) {
         if (!r->moves_held_drawn) return;
@@ -407,7 +405,7 @@ void record_moves_clear(struct backmux_recorder *r) {
 }
 
 /* A click can leave a move pending for the following beat, even if
- * the program has stopped drawing or switched back to lines of text. */
+ * the program has stopped drawing. */
 static int64_t mouse_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
     uint64_t end = th_rec_mouse_deadline_ns(r->moves);
     if (end <= now) {
@@ -426,7 +424,7 @@ static int64_t mouse_tick(struct backmux_recorder *r, uint64_t now, int64_t time
  * last wrote, or any hold whose time is up. Returns when to look again. */
 int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t timeout_ms) {
     if (!r->moves) return timeout_ms;
-    if (!r->text.active && r->moves_until_ns) {
+    if (r->moves_until_ns) {
         if (now < r->moves_until_ns) {
             int64_t due = (int64_t)((r->moves_until_ns - now + 999999ULL) / 1000000ULL);
             return mouse_tick(r, now, due < timeout_ms ? due : timeout_ms);
@@ -436,7 +434,7 @@ int64_t record_moves_tick(struct backmux_recorder *r, uint64_t now, int64_t time
         if (!r->moves) return timeout_ms;
     }
     timeout_ms = mouse_tick(r, now, timeout_ms);
-    if (!r->moves || r->text.active || !r->moves_held_until_ns) return timeout_ms;
+    if (!r->moves || !r->moves_held_until_ns) return timeout_ms;
     uint64_t paused = r->moves_output_ns + CLEAR_PAUSE_NS;
     if (now >= r->moves_held_until_ns) {
         moves_release(r, now);
@@ -459,7 +457,7 @@ void record_moves_close(struct backmux_recorder *r, uint64_t now, bool finish) {
     if (!r->moves) return;
     if (finish) {
         if (th_rec_finish(r->moves, now) != TH_OK)
-            (void)backmux_capture_gap(r->log_path, ".th5", r->moves_through);
+            (void)backmux_capture_gap(r->log_path, ".th6", r->moves_through);
     }
     else th_rec_abort(r->moves);
     r->moves = NULL;
@@ -482,7 +480,7 @@ static bool emit_sgr_mouse(struct backmux_recorder *r, uint64_t now, unsigned cb
 
 void record_moves_input(struct backmux_recorder *r, const struct backmux_screen *screen,
                         const unsigned char *buf, size_t len) {
-    if (!r || !r->moves || r->text.active || !buf || len < 6) return;
+    if (!r || !r->moves || !buf || len < 6) return;
     struct backmux_screen_modes modes = {0};
     if (screen) backmux_screen_modes(screen, &modes);
     uint64_t now = record_now(r);

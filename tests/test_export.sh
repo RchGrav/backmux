@@ -25,9 +25,19 @@ sys.exit(1)' "$2"
 test_export_part_of_a_run() {
   local tc ec row x0 x1 outdir
   outdir=$(actor_dir) || return 1
-  "$BACKMUX_TEST_BIN" detach --name exp -- sh -c 'for i in $(seq 1 20); do echo "exp line $i"; sleep 0.1; done; exec cat' >/dev/null || return 1
+  # All twenty short lines remain visible. Start with a separate screen
+  # that is cleared before the clip, so its removal can be measured even
+  # when the clip needs an initial checkpoint of the visible lines.
+  "$BACKMUX_TEST_BIN" detach --name exp -- sh -c '
+    printf "\033]0;outside-before\007"
+    printf "Log from the prior command\n  input: notes.txt\n  output: copy.txt\n  bytes transferred: 38816\n"
+    sleep 0.1
+    printf "\033[2J\033[H\033]0;selected\007"
+    for i in $(seq 1 20); do echo "exp line $i"; sleep 0.1; done
+    exec cat
+  ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait exp --match 'exp line 20' --timeout 10000 >/dev/null || return 1
-  wait_ms exp 3500 # a second is written two seconds after it ends
+  wait_ms exp 3500 # include a pause before checking playback
   start_term expterm exp 100 24 || return 1
   "$BACKMUX_TEST_BIN" send expterm -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait expterm --match '1 recorded run' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot expterm >&2; return 1; }
@@ -69,7 +79,7 @@ test_export_part_of_a_run() {
 test_export_clip_keys() {
   "$BACKMUX_TEST_BIN" detach --name expk -- sh -c 'for i in $(seq 1 20); do echo "expk line $i"; sleep 0.1; done; exec cat' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait expk --match 'expk line 20' --timeout 10000 >/dev/null || return 1
-  wait_ms expk 3500 # a second is written two seconds after it ends
+  wait_ms expk 3500 # include a pause before checking playback
   start_term expkterm expk 100 24 || return 1
   "$BACKMUX_TEST_BIN" send expkterm -k C-Space -k r || return 1
   "$BACKMUX_TEST_BIN" wait expkterm --match '1 recorded run' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot expkterm >&2; return 1; }

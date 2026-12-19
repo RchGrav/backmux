@@ -128,10 +128,6 @@ struct bar_hit {
     enum bar_act act;
 };
 
-struct mux_copy_point {
-    uint64_t line, glyph;
-};
-
 struct mux_copy_buffer {
     char *data;
     size_t len, cap;
@@ -384,8 +380,6 @@ void mux_scroll_feed(struct mux *m, struct pane *p, const char *bytes, size_t le
 void mux_scroll_enter(struct mux *m, int rows_up);
 void mux_scroll_leave(struct mux *m);
 bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release);
-bool mux_copy_before(struct mux_copy_point a, struct mux_copy_point b);
-bool mux_copy_selection(struct mux *m, th_reader *reader, struct mux_copy_point a, struct mux_copy_point b);
 void mux_copy_cancel(struct mux *m);
 bool mux_copy_blit(struct mux *m, const struct pane *p);
 bool mux_copy_mouse(struct mux *m, struct pane *p, int b, int row, int col, bool release);

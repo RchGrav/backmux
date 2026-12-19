@@ -17,7 +17,7 @@
 
 struct holder {
     struct spool log;
-    struct th5_spool th5;
+    struct th6_spool th6;
     struct backmux_screen *screen;
     struct backmux_recorder *rec;
     pid_t pid;
@@ -32,7 +32,7 @@ struct holder {
     uint64_t run;     /* this holder's: a relay's place in the log names it */
     bool greeted, lost;
     int runs;            /* recording runs started after the first */
-    char th5_path[32];   /* the screens' spool file of the current recording run */
+    char th6_path[32];   /* the screens' spool file of the current recording run */
     uint64_t input; /* input bytes taken, in all (SHIM_INPUT_ACK) */
     bool live;      /* the relay said hello on this connection */
     uint64_t sent; /* the next log byte for the relay */
@@ -87,7 +87,7 @@ static void output(struct holder *h, const char *buf, size_t n) {
      * machine, which shows the terminal; an answer from here too would
      * reach the program twice. */
     backmux_screen_discard_output(h->screen);
-    th5_spool_collect(&h->th5, &h->log, false);
+    th6_spool_collect(&h->th6, &h->log, false);
 }
 
 static void drop_client(struct holder *h) {
@@ -140,7 +140,7 @@ static void resize(struct holder *h, unsigned short cols, unsigned short rows) {
     if (h->pty >= 0) (void)ioctl(h->pty, TIOCSWINSZ, &ws);
     backmux_screen_resize(h->screen, rows, cols);
     backmux_recorder_read(&h->rec, h->screen); /* a resize is recorded when it happens */
-    th5_spool_collect(&h->th5, &h->log, false);
+    th6_spool_collect(&h->th6, &h->log, false);
 }
 
 /* A relay of another session has no replay of the calls made so far (the
@@ -151,12 +151,12 @@ static void resize(struct holder *h, unsigned short cols, unsigned short rows) {
 static void restart_recording(struct holder *h) {
     if (h->exited || !h->rec) return;
     uint64_t reached = backmux_recorder_close(&h->rec, h->screen, false, 0);
-    th5_spool_collect(&h->th5, &h->log, true);
+    th6_spool_collect(&h->th6, &h->log, true);
     (void)spool_append(&h->log, SHIM_REC_RUN, NULL, 0, NULL, 0);
-    snprintf(h->th5_path, sizeof(h->th5_path), "rec.%d.th5", ++h->runs);
-    h->th5 = (struct th5_spool){.path = h->th5_path};
-    h->rec = backmux_recorder_open_spool(log_calls, h, h->th5.path, h->screen, reached);
-    th5_spool_collect(&h->th5, &h->log, false);
+    snprintf(h->th6_path, sizeof(h->th6_path), "rec.%d.th6", ++h->runs);
+    h->th6 = (struct th6_spool){.path = h->th6_path};
+    h->rec = backmux_recorder_open_spool(log_calls, h, h->th6.path, h->screen, reached);
+    th6_spool_collect(&h->th6, &h->log, false);
 }
 
 /* The relay's hello: its place in the log, and the state it is answered
@@ -253,7 +253,7 @@ static void read_terminal(struct holder *h) {
  * its status, and the log with the status itself. */
 static void finish(struct holder *h) {
     backmux_recorder_close(&h->rec, h->screen, true, h->status);
-    th5_spool_collect(&h->th5, &h->log, true);
+    th6_spool_collect(&h->th6, &h->log, true);
     unsigned char st[4];
     remote_put_u32(st, (uint32_t)h->status);
     (void)spool_append(&h->log, SHIM_REC_EXIT, NULL, 0, st, sizeof(st));
@@ -334,16 +334,16 @@ static void start(struct holder *h, const struct shim_start *s, int ready) {
     h->pty = h->listen_fd = h->client = -1;
     shim_tunnel_init(&h->tunnel);
     spool_open(&h->log);
-    snprintf(h->th5_path, sizeof(h->th5_path), "rec.th5");
-    h->th5.path = h->th5_path;
+    snprintf(h->th6_path, sizeof(h->th6_path), "rec.th6");
+    h->th6.path = h->th6_path;
     h->screen = backmux_screen_new(s->rows, s->cols);
     if (!h->screen || (h->listen_fd = listen_here()) < 0) {
         snprintf(why, sizeof(why), "the shim could not start: %s", strerror(errno));
     } else if (spawn(h, s) != 0) {
         snprintf(why, sizeof(why), "cannot start %s there: %s", s->argv[0], strerror(errno));
     } else {
-        h->rec = backmux_recorder_open_spool(log_calls, h, h->th5.path, h->screen, s->not_before_ns);
-        th5_spool_collect(&h->th5, &h->log, false);
+        h->rec = backmux_recorder_open_spool(log_calls, h, h->th6.path, h->screen, s->not_before_ns);
+        th6_spool_collect(&h->th6, &h->log, false);
         (void)backmux_write_all(ready, "", 1);
         close(ready);
         return;
@@ -385,7 +385,7 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
         if (h->rec) {
             int64_t rec_due = backmux_recorder_tick(&h->rec, h->screen, INT_MAX);
             if (h->rec && rec_due < INT_MAX) cap_timeout(&timeout, rec_due);
-            th5_spool_collect(&h->th5, &h->log, false);
+            th6_spool_collect(&h->th6, &h->log, false);
         }
         if (h->exited && !h->finished) cap_timeout(&timeout, h->exited_ms + DRAIN_MS - mono_ms());
         if (h->oauth_watch && h->client >= 0 && h->live && !h->exited && h->pid > 0) {

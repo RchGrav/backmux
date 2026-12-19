@@ -4,7 +4,7 @@
 
 #include "backmux/config.h"
 #include "backmux/types.h"
-int backmux_play_line(const char *path, uint64_t run, uint64_t line);
+int backmux_play_line(const char *path, uint64_t run, uint64_t at, const char *text);
 int backmux_play_recording(const char *path, uint64_t run);
 int backmux_open_record_manager(const struct backmux_store *store);
 

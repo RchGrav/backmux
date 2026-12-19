@@ -1,12 +1,6 @@
-//! The Record Manager resolves a twelve-digit media ID and uses .thst for
-//! run boundaries. The actual frames stay in the original libth .th5 stream.
-use backmux::th::{
-    gop::TRANSPORT_PTY,
-    io::FileStorage,
-    state::State,
-    writer::{Writer, WriterConfig},
-    SECOND_NS,
-};
+//! The Record Manager resolves a twelve-digit media ID and uses .runs for
+//! run boundaries. The actual frames stay in the original libth .th6 stream.
+use backmux::th::{calls::Calls, gop::TRANSPORT_PTY, io::FileStorage, lifetimes::Runs};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -15,8 +9,7 @@ use std::{
 };
 
 pub(super) struct Archive {
-    writer: Writer<FileStorage>,
-    published: u64,
+    writer: Runs<FileStorage>,
 }
 
 fn private() -> OpenOptions {
@@ -38,7 +31,7 @@ pub(super) fn allocate(base: &Path, now: u64) -> io::Result<PathBuf> {
     let mut bytes = [0; 6];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let path = dir.join(format!("{id}.th5"));
+    let path = dir.join(format!("{id}.th6"));
     let mut metadata = private()
         .create_new(true)
         .open(path.with_extension("history"))?;
@@ -50,40 +43,22 @@ pub(super) fn allocate(base: &Path, now: u64) -> io::Result<PathBuf> {
     )?;
     private()
         .create_new(true)
-        .open(path.with_extension("thst"))?;
+        .open(path.with_extension("runs"))?;
     Ok(path)
 }
 
 impl Archive {
-    pub(super) fn open(path: &Path, start: u64, rows: u16, cols: u16) -> Result<Self, String> {
+    pub(super) fn open(path: &Path, start: u64) -> Result<Self, String> {
         let file = private()
-            .open(path.with_extension("thst"))
+            .open(path.with_extension("runs"))
             .map_err(|e| e.to_string())?;
-        let mut writer = Writer::open(FileStorage::new(file), WriterConfig::default())
-            .map_err(|e| format!("{e:?}"))?;
+        let mut writer = Runs::open(FileStorage::new(file)).map_err(|e| format!("{e:?}"))?;
         writer
             .begin_run(start, TRANSPORT_PTY, b"backmux")
-            .and_then(|_| {
-                writer.begin_spatial_span(start, State::new(cols.into(), rows.into())?)?;
-                writer.commit()
-            })
             .map_err(|e| format!("compositor index: {e:?}"))?;
-        Ok(Self {
-            writer,
-            published: start,
-        })
-    }
-    pub(super) fn publish(&mut self, now: u64) {
-        if now.saturating_sub(self.published) >= SECOND_NS
-            && self.writer.publish_idle_time(now).is_ok()
-        {
-            self.published = now;
-        }
+        Ok(Self { writer })
     }
     pub(super) fn finish(mut self, now: u64) {
-        let _ = self
-            .writer
-            .end_span(now)
-            .and_then(|_| self.writer.end_run(now, 1, 0));
+        let _ = self.writer.end_run(now, 1, 0);
     }
 }

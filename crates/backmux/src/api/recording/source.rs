@@ -67,7 +67,7 @@ impl Archive {
                 .read(true)
                 .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
                 .open(&config.store_dir)?;
-            let name = format!("{}.thst", process.id());
+            let name = format!("{}.runs", process.id());
             let file = match open_at(&dir, &name, false) {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
                     dir = open_at(&dir, "logs", true)?;
@@ -103,7 +103,7 @@ impl Archive {
     fn moves(&self, suffix: &str) -> io::Result<File> {
         open_at(
             &self.dir,
-            &format!("{}.th5{suffix}", self.process.id()),
+            &format!("{}.th6{suffix}", self.process.id()),
             false,
         )
     }
@@ -115,10 +115,10 @@ impl Archive {
             Err(_) => return Err(th::Error::Io),
         };
         let mut bytes = vec![];
-        file.take(th::record::MAX_PAYLOAD + 1)
+        file.take(th::MAX_PAYLOAD + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| th::Error::Io)?;
-        if bytes.len() as u64 > th::record::MAX_PAYLOAD {
+        if bytes.len() as u64 > th::MAX_PAYLOAD {
             return Err(th::Error::InvalidArg);
         }
         Ok(Some(bytes))

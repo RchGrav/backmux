@@ -1,3 +1,5 @@
+> Historical snapshot. See the [current recording specification](../../crates/libth/SPEC.md).
+
 # Terminal history · What survives a redraw
 
 A terminal has two useful histories. A line can survive reflow at a new width. A row in an editor has meaning at a particular screen position. Backmux records the transitions between these interpretations. That decision connects search, remote recovery and playback.

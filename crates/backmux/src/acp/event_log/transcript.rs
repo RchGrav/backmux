@@ -4,12 +4,11 @@ use super::EventRecord;
 use crate::acp::messages::{content_text, Change, Message, Role};
 use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt, path::Path};
 use th::{
-    cell::{RowMeta, ROW_SPATIAL},
+    calls::Calls,
     gop::TRANSPORT_PIPE,
     io::FileStorage,
+    lifetimes::Runs,
     rec::{recorder::CellIn, save::FileRecorder},
-    state::State,
-    writer::{Writer, WriterConfig},
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -26,7 +25,7 @@ struct Archive {
     screens: Option<FileRecorder>,
     row: u16,
     col: u16,
-    writer: Writer<FileStorage>,
+    writer: Runs<FileStorage>,
     wraps: u64,
     at: u64,
     speaker: &'static str,
@@ -109,35 +108,22 @@ impl Archive {
             .write(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(base.with_extension("thst"))
+            .open(base.with_extension("runs"))
             .map_err(|_| th::Error::Io)?;
         let meta = file.metadata().map_err(|_| th::Error::Io)?;
         if !meta.is_file() {
             return Err(th::Error::Io);
         }
-        let mut writer = Writer::open(FileStorage::new(file), WriterConfig::default())?;
-        let path = base.with_extension("th5");
+        let mut writer = Runs::open(FileStorage::new(file))?;
+        let path = base.with_extension("th6");
         if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
             return Err(th::Error::Io);
         }
-        let mut screens = FileRecorder::append(&path, ROWS, COLS, now, 3)?;
+        let screens = FileRecorder::append(&path, ROWS, COLS, now, 3)?;
         let now = screens.run_start_ns();
         writer.begin_run(now, TRANSPORT_PIPE, b"ACP")?;
-        let mut initial = State::new(COLS.into(), ROWS.into())?;
-        for buffer in 0..2 {
-            for row in 0..u32::from(ROWS) {
-                let meta = RowMeta {
-                    ending: ROW_SPATIAL,
-                    ..Default::default()
-                };
-                initial.set_row_meta(buffer, row, &meta)?;
-            }
-        }
-        writer.begin_spatial_span(now, initial)?;
-        writer.commit()?;
         // Every scroll is explicit. No redraw inference or synchronized
         // update should combine the characters of a streamed reply.
-        screens.recorder().set_motion_compensation(false);
         Ok(Self {
             writer,
             screens: Some(screens),
@@ -185,6 +171,13 @@ impl Archive {
         }
         self.write_text(text)?;
         let screens = self.screens.as_mut().unwrap();
+        let mut mode = *b"\0BM6T\x20\x04\0\0\0\0\0";
+        let len = if self.wraps == 0 { 6 } else {
+            mode[5] |= 128;
+            mode[8..].copy_from_slice(&(self.wraps as u32).to_le_bytes());
+            mode.len()
+        };
+        screens.recorder().extra(self.at, &mode[..len])?;
         screens
             .recorder()
             .cursor(self.at, self.row, self.col.min(COLS - 1))?;
@@ -237,10 +230,7 @@ impl Drop for Archive {
         if let Some(screen) = self.screens.take() {
             let _ = screen.finish(self.at);
         }
-        let _ = self
-            .writer
-            .end_span(self.at)
-            .and_then(|_| self.writer.end_run(self.at, 1, 0));
+        let _ = self.writer.end_run(self.at, 1, 0);
     }
 }
 
@@ -279,11 +269,11 @@ mod tests {
         drop(log);
         let base = dir.path().join(id);
         let reader = th::reader::Reader::open(FileStorage::new(
-            fs::File::open(base.with_extension("thst")).unwrap(),
+            fs::File::open(base.with_extension("runs")).unwrap(),
         ))
         .unwrap();
         assert_eq!(reader.committed_run_count().unwrap(), 1);
-        let mut rec = th::rec::file::Recording::open(&base.with_extension("th5")).unwrap();
+        let mut rec = th::rec::file::Recording::open(&base.with_extension("th6")).unwrap();
         let end = rec.end_ns().unwrap();
         let frame = rec.seek(end, None).unwrap();
         let text: String = (0..3000)
@@ -299,8 +289,8 @@ mod tests {
     fn streamed_text_has_one_recording_and_constant_run_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().join("123456abcdef");
-        let index = base.with_extension("thst");
-        let file = base.with_extension("th5");
+        let index = base.with_extension("runs");
+        let file = base.with_extension("th6");
         let mut archive = Archive::open(&base, 1_000_000_000).unwrap();
         let start_size = fs::metadata(&index).unwrap().len();
         for i in 0..6203 {
@@ -319,7 +309,8 @@ mod tests {
             let reader =
                 th::reader::Reader::open(FileStorage::new(fs::File::open(&index).unwrap()))
                     .unwrap();
-            assert_eq!(reader.line_range().unwrap(), None);
+            assert_eq!(reader.committed_run_count().unwrap(), 1);
+            assert_eq!(reader.end, start_size + if closed { 20 } else { 0 });
             let mut rec = th::rec::file::Recording::open(&file).unwrap();
             let end = rec.end_ns().unwrap();
             let (window, _) = reader.run_window(1, Some(end)).unwrap();

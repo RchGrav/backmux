@@ -1,13 +1,12 @@
 #include "shim.h"
 
-/* shim/th5.c - the format-5 recording, made in spool mode (SPEC.md A21 in
- * libth), sent through the spool log. The tail file, NAME.tail, holds the
+/* Send Format 6 chunks through the spool log. NAME.tail holds the
  * open chunk and grows; each chunk that closes is a file of its own,
  * NAME.chunk-<start>, whole once it has that name; finishing writes
  * NAME.end. Once a chunk is in the log its file goes: the log is the copy
  * kept until the relay has it. */
 
-#define TAIL_MAGIC "THT5"
+#define TAIL_MAGIC "THT6"
 #define PIECE (1u << 20)
 
 static int read_small(const char *path, unsigned char *buf, size_t cap, size_t *len) {
@@ -37,14 +36,14 @@ static void send_file(struct spool *log, const char *name) {
         ssize_t n;
         do n = pread(fd, buf, (size_t)st.st_size, 0);
         while (n < 0 && errno == EINTR);
-        if (n == st.st_size && spool_append(log, SHIM_REC_TH5_CHUNK, NULL, 0, buf, (size_t)n) == 0) (void)unlink(name);
+        if (n == st.st_size && spool_append(log, SHIM_REC_TH6_CHUNK, NULL, 0, buf, (size_t)n) == 0) (void)unlink(name);
     }
     free(buf);
     close(fd);
 }
 
 /* The chunks that closed, oldest first: their names sort by start time. */
-static void send_chunks(const struct th5_spool *t, struct spool *log) {
+static void send_chunks(const struct th6_spool *t, struct spool *log) {
     const char *base = strrchr(t->path, '/');
     base = base ? base + 1 : t->path;
     char prefix[256];
@@ -73,7 +72,7 @@ static void send_chunks(const struct th5_spool *t, struct spool *log) {
     free(names);
 }
 
-void th5_spool_collect(struct th5_spool *t, struct spool *log, bool finished) {
+void th6_spool_collect(struct th6_spool *t, struct spool *log, bool finished) {
     char path[BACKMUX_PATH_MAX];
     unsigned char buf[64];
     size_t len = 0;
@@ -81,7 +80,7 @@ void th5_spool_collect(struct th5_spool *t, struct spool *log, bool finished) {
         /* The file holds its header alone (16 bytes); without it there is
          * no recording to send. */
         if (read_small(t->path, buf, sizeof(buf), &len) != 0 || len != 16) return;
-        if (spool_append(log, SHIM_REC_TH5_HEAD, NULL, 0, buf, len) != 0) return;
+        if (spool_append(log, SHIM_REC_TH6_HEAD, NULL, 0, buf, len) != 0) return;
         t->head_sent = true;
     }
     if (backmux_checked_snprintf(path, sizeof(path), "%s.tail", t->path) != 0) return;
@@ -103,7 +102,7 @@ void th5_spool_collect(struct th5_spool *t, struct spool *log, bool finished) {
             unsigned char at[16];
             remote_put_u64(at, start);
             remote_put_u64(at + 8, t->tail_sent);
-            if (spool_append(log, SHIM_REC_TH5_TAIL, at, sizeof(at), piece, (size_t)n) != 0) break;
+            if (spool_append(log, SHIM_REC_TH6_TAIL, at, sizeof(at), piece, (size_t)n) != 0) break;
             t->tail_sent += (uint64_t)n;
         }
         free(piece);
@@ -115,6 +114,6 @@ void th5_spool_collect(struct th5_spool *t, struct spool *log, bool finished) {
         for (int i = 7; i >= 0; i--) end = end << 8 | buf[i];
         unsigned char be[8];
         remote_put_u64(be, end);
-        if (spool_append(log, SHIM_REC_TH5_END, NULL, 0, be, sizeof(be)) == 0) (void)unlink(path);
+        if (spool_append(log, SHIM_REC_TH6_END, NULL, 0, be, sizeof(be)) == 0) (void)unlink(path);
     }
 }

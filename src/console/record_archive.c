@@ -47,7 +47,7 @@ static th_io io_of(int *fd) {
  * timeline. The broker has exclusive ownership of this process record. */
 static int preserve_recording(const char *path, const struct stat *archive) {
     static const char *const parts[] = {
-        ".th5.tail", ".th5.closing", ".th5", ".th5.gap", ".thst.gap", ".thst"
+        ".th6.tail", ".th6.closing", ".th6", ".th6.gap", ".runs.gap", ".runs"
     };
     char dir[BACKMUX_PATH_MAX], saved[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(dir, sizeof(dir), "%s", path) != 0) return -1;
@@ -55,7 +55,7 @@ static int preserve_recording(const char *path, const struct stat *archive) {
     const char *name = slash ? slash + 1 : dir;
     if (slash) *slash = 0;
     size_t len = strlen(name);
-    if (len <= 5 || strcmp(name + len - 5, ".thst")) return -1;
+    if (len <= 5 || strcmp(name + len - 5, ".runs")) return -1;
     const char *parent = slash ? (*dir ? dir : "/") : ".";
     if (backmux_checked_snprintf(saved, sizeof(saved), "%s.saved.XXXXXX", path) != 0) return -1;
     int base = open(parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -125,7 +125,7 @@ int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w,
             th_reader_close(reader);
         }
     }
-    if (th_writer_open(w, &io, NULL) == TH_OK) return preserved;
+    if (th_runs_open(w, &io) == TH_OK) return preserved;
 fail:
     if (*fd >= 0) close(*fd);
     *fd = -1;

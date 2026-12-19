@@ -2,15 +2,15 @@
 
     recorder_battery.py --build main=PATH --build branch=PATH
                         [--baseline main=PATH --baseline branch=PATH]
-                        [--thst-text PATH] [--only NAME,...] [--seconds NAME=S]
+                        [--run_file-text PATH] [--only NAME,...] [--seconds NAME=S]
                         [--size COLSxROWS] [--out DIR]
 
 Each workload in scripts/recorder_workloads.py runs in a terminal of each
 build at the same time, each build in its own scratch HOME. For each run
 the battery compares the following measurements.
 
-- Size includes the complete THST timeline (.thst) and THK6 screen
-  recording (.th5) after exit.
+- Size includes the process lifetime metadata (.runs) and THK6 screen
+  recording (.th6) after exit.
 - Capture CPU: the processor time of the process that holds the terminal
   and records it (the broker), less the workload's own time, less the same
   for a baseline build of the same source that records nothing. The
@@ -18,8 +18,8 @@ the battery compares the following measurements.
   child when the launching command exits, and wait4 reports all of the
   broker's time, its compression thread and the end of the recording
   included.
-- Checkpoints compare the live screen with thst_text playback at the
-  same terminal size. Build target/release/examples/thst_text first.
+- Checkpoints compare the live screen with th6_text playback at the
+  same terminal size. Build target/release/examples/th6_text first.
 - Changes kept counts distinct workload counter values observed in the
   exported HTML by the page reader under Node.js.
 
@@ -55,7 +55,7 @@ WITNESS = {"spinner": r"step (\d+) ", "animation": r"frame (\d+) ", "animation-6
 STEPS = r"""
 const fs = require('fs'), path = require('path');
 const [page, web, pattern, cols, rows] = process.argv.slice(1);
-const thRecording = require(path.join(web, 'reader.js')), thLines = require(path.join(web, 'lines.js'));
+const thRecording = require(path.join(web, 'reader.js'));
 const fzstd = require(path.join(web, 'fzstd.js'));
 const html = fs.readFileSync(page, 'utf8');
 const head = JSON.parse(/data-th-head>([^<]*)</.exec(html)[1]);
@@ -63,27 +63,18 @@ const blocks = new Map();
 for (const [, start, data] of html.matchAll(/data-th-chunk="(\d+)">([^<]*)</g))
     blocks.set(Number(start), new Uint8Array(Buffer.from(data, 'base64')));
 const recording = blocks.size ?
-    new (thRecording(fzstd.decompress))([...blocks.keys()].sort((a, b) => a - b), s => blocks.get(s)) : null;
-const block = /data-th-lines="(\w+)">([^<]*)</.exec(html);
-let lines = null;
-if (block) {
-    const raw = new Uint8Array(Buffer.from(block[2], 'base64'));
-    lines = new (thLines())(block[1] === 'zstd' ? fzstd.decompress(raw) : raw);
-    lines.resize(Number(cols), Number(rows)); // the terminal's own size: no line wraps that did not
-}
+    new (thRecording(fzstd.decompress))([...blocks.keys()].sort((a, b) => a - b), s => blocks.get(s),Math.round(head.to*1e9)) : null;
 const BEAT = 0.0625, re = new RegExp(pattern), seen = new Set();
 let hint = -1;
 // What the page shows at t, as its player chooses (web/player.js).
 function look(t) {
-    const place = lines ? lines.place(t, recording ? recording.starts : []) : {lines: false, at: t};
-    const source = place.lines ? lines : recording, f = source.show(place.at, true), cells = f.s[f.active][0];
+    const source = recording, f = source.show(t, true), cells = f.s[f.active][0];
     const row = r => { let s = ''; for (let c = 0; c < f.cols; c++) s += source.glyphs[cells[r * f.cols + c]] || ' '; return s; };
     let m = hint >= 0 && hint < f.rows ? re.exec(row(hint)) : null;
     for (let r = 0; !m && r < f.rows; r++) if ((m = re.exec(row(r)))) hint = r;
     if (m) seen.add(m[1]);
 }
-// Each beat at more moments than it has changes, screen moves and line
-// edits together, so each change shows at one of them.
+// Sample each beat at more moments than it has moves.
 for (let k = Math.floor(head.from / BEAT); k * BEAT <= head.to; k++) {
     let total = 1;
     if (recording) {
@@ -91,7 +82,6 @@ for (let k = Math.floor(head.from / BEAT); k * BEAT <= head.to; k++) {
         const top = recording.marks[recording.marks.length - 1]; // its beat counts within the slice
         if (top.total > 0) total += top.total;
     }
-    if (lines) total += lines.count(k * BEAT, false) - (k > 0 ? lines.count((k - 1) * BEAT, false) : 0);
     for (let i = 0; i < 2 * total; i++) look((k + (i + 0.5) / (2 * total)) * BEAT);
 }
 console.log([...seen].join('\n'));
@@ -153,26 +143,26 @@ def run_one(binary, workload, seconds, home, size):
         suffix = f.name.split(".", 1)[1] if "." in f.name else f.name
         if f.is_file():
             files[suffix] = f.stat().st_size
-            if suffix in ("thst", "th5"):
+            if suffix in ("run_file", "th6"):
                 files.setdefault("_paths", {})[suffix] = str(f)
     witness = (sync / "witness").read_text().split()
     return {"broker_cpu": broker_cpu, "workload_cpu": float((sync / "cpu").read_text()), "wall": wall,
             "files": files, "checks": checks, "witness": witness, "binary": binary, "env": env}
 
 
-def recorded_screens(result, size, thst_text):
+def recorded_screens(result, size, th6_text):
     """Read both representations with the same version of libth."""
     paths = result["files"].get("_paths", {})
-    if "thst" not in paths or "th5" not in paths:
+    if "run_file" not in paths or "th6" not in paths:
         raise ValueError("Expected a complete terminal recording")
-    with open(paths["thst"], "rb") as archive:
-        if archive.read(10) != b"THST0001\x05\0":
+    with open(paths["run_file"], "rb") as archive:
+        if archive.read(10) != b"RUNS0001\x05\0":
             raise ValueError("Unsupported recording format")
     screens = []
     for c in result["checks"]:
         # The workload holds its screen for 250 ms after acknowledgement.
         moment = "%.4f" % (c["ack_s"] + 0.1)
-        text = subprocess.check_output([thst_text, paths["thst"], moment,
+        text = subprocess.check_output([th6_text, paths["run_file"], moment,
                                         "--size", "%dx%d" % size], text=True)
         screens.append(lines_of(text.partition("\n")[2]))
     return screens
@@ -184,7 +174,7 @@ def changes_kept(result, name, size):
     if not pattern:
         return None
     paths = result["files"]["_paths"]
-    page = Path(paths["thst"]).with_suffix(".html")
+    page = Path(paths["run_file"]).with_suffix(".html")
     subprocess.run([result["binary"], "manager", "export", "wl", "html", str(page)],
                    env=result["env"], check=True)
     steps = subprocess.check_output(["node", "-e", STEPS, str(page), str(ROOT / "crates/libth/web"),
@@ -206,8 +196,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--build", action="append", required=True, help="LABEL=BINARY, a build that records")
     ap.add_argument("--baseline", action="append", help="LABEL=BINARY, the same source recording nothing")
-    ap.add_argument("--thst-text", default=ROOT / "target/release/examples/thst_text",
-                    help="Path to the current libth thst_text executable")
+    ap.add_argument("--run_file-text", default=ROOT / "target/release/examples/th6_text",
+                    help="Path to the current libth th6_text executable")
     ap.add_argument("--only", help="workloads to run, by name, separated by commas")
     ap.add_argument("--seconds", action="append", default=[], help="NAME=S, or S for every workload")
     ap.add_argument("--size", default="120x40")
@@ -248,11 +238,11 @@ def main():
             r = results[(label, False)]
             own = r["broker_cpu"] - r["workload_cpu"]
             b = results.get((label, True))
-            screens = recorded_screens(r, size, args.thst_text)
+            screens = recorded_screens(r, size, args.th6_text)
             matched = sum(
                 1 for c, s in zip(r["checks"], screens) if c["live"] == s)
             entry[label] = {
-                "log": r["files"].get("log", 0), "thst": r["files"].get("thst", 0), "th5": r["files"].get("th5", 0),
+                "log": r["files"].get("log", 0), "runs": r["files"].get("runs", 0), "th6": r["files"].get("th6", 0),
                 "left_over": sorted(s for s in r["files"] if s.endswith(("tail", "closing"))),
                 "broker_cpu": own, "baseline_cpu": None if b is None else b["broker_cpu"] - b["workload_cpu"],
                 "checkpoints": len(r["checks"]), "matched": matched, "wall": r["wall"],
@@ -275,16 +265,16 @@ def row_text(name, entry, labels):
     parts = ["%-11s" % name]
     for label in labels:
         e = entry[label]
-        rec = e["thst"] + e["th5"]
+        rec = e["run_file"] + e["th6"]
         check = "-" if e["matched"] is None else "%d/%d" % (e["matched"], e["checkpoints"])
         kept = e.get("changes")
         kept = ", changes kept %d/%d" % (kept["kept"], kept["shown"]) if kept else ""
-        parts.append("%s: %9s B (thst %s, th5 %s) capture %6.3f s, screens %s%s%s" % (
-            label, format(rec, ","), format(e["thst"], ","), format(e["th5"], ","), capture(e), check, kept,
+        parts.append("%s: %9s B (run_file %s, th6 %s) capture %6.3f s, screens %s%s%s" % (
+            label, format(rec, ","), format(e["run_file"], ","), format(e["th6"], ","), capture(e), check, kept,
             " LEFT " + ",".join(e["left_over"]) if e["left_over"] else ""))
     if len(labels) == 2:
         a, b = (entry[label] for label in labels)
-        size_a, size_b = a["thst"] + a["th5"], b["thst"] + b["th5"]
+        size_a, size_b = a["run_file"] + a["th6"], b["run_file"] + b["th6"]
         ratio = size_b / size_a if size_a else float("nan")
         cpu = capture(b) / capture(a) if capture(a) > 0 else float("nan")
         parts.append("%s/%s: size %.2f, capture CPU %.2f" % (labels[1], labels[0], ratio, cpu))

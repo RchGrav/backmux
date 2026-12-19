@@ -11,10 +11,11 @@ use std::{
 };
 use th::{
     gop::TRANSPORT_PTY,
-    io::MemStorage,
+    calls::Calls,
+    io::FileStorage,
+    lifetimes::Runs,
+    rec::{recorder::CellIn, save::FileRecorder},
     style::Style,
-    text::Glyph,
-    writer::{Writer, WriterConfig},
     BEAT_NS as B,
 };
 
@@ -22,8 +23,21 @@ const ID: &str = "012345abcdef";
 const TOKEN: &str = "canaryPassword2391";
 const SECOND: u64 = 1_800_000_000_000_000_000;
 
+fn new_runs(root: &Path) -> Runs<FileStorage> {
+    let file = fs::File::options().read(true).write(true).truncate(true).create(true)
+        .open(root.join(format!("{ID}.runs"))).unwrap();
+    Runs::open(FileStorage::new(file)).unwrap()
+}
+
+fn write_row(screen: &mut FileRecorder, at: u64, y: u16, text: &str) {
+    let row: Vec<_> = text.as_bytes().chunks(1)
+        .map(|text| CellIn {text, ..Default::default()}).collect();
+    screen.recorder().write(at, y, 0, &row).unwrap();
+}
+
 fn archive(root: &Path, start: u64) {
-    let mut w = Writer::open(MemStorage::default(), WriterConfig::default()).unwrap();
+    let mut w = new_runs(root);
+    let path = root.join(format!("{ID}.th6"));
     for (n, versions) in [
         vec!["earlier run"],
         vec![
@@ -38,31 +52,19 @@ fn archive(root: &Path, start: u64) {
     {
         let at = start + n as u64 * B * 4;
         w.begin_run(at, TRANSPORT_PTY, b"").unwrap();
-        w.begin_logical_span(at).unwrap();
-        let theme = w.register_theme(&[7; 777]).unwrap();
-        let line = w.begin_line(at, 1).unwrap();
-        let mut size = 0;
+        let mut screen = if n == 0 {
+            FileRecorder::create(&path, 6, 32, at, 3)
+        } else {
+            FileRecorder::append(&path, 6, 32, at, 3)
+        }.unwrap();
+        screen.recorder().extra(at, b"\0BM6T\x45").unwrap();
         for text in versions {
-            let glyphs: Vec<_> = text
-                .bytes()
-                .map(|b| Glyph {
-                    text: vec![b],
-                    width: 1,
-                    style: Style::default(),
-                })
-                .collect();
-            let refs: Vec<_> = glyphs.iter().map(Glyph::as_ref).collect();
-            w.edit_line(at, line, 0, size, &refs, theme, refs.len() as u64)
-                .unwrap();
-            size = refs.len() as u64;
-            w.keep_line(line).unwrap();
+            write_row(&mut screen, at, 0, &format!("{text:<32}"));
         }
-        w.end_line(at, line, 1).unwrap();
-        w.end_span(at + B).unwrap();
+        screen.finish(at + B).unwrap();
         w.end_run(at + B, 1, 0).unwrap();
         w.commit().unwrap();
     }
-    fs::write(root.join(format!("{ID}.thst")), &w.storage().bytes).unwrap();
 }
 
 fn config(root: &Path) -> Config {
@@ -221,7 +223,7 @@ fn paths_are_never_request_arguments() {
     assert!(h
         .call(
             "recording.search.open",
-            json!({"target":ID,"path":"other.thst"}),
+            json!({"target":ID,"path":"other.runs"}),
             None
         )
         .is_err());
@@ -232,8 +234,8 @@ fn paths_are_never_request_arguments() {
             None
         )
         .is_err());
-    let p = dir.path().join(format!("{ID}.thst"));
-    let other = dir.path().join("other.thst");
+    let p = dir.path().join(format!("{ID}.runs"));
+    let other = dir.path().join("other.runs");
     fs::rename(&p, &other).unwrap();
     symlink(&other, p).unwrap();
     assert_eq!(
@@ -291,7 +293,7 @@ fn saved_filters_and_selection_reopen_in_a_new_host_with_no_old_handles() {
         json!({"height":101}),
         json!({"region":[0,-2]}),
         json!({"query":"a".repeat(1025)}),
-        json!({"path":"other.thst"}),
+        json!({"path":"other.runs"}),
     ] {
         let mut v = bookmark.clone();
         v["settings"]

@@ -34,7 +34,6 @@ struct mux_play {
     int frame_cols, frame_rows;
     struct backmux_snapshot frame; /* the screen at the playhead */
     th_cursor cursor;
-    th_state *lines;            /* lines laid out at the pane's size, at the playhead */
     struct backmux_moves moves; /* the recording's screens */
     struct mux_history_pending pending;
     bool start_at_first, start_search, initial_enter;
@@ -53,29 +52,12 @@ static const struct backmux_big_font *clock_font(const struct mux_play *pl, int 
     return backmux_big_fit(text, (size_t)cols);
 }
 
-/* Moves the reader to the playhead and takes the screen there. A moment
- * the recording holds as lines of text (a shell) is laid out at the pane's
- * size, so its text reflows to the pane as it is now; a moment it holds as
- * a screen (a full-screen program) is that screen. The switch between the
- * two follows the recording. While playback plays, each beat's changes are
- * shown across the beat in the order they were made, as the page export
- * shows them. Pausing a screen preserves the sub-beat position. */
-static bool take_position(struct mux_play *pl, const th_seek_result *where) {
-    const th_state *s = NULL;
-    bool spread = pl->at_ns < pl->through_ns;
-    uint64_t at;
-    if (th_reader_beat_time(pl->r, where->selected_time_ns, &at) != TH_OK) return false;
-    if (where->representation == TH_REPR_LOGICAL) {
-        pl->moves.spatial = false;
-        int cols = pl->pane->cols, rows = content_rows(pl->pane);
-        if (rows < 1) rows = 1;
-        if (!pl->lines && th_state_create(&pl->lines, (uint32_t)cols, (uint32_t)rows) != TH_OK) return false;
-        if (th_layout_playback(pl->r, (uint32_t)cols, (uint32_t)rows, at, spread, pl->lines,
-                               &pl->moves.history_rows, &pl->moves.history_up) != TH_OK) return false;
-        s = pl->lines;
-    } else if (!(s = backmux_moves_state(&pl->moves, at, spread))) {
-        return false;
-    }
+/* The run directory has no idle ticks. Read the screen at the actual
+ * playhead, including the last published beat of a live run. */
+static bool take_frame(struct mux_play *pl) {
+    const th_state *s = backmux_moves_state(&pl->moves, pl->at_ns, pl->at_ns < pl->through_ns,
+                                            content_rows(pl->pane), pl->pane->cols);
+    if (!s) return false;
     if (!backmux_recording_snapshot(s, &pl->frame)) return false;
     pl->cursor = (th_cursor){0};
     (void)th_state_get_cursor(s, pl->frame.modes.alt_screen, &pl->cursor);
@@ -85,14 +67,19 @@ static bool take_position(struct mux_play *pl, const th_seek_result *where) {
     return true;
 }
 
-static bool take_frame(struct mux_play *pl) {
-    th_seek_result where;
-    return th_seek_time(pl->r, pl->at_ns, &where) == TH_OK && take_position(pl, &where);
-}
-
 static bool refresh_range(struct mux_play *pl) {
-    return pl->r && mux_th_refresh(&pl->src, pl->r, &pl->moves) &&
-           th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) == TH_OK;
+    if (!pl->r || !mux_th_refresh(&pl->src, pl->r, &pl->moves) ||
+        th_reader_time_range(pl->r, &pl->first_ns, &pl->through_ns) != TH_OK) return false;
+    if (pl->through_ns < pl->bar_end_ns) pl->through_ns = pl->bar_end_ns;
+    uint64_t end = backmux_moves_end(&pl->moves);
+    if (end > pl->through_ns) pl->through_ns = end;
+    /* The local pane clock includes silence without periodic file writes. */
+    struct timespec wall;
+    if (!pl->src.link && !pl->bar_end_ns && th_reader_running(pl->r) && clock_gettime(CLOCK_REALTIME, &wall) == 0) {
+        uint64_t now = (uint64_t)wall.tv_sec * TH_SECOND_NS + (uint64_t)wall.tv_nsec;
+        if (now > pl->through_ns) pl->through_ns = now;
+    }
+    return true;
 }
 
 void mux_play_leave(struct mux *m) {
@@ -100,7 +87,6 @@ void mux_play_leave(struct mux *m) {
     if (!pl) return;
     play_search_close(&pl->search);
     if (pl->r) th_reader_close(pl->r);
-    th_state_destroy(pl->lines);
     backmux_moves_close(&pl->moves);
     mux_th_close(&pl->src); /* after the readers that read through it */
     free(pl->frame.cells);
@@ -220,7 +206,7 @@ int mux_play_watch_fd(struct mux *m) {
 
 void mux_play_growth(struct mux *m) {
     struct mux_play *p = m->play;
-    (void)backmux_event_watch_drain(&p->search.watch);
+    play_search_watch(&p->search);
     (void)refresh_range(p);
     m->dirty = true;
 }
@@ -232,7 +218,7 @@ int mux_play_search_fd(struct mux *m) {
 static void find(struct mux *m, int row, int col) {
     struct mux_play *p = m->play;
     char path[BACKMUX_PATH_MAX] = "";
-    if (!p->src.link && backmux_checked_snprintf(path, sizeof(path), "%s/%s.thst", m->store->log_dir, p->pane->id) != 0)
+    if (!p->src.link && backmux_checked_snprintf(path, sizeof(path), "%s/%s.runs", m->store->log_dir, p->pane->id) != 0)
         return;
     p->jog = (struct play_jog){0};
     play_search_open(&p->search, path, (th_scope){p->first_ns, p->through_ns, p->at_ns, row, col});
@@ -262,8 +248,6 @@ static void seek_search_hit(struct mux_play *pl) {
     vcr_stop(&pl->vcr);
     pl->at_ns = th_search_time(pl->r, pl->moves.play, pl->search.hit, pl->first_ns, pl->through_ns);
     if (pl->bar_end_ns < pl->at_ns) pl->bar_end_ns = pl->at_ns;
-    th_seek_result where;
-    (void)th_seek_time(pl->r, pl->at_ns, &where);
     show_search_hit(pl);
 }
 
@@ -481,10 +465,15 @@ void mux_play_tick(struct mux *m) {
     }
     uint64_t elapsed = m->now > pl->wall_ms ? (uint64_t)(m->now - pl->wall_ms) * 1000000 : 0;
     pl->wall_ms = m->now;
-    th_seek_result where;
-    if (th_advance_playhead(pl->r, elapsed, vcr_signed_rate(&pl->vcr), NULL, &where) != TH_OK) return;
-    bool moved = pl->at_ns != where.selected_time_ns;
-    set_playhead(pl, where.selected_time_ns);
+    double delta = (double)elapsed * vcr_signed_rate(&pl->vcr);
+    uint64_t target = pl->at_ns;
+    if (delta < 0) {
+        target -= -delta >= (double)(target - pl->first_ns) ? target - pl->first_ns : (uint64_t)-delta;
+    } else {
+        target += delta >= (double)(pl->through_ns - target) ? pl->through_ns - target : (uint64_t)delta;
+    }
+    bool moved = pl->at_ns != target;
+    set_playhead(pl, target);
     if (pl->vcr.dir < 0 && pl->at_ns == pl->first_ns) {
         vcr_stop(&pl->vcr);
     } else if (pl->vcr.dir > 0 && pl->at_ns == pl->through_ns) {
@@ -494,7 +483,7 @@ void mux_play_tick(struct mux *m) {
         (void)refresh_range(pl);
         if (pl->at_ns == pl->through_ns) vcr_stop(&pl->vcr);
     }
-    if (moved) (void)take_position(pl, &where);
+    if (moved) (void)take_frame(pl);
     m->dirty = true; /* the timecode rolls: the next frame is due */
 }
 

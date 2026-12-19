@@ -12,7 +12,7 @@ use th::search::Hit;
 
 impl Run {
     pub(super) fn validate_hit(&self, h: Hit) -> ActionResult<()> {
-        if !(self.reference.start_ns..=self.end).contains(&h.at)
+        if h.logical || !(self.reference.start_ns..=self.end).contains(&h.at)
             || !(self.reference.start_ns..=self.end).contains(&h.time)
         {
             return Err(stale());
@@ -35,11 +35,14 @@ impl Runner<'_> {
         if run.reference != reference.recording {
             return Err(stale());
         }
-        if reference.hit.time > run.end || reference.hit.at > run.end {
+        if reference.hit.logical || reference.hit.time > run.end || reference.hit.at > run.end {
             return Err(stale());
         }
         let cols = x["cols"].as_u64().unwrap_or(80) as u32;
         let rows = x["rows"].as_u64().unwrap_or(24) as u32;
+        if !(1..=512).contains(&cols) || !(1..=256).contains(&rows) {
+            return Err(invalid("Use 1 to 512 columns and 1 to 256 rows."));
+        }
         let landing = reference
             .hit
             .reconstruct_in(&run.archive, run.reference.run, cols, rows)

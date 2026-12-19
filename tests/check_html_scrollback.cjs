@@ -38,24 +38,24 @@ async function check() {
         }
         if (process.argv[3] === '--terminal') {
             const inspect = () => page.evaluate(() => {
-                const p = THPlayer.first(), r = p.getRegions()[0];
+                const p = THPlayer.first(), r = p.getViewport();
                 const width = name => p.element.querySelector(name).clientWidth;
-                return {rows:r.bottom + 1, top:p.getRowText(0).slice(0,7), last:p.getRowText(r.bottom).slice(0,7),
+                return {rows:r.rows, top:p.getRowText(0).slice(0,7), last:p.getRowText(r.rows - 1).slice(0,7),
                     frame:width('[data-frame]'), stage:width('[data-stage]')};
             });
             await page.setViewportSize({width:1200,height:600});
-            await page.waitForFunction(() => THPlayer.first().getRegions()[0].bottom < 79);
+            await page.waitForFunction(() => THPlayer.first().getViewport().rows < 80);
             const short = await inspect();
             assert.equal(short.frame, short.stage);
             assert.equal(short.last, 'ROW 149');
             assert(short.rows > 1 && short.rows < 80);
             await page.locator('[data-frame]').click();
             await page.mouse.wheel(0, -100);
-            await page.waitForFunction(() => THPlayer.first().getRegions()[0].up === 3);
+            await page.waitForFunction(() => THPlayer.first().getViewport().up === 3);
             assert.equal((await inspect()).last, 'ROW 146');
             const top = await page.evaluate(() => {
                 const p = THPlayer.first();
-                const toGridTop = 80 - (p.getRegions()[0].bottom + 1) - 3;
+                const toGridTop = 80 - (p.getViewport().rows) - 3;
                 return [toGridTop, 1, 69, -150].map(delta => {
                     p.scrollAt(0, 0, delta);
                     return p.getRowText(0).slice(0,7);
@@ -63,7 +63,7 @@ async function check() {
             });
             assert.deepEqual(top, ['ROW 070','ROW 069','ROW 000', short.top]);
             await page.setViewportSize({width:1200,height:900});
-            await page.waitForFunction(n => THPlayer.first().getRegions()[0].bottom + 1 > n, short.rows);
+            await page.waitForFunction(n => THPlayer.first().getViewport().rows > n, short.rows);
             const tall = await inspect();
             assert.equal(tall.last, 'ROW 149');
             assert.equal(tall.frame, short.frame);
@@ -79,12 +79,14 @@ async function check() {
             const wheel = async (column, delta, expected) => {
                 await page.mouse.click(frame.x + frame.width * (column + 0.5) / 60, frame.y + frame.height * 4.5 / 16);
                 await page.mouse.wheel(0, delta);
-                await expectText(expected);
+                assert.equal(await page.evaluate(()=>THPlayer.first().scrollAt(5,4,3)),false);
+                const text=await page.evaluate(()=>THPlayer.first().getRowText(1));
+                assert.equal(text.replaceAll(' ',''),expected);
             };
             await expectText('L30R30');
-            await wheel(9, -100, 'L27R30');
-            await wheel(35, -100, 'L27R27');
-            await wheel(9, 100, 'L30R27');
+            await wheel(9, -100, 'L30R30');
+            await wheel(35, -100, 'L30R30');
+            await wheel(9, 100, 'L30R30');
             assert.equal(await page.locator('[data-history-track]').isVisible(), false);
             // A short recording can end between two browser calls. Start
             // reverse playback and dispatch the wheel in the same task.

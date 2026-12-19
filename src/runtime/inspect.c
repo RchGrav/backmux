@@ -167,10 +167,10 @@ int backmux_write_process_json(FILE *f, const struct backmux_run_record *r, enum
         key_number(f, &first, "history_directory_uid", dir.st_uid, true);
     struct backmux_coverage c = backmux_coverage_read(store, r->id);
     key_bool(f, &first, "log_incomplete", c.log_gap);
-    key_bool(f, &first, "lines_incomplete", c.line_gap);
+    key_bool(f, &first, "runs_incomplete", c.run_gap);
     key_bool(f, &first, "screens_incomplete", c.screen_gap);
     if (c.log_gap) key_number(f, &first, "log_good_bytes", c.log_end, true);
-    if (c.line_gap) key_number(f, &first, "lines_good_ns", c.line_ns, c.line_ns != 0);
+    if (c.run_gap) key_number(f, &first, "runs_good_ns", c.run_ns, c.run_ns != 0);
     if (c.screen_gap) key_number(f, &first, "screens_good_ns", c.screen_ns, c.screen_ns != 0);
     key_string(f, &first, "state", status);
     if (r->has_state && strcmp(r->state, status)) key_string(f, &first, "recorded_state", r->state);

@@ -45,7 +45,7 @@ recording.reconstruct(occurrence=page["matches"][0]["occurrence"])
     restored = Client("--broker")
     try:
         assert restored.action("script.resume", checkpoint=checkpoint)["data"] == result
-        path, = Path.home().rglob(frame["recording"]["process"] + ".thst")
+        path, = Path.home().rglob(frame["recording"]["process"] + ".runs")
         hidden = path.with_suffix(".hidden")
         path.rename(hidden)
         try:

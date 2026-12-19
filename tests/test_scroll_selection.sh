@@ -72,6 +72,7 @@ see ROW059
 send --mouse release,5,12
 check 27 56
 # A full-screen application repaints its status during the selection.
+# The fixed grid must stay in place through all seven wheel events.
 # Schedule three frames to span the idle refresh interval. The last frame
 # signals that the application repainted while the mouse was held.
 send -k Enter
@@ -92,11 +93,11 @@ see '^START'
 send -k Enter
 see ROW059
 send --mouse press,5,12 --mouse drag,0,5 --mouse scroll-up,0,5
-see ROW042
+see ROW045
 "$bm" send primary --enter
 "$bm" wait primary --match FRAME3 --timeout 5000
 for step in {1..6}; do send --mouse scroll-up,0,5; done
-see ROW024
+see ROW045
 send --mouse release,0,5
-check 28 56
+check 49 56
 echo "Scroll selection passed with effects $effects"

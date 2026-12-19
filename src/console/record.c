@@ -1,25 +1,6 @@
-/* Record logical stream lines and spatial terminal changes in a libth archive
- * beside the output log. */
+/* Terminal changes go to Format 6. Keep only the run boundaries in the index. */
 #include "record_internal.h"
 #include "th_rec.h"
-
-/* How long after the last change the broker keeps telling libth the time.
- * libth writes a second two seconds after it ends (A2); four seconds covers
- * the second the change fell in and that delay, and then a still terminal
- * costs nothing. */
-#define RECORD_SETTLE_NS (4 * TH_SECOND_NS)
-
-static uint64_t idle_marker_interval(void) {
-#ifdef BACKMUX_TESTING
-    const char *value = getenv("BACKMUX_TEST_RECORD_IDLE_SECONDS");
-    if (value && *value) {
-        char *end;
-        long seconds = strtol(value, &end, 10);
-        if (!*end && seconds >= 5 && seconds <= 3600) return (uint64_t)seconds * TH_SECOND_NS;
-    }
-#endif
-    return 3600 * TH_SECOND_NS;
-}
 
 static uint64_t clock_ns(clockid_t id) {
     struct timespec ts;
@@ -39,74 +20,12 @@ uint64_t record_now(struct backmux_recorder *r) {
     return now;
 }
 
-static th_color color_of(const struct backmux_cell *c, bool fg) {
-    uint8_t is_default = fg ? BACKMUX_CELL_FG_DEFAULT : BACKMUX_CELL_BG_DEFAULT;
-    uint8_t is_indexed = fg ? BACKMUX_CELL_FG_INDEXED : BACKMUX_CELL_BG_INDEXED;
-    const uint8_t *rgb = fg ? c->fg : c->bg;
-    if (c->flags & is_default) return (th_color){TH_COLOR_DEFAULT, 0};
-    /* The index is kept where the program chose one: playback then draws
-     * with the viewer's palette, as the live terminal does. */
-    if (c->flags & is_indexed) return (th_color){TH_COLOR_INDEXED, fg ? c->fg_idx : c->bg_idx};
-    return (th_color){TH_COLOR_RGB, ((uint32_t)rgb[0] << 16) | ((uint32_t)rgb[1] << 8) | rgb[2]};
-}
-
-th_style record_style_of(const struct backmux_cell *c) {
-    th_style s = {0};
-    if (c->attrs & BACKMUX_ATTR_BOLD) s.flags |= TH_FLAG_BOLD;
-    if (c->attrs & BACKMUX_ATTR_DIM) s.flags |= TH_FLAG_FAINT;
-    if (c->attrs & BACKMUX_ATTR_ITALIC) s.flags |= TH_FLAG_ITALIC;
-    if (c->attrs & BACKMUX_ATTR_BLINK) s.flags |= TH_FLAG_BLINK;
-    if (c->attrs & BACKMUX_ATTR_REVERSE) s.flags |= TH_FLAG_REVERSE;
-    if (c->attrs & BACKMUX_ATTR_CONCEAL) s.flags |= TH_FLAG_CONCEAL;
-    if (c->attrs & BACKMUX_ATTR_STRIKE) s.flags |= TH_FLAG_STRIKE;
-    s.underline = (c->attrs & BACKMUX_ATTR_UNDERLINE) ? 1 : 0;
-    s.fg = color_of(c, true);
-    s.bg = color_of(c, false);
-    return s;
-}
-
-/* Every row of both buffers is a screen row: on such a row an erased cell
- * and a plain space are one value, so a program that clears a line and one
- * that writes spaces over it record the same thing. */
-static int mark_rows(th_state *s, int rows) {
-    th_row_meta meta = {.ending = TH_ROW_SPATIAL};
-    for (uint8_t buf = 0; buf < 2; buf++)
-        for (int row = 0; row < rows; row++)
-            if (th_state_set_row_meta(s, buf, (uint32_t)row, &meta) != TH_OK) return -1;
-    return 0;
-}
-
-/* r->state at the terminal's size. It holds no cells: the screen itself is
- * recorded as moves (record_moves.c). */
-static int size_state(struct backmux_recorder *r, const struct backmux_screen *screen) {
-    int rows = 0, cols = 0;
-    backmux_screen_size(screen, &rows, &cols);
-    if (rows == r->rows && cols == r->cols) return 0;
-    if (th_state_resize(r->state, (uint32_t)cols, (uint32_t)rows) != TH_OK || mark_rows(r->state, rows) != 0) return -1;
-    r->rows = rows;
-    r->cols = cols;
-    return 0;
-}
-
 static void record_free(struct backmux_recorder *r) {
     backmux_screen_set_hooks(r->screen, NULL, NULL);
-    text_free(&r->text);
-    text_free(&r->stderr_text);
     if (r->w) (void)th_writer_close(r->w);
     record_moves_close(r, 0, false);
-    th_state_destroy(r->state);
     if (r->fd >= 0) close(r->fd);
     free(r);
-}
-
-/* A failed recorder stops and lets go: the terminal goes on unrecorded.
- * What it wrote and committed before stays readable. */
-static void record_stop(struct backmux_recorder **rp) {
-    struct backmux_recorder *r = *rp;
-    (void)backmux_capture_gap(r->log_path, ".thst", r->archive_through);
-    if (r->moves) (void)backmux_capture_gap(r->log_path, ".th5", r->moves_through);
-    record_free(r);
-    *rp = NULL;
 }
 
 /* The call log's frames go to the host (backmux_recorder_open_spool). */
@@ -127,60 +46,53 @@ static struct backmux_recorder *recorder_new(struct backmux_screen *screen, bool
     r->fd = -1;
     r->screen = screen;
     r->pty = pty;
-    r->split_output = split_output;
+    (void)split_output; /* stdout and stderr share the displayed terminal */
     return r;
 }
 
 /* Begins the run, with r->w open: no earlier than through, and the screens
- * in th5 (spooled: SPEC.md A21 in libth). */
-static int recorder_start(struct backmux_recorder *r, uint64_t through, const char *th5, bool spool) {
+ * in th6. */
+static int recorder_start(struct backmux_recorder *r, uint64_t through, const char *th6, bool spool) {
     r->base_ns = clock_ns(CLOCK_REALTIME);
     if (through == UINT64_MAX) return -1;
     if (r->base_ns <= through) r->base_ns = through + 1;
     r->steady0_ns = clock_ns(CLOCK_MONOTONIC);
     r->last_ns = r->base_ns;
-    r->rows = r->cols = 0;
-    int rows = 0, cols = 0;
-    backmux_screen_size(r->screen, &rows, &cols);
-    /* A relaunch of the same process goes on in the same archive, as its
-     * next run. The terminal's model is left empty: the broker does not
-     * know what TERM the program reads, and a guess would be recorded as
-     * if observed. */
-    if (th_state_create(&r->state, (uint32_t)cols, (uint32_t)rows) != TH_OK || mark_rows(r->state, rows) != 0)
-        return -1;
-    r->rows = rows;
-    r->cols = cols;
     uint64_t now = record_now(r);
-    if (r->pty) record_moves_open(r, th5, now, spool);
+    record_moves_open(r, th6, now, spool);
     if (r->moves) {
         uint64_t origin;
         if (th_rec_run_start(r->moves, &origin) != TH_OK || origin < now) return -1;
-        /* Recovery can place the first screen after the last line commit.
-         * Both timelines must start on the same clock. */
+        /* Use the recovered recording clock for the run start. */
         r->base_ns += origin - now;
         r->moves_origin_ns = origin;
         r->last_ns = now = origin;
     }
-    if (th_begin_run(r->w, now, r->pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE, NULL, 0, NULL) != TH_OK) return -1;
-    if (text_start(r, now) != 0 || th_commit(r->w) != TH_OK) return -1;
+    /* A local screen failure leaves a recorded gap. Run start and exit
+     * remain available. A remote spool needs both channels to start. */
+    if ((!r->moves && spool) || th_begin_run(r->w, now, r->pty ? TH_TRANSPORT_PTY : TH_TRANSPORT_PIPE,
+                                  NULL, 0, NULL) != TH_OK) return -1;
+    static const struct backmux_screen_hooks hooks = {
+        .cursor = record_moves_cursor, .moverows = record_moves_rows, .cells = record_moves_cells
+    };
+    backmux_screen_set_hooks(r->screen, &hooks, r);
+    record_moves_sync(r, r->screen, now);
     r->archive_through = now;
-    r->idle_marker_interval_ns = idle_marker_interval();
-    r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
     return 0;
 }
 
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
                                          bool pty, bool split_output) {
     size_t ll = log_path ? strlen(log_path) : 0;
-    char path[BACKMUX_PATH_MAX], th5[BACKMUX_PATH_MAX];
+    char path[BACKMUX_PATH_MAX], th6[BACKMUX_PATH_MAX];
     if (ll < 5 || strcmp(log_path + ll - 4, ".log") != 0 ||
-        backmux_checked_snprintf(path, sizeof(path), "%.*s.thst", (int)(ll - 4), log_path) != 0 ||
-        backmux_checked_snprintf(th5, sizeof(th5), "%.*s.th5", (int)(ll - 4), log_path) != 0)
+        backmux_checked_snprintf(path, sizeof(path), "%.*s.runs", (int)(ll - 4), log_path) != 0 ||
+        backmux_checked_snprintf(th6, sizeof(th6), "%.*s.th6", (int)(ll - 4), log_path) != 0)
         return NULL;
     struct backmux_recorder *r = recorder_new(screen, pty, split_output);
     if (!r) {
-        (void)backmux_capture_gap(log_path, ".thst", 0);
-        if (pty) (void)backmux_capture_gap(log_path, ".th5", 0);
+        (void)backmux_capture_gap(log_path, ".runs", 0);
+        (void)backmux_capture_gap(log_path, ".th6", 0);
         return NULL;
     }
     memcpy(r->log_path, log_path, ll + 1);
@@ -190,83 +102,28 @@ struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, 
     struct stat st;
     if (geteuid() == 0 && logfd >= 0 && fstat(logfd, &st) == 0 && st.st_uid != 0)
         if (fchown(r->fd, st.st_uid, st.st_gid) != 0) { /* best effort: the file stays root's */ }
-    if (recorder_start(r, r->archive_through, th5, false) != 0) goto fail;
+    if (recorder_start(r, r->archive_through, th6, false) != 0) goto fail;
     return r;
 fail:
-    (void)backmux_capture_gap(log_path, ".thst", r->archive_through);
-    if (pty) (void)backmux_capture_gap(log_path, ".th5", r->moves_through);
+    (void)backmux_capture_gap(log_path, ".runs", r->archive_through);
+    (void)backmux_capture_gap(log_path, ".th6", r->moves_through);
     record_free(r);
     return NULL;
 }
 
 struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, const void *data, size_t len), void *ctx,
-                                                     const char *th5, struct backmux_screen *screen,
+                                                     const char *th6, struct backmux_screen *screen,
                                                      uint64_t not_before_ns) {
     struct backmux_recorder *r = recorder_new(screen, true, false);
     if (!r) return NULL;
     r->calls_append = append;
     r->calls_ctx = ctx;
     th_io io = {.ctx = r, .append = calls_append, .flush = calls_flush};
-    if (th_writer_open_calls(&r->w, &io) != TH_OK || recorder_start(r, not_before_ns, th5, true) != 0) {
+    if (th_writer_open_calls(&r->w, &io) != TH_OK || recorder_start(r, not_before_ns, th6, true) != 0) {
         record_free(r);
         return NULL;
     }
     return r;
-}
-
-/* When a screen begins: at the start of the beat `now` falls in, when the
- * lines recorded nothing in that beat and hold no line still open; `now`
- * otherwise. A screen begun inside a beat divides it, and players show the
- * screen's changes of that beat in the rest of the beat only (libth SPEC
- * A19), which is under a millisecond when the switch comes as the beat
- * ends. Begun at the beat's start, it has the whole beat for them. */
-static uint64_t screen_start(struct backmux_recorder *r, uint64_t now) {
-    const struct text_rec *t = &r->text, *e = &r->stderr_text;
-    uint64_t beat = record_moves_beat_start(r, now);
-    if (t->line || t->len || t->utf8_left || e->line || e->len || e->utf8_left) return now;
-    /* The first beat has no preceding instant for th_rec_before_beat.
-     * An empty initial line span leaves that beat available to the screen. */
-    if (r->moves && r->lines_ns == r->moves_origin_ns && now - r->moves_origin_ns < TH_BEAT_NS &&
-        !r->dirty_since) return r->moves_origin_ns;
-    if (r->lines_ns >= beat) return now;
-    return beat;
-}
-
-/* A stream control selects the representation before the next line edit
- * (libth SPEC 1.1): lines while the program writes lines of text, screens
- * once it places the cursor or takes the alternate screen. Only a screen
- * span records moves: the screen model reports changes to the recorder
- * from the span's first screen to its end, and not at all in between, so
- * lines of text cost the screen model nothing. */
-int record_change_mode(struct backmux_recorder *r, bool spatial, uint64_t now) {
-    static const struct backmux_screen_hooks hooks = {
-        .cursor = record_moves_cursor, .moverows = record_moves_rows, .cells = record_moves_cells
-    };
-    if (spatial == !r->text.active) return 0;
-    if (spatial) {
-        uint64_t start = screen_start(r, now);
-        if (text_stop(r, start, TH_ENDING_LAYOUT_BREAK) != 0 || size_state(r, r->screen) != 0) return -1;
-        if (th_begin_spatial_span(r->w, start, r->state, NULL) != TH_OK) return -1;
-        r->settle_until_ns = now + RECORD_SETTLE_NS;
-        if (r->pty) {
-            record_moves_open_span(r, r->screen, now);
-            backmux_screen_set_hooks(r->screen, &hooks, r);
-            /* A live export reads both files without asking the broker for
-             * a commit. Publish the span that selects the new moves. */
-            if (th_commit(r->w) != TH_OK) return -1;
-        }
-        return 0;
-    }
-    if (r->pty) {
-        record_moves_end_read(r);
-        backmux_screen_set_hooks(r->screen, NULL, NULL);
-        /* An update still held ends with the span. The screen has left it
-         * already, so there is no screen of the span to record. */
-        r->moves_held_until_ns = 0;
-        r->moves_update_held = false;
-    }
-    if (th_end_span(r->w, now) != TH_OK) return -1;
-    return text_start(r, now);
 }
 
 /* A shell can hand the primary screen to another job without switching
@@ -277,32 +134,23 @@ void backmux_recorder_foreground(struct backmux_recorder **rp, int master, pid_t
     if (!r || !r->pty) return;
     pid_t fg = tcgetpgrp(master);
     if (fg <= 0 || fg == r->foreground) return;
-    uint64_t now = record_now(r);
-    if (r->foreground && !r->text.active) {
-        record_moves_leave(r);
-        r->text.spatial = r->text.alternate = false;
-        if (record_change_mode(r, false, now) != 0) {
-            record_stop(rp);
-            return;
-        }
-    }
+    char name[128] = {0};
+    bool detected = agent && agent(master, root, name, sizeof(name));
+    /* A shell's foreground process changes for every external command.
+     * A normal command inherits history until it takes over the screen. */
     r->foreground = fg;
-    r->agent = agent && agent(master, root, NULL, 0);
-    r->scoped = fg != root || r->agent;
+    r->fixed = false;
+    r->foreground_job = fg != root;
+    if (!detected && !r->scoped) return;
+    uint64_t now = record_now(r);
+    record_moves_end_read(r);
+    record_moves_hold(r, now, false);
+    r->agent = detected;
+    r->hybrid = detected && strncasecmp(name, "gemini", 6) == 0;
+    r->scoped = detected;
     int col;
     backmux_screen_cursor(r->screen, &r->inherited_rows, &col);
-    if (r->agent) {
-        r->text.spatial = true;
-        if (record_change_mode(r, true, now) != 0) record_stop(rp);
-    }
-}
-
-void backmux_recorder_feed(struct backmux_recorder **rp, unsigned channel, const char *buf, size_t len) {
-    struct backmux_recorder *r = *rp;
-    if (!r) return;
-    uint64_t now = record_now(r);
-    if (len) r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
-    if (text_feed(r, channel, now, buf, len) != 0) record_stop(rp);
+    record_moves_open_span(r, r->screen, now);
 }
 
 void backmux_recorder_input(struct backmux_recorder **rp, const struct backmux_screen *screen,
@@ -317,26 +165,15 @@ void backmux_recorder_read(struct backmux_recorder **rp, const struct backmux_sc
     if (!r) return;
     uint64_t now = record_now(r);
     r->moves_output_ns = now;
-    record_moves_settle(r, screen, now);
-    if (r->text.active) return;
-    if (size_state(r, screen) != 0) {
-        record_stop(rp);
+    if (r->displaced && !r->moves_update_held && r->moves_held_until_ns) {
+        record_moves_hold(r, now, false);
+    }
+    r->displaced = false;
+    if (r->moves_until_ns && now < r->moves_until_ns) {
+        record_moves_publish(r);
         return;
     }
-    r->settle_until_ns = now + RECORD_SETTLE_NS;
-    r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
-}
-
-static int publish_recording(struct backmux_recorder *r, uint64_t now) {
-    if (!r->text.active &&
-        (th_end_span(r->w, now) != TH_OK || th_begin_spatial_span(r->w, now, r->state, NULL) != TH_OK))
-        return -1;
-    if (th_commit(r->w) != TH_OK) return -1;
-    r->archive_through = now;
-    r->dirty_since = 0;
-    r->lines_since_commit = 0;
-    r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
-    return 0;
+    record_moves_settle(r, screen, now);
 }
 
 int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux_screen *screen, int64_t timeout_ms) {
@@ -344,31 +181,7 @@ int64_t backmux_recorder_tick(struct backmux_recorder **rp, const struct backmux
     struct backmux_recorder *r = *rp;
     if (!r) return timeout_ms;
     uint64_t now = record_now(r);
-    if (now >= r->next_idle_marker_ns) {
-        /* The screen stream already owns the cells. An idle marker
-         * advances time without ending the span or writing another anchor. */
-        if (th_publish_idle_time(r->w, now) != TH_OK) {
-            record_stop(rp);
-            return timeout_ms;
-        }
-        if (r->text.active) r->lines_ns = now;
-        r->next_idle_marker_ns = now + r->idle_marker_interval_ns;
-    }
-    int64_t marker_due = (int64_t)((r->next_idle_marker_ns - now) / 1000000ULL) + 1;
-    if (marker_due < timeout_ms) timeout_ms = marker_due;
-    timeout_ms = record_moves_tick(r, now, timeout_ms);
-    if (r->text.active) {
-        int64_t due = text_tick(r, now, timeout_ms);
-        if (due < 0) record_stop(rp);
-        return due < 0 ? timeout_ms : due;
-    }
-    if (now >= r->settle_until_ns) return timeout_ms;
-    if (th_advance_time(r->w, now) != TH_OK) {
-        record_stop(rp);
-        return timeout_ms;
-    }
-    /* Four times a second until the archive's time has caught up. */
-    return 250 < timeout_ms ? 250 : timeout_ms;
+    return record_moves_tick(r, now, timeout_ms);
 }
 
 uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backmux_screen *screen, bool ended, int wait_status) {
@@ -388,11 +201,10 @@ uint64_t backmux_recorder_close(struct backmux_recorder **rp, const struct backm
         kind = TH_EXIT_SIGNALLED;
         value = WTERMSIG(wait_status);
     }
-    int ended_span = r->text.active ? text_stop(r, now, TH_ENDING_RUN_EOF) : (th_end_span(r->w, now) == TH_OK ? 0 : -1);
-    bool complete = ended_span == 0 && th_end_run(r->w, now, kind, value) == TH_OK;
+    bool complete = th_end_run(r->w, now, kind, value) == TH_OK;
     if (th_writer_close(r->w) != TH_OK) complete = false;
     r->w = NULL;
-    if (!complete) (void)backmux_capture_gap(r->log_path, ".thst", r->archive_through);
+    if (!complete) (void)backmux_capture_gap(r->log_path, ".runs", r->archive_through);
     uint64_t reached = r->last_ns > now ? r->last_ns : now;
     if (!complete) reached = r->archive_through;
     record_free(r);
@@ -409,11 +221,4 @@ void backmux_recorder_commit(struct backmux_recorder **rp) {
         record_moves_end_read(r);
         record_moves_settle(r, r->screen, now);
     }
-    bool idle = r->text.active ? !r->dirty_since : now >= r->settle_until_ns;
-    if (idle) {
-        if (th_publish_idle_time(r->w, now) != TH_OK) record_stop(rp);
-        else if (r->text.active) r->lines_ns = now;
-        return;
-    }
-    if (publish_recording(r, now) != 0) record_stop(rp);
 }

@@ -180,36 +180,25 @@ int backmux_console_peer_uid(int fd, uid_t *uid_out);
 int backmux_console_peer_pid(int fd, pid_t *pid_out);
 int backmux_connect_console_socket(const char *sock_path);
 
-/* The recorder (src/console/record.c): a terminal's screen into <id>.thst
- * beside its log as it changes, in libth's format, for playback and the
- * scrollback: lines of text on the primary screen, screens on the alternate
- * one. `pty` says how the program is connected: a terminal or pipes. Each call
- * takes the broker's pointer to it and does nothing when that is NULL; a
- * recorder that fails frees itself and sets the pointer NULL, so the
- * terminal goes on unrecorded. The screen's cells are recorded as the
- * program changes them, through the screen's hooks (record_moves.c). read
- * is called after every read from the terminal was fed to the screen: it
- * records where the cursor rests. tick is called before the broker waits:
- * it tells libth the time and returns the timeout. close records how the
- * program ended. */
+/* The recorder writes terminal changes to <id>.th6 and process events
+ * to <id>.runs. On failure it clears the caller's pointer so that the
+ * terminal can continue without recording. */
 struct backmux_screen;
 struct backmux_recorder;
 struct backmux_recorder *backmux_recorder_open(const char *log_path, int logfd, struct backmux_screen *screen,
                                          bool pty, bool split_output);
-/* The recorder of a shim on another machine (src/shim): its calls to the
- * archive writer go to append as libth's call log (SPEC.md A22 in libth),
- * one frame per call; its screens go to th5 in spool mode (A21). Its run
- * begins no earlier than not_before_ns. A program on a PTY, one stream. */
+/* The remote shim spools run events and screen chunks separately.
+ * The run begins no earlier than not_before_ns. */
 struct backmux_recorder *backmux_recorder_open_spool(int (*append)(void *ctx, const void *data, size_t len), void *ctx,
-                                                     const char *th5, struct backmux_screen *screen,
+                                                     const char *th6, struct backmux_screen *screen,
                                                      uint64_t not_before_ns);
-/* Open NAME.thst for local capture or remote replay. Keep *fd at its
+/* Open NAME.runs for local capture or remote replay. Keep *fd at its
  * address until the writer closes. Return 1 after preserving an unsupported
  * recording, 0 for a normal open and -1 on failure. A relay resuming a
  * partially applied run cannot start a new archive at its saved offset. */
 struct th_writer;
 int backmux_record_archive_open(const char *path, int *fd, struct th_writer **w, uint64_t *through, bool new_run);
-/* The Zstandard level of a closed Format 6 chunk (NAME.th5): high, since a
+/* The Zstandard level of a closed Format 6 chunk (NAME.th6): high, since a
  * chunk is compressed once, on a thread of its own. */
 #define BACKMUX_MOVES_LEVEL 12
 void backmux_recorder_foreground(struct backmux_recorder **rp, int master, pid_t root,

@@ -1,7 +1,6 @@
-//! A terminal message offset addresses a logical line in the recording.
-//! Appending more output leaves earlier offsets intact. Search can also
-//! return overwritten text and screen rows through occurrence references.
-use super::{regular, snippet, Catalog, Session, Turn};
+//! Terminal pages join the same soft-wrapped rows as the live viewport.
+//! Search also returns overwritten text through occurrence references.
+use super::{snippet, Catalog, Session, Turn};
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -9,7 +8,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::Path,
 };
-use th::{io::FileStorage, played::Cut, reader::Reader};
+use th::rec::file::Recording;
 
 const PAGE_CHARS: usize = 32_000;
 const UNREADABLE: &str = "Cannot read the terminal recording.";
@@ -82,7 +81,7 @@ impl Catalog<'_> {
         mut visit: impl FnMut(usize, &'static str, String) -> bool,
     ) -> Result<(), String> {
         if let Some(path) = session.recording_path() {
-            if path.extension().is_some_and(|e| e == "thst") {
+            if path.extension().is_some_and(|e| e == "runs") {
                 return Err("Search indexed terminal history with recording.search.open.".into());
             }
             return text_lines(path, self.cancel.flag(), |i, text| {
@@ -125,43 +124,51 @@ impl Catalog<'_> {
             }
             return Ok(total);
         };
-        let mut fallback = None;
-        if path.extension().is_some_and(|e| e == "thst") {
-            let mut reader =
-                Reader::open(FileStorage::new(open_file(path)?)).map_err(|_| UNREADABLE)?;
-            if let Some((first, last)) = reader.line_range().map_err(|_| UNREADABLE)? {
-                let total = last
-                    .checked_sub(first)
-                    .and_then(|n| usize::try_from(n).ok())
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or(UNREADABLE)?;
-                for index in (start(total)..total).take(limit) {
-                    if self.cancel.is_cancelled() {
-                        return Err("History request cancelled.".into());
-                    }
-                    let version = reader
-                        .line_version_by(first + index as u64, Cut::ALL)
-                        .map_err(|_| UNREADABLE)?;
-                    let line = reader.line_text(&version).map_err(|_| UNREADABLE)?;
-                    if !visit(
-                        index,
-                        "terminal",
-                        self.clean(&String::from_utf8_lossy(&line)),
-                    ) {
-                        break;
-                    }
+        if path.extension().is_some_and(|e| e == "runs") {
+            if self.cancel.is_cancelled() {
+                return Err("History request cancelled.".into());
+            }
+            let beats = path.with_extension("th6");
+            // A recording is read from regular files only, including the
+            // live tail and chunks currently being compressed.
+            let sidecar = |suffix: &str| -> Result<Option<Vec<u8>>, String> {
+                let file = path.with_extension(format!("th6.{suffix}"));
+                if !file.try_exists().map_err(|_| UNREADABLE)? {
+                    return Ok(None);
                 }
-                return Ok(total);
+                let mut buf = Vec::new();
+                open_file(&file)?
+                    .take(th::MAX_PAYLOAD + 1)
+                    .read_to_end(&mut buf)
+                    .map_err(|_| UNREADABLE)?;
+                if buf.len() as u64 > th::MAX_PAYLOAD {
+                    return Err(UNREADABLE.into());
+                }
+                Ok(Some(buf))
+            };
+            let mut rec = Recording::from_file(
+                open_file(&beats)?,
+                sidecar("closing")?.as_deref(),
+                sidecar("tail")?.as_deref(),
+            )
+            .map_err(|_| UNREADABLE)?;
+            let runs = th::reader::Reader::open(th::io::FileStorage::new(open_file(path)?))
+                .map_err(|_| UNREADABLE)?;
+            let total = rec
+                .run_text_page(
+                    &runs,
+                    (!context).then_some(offset),
+                    limit,
+                    |i, _, _, line| {
+                        !self.cancel.is_cancelled() && visit(i, "terminal", self.clean(line))
+                    },
+                )
+                .map_err(|_| UNREADABLE)?;
+            if self.cancel.is_cancelled() {
+                return Err("History request cancelled.".into());
             }
-            fallback = ["log", "screen"]
-                .into_iter()
-                .map(|ext| path.with_extension(ext))
-                .find(|p| regular(p) && p.metadata().is_ok_and(|m| m.len() > 0));
-            if fallback.is_none() {
-                return Err("This recording has no logical lines. Use history.search and recording.reconstruct to read screen matches.".into());
-            }
+            return Ok(total);
         }
-        let path = fallback.as_deref().unwrap_or(path);
         // Legacy logs have no line index. Keep only the requested offsets
         // and count the remaining lines so the client receives a total.
         let mut total = 0;

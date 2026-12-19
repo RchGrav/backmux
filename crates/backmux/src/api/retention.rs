@@ -21,10 +21,10 @@ pub struct RecordSummary {
     pub log_bytes: u64,
     pub recording_bytes: u64,
     pub log_incomplete: bool,
-    pub lines_incomplete: bool,
+    pub runs_incomplete: bool,
     pub screens_incomplete: bool,
     pub log_good_bytes: u64,
-    pub lines_good_ns: u64,
+    pub runs_good_ns: u64,
     pub screens_good_ns: u64,
 }
 

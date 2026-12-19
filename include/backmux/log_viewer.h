@@ -151,7 +151,7 @@ struct backmux_view_events {
     void *context;
     int (*watch)(void *, int fd, const char *path);
     void (*drain)(void *);
-    int (*play)(const char *, uint64_t, uint64_t);
+    int (*play)(const char *, uint64_t, uint64_t, const char *);
 };
 /* 1 means no logical recording is available and the caller can use the log. */
 int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output,

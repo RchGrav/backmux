@@ -1,6 +1,6 @@
 # tests/test_record_cells.sh - what the screen recording keeps of each cell
 # and each move (src/console/record.c, record_moves.c). Sourced by
-# test_backmux.sh, which registers these with run_test. Uses THST_TEXT and
+# test_backmux.sh, which registers these with run_test. Uses TH6_TEXT and
 # recording_of from test_record.sh, and tests/html_screens.py, which reads
 # an HTML export with the page's own reader and needs node.
 
@@ -10,7 +10,7 @@
 # could not be rebuilt past it: a fresh read of a later moment fell back to
 # an earlier commit and showed the screen as it was then.
 test_recording_overwritten_wide_glyph() {
-  [ -x "$THST_TEXT" ] || { echo "thst_text is not built (make test builds it)" >&2; return 1; }
+  [ -x "$TH6_TEXT" ] || { echo "th6_text is not built (make test builds it)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --size 20 4 --name widepair -- /bin/sh -c '
     printf "\033[?1049h\033[1;2H漢\033[1;1H字"
     sleep 1.2
@@ -20,8 +20,8 @@ test_recording_overwritten_wide_glyph() {
   "$BACKMUX_TEST_BIN" wait widepair --timeout 8000 >/dev/null 2>&1 || true
   local f t
   f=$(recording_of widepair)
-  t=$("$THST_TEXT" "$f" --when AFTER-OVERLAP) || { echo "the moment after the overlap is not in the recording" >&2; return 1; }
-  "$THST_TEXT" "$f" "$t" >"$TEST_ROOT/widepair.frame" || return 1
+  t=$("$TH6_TEXT" "$f" --when AFTER-OVERLAP) || { echo "the moment after the overlap is not in the recording" >&2; return 1; }
+  "$TH6_TEXT" "$f" "$t" >"$TEST_ROOT/widepair.frame" || return 1
   sed -n 2,3p "$TEST_ROOT/widepair.frame" >"$TEST_ROOT/widepair.rows"
   printf '字\nAFTER-OVERLAP\n' | cmp -s - "$TEST_ROOT/widepair.rows" || {
     echo "a fresh read after the overwritten halves shows:" >&2
@@ -35,7 +35,7 @@ test_recording_overwritten_wide_glyph() {
 # saved screen of the ended process (an HSNAP3 file), and the recording
 # (libth's cell text) all show every one, in order.
 test_stacked_combining_characters() {
-  [ -x "$THST_TEXT" ] || { echo "thst_text is not built (make test builds it)" >&2; return 1; }
+  [ -x "$TH6_TEXT" ] || { echo "th6_text is not built (make test builds it)" >&2; return 1; }
   local want
   want=$(printf 'a\314\200\314\201\314\202\314\203\314\204\314\205\314\206\314\207Z STACKED')
   "$BACKMUX_TEST_BIN" detach --size 30 4 --name stacked -- /bin/sh -c '
@@ -61,10 +61,10 @@ test_stacked_combining_characters() {
   }
   local f t
   f=$(recording_of stacked)
-  t=$("$THST_TEXT" "$f" --when STACKED) || { echo "the recording never shows the text" >&2; return 1; }
-  "$THST_TEXT" "$f" "$t" | grep -qF "$want" || {
+  t=$("$TH6_TEXT" "$f" --when STACKED) || { echo "the recording never shows the text" >&2; return 1; }
+  "$TH6_TEXT" "$f" "$t" | grep -qF "$want" || {
     echo "the recording lost combining characters:" >&2
-    "$THST_TEXT" "$f" "$t" | od -c | head >&2
+    "$TH6_TEXT" "$f" "$t" | od -c | head >&2
     return 1
   }
 }
@@ -74,10 +74,7 @@ test_stacked_combining_characters() {
 # steps to one cell at once, inside one beat; the page spreads a beat's
 # changes across its time, so each step plays, one after another. A
 # recorder that copied the screen on a clock kept the last step. The
-# program places the cursor and spins in one write. The lines record
-# nothing in that beat, so the screen starts at the beat's start and has the
-# whole beat for its changes: begun at the switch, it would show them in the
-# rest of the beat only, under a millisecond when the switch comes late.
+# program places the cursor and spins in one write in a single beat stream.
 test_recording_keeps_every_spinner_step() {
   command -v node >/dev/null || { skip "node is not installed: the page's reader cannot run"; return; }
   local page="$(actor_dir)/spinner.html" steps spans
@@ -90,7 +87,7 @@ test_recording_keeps_every_spinner_step() {
   name_ended_soon spinner || return 1
   "$BACKMUX_TEST_BIN" manager export spinner html "$page" >/dev/null || return 1
   spans=$(python3 tests/html_screens.py "$page" spans) || return 1
-  [ "$spans" = $'lines 0.000\nscreen 0.000' ] || { echo "the spans begin into their beats at (ms): $spans" >&2; return 1; }
+  [ "$spans" = 'screen 0.000' ] || { echo "the spans begin into their beats at (ms): $spans" >&2; return 1; }
   steps=$(python3 tests/html_screens.py "$page" steps 0 5) || return 1
   [ "$steps" = " ⠋⠙⠹⠸⠼⠴⠦⠧" ] || { echo "the spinner's cell played '$steps'" >&2; return 1; }
 }
@@ -128,7 +125,7 @@ test_pane_playback_shows_a_beat_across_the_beat() {
       exec sleep 60
     " >/dev/null || return 1
     "$BACKMUX_TEST_BIN" wait "$name" --match 'steps ⠧' --timeout 5000 >/dev/null || return 1
-    wait_ms "$name" 3500 # a second is written two seconds after it ends
+    wait_ms "$name" 3500 # include a pause before checking playback
     start_term "$name-view" "$name" 40 8 || return 1
     "$BACKMUX_TEST_BIN" send "$name-view" -k C-Space -k ',' || return 1
     "$BACKMUX_TEST_BIN" wait "$name-view" --match PAUSED --timeout 5000 >/dev/null || return 1
@@ -177,8 +174,7 @@ test_page_plays_a_redrawn_screen_without_flicker() {
     const seen = new Set();
     let started = false;
     for (let t = page.head.from; t <= page.head.to; t += 0.00025) {
-      const {f, glyphs, lines} = page.show(t, true);
-      if (lines) continue;
+      const {f, glyphs} = page.show(t, true);
       const rows = [];
       for (let r = 0; r < 4; r++) {
         let s = "";
@@ -194,8 +190,7 @@ test_page_plays_a_redrawn_screen_without_flicker() {
   [ "$result" = "pictures 123456789" ] || { echo "$result" >&2; return 1; }
 }
 
-# A program that writes lines of text is recorded as lines only, with no
-# screen, and the page lays the lines out at the size it has: read at
+# The page reflows ordinary terminal output to the viewer width. At
 # 80x25 (tests/html_screens.py), a line of 100 from a terminal 120 wide
 # wraps after 80.
 test_page_lays_out_lines_of_text() {
@@ -243,11 +238,11 @@ test_page_leaves_a_screen_for_the_lines() {
   bad=$(node -e '
     const page = require(process.argv[2])(process.argv[1], process.argv[3]);
     for (let t = page.head.from; t <= page.head.to; t += 0.00025) {
-      const {f, glyphs, lines} = page.show(t, true);
+      const {f, glyphs} = page.show(t, true);
       let text = "";
       for (let i = 0; i < f.rows * f.cols; i++) text += glyphs[f.s[f.active][0][i]] || " ";
       const shown = text.trim();
-      if (!lines && !"PROGRAM-FRAME".startsWith(shown)) { console.log(t.toFixed(4) + " s: " + shown); break; }
+      if (f.active && !"PROGRAM-FRAME".startsWith(shown)) { console.log(t.toFixed(4) + " s: " + shown); break; }
     }' "$page" "$PWD/tests/html_page.js" "$PWD/crates/libth/web") || return 1
   [ -z "$bad" ] || { echo "at $bad the page shows the restored primary screen as the program's screen" >&2; return 1; }
   python3 tests/html_screens.py "$page" last | grep -q AFTER-THE-PROGRAM || { echo "the page does not end on the lines after the program" >&2; return 1; }
@@ -275,7 +270,7 @@ test_recording_follows_every_scroll() {
   "$BACKMUX_TEST_BIN" screenshot scrolls | sed 's/ *$//' >"$TEST_ROOT/scrolls.live" || return 1
   grep -qx 'end' "$TEST_ROOT/scrolls.live" || { echo "the terminal did not end on its last line" >&2; cat "$TEST_ROOT/scrolls.live" >&2; return 1; }
   "$BACKMUX_TEST_BIN" manager export scrolls html "$page" >/dev/null || return 1
-  python3 tests/html_screens.py "$page" last >"$TEST_ROOT/scrolls.recorded" || return 1
+  python3 tests/html_screens.py "$page" last 30x20 >"$TEST_ROOT/scrolls.recorded" || return 1
   diff "$TEST_ROOT/scrolls.live" "$TEST_ROOT/scrolls.recorded" >&2 ||
     { echo "the recording's last screen differs from the terminal's" >&2; return 1; }
 }
@@ -292,8 +287,9 @@ os.write(1, b"\033[5;1Habc\033[1;1Hx\033[3;1H" + b"\r".join(bytes([c]) for c in 
   "$BACKMUX_TEST_BIN" wait ordered --exit --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --name ordered-view --size 80 10 -- "$BACKMUX_TEST_REAL_BIN" manager play ordered >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  # Right from pause selects 0.001×. Pause on an incomplete line.
-  "$BACKMUX_TEST_BIN" send ordered-view -k Home -k Right || return 1
+  # At 0.001x a single beat of Python startup takes 62.5 seconds.
+  # Six presses allow startup while keeping each edit visible for a pause.
+  "$BACKMUX_TEST_BIN" send ordered-view -k Home -k Right -k Right -k Right -k Right -k Right -k Right || return 1
   "$BACKMUX_TEST_BIN" wait ordered-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send ordered-view ' ' || return 1
   "$BACKMUX_TEST_BIN" wait ordered-view --match PAUSED --timeout 5000 >/dev/null || return 1
@@ -326,26 +322,32 @@ os.write(1, b"abc\rXYZ\bQ\rT" + b"\rT"*32 + b"\n" + b"\r|\r/\r-\r\\"*3)
   node - "$page" "$LIBTH_WEB" <<'JS' || return 1
 const assert = require('assert');
 const page = require('./tests/html_page.js')(process.argv[2],process.argv[3]);
-assert(page.lines && page.lines.spans.length && page.lines.spans.every(s => s[2] === 0));
+assert(page.recording.starts.length === 1);
 const want = ['a','ab','abc','Xbc','XYc','XYZ','XYQ','TYQ',
               ...[...'|/-\\'.repeat(3)].map(c => 'TYQ'+c)];
 for (const forward of [true,false]) {
     const seen = [];
     for (let j=0; j<=4096; j++) {
         const i = forward ? j : 4096-j;
-        const {f,glyphs,lines} = page.show(page.head.from + (page.head.to-page.head.from)*i/4096, i<4096);
-        assert(lines);
+        const {f,glyphs} = page.show(page.head.from + (page.head.to-page.head.from)*i/4096, i<4096);
+        assert(!f.active);
         const cell = pos => glyphs[f.s[f.active][0][pos]] || ' ';
         const text = [0,1,2,f.cols].map(cell).join('').trimEnd();
         if (text && text !== seen.at(-1)) seen.push(text);
     }
     assert.deepStrictEqual(seen, forward ? want : want.slice().reverse());
 }
-assert(page.lines.edits.length <= 18, 'identical overwrites generated extra versions');
+page.show(page.head.to,false);
+const rec = page.recording;
+let written = 0;
+for (const mark of rec.marks) {
+    rec.count(mark.pos,op => { if (op < 224 || op === 248) written++; });
+}
+assert(written > 0 && written <= want.length, 'identical overwrites generated extra writes: '+written);
 JS
   "$BACKMUX_TEST_BIN" -dt --name line-view --size 80 10 -- "$BACKMUX_TEST_REAL_BIN" manager play lines >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait line-view --match PAUSED --timeout 5000 >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send line-view -k Home -k Right || return 1
+  "$BACKMUX_TEST_BIN" send line-view -k Home -k Right -k Right -k Right -k Right -k Right -k Right || return 1
   "$BACKMUX_TEST_BIN" wait line-view --regex '^ab *$' --timeout 20000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send line-view ' ' || return 1
   "$BACKMUX_TEST_BIN" wait line-view --match PAUSED --timeout 5000 >/dev/null || return 1

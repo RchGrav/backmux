@@ -19,9 +19,9 @@ fn owner() -> (tempfile::TempDir, Host, RunRef) {
 #[test]
 fn incompatible_archive_reports_its_format_without_mutation() {
     let (dir, mut host, _) = owner();
-    let path = dir.path().join(format!("{ID}.thst"));
+    let path = dir.path().join(format!("{ID}.runs"));
     let mut bytes = fs::read(&path).unwrap();
-    bytes[8..10].copy_from_slice(&4u16.to_le_bytes());
+    bytes[..8].copy_from_slice(b"THRUN004");
     fs::write(&path, &bytes).unwrap();
     for (operation, args) in [
         ("record.runs", json!({"target":ID})),
@@ -107,7 +107,7 @@ fn view_is_bound_to_one_snapshot_and_drops_out_of_date_acknowledgements() {
         })
         .body["error"]
         .is_object());
-    let path = dir.path().join(format!("{ID}.thst"));
+    let path = dir.path().join(format!("{ID}.runs"));
     fs::rename(&path, dir.path().join("old")).unwrap();
     fs::write(&path, "unrelated file").unwrap();
     let same = view.frame(request(Some(&start["cursor"]))).body;
@@ -216,4 +216,29 @@ fn mask_wide_credentials_across_rows_and_hide_concealed_content() {
     assert_eq!(frame.lines, ["*****", "*** z"]);
     assert_eq!(frame.state.cell(0, 0, 4).unwrap().text, b"*");
     assert_eq!(frame.state.cell(0, 1, 3).unwrap().text, b" ");
+}
+
+#[test]
+fn search_and_view_join_soft_wrapped_rows_before_masking() {
+    let (dir, mut host, _) = owner();
+    let mut runs = new_runs(dir.path());
+    runs.begin_run(SECOND, TRANSPORT_PTY, b"").unwrap();
+    let path = dir.path().join(format!("{ID}.th6"));
+    let mut screen = FileRecorder::create(&path, 4, 8, SECOND, 12).unwrap();
+    for (y, bytes) in TOKEN.as_bytes().chunks(8).enumerate() {
+        write_row(&mut screen, SECOND, y as u16, std::str::from_utf8(bytes).unwrap());
+    }
+    // Both physical boundaries are soft wraps in the same terminal line.
+    screen.recorder().extra(SECOND, b"\0BM6T\xc5\x01\x00\x03").unwrap();
+    screen.finish(SECOND + B).unwrap();
+    runs.end_run(SECOND + B, 1, 0).unwrap();
+    runs.commit().unwrap();
+    let open = search(&mut host, "open", json!({"target":ID}));
+    let result = page(&mut host, &open["data"]["id"]);
+    assert_eq!(result["matches"], 1, "{result}");
+    assert_eq!(result["rows"][0]["text"], "[secret:testing]");
+    let request = json!({"target":ID,"run":1,"at_ms":0});
+    let shot = host.call("recording.screenshot", request, None).unwrap().body;
+    assert_eq!(shot["data"]["lines"][0], "*".repeat(TOKEN.len()), "{shot}");
+    assert!(!shot.to_string().contains("canary"));
 }

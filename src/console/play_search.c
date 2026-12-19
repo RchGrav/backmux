@@ -7,7 +7,38 @@ void play_search_close(struct play_search *s) {
     th_search_close(s->worker);
     th_state_destroy(s->exact);
     free(s->map);
+    free(s->path);
     *s = (struct play_search){0};
+}
+
+/* The run index changes only at run boundaries. Between them a live
+ * recording appends to its tail, which is replaced when a chunk seals.
+ * Rearm before reading the new range, including after a replacement. */
+void play_search_watch(struct play_search *s) {
+    if (!s->path) return;
+    if (s->watching) {
+        backmux_event_watch_close(&s->watch);
+        // More than one write can land in the same final beat.
+        s->source_changed = true;
+    }
+    backmux_event_watch_init(&s->watch);
+    s->watching = true;
+    (void)backmux_event_watch_add_file(&s->watch, -1, s->path);
+    size_t n = strlen(s->path);
+    if (n < 6 || strcmp(s->path + n - 5, ".runs")) return;
+    char file[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(file, sizeof(file), "%.*s.th6.tail", (int)(n - 5), s->path)) return;
+    char *tail = strrchr(file, '.');
+    *tail = '\0';
+    (void)backmux_event_watch_add_file(&s->watch, -1, file);
+    *tail = '.';
+    if (!backmux_event_watch_add_file(&s->watch, -1, file)) {
+        char *slash = strrchr(file, '/');
+        if (slash) *slash = '\0';
+        (void)backmux_event_watch_add_dir_create(&s->watch, slash ? file : ".");
+        if (slash) *slash = '/';
+        (void)backmux_event_watch_add_file(&s->watch, -1, file);
+    }
 }
 
 static void edit(struct play_search *s, int action, const th_hit *hit) {
@@ -23,9 +54,8 @@ void play_search_open(struct play_search *s, const char *path, th_scope scope) {
     s->open = true;
     s->scope = scope;
     if (path && *path) {
-        backmux_event_watch_init(&s->watch);
-        s->watching = true;
-        (void)backmux_event_watch_add_file(&s->watch, -1, path);
+        s->path = strdup(path);
+        play_search_watch(s);
         s->worker = th_search_open(path, scope);
     }
     edit(s, scope.row < 0 && scope.center == scope.end ? 3 : 0, NULL);
@@ -225,7 +255,8 @@ void play_search_draw(struct play_search *s, struct compositor *c, int y, int x,
     if (!s->open || rows < 2 || cols < 2) return;
     if (s->worker) {
         if (s->page.done && s->page.generation == s->generation &&
-            (s->scope.end != end || (s->scope.row >= 0 && s->scope.center != at && !s->landed))) {
+            (s->source_changed || s->scope.end != end || (s->scope.row >= 0 && s->scope.center != at && !s->landed))) {
+            s->source_changed = false;
             s->scope.end = end;
             s->scope.center = at;
             th_search_source(s->worker, s->scope);

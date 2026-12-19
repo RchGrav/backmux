@@ -93,7 +93,7 @@ test_docker_log_streams_and_timestamps() {
     printf "standard "; sleep 0.2; echo "separate error" >&2; sleep 0.2; echo "output"
   ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait archive-pipes >/dev/null || return 1
-  "$THST_TEXT" "$(recording_of archive-pipes)" >"$out" || return 1
+  "$TH6_TEXT" "$(recording_of archive-pipes)" >"$out" || return 1
   grep -qx 'standard output' "$out" && grep -qx 'separate error' "$out" || return 1
 
   "$BACKMUX_TEST_BIN" run -di --name docker-attach /bin/sh -c '
@@ -114,7 +114,7 @@ test_docker_log_streams_and_timestamps() {
   cmp <(seq 64000) "$out" || return 1
   "$BACKMUX_TEST_BIN" logs --tail 3 archive-burst >"$out" || return 1
   cmp <(seq 63998 64000) "$out" || return 1
-  "$THST_TEXT" "$(recording_of archive-burst)" --size 80x4 >"$out" || return 1
+  "$TH6_TEXT" "$(recording_of archive-burst)" --size 80x4 >"$out" || return 1
   grep -qx 64000 "$out"
 }
 

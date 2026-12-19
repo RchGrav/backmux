@@ -21,8 +21,8 @@ bool backmux_owns_console(const struct backmux_store *store, const char *id, pid
 
 void backmux_unlink_log_artifacts(const char *log_path) {
     static const char *const suffixes[] = {
-        ".log.gap", ".thst.gap", ".th5.gap", ".log", ".screen", ".altscreen", ".msgs", ".thst", ".th5", ".th5.tail",
-        ".th5.closing", ".output", ".history", ".acp.queue", ".acp.queue.lock", ".acp.name"
+        ".log.gap", ".runs.gap", ".th6.gap", ".log", ".screen", ".altscreen", ".msgs", ".runs", ".th6", ".th6.tail",
+        ".th6.closing", ".output", ".history", ".acp.queue", ".acp.queue.lock", ".acp.name"
     };
     size_t len = strlen(log_path);
     if (len < 5 || strcmp(log_path + len - 4, ".log")) return;
@@ -32,7 +32,7 @@ void backmux_unlink_log_artifacts(const char *log_path) {
             unlink(path);
 }
 
-static const char *const recording_parts[] = {".thst", ".th5", ".th5.tail", ".th5.closing"};
+static const char *const recording_parts[] = {".runs", ".th6", ".th6.tail", ".th6.closing"};
 
 bool backmux_recording_suffix(const char *suffix) {
     for (size_t i = 0; i < sizeof(recording_parts) / sizeof(*recording_parts); i++)

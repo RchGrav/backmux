@@ -22,7 +22,9 @@ struct archive_exclusion {
 };
 
 struct archive_raw {
-    int fd;
+    int fd, index;
+    struct archive_block *blocks;
+    size_t nblocks, capacity;
     off_t *starts;
     size_t count, cap;
     off_t through;
@@ -52,9 +54,10 @@ struct archive_search {
 
 th_reader *viewer_open_archive(const char *log_path, int *fd);
 th_reader *viewer_open_archive_file(const char *path, int *fd);
-int archive_raw_open(struct archive_raw *raw, const char *path);
+int archive_raw_open(struct archive_raw *raw, const char *path, bool indexed);
 void archive_raw_close(struct archive_raw *raw);
 int archive_raw_refresh(struct archive_raw *raw, uint64_t *first, uint64_t *last);
+uint64_t archive_raw_time(const struct archive_raw *raw, uint64_t ref);
 int archive_raw_line(const struct archive_raw *raw, uint64_t ref, char *buffer, size_t cap, size_t *len);
 int archive_raw_match(const struct archive_raw *raw, uint64_t ref, const char *query,
                       const atomic_bool *stop, bool *matched);

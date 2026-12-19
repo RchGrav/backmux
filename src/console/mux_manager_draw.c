@@ -261,9 +261,9 @@ static void detail_text(const struct mux *m, char *text, size_t size) {
         return;
     }
     const struct backmux_coverage *c = &item->coverage;
-    if (c->log_gap || c->line_gap || c->screen_gap) {
+    if (c->log_gap || c->run_gap || c->screen_gap) {
         snprintf(text, size, "Incomplete history ·%s%s%s   backmux manager show %s",
-                 c->log_gap ? " log" : "", c->line_gap ? " lines" : "", c->screen_gap ? " screens" : "", item->id);
+                 c->log_gap ? " log" : "", c->run_gap ? " runs" : "", c->screen_gap ? " screens" : "", item->id);
         return;
     }
     if (g->detail.id[0]) {

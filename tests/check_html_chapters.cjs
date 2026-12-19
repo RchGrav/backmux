@@ -22,7 +22,9 @@ function checkSelection(html) {
             assert.deepEqual(layers[0].slice(from,to),glyphs);
             const beat = Math.floor(i/8)-1;
             const selected = beat<32 ? 0 : 1+Math.floor(Math.min(39,beat-32)*(f.rows-11)/39);
-            assert.equal(layers[2].slice(from,to).filter(bg=>bg===0x183f39+257).length, selected*59);
+            // The highlight maps to palette index 236. Zero means default.
+            const background = Array.from(layers[2].slice(from,to));
+            assert.equal(background.filter(bg=>bg===237).length, selected*59);
         }
     }
 }
@@ -132,7 +134,7 @@ async function check() {
         await call('pause');
         await checkPanel();
         // Read the actual projected cursor tip, then hit-test it through the
-        // same path used for regional scroll and live mouse input.
+        // same path used for terminal scroll and live mouse input.
         const {hits,edges} = await page.evaluate(() => {
             const player = THPlayer.first(), root = player.element;
             const tip = document.createElement('i');

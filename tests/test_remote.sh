@@ -3,7 +3,7 @@
 # copies the shim into ~/.cache/backmux/remote/<hash>/; the shim runs the
 # process and keeps its spool log in ~/.cache/backmux/remote/spool/<ID>/; the
 # output, recording and exit status come back to the record here. Sourced by
-# test_backmux.sh, which calls register_remote_tests; THST_TEXT, wait_ms and
+# test_backmux.sh, which calls register_remote_tests; TH6_TEXT, wait_ms and
 # recording_of come from test_record.sh. Why a file of its own: the 500-line
 # rule (AGENTS.md).
 
@@ -134,11 +134,10 @@ test_remote_output_through_outages() {
   "$BACKMUX_TEST_BIN" end flood >/dev/null 2>&1 || true
 }
 
-# The recording is made there, at the process's own moments, and kept here:
-# lines in the archive, a drawn screen in the screens file. A relaunch goes
-# on in both.
+# The remote holder timestamps the terminal changes. Relaunch appends
+# another run without changing the previous screen history.
 test_remote_recording() {
-  [ -x "$THST_TEXT" ] || { echo "thst_text is not built (make test builds it)" >&2; return 1; }
+  [ -x "$TH6_TEXT" ] || { echo "th6_text is not built (make test builds it)" >&2; return 1; }
   local f a b c size
   "$BACKMUX_TEST_BIN" remote add here -- sh -c >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --host here --size 60 10 --name rrec -- /bin/sh >/dev/null || return 1
@@ -148,10 +147,10 @@ test_remote_recording() {
   wait_ms rrec 2300
   "$BACKMUX_TEST_BIN" send rrec 'echo second-line' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait rrec --regex '^second-line$' --timeout 5000 >/dev/null || return 1
-  wait_ms rrec 3500 # a second is written two seconds after it ends
+  wait_ms rrec 3500 # include a pause before checking playback
   f=$(recording_of rrec)
-  a=$("$THST_TEXT" "$f" --size 60x10 --when first-line) || { echo "first-line is never on the recorded screen" >&2; return 1; }
-  b=$("$THST_TEXT" "$f" --size 60x10 --when second-line) || { echo "second-line is never on the recorded screen" >&2; return 1; }
+  a=$("$TH6_TEXT" "$f" --size 60x10 --when first-line) || { echo "first-line is never on the recorded screen" >&2; return 1; }
+  b=$("$TH6_TEXT" "$f" --size 60x10 --when second-line) || { echo "second-line is never on the recorded screen" >&2; return 1; }
   awk -v a="$a" -v b="$b" 'BEGIN { exit !(b - a >= 2.0) }' || { echo "second-line at $b s is not 2 s after first-line at $a s" >&2; return 1; }
   # a full-screen program: its screens come here as chunks
   # It keeps the last screen until the test has seen it, then returns to the shell.
@@ -160,8 +159,8 @@ test_remote_recording() {
   "$BACKMUX_TEST_BIN" send rrec -k Enter || return 1
   "$BACKMUX_TEST_BIN" end rrec >/dev/null || return 1
   wait_status rrec 'Exited' || return 1
-  size=$(wc -c <"${f%.thst}.th5")
-  [ "$size" -gt 40 ] || { echo "no screen came into ${f%.thst}.th5 ($size bytes)" >&2; return 1; }
+  size=$(wc -c <"${f%.runs}.th6")
+  [ "$size" -gt 40 ] || { echo "no screen came into ${f%.runs}.th6 ($size bytes)" >&2; return 1; }
   # started again: the same files go on
   "$BACKMUX_TEST_BIN" start rrec >/dev/null || return 1
   wait_status rrec 'Up' || return 1
@@ -169,9 +168,9 @@ test_remote_recording() {
   "$BACKMUX_TEST_BIN" wait rrec --regex '^third-line$' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" end rrec >/dev/null || return 1
   wait_status rrec 'Exited' || return 1
-  c=$("$THST_TEXT" "$f" --size 60x10 --when third-line) || { echo "the relaunch is not in the archive" >&2; return 1; }
+  c=$("$TH6_TEXT" "$f" --size 60x10 --when third-line) || { echo "the relaunch is not in the archive" >&2; return 1; }
   awk -v b="$b" -v c="$c" 'BEGIN { exit !(c > b) }' || { echo "third-line at $c s is not after second-line at $b s" >&2; return 1; }
-  [ "$(wc -c <"${f%.thst}.th5")" -ge "$size" ] || { echo "the relaunch lost the screens" >&2; return 1; }
+  [ "$(wc -c <"${f%.runs}.th6")" -ge "$size" ] || { echo "the relaunch lost the screens" >&2; return 1; }
 }
 
 # Waits up to $3 tenths of a second until ps -a shows $2 for process $1.
@@ -214,7 +213,7 @@ import json, sys
 record = json.load(sys.stdin)
 assert record["local_launch_uid"] == record["uid"]
 assert record["store"] in ("user", "system")
-assert record["lines_incomplete"] and not record["log_incomplete"] and not record["screens_incomplete"]
+assert record["runs_incomplete"] and not record["log_incomplete"] and not record["screens_incomplete"]
 ' || return 1
   "$BACKMUX_TEST_BIN" end lost >/dev/null || return 1
   wait_status lost 'Exited (129)' || return 1

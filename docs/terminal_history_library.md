@@ -1,7 +1,6 @@
 # Terminal recordings
 
-Backmux records terminal screen changes into its terminal history archive.
-A recording retains timestamps even when the screen is idle. Playback uses
+Backmux records terminal changes. Idle time adds no data. Playback uses
 the recorded cursor position and visibility. While it plays, the changes
 recorded in each 62.5 ms beat are shown one after another across the beat,
 in the order the program made them. Pausing keeps the selected step. A
@@ -24,10 +23,9 @@ Use the wheel over the terminal to read earlier output. Playback continues
 at the selected speed and direction. Scroll down to the current frame to
 follow the output again.
 
-- When the program has mouse reporting enabled, the wheel scrolls the
-  recorded region under the pointer. Each region keeps its own position.
-- Otherwise the whole terminal scrolls, including any input bar. The
-  scrollbar at the right shows the available history and reading position.
+Primary text reflows to fit the window. An input bar at the bottom moves
+out of sight as you scroll up. A fixed application screen stays at its
+recorded size. Use the playback controls to review changes to it.
 
 The same controls work in HTML playback. A seek can move before the
 output you were reading. Playback then shows the selected frame until
@@ -37,7 +35,7 @@ that output is available again.
 
 | Format | Command | Result |
 | --- | --- | --- |
-| Archive | `backmux manager export NAME archive recording.thst` | A copy of the recording archive with all runs. |
+| Archive | `backmux manager export NAME archive recording.th6` | A copy of the recording archive with all runs. |
 | HTML | `backmux manager export NAME html recording.html RUN` | A standalone page with a player for one run. |
 | MP4 | `backmux manager export NAME video recording.mp4 RUN` | A video of one run. Requires FFmpeg with the `libx264` encoder. |
 
@@ -57,8 +55,8 @@ shape and uses simpler screen effects.
 
 Recorded screens keep their grid. In primary terminal history, a full-width
 scroll from the first row with mouse reporting off fits the columns to the
-display width. Click the grid and scroll up to read earlier rows. Alternate
-screens and programs with mouse reporting keep the entire grid visible.
+display width. Click the grid and scroll up to read earlier rows. Fixed application
+screens keep the entire grid visible.
 
 Logical lines
 reflow as the window or font size changes. In Settings choose 8 to 128 px

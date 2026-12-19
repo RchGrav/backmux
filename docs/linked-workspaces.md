@@ -256,8 +256,8 @@ Step 3 (linking machines) is partly built:
   its live screen, and the Record Manager says "Reading the recording from
   MACHINE." A process with no recording there, such as a service, gets "No
   recording of it on MACHINE." The copy is in
-  `<store>/links/cache/MACHINE/ID.thst` and `ID.th5`, with the ranges
-  copied in `ID.thst.have` and `ID.th5.have`; it is used while the file's
+  `<store>/links/cache/MACHINE/ID.runs` and `ID.th6`, with the ranges
+  copied in `ID.runs.have` and `ID.th6.have`; it is used while the file's
   inode there is the same. A commit is waited for up to 2 seconds, and
   playback looks at the recording again every 2 seconds, not every 500 ms.
   Export is not offered on another machine's rows.
@@ -619,12 +619,12 @@ when they are built.
 1. Playing another machine's recording, and the scrollback of its
    processes, read the record's files through `backmux remote serve`: it
    answers the size of a file and a range of its bytes. The files are
-   `<ID>.thst`, `<ID>.th5`, `<ID>.th5.tail`, and `<ID>.th5.closing`.
+   `<ID>.runs`, `<ID>.th6`, `<ID>.th6.tail`, and `<ID>.th6.closing`.
 2. This machine stores a copy of the bytes it read. Bytes before the
-   committed end of `.thst`, and before the end of the closed chunks of
-   `.th5`, never change, and are copied. The rest is read again each time.
+   committed end of `.runs`, and before the end of the closed chunks of
+   `.th6`, never change, and are copied. The rest is read again each time.
 3. Playback, scrollback, and Ctrl-Space , read only what they show.
-4. libth's player gets read callbacks, as the `.thst` reader already has
+4. The player and the run directory reader use read callbacks
    (`src/console/mux_th.c`). A remote reader waits longer for a commit than
    `MUX_TH_COMMIT_WAIT_MS`.
 5. **(filled in)** The copy of a recording stays while its machine lists

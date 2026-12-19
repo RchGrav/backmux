@@ -1,21 +1,21 @@
 # tests/test_record.sh - the screen recording the broker writes for every
-# terminal (src/console/record.c): <id>.thst beside the log, in libth's
+# terminal (src/console/record.c): <id>.runs beside the log, in libth's
 # format. Sourced by test_backmux.sh, which registers these with run_test.
 # Why a file of its own: the 500-line rule (AGENTS.md) - new tests go in
 # files by area.
 #
-# The recordings are read back with crates/libth/examples/thst_text.rs
+# The recordings are read back with crates/libth/examples/th6_text.rs
 # (make builds it for the suite), which prints the screen an archive holds at
 # a moment, or the first moment the screen shows a text.
 
-THST_TEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/release/examples/thst_text"
+TH6_TEXT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/target/release/examples/th6_text"
 
 # recording_of NAME: the path of NAME's recording.
 recording_of() {
   local file
   file=$("$BACKMUX_TEST_BIN" info --json "$1" | python3 -c '
 import json, pathlib, sys
-print(pathlib.Path(json.load(sys.stdin)["log_path"]).with_suffix(".thst"))') || return 1
+print(pathlib.Path(json.load(sys.stdin)["log_path"]).with_suffix(".runs"))') || return 1
   [ -f "$file" ] && printf '%s\n' "$file"
 }
 
@@ -25,20 +25,20 @@ wait_ms() { "$BACKMUX_TEST_BIN" wait "$1" --match 'NO-SUCH-TEXT-ON-SCREEN' --tim
 # A terminal is recorded from its start, with nothing asked for: the
 # recording holds each moment as it was, and its end is the live screen.
 test_terminal_is_recorded() {
-  [ -x "$THST_TEXT" ] || { echo "thst_text is not built (make test builds it)" >&2; return 1; }
+  [ -x "$TH6_TEXT" ] || { echo "th6_text is not built (make test builds it)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --size 60 10 --name rec -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send rec "printf 'first-line\\n\\nblank-tail\\n'" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait rec --regex '^first-line$' --timeout 5000 >/dev/null || return 1
   wait_ms rec 2300
   "$BACKMUX_TEST_BIN" send rec 'echo second-line' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait rec --regex '^second-line$' --timeout 5000 >/dev/null || return 1
-  wait_ms rec 3500 # a second is written two seconds after it ends
+  wait_ms rec 3500 # include a pause before checking playback
   local f
   f=$(recording_of rec)
   [ -s "$f" ] || { echo "no recording beside the log" >&2; find "$HOME/.local/state/backmux" >&2; return 1; }
   # the end of the recording is the screen as it is: the shell's lines, laid
   # out at its size
-  "$THST_TEXT" "$f" --size 60x10 >"$TEST_ROOT/rec.end" || return 1
+  "$TH6_TEXT" "$f" --size 60x10 >"$TEST_ROOT/rec.end" || return 1
   "$BACKMUX_TEST_BIN" screenshot rec >"$TEST_ROOT/rec.live" || return 1
   grep -qx 'second-line' "$TEST_ROOT/rec.end" || { echo "the recording does not end on the live screen" >&2; cat "$TEST_ROOT/rec.end" >&2; return 1; }
   python3 - "$TEST_ROOT/rec.end" <<'PY' || return 1
@@ -52,10 +52,10 @@ PY
   # each moment as it was: the second line appears over two seconds after
   # the first, and just before it the screen has the first line only
   local a b
-  a=$("$THST_TEXT" "$f" --size 60x10 --when first-line) || { echo "first-line is never on the recorded screen" >&2; return 1; }
-  b=$("$THST_TEXT" "$f" --size 60x10 --when second-line) || { echo "second-line is never on the recorded screen" >&2; return 1; }
+  a=$("$TH6_TEXT" "$f" --size 60x10 --when first-line) || { echo "first-line is never on the recorded screen" >&2; return 1; }
+  b=$("$TH6_TEXT" "$f" --size 60x10 --when second-line) || { echo "second-line is never on the recorded screen" >&2; return 1; }
   awk -v a="$a" -v b="$b" 'BEGIN { exit !(b - a >= 2.0) }' || { echo "second-line at $b s is not 2 s after first-line at $a s" >&2; return 1; }
-  "$THST_TEXT" "$f" "$(awk -v b="$b" 'BEGIN { print b - 0.3 }')" --size 60x10 >"$TEST_ROOT/rec.mid" || return 1
+  "$TH6_TEXT" "$f" "$(awk -v b="$b" 'BEGIN { print b - 0.3 }')" --size 60x10 >"$TEST_ROOT/rec.mid" || return 1
   grep -qx 'first-line' "$TEST_ROOT/rec.mid" || { echo "the moment before lacks the first line" >&2; cat "$TEST_ROOT/rec.mid" >&2; return 1; }
   ! grep -q 'second-line' "$TEST_ROOT/rec.mid" || { echo "the second line is on the screen before it was typed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" end rec >/dev/null 2>&1 || true
@@ -65,7 +65,7 @@ PY
 # screen as screens at its size while it was up, the shell around it as
 # lines, which have no size of their own.
 test_recording_resize_and_full_screen() {
-  [ -x "$THST_TEXT" ] || { echo "thst_text is not built (make test builds it)" >&2; return 1; }
+  [ -x "$TH6_TEXT" ] || { echo "th6_text is not built (make test builds it)" >&2; return 1; }
   "$BACKMUX_TEST_BIN" detach --size 60 10 --name rec2 -- /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send rec2 "printf '\\033[?1049h\\033[HFULL-SCREEN-%s' HERE; sleep 1; printf '\\033[?1049l'; echo back-again" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait rec2 --regex '^back-again$' --timeout 8000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot rec2 >&2; return 1; }
@@ -77,13 +77,13 @@ test_recording_resize_and_full_screen() {
   # ending the terminal closes the recording: all of it is readable at once
   "$BACKMUX_TEST_BIN" end rec2 >/dev/null 2>&1 || return 1
   "$BACKMUX_TEST_BIN" wait rec2 --exit --timeout 8000 >/dev/null 2>&1 || true
-  # the shell is recorded as lines: the end is text, before and after both
-  "$THST_TEXT" "$f" --size 72x12 >"$TEST_ROOT/rec2.end" || return 1
-  head -1 "$TEST_ROOT/rec2.end" | grep -q '^# 72x12 lines ' || { echo "the recording does not end in the shell's lines" >&2; head -1 "$TEST_ROOT/rec2.end" >&2; return 1; }
+  # Leaving the alternate buffer restores the primary screen.
+  "$TH6_TEXT" "$f" --size 72x12 >"$TEST_ROOT/rec2.end" || return 1
+  head -1 "$TEST_ROOT/rec2.end" | grep -q '^# 72x12 buffer 0 ' || { echo "the recording does not end on the shell's primary screen" >&2; head -1 "$TEST_ROOT/rec2.end" >&2; return 1; }
   grep -qx 'back-again' "$TEST_ROOT/rec2.end" && grep -qx 'after-resize' "$TEST_ROOT/rec2.end" || { echo "the lines around the full-screen program are not in the recording" >&2; cat "$TEST_ROOT/rec2.end" >&2; return 1; }
   local t
-  t=$("$THST_TEXT" "$f" --when FULL-SCREEN-HERE) || { echo "the full-screen moment is not in the recording" >&2; return 1; }
-  [[ "$("$THST_TEXT" "$f" "$t")" == '# 60x10 buffer 1 '* ]] || { echo "the full-screen moment is not 60x10 on the alternate screen" >&2; "$THST_TEXT" "$f" "$t" | head -1 >&2; return 1; }
+  t=$("$TH6_TEXT" "$f" --when FULL-SCREEN-HERE) || { echo "the full-screen moment is not in the recording" >&2; return 1; }
+  [[ "$("$TH6_TEXT" "$f" "$t")" == '# 60x10 buffer 1 '* ]] || { echo "the full-screen moment is not 60x10 on the alternate screen" >&2; "$TH6_TEXT" "$f" "$t" | head -1 >&2; return 1; }
 
   "$BACKMUX_TEST_BIN" detach --name synchronized -- /bin/sh -c '
     printf "\033[?1049h\033[HFRAME-BEFORE"
@@ -96,9 +96,9 @@ test_recording_resize_and_full_screen() {
   ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait synchronized --timeout 5000 >/dev/null || return 1
   f=$(recording_of synchronized)
-  "$THST_TEXT" "$f" --when FRAME-BEFORE >/dev/null || return 1
-  "$THST_TEXT" "$f" --when FRAME-AFTER >/dev/null || return 1
-  if "$THST_TEXT" "$f" --when FRAME-HIDDEN >/dev/null; then
+  "$TH6_TEXT" "$f" --when FRAME-BEFORE >/dev/null || return 1
+  "$TH6_TEXT" "$f" --when FRAME-AFTER >/dev/null || return 1
+  if "$TH6_TEXT" "$f" --when FRAME-HIDDEN >/dev/null; then
     echo "playback displayed a partially synchronized update" >&2
     return 1
   fi
@@ -110,12 +110,12 @@ test_recording_resize_and_full_screen() {
   ' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait primary --timeout 5000 >/dev/null || return 1
   f=$(recording_of primary)
-  t=$("$THST_TEXT" "$f" --when PRIMARY-FRAME) || return 1
-  "$THST_TEXT" "$f" "$t" >"$TEST_ROOT/primary.frame" || return 1
+  t=$("$TH6_TEXT" "$f" --when PRIMARY-FRAME) || return 1
+  "$TH6_TEXT" "$f" "$t" >"$TEST_ROOT/primary.frame" || return 1
   head -1 "$TEST_ROOT/primary.frame" | grep -q '^# 60x10 buffer 0 ' || return 1
   grep -qx PRIMARY-FRAME "$TEST_ROOT/primary.frame" || return 1
   if grep -qx earlier-line "$TEST_ROOT/primary.frame"; then return 1; fi
-  "$THST_TEXT" "$f" | grep -qx subsequent-line
+  "$TH6_TEXT" "$f" | grep -qx subsequent-line
 }
 
 # shellcheck source=tests/test_record_exports.sh
@@ -179,45 +179,41 @@ test_manager_service_and_home() {
   fi
 }
 
-# Verify idle markers, blink phases, and explicit cursor hiding in playback.
+# Verify idle storage, blink phases, and explicit cursor hiding in playback.
 test_idle_recording_markers_and_cursor() {
-  BACKMUX_TEST_RECORD_IDLE_SECONDS=5 "$BACKMUX_TEST_BIN" detach --size 96 22 --name idle-lines -- /bin/sh -c '
+  "$BACKMUX_TEST_BIN" detach --size 96 22 --name idle-lines -- /bin/sh -c '
     printf "idle line"; sleep 1.5; printf "\033[?25l"; exec sleep 40
   ' >/dev/null || return 1
-  BACKMUX_TEST_RECORD_IDLE_SECONDS=5 "$BACKMUX_TEST_BIN" detach --size 96 22 --name idle-screen -- /bin/sh -c '
+  "$BACKMUX_TEST_BIN" detach --size 96 22 --name idle-screen -- /bin/sh -c '
     printf "\033[?1049h\033[Hidle screen\033[5;7H\033[5 q\033[?25h"; exec sleep 40
   ' >/dev/null || return 1
   local logical spatial
   logical=$(recording_of idle-lines)
   spatial=$(recording_of idle-screen)
-  python3 - "$THST_TEXT" "$logical" "$spatial" <<'PY' || return 1
-import pathlib, re, struct, subprocess, sys, time
+  "$BACKMUX_TEST_BIN" wait idle-screen --match 'idle screen' --timeout 5000 || return 1
+  "$BACKMUX_TEST_BIN" wait idle-lines --match 'idle line' --timeout 5000 || return 1
+  wait_ms idle-lines 2000 # let the test program hide the cursor
+  python3 - "$TH6_TEXT" "$logical" "$spatial" <<'CHECK' || return 1
+import pathlib, subprocess, sys, time
 
-reader, logical, spatial = sys.argv[1:]
-def snapshot(path, *position):
-    return subprocess.check_output([reader, path, *position], text=True).splitlines()
+reader, *paths = sys.argv[1:]
+def snapshot():
+    result = {}
+    for path, label in zip(paths, ('idle line', 'idle screen')):
+        rows = subprocess.check_output([reader, path], text=True).splitlines()
+        assert label in rows[1:], (label, rows)
+        archive = pathlib.Path(path)
+        for f in archive.parent.glob(archive.stem + '.*'):
+            st = f.stat()
+            result[f] = (st.st_size, st.st_mtime_ns)
+        assert archive in result and archive.with_suffix('.th6') in result
+    return result
 
-def length(rows):
-    return float(re.search(r'length ([0-9.]+)s', rows[0])[1])
-
-deadline = time.monotonic() + 20
-while min(length(snapshot(path)) for path in (logical, spatial)) < 10:
-    assert time.monotonic() < deadline, 'Both idle recordings must publish two markers'
-    time.sleep(0.15)
-
-for path, label, anchors in ((logical, 'idle line', 0), (spatial, 'idle screen', 1)):
-    data = pathlib.Path(path).read_bytes()
-    offset, count = 32, 0
-    while offset < len(data):
-        magic, kind, _, _, size = struct.unpack_from('<4sHHQQ', data, offset)
-        assert magic == b'THR1'
-        offset += 32
-        count += kind == 2 and struct.unpack_from('<H', data, offset)[0] == 1
-        offset += size + (32 if kind == 7 else 0)
-    assert count == anchors, (label, count, anchors)
-    first, second = (snapshot(path, t)[1:] for t in ('2', '7'))
-    assert first == second and label in first, (label, first, second)
-PY
+before = snapshot()
+time.sleep(10.5) # span two former marker intervals and 168 beats
+after = snapshot()
+assert before == after, (before, after)
+CHECK
 
   played_cursor idle-view idle-screen blink || return 1
   played_cursor idle-line-view idle-lines hide || return 1
@@ -231,7 +227,7 @@ test_playback_of_a_pane() {
   "$BACKMUX_TEST_BIN" send pb 'trap "echo UNEXPECTED-RESIZE" WINCH' -k Enter || return 1
   "$BACKMUX_TEST_BIN" send pb 'for i in 1 2 3 4 5 6 7 8; do echo "tick $i"; sleep 0.5; done; echo LOOP"-"OVER' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait pb --regex '^LOOP-OVER$' --timeout 15000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot pb >&2; return 1; }
-  wait_ms pb 3500 # a second is written two seconds after it ends
+  wait_ms pb 3500 # include a pause before checking playback
   start_term pbterm pb 90 20 || return 1
   "$BACKMUX_TEST_BIN" send pbterm -k C-Space -k ',' && "$BACKMUX_TEST_BIN" wait pbterm --match 'Esc Live' --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait pbterm --match 'PAUSED' --timeout 5000 >/dev/null || return 1
@@ -443,15 +439,25 @@ test_scroll_focus() {
 test_compact_edits() {
   local b="$BACKMUX_TEST_BIN" f
   "$b" detach --name edits --size 80 10 -- python3 -c '
-import os
+import os, tty
+tty.setcbreak(0)
 os.write(1, ("abcdef界-end\rX\033[3G\033[2PZ\r\n"
              "0123456789\033[5G\033[Kabc\r\n"
              "Abcd\033[2G\u0301\r\n"
-             "same\r\033[31ms\033[0m\033[3GQ").encode())' >/dev/null || return 1
+             "ABC界Z\033[6G\u0301\r\n"
+             "same\r\033[31ms\033[0m\033[3GQ\r\n"
+             "Split\033[2G").encode())
+os.read(0,1)
+os.write(1,"\u0301".encode())
+os.read(0,1)' >/dev/null || return 1
+  "$b" wait edits --match Split --timeout 5000 || return 1
+  "$b" send edits x || return 1
+  "$b" wait edits --match 'Śplit' --timeout 5000 || return 1
+  "$b" send edits x || return 1
   "$b" wait edits --exit --timeout 5000 >/dev/null || return 1
   f=$(recording_of edits) || return 1
-  "$THST_TEXT" "$f" --size 80x10 >"$TEST_ROOT/edits.out" || return 1
-  for text in 'XbZf界-end' '0123abc' 'Ábcd' 'saQe'; do
+  "$TH6_TEXT" "$f" --size 80x10 >"$TEST_ROOT/edits.out" || return 1
+  for text in 'XbZf界-end' '0123abc' 'Ábcd' 'ABC界́Z' 'saQe' 'Śplit'; do
     grep -Fxq "$text" "$TEST_ROOT/edits.out" || { cat "$TEST_ROOT/edits.out"; return 1; }
   done
 }
@@ -479,7 +485,7 @@ test_colored_prompt_reflow() {
   "$b" send prompt -k C-d || return 1
   "$b" wait prompt --exit --timeout 5000 >/dev/null || return 1
   archive=$(recording_of prompt) || return 1
-  "$THST_TEXT" "$archive" --size 47x24 >"$TEST_ROOT/last-frame" || return 1
+  "$TH6_TEXT" "$archive" --size 47x24 >"$TEST_ROOT/last-frame" || return 1
   grep -v '^$' "$TEST_ROOT/last-frame" | tail -n +2 >"$TEST_ROOT/actual" || return 1
   printf '%s\nexit\n' "$before" | diff -u - "$TEST_ROOT/actual" || return 1
   "$b" end view >/dev/null 2>&1 || true

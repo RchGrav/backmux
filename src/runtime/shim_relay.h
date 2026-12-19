@@ -15,13 +15,13 @@ struct th_rec_rx;
 /* The spool log applied here, record by record, in order. */
 struct shim_apply {
     int out;                     /* the terminal: what the process printed goes here */
-    char thst[BACKMUX_PATH_MAX]; /* the archive, NAME.thst: the recorder's calls are replayed on it */
-    int thst_fd;
+    char run_file[BACKMUX_PATH_MAX]; /* the archive, NAME.runs: the recorder's calls are replayed on it */
+    int run_file_fd;
     struct th_writer *w;
     struct th_calls *calls;
     unsigned char *held; /* call-log bytes of a frame not yet whole */
     size_t held_len, held_cap;
-    char th5[BACKMUX_PATH_MAX]; /* the screens, NAME.th5: put together from the spooled chunks */
+    char th6[BACKMUX_PATH_MAX]; /* the screens, NAME.th6: put together from the spooled chunks */
     struct th_rec_rx *rx;
     unsigned char *rec; /* a record not yet whole */
     size_t rec_len, rec_cap;

@@ -29,13 +29,13 @@ trap cleanup EXIT
 
 "$BM" config set wizard skipped >/dev/null
 
-# Helper: extract the primary .th5 file for a named process record.
-copy_proc_th5() {
+# Helper: extract the primary .th6 file for a named process record.
+copy_proc_th6() {
   local name="$1" dest="$2" id src
   id=$("$BM" info "$name" | awk '/^id:/ {print $2; exit}')
-  src="$XDG_STATE_HOME/backmux/$id.th5"
+  src="$XDG_STATE_HOME/backmux/$id.th6"
   if [ ! -s "$src" ]; then
-    echo "build_presentation: missing .th5 for $name ($src)" >&2
+    echo "build_presentation: missing .th6 for $name ($src)" >&2
     exit 1
   fi
   cp "$src" "$dest"
@@ -55,7 +55,7 @@ echo "[1/6] Recording Scene 1: Opening ANSI Backmux + verified bullets (80x26)..
 "$BM" detach --size 80 26 --name s1_opening -- \
   python3 "$OUT_DIR/scenes_opening_editor.py" opening >/dev/null
 wait_exit_ok s1_opening 20000
-copy_proc_th5 s1_opening "$TMP/clips/scene1_opening.th5"
+copy_proc_th6 s1_opening "$TMP/clips/scene1_opening.th6"
 
 echo "[2/6] Recording Scene 2: Split pane nano + live output + CRT-on FX + Record Manager editor (116x32)..."
 "$BM" config set fx on >/dev/null
@@ -63,7 +63,7 @@ echo "[2/6] Recording Scene 2: Split pane nano + live output + CRT-on FX + Recor
   sh -c 'echo "APP-DEMO-LIVE: ready for editor inspection"; exec cat' >/dev/null
 "$BM" wait app_demo --match "APP-DEMO-LIVE" --timeout 5000 >/dev/null
 
-rm -f "$XDG_STATE_HOME"/backmux/compositor-*.th5
+rm -f "$XDG_STATE_HOME"/backmux/compositor-*.th6
 "$BM" detach --size 116 32 --name s2_mux -- "$BM" shell /bin/sh >/dev/null
 "$BM" wait s2_mux --match "Records" --timeout 8000 >/dev/null
 # Cycle GUI -> full (with FX) so native crt-on pane attach is captured.
@@ -119,27 +119,27 @@ sleep 0.25
 "$BM" wait s2_mux --exit --timeout 5000 >/dev/null 2>&1 || true
 "$BM" config set fx off >/dev/null
 
-S2_TH5="$(ls -t "$XDG_STATE_HOME"/backmux/compositor-*.th5 | head -n1)"
-cp "$S2_TH5" "$TMP/clips/scene2_write_run.th5"
-rm -f "$XDG_STATE_HOME"/backmux/compositor-*.th5
+S2_TH6="$(ls -t "$XDG_STATE_HOME"/backmux/compositor-*.th6 | head -n1)"
+cp "$S2_TH6" "$TMP/clips/scene2_write_run.th6"
+rm -f "$XDG_STATE_HOME"/backmux/compositor-*.th6
 
 echo "[3/6] Recording Scene 3: Agentic workflows, ACP & MCP orchestration (116x32)..."
 "$BM" detach --size 116 32 --name s3_agents -- \
   python3 "$OUT_DIR/scenes_agent_script.py" scene3 >/dev/null
 wait_exit_ok s3_agents 40000
-copy_proc_th5 s3_agents "$TMP/clips/scene3_agents.th5"
+copy_proc_th6 s3_agents "$TMP/clips/scene3_agents.th6"
 
 echo "[4/6] Recording Scene 4: Scripting & programmatic MCP automation (116x32)..."
 "$BM" detach --size 116 32 --name s4_scripting -- \
   python3 "$OUT_DIR/scenes_agent_script.py" scene4 >/dev/null
 wait_exit_ok s4_scripting 40000
-copy_proc_th5 s4_scripting "$TMP/clips/scene4_scripting.th5"
+copy_proc_th6 s4_scripting "$TMP/clips/scene4_scripting.th6"
 
 echo "[5/6] Recording Scene 5: Remote systems via local loopback peer (80x26)..."
 "$BM" detach --size 80 26 --name s5_remote -- \
   python3 "$OUT_DIR/scenes_agent_script.py" scene5 >/dev/null
 wait_exit_ok s5_remote 40000
-copy_proc_th5 s5_remote "$TMP/clips/scene5_remote.th5"
+copy_proc_th6 s5_remote "$TMP/clips/scene5_remote.th6"
 
 echo "[6/6] Recording Scene 6: Record Manager Clip Selection, HTML Chapters & Save Export (132x30, ultrawide 21:9)..."
 # Create a compact finished recording for Record Manager to export interactively.
@@ -147,7 +147,7 @@ echo "[6/6] Recording Scene 6: Record Manager Clip Selection, HTML Chapters & Sa
   sh -c 'for i in 1 2 3 4; do printf "[EVENT %02d] format6_frame ready status=verified\n" "$i"; sleep 0.1; done' >/dev/null
 wait_exit_ok clip_sample 10000
 
-rm -f "$XDG_STATE_HOME"/backmux/compositor-*.th5
+rm -f "$XDG_STATE_HOME"/backmux/compositor-*.th6
 "$BM" detach --size 132 30 --name s6_mux -- "$BM" shell /bin/sh >/dev/null
 "$BM" wait s6_mux --match "Records" --timeout 8000 >/dev/null
 "$BM" send s6_mux -k C-Space R
@@ -201,8 +201,8 @@ sleep 0.25
 "$BM" end s6_mux >/dev/null 2>&1 || true
 "$BM" wait s6_mux --exit --timeout 5000 >/dev/null 2>&1 || true
 
-S6_TH5="$(ls -t "$XDG_STATE_HOME"/backmux/compositor-*.th5 | head -n1)"
-cp "$S6_TH5" "$TMP/clips/scene6_recording.th5"
+S6_TH6="$(ls -t "$XDG_STATE_HOME"/backmux/compositor-*.th6 | head -n1)"
+cp "$S6_TH6" "$TMP/clips/scene6_recording.th6"
 
 echo "[Export] Probing segmented chapter headers and generating aligned presentation.json..."
 cat > "$TMP/pres_init.json" <<'JSON'
@@ -221,12 +221,12 @@ rm -f "$TMP/probe.html"
 "$BM" manager export s1_opening html "$TMP/probe.html" \
   --views all --no-crt --no-autoplay --controls all \
   --presentation "$TMP/pres_init.json" \
-  --screen "$TMP/clips/scene1_opening.th5" "1. Backmux Platform" \
-  --screen "$TMP/clips/scene2_write_run.th5" "2. Write, Run & Editor Pages" \
-  --screen "$TMP/clips/scene3_agents.th5" "3. Agents, ACP & MCP" \
-  --screen "$TMP/clips/scene4_scripting.th5" "4. Scripting & Automation" \
-  --screen "$TMP/clips/scene5_remote.th5" "5. Remote Systems" \
-  --screen "$TMP/clips/scene6_recording.th5" "6. Recording & Offline Export" >/dev/null
+  --screen "$TMP/clips/scene1_opening.th6" "1. Backmux Platform" \
+  --screen "$TMP/clips/scene2_write_run.th6" "2. Write, Run & Editor Pages" \
+  --screen "$TMP/clips/scene3_agents.th6" "3. Agents, ACP & MCP" \
+  --screen "$TMP/clips/scene4_scripting.th6" "4. Scripting & Automation" \
+  --screen "$TMP/clips/scene5_remote.th6" "5. Remote Systems" \
+  --screen "$TMP/clips/scene6_recording.th6" "6. Recording & Offline Export" >/dev/null
 
 # Parse segmented <script type="application/json" data-th-head data-th-seg="i"> headers
 # matching crates/libth/web/timeline.js:3-10, and offset all cues by the 2.0s CRT warm-up.
@@ -302,12 +302,12 @@ rm -f "$OUT_DIR/backmux-presentation.html"
 "$BM" manager export s1_opening html "$OUT_DIR/backmux-presentation.html" \
   --views all --no-crt --no-autoplay --controls all \
   --presentation "$OUT_DIR/presentation.json" \
-  --screen "$TMP/clips/scene1_opening.th5" "1. Backmux Platform" \
-  --screen "$TMP/clips/scene2_write_run.th5" "2. Write, Run & Editor Pages" \
-  --screen "$TMP/clips/scene3_agents.th5" "3. Agents, ACP & MCP" \
-  --screen "$TMP/clips/scene4_scripting.th5" "4. Scripting & Automation" \
-  --screen "$TMP/clips/scene5_remote.th5" "5. Remote Systems" \
-  --screen "$TMP/clips/scene6_recording.th5" "6. Recording & Offline Export"
+  --screen "$TMP/clips/scene1_opening.th6" "1. Backmux Platform" \
+  --screen "$TMP/clips/scene2_write_run.th6" "2. Write, Run & Editor Pages" \
+  --screen "$TMP/clips/scene3_agents.th6" "3. Agents, ACP & MCP" \
+  --screen "$TMP/clips/scene4_scripting.th6" "4. Scripting & Automation" \
+  --screen "$TMP/clips/scene5_remote.th6" "5. Remote Systems" \
+  --screen "$TMP/clips/scene6_recording.th6" "6. Recording & Offline Export"
 
 ls -lh "$OUT_DIR/backmux-presentation.html" "$OUT_DIR/presentation.json"
 echo "build_presentation: OK"

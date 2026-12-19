@@ -101,8 +101,8 @@ int backmux_history_write(const struct backmux_store *store, const char *id, con
 int backmux_history_retain_name(const struct backmux_store *store, const struct backmux_run_record *r);
 bool backmux_media_exists(const struct backmux_store *store, const char *id, const char *suffix);
 struct backmux_coverage {
-    bool log_gap, line_gap, screen_gap;
-    uint64_t log_end, line_ns, screen_ns;
+    bool log_gap, run_gap, screen_gap;
+    uint64_t log_end, run_ns, screen_ns;
 };
 struct backmux_coverage backmux_coverage_read(const struct backmux_store *store, const char *id);
 void backmux_coverage_print(FILE *out, const struct backmux_coverage *c);

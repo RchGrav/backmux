@@ -130,16 +130,16 @@ def exercise():
     bm("wait", "side", "--timeout", "5000")
     bm("manager", "export", "side", "html", output / "side.html", "--no-crt")
     play("regions", "side", width=80)
-    send("regions", "fL0")
-    wait("regions", "L0  Ready")
-    assert bm("screenshot", "regions").splitlines()[:10] == [f"L{i:02d}" for i in range(10)]
-    assert bm("screenshot", "regions").count("L05") == 1
+    send("regions", "fL3")
+    wait("regions", "L3  Ready")
+    assert [s.split() for s in bm("screenshot", "regions").splitlines()[:10]] == [[f"L{i}",f"R{i}"] for i in range(30,40)]
+    assert bm("screenshot", "regions").count("L35") == 1
     send("regions", "-k", "Escape")
     wait("regions", "PAUSED")
     send("regions", "-k", "End")
     wait("regions", "R30")
     send("regions", "--mouse", "click,53,12,3")
-    wait("regions", "No region  Ctrl-F whole recording")
+    wait("regions", "History")
     send("regions", "-k", "C-h")
     wait("regions", "Search controls")
     send("regions", "-k", "C-h", "-k", "C-f")
@@ -148,16 +148,16 @@ def exercise():
     wait("regions", "PAUSED")
     send("regions", "--mouse", "click,4,5,3")
     wait("regions", "History")
-    send("regions", "L05")
-    wait("regions", "L05  Ready")
-    for token in ("LEFT", "RIGHT", "L05", "R30", "R39", "DONE"):
+    send("regions", "L35")
+    wait("regions", "L35  Ready")
+    for token in ("L35", "R35"):
         assert token in bm("screenshot", "regions"), token
     capture("regions", "native-region")
     send("regions", "--enter")
     wait("regions", "PAUSED")
-    wait("regions", "L14")
+    wait("regions", "L39")
     send("regions", "f")
-    wait("regions", "History L05")
+    wait("regions", "History L35")
     send("regions", "-k", "C-h")
     wait("regions", "Search controls")
     capture("regions", "help80")
@@ -225,4 +225,8 @@ try:
 finally:
     for name in ("following", "logterm", "outer", "live", "regions", "side", "player", "audit"):
         subprocess.run([binary, "end", name], env=env, capture_output=True, timeout=10)
+        # A broker can still be sealing its last beat when the end request
+        # returns. Wait for the exit event before removing the temporary store.
+        subprocess.run([binary, "wait", name, "--exit", "--timeout", "5000"],
+                       env=env, capture_output=True, timeout=10)
     home.cleanup()

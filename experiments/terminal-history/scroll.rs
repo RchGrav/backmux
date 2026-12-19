@@ -1,4 +1,4 @@
-//! Synthetic terminal rows. Compare Format 6 motion inference with a trial
+//! Synthetic terminal rows. Check ordered Format 6 writes against a trial
 //! that tests shifts in an unwrapped glyph sequence and repairs attributes.
 use th::rec::{
     chunk::{pack, Chunk},
@@ -96,17 +96,12 @@ fn measure(name: &str, before: &[Cell], after: &[Cell], batch: usize) {
     let start = rec.tail().unwrap().body.len();
     draw(&mut rec, after, cols, BEAT_NS, batch);
     let bytes = rec.tail().unwrap().body.len() - start;
-    let regions: Vec<_> = rec
-        .motion_inferred_scrolls()
-        .iter()
-        .filter(|r| r.time_ns == BEAT_NS)
-        .map(|r| (r.top, r.bottom, r.left, r.right, r.k))
-        .collect();
     print!("{name}: {bytes} B update, ");
     let chunk = seal(&mut rec);
     compare(&chunk, 1, after);
     compare(&chunk, 0, before);
-    println!(", inferred {regions:?}");
+    assert!(chunk.scrolls().is_empty(), "redraw invented scrollback");
+    println!(", no displacement");
 }
 
 // The input band is known here. The sample rejects most offsets cheaply.
@@ -173,8 +168,8 @@ fn decode(old: &[Cell], bytes: &[u8]) -> Vec<Cell> {
     let k = u16::from_le_bytes(bytes[..2].try_into().unwrap()) as usize;
     let mut next = old[k..].to_vec();
     next.extend(bytes[2..2 + k].iter().map(|&glyph| Cell { glyph, attr: 0 }));
-    let runs = bytes[2 + k..].chunks_exact(5);
-    assert!(runs.remainder().is_empty());
+    let (runs, tail) = bytes[2 + k..].as_chunks::<5>();
+    assert!(tail.is_empty());
     for run in runs {
         let start = u16::from_le_bytes([run[0], run[1]]) as usize;
         let len = u16::from_le_bytes([run[2], run[3]]) as usize;
@@ -337,15 +332,15 @@ pub fn capture_wraps(out: &std::path::Path) -> usize {
     gaps
 }
 
-// Let the direct writer keep arrival order. Analyze the completed beat
-// independently, without substituting a scroll for the ordered writes.
+// Verify the one-row shift independently of the writer. It must record
+// each mutation in arrival order, never infer a scroll from the image.
 fn ordered(
     before: &[Cell],
     after: &[Cell],
     batch: usize,
     xor_reference: &mut Option<Vec<u8>>,
 ) -> Vec<(usize, (u16, u16))> {
-    use th::rec::motion_rect::find_all_scrolls;
+    assert_eq!(shift(before, after, &[false; HEIGHT - 1]), Some(WIDTH));
     let mut rec = Recorder::new(HEIGHT as u16, WIDTH as u16, 0);
     draw(&mut rec, before, WIDTH, 1, HEIGHT);
     let old = rec.frame().clone();
@@ -409,29 +404,6 @@ fn ordered(
         );
         super::sizes("XOR bottom-up moves excluding beat marker", suffix.to_vec());
     }
-    let new = rec.frame();
-    let rows: Vec<_> = (0..HEIGHT)
-        .map(|r| {
-            let indices = r * WIDTH..(r + 1) * WIDTH;
-            indices
-                .clone()
-                .any(|i| old.screens[0].cell(i) != new.screens[0].cell(i))
-                .then(|| indices.map(|i| new.screens[0].cell(i)).collect())
-        })
-        .collect();
-    let dirty: Vec<_> = rows.iter().map(Option::is_some).collect();
-    let regions = find_all_scrolls(
-        &old.screens[0],
-        old.rows,
-        old.cols,
-        rec.glyphs(),
-        &rows,
-        &dirty,
-    );
-    let [r] = &regions[..] else {
-        panic!("unexpected regions {regions:?}")
-    };
-    assert_eq!((r.top, r.bottom, r.left, r.right, r.k), (0, 15, 0, 31, 1));
     print!("Ordered batch size {batch}: {bytes} B update, ");
     let chunk = seal(&mut rec);
     compare(&chunk, 0, before);
@@ -446,7 +418,7 @@ fn ordered(
             .seek_part(1, part as f64 / 2048.0, None, None)
             .unwrap();
         let mut updates = 0;
-        for i in 0..N {
+        for (i, expected_cell) in after.iter().enumerate() {
             let cell = f.screens[0].cell(i);
             if cell == prior.screens[0].cell(i) {
                 continue;
@@ -454,9 +426,9 @@ fn ordered(
             assert_eq!(changed[seen], i);
             assert_eq!(
                 chunk.glyphs().text(cell[L_GLYPH]).unwrap(),
-                [after[i].glyph]
+                [expected_cell.glyph]
             );
-            assert_eq!(cell[L_ATTR], u32::from(after[i].attr));
+            assert_eq!(cell[L_ATTR], u32::from(expected_cell.attr));
             assert_eq!(f.cursor, ((i / WIDTH) as u16, (i % WIDTH + 1) as u16));
             seen += 1;
             updates += 1;
@@ -466,6 +438,6 @@ fn ordered(
         prior = f;
     }
     assert_eq!(seen, changed.len());
-    println!(", {seen} ordered mutations, one inferred region in memory");
+    println!(", {seen} ordered mutations, no inferred scrollback");
     timeline
 }

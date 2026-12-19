@@ -1,4 +1,4 @@
-"""Checks an exported HTML recording: its colours, its chunks and lines,
+"""Checks an exported HTML recording: its colours, its beat chunks,
 and, when node is installed, the screen its player shows at the end of the
 part it plays (tests/html_screens.py).
 
@@ -21,13 +21,10 @@ assert len(theme) == 774
 assert theme[6 + 2 * 3:6 + 3 * 3] == bytes.fromhex("0dbc79")
 assert theme[6 + 4 * 3:6 + 5 * 3] == bytes.fromhex("2472c8")
 chunks = re.findall(r'<script type="application/octet-stream" data-th-chunk="(\d+)">([^<]*)</script>', html)
-lines = re.findall(r'<script type="application/octet-stream" data-th-lines="(zstd|stored)">([^<]*)</script>', html)
-assert chunks or lines, "the page holds neither screens nor lines"
-assert len(lines) <= 1, "the page holds its lines more than once"
+assert chunks, "the page holds no recording chunks"
+assert ' data-th-lines="' not in html, "the page contains a duplicate line recording"
 for _, data in chunks:
     assert base64.b64decode(data, validate=True)[:4] == b"THK6"
-for _, data in lines:
-    base64.b64decode(data, validate=True)
 
 if len(sys.argv) > 2 and shutil.which("node"):
     tests = Path(__file__).resolve().parent

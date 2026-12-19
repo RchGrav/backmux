@@ -2,11 +2,7 @@
 //! sequence is required even when the child exited inside its first beat.
 use std::path::Path;
 use th::rec::native_player::{NativePlayer, PlayerConfig};
-use th::{
-    io::FileStorage,
-    reader::{Reader, SeekTier},
-    BEAT_NS,
-};
+use th::{io::FileStorage, reader::Reader, BEAT_NS};
 
 pub fn verify(path: &Path, expected: &[u8]) {
     let config = PlayerConfig {
@@ -15,14 +11,13 @@ pub fn verify(path: &Path, expected: &[u8]) {
         ..Default::default()
     };
     let mut player = NativePlayer::open_files(path, None, config).unwrap();
-    let mut reader = Reader::open(FileStorage::new(
-        std::fs::File::open(path.with_extension("thst")).unwrap(),
+    let reader = Reader::open(FileStorage::new(
+        std::fs::File::open(path.with_extension("runs")).unwrap(),
     ))
     .unwrap();
-    let pos = reader
-        .position(reader.committed_through_ns(), SeekTier::Beat)
+    let span = reader
+        .span_at_or_before(reader.committed_through_ns())
         .unwrap();
-    let span = reader.span(pos.span_id).unwrap();
     player.seek_ns(span.start_ns).unwrap();
     let mut seen = Vec::new();
     while player.is_playing() {

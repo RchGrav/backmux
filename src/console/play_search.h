@@ -6,7 +6,8 @@
 struct play_search {
     th_search *worker;
     struct backmux_event_watch watch;
-    bool watching;
+    bool watching, source_changed;
+    char *path;
     th_scope scope;
     th_search_info page;
     th_hit hit;
@@ -17,6 +18,7 @@ struct play_search {
     char query[512], number[24];
     size_t *map;
 };
+void play_search_watch(struct play_search *s);
 void play_search_close(struct play_search *s);
 void play_search_open(struct play_search *s, const char *path, th_scope scope);
 bool play_search_key(struct play_search *s, const unsigned char *key, size_t n);

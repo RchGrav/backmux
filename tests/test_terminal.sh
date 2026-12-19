@@ -411,7 +411,7 @@ test_scrollback_holds_and_playback_buttons() {
   "$BACKMUX_TEST_BIN" send hold 'for i in $(seq 1 60); do echo "held-$i"; done; while :; do echo tick; sleep 0.05; done' -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait hold --regex '^tick$' --timeout 5000 >/dev/null || return 1
   start_term holdterm hold 80 12 || return 1
-  "$BACKMUX_TEST_BIN" send holdterm -k S-PageUp -k Home && "$BACKMUX_TEST_BIN" wait holdterm --regex '^held-1$' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send holdterm -k S-PageUp -k Home && "$BACKMUX_TEST_BIN" wait holdterm --regex '^held-1$' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot holdterm --ruler >&2; return 1; }
   sleep 0.5 # more lines printed: the place shown must not follow them
   out_has '^held-1$' "$BACKMUX_TEST_BIN" screenshot holdterm || { echo "the scrollback moved while the program printed" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send holdterm --text $'\033[<65;5;5M\033[<65;5;5M' || return 1
@@ -454,7 +454,7 @@ test_primary_scrollback_wheel() {
   "$b" send wheel --mouse scroll-up,5,5 || return 1
   "$b" wait wheel --match ROW043 --timeout 3000 || { "$b" screenshot wheel; return 1; }
   "$b" send wheel -k Home || return 1
-  "$b" wait wheel --match ROW000 --timeout 5000 || return 1
+  "$b" wait wheel --match ROW000 --timeout 5000 || { "$b" screenshot wheel; return 1; }
   if out_has PARENT "$b" screenshot wheel; then return 1; fi
   "$b" send wheel -k End -k C-Space -k , || return 1
   "$b" wait wheel --match PAUSED --timeout 5000 || return 1
@@ -479,11 +479,11 @@ test_playback_adjacent_regions() {
   "$b" send sides-view -k End || return 1
   "$b" wait sides-view --regex 'L30 +R30' --timeout 5000 || return 1
   "$b" send sides-view --mouse scroll-up,9,4 || return 1
-  "$b" wait sides-view --regex 'L27 +R30' --timeout 5000 || return 1
+  "$b" wait sides-view --regex 'L30 +R30' --timeout 5000 || return 1
   "$b" send sides-view --mouse scroll-up,35,4 || return 1
-  "$b" wait sides-view --regex 'L27 +R27' --timeout 5000 || return 1
+  "$b" wait sides-view --regex 'L30 +R30' --timeout 5000 || return 1
   "$b" send sides-view --mouse scroll-down,9,4 || return 1
-  "$b" wait sides-view --regex 'L30 +R27' --timeout 5000 || return 1
+  "$b" wait sides-view --regex 'L30 +R30' --timeout 5000 || return 1
   out_has 'LEFT .*RIGHT' "$b" screenshot sides-view || return 1
   "$b" send sides-view q || return 1
   "$b" manager export sides html "$page" --no-autoplay || return 1

@@ -71,31 +71,17 @@ fn project_search_returns_historical_occurrences_across_runs() {
 #[test]
 fn history_offsets_cross_worker_page_boundaries() {
     let (dir, mut host) = project();
-    let mut w = Writer::open(MemStorage::default(), WriterConfig::default()).unwrap();
+    let mut w = new_runs(dir.path());
     w.begin_run(SECOND, TRANSPORT_PTY, b"").unwrap();
-    w.begin_logical_span(SECOND).unwrap();
-    let theme = w.register_theme(&[7; 777]).unwrap();
     let count = 4211;
+    let path = dir.path().join(format!("{ID}.th6"));
+    let mut screen = FileRecorder::create(&path, count as u16, 12, SECOND, 3).unwrap();
     for i in 0..count {
-        let line = w.begin_line(SECOND, 1).unwrap();
-        let glyphs: Vec<_> = format!("case {i:04}")
-            .bytes()
-            .map(|b| Glyph {
-                text: vec![b],
-                width: 1,
-                style: Style::default(),
-            })
-            .collect();
-        let refs: Vec<_> = glyphs.iter().map(Glyph::as_ref).collect();
-        w.edit_line(SECOND, line, 0, 0, &refs, theme, refs.len() as u64)
-            .unwrap();
-        w.keep_line(line).unwrap();
-        w.end_line(SECOND, line, 1).unwrap();
+        write_row(&mut screen, SECOND, i as u16, &format!("case {i:04}"));
     }
-    w.end_span(SECOND + B).unwrap();
+    screen.finish(SECOND + B).unwrap();
     w.end_run(SECOND + B, 1, 0).unwrap();
     w.commit().unwrap();
-    fs::write(dir.path().join(format!("{ID}.thst")), &w.storage().bytes).unwrap();
 
     assert_eq!(
         find(&mut host, "case 0000", 0, 1)["matches"][0]["message"],
@@ -158,20 +144,14 @@ fn a_cancelled_or_expired_recording_search_does_not_return_an_empty_page() {
 #[test]
 fn history_screen_hit_restores_a_row_replaced_in_the_same_beat() {
     use th::rec::{recorder::CellIn, save::FileRecorder};
-    use th::state::State;
     let (dir, mut host) = project();
-    let path = dir.path().join(format!("{ID}.thst"));
+    let path = dir.path().join(format!("{ID}.runs"));
     let end = SECOND + 3 * B;
-    let mut w = Writer::open(MemStorage::default(), WriterConfig::default()).unwrap();
+    let mut w = new_runs(dir.path());
     w.begin_run(SECOND, TRANSPORT_PTY, b"").unwrap();
-    w.begin_spatial_span(SECOND, State::new(20, 4).unwrap())
-        .unwrap();
-    w.advance_time(end).unwrap();
-    w.end_span(end).unwrap();
     w.end_run(end, 1, 0).unwrap();
     w.commit().unwrap();
-    fs::write(&path, &w.storage().bytes).unwrap();
-    let mut screens = FileRecorder::create(&path.with_extension("th5"), 4, 20, SECOND, 12).unwrap();
+    let mut screens = FileRecorder::create(&path.with_extension("th6"), 4, 20, SECOND, 12).unwrap();
     for text in ["earlier", "current"] {
         let cells: Vec<_> = text
             .as_bytes()

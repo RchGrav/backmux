@@ -1,4 +1,4 @@
-/* Reflow recorded lines at pane width, or reconstruct spatial history.
+/* Reflow terminal history at the pane width.
  * Enter: prefix then PgUp, Shift-PgUp, or wheel (Shift if mouse captured).
  * Navigate: PgUp/PgDn, arrows, wheel, Home; End/Esc/q or scroll past end
  * returns to live pane (any other key returns and forwards to program).
@@ -13,136 +13,26 @@ static const struct comp_style ST_THUMB = {0, 249, -1};
  * block is the background and the space above it the thumb. */
 static const struct comp_style ST_THUMB_END = {BACKMUX_ATTR_REVERSE, 249, -1};
 
-/* Where each row of a line starts at the laid-out width. */
-static size_t line_starts(struct mux_scroll *s, uint64_t line, uint64_t **out) {
-    size_t count = 0;
-    *out = NULL;
-    if (th_line_rows(s->r, line, TH_NO_TIME, (uint32_t)s->cols, NULL, 0, &count) != TH_OK || count == 0) return 0;
-    *out = calloc(count, sizeof(**out));
-    if (!*out || th_line_rows(s->r, line, TH_NO_TIME, (uint32_t)s->cols, *out, count, &count) != TH_OK) {
-        free(*out);
-        *out = NULL;
-        return 0;
-    }
-    return count;
-}
-
-/* The start of the row holding glyph g: a place stays put across a change
- * of width as the row its glyph is on. */
-static uint64_t row_of(struct mux_scroll *s, uint64_t line, uint64_t g) {
-    uint64_t *st;
-    size_t n = line_starts(s, line, &st), i = 0;
-    while (i + 1 < n && st[i + 1] <= g) i++;
-    uint64_t at = n ? st[i] : 0;
-    free(st);
-    return at;
-}
-
 /* Reads what the broker has written since, and where the end is now. */
 static bool refresh(struct mux_scroll *s) {
     /* Keep the same history and live boundary for the whole drag. */
     if (s->sp_sel) return true;
-    uint64_t at = 0;
-    if (s->moves.play) (void)mux_th_refresh(&s->src, s->r, &s->moves);
-    else if (!s->r || !mux_th_refresh(&s->src, s->r, NULL)) return false;
-    if (s->r) (void)th_reader_committed_end(s->r, &at);
-
-    /* Interactive PTY screen-mode apps (e.g. Gemini, Claude, Codex, TUIs) keep
-     * scrollback strictly scoped to the active application's spatial history
-     * and never transition into the parent shell's .thst text lines. */
-    {
-        uint64_t first, last;
-        th_seek_result where;
-        struct backmux_screen_modes modes = {0};
-        if (s->pane && s->pane->scr) backmux_screen_modes(s->pane->scr, &modes);
-        if (modes.alt_screen || !s->r ||
-            (th_reader_time_range(s->r, &first, &last) == TH_OK &&
-             th_seek_time(s->r, last, &where) == TH_OK && where.representation == TH_REPR_SPATIAL)) {
-            if (!s->moves.play) return false;
-            uint64_t count = 0;
-            if (th_play_scrollback_count(s->moves.play, &count) == TH_OK) {
-                if (s->spatial && s->spatial_up > 0 && count > s->spatial_max) {
-                    uint64_t added = count - s->spatial_max;
-                    s->spatial_up += added;
-                    s->pushed = added < s->pushed ? s->pushed - added : 0;
-                }
-                if (count < s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows)
-                    s->pushed = 0;
-                if (!s->spatial || count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) s->drawn = false;
-                s->spatial = true;
-                s->spatial_max = count;
-                if (s->spatial_up > s->spatial_max) s->spatial_up = s->spatial_max;
-                s->end_cols = s->cols;
-                s->end_rows = s->rows;
-                return true;
-            }
-            return false;
-        }
+    if (!s->moves.play) return false;
+    (void)mux_th_refresh(&s->src, s->r, &s->moves);
+    uint64_t count = 0;
+    if (th_play_scrollback_size(s->moves.play, s->rows, s->cols, &count) != TH_OK) return false;
+    if (s->spatial_up > 0 && count > s->spatial_max) {
+        uint64_t added = count - s->spatial_max;
+        s->spatial_up += added;
+        s->pushed = added < s->pushed ? s->pushed - added : 0;
     }
-    if (!s->r) return false;
-    s->spatial = false;
-    s->pushed = 0;
-    /* Nothing new and the same size: the end is where it was. Finding it
-     * lays out a screen, the larger part of a wheel step's cost. */
-    if (at && at == s->end_at && s->cols == s->end_cols && s->rows == s->end_rows) return true;
-    s->drawn = false;
-    if (th_reader_line_range(s->r, &s->first, &s->last) != TH_OK || s->first == 0 || s->last < s->first) return false;
-    th_state *end = NULL;
-    if (th_state_create(&end, (uint32_t)s->cols, (uint32_t)s->rows) != TH_OK) return false;
-    if (th_layout_viewport(s->r, 0, 0, (uint32_t)s->cols, (uint32_t)s->rows, TH_NO_TIME, end) != TH_OK) {
-        th_state_destroy(end);
-        return false;
-    }
-    th_row_meta meta;
-    if (th_state_get_row_meta(end, 0, 0, &meta) != TH_OK || meta.logical_line_id == 0) {
-        s->end_line = s->first; /* fewer rows than the pane: they start at the top */
-        s->end_glyph = 0;
-    } else {
-        s->end_line = meta.logical_line_id;
-        s->end_glyph = meta.start_glyph;
-    }
-    th_state_destroy(end);
-    s->end_at = at;
+    if (count < s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows)
+        s->pushed = 0;
+    if (count != s->spatial_max || s->cols != s->end_cols || s->rows != s->end_rows) s->drawn = false;
+    s->spatial_max = count;
+    if (s->spatial_up > s->spatial_max) s->spatial_up = s->spatial_max;
     s->end_cols = s->cols;
     s->end_rows = s->rows;
-    return true;
-}
-
-static bool at_end(const struct mux_scroll *s) {
-    return s->top_line > s->end_line || (s->top_line == s->end_line && s->top_glyph >= s->end_glyph);
-}
-
-static bool row_up(struct mux_scroll *s) {
-    uint64_t *st;
-    size_t n = line_starts(s, s->top_line, &st), i = 0;
-    while (i + 1 < n && st[i + 1] <= s->top_glyph) i++;
-    bool moved = false;
-    if (n && i > 0) {
-        s->top_glyph = st[i - 1];
-        moved = true;
-    } else if (s->top_line > s->first) {
-        free(st);
-        n = line_starts(s, s->top_line - 1, &st);
-        s->top_line--;
-        s->top_glyph = n ? st[n - 1] : 0;
-        moved = true;
-    }
-    free(st);
-    return moved;
-}
-
-static bool row_down(struct mux_scroll *s) {
-    if (at_end(s)) return false;
-    uint64_t *st;
-    size_t n = line_starts(s, s->top_line, &st), i = 0;
-    while (i + 1 < n && st[i + 1] <= s->top_glyph) i++;
-    if (i + 1 < n) {
-        s->top_glyph = st[i + 1];
-    } else {
-        s->top_line++;
-        s->top_glyph = 0;
-    }
-    free(st);
     return true;
 }
 
@@ -154,29 +44,18 @@ static void scroll_by(struct mux *m, int n) {
         return;
     }
     (void)refresh(s);
-    if (s->spatial) {
-        if (n < 0) {
-            uint64_t step = (uint64_t)(-n);
-            s->spatial_up = s->spatial_up + step > s->spatial_max ? s->spatial_max : s->spatial_up + step;
-        } else if (n > 0) {
-            if ((uint64_t)n >= s->spatial_up) {
-                if (!s->sp_sel) {
-                    mux_scroll_leave(m);
-                    return;
-                }
-                s->spatial_up = 0;
-            } else s->spatial_up -= (uint64_t)n;
-        }
-        s->shown_ms = mux_mono_ms();
-        m->dirty = true;
-        return;
+    if (n < 0) {
+        uint64_t step = (uint64_t)(-n);
+        s->spatial_up = s->spatial_up + step > s->spatial_max ? s->spatial_max : s->spatial_up + step;
+    } else if (n > 0) {
+        if ((uint64_t)n >= s->spatial_up) {
+            if (!s->sp_sel) {
+                mux_scroll_leave(m);
+                return;
+            }
+            s->spatial_up = 0;
+        } else s->spatial_up -= (uint64_t)n;
     }
-    for (int i = 0; i < -n && row_up(s); i++) {}
-    for (int i = 0; i < n; i++)
-        if (!row_down(s)) {
-            mux_scroll_leave(m);
-            return;
-        }
     s->shown_ms = mux_mono_ms();
     m->dirty = true;
 }
@@ -203,33 +82,23 @@ static void start_scrolling(struct mux *m) {
         mux_notice(m, "No recorded text. Try prefix , for playback.");
         return;
     }
-    if (s->spatial) {
-        if (s->spatial_max == 0) {
-            /* No scrollback history yet in this application: leave display unchanged. */
-            mux_scroll_leave(m);
-            return;
-        }
-        s->ready = true;
-        s->spatial_up = 0;
-        /* Transfer the drag whenever the pane enters spatial history. The
-         * terminal flag only controls merging live primary-screen output. */
-        if (m->copying.pane == s->pane) {
-            mux_scroll_begin_drag(s, &m->copying.snap, m->copying.row, m->copying.col);
-            s->select_row = m->copying.end_row;
-            s->select_col = m->copying.end_col;
-            mux_copy_cancel(m);
-        }
-        if (s->initial_home) {
-            s->spatial_up = s->spatial_max;
-            s->shown_ms = mux_mono_ms();
-            m->dirty = true;
-        } else scroll_by(m, s->initial_step);
+    if (s->spatial_max == 0) {
+        /* No scrollback history yet in this application: leave display unchanged. */
+        mux_scroll_leave(m);
         return;
     }
-    s->top_line = s->initial_home ? s->first : s->end_line;
-    s->top_glyph = s->initial_home ? 0 : s->end_glyph;
     s->ready = true;
+    s->spatial_up = 0;
+    /* Transfer the drag whenever the pane enters spatial history. The
+     * terminal flag only controls merging live primary-screen output. */
+    if (m->copying.pane == s->pane) {
+        mux_scroll_begin_drag(s, &m->copying.snap, m->copying.row, m->copying.col);
+        s->select_row = m->copying.end_row;
+        s->select_col = m->copying.end_col;
+        mux_copy_cancel(m);
+    }
     if (s->initial_home) {
+        s->spatial_up = s->spatial_max;
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
     } else scroll_by(m, s->initial_step);
@@ -279,49 +148,6 @@ bool mux_scroll_dragging(const struct mux *m) {
 
 static bool seq_is(const unsigned char *k, size_t n, const char *a) { return n == strlen(a) && memcmp(k, a, n) == 0; }
 
-/* Map both cells of a wide glyph to the same logical position. */
-static bool row_points(struct mux_scroll *s, int row, struct mux_copy_point *points) {
-    th_row_meta meta;
-    if (th_state_get_row_meta(s->view, 0, (uint32_t)row, &meta) != TH_OK || !meta.logical_line_id)
-        return false;
-    struct mux_copy_point point = {meta.logical_line_id, meta.start_glyph};
-    int used = (int)meta.used_columns, x = 0;
-    while (x < used) {
-        th_line_info line;
-        th_glyph glyphs[64];
-        size_t n = 0;
-        if (th_get_line_version(s->r, point.line, TH_NO_TIME, &line) != TH_OK ||
-            th_read_line_glyphs(s->r, point.line, line.version, point.glyph, 64, glyphs, &n) != TH_OK || !n)
-            return false;
-        for (size_t i = 0; i < n && x < used; i++, point.glyph++)
-            for (unsigned w = 0; w < glyphs[i].display_width && x < used; w++)
-                points[x++] = point;
-    }
-    if (x > 0) point = points[x - 1];
-    while (x < s->cols) points[x++] = point;
-    return true;
-}
-
-static bool position_selection(struct mux_scroll *s, int row, int col) {
-    if (!s->ready) return false;
-    if (!s->frame.cells && th_layout_viewport(s->r, s->top_line, s->top_glyph, (uint32_t)s->cols,
-                                              (uint32_t)s->rows, TH_NO_TIME, s->view) != TH_OK) return false;
-    if (row < 0) row = 0;
-    if (row >= s->rows) row = s->rows - 1;
-    if (col < 0) col = 0;
-    if (col >= s->cols) col = s->cols - 1;
-    struct mux_copy_point *points = calloc((size_t)s->cols, sizeof(*points));
-    if (!points) return false;
-    bool valid = row_points(s, row, points);
-    struct mux_copy_point point = points[col];
-    free(points);
-    if (!valid) return false;
-    s->select_row = row;
-    s->select_col = col;
-    s->cursor = point;
-    return true;
-}
-
 bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release) {
     struct mux_scroll *s = m->scroll;
     if (!s || s->pane != m->active || (b & 64)) return false;
@@ -335,47 +161,31 @@ bool mux_scroll_mouse(struct mux *m, int b, int row, int col, bool release) {
         int height = p->rows - 1, y = row - p->row;
         if (y < 0) y = 0;
         if (y > height) y = height;
-        uint64_t span = s->spatial ? s->spatial_max : s->end_line - s->first;
+        uint64_t span = s->spatial_max;
         uint64_t offset = height ? span / (uint64_t)height * (uint64_t)y +
                                   span % (uint64_t)height * (uint64_t)y / (uint64_t)height : 0;
-        if (s->spatial) s->spatial_up = s->spatial_max - offset;
-        else { s->top_line = s->first + offset; s->top_glyph = y == height ? s->end_glyph : 0; }
+        s->spatial_up = s->spatial_max - offset;
         s->shown_ms = m->now;
         s->dragging_thumb = !release;
         m->dirty = true;
-        if (release && (s->spatial ? s->spatial_up == 0 : at_end(s))) mux_scroll_leave(m);
-        return true;
-    }
-    if (s->spatial) {
-        if (!s->dragging && (!inside || (b & 35) != 0 || release)) return inside;
-        int r = row - p->row, c = col - p->col;
-        r = r < 0 ? 0 : r >= p->rows ? p->rows - 1 : r;
-        c = c < 0 ? 0 : c >= p->cols ? p->cols - 1 : c;
-        if (!s->dragging) mux_scroll_begin_drag(s, &s->frame, r, c);
-        s->select_row = r;
-        s->select_col = c;
-        if (release) {
-            mux_copy_spatial(m, s);
-            if (!s->spatial_up) {
-                mux_scroll_leave(m);
-                return true;
-            }
-        }
-        s->drawn = false;
-        m->dirty = true;
+        if (release && s->spatial_up == 0) mux_scroll_leave(m);
         return true;
     }
     if (!s->dragging && (!inside || (b & 35) != 0 || release)) return inside;
-    if (position_selection(s, row - p->row, col - p->col) && !s->dragging) {
-        s->anchor = s->cursor;
-        s->dragging = true;
-    }
+    int r = row - p->row, c = col - p->col;
+    r = r < 0 ? 0 : r >= p->rows ? p->rows - 1 : r;
+    c = c < 0 ? 0 : c >= p->cols ? p->cols - 1 : c;
+    if (!s->dragging) mux_scroll_begin_drag(s, &s->frame, r, c);
+    s->select_row = r;
+    s->select_col = c;
     if (release) {
-        s->dragging = false;
-        if (s->anchor.line && (s->anchor.line != s->cursor.line || s->anchor.glyph != s->cursor.glyph))
-            (void)mux_copy_selection(m, s->r, s->anchor, s->cursor);
-        else s->anchor.line = 0;
+        mux_copy_spatial(m, s);
+        if (!s->spatial_up) {
+            mux_scroll_leave(m);
+            return true;
+        }
     }
+    s->drawn = false;
     m->dirty = true;
     return true;
 }
@@ -400,18 +210,28 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         m->help = true;
         m->dirty = true;
     } else if (n == 1 && k[0] == 'v') {
-        if (s->anchor.line) s->anchor.line = 0;
-        else if (position_selection(s, 0, 0)) s->anchor = s->cursor;
-        m->dirty = true;
-    } else if (n == 1 && (k[0] == 'y' || k[0] == '\r' || k[0] == 0x03) && (s->anchor.line || s->sp_sel)) {
-        if (s->anchor.line && mux_copy_selection(m, s->r, s->anchor, s->cursor)) s->anchor.line = 0;
-        else if (s->sp_sel) mux_copy_spatial(m, s);
+        if (s->sp_sel) {
+            s->sp_sel = false;
+            free(s->frozen.cells);
+            s->frozen = (struct backmux_snapshot){0};
+        } else {
+            mux_scroll_begin_drag(s, &s->frame, 0, 0);
+            s->dragging = false;
+            s->select_row = s->select_col = 0;
+        }
         s->drawn = false;
         m->dirty = true;
-    } else if (s->anchor.line && arrow) {
+    } else if (n == 1 && (k[0] == 'y' || k[0] == '\r' || k[0] == 0x03) && s->sp_sel) {
+        mux_copy_spatial(m, s);
+        s->drawn = false;
+        m->dirty = true;
+    } else if (s->sp_sel && arrow) {
         int row = s->select_row + (arrow == 'B') - (arrow == 'A');
         int col = s->select_col + (arrow == 'C') - (arrow == 'D');
-        (void)position_selection(s, row, col);
+        if (row < 0 || row >= s->rows) scroll_by(m, row < 0 ? -1 : 1);
+        else s->select_row = row;
+        if (col >= 0 && col < s->cols) s->select_col = col;
+        s->drawn = false;
         m->dirty = true;
     } else if (dir) {
         scroll_by(m, dir * page);
@@ -423,12 +243,7 @@ bool mux_scroll_key(struct mux *m, const unsigned char *k, size_t n) {
         s->initial_home = true;
     } else if (seq_is(k, n, "\x1b[H") || seq_is(k, n, "\x1bOH") || seq_is(k, n, "\x1b[1~")) {
         (void)refresh(s);
-        if (s->spatial) {
-            s->spatial_up = s->spatial_max;
-        } else {
-            s->top_line = s->first;
-            s->top_glyph = 0;
-        }
+        s->spatial_up = s->spatial_max;
         s->shown_ms = mux_mono_ms();
         m->dirty = true;
     } else if ((n == 1 && (k[0] == 0x1b || k[0] == 'q' || k[0] == 0x03)) || seq_is(k, n, "\x1b[F") || seq_is(k, n, "\x1bOF") || seq_is(k, n, "\x1b[4~")) {
@@ -487,14 +302,14 @@ static void draw_bar(struct mux *m, const struct mux_scroll *s, const struct pan
     static const char *const eighth[9] = {"", "\xe2\x96\x81", "\xe2\x96\x82", "\xe2\x96\x83", "\xe2\x96\x84",
                                           "\xe2\x96\x85", "\xe2\x96\x86", "\xe2\x96\x87", "\xe2\x96\x88"};
     int h = p->rows, col = p->col + p->cols - 1;
-    uint64_t total = s->spatial ? s->spatial_max + (uint64_t)h : s->last - s->first + 1;
+    uint64_t total = s->spatial_max + (uint64_t)h;
     uint64_t span8 = (uint64_t)h * 8;
     if (total < (uint64_t)h) total = (uint64_t)h;
     uint64_t len8 = span8 * (uint64_t)h / total;
     if (len8 < 8) len8 = 8;
     if (len8 > span8) len8 = span8;
-    uint64_t above = s->spatial ? s->spatial_max - s->spatial_up : s->top_line - s->first;
-    uint64_t end = s->spatial ? s->spatial_max : s->end_line - s->first;
+    uint64_t above = s->spatial_max - s->spatial_up;
+    uint64_t end = s->spatial_max;
     uint64_t top8 = end ? (span8 - len8) * (above < end ? above : end) / end : 0;
     for (int i = 0; i < h; i++) {
         uint64_t a = (uint64_t)i * 8, b = a + 8;
@@ -507,33 +322,6 @@ static void draw_bar(struct mux *m, const struct mux_scroll *s, const struct pan
     }
 }
 
-static void highlight(struct mux_scroll *s) {
-    if (!s->anchor.line) return;
-    struct mux_copy_point a = s->anchor, b = s->cursor;
-    if (mux_copy_before(b, a)) {
-        struct mux_copy_point tmp = a;
-        a = b;
-        b = tmp;
-    }
-    struct mux_copy_point *points = calloc((size_t)s->cols, sizeof(*points));
-    if (!points) return;
-    for (int row = 0; row < s->rows; row++) {
-        th_row_meta meta;
-        if (th_state_get_row_meta(s->view, 0, (uint32_t)row, &meta) != TH_OK ||
-            meta.logical_line_id < a.line || meta.logical_line_id > b.line)
-            continue;
-        int width = (int)meta.used_columns;
-        if (width == 0) width = 1;
-        bool full = meta.logical_line_id > a.line && meta.logical_line_id < b.line;
-        if (!full && !row_points(s, row, points)) continue;
-        for (int col = 0; col < width; col++) {
-            if (full || (!mux_copy_before(points[col], a) && !mux_copy_before(b, points[col])))
-                s->frame.cells[(size_t)row * s->cols + col].attrs ^= BACKMUX_ATTR_REVERSE;
-        }
-    }
-    free(points);
-}
-
 bool mux_scroll_blit(struct mux *m, const struct pane *p) {
     struct mux_scroll *s = m->scroll;
     if (!s || s->pane != p || !s->ready) return false;
@@ -544,36 +332,17 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
         }
         s->cols = p->cols;
         s->rows = p->rows;
-        if (!s->spatial) s->top_glyph = row_of(s, s->top_line, s->top_glyph);
         (void)refresh(s);
     }
-    if (s->spatial) {
-        if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
-            s->drawn = false;
-            if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return false;
-            s->live_dirty = true;
-            if (s->sp_sel) mux_scroll_highlight(s);
-            s->drawn_spatial_up = s->spatial_up;
-            s->drawn = true;
-        }
-        if (s->live_dirty && !s->sp_sel) mux_scroll_update_live(s);
-        comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);
-        if (m->now - s->shown_ms < SCROLL_BAR_MS) draw_bar(m, s, p);
-        return true;
-    }
-    struct mux_copy_point top = {s->top_line, s->top_glyph};
-    if (!s->drawn || !s->frame.cells || memcmp(&top, &s->drawn_top, sizeof(top)) ||
-        memcmp(&s->anchor, &s->drawn_anchor, sizeof(top)) || memcmp(&s->cursor, &s->drawn_cursor, sizeof(top))) {
+    if (!s->drawn || !s->frame.cells || s->drawn_spatial_up != s->spatial_up) {
         s->drawn = false;
-        if (th_layout_viewport(s->r, s->top_line, s->top_glyph, (uint32_t)s->cols, (uint32_t)s->rows, TH_NO_TIME, s->view) != TH_OK ||
-            !backmux_recording_snapshot(s->view, &s->frame))
-            return false;
-        highlight(s);
-        s->drawn_top = top;
-        s->drawn_anchor = s->anchor;
-        s->drawn_cursor = s->cursor;
+        if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return false;
+        s->live_dirty = true;
+        if (s->sp_sel) mux_scroll_highlight(s);
+        s->drawn_spatial_up = s->spatial_up;
         s->drawn = true;
     }
+    if (s->live_dirty && !s->sp_sel) mux_scroll_update_live(s);
     comp_blit(m->comp, &s->frame, p->row, p->col, p->rows, p->cols);
     if (m->now - s->shown_ms < SCROLL_BAR_MS) draw_bar(m, s, p);
     return true;

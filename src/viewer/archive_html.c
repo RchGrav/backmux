@@ -1,7 +1,4 @@
-/* Export a recording as one HTML page: the screens from <id>.th5, and the
- * archive's lines for the moments it holds as lines of text. libth writes
- * the page and the player in it (crates/libth/src/rec/html.rs,
- * crates/libth/web). */
+/* Export terminal changes and the HTML player in one page. */
 #include "backmux/config.h"
 #include "backmux/recording.h"
 #include "th_rec.h"

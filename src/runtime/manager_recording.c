@@ -32,7 +32,7 @@ static int copy_log(const struct backmux_store *store, const char *id, FILE *out
 
 static int open_recording(const struct backmux_store *store, const char *id, struct backmux_recording *recording) {
     char path[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.thst", store->log_dir, id) != 0) return -1;
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.runs", store->log_dir, id) != 0) return -1;
     return backmux_recording_open(recording, path);
 }
 
@@ -557,7 +557,7 @@ int backmux_manager_recording(const struct backmux_session_item *item, const str
             if (!run) return BACKMUX_EXIT_USAGE;
         }
         char path[BACKMUX_PATH_MAX];
-        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.thst", store->log_dir, item->id) == 0 &&
+        if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.runs", store->log_dir, item->id) == 0 &&
             backmux_play_recording(path, run) == 0) return 0;
     } else {
         fprintf(stderr, "usage: backmux manager runs <target>\n"

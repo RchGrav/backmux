@@ -245,7 +245,7 @@ def api(method, **query):
 def check_recording(target, marker, start, end):
     record = inspect(target)
     runs = json.loads(output("backmux", "manager", "runs", "--json", target))
-    if len(runs) != 1 or any(record[k] for k in ("log_incomplete", "lines_incomplete", "screens_incomplete")):
+    if len(runs) != 1 or any(record[k] for k in ("log_incomplete", "runs_incomplete", "screens_incomplete")):
         raise RuntimeError("Backmux reports a recording gap or more than one run.")
     hits = api("history.search", session="terminal:" + target, source="recording", query=marker)
     for hit in hits["matches"]:

@@ -6,11 +6,11 @@
 
 # TERM attached to PROCESS plays its recording, paused, and its bar is
 # clicked at columns 1, 2, 3 ... from its start. Where a click lands depends
-# on the recording's length, which grows (an idle marker every 5 s), so each
+# on the recording's length, which grows (elapsed time in the live pane), so each
 # is judged by the time the bar shows (frames, 60 a second). A cursor that
 # blinks is shown in the first half of each second. blink: idle-screen's
 # blinking cursor at (4,6), shown and not. hide: idle-lines' cursor at (0,9)
-# (a line of text keeps no cursor shape, so it blinks), shown before 1.5 s
+# (the shell uses a blinking cursor), shown before 1.5 s
 # and hidden after. Both cases of KIND must be seen.
 played_cursor() {
   local term="$1" kind="$3" col row x f want seen=" " n=0

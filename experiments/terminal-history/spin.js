@@ -7,12 +7,12 @@ const read = require('../../tests/html_page.js');
 const [file, name, steps] = process.argv.slice(2);
 const page = read(file, path.resolve(__dirname, '../../crates/libth/web'), '80x16');
 const expected = require('node:fs').readFileSync(steps, 'ascii');
-const [start, finish, screen] = page.lines.spans.at(-1);
-assert.equal(screen, Number(name.startsWith('screen')));
+const [start] = page.recording.starts, finish = page.recording.endNs;
+assert.equal(page.recording.starts.length, 1);
 assert(finish > start);
 const times = [];
 for (let t = start; t < finish;) {
-    const end = Math.min(finish, page.lines.beat(t) + 62500000);
+    const end = Math.min(finish, t + 62500000);
     assert(end > t);
     // At least two frames per change even when all writes fit in one beat.
     for (let i = 0; i < 3072; i++) times.push((t + i * (end - t) / 3072) / 1e9);

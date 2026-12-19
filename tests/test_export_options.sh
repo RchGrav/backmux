@@ -150,7 +150,7 @@ grep -q '"font":"fit"' "$TEST_ROOT/cli-default.html" || fail "expected Fit for C
 grep -q 'data-agent-harness="no"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-agent-harness=no"
 grep -q 'data-mouse-reporting="off"' "$TEST_ROOT/cli-default.html" || fail "plainrec should have data-mouse-reporting=off"
 
-"$BM" manager export plainrec html "$TEST_ROOT/screen.html" --screen "$ROOT/player-demo/nyan.th5" 'Mux </script>' --views lcd --no-pointer --stream || fail "mux screen export"
+"$BM" manager export plainrec html "$TEST_ROOT/screen.html" --screen "$ROOT/player-demo/nyan.th6" 'Mux </script>' --views lcd --no-pointer --stream || fail "mux screen export"
 grep -q 'data-views="16"' "$TEST_ROOT/screen.html" || fail "LCD view missing"
 if grep -q 'Mux </script>' "$TEST_ROOT/screen.html"; then fail "unsafe chapter name"; fi
 
@@ -215,7 +215,7 @@ grep -q 'data-agent-harness="yes"' "$TEST_ROOT/agent.html" || fail "agentrec mis
 
 # 8. Flag validation (asserting exact missing-value / invalid messages) and config validation.
 for bad in \
-  "archive $TEST_ROOT/bad.thst --autoplay" \
+  "archive $TEST_ROOT/bad.runs --autoplay" \
   "html $TEST_ROOT/bad1.html --font-size 7" \
   "html $TEST_ROOT/bad2.html --font-size 200" \
   "html $TEST_ROOT/bad3.html --speed 2000" \

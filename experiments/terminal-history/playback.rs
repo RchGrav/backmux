@@ -237,7 +237,7 @@ pub(super) fn capture_rows(home: &Path, bytes: &[u8], hold: bool, rows: u16) -> 
     let paths: Vec<_> = std::fs::read_dir(home.join(".local/state/backmux"))
         .unwrap()
         .map(|p| p.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "th5"))
+        .filter(|p| p.extension().is_some_and(|e| e == "th6"))
         .collect();
     assert_eq!(paths.len(), 1);
     paths[0].clone()
@@ -282,7 +282,7 @@ fn measure(path: &Path, label: &str, case: &Case, oracle: &[Vec<u8>]) -> bool {
     assert_eq!(Some(&last), oracle.last(), "{label} final screen");
     // A companion span may begin partway through the first beat. Its
     // clock starts there. A standalone screen starts at the beat boundary.
-    let paired = path.with_extension("thst").exists();
+    let paired = path.with_extension("runs").exists();
     let mut rec = Recording::open(path).unwrap();
     let spread = if paired {
         None
@@ -313,7 +313,7 @@ fn measure(path: &Path, label: &str, case: &Case, oracle: &[Vec<u8>]) -> bool {
     let ordered = trace.iter().map(|(_, s)| s).eq(oracle);
     println!(
         "  {label}: {} B, {}/{} played, ordered={ordered}, first pause={}",
-        path.metadata().unwrap().len() + path.with_extension("thst").metadata().map_or(0, |m| m.len()),
+        path.metadata().unwrap().len() + path.with_extension("runs").metadata().map_or(0, |m| m.len()),
         trace.len(),
         oracle.len(),
         if *t == player.end_ns() {
@@ -363,6 +363,7 @@ pub fn run() {
         "usage: run.sh [--capture] [--strict]"
     );
     let mut gaps = if flags.iter().any(|s| s == "--capture") {
+        super::color::capture(out);
         super::scroll::capture_wraps(out)
     } else {
         0
@@ -375,7 +376,7 @@ pub fn run() {
             ("atomic control", n, BEAT_NS * 2),
             ("short", 1, BEAT_NS / 4),
         ] {
-            let path = out.join("fixture.th5");
+            let path = out.join("fixture.th6");
             record(&path, &case, batch, duration);
             let matches = measure(&path, label, &case, &oracle);
             // Explicit atomic updates are the negative control for ordinary output.
@@ -397,13 +398,13 @@ pub fn run() {
                 };
                 // Check the raw screen against Recording::seek_spread and
                 // the combined files against the same input-order oracle.
-                let screen = path.with_file_name("screen.th5");
+                let screen = path.with_file_name("screen.th6");
                 std::fs::hard_link(&path, &screen).unwrap();
                 gaps += usize::from(!measure(&screen, label, &case, &oracle));
                 gaps += usize::from(!measure(&path, "with spans", &case, &oracle));
                 if let Some(bytes) = case.bytes.strip_prefix(b"\x1b[1;1H") {
                     let plain = capture(&out.join(format!("plain-{}-{hold}", case.name)), bytes, hold);
-                    assert!(Recording::open(&plain).unwrap().chunks().is_empty());
+                    assert!(!Recording::open(&plain).unwrap().chunks().is_empty());
                     gaps += usize::from(!measure(&plain, "plain output", &case, &oracle));
                 }
             }

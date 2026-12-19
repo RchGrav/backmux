@@ -1,6 +1,4 @@
-//! Index project Backmux terminal recordings (`.thst` logical lines and `.screen`
-//! snapshots) alongside ACP broker logs and external harness transcripts.
-
+//! Index project terminal recordings alongside ACP and external harness transcripts.
 use crate::acp::{
     identity::AgentMatcher,
     records::{broker_record, is_acp_or_interface_record, read_broker_record_json},
@@ -63,7 +61,7 @@ impl Catalog<'_> {
                 // A broker's diagnostic log is separate from its ACP transcript.
                 // Include a real recording when the broker owns one.
                 if (rec["acp_broker"] == true || broker.is_some())
-                    && !media.extension().is_some_and(|ext| ext == "thst")
+                    && !media.extension().is_some_and(|ext| ext == "runs")
                 {
                     continue;
                 }
@@ -102,7 +100,7 @@ fn record_cwd(rec: &Value) -> Option<&str> {
 }
 
 fn find_recording_media(store: &Path, id: &str) -> Option<PathBuf> {
-    ["thst", "log", "screen"]
+    ["runs", "log", "screen"]
         .into_iter()
         .flat_map(|ext| {
             let file = format!("{id}.{ext}");
@@ -177,15 +175,14 @@ fn format_record_title(rec: &Value, id: &str, cmd: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-    use std::fs::File;
-    use th::io::FileStorage;
-    use th::lines::THEME_LEN;
-    use th::style::Style;
-    use th::text::{Glyph, NO_CURSOR, SOURCE_PTY};
-    use th::writer::{Writer, WriterConfig};
-
     use super::*;
+    use serde_json::json;
+    use th::{
+        calls::Calls,
+        io::FileStorage,
+        lifetimes::Runs,
+        rec::{recorder::CellIn, save::FileRecorder},
+    };
 
     #[test]
     fn archive_pages_cover_early_and_late_lines_and_include_broker_recordings() {
@@ -228,44 +225,39 @@ mod tests {
         )
         .unwrap();
 
-        let thst_path = store.join(format!("{term_id}.thst"));
-        let file = File::options()
-            .create(true)
-            .truncate(true)
-            .read(true)
-            .write(true)
-            .open(&thst_path)
-            .unwrap();
-        let mut writer = Writer::open(FileStorage::new(file), WriterConfig::default()).unwrap();
-        let theme = writer.register_theme(&[0u8; THEME_LEN]).unwrap();
-        writer.begin_run(1_000, 0, b"xterm").unwrap();
-        writer.begin_logical_span(1_000).unwrap();
-        let lid = writer.begin_line(1_000, SOURCE_PTY).unwrap();
+        let run_file_path = store.join(format!("{term_id}.runs"));
+        let beats = run_file_path.with_extension("th6");
+        let mut writer = FileRecorder::create(&beats, 2, 64, 1_000, 1).unwrap();
         let line_str = "DECISION: switch migration lock to advisory_xact";
-        let owned: Vec<Glyph> = line_str
-            .chars()
-            .map(|c| Glyph {
-                text: c.to_string().into_bytes(),
-                width: 1,
-                style: Style::default(),
+        let cells: Vec<_> = line_str
+            .as_bytes()
+            .chunks(1)
+            .map(|text| CellIn {
+                text,
+                ..Default::default()
             })
             .collect();
-        let glyphs: Vec<_> = owned.iter().map(Glyph::as_ref).collect();
-        writer
-            .edit_line(1_000, lid, 0, 0, &glyphs, theme, NO_CURSOR)
-            .unwrap();
-        writer.end_line(2_000, lid, 1).unwrap();
+        writer.recorder().write(1_000, 0, 0, &cells).unwrap();
         for index in 1..=4200 {
             let timestamp = 2_000 + index * 2;
-            let id = writer.begin_line(timestamp, SOURCE_PTY).unwrap();
+            writer.recorder().scroll(timestamp, 0, 1, 1).unwrap();
             writer
-                .edit_line(timestamp, id, 0, 0, &glyphs[..1], theme, NO_CURSOR)
+                .recorder()
+                .write(timestamp, 0, 0, &cells[..1])
                 .unwrap();
-            writer.end_line(timestamp + 1, id, 1).unwrap();
         }
-        writer.flush_lines().unwrap();
-        writer.commit().unwrap();
-        drop(writer);
+        writer.flush().unwrap();
+        // The run file identifies this media. All text, including live
+        // output, comes from the beat stream.
+        let file = fs::File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&run_file_path)
+            .unwrap();
+        let mut runs = Runs::open(FileStorage::new(file)).unwrap();
+        runs.begin_run(1_000, th::gop::TRANSPORT_PTY, b"xterm")
+            .unwrap();
 
         let cancel = crate::acp::probe::CancelPipe::new().unwrap();
         let mut cat = Catalog::open(&store, &work, &cancel).unwrap();
@@ -287,7 +279,12 @@ mod tests {
         assert_eq!(tail["messages"][0]["message"], 4199);
         assert_eq!(tail["messages"][1]["text"], "D");
         assert!(tail["next"].is_null());
-        fs::copy(&thst_path, store.join(format!("{acp_id}.thst"))).unwrap();
+        writer.finish(2 * th::BEAT_NS).unwrap();
+        runs.end_run(2 * th::BEAT_NS, 1, 0).unwrap();
+        assert_eq!(cat.page(session, false, 0, 0, 2).unwrap(), page);
+        assert_eq!(cat.page(session, true, 0, 0, 2).unwrap(), tail);
+        fs::copy(&beats, store.join(format!("{acp_id}.th6"))).unwrap();
+        fs::copy(&run_file_path, store.join(format!("{acp_id}.runs"))).unwrap();
         let mut agents = Catalog::open(&store, &work, &cancel).unwrap();
         let broker_session = format!("terminal:{acp_id}");
         agents.scan_source(

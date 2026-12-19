@@ -4,14 +4,14 @@ Start with [record-manager.html](record-manager.html) to watch the export proces
 
 | File | What to try | HTML bytes |
 | --- | --- | ---: |
-| [record-manager.html](record-manager.html) | Watch Backmux assemble and export two named chapters. Jump to 13 seconds for Save Export. | 71,911 |
-| [regions.html](regions.html) | Click either pane and scroll it. Click the header to restore zoom. Right-click the left pane at five seconds, type `0004 capture frame` and press Enter. The second chapter shows terminal history. | 121,801 |
-| [pivot.html](pivot.html) | Watch the pointer arc toward the first row, press, drag and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 98,529 |
-| [nyan.html](nyan.html) | Use the display button to switch between Terminal, Classic, Studio, Wide, CRT Auto and LCD. Try the physical controls on each monitor. | 123,021 |
+| [record-manager.html](record-manager.html) | Watch Backmux assemble and export two named chapters. Jump to 13 seconds for Save Export. | 74,634 |
+| [regions.html](regions.html) | The first chapter shows a fixed screen. At five seconds, right-click and search for `0004 capture frame`. Press Enter to jump to that change. Scroll back in the terminal in the second chapter. | 117,141 |
+| [pivot.html](pivot.html) | Watch the pointer arc toward the first row, press, drag and release. At six seconds the LCD rises and turns to portrait. Drag the center to change height. | 92,517 |
+| [nyan.html](nyan.html) | Use the display button to switch between Terminal, Classic, Studio, Wide, CRT Auto and LCD. Try the physical controls on each monitor. | 118,149 |
 
-The walkthrough records the real Record Manager with two test jobs and scripted keystrokes. Regions and Pivot use synthetic data written by the libth Format 6 recorder. Nyan loops a 34-second clip rebuilt from visible terminal cells in the supplied recording at 16 frames per second. The [player specification](https://github.com/RchGrav/libth/blob/dfce0194a1ab0bd742d1a99312475a0b32f5a52a/PLAYER.md) covers export, controls, history, input, scripting and limitations.
+The walkthrough records the real Record Manager with two test jobs and scripted keystrokes. Regions and Pivot use synthetic data written by the libth Format 6 recorder. Nyan loops a 34-second clip rebuilt from visible terminal cells in the supplied recording at 16 frames per second. The [player specification](../crates/libth/PLAYER.md) covers export, controls, history, input, scripting and limitations.
 
-![Two independent panes, with the left pane scrolled back five rows](panes.jpg)
+![Two panels in a fixed application](panes.jpg)
 
 ## Record your mouse in Backmux
 
@@ -22,7 +22,7 @@ The walkthrough records the real Record Manager with two test jobs and scripted 
 
 A recording of one pane includes only mouse input sent to its program. Use the mux capture to follow the pointer between panes.
 
-The recorder keeps one pointer position per active 62.5 ms beat. A press and release at the same cell within a beat form one click. The click stays at that cell. A later move or click takes the next available beat. The player draws a cubic Bézier curve between positions and shows the click at the end of its beat.
+The recorder keeps an ordered list of pointer events in each active 62.5 ms beat. The player interpolates motion between cells and holds the pointer at the cell center for a click.
 
 The page includes its own player. Export the recording again to use a newer player. A new export cannot restore input that the original capture missed.
 
@@ -47,7 +47,7 @@ The images link to the saved browser captures. The first pair uses the same reco
 | **Curved LCD** | **Portrait LCD** |
 | [![Curved LCD](panel.jpg)](panel.jpg) | [![Portrait LCD](portrait.jpg)](portrait.jpg) |
 
-Wheel to zoom around the pointer, from 0.5× to 4×. Click a scrolling pane to give it the wheel. Click outside it to zoom again. The magnifier doubles the default scale or resets the zoom. Manual tilt and rotation keep the same camera distance. Raise the LCD for clearance before a full turn.
+The wheel scrolls available terminal history. On a fixed screen, use it to zoom around the pointer from 0.5× to 4×. The magnifier doubles the default scale or resets the zoom. Manual tilt and rotation keep the same camera distance. Raise the LCD for clearance before a full turn.
 
 In **Settings**, drag **Jog** left to reverse or right to play forward.
 The center pauses. Move just past center for 0.0001×. The wide zones at
@@ -61,28 +61,12 @@ backmux manager export NAME html small.html --views terminal --no-filter --no-po
 backmux manager export NAME html wide.html --views terminal,wide --aspect 16:9
 ```
 
-On the same [input](nyan.th5), using the libth exporter with default playback
-settings, the complete files measured as follows.
-
-| Included views | Search | Pointer | HTML bytes |
-| --- | --- | --- | ---: |
-| Terminal | Off | Off | 71,513 |
-| Terminal | Off | On | 76,229 |
-| Terminal | On | On | 87,499 |
-| Terminal and Classic | On | On | 110,127 |
-| All five | On | On | 122,772 |
-
-These are whole files, including the recording. The raw source costs for
-the optional pointer, LCD and live client are 9,815, 20,430 and 30,920
-bytes respectively. All monitor views share 890 source bytes for the buttons. A terminal-only export omits them. The live client requires `--stream` and a host
-transport. The screenshots add zero bytes to the exports.
-
-The nyan demo also includes a [starting camera position](scene.json), autoplay
+The [Nyan recording](nyan.th6) demo includes a [starting camera position](scene.json), autoplay
 and looping. To rebuild it from the repository root with the libth submodule
 checked out, run
 
 ```sh
-cargo run --locked --release -p libth --example th -- export player-demo/nyan.th5 \
+cargo run --locked --release -p libth --example th -- export player-demo/nyan.th6 \
   --views all --aspect 16:9 --loop --autoplay --presentation player-demo/scene.json \
   -o player-demo/nyan.html
 ```
@@ -95,18 +79,18 @@ run the following with the libth submodule checked out.
 ```sh
 mkdir -p target/demo
 cargo run -p libth --example pointer -- target/demo
-cargo run -p libth --example th -- export target/demo/landscape.th5 --chapter 'Mouse path' \
-  --clip target/demo/portrait.th5 --chapter 'Portrait' --loop --autoplay --no-crt \
+cargo run -p libth --example th -- export target/demo/landscape.th6 --chapter 'Mouse path' \
+  --clip target/demo/portrait.th6 --chapter 'Portrait' --loop --autoplay --no-crt \
   --views terminal,lcd --presentation player-demo/pivot.json -o player-demo/pivot.html
 ```
 
-To rebuild the region and terminal chapters, run
+To rebuild the fixed application and terminal chapters, run
 
 ```sh
 mkdir -p target/demo
 cargo run -p libth --example panes -- target/demo
-cargo run -p libth --example th -- export target/demo/panes.th5 --chapter 'Independent panes' \
-  --clip target/demo/shell.th5 --chapter 'Terminal history' --loop --autoplay --no-crt \
+cargo run -p libth --example th -- export target/demo/panes.th6 --chapter 'Fixed application' \
+  --clip target/demo/shell.th6 --chapter 'Terminal history' --loop --autoplay --no-crt \
   --views all -o player-demo/regions.html
 ```
 
@@ -150,13 +134,13 @@ panel and turns it for portrait. Use `view:'auto'` for automatic CRT cuts.
 On Studio, drag the dials for brightness, contrast, saturation and vertical
 hold. Any control can be remapped by its `data-hw` name.
 
-Try these calls in the console of `regions.html` to inspect one pane.
+Try these calls in the console of `regions.html` to inspect terminal history in the second chapter.
 
 ```js
 const session = THPlayer.first()
-session.seek(5)
+session.seek(18)
 session.scrollAt(8, 11, 3)
-console.log(session.getRegions(), session.getRowText(5))
+console.log(session.getViewport(), session.getRowText(5))
 ```
 
 ## Verify the exports

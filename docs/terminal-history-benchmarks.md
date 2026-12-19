@@ -1,3 +1,5 @@
+> Historical snapshot. See the [current recording specification](../crates/libth/SPEC.md).
+
 # Terminal history benchmarks
 
 ## Production verification

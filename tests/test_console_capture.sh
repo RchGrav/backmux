@@ -18,7 +18,7 @@ trap '"$bm" purge all >/dev/null || true; rm -rf "$root"' EXIT
 check_capture() {
     local name=$1 expected=$2
     shift 2
-    export BACKMUX_COMPOSITOR_REC_PATH="$root/$name.th5"
+    export BACKMUX_COMPOSITOR_REC_PATH="$root/$name.th6"
     "$bm" detach --name "$name" --size 120 30 -- "$bm" shell "$@" /bin/sh
     "$bm" wait "$name" --match Records --timeout 6000
     "$bm" send "$name" -k C-Space r

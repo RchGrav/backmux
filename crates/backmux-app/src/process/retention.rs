@@ -11,7 +11,7 @@ struct Row {
     log_bytes: u64,
     recording_bytes: u64,
     log_good_bytes: u64,
-    lines_good_ns: u64,
+    runs_good_ns: u64,
     screens_good_ns: u64,
     has_record: bool,
     saved: bool,
@@ -21,7 +21,7 @@ struct Row {
     recording: bool,
     recording_protected: bool,
     log_incomplete: bool,
-    lines_incomplete: bool,
+    runs_incomplete: bool,
     screens_incomplete: bool,
 }
 
@@ -104,10 +104,10 @@ unsafe extern "C" fn copy_row(context: *mut c_void, row: *const Row) {
         log_bytes: r.log_bytes,
         recording_bytes: r.recording_bytes,
         log_incomplete: r.log_incomplete,
-        lines_incomplete: r.lines_incomplete,
+        runs_incomplete: r.runs_incomplete,
         screens_incomplete: r.screens_incomplete,
         log_good_bytes: r.log_good_bytes,
-        lines_good_ns: r.lines_good_ns,
+        runs_good_ns: r.runs_good_ns,
         screens_good_ns: r.screens_good_ns,
     });
 }

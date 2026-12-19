@@ -6,13 +6,8 @@
 #include "th.h"
 #include "th_rec.h"
 
-/* runtime/shim_apply.c - the shim's spool log applied here (shim_relay.h).
- * The process's output goes to the relay's terminal. The recorder ran
- * there, beside the process, so the recording has the process's own times:
- * its archive calls are replayed on NAME.thst (libth's call log, SPEC.md
- * A22), and its screens, recorded in spool mode, are put together in
- * NAME.th5 (A21), each closed chunk compressed here. A process started
- * again goes on in both files, as one started here does. */
+/* Apply remote run events to NAME.runs and compress closed chunks
+ * into NAME.th6 with the timestamps supplied by the holder. */
 
 static int fail(struct shim_apply *a, const char *what) {
     if (!a->why[0]) snprintf(a->why, sizeof(a->why), "%s", what);
@@ -40,9 +35,9 @@ static int sync_data(struct shim_apply *a);
 int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
     memset(a, 0, sizeof(*a));
     a->out = out;
-    a->thst_fd = -1;
+    a->run_file_fd = -1;
     uint64_t through = 0, origin = 0, end = 0;
-    if (!suffixed(a->thst, log_path, ".thst") || !suffixed(a->th5, log_path, ".th5") ||
+    if (!suffixed(a->run_file, log_path, ".runs") || !suffixed(a->th6, log_path, ".th6") ||
         !suffixed(a->place, log_path, ".place") || backmux_checked_snprintf(a->log_path, sizeof(a->log_path), "%s", log_path) != 0)
         return fail(a, "the log has no recording beside it");
     int fd = open(a->place, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -75,17 +70,17 @@ int shim_apply_open(struct shim_apply *a, const char *log_path, int out) {
         a->has_screens = media & 1;
         a->has_tail = media & 2;
         a->replay = a->applied == 0;
-        if (applied && (lstat(a->thst, &pos) || !S_ISREG(pos.st_mode)))
+        if (applied && (lstat(a->run_file, &pos) || !S_ISREG(pos.st_mode)))
             return fail(a, "missing line archive for the relay position");
     }
-    int opened = backmux_record_archive_open(a->thst, &a->thst_fd, &a->w, &through, !applied || a->had_exit);
+    int opened = backmux_record_archive_open(a->run_file, &a->run_file_fd, &a->w, &through, !applied || a->had_exit);
     if (opened < 0 || th_calls_open(&a->calls) != TH_OK)
         return fail(a, "cannot open the recording");
     if (opened > 0) a->has_screens = a->has_tail = false;
     /* A run starts no earlier than the recording already reaches. */
     a->archive_ns = through;
     th_play *p = NULL;
-    if (th_play_open(a->th5, &p) == TH_OK) {
+    if (th_play_open(a->th6, &p) == TH_OK) {
         a->has_screens = true;
         if (th_play_range(p, &origin, &end) == TH_OK && end > through) through = end;
         th_play_close(p);
@@ -112,32 +107,32 @@ static int calls(struct shim_apply *a, const unsigned char *p, size_t n) {
     return 0;
 }
 
-static int th5_head(struct shim_apply *a, const unsigned char *p, size_t n) {
+static int th6_head(struct shim_apply *a, const unsigned char *p, size_t n) {
     struct stat st;
     /* A process started again goes on in its file: its header stays. */
     if (n != 16) return fail(a, "invalid screen header");
     a->has_screens = true;
-    int found = lstat(a->th5, &st);
+    int found = lstat(a->th6, &st);
     if ((found && errno != ENOENT) || (!found && !S_ISREG(st.st_mode))) return fail(a, "cannot inspect the screen file");
     if (found || st.st_size < (off_t)n) {
-        int fd = open(a->th5, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+        int fd = open(a->th6, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd < 0 || backmux_write_all(fd, p, n) != 0) {
             if (fd >= 0) close(fd);
             return fail(a, "cannot write the recording's screens");
         }
         if (close(fd)) return fail(a, "cannot close the screen file");
     }
-    if (!a->rx && th_rec_rx_open(a->th5, BACKMUX_MOVES_LEVEL, &a->rx) != TH_OK) return fail(a, "cannot open the recording's screens");
+    if (!a->rx && th_rec_rx_open(a->th6, BACKMUX_MOVES_LEVEL, &a->rx) != TH_OK) return fail(a, "cannot open the recording's screens");
     return 0;
 }
 
-/* The open chunk, as the shim's tail file holds it: kept beside NAME.th5,
+/* The open chunk, as the shim's tail file holds it: kept beside NAME.th6,
  * so the recording plays here while it is made. */
-static int th5_tail(struct shim_apply *a, const unsigned char *p, size_t n) {
+static int th6_tail(struct shim_apply *a, const unsigned char *p, size_t n) {
     if (n < 16) return fail(a, "a damaged record came from the machine");
     char path[BACKMUX_PATH_MAX];
     uint64_t at = remote_get_u64(p + 8);
-    if (backmux_checked_snprintf(path, sizeof(path), "%s.tail", a->th5) != 0) return fail(a, "the path is too long");
+    if (backmux_checked_snprintf(path, sizeof(path), "%s.tail", a->th6) != 0) return fail(a, "the path is too long");
     int fd = open(path, O_WRONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW | (at == 0 ? O_TRUNC | O_CREAT : 0), 0600);
     if (fd < 0) return fail(a, "cannot write the recording's screens");
     struct stat tail;
@@ -156,7 +151,7 @@ static int th5_tail(struct shim_apply *a, const unsigned char *p, size_t n) {
 static bool screens(struct shim_apply *a) {
     struct stat st;
     a->has_screens = true;
-    if (!a->rx && lstat(a->th5, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) (void)th_rec_rx_open(a->th5, BACKMUX_MOVES_LEVEL, &a->rx);
+    if (!a->rx && lstat(a->th6, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) (void)th_rec_rx_open(a->th6, BACKMUX_MOVES_LEVEL, &a->rx);
     return a->rx != NULL;
 }
 
@@ -168,22 +163,22 @@ static int record(struct shim_apply *a, unsigned char type, const unsigned char 
     /* Calls for another relay's replay name ids this one never got. */
     case SHIM_REC_CALLS:
         if (a->replay) return calls(a, p, n);
-        if (!a->gap && backmux_capture_gap(a->log_path, ".thst", a->archive_ns) != 0)
-            return fail(a, "cannot save the line history gap");
+        if (!a->gap && backmux_capture_gap(a->log_path, ".runs", a->archive_ns) != 0)
+            return fail(a, "cannot save the run history gap");
         a->gap = true;
         return 0;
     case SHIM_REC_RUN:
-        if (a->held_len) return fail(a, "incomplete line history at the run boundary");
+        if (a->held_len) return fail(a, "incomplete run history at the run boundary");
         a->replay = true;
         if (a->calls) th_calls_close(a->calls), a->calls = NULL;
         return th_calls_open(&a->calls) == TH_OK ? 0 : fail(a, "cannot open the recording");
-    case SHIM_REC_TH5_HEAD: return th5_head(a, p, n);
-    case SHIM_REC_TH5_TAIL: return screens(a) ? th5_tail(a, p, n) : fail(a, "missing screen history");
-    case SHIM_REC_TH5_CHUNK:
+    case SHIM_REC_TH6_HEAD: return th6_head(a, p, n);
+    case SHIM_REC_TH6_TAIL: return screens(a) ? th6_tail(a, p, n) : fail(a, "missing screen history");
+    case SHIM_REC_TH6_CHUNK:
         if (!screens(a) || th_rec_rx_chunk(a->rx, p, n) != TH_OK) return fail(a, "cannot apply screen chunk");
         a->has_tail = false;
         return 0;
-    case SHIM_REC_TH5_END:
+    case SHIM_REC_TH6_END:
         if (n != 8 || !screens(a)) return fail(a, "cannot finish screen history");
         a->has_tail = false;
         /* A run that follows starts no earlier than this one reached. */
@@ -289,18 +284,18 @@ static int publish(struct shim_apply *a) {
 
 static int sync_data(struct shim_apply *a) {
     char path[BACKMUX_PATH_MAX];
-    if (!a->run || a->held_len || a->thst_fd < 0 || !a->w) return -1;
+    if (!a->run || a->held_len || a->run_file_fd < 0 || !a->w) return -1;
     if (a->calls_dirty && th_commit(a->w) != TH_OK) return -1;
     a->calls_dirty = false;
     struct stat archive, named;
-    if (fstat(a->thst_fd, &archive) || lstat(a->thst, &named) ||
+    if (fstat(a->run_file_fd, &archive) || lstat(a->run_file, &named) ||
         archive.st_ino != named.st_ino || archive.st_dev != named.st_dev) return -1;
-    if (sync_fd(a->thst_fd) != 0 || sync_path(a->th5, !a->has_screens) != 0 ||
+    if (sync_fd(a->run_file_fd) != 0 || sync_path(a->th6, !a->has_screens) != 0 ||
         sync_path(a->log_path, false) != 0 || !suffixed(path, a->log_path, ".output") ||
         sync_path(path, false) != 0) return -1;
-    if (!suffixed(path, a->log_path, ".th5.tail") || sync_path(path, !a->has_tail) != 0 ||
-        !suffixed(path, a->log_path, ".th5.closing") || sync_path(path, true) != 0) return -1;
-    if (a->gap && (!suffixed(path, a->log_path, ".thst.gap") || sync_path(path, false) != 0)) return -1;
+    if (!suffixed(path, a->log_path, ".th6.tail") || sync_path(path, !a->has_tail) != 0 ||
+        !suffixed(path, a->log_path, ".th6.closing") || sync_path(path, true) != 0) return -1;
+    if (a->gap && (!suffixed(path, a->log_path, ".runs.gap") || sync_path(path, false) != 0)) return -1;
     return 0;
 }
 
@@ -325,9 +320,9 @@ void shim_apply_close(struct shim_apply *a) {
     if (a->rx) th_rec_rx_close(a->rx);
     if (a->calls) th_calls_close(a->calls);
     if (a->w) (void)th_writer_close(a->w);
-    if (a->thst_fd >= 0) close(a->thst_fd);
+    if (a->run_file_fd >= 0) close(a->run_file_fd);
     free(a->held);
     free(a->rec);
-    a->rx = NULL, a->calls = NULL, a->w = NULL, a->thst_fd = -1;
+    a->rx = NULL, a->calls = NULL, a->w = NULL, a->run_file_fd = -1;
     a->held = a->rec = NULL;
 }

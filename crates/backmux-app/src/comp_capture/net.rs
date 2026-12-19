@@ -70,7 +70,7 @@ impl CompositorCapture {
                         if let Ok(h) = encode_packet(&self.host.hello(fr.recorder()), None) {
                             out_buf.extend_from_slice(&h);
                         }
-                        if let Ok(b) = encode_packet(&self.host.bootstrap(fr.recorder(), &mut sub), Some(1)) {
+                        if let Ok(b) = encode_packet(&self.host.bootstrap(fr.recorder(), &mut sub), None) {
                             out_buf.extend_from_slice(&b);
                         }
                     }
@@ -80,7 +80,7 @@ impl CompositorCapture {
                         mouse_link: MouseLink::new(),
                         in_buf: Vec::new(),
                         out_buf,
-                        readonly: false,
+                        readonly: true,
                         closed: false,
                     };
                     flush_client_out(&mut conn);
@@ -108,7 +108,12 @@ impl CompositorCapture {
                             cli.closed = true;
                             break;
                         }
-                        Ok(n) => cli.in_buf.extend_from_slice(&tmp[..n]),
+                        Ok(n) => {
+                            cli.in_buf.extend_from_slice(&tmp[..n]);
+                            // Parse a bounded batch before returning to poll. A
+                            // continuously writing peer cannot starve painting.
+                            if cli.in_buf.len() >= 65536 { break; }
+                        }
                         Err(e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::Interrupted => break,
                         Err(_) => {
                             cli.closed = true;

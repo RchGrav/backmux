@@ -3,7 +3,7 @@
 #include "mux_scroll_internal.h"
 
 static bool mixed(const struct mux_scroll *s) {
-    return s && s->ready && s->spatial && s->spatial_up + s->pushed < (uint64_t)s->rows &&
+    return s && s->ready && s->spatial_up + s->pushed < (uint64_t)s->rows &&
            th_play_scrollback_terminal(s->moves.play);
 }
 

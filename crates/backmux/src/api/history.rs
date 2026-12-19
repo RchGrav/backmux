@@ -169,7 +169,7 @@ impl Runner<'_> {
     ) -> Result<(), Reply> {
         if session
             .recording_path()
-            .is_some_and(|path| path.extension().is_some_and(|e| e == "thst"))
+            .is_some_and(|path| path.extension().is_some_and(|e| e == "runs"))
         {
             self.search_recording(
                 session.key(),

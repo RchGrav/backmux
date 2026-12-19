@@ -1,4 +1,4 @@
-/* The first stage reads logical lines on both sides of the selected line.
+/* The first stage reads output lines on both sides of the selected line.
  * A refinement reads references from the nearest retained prefix. */
 #include "backmux/config.h"
 #include "archive.h"
@@ -16,13 +16,6 @@ static bool append_hit(struct archive_hits *hits, uint64_t ref) {
     return true;
 }
 
-static bool contains(const char *text, size_t len, const char *query, size_t n) {
-    if (n > len) return false;
-    for (size_t i = 0; i <= len - n; i++)
-        if (!strncasecmp(text + i, query, n)) return true;
-    return false;
-}
-
 static uint64_t next_hit(const struct archive_stage *parent, size_t *left, size_t *right) {
     const struct archive_search *search = parent->search;
     uint64_t a = *left < parent->before.count ? parent->before.refs[*left] : 0;
@@ -35,22 +28,17 @@ static uint64_t next_hit(const struct archive_stage *parent, size_t *left, size_
     return b;
 }
 
-static int read_profile(struct archive_stage *stage, th_reader *reader, uint64_t ref, struct viewer_profile *profile) {
-    if (stage->search->raw) return archive_raw_profile(stage->search->raw, ref, &stage->stop, profile);
-    const char *text;
-    size_t len;
-    th_status rc = th_read_line_text(reader, ref, &text, &len);
-    if (rc == TH_OK) *profile = viewer_profile_text(text, len);
-    return rc;
+static int read_profile(struct archive_stage *stage, uint64_t ref, struct viewer_profile *profile) {
+    return archive_raw_profile(stage->search->raw, ref, &stage->stop, profile);
 }
 
-static int match_exclusions(struct archive_stage *stage, th_reader *reader, uint64_t ref, bool *match) {
+static int match_exclusions(struct archive_stage *stage, uint64_t ref, bool *match) {
     struct archive_search *search = stage->search;
     *match = false;
     for (size_t i = 0; i < search->exclusion_count; i++)
         if (search->exclusions[i].ref == ref) return TH_OK;
     struct viewer_profile profile;
-    int rc = read_profile(stage, reader, ref, &profile);
+    int rc = read_profile(stage, ref, &profile);
     if (rc != TH_OK) return rc;
     for (size_t i = 0; i < search->exclusion_count; i++)
         if (viewer_profile_matches(&profile, &search->exclusions[i].profile, VIEWER_SIMILAR_THRESHOLD)) return TH_OK;
@@ -67,15 +55,12 @@ static void notify_viewer(struct archive_search *s) {
 static void *run_stage(void *arg) {
     struct archive_stage *stage = arg;
     struct archive_search *search = stage->search;
-    int fd = -1;
-    th_reader *reader = search->raw ? NULL : viewer_open_archive(search->path, &fd);
-    size_t query_len = stage->query ? strlen(stage->query) : 0;
-    bool failed = !reader && !search->raw, right_turn = false;
+    bool failed = !search->raw, right_turn = false;
     if (!stage->query) {
         for (size_t i = 0; i < search->exclusion_count && !failed; i++) {
             struct archive_exclusion *example = &search->exclusions[i];
             if (example->ready) continue;
-            failed = read_profile(stage, reader, example->ref, &example->profile) != TH_OK;
+            failed = read_profile(stage, example->ref, &example->profile) != TH_OK;
             example->ready = !failed;
         }
     }
@@ -99,17 +84,12 @@ static void *run_stage(void *arg) {
             if (ref != search->origin) right_turn = !right_turn;
         }
         pthread_mutex_unlock(&search->mutex);
-        const char *text;
-        size_t len;
         int rc;
         bool match;
         if (!stage->query) {
-            rc = match_exclusions(stage, reader, ref, &match);
-        } else if (search->raw) {
-            rc = archive_raw_match(search->raw, ref, stage->query, &stage->stop, &match);
+            rc = match_exclusions(stage, ref, &match);
         } else {
-            rc = th_read_line_text(reader, ref, &text, &len);
-            match = rc == TH_OK && contains(text, len, stage->query, query_len);
+            rc = archive_raw_match(search->raw, ref, stage->query, &stage->stop, &match);
         }
         pthread_mutex_lock(&search->mutex);
         if (rc == TH_OK && match) {
@@ -124,8 +104,6 @@ static void *run_stage(void *arg) {
     notify_viewer(search);
     pthread_cond_broadcast(&search->changed);
     pthread_mutex_unlock(&search->mutex);
-    if (reader) th_reader_close(reader);
-    if (fd >= 0) close(fd);
     return NULL;
 }
 

@@ -109,15 +109,15 @@ html_is_crt "$TEST_ROOT/cfg-on.html" || fail "export-crt on did not enable CRT"
 html_is_plain "$TEST_ROOT/cfg-on-flag-off.html" || fail "--no-crt did not override export-crt on"
 
 # 5. Archive and log exports reject --crt and --no-crt cleanly and still work without them.
-if "$BM" manager export crtrec archive "$TEST_ROOT/bad.thst" --crt >/dev/null 2>&1; then
+if "$BM" manager export crtrec archive "$TEST_ROOT/bad.runs" --crt >/dev/null 2>&1; then
   fail "archive export accepted --crt"
 fi
 if "$BM" manager export crtrec log "$TEST_ROOT/bad.log" --no-crt >/dev/null 2>&1; then
   fail "log export accepted --no-crt"
 fi
-"$BM" manager export crtrec archive "$TEST_ROOT/ok.thst" || fail "archive export failed"
+"$BM" manager export crtrec archive "$TEST_ROOT/ok.runs" || fail "archive export failed"
 "$BM" manager export crtrec log "$TEST_ROOT/ok.log" || fail "log export failed"
-[ -s "$TEST_ROOT/ok.thst" ] && [ -s "$TEST_ROOT/ok.log" ] || fail "archive/log export empty"
+[ -s "$TEST_ROOT/ok.runs" ] && [ -s "$TEST_ROOT/ok.log" ] || fail "archive/log export empty"
 
 open_crtrec_in_manager() {
   local name="$1" cols="${2:-100}" rows="${3:-24}"

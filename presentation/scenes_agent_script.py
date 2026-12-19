@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -150,7 +151,11 @@ def acp_fixture():
             data = {"sessionId": "arithmetic"}
         elif method == "session/prompt":
             params = msg["params"]
-            task = params["prompt"][-1]["text"]
+            # Project instructions may arrive alongside the arithmetic block.
+            (task,) = (
+                block["text"] for block in params["prompt"]
+                if block.get("type") == "text" and re.fullmatch(r"\d+ × \d+", block["text"])
+            )
             left, op, right = task.split()
             if params["sessionId"] != "arithmetic" or op != "×":
                 raise ValueError("Expected a multiplication task in the arithmetic session.")
@@ -237,7 +242,7 @@ def run_scene4_scripting(bm):
             step = action("step", target=target,
                           events=[{"text": "sum(x * x for x in range(1, 11))"}, {"key": "Enter"}],
                           when={"match": "385", "timeout_ms": 5000}, observe={"format": "text"})
-            if step["condition"] != "match" or "385" not in step["text"].splitlines():
+            if step["condition"] != "match" or not any(row.rstrip() == "385" for row in step["text"].splitlines()):
                 raise RuntimeError("The interpreter did not display 385.")
             result("step", f"delivery={step['delivery']}   condition={step['condition']}")
             screen(step["text"])
@@ -246,7 +251,7 @@ def run_scene4_scripting(bm):
             heading("3. Check the process, read its log and end the execution")
             observed = action("process.observe", target=target)
             logs = action("logs.read", target=target)
-            if observed["state"] != "running" or "385" not in logs["stdout"].splitlines():
+            if observed["state"] != "running" or not any(row.rstrip() == "385" for row in logs["stdout"].splitlines()):
                 raise RuntimeError("The running process or its logged result could not be verified.")
             result("process.observe", f"state={observed['state']}   pid={observed['pid']}")
             result("logs.read", f"stdout_bytes={logs['stdout_bytes']}")

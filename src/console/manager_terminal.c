@@ -108,7 +108,7 @@ static int panel_loop(struct mux *m, struct backmux_event_watch *inventory, bool
     return rc;
 }
 
-static int open_panel(const struct backmux_store *store, const char *path, uint64_t run, uint64_t line) {
+static int open_panel(const struct backmux_store *store, const char *path, uint64_t run, uint64_t at, const char *text) {
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) { errno = ENOTTY; return -1; }
     struct mux *m = calloc(1, sizeof(*m));
     if (!m) return -1;
@@ -122,7 +122,7 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
     bool ready = false;
     if (path) ready = mux_manager_open_player(m, path, run);
     else { mux_manager_open(m, NULL); ready = m->manager != NULL; }
-    if (ready && line) ready = recording_player_line(m->manager->player, line);
+    if (ready && at) ready = recording_player_time(m->manager->player, at, text);
     int rc = ready && m->comp ? panel_loop(m, &inventory, armed) : -1;
     int error = errno;
     backmux_event_watch_close(&inventory);
@@ -135,13 +135,13 @@ static int open_panel(const struct backmux_store *store, const char *path, uint6
 }
 
 int backmux_play_recording(const char *path, uint64_t run) {
-    return open_panel(NULL, path, run, 0);
+    return open_panel(NULL, path, run, 0, NULL);
 }
 
-int backmux_play_line(const char *path, uint64_t run, uint64_t line) {
-    return open_panel(NULL, path, run, line);
+int backmux_play_line(const char *path, uint64_t run, uint64_t at, const char *text) {
+    return open_panel(NULL, path, run, at, text);
 }
 
 int backmux_open_record_manager(const struct backmux_store *store) {
-    return open_panel(store, NULL, 0, 0);
+    return open_panel(store, NULL, 0, 0, NULL);
 }

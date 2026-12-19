@@ -165,7 +165,7 @@ with status 1 and describes the default.
     (positive or negative). Default is 1.000.
 
   export-font-size fit|8..128
-    Initial font size for logical text in HTML exports.
+    Initial font size for reflowable text in HTML exports.
     Save Export defaults to Fit.
 
   export-autoplay on|off

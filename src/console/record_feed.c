@@ -1,5 +1,4 @@
-/* Feed screen and line models in the same order. Recording boundaries need
- * a separate update when several terminal modes change in one read. */
+/* Split terminal controls that delimit synchronized redraws. */
 #include "record_internal.h"
 
 enum parse_state { PLAIN, ESCAPE, CSI, CSI_TOO_LONG };
@@ -30,8 +29,9 @@ static bool boundary(struct backmux_recorder *r, unsigned char c) {
     if (c >= 0x40 && c <= 0x7e) {
         bool found = false;
         if (r->wire.state == CSI) {
-            if (c == 'h' || c == 'l') found = private_mode(r->wire.args, r->wire.len);
-            else if ((c == 'J' || (r->text.active && strchr("HfABdr", c))) &&
+            if (c == 'H' || c == 'f') found = true;
+            else if (c == 'h' || c == 'l') found = private_mode(r->wire.args, r->wire.len);
+            else if (c == 'J' &&
                      (!r->wire.len || r->wire.args[0] != '?'))
                 found = true;
         }
@@ -44,38 +44,24 @@ static bool boundary(struct backmux_recorder *r, unsigned char c) {
     return false;
 }
 
-/* Whether `part`, one escape sequence, takes (`final` 'h') or leaves ('l')
- * the alternate screen: CSI ? 47, 1047 or 1049. */
-static bool alternate_screen(const char *part, size_t len, char final) {
-    if (len < 5 || part[0] != 0x1b || part[1] != '[' || part[2] != '?' || part[len - 1] != final) return false;
-    for (size_t i = 3; i < len - 1;) {
+/* A CSI can cross PTY reads. Inspect the accumulated parameters. */
+static bool alternate_screen(const char *arg, size_t len) {
+    if (!len || arg[0] != '?') return false;
+    for (size_t i = 1; i < len;) {
         unsigned mode = 0;
-        while (i < len - 1 && isdigit((unsigned char)part[i])) {
-            if (mode <= 1049) mode = mode * 10 + (unsigned)(part[i] - '0');
+        while (i < len && isdigit((unsigned char)arg[i])) {
+            if (mode <= 1049) mode = mode * 10 + (unsigned)(arg[i] - '0');
             i++;
         }
         if (mode == 47 || mode == 1047 || mode == 1049) return true;
-        i++; /* the ';' */
+        if (i < len && arg[i++] != ';') return false;
     }
     return false;
 }
 
-/* Whether `part`, one escape sequence, ends a screen: it leaves the
- * alternate screen or resets the terminal (ESC c). record_text.c returns
- * to lines of text on either. */
-static bool leaves_screen(const char *part, size_t len) {
-    return (len == 2 && part[0] == 0x1b && part[1] == 'c') || alternate_screen(part, len, 'l');
-}
-
-/* Whether `part`, one escape sequence, replaces the whole screen at once:
- * it erases all of it (CSI 2 J, CSI J from the first cell, or CSI 1 J from
- * the last), or takes the alternate screen. `screen` is as the sequences
- * before it left it. */
 static bool replaces_screen(const struct backmux_screen *screen, const char *part, size_t len) {
-    if (alternate_screen(part, len, 'h')) return true;
-    if (len < 3 || part[0] != 0x1b || part[1] != '[' || part[len - 1] != 'J') return false;
     unsigned mode = 0;
-    for (size_t i = 2; i < len - 1; i++) {
+    for (size_t i = 0; i < len; i++) {
         if (!isdigit((unsigned char)part[i]) || mode > 9) return false;
         mode = mode * 10 + (unsigned)(part[i] - '0');
     }
@@ -90,18 +76,8 @@ static void apply(struct backmux_recorder **rp, struct backmux_screen *screen,
                   void (*feed)(void *, const char *, size_t), void *context,
                   unsigned channel, const char *part, size_t len) {
     if (!len) return;
-    /* The screen's last state is recorded before the terminal restores the
-     * primary screen: that restore is the lines of text coming back, and
-     * they are recorded as lines. */
-    if (*rp && leaves_screen(part, len)) record_moves_leave(*rp);
-    /* A clear and the drawing after it are recorded as one change: see
-     * record_moves_clear. */
-    if (*rp && replaces_screen(screen, part, len)) {
-        record_moves_reset_inherited(*rp);
-        record_moves_clear(*rp);
-    }
     feed(context, part, len);
-    backmux_recorder_feed(rp, channel, part, len);
+    (void)channel;
     backmux_recorder_read(rp, screen);
 }
 
@@ -109,7 +85,7 @@ void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen
                           void (*feed)(void *, const char *, size_t), void *context,
                           unsigned channel, const char *buf, size_t len) {
     size_t consumed = 0, start = 0;
-    if (*rp && (*rp)->pty) {
+    if (*rp) {
         for (size_t i = 0; i < len && *rp; i++) {
             struct backmux_recorder *r = *rp;
             unsigned char c = (unsigned char)buf[i];
@@ -118,9 +94,43 @@ void backmux_recorder_output(struct backmux_recorder **rp, struct backmux_screen
                 start = i;
             } else if (boundary(r, c)) {
                 apply(rp, screen, feed, context, channel, buf + consumed, start - consumed);
+                if (*rp) {
+                    if (c == 'c') r->fixed = r->hybrid = false;
+                    bool home = (c == 'H' || c == 'f') && (r->wire.len == 0 ||
+                                 (r->wire.len == 3 && memcmp(r->wire.args, "1;1", 3) == 0));
+                    bool alt = alternate_screen(r->wire.args, r->wire.len);
+                    if (c == 'c' || (alt && c == 'l')) {
+                        record_moves_leave(r);
+                        record_moves_hold(r, record_now(r), true);
+                    }
+                    if ((alt && c == 'h') ||
+                        (c == 'J' && replaces_screen(screen, r->wire.args, r->wire.len))) {
+                        if (c == 'J' && r->home && !r->hybrid && !r->agent) r->fixed = true;
+                        record_moves_reset_inherited(r);
+                        record_moves_clear(r);
+                    }
+                    r->home = home;
+                }
                 apply(rp, screen, feed, context, channel, buf + start, i + 1 - start);
+                if (*rp && (c == 'c' || (c == 'l' && alternate_screen(r->wire.args, r->wire.len))))
+                    record_moves_hold(r, record_now(r), false);
+                if (*rp && r->wire.len) {
+                    if (c == 'J' && r->wire.len == 1 && r->wire.args[0] == '3')
+                        record_moves_discard(r);
+                    if ((c == 'h' || c == 'l') && r->wire.args[0] == '?') {
+                        unsigned v = 0;
+                        for (unsigned j = 1; j <= r->wire.len; j++) {
+                            if (j == r->wire.len || r->wire.args[j] == ';') {
+                                if (v == 2026) record_moves_hold(r, record_now(r), c == 'h');
+                                v = 0;
+                            } else if (isdigit((unsigned char)r->wire.args[j]) && v <= 2026) {
+                                v = v * 10 + (unsigned)(r->wire.args[j] - '0');
+                            }
+                        }
+                    }
+                }
                 consumed = start = i + 1;
-            }
+            } else if (*rp && r->wire.state == PLAIN && c >= 32) r->home = false;
         }
     }
     apply(rp, screen, feed, context, channel, buf + consumed, len - consumed);

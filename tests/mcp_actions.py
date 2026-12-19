@@ -225,7 +225,7 @@ def investigations():
            when={"exit": True, "timeout_ms": 5000}, observe={"format": "png"})
     client.image()
     handle = action("recording.search.open", target=target, region={"row": 5, "col": 4},
-                    query="L05")["data"]["id"]
+                    query="L35")["data"]["id"]
 
     def read(**edit):
         if edit:
@@ -235,19 +235,19 @@ def investigations():
         return r["data"]
 
     page = read()
-    assert page["matches"] == 1 and page["bounds"] == dict(top=1, left=0, bottom=10, right=27)
+    assert page["matches"] == 1 and page["bounds"] == dict(top=0, left=0, bottom=15, right=59)
     row = page["rows"][page["selected"]]
-    assert row["kind"] == "screen" and row["text"] == "L05"
+    assert row["kind"] == "screen" and row["text"].split() == ["L35", "R35"]
     excluded = read(command="exclude", occurrence=row["occurrence"])
     assert excluded["matches"] == 0 and excluded["examples"] == [row["occurrence"]]
     saved_search = action("recording.search.save", id=handle)
     assert read(command="undo")["rows"] == [row]
-    assert read(region={"row": 5, "col": 34})["state"] == "no_matches"
-    assert read(region={"row": 12, "col": 53})["state"] == "no_region"
-    all_rows = read(region="all", query="L0")
+    assert read(region={"row": 5, "col": 34})["rows"] == [row]
+    assert read(region={"row": 12, "col": 53})["bounds"] == page["bounds"]
+    all_rows = read(region="all", query="L3")
     assert all_rows["matches"] == 10
     selected = read(command="select", occurrence=all_rows["rows"][7]["occurrence"])
-    assert selected["rows"][selected["selected"]]["text"] == "L07"
+    assert selected["rows"][selected["selected"]]["text"].split() == ["L37", "R37"]
     assert read(command="line", line=99999)["edit_error"]["code"] == "not_visible"
     action("recording.search.close", id=handle)
     assert action("recording.search.read", id=handle, expect="error")["error"]["code"] == "search_closed"
@@ -266,7 +266,7 @@ def investigations():
                                      "recording.reconstruct", "recording",
                                      index=page["selected"], cols=120, rows=45)["data"]
         assert frame["cols"] == 60 and frame["rows"] == 16
-        assert frame["lines"][1:11] == [f"L{i:02}" for i in range(5, 15)]
+        assert [line.split() for line in frame["lines"][1:11]] == [[f"L{i}", f"R{i}"] for i in range(30, 40)]
     finally:
         reader.close()
 

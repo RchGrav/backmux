@@ -8,7 +8,6 @@ struct mux_scroll {
     struct mux_th_src src;
     th_reader *r;
     struct backmux_moves moves;
-    bool spatial;                 /* true: PTY screen-mode spatial scrollback (scoped to active app) */
     uint64_t spatial_max;         /* evicted rows available within active app launch boundary */
     uint64_t spatial_up;          /* current upward scroll offset in spatial mode (0 = live) */
     uint64_t drawn_spatial_up;
@@ -16,11 +15,7 @@ struct mux_scroll {
     bool live_dirty;
     th_state *view;
     struct backmux_snapshot frame;
-    uint64_t first, last;         /* the lines the recording holds */
-    uint64_t top_line, top_glyph; /* the line, and its glyph, the top row starts with */
-    uint64_t end_line, end_glyph; /* the same when the newest line ends at the bottom */
     int cols, rows;               /* the size they are for */
-    struct mux_copy_point anchor, cursor;
     int select_row, select_col, sp_col;
     uint64_t sp_anchor, frozen_top;
     struct backmux_snapshot frozen;
@@ -29,9 +24,7 @@ struct mux_scroll {
     /* What frame was laid out for. The reader sees new text only in
      * refresh(), so until then the same place gives the same frame, and
      * the pane's output arriving meanwhile costs no layout. */
-    struct mux_copy_point drawn_top, drawn_anchor, drawn_cursor;
     bool drawn;
-    uint64_t end_at; /* the recording's committed end, and the size, end_line was found for */
     int end_cols, end_rows;
     struct mux_history_pending pending;
     int initial_step;

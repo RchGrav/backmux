@@ -83,7 +83,7 @@ pub fn run() {
     let b = unwrap_rows(&wrap(&lines[3..], 23));
     assert_eq!(&a[3..], &b[..29]);
     for batch in [4, 8, 32] {
-        detect(&a, &b, batch);
+        redraw(&a, &b, batch);
     }
     let mut mixed = b.clone();
     mixed[16..].clone_from_slice(&lines[17..33]);
@@ -130,56 +130,52 @@ pub fn run() {
     }
 }
 
-// Run libth on the same logical rows after each batch. Committing the
-// partial screen changes which source rows the next batch can reference.
-fn detect(a: &[String], b: &[String], batch: usize) {
-    use th::rec::{frame::Frame, motion_rect::find_all_scrolls, moves::Glyphs, Cell, L_GLYPH};
-    let cols = a[0].len();
-    let mut frame = Frame::new(a.len() as u16, cols as u16);
-    let glyphs = Glyphs::default();
-    let row = |s: &String| -> Vec<Cell> {
-        assert_eq!(s.len(), cols);
-        s.bytes()
-            .map(|c| {
-                let mut cell = Cell::default();
-                if c != b' ' {
-                    cell[L_GLYPH] = glyphs.find(&[c]).unwrap();
-                }
-                cell
-            })
-            .collect()
+// A pattern matching a displacement still consists of ordinary writes.
+// Check every glyph after each beat in reverse order for each batch size.
+fn redraw(a: &[String], b: &[String], batch: usize) {
+    use th::rec::{
+        chunk::Chunk,
+        recorder::{CellIn, Recorder},
+        L_GLYPH,
     };
-    for (i, s) in a.iter().enumerate() {
-        for (j, c) in row(s).iter().enumerate() {
-            frame.screens[0].set(i * cols + j, c);
-        }
-    }
-    let mut found = vec![];
-    for start in (0..a.len()).step_by(batch) {
-        let mut staged = vec![None; a.len()];
-        let mut dirty = vec![false; a.len()];
-        for i in start..(start + batch).min(a.len()) {
-            staged[i] = Some(row(&b[i]));
-            dirty[i] = a[i] != b[i];
-        }
-        let regions = find_all_scrolls(
-            &frame.screens[0],
-            frame.rows,
-            frame.cols,
-            &glyphs,
-            &staged,
-            &dirty,
-        );
-        found.extend(regions.iter().map(|r| (r.top, r.bottom, r.k)));
-        for (i, cells) in staged.iter().enumerate() {
-            if let Some(cells) = cells {
-                for (j, c) in cells.iter().enumerate() {
-                    frame.screens[0].set(i * cols + j, c);
-                }
+    let cols = a[0].len();
+    let mut rec = Recorder::new(a.len() as u16, cols as u16, 0);
+    for (beat, lines) in [a, b].into_iter().enumerate() {
+        for (group, rows) in lines.chunks(batch).enumerate() {
+            rec.begin_change();
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(row.len(), cols);
+                let cells: Vec<_> = row
+                    .as_bytes()
+                    .chunks(1)
+                    .map(|text| CellIn {
+                        text,
+                        ..Default::default()
+                    })
+                    .collect();
+                rec.write(
+                    beat as u64 * th::BEAT_NS,
+                    (group * batch + i) as u16,
+                    0,
+                    &cells,
+                )
+                .unwrap();
             }
+            rec.try_end_change().unwrap();
         }
     }
-    println!("libth on unwrapped rows, batch size {batch}: {found:?}");
+    rec.finish().unwrap();
+    let chunks = rec.take_chunks();
+    assert_eq!(chunks.len(), 1);
+    let chunk = Chunk::parse(&chunks[0]).unwrap().0;
+    assert!(chunk.scrolls().is_empty());
+    for (beat, lines) in [(1, b), (0, a)] {
+        let f = chunk.seek(beat, None, None).unwrap();
+        for (i, c) in lines.iter().flat_map(|s| s.bytes()).enumerate() {
+            let glyph = f.screens[0].cell(i)[L_GLYPH];
+            assert_eq!(chunk.glyphs().text(glyph).unwrap(), &[c]);
+        }
+    }
 }
 
 // Keep one prior region through the redraw. Only unique exact matches

@@ -1,4 +1,4 @@
-# tests/test_record_v6.sh - Format 6 inferred multi-region scrollback,
+# tests/test_record_v6.sh - Format 6 fixed screen playback,
 # full-compositor recording (with and without ANSI effects overlays),
 # and live Format 6 streaming + bidirectional mouse/keyboard backchannel.
 
@@ -59,15 +59,37 @@ PY
   "$b" send dual6-view -k End || return 1
   "$b" wait dual6-view --regex 'LEFT-010:.*│RGHT-010:' --timeout 5000 >/dev/null || { "$b" screenshot dual6-view >&2; return 1; }
 
-  "$b" send dual6-view --mouse scroll-up,8,4 || return 1
-  "$b" wait dual6-view --regex 'LEFT-007:.*│RGHT-010:' --timeout 5000 >/dev/null || { "$b" screenshot dual6-view >&2; return 1; }
-
-  "$b" send dual6-view --mouse scroll-up,40,4 --mouse scroll-up,40,4 || return 1
-  "$b" wait dual6-view --regex 'LEFT-007:.*│RGHT-004:' --timeout 5000 >/dev/null || { "$b" screenshot dual6-view >&2; return 1; }
+  # Opening and closing search provides a repaint barrier after the wheel
+  # event. Both panels must still show the same frame at either location.
+  local col
+  for col in 8 40; do
+    "$b" send dual6-view --mouse "scroll-up,$col,4" f || return 1
+    "$b" wait dual6-view --match Find --timeout 5000 >/dev/null || return 1
+    "$b" send dual6-view -k Escape || return 1
+    "$b" wait dual6-view --regex 'LEFT-010:.*│RGHT-010:' --timeout 5000 >/dev/null || { "$b" screenshot dual6-view >&2; return 1; }
+    out_has 'LEFT-019:.*│RGHT-019:' "$b" screenshot dual6-view || return 1
+  done
 
   out_has 'HEADER: Dual Unbracketed Panes' "$b" screenshot dual6-view || return 1
   out_has 'STATUS: DONE' "$b" screenshot dual6-view || return 1
   "$b" send dual6-view q || return 1
+  # Verify the application's actual reversed steps in the exported beats.
+  local page="$TEST_ROOT/dual.html"
+  "$b" manager export dual6 html "$page" --no-crt || return 1
+  node - "$page" "$LIBTH_WEB" <<'JS'
+const assert = require('node:assert/strict');
+const page = require('./tests/html_page.js')(process.argv[2],process.argv[3],'60x16');
+const frames = [];
+for(let t=0;t<=page.head.to;t+=1/16) {
+    const {f,glyphs} = page.show(t,false);
+    const text = Array.from(f.s[f.active][0],id=>glyphs[id] || ' ').join('');
+    const match = text.match(/LEFT-(\d+):.{18,25}│RGHT-(\d+):/);
+    if(match) frames.push([Number(match[1]),Number(match[2])]);
+}
+assert(frames.some(([a,b])=>a===8 && b===8), JSON.stringify(frames));
+assert(frames.some(([a,b])=>a===5 && b===5), JSON.stringify(frames));
+assert.deepEqual(frames.at(-1),[10,10]);
+JS
 }
 
 test_compositor_config_and_transient_fx_rule() {
@@ -96,7 +118,7 @@ test_compositor_config_and_transient_fx_rule() {
   printf 'record-compositor fx\n' >>"$HOME/.config/backmux/config"
   "$b" -dt --name comp-no-persist --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-no-persist --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-no-persist >&2; return 1; }
-  if ls "$HOME"/.local/state/backmux/compositor-*.th5 >/dev/null 2>&1; then
+  if ls "$HOME"/.local/state/backmux/compositor-*.th6 >/dev/null 2>&1; then
     echo "hand-edited record-compositor fx started compositor capture across relaunch!" >&2
     return 1
   fi
@@ -108,12 +130,12 @@ test_compositor_config_and_transient_fx_rule() {
   "$b" end comp-no-persist >/dev/null 2>&1 || true
   "$b" wait comp-no-persist --exit --timeout 5000 >/dev/null 2>&1 || true
 
-  # Remove previous session's .th5 and relaunch: leaving in 'full + effects' must NOT persist!
-  rm -f "$HOME"/.local/state/backmux/compositor-*.th5 "$HOME/.config/backmux/config"
+  # Remove previous session's .th6 and relaunch: leaving in 'full + effects' must NOT persist!
+  rm -f "$HOME"/.local/state/backmux/compositor-*.th6 "$HOME/.config/backmux/config"
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" -dt --name comp-relaunch --size 100 26 -- "$BACKMUX_TEST_REAL_BIN" shell /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-relaunch --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-relaunch >&2; return 1; }
-  if ls "$HOME"/.local/state/backmux/compositor-*.th5 >/dev/null 2>&1; then
+  if ls "$HOME"/.local/state/backmux/compositor-*.th6 >/dev/null 2>&1; then
     echo "whole-compositor FX setting persisted across relaunch!" >&2
     return 1
   fi
@@ -121,13 +143,13 @@ test_compositor_config_and_transient_fx_rule() {
 }
 
 test_compositor_multipane_without_fx_vs_with_fx() {
-  local b="$BACKMUX_TEST_BIN" clean_th5 fx_th5
+  local b="$BACKMUX_TEST_BIN" clean_th6 fx_th6
   "$b" config set wizard skipped >/dev/null || return 1
   "$b" config set fx on >/dev/null || return 1
 
   # Mode B (--record-compositor): Full GUI WITHOUT effects overlay, with 2 split panes scrolling
   # simultaneously while a live pane ripple/storm effect plays on the outer screen!
-  rm -f "$HOME"/.local/state/backmux/compositor-*.th5
+  rm -f "$HOME"/.local/state/backmux/compositor-*.th6
   "$b" -dt --name comp-clean --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor /bin/sh </dev/null >/dev/null || return 1
   "$b" wait comp-clean --match 'Records' --timeout 8000 >/dev/null || { "$b" screenshot comp-clean >&2; return 1; }
 
@@ -147,10 +169,10 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" end comp-clean >/dev/null 2>&1 || return 1
   "$b" wait comp-clean --exit --timeout 5000 >/dev/null 2>&1 || true
 
-  clean_th5=$(ls "$HOME"/.local/state/backmux/compositor-*.th5 | head -n1)
-  [ -s "$clean_th5" ] || { echo "missing clean compositor .th5" >&2; return 1; }
-  cp "$clean_th5" "$TEST_ROOT/clean.th5"
-  rm -f "$HOME"/.local/state/backmux/compositor-*.th5
+  clean_th6=$(ls "$HOME"/.local/state/backmux/compositor-*.th6 | head -n1)
+  [ -s "$clean_th6" ] || { echo "missing clean compositor .th6" >&2; return 1; }
+  cp "$clean_th6" "$TEST_ROOT/clean.th6"
+  rm -f "$HOME"/.local/state/backmux/compositor-*.th6
 
   # Mode A (--record-compositor-fx): Whole compositor WITH effects overlay (session-only)
   "$b" -dt --name comp-fx --size 140 26 -- "$BACKMUX_TEST_REAL_BIN" shell --record-compositor-fx /bin/sh </dev/null >/dev/null || return 1
@@ -162,27 +184,36 @@ test_compositor_multipane_without_fx_vs_with_fx() {
   "$b" end comp-fx >/dev/null 2>&1 || return 1
   "$b" wait comp-fx --exit --timeout 5000 >/dev/null 2>&1 || true
 
-  fx_th5=$(ls "$HOME"/.local/state/backmux/compositor-*.th5 | head -n1)
-  [ -s "$fx_th5" ] || { echo "missing fx compositor .th5" >&2; return 1; }
-  cp "$fx_th5" "$TEST_ROOT/fx.th5"
+  fx_th6=$(ls "$HOME"/.local/state/backmux/compositor-*.th6 | head -n1)
+  [ -s "$fx_th6" ] || { echo "missing fx compositor .th6" >&2; return 1; }
+  cp "$fx_th6" "$TEST_ROOT/fx.th6"
 
-  # Verify clean.th5 with reader.js + history.js:
+  # Verify clean.th6 with reader.js + history.js:
   # 1. Final frame holds full GUI (LPANE-DONE, RPANE-DONE, bottom Records bar)
-  # 2. MotionStage inferred BM6R regional scrolls for the split panes inside the full GUI!
-  node - "$LIBTH_WEB" "$TEST_ROOT/clean.th5" "$TEST_ROOT/fx.th5" <<'JS' || return 1
+  # Verify the compositor records the whole grid without inferred pane movement.
+  node - "$LIBTH_WEB" "$TEST_ROOT/clean.th6" "$TEST_ROOT/fx.th6" <<'JS' || return 1
 const fs = require('fs');
 const [webDir, cleanPath, fxPath] = process.argv.slice(2);
 const fzstd = require(webDir + '/fzstd.js');
 const Recording = require(webDir + '/reader.js')(fzstd.decompress);
 
-function inspectTh5(p) {
+function inspectTh6(p) {
     const data = fs.readFileSync(p);
     const storedLen = data.readUInt32LE(16 + 28);
     const chunk = new Uint8Array(data.slice(16, 16 + 32 + storedLen));
     const raw = Buffer.from(fzstd.decompress(data.slice(16 + 32, 16 + 32 + storedLen)));
     const r = new Recording([0], () => chunk);
     r.enter(0, 0);
+    const frames = new Set();
+    const history = require(webDir + '/history.js')(r);
+    for (let beat=0;beat<64;beat++) {
+        r.to(beat, 1);
+        const text=Array.from(r.f.s[r.f.active][0],id=>r.glyphs[id] || ' ').join('');
+        if (text.includes('LPANE-LINE-') && text.includes('RPANE-DONE')) frames.add(text);
+    }
     r.to(4000, 1);
+    history.select(true);
+    if(history.wheel(3,3,1) || history.wheel(3,100,1)) throw Error('compositor acquired wheel history');
     const lines = [];
     const s = r.f.s[r.f.active];
     for (let y = 0; y < r.f.rows; y++) {
@@ -190,18 +221,18 @@ function inspectTh5(p) {
         for (let x = 0; x < r.f.cols; x++) row += r.glyphs[s[0][y * r.f.cols + x]] || ' ';
         lines.push(row.trimEnd());
     }
-    return {fileSize: data.length, rawSize: raw.length, bm6r: (raw.toString('latin1').match(/BM6R/g) || []).length, text: lines.join('\n')};
+    return {frames:frames.size,fileSize: data.length, rawSize: raw.length, bm6r: (raw.toString('latin1').match(/BM6R/g) || []).length, text: lines.join('\n')};
 }
 
-const clean = inspectTh5(cleanPath);
-const fx = inspectTh5(fxPath);
+const clean = inspectTh6(cleanPath);
+const fx = inspectTh6(fxPath);
 console.log(`compositor benchmark: clean_gui=${clean.fileSize}B (raw=${clean.rawSize}B, BM6R=${clean.bm6r}) | with_fx=${fx.fileSize}B (raw=${fx.rawSize}B)`);
 if (!clean.text.includes('LPANE-DONE') || !clean.text.includes('RPANE-DONE') || !clean.text.includes('Records')) {
     console.error('clean GUI recording missing expected compositor GUI elements:\n' + clean.text);
     process.exit(1);
 }
-if (clean.bm6r < 4) {
-    console.error('expected MotionStage to emit BM6R multi-pane regional scrolls on compositor GUI, got:', clean.bm6r);
+if (clean.bm6r !== 0 || fx.bm6r !== 0 || clean.frames < 4) {
+    console.error('expected fixed playback and at least four distinct frames with both panes:', clean.frames);
     process.exit(1);
 }
 if (fx.fileSize <= 100) {

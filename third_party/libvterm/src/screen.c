@@ -236,6 +236,31 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
   if(!cell)
     return 0;
 
+  /* After cursor positioning, a standalone combining mark has no
+   * cached base in VTermState. Append it to the preceding grid cell
+   * without replacing the glyph at the cursor or its neighbour's pen. */
+  if(info->width == 0 && vterm_unicode_is_combining(info->chars[0])) {
+    if(pos.col == 0)
+      return 1;
+    int col = pos.col - 1;
+    cell = getcell(screen, pos.row, col);
+    if(cell->ch == (uint32_t)-1 && col > 0)
+      cell = getcell(screen, pos.row, --col);
+    if(!cell->ch || cell->ch == (uint32_t)-1)
+      return 1;
+    uint32_t marks[VTERM_MAX_CHARS_PER_CELL - 1];
+    const uint32_t *old = vterm_marks_get(screen->marks, cell->marks);
+    size_t count = 0;
+    while(count < VTERM_MAX_CHARS_PER_CELL - 1 && *old)
+      marks[count++] = *old++;
+    for(size_t i = 0; count < VTERM_MAX_CHARS_PER_CELL - 1 && info->chars[i]; i++)
+      marks[count++] = info->chars[i];
+    cell->marks = intern_marks(screen, marks, count, 1);
+    damagerect(screen, (VTermRect){ .start_row = pos.row, .end_row = pos.row + 1,
+                                    .start_col = col, .end_col = pos.col });
+    return 1;
+  }
+
   size_t n = 0;
   while(n < VTERM_MAX_CHARS_PER_CELL && info->chars[n])
     n++;

@@ -80,16 +80,16 @@ struct backmux_coverage backmux_coverage_read(const struct backmux_store *store,
     struct backmux_coverage c = {0};
     if (!backmux_valid_id(id)) return c;
     c.log_gap = gap(store, id, ".log", &c.log_end);
-    c.line_gap = gap(store, id, ".thst", &c.line_ns);
-    c.screen_gap = gap(store, id, ".th5", &c.screen_ns);
+    c.run_gap = gap(store, id, ".runs", &c.run_ns);
+    c.screen_gap = gap(store, id, ".th6", &c.screen_ns);
     return c;
 }
 
 void backmux_coverage_print(FILE *out, const struct backmux_coverage *c) {
     if (c->log_gap) fprintf(out, "Incomplete log. Last indexed offset %" PRIu64 " bytes.\n", c->log_end);
-    if (c->line_gap) {
-        fputs("Incomplete line history.", out);
-        if (c->line_ns) fprintf(out, " Last confirmed commit at %" PRIu64 " ns.", c->line_ns);
+    if (c->run_gap) {
+        fputs("Incomplete run history.", out);
+        if (c->run_ns) fprintf(out, " Last confirmed run event at %" PRIu64 " ns.", c->run_ns);
         fputc('\n', out);
     }
     if (c->screen_gap) {

@@ -62,7 +62,7 @@ static int add_media(const struct backmux_store *store, struct inventory *items)
         const char *suffix = entry->d_name + ID_HEX_LEN;
         bool log = !strcmp(suffix, ".log") || !strcmp(suffix, ".output");
         bool recording = backmux_recording_suffix(suffix);
-        bool gap = !strcmp(suffix, ".log.gap") || !strcmp(suffix, ".thst.gap") || !strcmp(suffix, ".th5.gap");
+        bool gap = !strcmp(suffix, ".log.gap") || !strcmp(suffix, ".runs.gap") || !strcmp(suffix, ".th6.gap");
         if (!log && !recording && !gap) continue;
         struct stat st;
         if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) continue;
@@ -119,7 +119,7 @@ int backmux_session_list(const struct backmux_store *store, struct backmux_sessi
             bool log = item.log || next.log, recording = item.recording || next.recording;
             uint64_t log_bytes = item.log_bytes + next.log_bytes, recording_bytes = item.recording_bytes + next.recording_bytes;
             struct backmux_coverage coverage = item.coverage;
-            if (next.coverage.log_gap || next.coverage.line_gap || next.coverage.screen_gap)
+            if (next.coverage.log_gap || next.coverage.run_gap || next.coverage.screen_gap)
                 coverage = next.coverage;
             if (next.has_record || (!item.has_record && (next.log || next.recording) &&
                 (!(item.log || item.recording) || next.created_ns < item.created_ns))) item = next;

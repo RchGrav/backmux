@@ -1,13 +1,9 @@
-/* Copy logical glyph ranges so reflow does not insert line breaks. A copy
+/* Copy a range of terminal cells. A copy
  * goes to the system clipboard (OSC 52 and the local clipboard tools) and
  * is not kept: the terminal's own paste key pastes it. */
 #include "mux_scroll_internal.h"
 
 #define MUX_COPY_LIMIT (1024u * 1024u)
-
-bool mux_copy_before(struct mux_copy_point a, struct mux_copy_point b) {
-    return a.line < b.line || (a.line == b.line && a.glyph < b.glyph);
-}
 
 static bool append(struct mux_copy_buffer *b, const char *text, size_t len) {
     if (len > MUX_COPY_LIMIT - b->len) return false;
@@ -177,48 +173,6 @@ void mux_pane_take_clipboard(struct mux *m, struct pane *p) {
     if (!backmux_screen_take_clipboard(p->scr, &data, &len)) return;
     struct mux_copy_buffer next = {.data = data, .len = len, .cap = len};
     (void)finish_copy(m, next, true);
-}
-
-static bool copy_range(struct mux_copy_buffer *b, th_reader *reader,
-                       struct mux_copy_point first, struct mux_copy_point last) {
-    for (uint64_t id = first.line;; id++) {
-        th_line_info line;
-        if (th_get_line_version(reader, id, TH_NO_TIME, &line) != TH_OK) return false;
-        uint64_t at = id == first.line ? first.glyph : 0;
-        uint64_t end = id == last.line && last.glyph < line.glyph_count ? last.glyph + 1 : line.glyph_count;
-        while (at < end) {
-            th_glyph glyphs[128];
-            size_t count = (size_t)((end - at) < 128 ? end - at : 128);
-            if (th_read_line_glyphs(reader, id, line.version, at, count, glyphs, &count) != TH_OK || !count)
-                return false;
-            for (size_t i = 0; i < count; i++)
-                if (!append(b, glyphs[i].utf8, glyphs[i].utf8_len)) return false;
-            at += count;
-        }
-        if (id == last.line) {
-            while (at < line.glyph_count) {
-                th_glyph glyph;
-                size_t count = 0;
-                if (th_read_line_glyphs(reader, id, line.version, at++, 1, &glyph, &count) != TH_OK || !count)
-                    return false;
-                if (glyph.display_width) break;
-                if (!append(b, glyph.utf8, glyph.utf8_len)) return false;
-            }
-            return true;
-        }
-        if (!append(b, "\n", 1)) return false;
-    }
-}
-
-bool mux_copy_selection(struct mux *m, th_reader *reader, struct mux_copy_point a, struct mux_copy_point b) {
-    if (mux_copy_before(b, a)) {
-        struct mux_copy_point tmp = a;
-        a = b;
-        b = tmp;
-    }
-    struct mux_copy_buffer next = {0};
-    bool ok = a.line && copy_range(&next, reader, a, b);
-    return finish_copy(m, next, ok);
 }
 
 static int clamp_index(int index, int size) {

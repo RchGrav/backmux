@@ -8,6 +8,7 @@ use crate::{
 };
 use serde_json::json;
 use std::{
+    collections::HashMap,
     io,
     os::fd::{AsFd, AsRawFd},
     time::Instant,
@@ -28,19 +29,24 @@ impl Runner<'_> {
         let process = ProcessRef::try_from(id.to_owned())
             .map_err(|_| super::invalid("Invalid terminal recording ID."))?;
         let mut index = Archive::open(self.config, process)?.index()?;
-        let first = index
-            .reader
-            .line_range()
-            .map_err(|_| {
-                failure(
-                    "recording_incomplete",
-                    "Cannot read the recording's line index.",
-                )
-            })?
-            .map(|(n, _)| n);
         let masker = self
             .stream_masker
             .ok_or_else(|| failure("mask_unavailable", "Cannot mask the recording for search."))?;
+        // Only label a hit with a history.read offset when the exact
+        // text is still present on that run's final screen. Earlier
+        // overwrites remain addressable by their occurrence token.
+        let mut offsets = HashMap::new();
+        if let Some(screens) = &mut index.screens {
+            screens.visit_screen_lines(&index.reader, |offset, run, row, text| {
+                if cancel.is_cancelled() || deadline.is_some_and(|t| Instant::now() >= t) {
+                    return false;
+                }
+                if !text.is_empty() {
+                    offsets.insert((run, u64::from(row)), (offset as u64, masker.mask_owned(text.to_owned())));
+                }
+                true
+            }).map_err(|_| failure("recording_incomplete", "Cannot read the recording's final screens."))?;
+        }
         let settings = Settings {
             query: query.into(),
             height: PAGE,
@@ -96,10 +102,11 @@ impl Runner<'_> {
                         recording: run.reference.clone(),
                         hit: *hit,
                     };
-                    let message = first
-                        .filter(|_| hit.logical)
-                        .and_then(|n| hit.line.checked_sub(n));
-                    let next = visit(occurrence, message, &text.to_string_lossy());
+                    let text = text.to_string_lossy();
+                    let message = offsets.get(&(number, hit.line))
+                        .filter(|(_, value)| *value == text)
+                        .map(|(offset, _)| *offset);
+                    let next = visit(occurrence, message, &text);
                     if cancel.is_cancelled() {
                         return Err(failure("cancelled", "History search cancelled."));
                     }

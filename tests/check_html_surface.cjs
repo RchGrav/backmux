@@ -35,36 +35,28 @@ async function check(){
                 // The unfocused wheel zooms, even over available history.
                 await page.mouse.wheel(0,-100);
                 await page.waitForFunction(()=>THPlayer.first().getState().zoom>.1);
-                assert((await call('getRegions')).every(r=>!r.up));
+                assert.equal((await call('getViewport')).count,0);
                 const moved=await marker();
                 assert(Math.hypot(moved.x-tip.x,moved.y-tip.y)<.4);
                 await page.mouse.down();
                 await page.mouse.up();
                 await page.mouse.wheel(0,-110);
-                await page.waitForFunction(i=>THPlayer.first().getRegions()[i]?.up===3,index,{timeout:3000});
-                const after=await rows();
-                assert.equal(after[0],before[0]);
-                assert.equal(after[4],before[4]);
-                for(let y=1;y<4;y++){
-                    for(let i=0;i<2;i++){
-                        const offset=i*40;
-                        const n=row=>+row.slice(offset+2,offset+6);
-                        assert.equal(n(after[y]),n(before[y])-(i===index?3:0));
-                    }
-                }
-                await page.mouse.wheel(0,110);
-                await page.waitForFunction(()=>THPlayer.first().getRegions().every(r=>r.up===0));
+                await page.waitForFunction(()=>THPlayer.first().getState().zoom>.3);
+                assert.equal(await call('scrollAt',index*40+8,5,3),false);
                 assert.deepEqual(await rows(),before);
-                assert.equal((await call('getState')).zoom,.2);
-                // Release the region on an empty margin. Its wheel goes back to the camera.
+                await page.mouse.wheel(0,110);
+                await page.waitForFunction(()=>THPlayer.first().getState().zoom<.3);
+                assert.deepEqual(await rows(),before);
+                assert(Math.abs((await call('getState')).zoom-.2) < Number.EPSILON);
+                // Clicking either panel leaves the fixed grid intact.
                 await page.mouse.click(2,2);
                 await page.mouse.move(tip.x,tip.y);
                 await page.mouse.wheel(0,100);
-                await page.waitForFunction(()=>THPlayer.first().getState().zoom===0);
-                assert((await call('getRegions')).every(r=>!r.up));
+                await page.waitForFunction(()=>Math.abs(THPlayer.first().getState().zoom)<Number.EPSILON);
+                assert.equal((await call('getViewport')).count,0);
                 await call('setScene',{zoom:0});
             }
-            console.log(view,'pointer, left and right history, header and footer passed');
+            console.log(view,'pointer, fixed panels, header and footer passed');
         }
         assert.equal(await call('cellAt',-100,-100),null);
         await call('seek',5);
@@ -74,7 +66,8 @@ async function check(){
         const status=s=>page.waitForFunction(s=>THPlayer.first().element.dataset.search===s,s,{timeout:4000});
         await status('Ready');
         await page.keyboard.type('REPLAY FRAME');
-        await status('No matches');
+        await status('Ready');
+        await page.keyboard.press('Control+f');
         await page.keyboard.press('Control+r');
         await page.keyboard.type('0004 CAPTURE frame');
         await status('Ready');
@@ -87,12 +80,19 @@ async function check(){
         assert(!state.playing && state.elapsed<5);
         assert.match(await call('getRowText',5),/0004   capture frame/);
         await call('seek',18);
-        const before=await rows();
-        assert.match(before[4],/ready/);
-        assert(await call('scrollAt',8,20,3));
-        assert.doesNotMatch((await rows())[4],/ready/);
-        assert(await call('scrollAt',8,20,-3));
-        assert.deepEqual(await rows(),before);
+        // The current viewport height depends on the monitor and font.
+        const terminalRows = () => page.evaluate(() => {
+            const p = THPlayer.first();
+            return Array.from({length:p.getViewport().rows}, (_,i)=>p.getRowText(i));
+        });
+        const before=await terminalRows();
+        const prompt=before.findIndex(line=>line.includes('backmux  >  ready'));
+        assert(prompt>=0);
+        assert(await call('scrollAt',8,prompt,3));
+        assert.equal((await call('getViewport')).up,3);
+        assert(!(await terminalRows()).some(line=>line.includes('ready')));
+        assert(await call('scrollAt',8,prompt,-3));
+        assert.deepEqual(await terminalRows(),before);
         assert.deepEqual(errors,[]);
         console.log('Scoped phrase search, exclusion undo, exact seek and terminal history passed');
     } finally { await browser.close(); }

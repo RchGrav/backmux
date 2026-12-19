@@ -1,8 +1,9 @@
-/* Browse and search the numbered logical lines in a terminal recording. */
+/* Browse and search the numbered lines in a process log. */
 #include "backmux/config.h"
 #include "backmux/core.h"
 #include "backmux/log_viewer.h"
 #include "archive.h"
+#include "backmux/output.h"
 #include <poll.h>
 #include "viewer.h"
 
@@ -22,10 +23,7 @@ struct archive_view {
 static bool refresh(struct archive_view *v) {
     uint64_t first, last;
     if (v->search.stage) return true;
-    if (v->reader) {
-        if (th_reader_refresh(v->reader) != TH_OK ||
-            th_reader_line_range(v->reader, &first, &last) != TH_OK) return false;
-    } else if (archive_raw_refresh(&v->raw, &first, &last) != 0) return false;
+    if (archive_raw_refresh(&v->raw, &first, &last) != 0) return false;
     v->search.first = first;
     v->search.last = last;
     if (v->following || v->selected < first) v->selected = last;
@@ -125,25 +123,19 @@ static int draw(struct archive_view *v, enum viewer_key key, size_t rows, size_t
         }
     } else {
         for (size_t i = 0; i < visible; i++) {
-            const char *text;
             size_t len, prefix_len = 0;
             char prefix[80], position[30];
             snprintf(position, sizeof(position), "\033[%zu;1H", i + 3);
             viewer_puts(position);
             if (shown[i] == v->selected) viewer_puts("\033[7m");
-            if (v->timestamps && v->reader) {
-                th_line_info info;
-                if (th_get_line_version(v->reader, shown[i], TH_NO_TIME, &info) == TH_OK)
-                    prefix_len = backmux_logidx_format_time(info.first_ns / 1000, BACKMUX_TS_DATE, false, prefix, sizeof(prefix));
-            }
+            uint64_t ns = v->timestamps ? archive_raw_time(&v->raw, shown[i]) : 0;
+            if (ns) prefix_len = backmux_logidx_format_time(ns / 1000, BACKMUX_TS_DATE, false, prefix, sizeof(prefix));
             if (prefix_len) draw_text(prefix, prefix_len, cols);
-            if (prefix_len < cols && v->reader && th_read_line_text(v->reader, shown[i], &text, &len) == TH_OK) {
-                draw_text(text, len, cols - prefix_len);
-            } else if (!v->reader) {
+            if (prefix_len < cols) {
                 char line[8192];
                 size_t width = cols < sizeof(line) - 4 ? cols + 4 : sizeof(line);
                 if (archive_raw_line(&v->raw, shown[i], line, width, &len) == 0)
-                    draw_text(line, len, cols);
+                    draw_text(line, len, cols - prefix_len);
             }
             viewer_puts("\033[0m");
         }
@@ -253,26 +245,28 @@ static void grow(struct archive_view *v) {
 int backmux_log_archive_tty(const char *path, const char *title, bool follow, bool plain_output,
                             const struct backmux_view_events *events) {
     if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return 1;
-    struct archive_view v = {.title = title, .following = follow, .raw = {.fd = -1}};
+    struct archive_view v = {.title = title, .following = follow, .raw = {.fd = -1, .index = -1}};
     int fd;
     v.reader = viewer_open_archive(path, &fd);
     int rc = -1;
     if (archive_search_init(&v.search, path) != 0) goto close_reader;
-    if (!v.reader || (plain_output && !refresh(&v))) {
-        if (v.reader) th_reader_close(v.reader), v.reader = NULL;
-        if (fd >= 0) close(fd), fd = -1;
-        if (!plain_output || archive_raw_open(&v.raw, path) != 0 || !refresh(&v)) {
+    {
+        if (archive_raw_open(&v.raw, path, !plain_output) != 0 || !refresh(&v)) {
             rc = 1;
             goto close_search;
         }
         v.search.raw = &v.raw;
-    } else if (!plain_output) (void)refresh(&v);
+    }
     int watch_fd = -1;
     char archive[BACKMUX_PATH_MAX] = "";
     if (v.reader && strlen(path) > 4)
-        (void)backmux_checked_snprintf(archive, sizeof(archive), "%.*s.thst", (int)strlen(path) - 4, path);
+        (void)backmux_checked_snprintf(archive, sizeof(archive), "%.*s.runs", (int)strlen(path) - 4, path);
     if (follow) {
-        watch_fd = events->watch(events->context, v.reader ? fd : v.raw.fd, v.reader ? archive : path);
+        char watched[BACKMUX_PATH_MAX];
+        if (v.raw.index >= 0) {
+            if (backmux_output_index_path(path, watched, sizeof(watched))) goto close_search;
+            watch_fd = events->watch(events->context, v.raw.index, watched);
+        } else watch_fd = events->watch(events->context, v.raw.fd, path);
         (void)refresh(&v);
     } else v.selected = v.search.first;
     struct raw_terminal raw;
@@ -311,10 +305,19 @@ int backmux_log_archive_tty(const char *path, const char *title, bool follow, bo
                 key = VIEWER_KEY_TOGGLE;
             }
             if (!v.help && key == VIEWER_KEY_DOWN && ch && v.reader && v.has_selection) {
-                th_line_info info;
-                if (th_get_line_version(v.reader, v.selected, TH_NO_TIME, &info) == TH_OK) {
+                uint64_t at = archive_raw_time(&v.raw, v.selected), runs = 0;
+                if (at && th_reader_refresh(v.reader) == TH_OK && th_reader_run_count(v.reader, &runs) == TH_OK) {
+                    uint64_t start, end;
+                    while (runs > 1 && th_reader_run_range(v.reader, runs, &start, &end) == TH_OK && at < start) --runs;
+                    // A single PTY read can span many rows in the same beat.
+                    // Pass the selected text too, when it fits and is textual.
+                    char line[8192];
+                    size_t n;
+                    bool text = archive_raw_line(&v.raw, v.selected, line, sizeof(line), &n) == 0 &&
+                                n < sizeof(line) && !memchr(line, 0, n);
+                    if (text) line[n] = 0;
                     viewer_raw_terminal_leave(&raw);
-                    v.rejected = events->play(archive, info.run_id, v.selected) != 0;
+                    v.rejected = events->play(archive, runs, at, text ? line : NULL) != 0;
                     if (viewer_raw_terminal_enter(&raw) != 0) { rc = -1; break; }
                 }
                 key = VIEWER_KEY_NONE;

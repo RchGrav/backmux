@@ -59,7 +59,7 @@ scrolling region to filter its history. Press Enter to seek to a match.
 Press f to return to the results. See backmux help keyboard for controls.
 
 For example, use backmux manager runs editor to list captured runs. Use
-backmux manager export editor archive editor.thst to copy the recording.
+backmux manager export editor archive editor.th6 to copy the recording.
 
 Run backmux manager in a terminal, or press Ctrl-Space r in the terminal.
 It shows a grid: a row for each process record, its command (what the
@@ -153,7 +153,7 @@ times. Use the exact record ID, seconds for FROM and TO, or two empty
 strings for the whole run. PATH is a Format 6 screen file. A blank NAME
 gives the chapter a number.
 
-CLI HTML exports default to Fit for logical text, speed 1, autoplay off,
+CLI HTML exports default to Fit for reflowable text, speed 1, autoplay off,
 loop off, all controls visible, and CRT from export-crt (on by default).
 Pass --speed, --font-size,
 --autoplay/--no-autoplay, --loop/--no-loop, or --controls to override. Valid

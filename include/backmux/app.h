@@ -352,9 +352,9 @@ int bm_process_setting(const char *directory, bool system_allowed, const char *t
 struct bm_inventory_row {
     const char *id, *name;
     int64_t created_ns;
-    uint64_t log_bytes, recording_bytes, log_good_bytes, lines_good_ns, screens_good_ns;
+    uint64_t log_bytes, recording_bytes, log_good_bytes, runs_good_ns, screens_good_ns;
     bool has_record, saved, keep_running, log, log_protected, recording, recording_protected;
-    bool log_incomplete, lines_incomplete, screens_incomplete;
+    bool log_incomplete, runs_incomplete, screens_incomplete;
 };
 typedef void (*bm_inventory_emit)(void *context, const struct bm_inventory_row *row);
 int bm_record_inventory(const char *directory, bool system_allowed, const char *target,

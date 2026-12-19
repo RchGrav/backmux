@@ -1,7 +1,7 @@
 """Measure sealed recordings made through the selected Backmux executable.
 
 Run with BACKMUX_TEST_BIN set to the executable. Expand each THK6 chunk
-and THST page with libzstd. Keep all framing and indexes in the total.
+with libzstd and include the entire run directory. Keep all framing and indexes in the total.
 The output log and its index are separate from these two files.
 """
 import ctypes as ct
@@ -67,7 +67,7 @@ def expanded(codec, data, raw):
 
 
 def raw_size(data):
-    assert data.startswith(b"THREC005")
+    assert data.startswith(b"THREC006")
     chunks = 0
     pos = 16
     size = len(data)
@@ -80,41 +80,6 @@ def raw_size(data):
     assert len(data) == pos + 20 + chunks * 18
     assert struct.unpack_from("<I", data, len(data) - 8)[0] == chunks
     return size, chunks
-
-
-def text_size(data):
-    """Count complete line and timeline index records in a THST v5 archive."""
-    assert data[:16] == b"THST0001" + struct.pack("<HHI", 5, 32, 0)
-    i, total, raw = 32, 0, len(data)
-    pages, sizes = {}, {1: 0, 3: 0, 4: 0, 5: 0, 6: 0}
-    while i < len(data):
-        if data[i:i + 8] == b"THEND001":
-            i += 32
-            continue
-        magic, kind, _, _, length = struct.unpack_from("<4sHHQQ", data, i)
-        assert magic == b"THR1"
-        assert i + 32 + length <= len(data)
-        if kind == 1:
-            assert length >= 16
-            codec, reserved, size = struct.unpack_from("<HHI", data, i + 36)
-            assert reserved == 0
-            pages[i] = expanded(codec, data[i+48:i+32+length], size)
-            raw += len(pages[i]) - (length - 16)
-        if kind == 2:
-            component, _, size, _, _, count = struct.unpack_from("<HHQQQI", data, i+32)
-            assert length == 32 + count*8
-            offsets = struct.unpack_from(f"<{count}Q", data, i+64)
-            blob = b"".join(pages.pop(at) for at in offsets)
-            assert size == len(blob)
-            sizes[component] += size
-        if kind == 6 and data[i + 32] in (3, 4):
-            _, level, _, packed = struct.unpack_from("<BBHI", data, i + 32)
-            assert level or packed == 1
-            total += 32 + length
-        i += 32 + length
-    assert i == len(data)
-    assert not pages
-    return raw, total, [*sizes.values(), raw - total - sum(sizes.values())]
 
 
 def measure(name, payload, home):
@@ -132,25 +97,20 @@ def measure(name, payload, home):
         str(source))
     assert run("wait", name, "--exit", "--timeout", "15000").strip() == b"0"
     store = home / ".local/state/backmux"
-    screen, = store.glob("*.th5")
-    for suffix in (".th5.tail", ".th5.closing", ".thst.gap", ".th5.gap"):
+    screen, = store.glob("*.th6")
+    for suffix in (".th6.tail", ".th6.closing", ".runs.gap", ".th6.gap"):
         assert not screen.with_suffix(suffix).exists(), suffix
-    archive = screen.with_suffix(".thst").read_bytes()
+    archive = screen.with_suffix(".runs").read_bytes()
     spans = len(archive)
     data = screen.read_bytes()
     log = screen.with_suffix(".log").stat().st_size
     output = screen.with_suffix(".output")
     index = output.stat().st_size if output.exists() else 0
     screen_raw, chunks = raw_size(data)
-    text_raw, indexes, components = text_size(archive)
-    raw = screen_raw + text_raw
+    assert archive.startswith(b"THRUN006") and spans == 69, (name, spans)
+    raw = screen_raw + spans
     if name in ("plainspin", "unchanged", "screenspin", "plain_random", "screen_random"):
-        spatial = name.startswith("screen")
-        assert chunks == int(spatial)
-        if spatial:
-            assert not indexes and not any(components[1:5]), components
-        else:
-            assert indexes and components[4], components
+        assert chunks == 1
         if name in ("plainspin", "screenspin", "unchanged"):
             assert raw < len(payload), (name, raw, len(payload))
         steps = home / "expected"
@@ -165,8 +125,8 @@ def measure(name, payload, home):
             else:
                 print("HTML check skipped because Node.js is unavailable", file=sys.stderr)
             subprocess.run([sys.argv[1], "--spin", screen, steps], check=True, timeout=60)
-    writer.writerow([name, len(payload), chunks, screen_raw, text_raw, indexes, raw,
-                     round(raw / len(payload), 4), len(data), spans, len(data) + spans, log, index, *components])
+    writer.writerow([name, len(payload), chunks, screen_raw, spans, raw,
+                     round(raw / len(payload), 4), len(data), spans, len(data) + spans, log, index])
 
 
 if __name__ == "__main__":
@@ -176,7 +136,7 @@ if __name__ == "__main__":
         raise RuntimeError("Run Python without -O to enable verification")
     print(subprocess.check_output([BIN, "--version"], text=True).strip(), file=sys.stderr)
     writer = csv.writer(sys.stdout, lineterminator="\n")
-    writer.writerow("case PTY THK6_chunks expanded_th5 expanded_thst line_indexes expanded_total raw_ratio stored_th5 stored_thst stored_total separate_log separate_output anchors beat_groups text theme sidecar other_thst".split())
+    writer.writerow("case PTY THK6_chunks expanded_th6 run_bytes expanded_total raw_ratio stored_th6 stored_runs stored_total separate_log separate_output".split())
     for case, data in fixtures():
         with tempfile.TemporaryDirectory() as directory:
             measure(case, data, Path(directory))

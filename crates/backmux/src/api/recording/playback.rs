@@ -11,9 +11,8 @@ use crate::vault::mask::SecretMasker;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use th::{
-    gop::REPR_LOGICAL,
     io::FileStorage,
-    reader::{Reader, SeekTier},
+    reader::Reader,
     rec::viewport::Viewport,
     state::State,
 };
@@ -97,12 +96,8 @@ impl Player {
                 "Cannot reconstruct the recorded frame.",
             )
         };
-        let pos = self
-            .reader
-            .position(at, SeekTier::Journal)
-            .map_err(failed)?;
-        let selected = pos.selected_ns;
-        if pos.run_id != id || !bounds.contains(&selected) {
+        let selected = at;
+        if self.reader.span_at_or_before(at).map_err(failed)?.run_id != id {
             return Err(failure(
                 "frame_unavailable",
                 "This run has no frame at the requested time.",
@@ -113,13 +108,7 @@ impl Player {
             .beat_time(selected)
             .map_err(failed)?
             .min(self.run.end);
-        let state = if pos.representation == REPR_LOGICAL {
-            let mut cut = self.reader.played_cut(beat, false).map_err(failed)?;
-            cut.time_ns = cut.time_ns.min(self.run.end);
-            self.reader
-                .layout_run_by(id, self.cols, self.rows, cut)
-                .map_err(failed)?
-        } else {
+        let state = {
             let screens = self.screens.as_mut().ok_or_else(|| {
                 failure(
                     "recording_unavailable",
@@ -128,7 +117,7 @@ impl Player {
             })?;
             let mut state = State::new(1, 1).map_err(failed)?;
             screens
-                .seek_in(start, beat, false, &mut state)
+                .seek_view(start, beat, self.rows, self.cols, &mut state)
                 .map_err(failed)?;
             state
         };

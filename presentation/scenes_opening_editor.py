@@ -115,7 +115,7 @@ def run_opening() -> None:
         out.flush()
         time.sleep(0.38)
 
-    footer = "backmux v0.6.7 · Real recordings · Format 6 offline presentation"
+    footer = "Backmux · Real recordings · Format 6 offline presentation"
     foot_col = (COLS - len(footer)) // 2 + 1
     out.write(f"{move(25, foot_col)}{DIM}{CYAN}{footer}{RESET}")
     out.flush()

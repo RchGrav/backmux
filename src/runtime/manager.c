@@ -41,9 +41,9 @@ static void show_session(const struct backmux_session_item *item, bool json) {
         printf("{\"id\":\"%s\",\"name\":\"", item->id);
         backmux_json_escape(stdout, item->name);
         const struct backmux_coverage *c = &item->coverage;
-        printf("\",\"log_incomplete\":%s,\"lines_incomplete\":%s,\"screens_incomplete\":%s,"
-               "\"log_good_bytes\":%" PRIu64 ",\"lines_good_ns\":%" PRIu64 ",\"screens_good_ns\":%" PRIu64,
-               flag(c->log_gap), flag(c->line_gap), flag(c->screen_gap), c->log_end, c->line_ns, c->screen_ns);
+        printf("\",\"log_incomplete\":%s,\"runs_incomplete\":%s,\"screens_incomplete\":%s,"
+               "\"log_good_bytes\":%" PRIu64 ",\"runs_good_ns\":%" PRIu64 ",\"screens_good_ns\":%" PRIu64,
+               flag(c->log_gap), flag(c->run_gap), flag(c->screen_gap), c->log_end, c->run_ns, c->screen_ns);
         printf(",\"created_ns\":%" PRId64 ",\"has_record\":%s,\"saved\":%s,\"protected\":%s,"
                "\"log\":%s,\"log_protected\":%s,\"recording\":%s,\"recording_protected\":%s,"
                "\"log_bytes\":%" PRIu64 ",\"recording_bytes\":%" PRIu64 "}",
@@ -74,11 +74,11 @@ static void emit_row(const struct backmux_session_item *s, bm_inventory_emit emi
     const struct bm_inventory_row row = {
         .id = s->id, .name = s->name, .created_ns = s->created_ns,
         .log_bytes = s->log_bytes, .recording_bytes = s->recording_bytes,
-        .log_good_bytes = s->coverage.log_end, .lines_good_ns = s->coverage.line_ns,
+        .log_good_bytes = s->coverage.log_end, .runs_good_ns = s->coverage.run_ns,
         .screens_good_ns = s->coverage.screen_ns, .has_record = s->has_record,
         .saved = s->saved, .keep_running = s->protected, .log = s->log, .log_protected = s->log_protected,
         .recording = s->recording, .recording_protected = s->recording_protected,
-        .log_incomplete = s->coverage.log_gap, .lines_incomplete = s->coverage.line_gap,
+        .log_incomplete = s->coverage.log_gap, .runs_incomplete = s->coverage.run_gap,
         .screens_incomplete = s->coverage.screen_gap,
     };
     emit(context, &row);

@@ -259,9 +259,9 @@ impl CompositorCapture {
             self.base_ns = self.base_ns.saturating_add(fr.run_start_ns().saturating_sub(now));
             self.last_ns = fr.run_start_ns();
             if self.managed {
-                self.index = Some(archive::Archive::open(&self.rec_path, fr.run_start_ns(), rows, cols)?);
+                self.index = Some(archive::Archive::open(&self.rec_path, fr.run_start_ns())?);
                 // Compatibility for tools following the old per-process filename.
-                let alias = self.store_base.join(format!("compositor-{}.th5", std::process::id()));
+                let alias = self.store_base.join(format!("compositor-{}.th6", std::process::id()));
                 let _ = std::os::unix::fs::symlink(&self.rec_path, alias);
             }
             self.file_rec = Some(fr);
@@ -357,7 +357,6 @@ impl CompositorCapture {
         }
 
         let now = self.now_ns();
-        if let Some(index) = &mut self.index { index.publish(now); }
         let rec = fr.recorder();
         rec.begin_change();
         if resized {
@@ -403,10 +402,9 @@ impl CompositorCapture {
             self.prev_cells[a..b].copy_from_slice(&cells[a..b]);
         }
 
-        // Set BM6T bit 1 (`mouse = true`), bits 3..4 (`10` = DEC 1003), and bit 5 (`32` = compositor_owned)
-        // so per-pane regional spatial scrollback and mouse playback work across every split pane.
+        // Compositor frames are fixed screens with mouse reporting.
         let mut extra = Vec::with_capacity(6 + title.len().min(250));
-        extra.extend_from_slice(&[0, b'B', b'M', b'6', b'T', 2 | 4 | (2 << 3) | 32]);
+        extra.extend_from_slice(&[0, b'B', b'M', b'6', b'T', 2 | 4 | (2 << 3)]);
         extra.extend_from_slice(&title.as_bytes()[..title.len().min(250)]);
         let _ = rec.extra(now, &extra);
         let _ = rec.cursor(now, cursor_tuple.0, cursor_tuple.1);
@@ -443,7 +441,11 @@ impl CompositorCapture {
 
     fn flush_and_broadcast(&mut self, fr: &mut FileRecorder) {
         let host = &mut self.host;
-        if fr.flush_tap(|sealed| host.record_sealed_chunks(&[sealed.to_vec()])).is_err() {
+        if self.clients.is_empty() {
+            let _ = fr.flush();
+            return;
+        }
+        if fr.flush_tap(|sealed| host.record_sealed_chunk(sealed)).is_err() {
             self.clients.clear();
             return;
         }
@@ -456,14 +458,19 @@ impl CompositorCapture {
                 continue;
             };
             for pkt in pkts {
-                let Ok(wire) = encode_packet(&pkt, Some(1)) else {
+                let Ok(wire) = encode_packet(&pkt, None) else {
                     cli.closed = true;
                     break;
                 };
+                if cli.out_buf.len() + wire.len() > 32 * 1024 * 1024 {
+                    cli.closed = true;
+                    break;
+                }
                 cli.out_buf.extend_from_slice(&wire);
             }
             flush_client_out(cli);
         }
+        host.clear_sealed();
         self.clients.retain(|c| !c.closed);
     }
 }
@@ -512,7 +519,7 @@ fn convert_color(c: &BackmuxCell, is_fg: bool) -> u32 {
     } else if c.flags & idx_bit != 0 {
         1 + u32::from(idx_val)
     } else {
-        257 + ((u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2]))
+        backmux::th::rec::color_rgb(rgb[0], rgb[1], rgb[2])
     }
 }
 

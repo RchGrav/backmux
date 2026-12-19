@@ -44,10 +44,10 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
         if (strlen(name) <= ID_HEX_LEN) continue;
         const char *ext = name + ID_HEX_LEN;
         bool log = !strcmp(ext, ".log") || !strcmp(ext, ".output");
-        /* A recording is its archive and, beside it, its screens. */
+        /* Collect run records and screen chunks together. */
         bool recording = backmux_recording_suffix(ext);
         bool log_gap = !strcmp(ext, ".log.gap");
-        bool rec_gap = !strcmp(ext, ".thst.gap") || !strcmp(ext, ".th5.gap");
+        bool rec_gap = !strcmp(ext, ".runs.gap") || !strcmp(ext, ".th6.gap");
         bool metadata = !strcmp(ext, ".history");
         if (!log && !recording && !metadata && !log_gap && !rec_gap) continue;
         char id[ID_STR_LEN];
@@ -62,10 +62,10 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
             /* Older collection passes could remove metadata between the
              * archive and its screens. Keep legacy archives and explicit
              * protection. Only collect detached screen files without either. */
-            if (recording && strcmp(ext, ".thst") && h.recording_protected) {
+            if (recording && strcmp(ext, ".runs") && h.recording_protected) {
                 char meta[ID_STR_LEN + 10], archive[ID_STR_LEN + 8];
                 snprintf(meta, sizeof(meta), "%s.history", id);
-                snprintf(archive, sizeof(archive), "%s.thst", id);
+                snprintf(archive, sizeof(archive), "%s.runs", id);
                 struct stat st;
                 if (fstatat(fd, meta, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT &&
                     fstatat(fd, archive, &st, AT_SYMLINK_NOFOLLOW) < 0 && errno == ENOENT)
@@ -80,7 +80,7 @@ int backmux_collect_history(const struct backmux_store *store, const char *boot,
             if ((metadata || remove) &&
                 !backmux_media_exists(store, id, ".log") && !backmux_media_exists(store, id, ".output") &&
                 !backmux_recording_exists(store, id) && !backmux_media_exists(store, id, ".log.gap") &&
-                !backmux_media_exists(store, id, ".thst.gap") && !backmux_media_exists(store, id, ".th5.gap")) {
+                !backmux_media_exists(store, id, ".runs.gap") && !backmux_media_exists(store, id, ".th6.gap")) {
                 char meta[ID_STR_LEN + 10];
                 snprintf(meta, sizeof(meta), "%s.history", id);
                 if (unlinkat(fd, meta, 0) != 0 && errno != ENOENT) result = -1;

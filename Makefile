@@ -283,15 +283,15 @@ $(OBJ)/bin/backmux-test: $(TEST_OBJS) $(APP_LIB) $(TH_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(TEST_LDFLAGS) -o $@ $(TEST_OBJS) $(APP_LIB) $(TH_LIBS)
 
 # The suite reads recordings back with this (tests/test_record.sh).
-THST_TEXT := target/release/examples/thst_text
-$(THST_TEXT): $(TH_SRCS) crates/libth/examples/thst_text.rs
-	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example thst_text
+TH6_TEXT := target/release/examples/th6_text
+$(TH6_TEXT): $(TH_SRCS) crates/libth/examples/th6_text.rs
+	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example th6_text
 
 STREAM_PROBE := target/release/examples/stream_probe
 $(STREAM_PROBE): $(TH_SRCS) crates/libth/examples/stream_probe.rs
 	$(CARGO_ENV) $(CARGO) build --locked --release -p libth --example stream_probe
 
-test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
+test: backmux-test backmux-shim viewer-demo $(TH6_TEXT) $(STREAM_PROBE)
 	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux
 	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" experiments/terminal-history/run.sh --capture --strict
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh

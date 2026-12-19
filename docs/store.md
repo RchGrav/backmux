@@ -26,7 +26,8 @@ Process records and logs sit directly under the user-store directory:
   <id>.log                       plain output without a broker, compressed with a broker (0600)
   <id>.output                    output ranges, stream, timestamps, and encoding (0600)
   <id>.screen, <id>.altscreen    a terminal process's last screens
-  <id>.thst                      terminal history or brokered pipe output (0600)
+  <id>.runs                      process start and exit events (0600)
+  <id>.th6                       terminal recording (0600)
   <id>.history                   retained media name, age, and protection flags
   <id>.msgs                      message history for a terminal process or an agent
   <id>.acp.queue                 pending messages and agent outcomes awaiting storage
@@ -55,7 +56,7 @@ The system store is split by kind:
 ```text
 /var/lib/backmux (Linux), /var/db/backmux (macOS)   0755 root
   runs/      0700 root   <id>.json (0600), .<id>.reserve, .<id>.exit.tmp
-  logs/      0700 root   <id>.log, <id>.output, <id>.screen, <id>.altscreen, <id>.msgs, <id>.thst (0600)
+  logs/      0700 root   <id>.log, <id>.output, <id>.screen, <id>.altscreen, <id>.msgs, <id>.runs, <id>.th6 (0600)
   console/   0700 root   <id>.sock
   public/    0755 root   <id>.json (0644, root:root)
 ```

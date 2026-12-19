@@ -292,7 +292,7 @@ for name in \
   BACKMUX_FAKE_SUDO_ARGV \
   BACKMUX_FAKE_SUDO_RC \
   BACKMUX_TEST_HELP_READER \
-  BACKMUX_TEST_RECORD_IDLE_SECONDS BACKMUX_TEST_PROBE_MS \
+  BACKMUX_TEST_PROBE_MS \
   BACKMUX_TEST_UNLINK_FAILS BACKMUX_TEST_FOREGROUND_UNREADABLE BACKMUX_TEST_TERM_WRITE_FAILS \
   TS_RUN_E BACKMUX_TEST_OPENED BACKMUX_TEST_LINK_GRACE_MS FAKE_SSH_DIR FAKE_SSH_NOKEY \
   BACKMUX_CONSOLE_TRANSPORT \
@@ -7049,7 +7049,7 @@ run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_k
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
 run_test "backmux shell is a process: no chat, messages behind the header, never headless" test_shell_is_a_call
 run_test "settings: working, program, args, name; recall, delete, purge all" test_settings_recall_delete_purge_all
-run_test "Collect detached screens and preserve kept, legacy and reserved recordings" test_purge_detached_screens
+run_test "Collect detached screens and preserve protected and reserved recordings" test_purge_detached_screens
 run_test "purge all ends a job after its shell exits" test_purge_exited_shell_jobs
 run_test "purge all ends a board of shells at once, and finishes when run inside one" test_purge_all_waits_once
 run_test "a terminal is recorded from its start: each moment reads back" test_terminal_is_recorded
@@ -7063,12 +7063,12 @@ run_test "ordinary console edits play in order and pause within a line" test_log
 run_test "every step of a spinner on a line of text plays, one after another, from one read" test_recording_keeps_every_spinner_step_on_a_line
 run_test "pane playback keeps the selected step when paused" test_pane_playback_shows_a_beat_across_the_beat
 run_test "a screen cleared and drawn again plays without the empty screen between pictures" test_page_plays_a_redrawn_screen_without_flicker
-run_test "a program that writes lines of text is recorded as lines, and the page lays them out at its terminal size" test_page_lays_out_lines_of_text
+run_test "the HTML player reflows terminal text at its current size" test_page_lays_out_lines_of_text
 run_test "a full-screen program that ends goes back to the lines, without the restored screen" test_page_leaves_a_screen_for_the_lines
 run_test "a recording follows scroll regions, reverse scrolls, inserted lines and the alternate screen" test_recording_follows_every_scroll
 run_test "partial line edits retain the unchanged suffix" test_compact_edits
 run_test "relaunch preserves an incompatible recording separately" test_compact_relaunch
-run_test "idle recordings publish time markers and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
+run_test "idle recordings stay unchanged and playback uses the recorded cursor" test_idle_recording_markers_and_cursor
 run_test "the manager retains and exports recordings from multiple runs" test_manager_recording_retention
 run_test "the manager protects wait-only services and inherits a selected home" test_manager_service_and_home
 run_test "manager launch: the caller's folder unless pinned; multi=on starts a new process" test_manager_launch_folder_and_multi
@@ -7091,8 +7091,8 @@ run_test "the prompt scrolls away with terminal history" test_terminal_owned_pro
 run_test "visible live rows update while terminal history stays in place" test_live_rows_in_scrollback
 run_test "HTML terminal history fits the width and scrolls across the top of the grid" test_terminal_viewport_width
 run_test "terminal history stays available during interior redraws" test_terminal_history_during_redraw
-run_test "playback scrolls adjacent regions independently" test_playback_adjacent_regions
-run_test "un-bracketed cursor-redrawn panes infer regional scrolls and reversal" test_unbracketed_redrawn_regions_and_reversal
+run_test "playback keeps both sides of a fixed screen together" test_playback_adjacent_regions
+run_test "un-bracketed redraws replay both panels and their reversed steps in one fixed screen" test_unbracketed_redrawn_regions_and_reversal
 run_test "compositor capture config refuses persisting fx mode and keeps fx transient" test_compositor_config_and_transient_fx_rule
 run_test "compositor capture records multi-pane scrolling cleanly without fx overlay vs with fx" test_compositor_multipane_without_fx_vs_with_fx
 run_test "compositor input with and without a live Format 6 stream" test_compositor_live_stream_and_backchannel

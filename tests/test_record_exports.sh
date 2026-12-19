@@ -2,7 +2,7 @@
 test_manager_recording_retention() {
   local id dest archive html log
   dest=$(actor_dir) || return 1
-  archive="$dest/editor.thst" html="$dest/editor.html" log="$dest/editor.log"
+  archive="$dest/editor.th6" html="$dest/editor.html" log="$dest/editor.log"
   id=$("$BACKMUX_TEST_BIN" detach --name editor -- sh -c '
     if [ -e "$HOME/editor-ran" ]; then echo "Second run"; else printf "\033[32;44mEditor run\033[0m\n"; fi
     touch "$HOME/editor-ran"; sleep 0.6
@@ -39,7 +39,7 @@ PYTEST
   "$BACKMUX_TEST_BIN" send replay q || return 1
   "$BACKMUX_TEST_BIN" wait replay --exit --timeout 5000 >/dev/null || return 1
   grep -q 'Editor run' "$log" || return 1
-  "$THST_TEXT" "$archive" | grep -qx 'Second run' || return 1
+  "$TH6_TEXT" "$archive" | grep -qx 'Second run' || return 1
   if "$BACKMUX_TEST_BIN" manager export editor archive "$archive" >/dev/null 2>&1; then return 1; fi
   if command -v ffmpeg >/dev/null && ffmpeg -hide_banner -encoders 2>/dev/null | grep 'libx264 ' >/dev/null; then
     "$BACKMUX_TEST_BIN" manager export editor video "$dest/editor.mp4" 1 0 0.5 || return 1
@@ -133,13 +133,13 @@ archive = pathlib.Path(sys.argv[1])
 old = pathlib.Path(sys.argv[2])
 old.mkdir()
 with archive.open('r+b') as stream:
-    stream.seek(8)
-    assert stream.read(2) == b'\x05\0'
-    stream.seek(8)
-    stream.write(b'\x04\0')
-for ext in ('.th5.tail', '.th5.closing', '.th5.gap', '.thst.gap'):
+    assert stream.read(8) == b'THRUN006'
+    stream.seek(0)
+    stream.write(b'THRUN005')
+for ext in ('.th6.tail', '.th6.closing', '.th6.gap', '.runs.gap'):
     archive.with_suffix(ext).write_bytes(ext.encode())
-for f in archive.parent.glob(archive.stem + '.th*'):
+for suffix in ('.runs', '.th6', '.th6.tail', '.th6.closing', '.th6.gap', '.runs.gap'):
+    f = archive.with_suffix(suffix)
     (old / f.name).write_bytes(f.read_bytes())
 assert len(list(old.iterdir())) == 6
 PY
@@ -159,11 +159,12 @@ saved, = archive.parent.glob(archive.name + '.saved.*')
 assert saved.stat().st_mode & 0o077 == 0
 for f in pathlib.Path(sys.argv[2]).iterdir():
     assert (saved / f.name).read_bytes() == f.read_bytes(), f
-assert archive.read_bytes()[8:10] == b'\x05\0'
-assert archive.with_suffix('.th5').read_bytes()[16:20] == b'THK6'
+assert archive.read_bytes()[:8] == b'THRUN006'
+assert archive.with_suffix('.th6').read_bytes()[:8] == b'THREC006'
+assert archive.with_suffix('.th6').read_bytes()[16:20] == b'THK6'
 PY
   "$b" manager runs separate --json | python3 -c 'import json,sys; assert [r["run"] for r in json.load(sys.stdin)] == [1]' || return 1
-  "$THST_TEXT" "$file" --when 'new screen' >/dev/null || return 1
+  "$TH6_TEXT" "$file" --when 'new screen' >/dev/null || return 1
 }
 
 test_mouse_early_exit() {

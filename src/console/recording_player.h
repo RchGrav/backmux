@@ -5,7 +5,7 @@ struct recording_player;
 int recording_player_watch_fd(struct recording_player *p);
 void recording_player_growth(struct recording_player *p);
 int recording_player_search_fd(struct recording_player *p);
-bool recording_player_line(struct recording_player *p, uint64_t line);
+bool recording_player_time(struct recording_player *p, uint64_t at, const char *text);
 bool recording_player_searching(struct recording_player *p);
 void recording_player_find(struct recording_player *p, int row, int col);
 struct recording_player *recording_player_open(const char *path, uint64_t run, int64_t now);
