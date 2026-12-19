@@ -36,7 +36,7 @@ fn failure(_: impl std::fmt::Debug) -> Reply {
     )
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -44,7 +44,7 @@ fn now() -> i64 {
 }
 
 pub(super) struct Journal {
-    db: Connection,
+    pub(super) db: Connection,
     _lock: Option<File>,
 }
 

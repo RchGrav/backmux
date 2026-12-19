@@ -1,6 +1,7 @@
 //! The host supplies both project membership and the participant. Action
 //! arguments can name a task but can never assign work to another caller.
 mod activity;
+mod issues;
 mod evidence;
 mod receipts;
 pub(super) use receipts::{finish, Binding};
