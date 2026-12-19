@@ -259,11 +259,19 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         )?;
     }
 
-    let mcp_servers = if support.stdio {
+    let mut mcp_servers = if support.stdio {
         build_mcp_servers(support.mcp, configured_bin, host, broker_id, role)
     } else {
         Vec::new()
     };
+    if role == Some("symphony") && host.is_some() {
+        for server in &mut mcp_servers {
+            server.env.push(super::protocol::EnvVar {
+                name: "BACKMUX_TODO_WORKSPACE".into(),
+                value: cwd.into(),
+            });
+        }
+    }
     let has_backmux_mcp = !mcp_servers.is_empty();
     let supported = super::system_prompt::supported(&init_result);
     if !supported && custom.is_some() {

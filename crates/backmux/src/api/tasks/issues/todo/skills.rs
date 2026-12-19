@@ -133,7 +133,7 @@ pub(super) fn files(skill: &Value) -> Vec<(&'static str, &str)> {
         files.push(("media.py", bundled!("scripts/symphony_media.py")));
         files.push((
             ".gitignore",
-            "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/media.py\n",
+            "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/media.py\n/.relay\n",
         ));
     } else if skill["name"] == "backmux-land" {
         files.push((
@@ -187,6 +187,11 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
     let id = x["id"].as_i64().unwrap();
     let issue = j.summary(id)?;
     let flow = workflow::load(&project.root, &workflow::cwd(r, &project), x)?;
+    if !flow.worker.ssh_hosts.is_empty() {
+        return Err(invalid(
+            "Remote skills deploy when the supervisor assigns a worker.",
+        ));
+    }
     if !j.eligible(id, &flow.tracker)? {
         return Err(invalid("Select an active, routable ticket."));
     }
@@ -212,6 +217,7 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
                 "after_create",
                 script,
                 flow.hooks.timeout_ms,
+                None,
             ) {
                 workspace::failed_creation(path, &workspace)?;
                 return Err(e);

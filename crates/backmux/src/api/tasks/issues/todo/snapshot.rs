@@ -91,6 +91,7 @@ impl Journal {
         }).map_err(failure)?;
         for row in rows {
             let mut row = row.map_err(failure)?;
+            row["worker_host"] = self.worker_host(row["run"].as_i64().unwrap())?;
             if row["due_at_ms"].is_null() {
                 row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
                 running.push(row);
@@ -118,6 +119,14 @@ impl Journal {
         let mut q=self.db.prepare("SELECT path,issue,revision,status,detail,changed_ms FROM todo_workspaces ORDER BY changed_ms DESC LIMIT 25").map_err(failure)?;
         let spaces=q.query_map([],|r|Ok(json!({"path":r.get::<_,String>(0)?,"id":r.get::<_,i64>(1)?,"revision":r.get::<_,i64>(2)?,
             "status":r.get::<_,String>(3)?,"detail":r.get::<_,Option<String>>(4)?,"changed_ms":r.get::<_,i64>(5)?}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        let mut spaces = spaces;
+        let mut remote = self
+            .db
+            .prepare("SELECT issue,host,path,status FROM todo_remote ORDER BY rowid DESC LIMIT 25")
+            .map_err(failure)?;
+        for row in remote.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"worker_host":r.get::<_,String>(1)?,"path":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?}))).map_err(failure)?{
+            spaces.push(row.map_err(failure)?);
+        }
         data["workspaces"] = json!(spaces);
         let mut q=self.db.prepare("SELECT path,phase,status,started_ms,finished_ms,execution FROM todo_lifecycle ORDER BY seq DESC LIMIT 25").map_err(failure)?;
         let hooks=q.query_map([],|r|Ok(json!({"workspace":r.get::<_,String>(0)?,"phase":r.get::<_,String>(1)?,

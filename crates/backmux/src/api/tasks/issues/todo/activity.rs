@@ -10,6 +10,7 @@ impl Journal {
         action: &str,
         mut detail: Value,
     ) -> Result<()> {
+        detail["worker_host"] = self.worker_host(run)?;
         let task = self
             .db
             .query_row(

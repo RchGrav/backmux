@@ -21,7 +21,7 @@ workspace:
 hooks:
   after_create: |
     set -e
-    source_repo=$(git -C "$BACKMUX_PROJECT_ROOT" remote get-url origin 2>/dev/null || printf '%s' "$BACKMUX_PROJECT_ROOT")
+    source_repo=${BACKMUX_PROJECT_ORIGIN:-$(git -C "$BACKMUX_PROJECT_ROOT" remote get-url origin 2>/dev/null || printf '%s' "$BACKMUX_PROJECT_ROOT")}
     git clone --depth 1 -- "$source_repo" .
     if test -f .gitmodules; then
       git submodule update --init --recursive

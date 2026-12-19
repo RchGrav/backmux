@@ -10,6 +10,7 @@ pub(in super::super) fn lifecycle(
     phase: &str,
     script: &str,
     ms: u64,
+    worker: Option<&str>,
 ) -> Result<()> {
     let seq = {
         let j = open(db, false)?;
@@ -22,14 +23,15 @@ pub(in super::super) fn lifecycle(
     };
     let run = || -> Result<()> {
         let mut host = Host::open(cfg.clone()).map_err(error)?;
-        let data = call(
-            &mut host,
-            "process.launch",
+        let plan = if let Some(worker) = worker {
+            remote::hook(worker, path, id, script, root)?
+        } else {
             json!({
                 "mode":"job","argv":["/bin/sh","-lc",script],"cwd":path,
                 "env":{"BACKMUX_PROJECT_ROOT":root,"BACKMUX_TODO_ID":id.to_string(),"BACKMUX_TODO_ROLE":"workspace"}
-            }),
-        )?;
+            })
+        };
+        let data = call(&mut host, "process.launch", plan)?;
         let execution = &data["execution"];
         let mut save = || -> Result<()> {
             open(db, false)?
@@ -127,6 +129,7 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
                 "before_remove",
                 script,
                 flow.hooks.timeout_ms,
+                None,
             )
             .is_err()
             {
@@ -139,5 +142,5 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
             workspace::mark(c.path, &path, "active", None)?;
         }
     }
-    Ok(())
+    remote::sweep(c, cfg, flow)
 }

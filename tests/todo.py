@@ -380,7 +380,7 @@ Check {{ issue.identifier }}""")
             subprocess.run(["git", "-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.org",
                             "commit", "-qm", "private", "--allow-empty"], check=True)
         state(iid, "Done")
-    assert run_until(command=fake)["attempts"] == 0
+    assert run_until(command=fake, cleanup=True)["attempts"] == 0
     assert not clean_path.exists() and not preserved.exists() and not detached.exists()
     snap = api("todo.status")
     by_id = {r["id"]: r for r in snap["workspaces"]}
@@ -499,11 +499,54 @@ def recovery():
     print("Crash recovery stopped the recorded execution and resumed active work")
 
 
+def remote_workers():
+    for host in ("copper", "iron"):
+        remote = Path.cwd() / host
+        remote.mkdir()
+        (remote / "backmux").symlink_to(binary)
+        cli("remote", "add", host, "--", "env", f"HOME={remote}",
+            f"PATH={remote}:{os.environ['PATH']}", f"BACKMUX_ACTOR_HOME={remote}",
+            f"XDG_STATE_HOME={remote}/state", f"XDG_CONFIG_HOME={remote}/config", "sh", "-c")
+    Path("WORKFLOW.md").write_text("""---
+tracker: {kind: backmux}
+worker:
+  ssh_hosts: [copper, iron]
+  max_concurrent_agents_per_host: 1
+workspace:
+  root: "~/work spaces"
+hooks:
+  after_create: echo created > workspace
+  before_run: test -e workspace
+  after_run: echo finished >> workspace
+  before_remove: test -e workspace
+---
+Work on {{ issue.identifier }}""")
+    ids = [ticket("Remote ticket " + str(i)) for i in range(3)]
+    run_until("handoff", "handoff", "handoff", command=driver)
+    runs = api("todo.runs")["runs"]
+    assert {r["worker_host"] for r in runs} == {"copper", "iron"}
+    previous = {}
+    for row in runs:
+        host = row["worker_host"]
+        assert row["started_ms"] >= previous.get(host, 0)
+        previous[host] = row["finished_ms"]
+        checkout = Path(row["workspace"])
+        assert checkout == Path.cwd() / host / "work spaces" / f'BM-{row["id"]}'
+        assert (checkout / "workspace").read_text() == "created\nfinished\n"
+        assert (checkout / ".agents/skills/backmux-land/land_watch.py").exists()
+        assert api("todo.show",id=row["id"])["issue"]["state"] == "Human Review"
+    for i in ids:
+        state(i,"Done")
+    run_until(command=fake, cleanup=True)
+    assert not any(Path(row["workspace"]).exists() for row in runs)
+    print("Two remote transports, host slots, hooks, tracker relay and cleanup passed")
+
+
 with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
     os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
                       XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
     for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
-                 terminal_reconcile, continuation_retry, failed_creation, agent_reports]:
+                 terminal_reconcile, continuation_retry, failed_creation, agent_reports, remote_workers]:
         project = Path(home) / case.__name__
         project.mkdir()
         os.chdir(project)

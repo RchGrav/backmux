@@ -319,6 +319,11 @@ pub(crate) fn run_with_credentials(
     }
     if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) {
         env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string()));
+        if role == "symphony" && config.host.is_some() {
+            if let Some(cwd) = &config.cwd {
+                env_pairs.push(("BACKMUX_TODO_WORKSPACE".into(), cwd.clone()));
+            }
+        }
     }
     let masker = match vault {
         Some(v) => Arc::new(v.masker().map_err(|e| AcpError::Protocol(e.to_string()))?),

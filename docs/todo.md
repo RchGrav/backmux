@@ -82,8 +82,9 @@ The broker enforces local-user controls even if the caller supplies a script.
 | `todo.list`, `todo.show`, `todo.status` | Search, history, totals, recent changes and supervisor state |
 | `todo.preview`, `todo.skills`, `todo.runs` | Rendered instructions, skill contents and execution evidence |
 | `todo.create`, `todo.update` | Issue and event number |
+| `todo.upload`, `todo.asset` | Store or read a chunk of a ticket attachment |
 | `todo.init` | Path to the newly created workflow |
-| `todo.deploy` | Linked workspace and installed bundle |
+| `todo.deploy` | Workspace directory and installed bundle |
 | `todo.run`, `todo.stop` | Attempt counts or stop request |
 
 Use `next` as `after` for more results. The status view accepts `since_ms` in Unix
@@ -172,6 +173,30 @@ the last valid settings for active work and new claims.
   It verifies the directory identity before and after the cleanup hook. Inspect `workspaces[].detail` for
   retained work. Nonterminal states such as Human Review keep the checkout.
 
+### SSH workers
+
+Omit `worker` to run locally. To use Symphony's SSH extension, add the
+following to the workflow front matter.
+
+```yaml
+worker:
+  ssh_hosts: [copper, iron]
+  max_concurrent_agents_per_host: 1
+```
+
+Use trusted SSH destinations or saved Backmux transports. Each host needs
+Python 3, a matching Backmux executable, the ACP harness, repository access
+and the tools used by the hooks. Use a noninteractive SSH configuration.
+Set `workspace.root` to an absolute remote path, `~/...` or a remote
+`$VARIABLE`. The default root on a remote worker is `/tmp/symphony_workspaces`.
+
+The supervisor assigns each attempt to one host. It waits when the pool
+is full and prefers the previous host on retry. Skills and hooks run in
+the assigned directory. The supervisor forwards ticket operations over
+a separate SSH stream using a private, temporary Unix socket. Each host
+keeps its own workspace. Inspect `worker_host` and `workspace` in
+`todo.runs`. Keep a host configured until cleanup has finished there.
+
 ### Tracker and activity records
 
 Set `tracker.kind` to `backmux`. The current project determines scope.
@@ -228,4 +253,4 @@ python3 tests/todo.py
 
 The build embeds the reviewed sources. No Python installation is needed to
 adapt skills at runtime. The media helper, PR validator and upstream land watcher require Python
-when separately invoked. The supervisor never invokes it.
+when separately invoked. The SSH workspace helper also needs Python 3.9 or newer.

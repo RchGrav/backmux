@@ -29,12 +29,18 @@ impl Jobs {
     }
 }
 impl Live {
+    fn initialized(&self, c: &Context) -> Result<()> {
+        if let Some(remote) = &self.remote {
+            return remote.mark(c, "active");
+        }
+        workspace::mark(c.path, &self.claim.workspace, "active", None)
+    }
     pub(super) fn setup(&mut self, c: &Context, wake: &Notification, created: bool) -> Result<()> {
         if created {
             if let Some(script) = self.jobs.spec.after_create.clone() {
                 return self.job(c, wake, "after_create", script);
             }
-            workspace::mark(c.path, &self.claim.workspace, "active", None)?;
+            self.initialized(c)?;
         }
         self.before(c, wake)
     }
@@ -56,15 +62,22 @@ impl Live {
         phase: &'static str,
         script: String,
     ) -> Result<()> {
-        workspace::validate(c.path, &self.claim.workspace)?;
-        let result = call(
-            &mut self.host,
-            "process.launch",
+        let plan = if let Some(worker) = &self.remote {
+            remote::hook(
+                &worker.host,
+                &self.claim.workspace,
+                self.claim.id,
+                &script,
+                &c.project.root,
+            )?
+        } else {
+            workspace::validate(c.path, &self.claim.workspace)?;
             json!({
                 "mode":"job","argv":["/bin/sh","-lc",script],"cwd":self.claim.workspace,
                 "env":{"BACKMUX_PROJECT_ROOT":c.project.root,"BACKMUX_TODO_ID":self.claim.id.to_string(),"BACKMUX_TODO_ROLE":self.claim.role}
-            }),
-        )?;
+            })
+        };
+        let result = call(&mut self.host, "process.launch", plan)?;
         self.jobs.execution = result["execution"].clone();
         self.jobs.phase = phase;
         self.record(c, phase, &self.jobs.execution, None)?;
@@ -117,7 +130,7 @@ impl Live {
         self.recorded(c, "ok", "exit 0")?;
         match self.jobs.phase {
             "after_create" => {
-                workspace::mark(c.path, &self.claim.workspace, "active", None)?;
+                self.initialized(c)?;
                 self.before(c, wake)?;
             }
             "before_run" => self.agent(c, wake)?,
@@ -146,7 +159,13 @@ impl Live {
             )?;
         }
         if !self.prepared && (stop || result.is_err()) {
-            workspace::failed_creation(c.path, &self.claim.workspace)?;
+            if let Some(worker) = &self.remote {
+                if self.jobs.phase == "after_create" {
+                    worker.remove(c)?;
+                }
+            } else if self.claim.plan["host"].is_null() {
+                workspace::failed_creation(c.path, &self.claim.workspace)?;
+            }
         }
         if let Some(outcome) = self.jobs.outcome.take() {
             (result, stop) = outcome;

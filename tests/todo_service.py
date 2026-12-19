@@ -43,7 +43,7 @@ def until(predicate):
         close()
 
 
-def supervise(binary, api, expected, **args):
+def supervise(binary, api, expected, cleanup=False, **args):
     baseline = len(api("todo.runs")["runs"])
     proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(args)],
                             stdout=subprocess.PIPE, text=True)
@@ -52,7 +52,7 @@ def supervise(binary, api, expected, **args):
         rows = api("todo.runs")["runs"][baseline:]
         if not expected:
             status = api("todo.status")
-            return status["supervisor"]["active"] and (Path.cwd().name != "cleanup" or all(
+            return status["supervisor"]["active"] and (not cleanup or all(
                 row["status"] == "removed" for row in status["workspaces"]))
         return sorted(row["status"] for row in rows) == sorted(expected)
     try:

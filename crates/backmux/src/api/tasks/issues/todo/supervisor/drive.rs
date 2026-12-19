@@ -14,6 +14,7 @@ fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
 
 struct Worker {
     id: i64,
+    host: Option<String>,
     send: mpsc::Sender<Option<Arc<workflow::Flow>>>,
     wake: crate::events::WakeSender,
 }
@@ -39,6 +40,7 @@ fn work(
 ) -> Result<()> {
     let now = Instant::now();
     let mut live = Live {
+        remote: None,
         prepared: false,
         tracker: flow.tracker.clone(),
         blocked: false,
@@ -215,24 +217,49 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
             if !stopping && (dispatch_ready || check_retry) {
                 next_retry = None;
                 let mut dispatch = || -> Result<Option<i64>> {
-                    let args = flow.bindings(c.args)?;
+                    let mut args = flow.bindings(c.args)?;
                     loop {
                         let j = open(c.path, false)?;
                         if c.stopped(&j)? {
                             return Ok(None);
                         }
-                        let room = active.len() < flow.limits.max_concurrent_agents as usize;
+                        let pool = &flow.worker;
+                        let mut available = pool
+                            .ssh_hosts
+                            .iter()
+                            .map(|h| {
+                                (
+                                    h,
+                                    active.iter().filter(|w| w.host.as_ref() == Some(h)).count(),
+                                )
+                            })
+                            .filter(|(_, n)| {
+                                pool.max_concurrent_agents_per_host
+                                    .is_none_or(|cap| *n < cap)
+                            })
+                            .collect::<Vec<_>>();
+                        available.sort_by_key(|(_, n)| *n);
+                        let room = active.len() < flow.limits.max_concurrent_agents as usize
+                            && (pool.ssh_hosts.is_empty() || !available.is_empty());
                         let (id, n) = match j.choose(dispatch_ready, &flow, room, &c.owner)? {
                             Choice::Start(id, n) => (id, n),
                             Choice::Wait(ms) => return Ok(Some(ms)),
                             Choice::Empty => return Ok(None),
                         };
+                        let previous:Option<String>=j.db.query_row("SELECT host FROM todo_hosts JOIN todo_runs USING(run) WHERE issue=? ORDER BY run DESC LIMIT 1",[id],|r|r.get(0)).optional().map_err(failure)?;
+                        let host = available
+                            .iter()
+                            .find(|(h, _)| Some(*h) == previous.as_ref())
+                            .or_else(|| available.first())
+                            .map(|(h, _)| (*h).clone());
+                        args["host"] = json!(host);
                         let worker_wake = Notification::new().map_err(error)?;
                         let (send, rx) = mpsc::channel();
                         let claim = j.transaction(|| j.claim(id, n, c, &flow, &args))?;
                         drop(j);
                         active.push(Worker {
                             id,
+                            host,
                             send,
                             wake: worker_wake.sender(),
                         });

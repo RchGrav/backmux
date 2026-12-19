@@ -3,6 +3,8 @@
 mod cleanup;
 pub(super) use cleanup::lifecycle;
 mod drive;
+mod remote;
+pub(super) use remote::forward;
 mod hooks;
 use super::{
     queue::{Choice, Claim},
@@ -79,6 +81,7 @@ fn terminate(host: &mut Host, execution: &Value) -> Result<()> {
 }
 
 struct Live {
+    remote: Option<remote::Remote>,
     prepared: bool,
     jobs: hooks::Jobs,
     tracker: workflow::Tracker,
@@ -96,20 +99,30 @@ struct Live {
 }
 impl Live {
     fn begin(&mut self, c: &Context, wake: &Notification) -> Result<()> {
-        let created = workspace::prepare(
-            c.project,
-            &self.claim.workspace,
-            c.path,
-            self.claim.id,
-            self.claim.revision,
-        )?;
+        let created = if let Some(host) = self.claim.plan["host"].as_str().map(str::to_owned) {
+            let (remote, created) = remote::Remote::prepare(c, &mut self.claim, &self.flow, &host)?;
+            self.remote = Some(remote);
+            created
+        } else {
+            workspace::prepare(
+                c.project,
+                &self.claim.workspace,
+                c.path,
+                self.claim.id,
+                self.claim.revision,
+            )?
+        };
         self.check(c)?;
         self.setup(c, wake, created)
     }
     fn agent(&mut self, c: &Context, wake: &Notification) -> Result<()> {
         self.check(c)?;
-        workspace::validate(c.path, &self.claim.workspace)?;
-        skills::deploy(&self.claim.workspace, &c.skills)?;
+        if let Some(remote) = &mut self.remote {
+            remote.serve(c, self.claim.run, self.host.config.clone())?;
+        } else {
+            workspace::validate(c.path, &self.claim.workspace)?;
+            skills::deploy(&self.claim.workspace, &c.skills)?;
+        }
         let plan = serde_json::from_value(self.claim.plan.clone()).map_err(error)?;
         let receipt = json!(self.host.launch_session(plan, true)?);
         self.execution = receipt["execution"].clone();

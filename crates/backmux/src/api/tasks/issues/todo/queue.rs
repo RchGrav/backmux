@@ -19,6 +19,16 @@ pub(super) enum Choice {
 }
 
 impl Journal {
+    pub(super) fn worker_host(&self, run: i64) -> Result<Value> {
+        Ok(json!(self
+            .db
+            .query_row("SELECT host FROM todo_hosts WHERE run=?", [run], |r| r
+                .get::<_, String>(
+                0
+            ))
+            .optional()
+            .map_err(failure)?))
+    }
     pub(super) fn last(&self, id: i64, rev: i64) -> Result<Value> {
         self.db.query_row("SELECT run,status,role,attempt,due_ms,task,agent,started_ms,finished_ms,owner FROM todo_runs
  WHERE issue=? AND revision=? ORDER BY run DESC LIMIT 1",params![id,rev],|r|Ok(json!({
@@ -186,6 +196,9 @@ impl Journal {
         let role = String::from("implementation");
 
         let mut plan = json!({"cwd":workspace});
+        if let Some(host) = x["host"].as_str() {
+            plan["host"] = json!(host);
+        }
         let agent = if let Some(s) = x["harness"].as_str() {
             plan["harness"] = json!(s);
             if matches!(s, "codex" | "codex-acp") {
@@ -215,6 +228,14 @@ impl Journal {
         self.db.execute("INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,workspace,prompt,task)
  VALUES(?,?,?,?,?,?,'running',?,?,?,?)",params![id,rev,ctx.owner,role,agent,attempt,now(),workspace.to_str(),"",task.as_str()]).map_err(failure)?;
         let run = self.db.last_insert_rowid();
+        if let Some(host) = x["host"].as_str() {
+            self.db
+                .execute("INSERT INTO todo_hosts VALUES(?,?)", params![run, host])
+                .map_err(failure)?;
+            self.db
+                .execute("UPDATE todo_runs SET workspace=NULL WHERE run=?", [run])
+                .map_err(failure)?;
+        }
         self.run_event(run, ctx.actor, "todo.run", json!({"status":"claimed"}))?;
         Ok(Claim {
             run,

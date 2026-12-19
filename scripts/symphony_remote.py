@@ -1,0 +1,95 @@
+"""Workspace operations on a Symphony SSH worker. Communicate over SSH stdio."""
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import socket
+import sys
+import tempfile
+
+
+def ensure(condition):
+    if not condition:
+        raise ValueError("Remote workspace identity or path changed")
+
+
+def deploy(path, files):
+    for relative, text in files.items():
+        target = path / relative
+        ensure(target.is_relative_to(path) and ".." not in target.parts)
+        directory = path
+        for component in Path(relative).parts[:-1]:
+            directory /= component
+            directory.mkdir(mode=0o700, exist_ok=True)
+            ensure(directory.resolve() == directory)
+        try:
+            with target.open("x") as f:
+                f.write(text)
+        except FileExistsError:
+            ensure(not target.is_symlink() and target.is_file() and target.read_text() == text)
+
+
+def serve(path):
+    # One socket per live attempt. An SSH disconnect closes this listener.
+    with tempfile.TemporaryDirectory(prefix="bm-todo-") as tmp, socket.socket(socket.AF_UNIX) as listener:
+        address = str(Path(tmp) / "api")
+        listener.bind(address)
+        listener.listen(8)
+        pointer = path / ".agents/skills/backmux-todo/.relay"
+        pointer.unlink(missing_ok=True)
+        with pointer.open("x") as target:
+            target.write(address)
+        print(json.dumps({"address": address}), flush=True)
+        while True:
+            available, _, _ = select.select([listener, sys.stdin], [], [])
+            if sys.stdin in available:
+                return
+            with listener.accept()[0] as client:
+                client.settimeout(15)
+                try:
+                    request = client.makefile("rb").readline(1024 * 1024)
+                    if not request.endswith(b"\n"):
+                        continue
+                    sys.stdout.buffer.write(request)
+                    sys.stdout.buffer.flush()
+                    response = sys.stdin.buffer.readline()
+                    if not response:
+                        return
+                    client.sendall(response)
+                except (TimeoutError, ConnectionError):
+                    continue
+
+
+def main(request):
+    os.umask(0o077)
+    op = request["op"]
+    raw = request["root"]
+    if raw.startswith("$"):
+        raw = os.environ[raw[1:]]
+    root = Path(os.path.abspath(os.path.expanduser(raw)))
+    ensure(root.resolve() == root and ".git" not in root.parts and root != Path("/"))
+    root.mkdir(parents=True, exist_ok=True)
+    ensure(root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o022)
+    key = "BM-" + str(int(request["id"]))
+    path = root / key
+    ensure(path.resolve() == path)
+    created = op == "prepare" and not path.exists()
+    if created:
+        path.mkdir(mode=0o700)
+    ensure(path.is_dir() and path.stat().st_uid == os.getuid())
+    meta = path.stat()
+    identity = f"{meta.st_dev}:{meta.st_ino}"
+    if not created:
+        ensure(request["identity"] == identity and str(path) == request["path"])
+    if op == "remove":
+        shutil.rmtree(path)
+    elif op == "serve":
+        deploy(path, request["files"])
+        serve(path)
+        return
+    print(json.dumps({"created": created, "identity": identity, "path": str(path)}), flush=True)
+
+
+if __name__ == "__main__":
+    main(json.loads(sys.stdin.buffer.readline()))

@@ -192,7 +192,7 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
         }
     } else if let Some(prompt) = d["prompt"].as_str() {
         out.push(format!("Workflow   ·   {}", text(&d["workflow"])));
-        for key in ["after_create", "before_run", "after_run"] {
+        for key in ["after_create", "before_run", "after_run","before_remove"] {
             if let Some(script) = d["hooks"][key].as_str() {
                 out.push(format!("Hook · {key}"));
                 out.extend(script.lines().map(str::to_owned));
@@ -201,10 +201,8 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
         out.extend(prompt.lines().map(str::to_owned));
     } else if d.get("stop_requested").is_some() {
         out.push("Stop requested.".into())
-    } else if d["queued"] == true {
-        out.push(format!("Queued #{} for another attempt.", d["id"]))
     } else if let Some(id) = d["supervisor"].as_str() {
-        out.push(format!("Supervisor {id}   ·   {} attempts   ·   {} handed off   ·   {} failed   ·   {} stopped   ·   {} blocked   ·   {} at limit",d["attempts"],d["handoff"],d["failed"],d["stopped"],d["blocked"],d["limit"]));
+        out.push(format!("Supervisor {id}   ·   {} attempts   ·   {} handed off   ·   {} failed   ·   {} stopped   ·   {} blocked   ·   {} continuations",d["attempts"],d["handoff"],d["failed"],d["stopped"],d["blocked"],d["continuation"]));
         out.push("Run backmux todo runs to inspect results.".into());
     } else {
         out = issues::lines(result);

@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, Reply>;
 
 const TABLES: &str = "
+CREATE TABLE IF NOT EXISTS todo_hosts(run INTEGER PRIMARY KEY,host TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS todo_remote(issue INTEGER NOT NULL,host TEXT NOT NULL,root TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(issue,host,root));
 CREATE TABLE IF NOT EXISTS todo_control(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), owner TEXT, stop INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS todo_runs(
@@ -102,6 +104,9 @@ impl Runner<'_> {
         )
     }
     pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
+        if let Ok(workspace) = std::env::var("BACKMUX_TODO_WORKSPACE") {
+            return supervisor::forward(&workspace, name, x);
+        }
         let action = name.strip_prefix("todo.").unwrap_or_default();
         if action == "list" {
             return self.issue(&format!("issue.{action}"), x);
@@ -280,6 +285,7 @@ impl Journal {
                 "execution":serde_json::from_str::<Value>(&r.get::<_,String>(4)?).map_err(|_|rusqlite::Error::InvalidQuery)?,
                 "prompt":r.get::<_,Option<String>>(5)?,"output":r.get::<_,Option<String>>(6)?
             }))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+            row["worker_host"] = self.worker_host(row["run"].as_i64().unwrap())?;
             row["issue_id"] = row["id"].clone();
             row["issue_identifier"] = json!(format!("BM-{}", row["id"]));
             row["session_id"] = row["session"].clone();

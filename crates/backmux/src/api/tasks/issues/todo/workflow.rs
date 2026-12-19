@@ -20,8 +20,15 @@ struct Settings {
     agent: Limits,
     hooks: Hooks,
     workspace: Workspace,
+    worker: Worker,
     polling: Polling,
     acp: Acp,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct Worker {
+    pub ssh_hosts: Vec<String>,
+    pub max_concurrent_agents_per_host: Option<usize>,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -175,6 +182,8 @@ pub(super) struct Flow {
     pub limits: Limits,
     pub tracker: Tracker,
     pub root: Option<PathBuf>,
+    pub worker: Worker,
+    pub remote_root: String,
     pub watch_dir: PathBuf,
     pub interval_ms: u64,
     pub acp: Acp,
@@ -349,12 +358,29 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     {
         return Err(bad());
     }
-    let root = cfg
+    if cfg.worker.max_concurrent_agents_per_host == Some(0)
+        || cfg
+            .worker
+            .ssh_hosts
+            .iter()
+            .any(|s| s.trim().is_empty() || s.starts_with('-') || s.chars().any(char::is_control))
+    {
+        return Err(bad());
+    }
+    let remote_root = cfg
         .workspace
         .root
-        .as_deref()
-        .map(|s| expand(dir, s))
-        .transpose()?;
+        .clone()
+        .unwrap_or_else(|| "/tmp/symphony_workspaces".into());
+    let root = if cfg.worker.ssh_hosts.is_empty() {
+        cfg.workspace
+            .root
+            .as_deref()
+            .map(|s| expand(dir, s))
+            .transpose()?
+    } else {
+        None
+    };
     let body = if body.trim().is_empty() {
         "You are working on an issue from the configured tracker.\n\nIdentifier: {{ issue.identifier }}\nTitle: {{ issue.title }}\n\nBody:\n{% if issue.description %}\n{{ issue.description }}\n{% else %}\nNo description provided.\n{% endif %}"
     } else {
@@ -369,6 +395,8 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
         hooks: cfg.hooks,
         tracker,
         root,
+        worker: cfg.worker,
+        remote_root,
         watch_dir: dir.into(),
         interval_ms: cfg.polling.interval_ms,
         acp: cfg.acp,
@@ -437,7 +465,7 @@ impl Flow {
             ));
         }
         Ok(
-            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"acp":self.acp,"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
+            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"acp":self.acp,"worker":{"ssh_hosts":self.worker.ssh_hosts,"max_concurrent_agents_per_host":self.worker.max_concurrent_agents_per_host},"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
         )
     }
 }
