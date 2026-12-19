@@ -364,8 +364,24 @@ impl BrokerState {
             if !replaced && msg["result"]["configOptions"].is_array() && self.session_result.is_object() {
                 self.session_result["configOptions"] = msg["result"]["configOptions"].clone();
             }
+            let was_prompt = self.running_prompts.contains(&agent_num);
             let turn_ended = self.prompt_answered(agent_num, &msg);
             if let Some((client_id, orig_id)) = self.in_flight_c2a.remove(&agent_num) {
+                // Antigravity ends the previous request at a tool boundary.
+                // Continue the controller's turn on the inserted prompt so
+                // synchronous callers receive the final output. Message
+                // receipts above still follow their own wire request IDs.
+                if was_prompt && !turn_ended && msg["result"]["stopReason"] == "end_turn"
+                    && self.agy_prompt_insertion()
+                {
+                    let next = self.in_flight_msgs.keys().copied()
+                        .filter(|id| *id > agent_num && !self.in_flight_c2a.contains_key(id))
+                        .max();
+                    if let Some(next) = next {
+                        self.in_flight_c2a.insert(next, (client_id, orig_id));
+                        return Ok(());
+                    }
+                }
                 let mut resp = msg;
                 resp["id"] = serde_json::to_value(orig_id).unwrap_or(Value::Null);
                 self.send_json_to(client_id, &resp);

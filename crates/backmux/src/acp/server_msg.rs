@@ -30,6 +30,15 @@ enum DispatchOutcome {
 }
 
 impl BrokerState {
+    // Antigravity 1.6.1 accepts a second session/prompt during a v1 turn
+    // but rejects _session/steering. Prefer negotiated steering if added.
+    pub(crate) fn agy_prompt_insertion(&self) -> bool {
+        self.protocol_version == 1
+            && self.cached_init_result["agentInfo"]["name"] == "Antigravity ACP Server"
+            && self.cached_init_result["agentCapabilities"]["_meta"]["antigravity"].is_object()
+            && !steering_advertised_in(&self.cached_init_result)
+    }
+
     pub(crate) fn mark_writer_dead(&mut self) {
         if !self.writer_dead {
             self.writer_dead = true;
@@ -185,8 +194,8 @@ impl BrokerState {
         let idle = !self.turn_active() && not_replacing;
         let no_write = self.pending_msg_writes.is_empty();
         let live = !self.agent_exited && !self.writer_dead && !self.writer_backpressured;
-        let can_direct =
-            live && not_replacing && queue_empty && ((idle && no_write) || self.protocol_version >= 2);
+        let can_direct = live && not_replacing && queue_empty
+            && ((idle && no_write) || self.protocol_version >= 2 || (!idle && self.agy_prompt_insertion()));
         let can_steer = live
             && not_replacing
             && queue_empty
@@ -373,6 +382,9 @@ impl BrokerState {
     }
 
     fn cancel_prompt_on_write_failure(&mut self, agent_id: i64) {
+        if let Some((client, id)) = self.in_flight_c2a.remove(&agent_id) {
+            self.send_json_to(client, &JsonRpcResponse::err(id, -32603, WRITER_DEAD_REASON));
+        }
         if self.running_prompts.remove(&agent_id) && self.running_prompts.is_empty() && !self.foreground.busy() {
             self.turn_record = None;
             self.record_and_broadcast_broker_event(json!({

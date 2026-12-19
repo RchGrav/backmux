@@ -58,6 +58,19 @@ pub(crate) fn start_agent(
     caps: Value,
     masker: Arc<SecretMasker>,
     backmux_bin: Option<String>,
+    on_msg: impl FnMut(&Value, &mut PipeWriter) -> bool + Send + 'static,
+) -> (BrokerHandle, thread::JoinHandle<()>, Arc<Mutex<Vec<Value>>>) {
+    start_agent_with_init(store, id, sid, json!({"protocolVersion": proto, "agentCapabilities": caps}),
+        masker, backmux_bin, on_msg)
+}
+
+fn start_agent_with_init(
+    store: &Path,
+    id: &str,
+    sid: &'static str,
+    init: Value,
+    masker: Arc<SecretMasker>,
+    backmux_bin: Option<String>,
     mut on_msg: impl FnMut(&Value, &mut PipeWriter) -> bool + Send + 'static,
 ) -> (BrokerHandle, thread::JoinHandle<()>, Arc<Mutex<Vec<Value>>>) {
     let (b2a_r, b2a_w) = pipe_pair();
@@ -75,7 +88,7 @@ pub(crate) fn start_agent(
                 "initialize" => writeln!(
                     a2b_w,
                     "{}",
-                    json!({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": proto, "agentCapabilities": caps}})
+                    json!({"jsonrpc": "2.0", "id": m["id"], "result": init})
                 ).unwrap(),
                 "session/new" | "session/resume" | "session/load" => writeln!(
                     a2b_w,
@@ -426,4 +439,46 @@ fn headless_msg_with_zero_clients_replays_to_later_attach() {
     broker.shutdown_and_join().unwrap();
     let _ = agent.join();
     let _ = fs::remove_dir_all(&store);
+}
+
+#[test]
+fn agy_v1_accepts_an_update_and_keeps_the_controller_until_the_final_answer() {
+    let store = temp_store("msg-agy-v1");
+    let mut first = None;
+    let init = json!({
+        "protocolVersion":1,
+        "agentInfo":{"name":"Antigravity ACP Server","version":"1.6.1"},
+        "agentCapabilities":{"_meta":{"antigravity":{"turnUsage":true}}}
+    });
+    let (broker, agent, _) = start_agent_with_init(
+        &store, "agy1", "s-agy", init, empty_masker(), None,
+        move |m, w| {
+            assert_eq!(m["method"], "session/prompt");
+            assert!(m["params"].get("idempotencyKey").is_none());
+            if let Some(original) = first.take() {
+                assert_eq!(m["params"]["_meta"]["backmux"]["msg"]["route"], "direct");
+                ok_end_turn(w, &original);
+                writeln!(w, "{}", update("s-agy", "completed with update")).unwrap();
+                ok_end_turn(w, &m["id"]);
+            } else {
+                first = Some(m["id"].clone());
+            }
+            true
+        },
+    );
+    let mut ctrl = TestClient::connect(&broker.socket_path);
+    join(&mut ctrl, 1, "s-agy");
+    ctrl.send(&json!({"jsonrpc":"2.0","id":72,"method":"session/prompt",
+        "params":{"sessionId":"s-agy","prompt":[{"type":"text","text":"work"}]}}));
+    recv_until(&mut ctrl, |m| is_event(m, "turn_started"));
+    let r = rpc_msg(&broker.socket_path, json!({"text":"update","from":"bob"}));
+    assert_eq!(r["result"]["status"], "sent");
+    let (before, response) = ctrl.recv_until_id(72);
+    assert_eq!(response["result"]["stopReason"], "end_turn");
+    assert!(before.iter().any(|m| m["params"]["update"]["text"] == "completed with update"));
+    assert_eq!(before.iter().filter(|m| is_event(m, "turn_ended")).count(), 1);
+    assert!(read_queued_msgs(&store, "agy1").unwrap().is_empty());
+    broker.shutdown_and_join().unwrap();
+    agent.join().unwrap();
+    let _ = fs::remove_dir_all(store);
 }
