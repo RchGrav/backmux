@@ -342,7 +342,7 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     case 'V':
         m->view_session[0] = 0;
-        m->pointer_on = false;
+        mux_motion_cancel(m);
         mux_notice(m, "Terminal access off.");
         return 0;
     case 'x': /* leave the terminal: every pane lets go, every process keeps running */

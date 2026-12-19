@@ -144,6 +144,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->prefix = two ? keys[0] : KEY_PREFIX;
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
+    m->feedback = bm_feedback_new();
     m->fx = mux_fx_new(m);
     m->now = mux_mono_ms();
     m->resident = backmux_console_is_resident();
@@ -211,6 +212,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         chat_free(m->chat);
         mux_fx_free(m->fx);
         comp_free(m->comp);
+        bm_feedback_free(m->feedback);
         for (int z = 0; z < MUX_ZONES; z++) mux_split_clear(&m->splits[z]);
         mux_approval_free(m);
         free(console);
@@ -316,7 +318,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     /* Fall back to the existing chat refresh on filesystems without
      * directory events. Subscribe before the first request check. */
     mux_motion_tick(m);
-    if (!m->motion.active && !wait->requested_zone && (wait->request_pending || !m->requests.watching_path)) {
+    if (!bm_feedback_busy(m->feedback) && !wait->requested_zone && (wait->request_pending || !m->requests.watching_path)) {
         mux_serve_requests(m, &wait->requested_zone);
         if (wait->requested_zone) wait->zone_deadline = m->now + 10000;
         wait->request_pending = false;
@@ -396,7 +398,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->bus = bus_due_in(m->bus, m->now);
     wait->approval = mux_approval_due(m);
     wait->effect = hold ? -1 : mux_fx_due_in(m);
-    wait->motion = m->motion.active ? (m->motion.next > m->now ? m->motion.next - m->now : 0) : -1;
+    wait->motion = bm_feedback_due(m->feedback, m->now);
     return BM_WAIT;
 }
 
@@ -463,7 +465,6 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         ssize_t k = read(STDIN_FILENO, buf, sizeof(buf));
         if (k > 0) {
             mux_motion_cancel(m);
-            if (m->pointer_on) m->pointer_on = false, m->dirty = true;
             if (mux_handle_input(m, buf, (size_t)k) == 1) return BM_DETACH;
         } else if (k == 0) {
             return BM_DETACH;
@@ -510,6 +511,7 @@ void bm_console_close(struct bm_console *console, int result) {
     backmux_event_watch_close(&m->requests);
     mux_share_close(m);
     comp_free(m->comp);
+    bm_feedback_free(m->feedback);
     char mux_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d", store->base, (int)getpid()) == 0)
         unlink(mux_path);
@@ -532,7 +534,6 @@ int bm_console_inject_input(struct bm_console *console, const unsigned char *byt
     if (!console || !bytes || !len) return 0;
     struct mux *m = &console->mux;
     mux_motion_cancel(m);
-    if (m->pointer_on) m->pointer_on = false, m->dirty = true;
     int rc = mux_handle_input(m, bytes, len);
     m->dirty = true;
     return rc;

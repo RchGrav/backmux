@@ -232,13 +232,7 @@ struct mux {
     bool assumed;          /* the frame on the terminal was assumed (inline) */
     struct compositor *comp;
     int trows, tcols;
-    int pointer_x, pointer_y;
-    bool pointer_on;
-    struct pointer_motion {
-        int from_x, from_y, x, y, end_x, end_y, button, duration;
-        int64_t start, next;
-        bool active, drag, pressed;
-    } motion;
+    struct bm_feedback *feedback;
     char view_session[13];
     struct backmux_event_watch requests;
     bool dirty;

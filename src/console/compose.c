@@ -3,7 +3,6 @@
 #include "backmux/core.h"
 #include "backmux/screen.h"
 #include "overlay.h"
-#include "indexed_rgb.h"
 
 /* Compose screen snapshots and overlays into a frame, then emit the cells
  * and terminal modes that differ from the previous frame. Both pane
@@ -19,14 +18,7 @@ struct term_state {
     char title[256];
 };
 
-/* Retain the cells under the live highlight for the PNG crosshair. */
-struct pointer_overlay {
-    int x, y, start, count;
-    struct backmux_cell under[2];
-};
-
 struct compositor {
-    struct pointer_overlay pointer, shown_pointer;
     int rows, cols;
     struct backmux_cell *frame; /* the frame being composed */
     struct backmux_cell *shown; /* what the terminal shows */
@@ -53,7 +45,6 @@ void comp_free(struct compositor *c) {
 }
 
 void comp_invalidate(struct compositor *c) {
-    c->pointer.count = 0;
     c->shown_valid = false;
     c->term_known = false;
 }
@@ -100,7 +91,6 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
     c->cols = cols;
     /* A resized terminal has rearranged what it showed: repaint it all. Its
      * modes are untouched. */
-    c->pointer.count = 0;
     c->shown_valid = false;
     return 0;
 }
@@ -119,61 +109,8 @@ int comp_take_frame(const struct compositor *c, struct backmux_snapshot *out) {
     return 0;
 }
 
-const struct backmux_cell *comp_frame_cells(const struct compositor *c) {
+struct backmux_cell *comp_frame_cells(struct compositor *c) {
     return c ? c->frame : NULL;
-}
-
-static uint8_t clamp_channel(int v) {
-    return v < 0 ? 0 : v > 255 ? 255 : (uint8_t)v;
-}
-
-static void resolve_cell_colors(const struct backmux_cell *c, const uint8_t def_bg[3], uint8_t fg[3], uint8_t bg[3]) {
-    static const uint8_t def_fg[3] = {0xd8, 0xda, 0xdf};
-    if (c->flags & BACKMUX_CELL_FG_DEFAULT) memcpy(fg, def_fg, 3);
-    else if ((c->flags & BACKMUX_CELL_FG_INDEXED) && !c->fg[0] && !c->fg[1] && !c->fg[2]) indexed_rgb(c->fg_idx, fg);
-    else memcpy(fg, c->fg, 3);
-    if (c->flags & BACKMUX_CELL_BG_DEFAULT) memcpy(bg, def_bg, 3);
-    else if ((c->flags & BACKMUX_CELL_BG_INDEXED) && !c->bg[0] && !c->bg[1] && !c->bg[2]) indexed_rgb(c->bg_idx, bg);
-    else memcpy(bg, c->bg, 3);
-}
-
-void comp_pointer(struct compositor *c, int x, int y, const uint8_t theme_bg[3], bool pressed) {
-    c->pointer.count = 0;
-    if (!c->frame || x < 0 || y < 0 || x >= c->cols || y >= c->rows) return;
-    c->pointer.x = x;
-    c->pointer.y = y;
-    uint8_t def_bg[3] = {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
-    if (theme_bg) memcpy(def_bg, theme_bg, 3);
-    struct backmux_cell *cell = &c->frame[(size_t)y * c->cols + x];
-    if (!cell->width && x) {
-        cell--;
-        x--;
-    }
-    c->pointer.start = x;
-    c->pointer.count = cell->width == 2 && x + 1 < c->cols ? 2 : 1;
-    memcpy(c->pointer.under, cell, c->pointer.count * sizeof(*cell));
-    uint8_t fg[3], bg[3];
-    resolve_cell_colors(cell, def_bg, fg, bg);
-    if (cell->attrs & BACKMUX_ATTR_REVERSE) {
-        uint8_t tmp[3];
-        memcpy(tmp, fg, 3), memcpy(fg, bg, 3), memcpy(bg, tmp, 3);
-        cell->attrs &= (uint8_t)~BACKMUX_ATTR_REVERSE;
-        cell->flags &= (uint8_t)~(BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_FG_INDEXED);
-        memcpy(cell->fg, fg, 3);
-    }
-    int luma = (299 * bg[0] + 587 * bg[1] + 114 * bg[2]) / 1000;
-    int dr = pressed ? 62 : 42, dg = pressed ? 70 : 48, db = pressed ? 88 : 60;
-    if (luma >= 170) dr = pressed ? -48 : -32, dg = pressed ? -44 : -28, db = pressed ? -36 : -22;
-    cell->flags &= (uint8_t)~(BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_BG_INDEXED);
-    cell->bg[0] = clamp_channel((int)bg[0] + dr);
-    cell->bg[1] = clamp_channel((int)bg[1] + dg);
-    cell->bg[2] = clamp_channel((int)bg[2] + db);
-    if (cell->width == 2 && x + 1 < c->cols && cell[1].width == 0) {
-        cell[1].attrs = cell->attrs;
-        cell[1].flags = cell->flags;
-        memcpy(cell[1].fg, cell->fg, 3);
-        memcpy(cell[1].bg, cell->bg, 3);
-    }
 }
 
 int comp_shown(const struct compositor *c, struct backmux_snapshot *out) {
@@ -185,13 +122,6 @@ int comp_shown(const struct compositor *c, struct backmux_snapshot *out) {
     out->cursor_col = (uint16_t)c->term.cursor_col;
     out->modes.cursor_visible = c->term.cursor_visible;
     out->meta.running = true;
-    const struct pointer_overlay *p = &c->shown_pointer;
-    if (p->count) {
-        out->meta.has_mouse = true;
-        out->meta.mouse_col = (uint16_t)p->x;
-        out->meta.mouse_row = (uint16_t)p->y;
-        memcpy(out->cells + (size_t)p->y * out->cols + p->start, p->under, p->count * sizeof(*out->cells));
-    }
     return 0;
 }
 
@@ -579,8 +509,6 @@ int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, s
     t->cursor_col = ccol;
     t->cursor_visible = want->cursor_visible;
     memcpy(c->shown, c->frame, ncells * sizeof(*c->shown));
-    c->shown_pointer = c->pointer;
-    c->pointer.count = 0;
     c->shown_valid = true;
     c->term_known = true;
     return 0;

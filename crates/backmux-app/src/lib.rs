@@ -3,12 +3,14 @@
 //! closed descriptors until Backmux handles them.
 extern crate backmux;
 
+mod cell;
 mod changes;
 mod chat;
 #[cfg(not(test))]
 mod comp_capture;
 mod compositor;
 mod execution;
+mod feedback;
 mod fill;
 mod help;
 mod identity;

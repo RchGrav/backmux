@@ -2,7 +2,7 @@
  * dispatch as the local terminal. No pane receives partially parsed input. */
 #include "mux.h"
 #include "mux_approval.h"
-#include "mux_fx.h"
+#include "backmux/app.h"
 #include "motion.h"
 
 static bool valid_id(const char *id) {
@@ -23,6 +23,8 @@ static int capture(struct mux *m, const char *name) {
         st.st_nlink == 1 && !st.st_size && !(st.st_mode & 077) && unlink(path) == 0) {
         struct backmux_snapshot snap;
         if (comp_shown(m->comp, &snap) == 0) {
+            snap.meta.has_mouse = bm_feedback_restore(m->feedback, snap.cells, snap.rows, snap.cols,
+                                                      &snap.meta.mouse_col, &snap.meta.mouse_row);
             unsigned char *buf = NULL;
             size_t len = 0;
             if (backmux_snapshot_serialize(&snap, &buf, &len) == 0)
@@ -40,80 +42,33 @@ static void pointer(struct mux *m, int button, int col, int row, bool release) {
     int len = snprintf((char *)bytes, sizeof(bytes), "\033[<%d;%d;%d%c", button,
                        col + 1, row + 1, release ? 'm' : 'M');
     (void)mux_handle_input(m, bytes, (size_t)len);
-    m->pointer_x = col;
-    m->pointer_y = row;
-    m->pointer_on = m->dirty = true;
+    m->dirty = true;
 }
 
 static bool inside(const struct mux *m, int x, int y) {
     return x >= 0 && y >= 0 && x < m->tcols && y < m->trows;
 }
 
-static void begin_motion(struct mux *m, int x, int y) {
-    struct pointer_motion *p = &m->motion;
-    p->from_x = m->pointer_x;
-    p->from_y = m->pointer_y;
-    p->x = x;
-    p->y = y;
-    int distance = abs(x - p->from_x) + 2 * abs(y - p->from_y);
-    if (!g_slide || distance == 0) {
-        p->duration = 0;
-    } else {
-        int base = p->pressed ? 280 + (distance > 110 ? 440 : distance * 4)
-                              : 240 + (distance > 110 ? 330 : distance * 3);
-        int scaled = base * 100 / g_motion_percent;
-        p->duration = scaled > 2200 ? 2200 : scaled;
-    }
-    p->start = p->next = m->now;
-    p->active = true;
-}
-
 void mux_motion_cancel(struct mux *m) {
-    if (!m->motion.active) return;
-    m->motion.active = false;
-    if (m->motion.pressed) pointer(m, 0, m->pointer_x, m->pointer_y, true);
-    mux_answer(m, -1, "Pointer action interrupted. Check the current terminal view.");
+    struct bm_pointer_step step = bm_feedback_cancel(m->feedback);
+    if (step.redraw) m->dirty = true;
+    if (step.release) pointer(m, 0, step.x, step.y, true);
+    if (step.done) mux_answer(m, -1, "Pointer action interrupted. Check the current terminal view.");
 }
 
 void mux_motion_tick(struct mux *m) {
-    struct pointer_motion *p = &m->motion;
-    if (!p->active || m->now < p->next) return;
-    if (mux_approval_active(m) || m->esc_len) {
+    if (bm_feedback_busy(m->feedback) && (mux_approval_active(m) || m->esc_len)) {
         mux_motion_cancel(m);
         return;
     }
-    if (m->now - p->start < p->duration) {
-        double t = (double)(m->now - p->start) / p->duration;
-        /* Ease out smoothly so the eye follows the glide and sees it settle. */
-        double u = 1.0 - t;
-        double f = 1.0 - u * u * u;
-        double bend = p->pressed ? 0.0 : 0.16 * f * (1.0 - f);
-        int x = (int)(p->from_x + (p->x - p->from_x) * (f + bend) + 0.5);
-        int y = (int)(p->from_y + (p->y - p->from_y) * (f - bend) + 0.5);
-        if (x < 0) x = 0;
-        else if (x >= m->tcols) x = m->tcols - 1;
-        if (y < 0) y = 0;
-        else if (y >= m->trows) y = m->trows - 1;
-        if (p->pressed && (x != m->pointer_x || y != m->pointer_y))
-            pointer(m, 32, x, y, false);
-        m->pointer_x = x;
-        m->pointer_y = y;
-        m->pointer_on = m->dirty = true;
-        p->next = m->now + MUX_FRAME_MS;
-        return;
+    struct bm_pointer_step step = bm_feedback_tick(m->feedback, m->now, g_slide ? g_motion_percent : 0);
+    if (step.redraw) m->dirty = true;
+    if (step.button >= 0) pointer(m, step.button, step.x, step.y, false);
+    if (step.release) pointer(m, 0, step.x, step.y, true);
+    if (step.done) {
+        mux_render(m);
+        mux_answer(m, 0, "");
     }
-    if (p->drag && !p->pressed) {
-        pointer(m, 0, p->x, p->y, false);
-        p->pressed = true;
-        begin_motion(m, p->end_x, p->end_y);
-        if (g_slide && p->duration > 0) p->next = m->now + 48; /* brief grab settle before dragging */
-        return;
-    }
-    p->active = false;
-    pointer(m, p->pressed ? 32 : p->button, p->x, p->y, false);
-    if (!p->button) pointer(m, 0, p->x, p->y, true);
-    mux_render(m);
-    mux_answer(m, 0, "");
 }
 
 int mux_control(struct mux *m, const char *id, const char *action, char *why, size_t n) {
@@ -130,13 +85,20 @@ int mux_control(struct mux *m, const char *id, const char *action, char *why, si
             return -1;
         }
         snprintf(m->view_session, sizeof(m->view_session), "%s", target);
-        m->pointer_on = false;
+        mux_motion_cancel(m);
         mux_notice(m, *target ? "Terminal access for %s. Prefix V stops access." : "Terminal access off.", target);
         m->dirty = true;
         return 0;
     }
     if (!strncmp(action, ".view.", 6)) {
-        if (capture(m, action) == 0) return 0;
+        if (capture(m, action) == 0) {
+            for (int i = 0; i < m->nparts; i++) {
+                struct pane *p = m->part[i].pane;
+                if (p && p->visible) bm_feedback_view(m->feedback, p->id, m->now);
+            }
+            m->dirty = true;
+            return 0;
+        }
         snprintf(why, n, "No complete frame available. Wait for the terminal to draw.");
         return -1;
     }
@@ -145,28 +107,18 @@ int mux_control(struct mux *m, const char *id, const char *action, char *why, si
         return -1;
     }
     char kind[16], extra;
-    int x, y;
-    struct pointer_motion *p = &m->motion;
-    *p = (struct pointer_motion){0};
-    if (sscanf(action, "drag,%6d,%6d,%6d,%6d%c", &x, &y, &p->end_x, &p->end_y, &extra) == 4 &&
-        inside(m, x, y) && inside(m, p->end_x, p->end_y)) {
-        p->drag = true;
-    } else if (sscanf(action, "%15[^,],%6d,%6d%c", kind, &x, &y, &extra) == 3 && inside(m, x, y)) {
-        if (!strcmp(kind, "click")) p->button = 0;
-        else if (!strcmp(kind, "move")) p->button = 35;
-        else if (!strcmp(kind, "scroll-up")) p->button = 64;
-        else if (!strcmp(kind, "scroll-down")) p->button = 65;
-        else goto invalid;
-    } else {
-invalid:
-        snprintf(why, n, "Use move, click, scroll-up, scroll-down or drag within columns 0-%d and rows 0-%d.",
-                 m->tcols - 1, m->trows - 1);
-        return -1;
+    int x, y, end_x, end_y;
+    int cx = m->tcols / 2, cy = m->trows / 2;
+    if (sscanf(action, "drag,%6d,%6d,%6d,%6d%c", &x, &y, &end_x, &end_y, &extra) == 4 &&
+        inside(m, x, y) && inside(m, end_x, end_y)) {
+        bm_feedback_queue(m->feedback, "press", x, y, cx, cy, true);
+        bm_feedback_queue(m->feedback, "release", end_x, end_y, cx, cy, true);
+        return 1;
     }
-    if (!m->pointer_on) {
-        m->pointer_x = m->tcols / 2;
-        m->pointer_y = m->trows / 2;
-    }
-    begin_motion(m, x, y);
-    return 1;
+    if (sscanf(action, "%15[^,],%6d,%6d%c", kind, &x, &y, &extra) == 3 && inside(m, x, y) &&
+        strcmp(kind, "press") && strcmp(kind, "release") &&
+        bm_feedback_queue(m->feedback, kind, x, y, cx, cy, true)) return 1;
+    snprintf(why, n, "Use move, click, scroll-up, scroll-down or drag within columns 0-%d and rows 0-%d.",
+             m->tcols - 1, m->trows - 1);
+    return -1;
 }

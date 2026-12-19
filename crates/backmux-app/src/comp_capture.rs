@@ -12,6 +12,7 @@
 //!    default and never persisted across relaunches.
 
 mod archive;
+use crate::cell::*;
 use std::ffi::CStr;
 use std::fs;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -61,35 +62,12 @@ impl CaptureMode {
     }
 }
 
-/// Exact `#[repr(C)]` match of `struct backmux_cell` (`include/backmux/screen.h`).
-#[repr(C)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct BackmuxCell {
-    pub ch: u32,
-    pub marks: u32,
-    pub width: u8,
-    pub attrs: u8,
-    pub flags: u8,
-    pub fg: [u8; 3],
-    pub bg: [u8; 3],
-    pub fg_idx: u8,
-    pub bg_idx: u8,
-    pub link: u16,
-}
-
-const BACKMUX_ATTR_BOLD: u8 = 0x01;
 const BACKMUX_ATTR_ITALIC: u8 = 0x02;
 const BACKMUX_ATTR_UNDERLINE: u8 = 0x04;
-const BACKMUX_ATTR_REVERSE: u8 = 0x08;
 const BACKMUX_ATTR_STRIKE: u8 = 0x10;
 const BACKMUX_ATTR_BLINK: u8 = 0x20;
 const BACKMUX_ATTR_CONCEAL: u8 = 0x40;
 const BACKMUX_ATTR_DIM: u8 = 0x80;
-
-const BACKMUX_CELL_FG_DEFAULT: u8 = 0x01;
-const BACKMUX_CELL_BG_DEFAULT: u8 = 0x02;
-const BACKMUX_CELL_FG_INDEXED: u8 = 0x04;
-const BACKMUX_CELL_BG_INDEXED: u8 = 0x08;
 
 extern "C" {
     fn backmux_cell_utf8(cell: *const BackmuxCell, buf: *mut c_char) -> usize;

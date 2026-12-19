@@ -448,8 +448,19 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
                               want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);
     char *buf = NULL;
     size_t len = 0, cap = 0;
-    if (m->pointer_on)
-        comp_pointer(m->comp, m->pointer_x, m->pointer_y, m->fx ? m->fx->term_bg : NULL, m->motion.pressed);
+    if (m->feedback) {
+        struct bm_feedback_pane panes[MUX_VIEW_CELLS];
+        size_t count = 0;
+        for (int i = 0; i < m->nparts; i++) {
+            const struct pane *p = m->part[i].pane;
+            if (p && p->visible)
+                panes[count++] = (struct bm_feedback_pane){p->id, p->col, p->row, p->cols, p->rows};
+        }
+        int rows, cols;
+        comp_size(m->comp, &rows, &cols);
+        bm_feedback_draw(m->feedback, comp_frame_cells(m->comp), rows, cols, m->arows,
+                         panes, count, m->now, g_slide);
+    }
     if (cap_mode == 2)
         bm_comp_capture_frame(m->comp_cap, true, m->trows, m->tcols, comp_frame_cells(m->comp),
                               want->cursor_row, want->cursor_col, want->cursor_visible, want->cursor_style, want->title);

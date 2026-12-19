@@ -403,6 +403,7 @@ int bm_terminal_match(struct bm_process_snapshot *target, const char *pattern, b
 /* Probe the local console transport for a new process. */
 bool bm_console_use_fifo(void);
 struct bm_console;
+#include "backmux/app_feedback.h"
 struct bm_windows;
 /* Rust owns the table. The console borrows it on the compositor thread
  * through bm_console_close. Snapshots cross the boundary by value. */
