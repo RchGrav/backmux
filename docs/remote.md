@@ -221,6 +221,30 @@ up. With no place kept, the relay exits with status 1, and the reason is
 the last line on its screen. With a place kept, a process may still run
 there, and the record shows Lost.
 
+## Protocol streams
+
+Todo's local ACP broker and tracker each use a separate relay with a
+random stream ID. The internal `remote relay --stream` mode requests
+a zero-by-zero window in the hello. The holder uses a socket pair so
+terminal echo and line editing cannot change JSON. Standard error travels
+in its own spool records (`s`). The broker keeps the ACP transcript.
+These streams have no terminal recording.
+
+The live relay keeps its delivery position in memory and acknowledges
+whole records after delivery. When its input queue fills, it pauses reads.
+After an SSH outage, the relay asks for the same holder, resumes from the
+last delivered record and resends unacknowledged input. The holder skips
+bytes it already accepted. Replacing the relay loses that in-memory position.
+
+Run `tests/todo_reconnect.py` with the test binary to interrupt both
+connections during an ACP turn. The default test uses a local transport.
+To exercise SSH, use a loopback account that shares the test directory
+and supports noninteractive login.
+
+```sh
+BACKMUX_TEST_BIN=./backmux-test BACKMUX_TEST_LOOPBACK_SSH='["ssh","-T","localhost"]' python3 tests/todo_reconnect.py
+```
+
 ## The recording
 
 The holder records the process with Backmux's own recorder

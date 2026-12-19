@@ -41,6 +41,7 @@
 #define INPUT_HELD (1u << 20)
 #define INPUT_FRAME (64u * 1024)
 
+static int message_fd = STDOUT_FILENO;
 static int g_sig[2] = {-1, -1};
 
 static void on_signal(int sig) {
@@ -87,7 +88,7 @@ static void say(const char *fmt, const char *arg) {
     int n = snprintf(msg, sizeof(msg), "\r\nbackmux: ");
     n += snprintf(msg + n, sizeof(msg) - (size_t)n, fmt, arg);
     if (n > 0 && (size_t)n < sizeof(msg) - 2) msg[n++] = '\r', msg[n++] = '\n';
-    (void)backmux_write_all(STDOUT_FILENO, msg, (size_t)n < sizeof(msg) ? (size_t)n : sizeof(msg));
+    (void)backmux_write_all(message_fd, msg, (size_t)n < sizeof(msg) ? (size_t)n : sizeof(msg));
 }
 
 static void window(struct relay *r) {
@@ -141,10 +142,12 @@ static int hello(struct relay *r) {
         struct winsize ws = {.ws_col = 80, .ws_row = 24};
         unsigned char size[12];
         if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) != 0 || !ws.ws_col || !ws.ws_row) ws.ws_col = 80, ws.ws_row = 24;
+        /* A zero window requests a byte stream without a PTY. */
+        if (r->a.stream) ws.ws_col = ws.ws_row = 0;
         remote_put_u16(size, ws.ws_col), remote_put_u16(size + 2, ws.ws_row);
         remote_put_u64(size + 4, r->a.not_before_ns);
         ok = put(&b, &len, &cap, size, sizeof(size));
-        for (char **e = environ; ok && e && *e; e++)
+        for (char **e = environ; !r->a.stream && ok && e && *e; e++)
             if (passed(*e)) ok = put(&b, &len, &cap, *e, strlen(*e) + 1);
         ok = ok && put(&b, &len, &cap, "", 1);
         for (int i = 0; ok && i < r->argc; i++) ok = put(&b, &len, &cap, r->argv[i], strlen(r->argv[i]) + 1);
@@ -316,6 +319,8 @@ static void state(struct relay *r, const unsigned char *p) {
         return;
     }
     if (!run) lost(r, "the process on %s is gone: the machine restarted, or the shim's holder there was stopped; how it ended is not known", false);
+    if (r->a.stream && r->attached && run != r->a.run)
+        lost(r, "the stream on %s belongs to a different execution", false);
     shim_apply_state(&r->a, run, remote_get_u64(p + 8), flags & SHIM_STATE_ENDED);
     if (r->a.durable_run != run) r->acked = 0;
     r->reconnecting = false;
@@ -323,7 +328,7 @@ static void state(struct relay *r, const unsigned char *p) {
     if (flags & SHIM_STATE_LOST) say("the process that ran on %s before ended with its holder; it was started again", r->machine);
     if (r->collect) {
         if (!(flags & SHIM_STATE_ENDED)) end_there(r, SIGHUP);
-    } else if ((flags & SHIM_STATE_ENDED) && !(flags & SHIM_STATE_STARTED)) {
+    } else if (!r->a.stream && (flags & SHIM_STATE_ENDED) && !(flags & SHIM_STATE_STARTED)) {
         r->collect = true; /* its end comes first; then the process starts */
     } else {
         r->attached = true;
@@ -369,7 +374,8 @@ static void frame(struct relay *r, const struct remote_frame *f) {
 
 static void input(struct relay *r) {
     char buf[16384];
-    ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+    size_t room = INPUT_HELD - r->held_len;
+    ssize_t n = read(STDIN_FILENO, buf, r->a.stream && room < sizeof(buf) ? room : sizeof(buf));
     if (n > 0) {
         uint64_t at = r->held_at + r->held_len;
         if (!r->ending && r->held_len + (size_t)n <= INPUT_HELD &&
@@ -379,12 +385,17 @@ static void input(struct relay *r) {
                 r->reconnecting = false;
             }
             send_input(r, at, (unsigned char *)buf, (size_t)n);
+        } else if (r->a.stream) {
+            if (!r->ending) lost(r, "cannot queue stream input for %s", true);
         } else if (!r->input_warned) {
             say("Input dropped. The queue for %s is unavailable or full.", r->machine);
             r->input_warned = true;
         }
     }
-    if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) r->hung_up = true;
+    if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
+        r->hung_up = true;
+        if (r->a.stream && !r->ending) end_there(r, SIGTERM);
+    }
 }
 
 static void signals(struct relay *r) {
@@ -459,7 +470,8 @@ static int run(struct relay *r) {
             if (oa >= 0 && oa < wait) wait = oa;
         }
         int timeout = wait <= 0 ? 0 : (wait > INT_MAX ? INT_MAX : (int)wait);
-        struct pollfd p[5] = {{.fd = r->hung_up ? -1 : STDIN_FILENO, .events = POLLIN}, {.fd = g_sig[0], .events = POLLIN},
+        bool pause = r->a.stream && r->held_len == INPUT_HELD;
+        struct pollfd p[5] = {{.fd = r->hung_up || pause ? -1 : STDIN_FILENO, .events = POLLIN}, {.fd = g_sig[0], .events = POLLIN},
                               {.fd = r->up ? r->t.out : -1, .events = POLLIN},
                               {.fd = r->up && remote_link_queued(&r->link) ? r->t.in : -1, .events = POLLOUT},
                               {.fd = r->up ? shim_oauth_wake_fd(&r->oauth) : -1, .events = POLLIN}};
@@ -490,7 +502,12 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     struct backmux_remote machine;
     static struct relay r;
     for (;;) {
-        if (argc >= 1 && !strcmp(argv[0], "--fresh")) r.collect = true, argc--, argv++;
+        if (argc >= 2 && !strcmp(argv[0], "--stream")) {
+            r.a.stream = true;
+            message_fd = STDERR_FILENO;
+            id = argv[1];
+            argc -= 2, argv += 2;
+        } else if (argc >= 1 && !strcmp(argv[0], "--fresh")) r.collect = true, argc--, argv++;
         else if (argc >= 2 && !strcmp(argv[0], "--env-names")) g_env_names = argv[1], argc -= 2, argv += 2;
         else break;
     }
@@ -505,12 +522,18 @@ int backmux_remote_relay(const struct backmux_store *store, int argc, char **arg
     char now[ALIAS_MAX_LEN + 1]; /* a broker that started before backmux remote rename says the old name */
     bool found = home && (backmux_remote_find(home, argv[0], &machine) == 0 ||
                           (backmux_link_renamed(store, argv[0], now, sizeof(now)) && backmux_remote_find(home, now, &machine) == 0));
-    if (!found || backmux_split_words(machine.command, &r.transport, &tn) != 0 || !tn) {
+    char *ssh[] = {"ssh", "-T", "--", argv[0], NULL};
+    if (!found && r.a.stream && *argv[0] && argv[0][0] != '-') {
+        r.transport = ssh;
+    } else if (!found || backmux_split_words(machine.command, &r.transport, &tn) != 0 || !tn) {
         say("no remote machine is named %s", argv[0]);
         return 1;
     }
-    r.id = id, r.machine = machine.name, r.argc = argc - skip, r.argv = argv + skip;
-    if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0 ||
+    r.id = id, r.machine = found ? machine.name : argv[0], r.argc = argc - skip, r.argv = argv + skip;
+    if (r.a.stream) {
+        r.a.out = STDOUT_FILENO;
+        r.a.thst_fd = -1;
+    } else if (backmux_checked_snprintf(log_path, sizeof(log_path), "%s/%s.log", store->log_dir, id) != 0 ||
         shim_apply_open(&r.a, log_path, STDOUT_FILENO) != 0) {
         say("%s", r.a.why[0] ? r.a.why : "the process's log path is too long");
         return 1;

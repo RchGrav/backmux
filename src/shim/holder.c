@@ -21,7 +21,9 @@ struct holder {
     struct backmux_screen *screen;
     struct backmux_recorder *rec;
     pid_t pid;
-    int pty;
+    int pty; /* bidirectional socket for a stream, terminal master otherwise */
+    int diagnostics;
+    bool stream;
     bool exited, finished;
     int status;
     int64_t exited_ms;
@@ -81,6 +83,7 @@ static void feed_screen(void *ctx, const char *buf, size_t n) {
 
 static void output(struct holder *h, const char *buf, size_t n) {
     (void)spool_append(&h->log, SHIM_REC_OUTPUT, NULL, 0, buf, n);
+    if (h->stream) return;
     backmux_recorder_foreground(&h->rec, h->pty, h->pid, NULL);
     backmux_recorder_output(&h->rec, h->screen, feed_screen, h, BACKMUX_OUTPUT_TERMINAL, buf, n);
     /* The program's queries are answered by the broker on the relay's
@@ -121,12 +124,19 @@ static void flush_input(struct holder *h) {
 }
 
 static void queue_input(struct holder *h, const unsigned char *p, size_t n) {
-    if (h->exited || h->inlen + n > (16u << 20)) return;
+    if (h->exited) return;
+    if (h->inlen + n > (16u << 20)) {
+        if (h->stream) drop_client(h); /* leave bytes unacknowledged for replay */
+        return;
+    }
     if (h->inlen + n > h->incap) {
         size_t cap = h->incap ? h->incap : 4096;
         while (cap < h->inlen + n) cap *= 2;
         char *grown = realloc(h->inq, cap);
-        if (!grown) return;
+        if (!grown) {
+            if (h->stream) drop_client(h);
+            return;
+        }
         h->inq = grown, h->incap = cap;
     }
     memcpy(h->inq + h->inlen, p, n);
@@ -135,7 +145,7 @@ static void queue_input(struct holder *h, const unsigned char *p, size_t n) {
 }
 
 static void resize(struct holder *h, unsigned short cols, unsigned short rows) {
-    if (!cols || !rows) return;
+    if (h->stream || !cols || !rows) return;
     struct winsize ws = {.ws_row = rows, .ws_col = cols};
     if (h->pty >= 0) (void)ioctl(h->pty, TIOCSWINSZ, &ws);
     backmux_screen_resize(h->screen, rows, cols);
@@ -188,6 +198,7 @@ static void frame(struct holder *h, const struct remote_frame *f) {
             /* Input sent again after a reconnection: what was taken is skipped. */
             uint64_t skip = at < h->input ? h->input - at : 0;
             if (skip < n) queue_input(h, p + 8 + skip, (size_t)(n - skip));
+            if (h->client < 0) return;
             if (at + n > h->input) h->input = at + n;
             unsigned char ack[8];
             remote_put_u64(ack, h->input);
@@ -232,19 +243,21 @@ static void pump(struct holder *h) {
     }
 }
 
-static void read_terminal(struct holder *h) {
+static void read_output(struct holder *h, int *fd) {
     char buf[BACKMUX_OUTPUT_BLOCK_SIZE];
-    for (int i = 0; i < 16 && h->pty >= 0; i++) {
-        ssize_t n = read(h->pty, buf, sizeof(buf));
+    for (int i = 0; i < 16 && *fd >= 0; i++) {
+        ssize_t n = read(*fd, buf, sizeof(buf));
         if (n > 0) {
-            output(h, buf, (size_t)n);
+            if (fd == &h->diagnostics)
+                (void)spool_append(&h->log, SHIM_REC_STDERR, NULL, 0, buf, (size_t)n);
+            else output(h, buf, (size_t)n);
         } else if (n < 0 && errno == EINTR) {
             continue;
         } else if (n < 0 && errno == EAGAIN) {
             return;
         } else { /* EIO: no one holds the terminal any more */
-            close(h->pty);
-            h->pty = -1;
+            close(*fd);
+            *fd = -1;
         }
     }
 }
@@ -252,8 +265,10 @@ static void read_terminal(struct holder *h) {
 /* The process ended and its terminal was read: the recording ends with
  * its status, and the log with the status itself. */
 static void finish(struct holder *h) {
-    backmux_recorder_close(&h->rec, h->screen, true, h->status);
-    th5_spool_collect(&h->th5, &h->log, true);
+    if (!h->stream) {
+        backmux_recorder_close(&h->rec, h->screen, true, h->status);
+        th5_spool_collect(&h->th5, &h->log, true);
+    }
     unsigned char st[4];
     remote_put_u32(st, (uint32_t)h->status);
     (void)spool_append(&h->log, SHIM_REC_EXIT, NULL, 0, st, sizeof(st));
@@ -297,6 +312,37 @@ static int prepare_child(void *ctx) {
     return 0;
 }
 
+/* ACP JSON-RPC and tracker requests must survive reconnect byte-for-byte.
+ * A socket pair keeps terminal echo, line editing and signals out of the
+ * stream. The holder spools stderr separately from protocol output. */
+static int spawn_stream(struct holder *h, const struct shim_start *s, int ready) {
+    int io[2], err[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, io) < 0 || pipe(err) < 0) return -1;
+    h->pid = fork();
+    if (h->pid < 0) return -1;
+    if (!h->pid) {
+        close(ready);
+        close(io[0]);
+        close(err[0]);
+        if (setsid() < 0 || dup2(io[1], 0) < 0 || dup2(io[1], 1) < 0 || dup2(err[1], 2) < 0) _exit(126);
+        close(io[1]);
+        close(err[1]);
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGCHLD, SIG_DFL);
+        if (prepare_child((void *)s) || chdir(getenv("HOME"))) _exit(126);
+        execvp(s->argv[0], s->argv);
+        perror("backmux stream");
+        _exit(127);
+    }
+    close(io[1]);
+    close(err[1]);
+    h->pty = io[0];
+    h->diagnostics = err[0];
+    (void)fcntl(io[0], F_SETFL, O_NONBLOCK);
+    (void)fcntl(err[0], F_SETFL, O_NONBLOCK);
+    return 0;
+}
+
 /* The process on a new pane. "$SHELL" alone is the person's login
  * shell there, as ssh starts it. */
 static int spawn(struct holder *h, const struct shim_start *s) {
@@ -331,19 +377,22 @@ static void start(struct holder *h, const struct shim_start *s, int ready) {
     struct sigaction sa = {.sa_handler = on_child, .sa_flags = SA_NOCLDSTOP};
     sigemptyset(&sa.sa_mask);
     sigaction(SIGCHLD, &sa, NULL);
-    h->pty = h->listen_fd = h->client = -1;
+    h->pty = h->diagnostics = h->listen_fd = h->client = -1;
+    h->stream = !s->rows && !s->cols;
     shim_tunnel_init(&h->tunnel);
     spool_open(&h->log);
     snprintf(h->th5_path, sizeof(h->th5_path), "rec.th5");
     h->th5.path = h->th5_path;
-    h->screen = backmux_screen_new(s->rows, s->cols);
-    if (!h->screen || (h->listen_fd = listen_here()) < 0) {
+    if (!h->stream) h->screen = backmux_screen_new(s->rows, s->cols);
+    if ((!h->stream && !h->screen) || (h->listen_fd = listen_here()) < 0) {
         snprintf(why, sizeof(why), "the shim could not start: %s", strerror(errno));
-    } else if (spawn(h, s) != 0) {
+    } else if ((h->stream ? spawn_stream(h, s, ready) : spawn(h, s)) != 0) {
         snprintf(why, sizeof(why), "cannot start %s there: %s", s->argv[0], strerror(errno));
     } else {
-        h->rec = backmux_recorder_open_spool(log_calls, h, h->th5.path, h->screen, s->not_before_ns);
-        th5_spool_collect(&h->th5, &h->log, false);
+        if (!h->stream) {
+            h->rec = backmux_recorder_open_spool(log_calls, h, h->th5.path, h->screen, s->not_before_ns);
+            th5_spool_collect(&h->th5, &h->log, false);
+        }
         (void)backmux_write_all(ready, "", 1);
         close(ready);
         return;
@@ -370,7 +419,7 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
                 h->inlen = 0;
             }
         }
-        if (h->exited && !h->finished && (h->pty < 0 || mono_ms() - h->exited_ms >= DRAIN_MS)) finish(h);
+        if (h->exited && !h->finished && ((h->pty < 0 && h->diagnostics < 0) || mono_ms() - h->exited_ms >= DRAIN_MS)) finish(h);
         if (h->finished && h->log.start == h->log.end) leave(h);
         /* Its folder is gone (its socket with it): no relay can reach it
          * again, so what it keeps can never be sent. A process that runs
@@ -408,11 +457,12 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
          * the poll at once, and every pass records a moment. */
         pump(h);
         if (h->client >= 0 && (remote_link_flush(&h->link) != 0 || h->link.closed)) drop_client(h);
-        struct pollfd p[4 + SHIM_TUNNEL_MAX];
-        int n = 0, si = -1, pi = -1, li = -1, ci = -1;
+        struct pollfd p[5 + SHIM_TUNNEL_MAX];
+        int n = 0, si = -1, pi = -1, ei = -1, li = -1, ci = -1;
         int t_map[SHIM_TUNNEL_MAX];
         if (g_child_pipe[0] >= 0) si = n, p[n++] = (struct pollfd){.fd = g_child_pipe[0], .events = POLLIN};
         if (h->pty >= 0) pi = n, p[n++] = (struct pollfd){.fd = h->pty, .events = POLLIN | (h->inlen ? POLLOUT : 0)};
+        if (h->diagnostics >= 0) ei = n, p[n++] = (struct pollfd){.fd = h->diagnostics, .events = POLLIN};
         li = n, p[n++] = (struct pollfd){.fd = h->listen_fd, .events = POLLIN};
         if (h->client >= 0)
             ci = n, p[n++] = (struct pollfd){.fd = h->client, .events = POLLIN | (remote_link_queued(&h->link) ? POLLOUT : 0)};
@@ -427,7 +477,8 @@ _Noreturn void shim_holder_run(const struct shim_start *s, int ready) {
             while (read(g_child_pipe[0], drain, sizeof(drain)) > 0) continue;
         }
         if (pi >= 0 && (p[pi].revents & POLLOUT)) flush_input(h);
-        if (pi >= 0 && (p[pi].revents & (POLLIN | POLLHUP | POLLERR))) read_terminal(h);
+        if (pi >= 0 && (p[pi].revents & (POLLIN | POLLHUP | POLLERR))) read_output(h, &h->pty);
+        if (ei >= 0 && (p[ei].revents & (POLLIN | POLLHUP | POLLERR))) read_output(h, &h->diagnostics);
         if (p[li].revents & POLLIN) {
             int fd = accept(h->listen_fd, NULL, NULL);
             if (fd >= 0) {
