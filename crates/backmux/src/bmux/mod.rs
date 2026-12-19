@@ -66,12 +66,12 @@ pub(crate) fn matches_agent(e: &AgentEntry, lower_query: &str) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "method", deny_unknown_fields)]
 pub enum Query {
-    #[serde(rename = "bmux.agents.list")]
+    #[serde(rename = "agents.list")]
     Agents {
         #[serde(default)]
         search: String,
     },
-    #[serde(rename = "bmux.models.list")]
+    #[serde(rename = "models.list")]
     Models {
         provider: Provider,
         #[serde(default)]

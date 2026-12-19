@@ -83,7 +83,7 @@ pub(super) fn events(out: &mut Vec<Entry>, value: &Value) {
         out.push(Entry::Dim("No events on this page.".into()));
     }
     out.push(Entry::Dim(format!(
-        "Events shown {} · Cursor {} · Full JSON in backmux bmux agent.events",
+        "Events shown {} · Cursor {} · Full JSON in backmux api agent.events",
         rows.len(),
         text(&value["cursor"])
     )));
@@ -99,11 +99,11 @@ mod tests {
         let args = json!({"broker":"0123456789ab","cursor":"3:4",
             "reference":{"broker":"0123456789ab","segment":3,"sessionId":"editor's session"}});
         let mut reply = json!({"status":"ok","next":{"action":"agent.events","arguments":args}});
-        let method = "bmux.sessions.events";
+        let method = "sessions.events";
         assert_eq!(continuation(method, &reply).unwrap().params, args);
-        assert!(continuation("bmux.sessions.history", &reply).is_none());
+        assert!(continuation("sessions.history", &reply).is_none());
         reply["next"]["action"] = json!("agent.close");
-        assert!(continuation("bmux.sessions.close", &reply).is_none());
+        assert!(continuation("sessions.close", &reply).is_none());
     }
 
     #[test]

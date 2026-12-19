@@ -105,7 +105,7 @@ def routed_broker():
     local = dict(env, BACKMUX_ACP_REGISTRY_FILE=str(registry))
 
     def call(method, **args):
-        return json.loads(cli("bmux", "bmux." + method, json.dumps(args), env=local))
+        return json.loads(cli("api", method, json.dumps(args), env=local))
 
     try:
         route = dict(provider="venice", model="offline-test", offline=True)

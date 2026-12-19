@@ -14,7 +14,7 @@ Find harness names and provider labels:
   Ctrl-Space A -> New -> Harness  Choose an agent marked Provider
   backmux help connection         Connect an agent to OpenRouter or Venice
   backmux provider list           Show providers and their vault key labels
-  backmux bmux bmux.agents.list   Print registered agent IDs as JSON
+  backmux api agents.list   Print registered agent IDs as JSON
 
 Add or replace a custom provider:
   Choose an ID with letters, digits, hyphens or underscores.

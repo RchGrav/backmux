@@ -176,7 +176,7 @@ fn agents_off_reply_covers_plain_text_and_agent_commands_only() {
 
     assert!(agents_off_reply("hello").is_some());
     assert!(agents_off_reply("/mcp ls").is_some());
-    for name in ["acp", "models", "provider", "bmux", "view", "changes", "context", "activity"] {
+    for name in ["acp", "models", "provider", "api", "view", "changes", "context", "activity"] {
         assert!(agents_off_reply(&format!("/{name}")).is_some());
         assert!(agents_off_reply(&format!(".{name}")).is_some());
         assert!(agents_off_reply(&format!("/{name} --help")).is_none());

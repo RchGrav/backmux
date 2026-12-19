@@ -75,4 +75,4 @@ Test installed registry agents on Linux
 Backmux runs each adapter in a disposable project inside bubblewrap. Offline
 tests simulate inference. Live tests spend provider credit within one shared
 USD budget for the command. Each output line reports one adapter as JSON.
-Use backmux bmux to list internal operations.
+Use backmux api to list internal operations.

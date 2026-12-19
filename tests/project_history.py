@@ -10,7 +10,7 @@ import script_host
 
 
 def local(action, **args):
-    reply = json.loads(cli("bmux", action, json.dumps(args)))
+    reply = json.loads(cli("api", action, json.dumps(args)))
     assert reply["status"] == "ok", reply
     return reply["data"]
 

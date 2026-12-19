@@ -159,7 +159,7 @@ impl AgentPane {
                 serde_json::json!({"session":session,"query":query}),
             )
         };
-        match self.run_application(vec!["bmux".into(), action.into(), args.to_string()]) {
+        match self.run_application(vec!["api".into(), action.into(), args.to_string()]) {
             Ok(()) => Vec::new(),
             Err(e) => vec![TranscriptEntry::Notice(e)],
         }

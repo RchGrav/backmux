@@ -18,9 +18,9 @@ fn descriptions_match_validation_and_never_expose_launcher_internals() {
     }
     assert!(count > 0);
     assert!(config.describe_action("policy.apply").is_ok());
-    assert!(config.describe_action("bmux.providers.list").is_err());
+    assert!(config.describe_action("providers.list").is_err());
     let mut host = Host::open(config).unwrap();
-    assert!(host.call("bmux.credentials.list", json!({}), None).is_err());
+    assert!(host.call("credentials.list", json!({}), None).is_err());
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn recorded_sessions_retain_distinct_identities_when_a_harness_reuses_an_id() {
     // An exact record ID and the log suffice even when no executable exists.
     app.actions().unwrap().config.backmux_bin = "/missing/backmux".into();
     let result = app
-        .call("bmux.sessions.history", json!({"broker":id,"limit":1}))
+        .call("sessions.history", json!({"broker":id,"limit":1}))
         .unwrap();
     let new = &result["data"]["sessions"][0];
     let older = app
@@ -72,20 +72,20 @@ fn recorded_sessions_retain_distinct_identities_when_a_harness_reuses_an_id() {
             .dispatch("agent.events", args.clone(), None)
             .unwrap()
             .body;
-        assert_eq!(app.call("bmux.sessions.events", args).unwrap(), page);
+        assert_eq!(app.call("sessions.events", args).unwrap(), page);
         assert_eq!(page["data"]["events"][1]["msg"]["text"], word);
         assert_eq!(page["data"]["has_more"], false);
     }
     let err = app
         .call(
-            "bmux.sessions.events",
+            "sessions.events",
             json!({"broker":id,"reference":new,"cursor":"1:0"}),
         )
         .unwrap();
     assert_eq!(err["error"]["code"], "stale_reference");
     std::fs::remove_file(crate::acp::event_log::segment_path(&path, 1)).unwrap();
     let err = app
-        .call("bmux.sessions.events", json!({"broker":id,"reference":old}))
+        .call("sessions.events", json!({"broker":id,"reference":old}))
         .unwrap();
     assert_eq!(err["error"]["code"], "stale_reference");
 }
@@ -95,10 +95,10 @@ fn trusted_methods_preserve_legacy_results_and_require_confirmation_before_netwo
     let tmp = tempfile::tempdir().unwrap();
     let mut app = Application::new(tmp.path().to_owned());
     for method in [
-        "bmux.providers.list",
-        "bmux.connections.list",
-        "bmux.usage.summary",
-        "bmux.help",
+        "providers.list",
+        "connections.list",
+        "usage.summary",
+        "help",
     ] {
         let reply = app.dispatch(method, json!({}), None).unwrap().body;
         assert_eq!(reply["status"], "ok");
@@ -106,14 +106,14 @@ fn trusted_methods_preserve_legacy_results_and_require_confirmation_before_netwo
     }
     let err = app
         .call(
-            "bmux.providers.test",
+            "providers.test",
             json!({"provider":"venice","model":"m"}),
         )
         .unwrap_err();
     assert!(err.contains("confirmed"), "{err}");
     assert!(app
         .dispatch(
-            "bmux.compatibility.test",
+            "compatibility.test",
             json!({"id":"codex-acp","route":{"provider":"p","model":"m"}}),
             Some(true)
         )
@@ -230,7 +230,7 @@ fn recorded_changes_match_the_pinned_picker_and_skip_unrelated_sessions() {
     let mut app = Application::new(tmp.path().to_owned());
     let result = app
         .call(
-            "bmux.sessions.changes",
+            "sessions.changes",
             json!({"broker":id,"reference":picked.reference,"diff":true}),
         )
         .unwrap();
@@ -278,19 +278,19 @@ fn local_discovery_describes_the_method_and_rejects_silent_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = Application::new(dir.path().into());
     for (method, args, field) in [
-        ("bmux.usage.list", json!({"limti":1}), "limit"),
+        ("usage.list", json!({"limti":1}), "limit"),
         (
-            "bmux.models.list",
+            "models.list",
             json!({"provider":"demo","tools":"true"}),
             "tools",
         ),
         (
-            "bmux.providers.inspect",
+            "providers.inspect",
             json!({"provider":"venice","credential":"redacted-value"}),
             "provider",
         ),
         (
-            "bmux.compatibility.test",
+            "compatibility.test",
             json!({"id":"demo","route":{"provider":"demo","model":"m","offline":"yes"}}),
             "route.offline",
         ),
@@ -299,8 +299,8 @@ fn local_discovery_describes_the_method_and_rejects_silent_defaults() {
         assert!(error.contains(field), "{error}");
         assert!(!error.contains("redacted-value"));
     }
-    let method = "bmux.sessions.changes";
-    let desc = app.call("bmux.help", json!({"method":method})).unwrap();
+    let method = "sessions.changes";
+    let desc = app.call("help", json!({"method":method})).unwrap();
     let action = app
         .actions()
         .unwrap()
@@ -373,17 +373,17 @@ fn trusted_catalog_matches_its_examples_and_selected_commands_without_opening_a_
         assert!(seen.insert(name.to_owned()), "{name}");
         assert_eq!(app.describe(name).unwrap(), desc);
         validation::verify(name, &desc["inputSchema"], &desc["example"]).unwrap();
-        if name.starts_with("bmux.sessions.") {
+        if name.starts_with("sessions.") {
             let canonical = app.describe(desc["action"].as_str().unwrap()).unwrap();
             assert_eq!(canonical["inputSchema"], desc["inputSchema"]);
-        } else if name.starts_with("bmux.") {
+        } else if services::is_service(name) {
             services::verify(name, &desc["example"]).unwrap();
         }
     }
     for name in [
-        "bmux.help",
-        "bmux.usage.list",
-        "bmux.sessions.events",
+        "help",
+        "usage.list",
+        "sessions.events",
         "agent.events",
         "recording.search.open",
         "operation.read",
@@ -394,8 +394,8 @@ fn trusted_catalog_matches_its_examples_and_selected_commands_without_opening_a_
     }
     for name in [
         "cli.run",
-        "bmux.sessions.start",
-        "bmux.sessions.install",
+        "sessions.start",
+        "sessions.install",
     ] {
         assert!(!seen.contains(name));
         assert!(app.describe(name).is_err(), "{name}");
@@ -411,18 +411,18 @@ fn saved_provider_and_route_fields_allow_absent_values_and_fractional_budgets() 
     let provider = json!({"id":"local","name":"Local","base":"http://127.0.0.1:8000/v1",
                           "credential":null,"messages":false,"responses":false});
     let saved = app
-        .call("bmux.providers.configure", json!({"endpoint":provider}))
+        .call("providers.configure", json!({"endpoint":provider}))
         .unwrap();
     assert_eq!(saved, provider);
     for amount in [json!(0.50), json!(null)] {
         let args = json!({"id":"codex-acp","route":{"provider":"local","model":"test","offline":true,
                        "credential":null,"budget":amount}});
-        services::verify("bmux.compatibility.test", &args).unwrap();
+        services::verify("compatibility.test", &args).unwrap();
     }
     let args = json!({"provider":"local","tools":true,"sort":null,"search":null});
-    services::verify("bmux.models.list", &args).unwrap();
+    services::verify("models.list", &args).unwrap();
     assert_eq!(
-        app.call("bmux.usage.list", json!({"limit":0})).unwrap(),
+        app.call("usage.list", json!({"limit":0})).unwrap(),
         json!([])
     );
 }
@@ -431,10 +431,10 @@ fn saved_provider_and_route_fields_allow_absent_values_and_fractional_budgets() 
 fn routed_launch_describes_continuations_and_checks_consent_before_acceptance() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = Application::new(dir.path().into());
-    let method = "bmux.connections.create";
+    let method = "connections.create";
     let spec = app.describe(method).unwrap();
     assert_eq!(spec["background"], true);
-    for (index, next) in ["bmux.sessions.attach", "bmux.connections.inspect"].iter().enumerate() {
+    for (index, next) in ["sessions.attach", "connections.inspect"].iter().enumerate() {
         let link = &spec["resultLinks"][index];
         assert_eq!(link["action"], *next);
         assert_eq!(link["arguments"]["broker"], "data.broker");
@@ -449,19 +449,19 @@ fn routed_launch_describes_continuations_and_checks_consent_before_acceptance() 
 fn local_client_methods_share_descriptions_and_respect_the_embedding_scope() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = Application::local_client(dir.path().into());
-    let listing = app.call("bmux.help", json!({})).unwrap();
+    let listing = app.call("help", json!({})).unwrap();
     let mut limited = Application::new(dir.path().into());
-    let restricted = limited.call("bmux.help", json!({})).unwrap();
+    let restricted = limited.call("help", json!({})).unwrap();
     for name in services::client_actions() {
-        let spec = app.call("bmux.help", json!({"method":name})).unwrap();
+        let spec = app.call("help", json!({"method":name})).unwrap();
         if !matches!(name,"screenshot"|"logs.read") {
             assert_eq!(spec["inputSchema"],app.describe(name).unwrap()["inputSchema"]);
         }
         let row = json!([name, spec["description"]]);
         assert!(listing.as_array().unwrap().contains(&row));
-        if !name.starts_with("remote.") {
+        if !name.starts_with("remote.") && name != "credentials.list" {
             assert!(restricted.as_array().unwrap().contains(&row));
-            let limited_spec=limited.call("bmux.help", json!({"method":name})).unwrap();
+            let limited_spec=limited.call("help", json!({"method":name})).unwrap();
             if name == "request.submit" {
                 for (description, full) in [(&spec,true),(&limited_spec,false)] {
                     let args=&description["argumentSchemas"];
@@ -478,11 +478,11 @@ fn local_client_methods_share_descriptions_and_respect_the_embedding_scope() {
             continue;
         }
         assert!(!restricted.as_array().unwrap().contains(&row));
-        assert!(limited.call("bmux.help", json!({"method":name})).is_err());
+        assert!(limited.call("help", json!({"method":name})).is_err());
     }
     for name in ["agent.install", "agent.auth", "cli.remote"] {
         assert!(app.call(name, json!({})).is_err());
-        assert!(app.call("bmux.help", json!({"method":name})).is_err());
+        assert!(app.call("help", json!({"method":name})).is_err());
     }
 }
 
@@ -490,11 +490,11 @@ fn local_client_methods_share_descriptions_and_respect_the_embedding_scope() {
 fn local_catalog_exposes_callable_links_and_single_reply_formats() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = Application::local_client(dir.path().into());
-    let list = app.call("bmux.help", json!({})).unwrap();
+    let list = app.call("help", json!({})).unwrap();
     let names: Vec<_> = list.as_array().unwrap().iter()
         .map(|row| row[0].as_str().unwrap()).collect();
     for name in &names {
-        let spec = app.call("bmux.help", json!({"method":name})).unwrap();
+        let spec = app.call("help", json!({"method":name})).unwrap();
         for link in spec["resultLinks"].as_array().into_iter().flatten() {
             let next = services::client_method(link["action"].as_str().unwrap()).unwrap();
             assert!(names.contains(&next), "{name} -> {next}");
@@ -504,7 +504,7 @@ fn local_catalog_exposes_callable_links_and_single_reply_formats() {
         ("screenshot", json!({"target":"test","format":"png"})),
         ("logs.read", json!({"target":"test","follow":true})),
     ] {
-        let scoped = app.call("bmux.help", json!({"method":method})).unwrap();
+        let scoped = app.call("help", json!({"method":method})).unwrap();
         assert!(!catalog::valid(&scoped["inputSchema"], &args));
         assert!(catalog::valid(&app.describe(method).unwrap()["inputSchema"], &args));
         assert!(app.client_dispatch(method, args.clone(), true).is_err());

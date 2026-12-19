@@ -22,7 +22,7 @@ def discovery():
     assert "policy.list" in broker.tool("backmux_catalog", group="access")
     assert "models" in broker.tool("backmux_catalog", group="cli")
     assert "provider" in broker.tool("backmux_catalog", group="cli")
-    assert "bmux" in broker.tool("backmux_catalog", group="cli")
+    assert "api" in broker.tool("backmux_catalog", group="cli")
     assert broker.action("access.self")["data"]["control"] is True
     assert "sandbox_admin" not in broker.action("access.self")["data"]
     broker.invalid(args=["list", 4])
@@ -55,12 +55,12 @@ def discovery():
         spec = json.loads(client.tool("backmux_describe", target="backmux", action=name))
         assert spec["name"] == name
         assert spec["usage"].strip() == cli("help", "--full", name.removeprefix("cli.")), name
-    alias = json.loads(cli("bmux", "bmux.help", '{"method":"bmux.sessions.changes"}'))
+    alias = json.loads(cli("api", "help", '{"method":"sessions.changes"}'))
     assert alias["action"] == "agent.changes"
     shared = json.loads(client.tool("backmux_describe", target="backmux", action=alias["action"]))
     for field in ("inputSchema", "example", "returns", "resultLinks"):
         assert alias[field] == shared[field], alias
-    client.invalid(action="bmux.help")
+    client.invalid(action="help")
 
 
 def pending_reads(op):
@@ -407,7 +407,7 @@ def agents():
     stale = action("agent.events", broker=broker, reference=previous, cursor="2:0", expect="error")
     assert stale["error"]["code"] == "stale_reference"
     params = json.dumps({"broker": broker, "reference": previous, "limit": 1})
-    assert json.loads(cli("bmux", "bmux.sessions.events", params)) == page
+    assert json.loads(cli("api", "sessions.events", params)) == page
 
 
 def preview_sessions():
@@ -460,7 +460,7 @@ def preview_sessions():
         action("agent.clear", broker=broker)
         assert action("agent.changes", broker=broker)["data"]["files"] == []
         params = dict(broker=broker, reference=summary["data"]["reference"], diff=True)
-        assert json.loads(cli("bmux", "bmux.sessions.changes", json.dumps(params))) == summary
+        assert json.loads(cli("api", "sessions.changes", json.dumps(params))) == summary
         action("agent.release", broker=broker)
     finally:
         cli("end", broker)

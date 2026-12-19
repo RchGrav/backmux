@@ -7,7 +7,7 @@ from mcp_driver import Client, cli
 
 
 def local(method, /, **args):
-    result = json.loads(cli("bmux", method, json.dumps(args)))
+    result = json.loads(cli("api", method, json.dumps(args)))
     assert result["status"] == "ok", result
     return result["data"]
 
@@ -65,7 +65,7 @@ recording.reconstruct(occurrence=page["matches"][0]["occurrence"])
 
 
 def discovery(client):
-    piped = json.loads(cli("bmux", "script.run", "-", '{"inputs":{"x":12}}',
+    piped = json.loads(cli("api", "script.run", "-", '{"inputs":{"x":12}}',
                            input='x = inputs["x"]\nprint(x)\nx * 2'))
     assert piped["data"] == dict(value=24, stdout="12\n", calls=[]), piped
     methods = client.action("script.catalog")["data"]
@@ -76,7 +76,7 @@ def discovery(client):
     source = actions["history.search"]["inputSchema"]["properties"]["source"]
     assert "acp" not in source["enum"]
     query = "HandOff WAIT_ms"
-    assert [r[0] for r in json.loads(cli("bmux", "bmux.help", json.dumps({"query": query})))] == ["task.activity"]
+    assert [r[0] for r in json.loads(cli("api", "help", json.dumps({"query": query})))] == ["task.activity"]
     assert client.tool("backmux_catalog", query=query).startswith("task.activity  ")
     assert "task.activity" not in client.tool("backmux_catalog", query=query, group="history")
     assert "task.activity" in client.tool("backmux_catalog", query=query, group="tasks")
@@ -86,7 +86,7 @@ def discovery(client):
     assert not client.action("script.run", source='script.catalog(query="wait_ms")',
                              allow=["script.catalog"])["data"]["value"]["actions"]
     client.invalid(action="script.catalog", arguments={"method":"screenshot", "query":"screenshot"})
-    assert "bmux.sessions.inspect" in dict(json.loads(cli("bmux", "bmux.help", '{"query":"agent.status"}')))
+    assert "sessions.inspect" in dict(json.loads(cli("api", "help", '{"query":"agent.status"}')))
     assert "process.launch" in client.tool("backmux_catalog", query="process.launch")
     assert "process.observe" in client.tool("backmux_catalog", query="process.observe machine")
     selected = ["script.catalog", "history.search"]

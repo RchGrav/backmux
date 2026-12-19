@@ -100,32 +100,32 @@ Unused reservations remain unavailable for the rest of the run.
 This estimate can stop a run early. Provider billing can differ. Unknown prices prevent budgeted tests.
 The evaluation also limits each adapter to 18 inference requests. Each adapter produces a separate JSON line.
 
-## Internal bmux API
+## Local API
 
-Run `backmux bmux` to list local operations.
-To inspect a method, run `backmux bmux bmux.help '{"method":"bmux.sessions.changes"}'`.
+Run `backmux api` to list local operations.
+To inspect a method, run `backmux api help '{"method":"sessions.changes"}'`.
 Check `inputSchema` for accepted fields and `example` for their JSON syntax.
 Pass a single JSON object after the operation name. Backmux rejects unknown fields before starting the operation.
 
 Each CLI invocation opens a new client.
-In the native interface, `/bmux` keeps one client until you exit.
+In the native interface, `/api` keeps one client until you exit.
 Attaching through that client can transfer control away from the visible agent session.
-Use `/bmux bmux.help '{"method":"bmux.sessions.changes"}'` to see the arguments in the interface.
+Use `/api help '{"method":"sessions.changes"}'` to see the arguments in the interface.
 
-Use `backmux bmux remote.list` to read saved machines without connecting.
-Run `/bmux remote.check '{"machine":"lab"}'` in the interface to execute the saved command.
+Use `backmux api remote.list` to read saved machines without connecting.
+Run `/api remote.check '{"machine":"lab"}'` in the interface to execute the saved command.
 The interface shows each saved machine with its cached system details, link state and command. It summarizes checks and links. Esc requests cancellation while the operation runs.
 After a link is saved, cancelling the wait leaves the link enabled. Use `remote.unlink` to disable it.
 The CLI returns the complete [machine result](mcp.md#select-a-machine), including the operation status.
 Use `remote.add`, `remote.color`, `remote.rename` and `remote.rm` to edit machine settings.
 
-For session methods, the CLI and interface also accept the `action` name shown by `bmux.help`.
-For example, `agent.events` and `bmux.sessions.events` read the same log.
+For session methods, the CLI and interface also accept the `action` name shown by `help`.
+For example, `agent.events` and `sessions.events` read the same log.
 The CLI returns complete events as JSON.
 For the next page, pass `next.action` and the JSON object in `next.arguments`.
 The interface summarizes each event and shows a cursor.
-Use `/bmux next` when a session, history, task or process log page offers that command.
-For example, `/bmux logs.search '{"target":"build","limit":10}'` shows retained output with line IDs.
+Use `/api next` when a session, history, task or process log page offers that command.
+For example, `/api logs.search '{"target":"build","limit":10}'` shows retained output with line IDs.
 The next page keeps the resolved process ID across renames. To read only the current execution, pass the execution object as `target`.
 Use Esc to cancel a running log search.
 The native client keeps the page arguments until the next local API request.
@@ -139,14 +139,14 @@ An embedding application must select its own verbs when opening the application.
 The local command parser limits remote operations to the eight machine methods above.
 The typed `Snapshot::query` supports agent and model searches without network access.
 
-| Operations under `bmux.` | Arguments and effect |
+| Local operations | Arguments and effect |
 | --- | --- |
 | `agents.list`, `agents.inspect` | Optional `search` for list. Inspect requires `id` and includes installed provider settings and proxy support. |
 | `agents.install`, `agents.prepare` | Install by `id`. Review any confirmation request before setting `confirmed`. Prepare downloads approved package dependencies on Linux. |
 | `providers.list`, `providers.inspect`, `providers.configure` | List accepts `refresh` and `details` for source, age and warnings. Inspect by `provider`. Configure takes an `endpoint` with `id`, `name`, `base` and optional `credential`, `responses`, `messages`. |
 | `providers.test` | Send a billable direct check to a `provider` and `model` with `confirmed`. For a Models.dev entry, include the inspected `base` URL. |
 | `models.list`, `models.refresh`, `models.inspect` | Supply `provider`. Filter with `search`, `tools` and `sort` set to `price`. Inspect requires `model`. |
-| `credentials.list` | List vault names and masked previews. |
+| `credentials.list` | Read vault names and masked previews in `data.names` and `data.masked`. |
 | `connections.list`, `connections.inspect` | Read saved route records, newest first. Inspect requires the exact `broker` ID. The saved broker ID must match the file name. |
 | `connections.create`, `compatibility.test` | Supply agent `id` and `route`. Live requests require `confirmed`. Create accepts `directory`. Live tests require `route.budget`. |
 | `compatibility.list`, `usage.list`, `usage.summary` | Read results, usage records or live token totals and known USD estimates. The lists accept `offset` and `limit`. |
@@ -162,12 +162,12 @@ Run these commands with the Codex adapter installed. Substitute the returned bro
 A broker can take time to initialize. Inspect the broker before sending work.
 
 ```sh
-backmux bmux bmux.agents.inspect '{"id":"codex-acp"}'
-backmux bmux bmux.connections.create '{"id":"codex-acp","route":{"provider":"venice","model":"offline-test","offline":true}}'
-backmux bmux bmux.sessions.inspect '{"broker":"BROKER"}'
-backmux bmux bmux.sessions.prompt '{"broker":"BROKER","text":"Hello"}'
-backmux bmux bmux.sessions.events '{"broker":"BROKER","limit":80}'
-backmux bmux bmux.sessions.close '{"broker":"BROKER"}'
+backmux api agents.inspect '{"id":"codex-acp"}'
+backmux api connections.create '{"id":"codex-acp","route":{"provider":"venice","model":"offline-test","offline":true}}'
+backmux api sessions.inspect '{"broker":"BROKER"}'
+backmux api sessions.prompt '{"broker":"BROKER","text":"Hello"}'
+backmux api sessions.events '{"broker":"BROKER","limit":80}'
+backmux api sessions.close '{"broker":"BROKER"}'
 backmux end BROKER
 ```
 

@@ -124,7 +124,7 @@ def run(home):
             exe.chmod(0o700)
             (install/".approved").write_text(json.dumps(dict(argv=[str(exe)],env={},host="fixture.invalid")))
             registry.write_text(json.dumps({"agents":[dict(id=name,name=name,version="1.0.0")]}))
-            info=json.loads(bm("bmux","bmux.agents.inspect",json.dumps({"id":name})))
+            info=json.loads(bm("api","agents.inspect",json.dumps({"id":name})))
             mapping={r["id"]:r for r in info["provider_fallbacks"]}
             if name in ("opencode","cline"):
                 assert mapping["openrouter"]["variable"]==("CLINE_API_KEY" if name=="cline" else "OPENROUTER_API_KEY")

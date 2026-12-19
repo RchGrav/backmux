@@ -203,7 +203,7 @@ fn action_client_keeps_the_turn_open_after_insertion_and_cancels_by_operation() 
         }
     }).unwrap();
     let mut app = Application::new(store.path().into());
-    let attach = action(&mut app, "bmux.sessions.attach", json!({"broker":BROKER}));
+    let attach = action(&mut app, "sessions.attach", json!({"broker":BROKER}));
     assert_eq!(attach["data"]["session"], "s", "{attach}");
     let prompt = action(
         &mut app,
@@ -227,7 +227,7 @@ fn action_client_keeps_the_turn_open_after_insertion_and_cancels_by_operation() 
     assert_eq!(data["result"]["data"]["messageId"], "user-1");
     let reply = app
         .call(
-            "bmux.sessions.prompt",
+            "sessions.prompt",
             json!({"broker":BROKER,"text":"answer"}),
         )
         .unwrap();
@@ -266,7 +266,7 @@ fn target_cancellation_is_scoped_by_reporting_session_and_expires_on_exit() {
         }
     }).unwrap();
     let mut app = Application::new(store.path().into());
-    let page = action(&mut app, "bmux.sessions.discover", json!({"broker":BROKER}));
+    let page = action(&mut app, "sessions.discover", json!({"broker":BROKER}));
     assert_eq!(
         page["data"]["sessions"][0]["sessionId"], "another",
         "{page}"

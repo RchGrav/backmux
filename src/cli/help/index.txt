@@ -32,7 +32,7 @@ AGENTS                                      remote   Configure remote machines
   acp      Run or attach to an ACP agent    secret   Manage encrypted secrets
   provider  Configure model providers
   models    List provider models
-  bmux      Run a local API operation
+  api       Run a local API operation
 HELP
   help       Show help on a topic
   interface  Open the Backmux interface

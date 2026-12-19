@@ -177,7 +177,7 @@ Call `Host::machine_registry` with `MachineAction::List`, `Add`, `Color`, `Renam
 Local catalog actions and the CLI share the registry handlers.
 The Record Manager uses them to save commands and colors, rename machines and remove entries.
 The manager runs link operations and checks separately so the terminal can process input.
-The bmux CLI and native interface share the machine method list and read descriptions from the action catalog.
+The API command and native interface share the machine method list and read descriptions from the action catalog.
 The interface uses an operation handle for checks and links. Closing the client requests cancellation of an outstanding handle.
 The local parser excludes raw commands, remote agent installation and remote agent authentication.
 
@@ -310,7 +310,7 @@ A pending blocking operation read can outlive its host.
 If the host closes during the read, the final snapshot includes `data.host_closed` and omits `next`.
 The worker may still be finishing. The caller cannot resume that operation ID on a new host.
 
-- [Application](../crates/backmux/src/api/application.rs) exposes the bmux methods and access to a host.
+- [Application](../crates/backmux/src/api/application.rs) exposes the local API methods and access to a host.
 - [Host](../crates/backmux/src/api/mod.rs) owns action state. The [dispatcher](../crates/backmux/src/api/dispatch.rs) routes requests and subscriptions.
 - The [process service](../crates/backmux/src/api/process.rs) copies the observation before the [native adapter](../crates/backmux-app/src/process.rs) releases its handle.
 - The [application header](../include/backmux/app.h) specifies borrowing and destruction for the C interfaces.
@@ -460,9 +460,9 @@ The interface still uses commands for cleanup after a cancelled startup.
 Delegation requests a local pane for the published broker through the shared placement service.
 The result retains the published broker and execution if delivery fails.
 
-`Application::dispatch` accepts a background request for `bmux.connections.create`.
+`Application::dispatch` accepts a background request for `connections.create`.
 Use the same application's operation handle to follow completion.
-The bmux CLI keeps its foreground result format.
+The API command keeps its foreground result format.
 Saved connection reports include `broker` and the legacy `session` alias for the same process ID.
 
 ### Message delivery

@@ -107,7 +107,7 @@ def run(home, server):
                 # test server may receive the dummy credential.
                 local=dict(id="example",name="Example",base=f"http://127.0.0.1:{server.server_port}/v1",
                            credential="EXAMPLE_API_KEY")
-                bm("bmux","bmux.providers.configure",json.dumps({"endpoint":local}))
+                bm("api","providers.configure",json.dumps({"endpoint":local}))
             bm("detach","--name",pane,"--size","108","32","-e","PATH="+env["PATH"],
                "-e","BACKMUX_TEST_OPENED="+str(home/"opened"),"-e","BACKMUX_ACP_REGISTRY_FILE="+str(registry),"--",str(BM),"interface")
             expect("idle · no agent")

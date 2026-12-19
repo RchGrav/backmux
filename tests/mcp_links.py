@@ -91,7 +91,7 @@ def check(host):
     data = probe["data"]
     assert data["installed"] and data["transport"] == "command" and data["sign_in"] == "unknown", data
     assert data["linked"] is data["link_enabled"] is False and data["connected"] is None, data
-    assert data == json.loads(cli("bmux", "remote.check", '{"machine":"box"}'))["data"]
+    assert data == json.loads(cli("api", "remote.check", '{"machine":"box"}'))["data"]
     assert data["stdout"].strip() == cli("remote", "check", "box")
     links.mkdir(mode=0o700, parents=True, exist_ok=True)
     (links / "box.status").write_text("linked\n")

@@ -26,7 +26,7 @@ def terminals(host):
         expected = {ref["process"] for ref in running[:2]}
         inventory = host.action("agent.list")["data"]
         assert not inventory["brokers"], inventory
-        for data in [inventory, local("agent.list"), local("bmux.sessions.list"),
+        for data in [inventory, local("agent.list"), local("sessions.list"),
                      local("script.run", source="agent.list()", allow=["agent.list"])["value"]]:
             peers = data["peers"]
             assert {p["id"] for p in peers} == expected, peers
@@ -48,7 +48,7 @@ def brokers(host):
     def inventory():
         found = host.action("agent.harnesses", search="fixture")["data"]
         assert found == local("agent.harnesses", search="fixture")
-        assert found["registry"] == json.loads(cli("bmux", "bmux.agents.list", '{"search":"fixture"}'))
+        assert found["registry"] == json.loads(cli("api", "agents.list", '{"search":"fixture"}'))
         assert found == local("script.run", source='agent.harnesses(search="fixture")')["value"]
         assert "acp-run" not in str(found) and str(project) not in str(found), found
         return found
@@ -87,7 +87,7 @@ def brokers(host):
 def connection():
     task = local("task.create", title="Inspect a local broker", select=True)["task"]["id"]
     request = dict(id="fixture-acp", route=dict(provider="venice", model="offline-test", offline=True))
-    reply = json.loads(cli("bmux", "bmux.connections.create", json.dumps(request)))
+    reply = json.loads(cli("api", "connections.create", json.dumps(request)))
     try:
         events = local("task.activity", task=task)["events"]
         event, = [e for e in events if e["action"] == "agent.start"]

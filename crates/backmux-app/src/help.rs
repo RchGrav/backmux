@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn narrow_prose_wraps_by_cells_and_command_examples_stay_verbatim() {
         let text = "    Choose a provider with a model named 漢字.\n";
-        let cmd = "  backmux bmux bmux.help '{\"method\":\"bmux.sessions.changes\"}'\n";
+        let cmd = "  backmux api help '{\"method\":\"sessions.changes\"}'\n";
         let r = Reader::default();
         assert_eq!(r.render([text, cmd], 0), format!("{text}{cmd}"));
         let wrapped = r.render([text], 24);

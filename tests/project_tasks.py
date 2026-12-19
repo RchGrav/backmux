@@ -23,8 +23,8 @@ def identity(client):
     source.write_text('wait(target=access.self()["participant"]["execution"])')
     os.mkfifo(gate)
     target = cli("server", "-w", "--name", "inside", "--", "sh", "-c",
-                 'read x < "$1"; BACKMUX_ID=111111111111 "$2" bmux access.self > "$3"; '
-                 '"$2" bmux script.run - "$4" < "$5" > "$6"',
+                 'read x < "$1"; BACKMUX_ID=111111111111 "$2" api access.self > "$3"; '
+                 '"$2" api script.run - "$4" < "$5" > "$6"',
                  "sh", str(gate), binary, str(result), '{"pause_before":"wait"}', str(source), str(paused))
     observed = local("process.observe", target=target)
     forged = Client("--session", target)
@@ -39,7 +39,7 @@ def identity(client):
     assert managed["kind"] == "process" and managed["process"] == target, managed
     assert managed["execution"] == observed["execution"], managed
     checkpoint = json.loads(paused.read_text())["data"]["checkpoint"]
-    outside = subprocess.run([binary, "bmux", "script.resume", json.dumps({"checkpoint": checkpoint})],
+    outside = subprocess.run([binary, "api", "script.resume", json.dumps({"checkpoint": checkpoint})],
                              capture_output=True, timeout=10, text=True)
     assert outside.returncode == 1, outside
     assert json.loads(outside.stdout)["error"]["code"] == "checkpoint_denied", outside

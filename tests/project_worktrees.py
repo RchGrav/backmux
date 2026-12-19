@@ -10,7 +10,7 @@ from mcp_driver import Client, cli
 
 
 def local(method, **args):
-    reply = json.loads(cli("bmux", method, json.dumps(args)))
+    reply = json.loads(cli("api", method, json.dumps(args)))
     assert reply["status"] == "ok", reply
     return reply["data"]
 

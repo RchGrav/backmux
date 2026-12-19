@@ -188,9 +188,9 @@ fn agent_commands_collisions_and_dot_commands_route_correctly() {
     );
     assert_eq!(
         crate::ui::help_topics::reformat_for_interface(
-            "Open backmux interface or run backmux bmux or backmux acp --serve or backmux mcp ls"
+            "Open backmux interface or run backmux api or backmux acp --serve or backmux mcp ls"
         ),
-        "Open backmux interface or run /bmux or backmux acp --serve or /mcp ls"
+        "Open backmux interface or run /api or backmux acp --serve or /mcp ls"
     );
     assert!(matches!(
         submit("/help", &cwd, Some(&fake), &cmds, true),
@@ -276,8 +276,8 @@ fn provider_and_api_commands_keep_quoted_arguments_for_the_local_client() {
     for (input, expected) in [
         ("/provider list", vec!["provider", "list"]),
         (".models --search 'deep code'", vec!["models", "--search", "deep code"]),
-        (r#"/bmux bmux.providers.inspect '{"provider":"venice"}'"#,
-         vec!["bmux", "bmux.providers.inspect", r#"{"provider":"venice"}"#]),
+        (r#"/api providers.inspect '{"provider":"venice"}'"#,
+         vec!["api", "providers.inspect", r#"{"provider":"venice"}"#]),
     ] {
         let CommandAction::Application {args, ..} = submit(input, &cwd, None, &[], false) else {
             panic!("expected a local API command for {input}");

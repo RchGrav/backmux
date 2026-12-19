@@ -56,9 +56,9 @@ impl Job {
         let params = self.request.params.clone();
         if !matches!(
             method,
-            "bmux.compatibility.test"
-                | "bmux.sessions.prompt"
-                | "bmux.sessions.steer"
+            "compatibility.test"
+                | "sessions.prompt"
+                | "sessions.steer"
                 | "history.list"
                 | "history.search"
                 | "logs.search"
@@ -85,7 +85,7 @@ impl Job {
                 reply = op.wait().map_err(|e| e.to_string())?;
             }
         }
-        if method == "bmux.compatibility.test" && reply.body["status"] == "ok" {
+        if method == "compatibility.test" && reply.body["status"] == "ok" {
             return Ok(reply.body["data"].take());
         }
         Ok(reply.body)
@@ -102,7 +102,7 @@ impl Job {
                     .or_else(|| tasks::continuation(&self.request, &value))
                     .or_else(|| sessions::continuation(method, &value));
                 if next.is_some() {
-                    entries.push(Entry::Dim("Next page · /bmux next".into()));
+                    entries.push(Entry::Dim("Next page · /api next".into()));
                 }
                 entries
             }
@@ -127,8 +127,8 @@ pub(super) struct Client {
 impl Client {
     pub(super) fn cancel(&mut self) -> Option<Vec<Entry>> {
         drop(self.operation.take()?);
-        self.status = Some("Cancelling /bmux…".into());
-        Some(vec![Entry::Dim("Cancellation requested for /bmux.".into())])
+        self.status = Some("Cancelling /api…".into());
+        Some(vec![Entry::Dim("Cancellation requested for /api.".into())])
     }
 
     pub(super) fn drain(&mut self) -> Option<Vec<Entry>> {
@@ -138,7 +138,7 @@ impl Client {
             match rx.try_recv() {
                 Ok(Update::Running(operation)) => {
                     self.operation = Some(operation);
-                    self.status = Some("Running /bmux · Esc Cancel".into());
+                    self.status = Some("Running /api · Esc Cancel".into());
                     dirty = true;
                 }
                 Ok(Update::Finished(done, next)) => {
@@ -165,7 +165,7 @@ impl AgentPane {
         if self.local.pending.is_some() {
             return Err("Wait for the previous local API request to finish.".into());
         }
-        let request = if args == ["bmux", "next"] {
+        let request = if args == ["api", "next"] {
             self.local
                 .next
                 .take()
@@ -314,10 +314,10 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
         _ if method.starts_with("history.") && value["status"] == "ok" => {
             history::display(&mut out, method, &value["data"]);
         }
-        _ if method == "bmux.sessions.events" && value["status"] == "ok" => {
+        _ if method == "sessions.events" && value["status"] == "ok" => {
             sessions::events(&mut out, value);
         }
-        _ if method == "bmux.help" && value.is_object() => {
+        _ if method == "help" && value.is_object() => {
             let name = text(&value["name"]);
             out.push(Entry::Heading(name.clone()));
             out.push(Entry::Plain(text(&value["description"])));
@@ -344,9 +344,9 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
             } else {
                 out.push(Entry::Dim(format!("Returns {}", text(&value["returns"]))));
             }
-            out.push(Entry::Plain(format!("/bmux {name} '{}'", value["example"])));
+            out.push(Entry::Plain(format!("/api {name} '{}'", value["example"])));
         }
-        _ if method == "bmux.help" => {
+        _ if method == "help" => {
             out.push(Entry::Heading("Local API operations".into()));
             if value.as_array().is_some_and(Vec::is_empty) {
                 out.push(Entry::Plain("No available operations match this query.".into()));
@@ -359,7 +359,7 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
                 )));
             }
             out.push(Entry::Dim(
-                r#"Inspect a method with /bmux bmux.help '{"method":"bmux.sessions.changes"}'."#
+                r#"Inspect a method with /api help '{"method":"sessions.changes"}'."#
                     .into(),
             ));
         }

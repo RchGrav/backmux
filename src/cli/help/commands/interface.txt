@@ -172,14 +172,14 @@ Commands:
                           Browse, install, set default, start, or attach agent
   /history [<phrase>]     Search local conversations and recordings
                           Enter reads recent entries or matching results.
-                          Use /bmux next when another page is available.
+                          Use /api next when another page is available.
   /resume [<name|id>]     Resume an earlier session in this folder (alias:
                           /continue)
   /rename [<name>]        Show or change the current session name
   /model [<name|value>]   Show or switch the agent's model setting
   /models [options]       List models from a provider catalog
   /provider [list|add]    List or configure model providers
-  /bmux [operation|next]  Run a local API operation or read the next page
+  /api [operation|next]  Run a local API operation or read the next page
   .context                Show the connection, model and reported usage
   /mode [<name|value>]    Show or switch the session mode
   /options [<opt> [<val>]]
@@ -395,11 +395,11 @@ models, session history, MCP, ACP and the local API. The status line shows
 
 Use /provider to find a provider ID. Use /models --provider <id> for up to
 20 catalog matches. Add --search <text> to narrow the list.
-Use /bmux to list local API operations. Some operations can spend provider
+Use /api to list local API operations. Some operations can spend provider
 credit. The interface keeps one API client until you exit. Attaching through
-/bmux can transfer control away from the visible agent session.
-Use /bmux next when a result offers another page.
-Use /help bmux for examples and cancellation controls.
+/api can transfer control away from the visible agent session.
+Use /api next when a result offers another page.
+Use /help api for examples and cancellation controls.
 
 Ctrl-Space remains the Backmux pane prefix. When no agent is attached and
 default-agent is unset, plain text prints a notice instead of sending input

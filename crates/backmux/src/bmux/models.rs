@@ -302,15 +302,15 @@ mod tests {
             agents: &[],
             models: &models,
         };
-        let result=snapshot.query(serde_json::from_value(json!({"method":"bmux.models.list","provider":"venice","search":"CODE","tools":true})).unwrap()).unwrap();
+        let result=snapshot.query(serde_json::from_value(json!({"method":"models.list","provider":"venice","search":"CODE","tools":true})).unwrap()).unwrap();
         assert_eq!(result.as_array().unwrap().len(), 1);
         assert_eq!(result[0]["id"], "coder");
         assert!(Provider::OpenRouter.filter(&models, "", true).is_empty());
         assert!(serde_json::from_value::<Query>(
-            json!({"method":"bmux.models.list","provider":"venice","secret":"other"})
+            json!({"method":"models.list","provider":"venice","secret":"other"})
         )
         .is_err());
-        assert!(serde_json::from_value::<Query>(json!({"method":"bmux.models.test"})).is_err());
+        assert!(serde_json::from_value::<Query>(json!({"method":"models.test"})).is_err());
     }
 
     #[test]

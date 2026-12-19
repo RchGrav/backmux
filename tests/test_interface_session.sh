@@ -145,61 +145,61 @@ api_id=$("$BM" acp --serve --name example -- python3 "$ROOT/tests/fake_acp_v2.py
 expect ui-api 'idle · no agent'
 "$BM" send ui-api '/provider list' --enter
 expect ui-api 'List models with /models --provider'
-"$BM" send ui-api '/bmux remote.list' --enter
+"$BM" send ui-api '/api remote.list' --enter
 expect ui-api 'No saved machines.'
 "$BM" remote add slow -- sh -c 'exec sleep 60'
-"$BM" send ui-api "/bmux remote.check '{\"machine\":\"slow\"}'" --enter
-expect ui-api 'Running /bmux · Esc Cancel'
+"$BM" send ui-api "/api remote.check '{\"machine\":\"slow\"}'" --enter
+expect ui-api 'Running /api · Esc Cancel'
 "$BM" send ui-api -k Esc
 expect ui-api 'remote.check · cancelled'
 "$BM" remote add slow -- false
-"$BM" send ui-api '/bmux remote.list' --enter
+"$BM" send ui-api '/api remote.list' --enter
 expect ui-api 'slow · blue · no cached system information'
 expect ui-api 'Link · disabled · false'
-"$BM" send ui-api "/bmux remote.check '{\"machine\":\"slow\"}'" --enter
+"$BM" send ui-api "/api remote.check '{\"machine\":\"slow\"}'" --enter
 expect ui-api 'probe_failed'
 "$BM" remote rm slow
-"$BM" send ui-api "/bmux bmux.help '{\"method\":\"bmux.sessions.changes\"}'" --enter
+"$BM" send ui-api "/api help '{\"method\":\"sessions.changes\"}'" --enter
 expect ui-api 'Required · broker · string'
 expect ui-api 'Optional · diff · boolean'
-expect ui-api '/bmux bmux.sessions.changes'
-"$BM" send ui-api "/bmux bmux.usage.list '{\"limti\":1}'" --enter
+expect ui-api '/api sessions.changes'
+"$BM" send ui-api "/api usage.list '{\"limti\":1}'" --enter
 expect ui-api 'accepts only these fields (limit, offset)'
-"$BM" send ui-api "/bmux bmux.sessions.attach '{\"broker\":\"$api_id\"}'" --enter
+"$BM" send ui-api "/api sessions.attach '{\"broker\":\"$api_id\"}'" --enter
 expect ui-api '"session": "test-v2-1"'
-"$BM" send ui-api "/bmux bmux.sessions.prompt '{\"broker\":\"$api_id\",\"text\":\"pause\"}'" --enter
-expect ui-api 'Running /bmux · Esc Cancel'
+"$BM" send ui-api "/api sessions.prompt '{\"broker\":\"$api_id\",\"text\":\"pause\"}'" --enter
+expect ui-api 'Running /api · Esc Cancel'
 "$BM" send ui-api -k Esc
 expect ui-api '"status": "cancelled"'
-"$BM" send ui-api "/bmux bmux.sessions.prompt '{\"broker\":\"$api_id\",\"text\":\"work\"}'" --enter
+"$BM" send ui-api "/api sessions.prompt '{\"broker\":\"$api_id\",\"text\":\"work\"}'" --enter
 expect ui-api '**Final** work.'
-"$BM" send ui-api "/bmux agent.events '{\"broker\":\"$api_id\",\"limit\":1}'" --enter
+"$BM" send ui-api "/api agent.events '{\"broker\":\"$api_id\",\"limit\":1}'" --enter
 expect ui-api 'Cursor 1:1'
-expect ui-api 'Next page · /bmux next'
-"$BM" send ui-api '/bmux next' --enter
+expect ui-api 'Next page · /api next'
+"$BM" send ui-api '/api next' --enter
 expect ui-api 'Cursor 1:2'
-"$BM" send ui-api "/bmux history.read '{\"session\":\"backmux:$api_id:1\",\"limit\":1}'" --enter
+"$BM" send ui-api "/api history.read '{\"session\":\"backmux:$api_id:1\",\"limit\":1}'" --enter
 expect ui-api '0 · user'
-"$BM" send ui-api '/bmux next' --enter
+"$BM" send ui-api '/api next' --enter
 expect ui-api '1 · user'
-"$BM" send ui-api '/bmux next' --enter
+"$BM" send ui-api '/api next' --enter
 expect ui-api '2 · assistant'
-"$BM" send ui-api '/bmux bmux.usage.summary' --enter
+"$BM" send ui-api '/api usage.summary' --enter
 expect ui-api '"known_usd"'
-"$BM" send ui-api '/bmux next' --enter
+"$BM" send ui-api '/api next' --enter
 expect ui-api 'No next page.'
 
 # Continue the same process log when another process takes its name.
 "$BM" run --name pages -- printf 'alpha\nbeta\n' >/dev/null
-"$BM" send ui-api "/bmux logs.search '{\"target\":\"pages\",\"limit\":1}'" --enter
+"$BM" send ui-api "/api logs.search '{\"target\":\"pages\",\"limit\":1}'" --enter
 expect ui-api 'line-0 · alpha'
 "$BM" rename pages original-pages
 "$BM" run --name pages -- printf 'alpha\nother\n' >/dev/null
-"$BM" send ui-api '/bmux next' --enter
+"$BM" send ui-api '/api next' --enter
 expect ui-api 'line-6 · beta'
-"$BM" send ui-api "/bmux script.run '{\"source\":\"project.current()[\\\"name\\\"]\"}'" --enter
+"$BM" send ui-api "/api script.run '{\"source\":\"project.current()[\\\"name\\\"]\"}'" --enter
 expect ui-api '"project.current"'
-"$BM" send ui-api "/bmux bmux.help '{\"method\":\"logs.read\"}'" --enter
+"$BM" send ui-api "/api help '{\"method\":\"logs.read\"}'" --enter
 expect ui-api 'Required · target · string or object'
 
 "$BM" send ui-api '/history work' --enter

@@ -30,7 +30,7 @@ pub(super) fn display(method: &str, value: &Value) -> Vec<Entry> {
         if rows.is_empty() {
             out.push(Entry::Plain("No saved machines.".into()));
             out.push(Entry::Dim(
-                r#"/bmux bmux.help '{"method":"remote.add"}'"#.into(),
+                r#"/api help '{"method":"remote.add"}'"#.into(),
             ));
         }
         for row in rows {

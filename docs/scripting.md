@@ -56,8 +56,8 @@ Search with the same words in each client. For example, find the operation that 
 
 | Client | Search | Inspect the arguments |
 | --- | --- | --- |
-| Local command | `backmux bmux bmux.help '{"query":"handoff wait_ms"}'` | `backmux bmux bmux.help '{"method":"task.activity"}'` |
-| Interface | `/bmux bmux.help '{"query":"handoff wait_ms"}'` | `/bmux bmux.help '{"method":"task.activity"}'` |
+| Local command | `backmux api help '{"query":"handoff wait_ms"}'` | `backmux api help '{"method":"task.activity"}'` |
+| Interface | `/api help '{"query":"handoff wait_ms"}'` | `/api help '{"method":"task.activity"}'` |
 | MCP broker | `backmux_catalog` with `{"query":"handoff wait_ms"}` | `backmux_describe` with `{"action":"task.activity"}` |
 | Monty | `script.catalog(query="handoff wait_ms")` | `script.catalog(method="task.activity")` |
 
@@ -82,7 +82,7 @@ Pass a harness to `agent.delegate` only when requesting a new broker. Omit it wh
 
 ## Identify the current project
 
-Run `backmux bmux project.current` in a project directory.
+Run `backmux api project.current` in a project directory.
 The operation takes no arguments. The host supplies the working directory.
 The result includes the project `id`, optional `name`, current checkout `root`, local history `scope`, `kind` and `manifest` path.
 
@@ -126,10 +126,10 @@ Deleting a source can leave its association in the index. The index contains no 
 Run these commands in the project directory. The default search reads local conversations and recordings without starting adapters.
 
 ```sh
-backmux bmux bmux.help '{"method":"history.search"}'
-backmux bmux history.list
-backmux bmux history.search '{"query":"test failed","source":"recording"}'
-backmux bmux history.search '{"query":"migration","source":"conversation"}'
+backmux api help '{"method":"history.search"}'
+backmux api history.list
+backmux api history.search '{"query":"test failed","source":"recording"}'
+backmux api history.search '{"query":"migration","source":"conversation"}'
 ```
 
 Backmux searches the [local project scope](#what-shares-history) of the caller.
@@ -148,7 +148,7 @@ Such an ID can reopen the adapter during a search, read or context request.
 To limit adapter discovery, select a harness. For example, the following call can start the installed Codex adapter.
 
 ```sh
-backmux bmux history.search '{"source":"acp","harness":"codex","query":"migration"}'
+backmux api history.search '{"source":"acp","harness":"codex","query":"migration"}'
 ```
 
 Backmux requests `session/list` and replays sessions with `session/load` or version 2 `session/resume`.
@@ -194,7 +194,7 @@ import subprocess
 
 def call(method, **arguments):
     output = subprocess.check_output(
-        ["backmux", "bmux", method, json.dumps(arguments)], text=True
+        ["backmux", "api", method, json.dumps(arguments)], text=True
     )
     reply = json.loads(output)
     if reply["status"] != "ok":
@@ -220,7 +220,7 @@ print(find_screen("test failed"))
 ### Use the same operations interactively
 
 - In the interface, use `/history phrase` to select a source. The picker shows one preview per matching source.
-- Use `/bmux history.search '{"query":"test failed"}'` for individual results. Use `/bmux next` when offered.
+- Use `/api history.search '{"query":"test failed"}'` for individual results. Use `/api next` when offered.
 - In the [MCP broker](mcp.md), call `backmux_call` with `target` set to `backmux`. Pass the operation as `action` and its object as `arguments`.
 - For a background search, set `background` to true. Follow `operation.read` on that connection and use `operation.cancel` to stop the search.
 
@@ -231,15 +231,15 @@ Legacy logs and snapshots provide text offsets only. Page limits restrict return
 
 ## Work on a shared project task
 
-1. Run `backmux bmux access.self` to check the participant and project.
-2. Run `backmux bmux task.list` to find existing work.
+1. Run `backmux api access.self` to check the participant and project.
+2. Run `backmux api task.list` to find existing work.
 3. Use `task.select` with the task ID or create a task with `select` enabled.
 4. Call `task.current` to check the selected task and the sequence where participation began.
 5. Pass the same ID to `task.leave` when you finish. A stale request cannot end a different selection.
 
 ```sh
-backmux bmux task.create '{"title":"Verify terminal search","select":true}'
-backmux bmux task.current
+backmux api task.create '{"title":"Verify terminal search","select":true}'
+backmux api task.current
 ```
 
 Participation is optional. Selecting another task closes the previous interval in this project.
@@ -268,7 +268,7 @@ Pass the last sequence as `after` to receive later events. To wait for new activ
 Backmux waits for database changes or cancellation. An empty page at the deadline leaves the cursor unchanged.
 
 ```sh
-backmux bmux script.run - <<'PY'
+backmux api script.run - <<'PY'
 current = task.current()
 events = []
 if current["task"]:
@@ -318,7 +318,7 @@ The inbox follows the recipient process record across executions. Responses iden
 Backmux cannot independently establish whether the reported work succeeded.
 
 Use `after` and `wait_ms` on `task.inbox` to wait for newer deliveries. Use `task.activity` to wait for responses to an existing handoff.
-Pass `next` as `after` for more results. In the interface, use `/bmux next`.
+Pass `next` as `after` for more results. In the interface, use `/api next`.
 A recorded delegation can outlive the message or its place in a queue.
 A queued or withdrawn message can still have a delegation record. Ordinary messages and outside chat inboxes produce no task handoffs.
 
@@ -350,7 +350,7 @@ Use the activity receipt or bookmarked occurrence for precise evidence. A source
 Use `request.submit` for a local `process.launch`, `step`, `message.send` or `agent.delegate` when a lost reply could lead to duplicate work.
 The request ID identifies an attempt. The execution reference identifies a launch. A background operation ID works only on its original connection.
 
-1. Run `backmux bmux bmux.help '{"method":"request.submit"}'` or describe `request.submit` through MCP.
+1. Run `backmux api help '{"method":"request.submit"}'` or describe `request.submit` through MCP.
    Check `argumentSchemas` for the methods and arguments available to this caller.
 2. Call `request.id` and keep `data.id` before submitting. You can also generate 32 random lowercase hexadecimal digits.
 3. Pass `id`, `method` and `arguments` to `request.submit`. For `step`, also pass `execution` from `process.observe` beside `arguments`.
@@ -376,15 +376,15 @@ A direct command or a new ID can repeat an effect. A delivery receipt cannot est
 
 ## Run a Monty script
 
-Use `backmux bmux script.catalog` to list the available operations.
+Use `backmux api script.catalog` to list the available operations.
 Pass `{"method":"history.search"}` to inspect one operation's arguments, example and result links.
-The interface accepts the same JSON through `/bmux`. In MCP, use `backmux_call` with the action and its arguments.
+The interface accepts the same JSON through `/api`. In MCP, use `backmux_call` with the action and its arguments.
 
 The CLI also accepts Python on standard input. This example returns the first matching screen or null.
 It passes the search phrase as data so quotes and newlines cannot change the Python program.
 
 ```sh
-backmux bmux script.run - '{"inputs":{"phrase":"test failed"},"allow":["history.search","recording.reconstruct"]}' <<'PY'
+backmux api script.run - '{"inputs":{"phrase":"test failed"},"allow":["history.search","recording.reconstruct"]}' <<'PY'
 page = history.search(source="recording", query=inputs["phrase"])
 print(page["warnings"])
 screen = None
@@ -405,11 +405,11 @@ Cancelling the operation stops the script and requests cancellation of its activ
 
 ### Authorize a launch and wait
 
-Get a fresh ID with `backmux bmux request.id`. Replace both copies of the example ID with that value.
+Get a fresh ID with `backmux api request.id`. Replace both copies of the example ID with that value.
 This example runs `true` as a job and waits for that execution.
 
 ```sh
-backmux bmux script.run - '{
+backmux api script.run - '{
   "allow":["request.submit","wait"],
   "inputs":{"build":"aa826460ba137d924b4887cc93b0a566"},
   "requests":[{
@@ -440,7 +440,7 @@ Use `logs.read` for separate `stdout` and `stderr` when the process uses pipes. 
 Use `logs.search` to page through masked lines. Run this example with a local process named `build` that records its exit.
 
 ```sh
-backmux bmux script.run - '{"allow":["process.observe","wait","logs.search"]}' <<'PY'
+backmux api script.run - '{"allow":["process.observe","wait","logs.search"]}' <<'PY'
 job = process.observe(target="build")["execution"]
 result = wait(target=job, when={"timeout_ms": 30000})
 page = logs.search(target=job, query="error", limit=10)
@@ -478,7 +478,7 @@ A wait requires the execution object from `process.observe` or `process.launch`.
 For example, replace `build` with a tracked process name.
 
 ```sh
-backmux bmux script.run - '{"pause_before":"wait"}' <<'PY'
+backmux api script.run - '{"pause_before":"wait"}' <<'PY'
 record = process.observe(target="build")
 wait(target=record["execution"], when={"timeout_ms": 30000})
 PY

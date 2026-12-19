@@ -1,57 +1,59 @@
-usage: backmux bmux [<operation> [<json>]]
-       backmux bmux script.run - [<json>]
+For API key storage, see backmux help vault.
+
+usage: backmux api [<operation> [<json>]]
+       backmux api script.run - [<json>]
 
 Run a local API operation
 
-Run backmux bmux to list operation names and descriptions.
+Run backmux api to list operation names and descriptions.
 Pass one JSON object as the second argument. The default object is {}.
 Backmux prints the result as JSON.
 
 Find an operation
-  backmux bmux bmux.help '{"query":"handoff wait_ms"}'
-  backmux bmux script.catalog '{"query":"handoff wait_ms"}'
+  backmux api help '{"query":"handoff wait_ms"}'
+  backmux api script.catalog '{"query":"handoff wait_ms"}'
 
 Each word must match the group, name, description or input fields.
 Use script.catalog for the operations available to Monty.
 
 Check the arguments for one operation
-  backmux bmux bmux.help '{"method":"bmux.sessions.changes"}'
+  backmux api help '{"method":"sessions.changes"}'
 
 Read inputSchema for the accepted fields. Use example to check the syntax.
 A field outside the schema causes an error before the operation runs.
 
 Inspect a process
-  backmux bmux process.observe '{"target":"editor"}'
-  backmux bmux screenshot '{"target":"editor","format":"ruler"}'
-  backmux bmux logs.search '{"target":"build","query":"failed"}'
+  backmux api process.observe '{"target":"editor"}'
+  backmux api screenshot '{"target":"editor","format":"ruler"}'
+  backmux api logs.search '{"target":"build","query":"failed"}'
 
 Use process.info, process.inspect, process.ports or process.stats for
 details. Use screenshot for a terminal screen and logs.read for a snapshot of
 captured output. For PNG images or live log readers, use the MCP broker.
 For logs.read and logs.search, use a name or ID for all retained output.
 Pass the execution object as target for that launch alone. After recall,
-the old execution returns run_changed. Use /bmux next for another page.
+the old execution returns run_changed. Use /api next for another page.
 
 Find agents
-  backmux bmux agent.list
-  backmux bmux agent.harnesses '{"search":"codex"}'
+  backmux api agent.list
+  backmux api agent.harnesses '{"search":"codex"}'
 
 Use peers[].id to identify the process. Only brokers have ACP sessions.
 Use agent.harnesses to check installed adapters without starting one.
 
 Read saved sessions
-  backmux bmux agent.history '{"broker":"reviewer"}'
-  backmux bmux agent.events '{"broker":"reviewer","limit":10}'
+  backmux api agent.history '{"broker":"reviewer"}'
+  backmux api agent.events '{"broker":"reviewer","limit":10}'
 
 The session methods also accept their shared action names. If the result
 includes next, use next.action and next.arguments for the next page.
-In the interface, use /bmux next when the result offers another page.
+In the interface, use /api next when the result offers another page.
 
 Work on a project task
-  backmux bmux access.self
-  backmux bmux task.list
-  backmux bmux task.create '{"title":"Review changes","select":true}'
-  backmux bmux task.current
+  backmux api access.self
+  backmux api task.list
+  backmux api task.create '{"title":"Review changes","select":true}'
+  backmux api task.current
 
 Pass a task ID as task to task.select or task.leave.
 Use task.activity to review events. Set after to the last seq and
@@ -59,9 +61,9 @@ wait_ms to the maximum wait in milliseconds. Use task.link to link a
 local session. Pass task to history.search to search related sources.
 
 Search project history
-  backmux bmux history.list
-  backmux bmux history.search '{"source":"recording","query":"failed"}'
-  backmux bmux history.read '{"session":"codex:example","limit":10}'
+  backmux api history.list
+  backmux api history.search '{"source":"recording","query":"failed"}'
+  backmux api history.read '{"session":"codex:example","limit":10}'
 
 The default search reads local recordings and saved conversations.
 To query installed adapters, set source to acp or all. Both can start
@@ -69,11 +71,11 @@ adapters. A session ID starting with acp: can reopen an adapter.
 
 Pass a match's occurrence to recording.reconstruct for the recorded
 screen. If the match includes message, use it as the history.read
-offset with the same session. Use /bmux next in the interface.
+offset with the same session. Use /api next in the interface.
 
 Observe a process
-  backmux bmux process.list
-  backmux bmux process.observe '{"target":"build"}'
+  backmux api process.list
+  backmux api process.observe '{"target":"build"}'
 
 Pass the execution object as the target of wait to follow that launch.
 
@@ -83,15 +85,15 @@ Use request.submit with agent.delegate and a task selected.
 Pass task.id as task and task.event as handoff to task.activity
 to follow responses.
 From the receiving process, use task.inbox to find the task.
-Use /bmux next in the interface when another page is available.
+Use /api next in the interface when another page is available.
 To respond, pass task.id as task, seq as handoff, revision and status
 to task.respond. Select the task first unless declining.
 Use accepted, blocked, completed or declined as the status.
 Completed and declined close this delegation.
 
 Recover a local request
-  backmux bmux request.id
-  backmux bmux bmux.help '{"method":"request.submit"}'
+  backmux api request.id
+  backmux api help '{"method":"request.submit"}'
 
 Keep the ID before you submit a launch, step, message or delegation.
 Pass id, method and arguments to request.submit. For step, also pass
@@ -99,9 +101,9 @@ the execution from process.observe. Check request.read with the same
 ID after a disconnect. An unknown outcome can include delivered input.
 
 Run a Monty script
-  backmux bmux script.catalog
-  backmux bmux script.run '{"source":"project.current()"}'
-  backmux bmux script.run - < report.py
+  backmux api script.catalog
+  backmux api script.run '{"source":"project.current()"}'
+  backmux api script.run - < report.py
 
 Use named arguments. Pass inputs as a JSON object and allow as a list
 of permitted methods. Read value, stdout and calls in the result.
@@ -117,8 +119,8 @@ Use the checkpoint ID with script.resume or script.discard in the same
 project and caller scope. A saved wait requires an execution object.
 
 Check a saved machine
-  backmux bmux remote.list
-  backmux bmux remote.check '{"machine":"lab"}'
+  backmux api remote.list
+  backmux api remote.check '{"machine":"lab"}'
 
 The check runs the saved command.
 In the interface, Esc requests cancellation.
@@ -126,15 +128,15 @@ A saved link stays enabled if you cancel
 the wait for a connection.
 
 Inspect saved state
-  backmux bmux bmux.providers.list
-  backmux bmux bmux.providers.inspect '{"provider":"venice"}'
-  backmux bmux bmux.usage.summary
+  backmux api providers.list
+  backmux api providers.inspect '{"provider":"venice"}'
+  backmux api usage.summary
 
 Some operations update saved settings or send requests to a provider.
 Review the description before you confirm a paid request.
 Each command starts a new client. A running agent broker has its own
-process record and session history. In the native interface, /bmux keeps
-one client across commands. Attaching through /bmux can transfer control
+process record and session history. In the native interface, /api keeps
+one client across commands. Attaching through /api can transfer control
 away from the visible agent session.
 
 Related commands

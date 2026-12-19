@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 def check(cli,agent,executable,pi):
-    result=subprocess.run([cli,"bmux","bmux.agents.inspect",json.dumps({"id":agent})],capture_output=True,check=True)
+    result=subprocess.run([cli,"api","agents.inspect",json.dumps({"id":agent})],capture_output=True,check=True)
     rows=json.loads(result.stdout)["provider_fallbacks"]
     assert rows, "No supported provider declarations found"
     def session(row):

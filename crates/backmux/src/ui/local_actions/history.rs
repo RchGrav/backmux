@@ -73,7 +73,7 @@ pub(super) fn display(out: &mut Vec<Entry>, method: &str, data: &Value) {
     }
     if key == "matches" && rows.iter().any(|row| row["occurrence"].is_object()) {
         out.push(Entry::Dim(
-            "Use backmux bmux history.search for the complete occurrence references.".into(),
+            "Use backmux api history.search for the complete occurrence references.".into(),
         ));
     }
 }

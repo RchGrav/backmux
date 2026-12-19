@@ -4,6 +4,13 @@ The current priority on `dev` is full alignment of the internal application prog
 
 Rich plans to complete the v6 recording format and export tools separately. Leave libth, playback, recording and export adapters to that branch until integration. Earlier playback tests covered particular fixtures. They do not establish v6 format or exporter completeness.
 
+## Local API command, December 19, 2026
+
+Run `backmux api` to list local operations. Use `/api` in the interface.
+Service names now use `help`, `providers.list` and `sessions.events` without the old prefix.
+The local service catalog in `api/services.rs` separates trusted calls from ordinary actions.
+See [the local API guide](../docs/bmux.md#local-api) for the command syntax.
+
 ## Screen capture, December 19, 2026
 
 Use `screenshot` for a live screen and `recording.screenshot` for a recorded frame.

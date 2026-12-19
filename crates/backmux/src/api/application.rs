@@ -4,7 +4,7 @@ use crate::bmux::{
     evaluation,
     gateway::Route,
     journal,
-    providers::{self, Endpoint, Result},
+    providers::{Endpoint, Result},
     saved::Connection,
 };
 use crate::{
@@ -63,7 +63,7 @@ impl Application {
 
     /// Describe a method without opening a vault or starting a process.
     pub fn describe(&self, method: &str) -> Result<Value> {
-        if method.starts_with("bmux.") {
+        if services::is_service(method) {
             services::describe(&self.config, method)
         } else if method.starts_with("cli.") {
             return Err("Use a typed action name.".into());
@@ -115,18 +115,18 @@ impl Application {
         args: Value,
         background: Option<bool>,
     ) -> Result<Reply> {
-        if method.starts_with("bmux.sessions.") {
+        if method.starts_with("sessions.") {
             let action = services::session_action(method).map_err(|e| e.to_string())?;
             return self.dispatch(&action, args, background);
         }
-        if !method.starts_with("bmux.") {
+        if !services::is_service(method) {
             return self
                 .actions()?
                 .call(method, args, background)
                 .map_err(|e| e.to_string());
         }
         services::verify(method, &args).map_err(|e| e.to_string())?;
-        if method == "bmux.connections.create" {
+        if method == "connections.create" {
             let (entry, route) = route_input(&args)?;
             let dir = PathBuf::from(args["directory"].as_str().unwrap_or("."))
                 .canonicalize()
@@ -155,7 +155,7 @@ impl Application {
             }
             return Ok(run(&Runner::new(&host.config, Some(&host.masker))).unwrap_or_else(|r| r));
         }
-        if method == "bmux.compatibility.test" {
+        if method == "compatibility.test" {
             let (entry, route) = route_input(&args)?;
             let cancel = CancelPipe::new().map_err(|e| e.to_string())?;
             if background != Some(true) {
@@ -193,8 +193,8 @@ impl Application {
     /// or a cancellable interface operation enters the trusted host.
     pub(crate) fn client_dispatch(&mut self, method: &str, args: Value, background: bool) -> Result<Reply> {
         let method = services::client_method(method)
-            .ok_or("Unknown operation. Run backmux bmux for the catalog.")?;
-        if !method.starts_with("bmux.") {
+            .ok_or("Unknown operation. Run backmux api for the catalog.")?;
+        if !services::is_service(method) {
             let spec = services::describe(&self.config, method).map_err(|e| e.to_string())?;
             super::validation::verify(method, &spec["inputSchema"], &args)
                 .map_err(|e| e.to_string())?;
@@ -202,10 +202,10 @@ impl Application {
         self.dispatch(method, args, Some(background))
     }
 
-    /// Preserve the command output for existing bmux clients.
+    /// Preserve the command output for existing local API clients.
     pub fn call(&mut self, method: &str, args: Value) -> Result<Value> {
         let mut reply = self.client_dispatch(method, args, false)?;
-        if method.starts_with("bmux.sessions.") || !method.starts_with("bmux.") {
+        if method.starts_with("sessions.") || !services::is_service(method) {
             Ok(reply.body)
         } else if reply.body["status"] == "error" {
             Err(reply.body["error"]["message"]
@@ -241,12 +241,12 @@ impl Application {
         let agent = || registry_entry(&args);
         let search = args["search"].as_str().unwrap_or("");
         Ok(match method {
-            "bmux.help" => match args["method"].as_str() {
+            "help" => match args["method"].as_str() {
                 Some(name) => services::describe(&self.config, name).map_err(|e| e.to_string())?,
                 None => services::list(&self.config, &args),
             },
-            "bmux.agents.list" => json!(crate::bmux::agents(&evaluation::entries()?, search)),
-            "bmux.agents.inspect" => {
+            "agents.list" => json!(crate::bmux::agents(&evaluation::entries()?, search)),
+            "agents.inspect" => {
                 let e = agent()?;
                 // Inspection is metadata-only. Live discovery requires the
                 // selected installed adapter and runs in the local picker.
@@ -271,7 +271,7 @@ impl Application {
                     "proxy_verified": crate::bmux::gateway::harness::verified_proxy(id)
                 })
             }
-            "bmux.agents.install" => {
+            "agents.install" => {
                 let e = agent()?;
                 let method = match &e.availability {
                     AgentAvailability::Installed { .. } => return Ok(json!({"installed":true})),
@@ -288,11 +288,11 @@ impl Application {
                 )?;
                 json!({"installed":matches!(state,InstallOutcome::Installed{..}),"confirmation_required":matches!(state,InstallOutcome::NeedsConfirm(_))})
             }
-            "bmux.agents.prepare" => {
+            "agents.prepare" => {
                 crate::bmux::package::prepare(&agent()?)?;
                 json!({"prepared":true})
             }
-            "bmux.providers.list" => {
+            "providers.list" => {
                 let cancel=crate::acp::probe_io::CancelPipe::new_or_unarmed();
                 use crate::bmux::models_dev::Catalog;
                 let result=Catalog::refresh(store,args["refresh"]==true,&cancel);
@@ -305,17 +305,17 @@ impl Application {
                         })).collect::<Vec<_>>()})
                 } else {json!(list)}
             },
-            "bmux.providers.inspect" => json!(endpoint()?),
-            "bmux.providers.configure" => {
+            "providers.inspect" => json!(endpoint()?),
+            "providers.configure" => {
                 let ep: Endpoint = serde_json::from_value(args["endpoint"].clone())
                     .map_err(|_| "Invalid endpoint.")?;
                 ep.configure(store)?;
                 json!(ep)
             }
-            "bmux.providers.test"
-            | "bmux.models.list"
-            | "bmux.models.inspect"
-            | "bmux.models.refresh" => {
+            "providers.test"
+            | "models.list"
+            | "models.inspect"
+            | "models.refresh" => {
                 let ep = endpoint()?;
                 if !args["sort"].is_null() && args["sort"] != "price" {
                     return Err("Use price to sort by the lowest known input price.".into());
@@ -326,7 +326,7 @@ impl Application {
                 if method.ends_with("test") {
                     confirmed()?;
                     if ep.catalog_variable.is_some() && args["base"]!=ep.base {
-                        return Err("Confirm the provider base URL from bmux.providers.inspect.".into());
+                        return Err("Confirm the provider base URL from providers.inspect.".into());
                     }
                     field("model")?;
                 }
@@ -351,18 +351,17 @@ impl Application {
                     json!({"models":rows,"warning":warning})
                 }
             }
-            "bmux.credentials.list" => json!(providers::credentials(store)?),
-            "bmux.compatibility.list" => journal::list(store, journal::COMPATIBILITY, &args)?,
-            "bmux.connections.list" => Value::Array(
+            "compatibility.list" => journal::list(store, journal::COMPATIBILITY, &args)?,
+            "connections.list" => Value::Array(
                 Connection::list(store)?
                     .iter()
                     .map(Connection::report)
                     .collect(),
             ),
-            "bmux.connections.inspect" => Connection::get(store, field("broker")?)?.report(),
-            "bmux.usage.list" => journal::list(store, journal::USAGE, &args)?,
-            "bmux.usage.summary" => journal::summary(store)?,
-            _ => return Err("Unknown operation. Run backmux bmux for the catalog.".into()),
+            "connections.inspect" => Connection::get(store, field("broker")?)?.report(),
+            "usage.list" => journal::list(store, journal::USAGE, &args)?,
+            "usage.summary" => journal::summary(store)?,
+            _ => return Err("Unknown operation. Run backmux api for the catalog.".into()),
         })
     }
 }

@@ -65,7 +65,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
     if command == "acp" && args.get(1).is_some_and(|x| x == "test") {
         return run_tests(&args[2..], &store);
     }
-    let request = if command == "bmux"
+    let request = if command == "api"
         && args.get(1).is_some_and(|s| s == "script.run")
         && args.get(2).is_some_and(|s| s == "-")
     {
@@ -101,7 +101,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
     Ok(0)
 }
 
-/// Parsed once for the CLI and the native command menu. Only local bmux
+/// Parsed once for the CLI and the native command menu. Only local API
 /// services are available through this syntax.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Request {
@@ -134,9 +134,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
                     responses: options.has("--responses"),
                     messages: options.has("--messages"),
                 };
-                ("bmux.providers.configure", json!({"endpoint":ep}))
+                ("providers.configure", json!({"endpoint":ep}))
             }
-            Some("list") | None if args.len() <= 2 => ("bmux.providers.list", json!({})),
+            Some("list") | None if args.len() <= 2 => ("providers.list", json!({})),
             _ => return Err("Run backmux help provider for the list and add commands.".into()),
         },
         "models" => {
@@ -147,9 +147,9 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
                 false,
             )?;
             let op = if options.has("--refresh") {
-                "bmux.models.refresh"
+                "models.refresh"
             } else {
-                "bmux.models.list"
+                "models.list"
             };
             let params = json!({
                 "provider":options.provider(), "tools":options.has("--tools"),
@@ -157,19 +157,19 @@ pub(crate) fn parse(args: &[String]) -> Result<Request> {
             });
             (op, params)
         }
-        "bmux" => {
+        "api" => {
             if args.len() > 3 {
                 return Err(
-                    "Supply one operation and one JSON object. Run backmux help bmux.".into(),
+                    "Supply one operation and one JSON object. Run backmux help api.".into(),
                 );
             }
             let params: Value = match args.get(2) {
                 Some(v) => serde_json::from_str(v).map_err(|_| "Expected a JSON object.")?,
                 None => json!({}),
             };
-            let method = args.get(1).map(String::as_str).unwrap_or("bmux.help");
+            let method = args.get(1).map(String::as_str).unwrap_or("help");
             let method = crate::api::client_method(method)
-                .ok_or("Unknown operation. Run backmux bmux for the catalog.")?;
+                .ok_or("Unknown operation. Run backmux api for the catalog.")?;
             (method, params)
         }
         _ => return Err("Run backmux help all to list commands.".into()),
@@ -242,9 +242,9 @@ mod tests {
 
     #[test]
     fn session_actions_are_aliases_only_for_existing_methods() {
-        let request = |name: &str| parse(&["bmux".into(), name.to_owned()]);
+        let request = |name: &str| parse(&["api".into(), name.to_owned()]);
         for (alias, _) in crate::api::BMUX_CATALOG {
-            if alias.starts_with("bmux.sessions.") {
+            if alias.starts_with("sessions.") {
                 let app = crate::api::Application::new(Default::default());
                 let spec = app.describe(alias).unwrap();
                 let action = spec["action"].as_str().unwrap();

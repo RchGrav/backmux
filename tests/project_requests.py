@@ -22,7 +22,7 @@ def launch():
     req["id"] = local("request.id")["id"]
     recovery = local("script.run", pause_before="request.read", inputs={"id": req["id"]},
                      source='r = request.read(id=inputs["id"])\nwait(target=r["result"]["data"]["execution"])')
-    args = [binary, "bmux", "request.submit", json.dumps(req)]
+    args = [binary, "api", "request.submit", json.dumps(req)]
     workers = [subprocess.Popen(args, stdout=subprocess.PIPE, text=True) for _ in range(4)]
     replies = [json.loads(child.communicate(timeout=15)[0]) for child in workers]
     assert sorted(child.returncode for child in workers) == [0, 1, 1, 1], replies

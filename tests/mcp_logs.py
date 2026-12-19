@@ -111,7 +111,7 @@ def replaced_execution(host):
     streams, receipt = collect(host, follow["id"], "1")
     assert receipt["execution"] == wanted and streams["stdout"] == "SECOND\n"
     for method, reply in [("logs.read", read), ("logs.search", page)]:
-        assert json.loads(cli("bmux", method, json.dumps({"target": wanted}))) == reply
+        assert json.loads(cli("api", method, json.dumps({"target": wanted}))) == reply
         result = host.action("script.run", source=method+'(target=inputs["job"])',
                              inputs={"job": wanted})["data"]["value"]
         assert result == reply["data"], result

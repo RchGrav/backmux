@@ -144,7 +144,7 @@ The budget applies to the command. It does not limit later conversations.
 The following examples use the local registry available to the caller.
 
 ```sh
-backmux bmux bmux.agents.list '{}'
+backmux api agents.list '{}'
 backmux acp test --all --offline
 backmux acp test cline --live --provider venice --model deepseek-v4-1-flash-1214 --budget 0.15
 backmux acp test cline --live --provider openrouter --model openai/gpt-4o-mini --budget 0.15

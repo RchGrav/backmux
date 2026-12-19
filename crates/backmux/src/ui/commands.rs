@@ -59,7 +59,7 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "List provider models",
     },
     CommandHelpRow {
-        name: "/bmux [operation|next]",
+        name: "/api [operation|next]",
         description: "Run a local API operation or read the next page",
     },
     CommandHelpRow {
@@ -279,7 +279,7 @@ fn handle_slash_command(
         }
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
         "help" => return CommandAction::Append(build_topic_help(echo_text, args, cwd, term_width)),
-        "provider" | "models" | "bmux" => {
+        "provider" | "models" | "api" => {
             let mut args = tokens;
             args[0].remove(0);
             return CommandAction::Application { input: echo_text.into(), args };

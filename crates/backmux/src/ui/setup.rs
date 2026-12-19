@@ -196,7 +196,7 @@ pub fn is_agent_command(name: &str) -> bool {
             | "acp"
             | "provider"
             | "models"
-            | "bmux"
+            | "api"
             | "activity"
             | "changes"
             | "view"

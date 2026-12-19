@@ -117,8 +117,9 @@ for topic in ["prefix", "scrollback", "playback", "windows", "zones"]:
     source = "terminal" if topic == "zones" else topic
     assert help_output("help", topic) == person(pages / "keys" / (source + ".txt"))
 assert help_output("help", "interface-keys") == (pages / "keys/interface-keyboard.txt").read_bytes()
-for query in ("key", "vault", "api", "apikey", "API-KEY"):
+for query in ("key", "vault", "apikey", "API-KEY"):
     assert help_output("help", query) == keys
+assert b"backmux api help" in help_output("help", "api")
 for provider in ("openrouter", "venice"):
     card = help_output("help", provider)
     first = help_output("help", "search", provider).splitlines()[0]

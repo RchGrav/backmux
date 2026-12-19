@@ -30,12 +30,12 @@ def audit(host):
     links(broker)
 
     local, methods = {}, {}
-    for method, _ in json.loads(cli("bmux")):
-        spec = json.loads(cli("bmux", "bmux.help", json.dumps({"method": method})))
+    for method, _ in json.loads(cli("api")):
+        spec = json.loads(cli("api", "help", json.dumps({"method": method})))
         assert spec["name"] == method and method not in methods, spec
         methods[method] = spec
         name = spec.get("action", method)
-        if not name.startswith("bmux."):
+        if name in definitions:
             local[name] = spec
     assert {k for k, s in definitions.items() if s.get("bmux")} == local.keys() & methods.keys()
     links({**methods, **local})

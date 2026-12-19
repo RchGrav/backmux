@@ -167,7 +167,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Launch and monitor agents | `backmux help agents` | [Agent workflows](src/cli/help/tasks/index.txt) |
 | Exchange messages across harnesses | `backmux help messaging` | [Messaging](src/cli/help/guides/messaging.txt) |
 | Run a background service or job | `backmux help service` | [Background processes](src/cli/help/guides/service.txt) |
-| Search project history from a script | `backmux help bmux` | [Scripting and agent orchestration](docs/scripting.md) |
+| Search project history from a script | `backmux help api` | [Scripting and agent orchestration](docs/scripting.md) |
 | Play or export a recording | `backmux help manager` | [Record Manager](src/cli/help/commands/manager.txt) |
 | Run and link remote machines | `backmux help remote` | [Remote machines](docs/remote.md) |
 | Manage encrypted secrets | `backmux help secret` | [Secrets](docs/secrets.md) |
