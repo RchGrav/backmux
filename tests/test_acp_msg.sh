@@ -342,7 +342,7 @@ chat_expect() {
 }
 chat_expect 'Records'
 "$BM" send chathost -k C-Space -k c
-chat_expect 'chatagent +ACP'
+chat_expect 'chatagent +Agent'
 "$BM" send chathost chatagent --enter
 chat_expect 'chat -> chatagent'
 "$BM" send chathost "RUN_MCP_TEST :user $TEST_ROOT/chat-mcp.out" --enter
