@@ -211,7 +211,9 @@ static void start_scrolling(struct mux *m) {
         }
         s->ready = true;
         s->spatial_up = 0;
-        if (m->copying.pane == s->pane && th_play_scrollback_terminal(s->moves.play)) {
+        /* Transfer the drag whenever the pane enters spatial history. The
+         * terminal flag only controls merging live primary-screen output. */
+        if (m->copying.pane == s->pane) {
             mux_scroll_begin_drag(s, &m->copying.snap, m->copying.row, m->copying.col);
             s->select_row = m->copying.end_row;
             s->select_col = m->copying.end_col;

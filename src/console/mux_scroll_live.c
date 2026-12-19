@@ -44,7 +44,7 @@ void mux_scroll_update_live(struct mux_scroll *s) {
     backmux_snapshot_free(&live);
 }
 
-/* Rows in primary scrollback count from the oldest evicted row. The
+/* Rows in spatial scrollback count from the oldest evicted row. The
  * pressed page can include live rows newer than the recording. Keep those
  * exact cells for both the highlight and the clipboard. */
 void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame, int row, int col) {

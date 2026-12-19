@@ -68,4 +68,32 @@ for step in {1..7}; do send --mouse scroll-down,5,12; done
 see ROW059
 send --mouse release,5,12
 check 27 56
+# A full-screen application repaints its status during the selection.
+# Schedule three frames to span the idle refresh interval. The last frame
+# signals that the application repainted while the mouse was held.
+send -k Enter
+see 'bash-'
+cat >"$root/alternate.py" <<'APP'
+from threading import Timer
+
+print("\033[?1049h\033[2J\033[HSTART")
+input()
+print("\033[?2026h" + "\n".join("ROW%03d" % i for i in range(60)) + "\033[?2026l", flush=True)
+input()
+for n in range(1, 4):
+    Timer(0.25 * n, print, args=(f"\033[16;55HFRAME{n}",), kwargs=dict(end="", flush=True)).start()
+input()
+APP
+send "python3 $root/alternate.py" --enter
+see '^START'
+send -k Enter
+see ROW059
+send --mouse press,5,12 --mouse drag,0,5 --mouse scroll-up,0,5
+see ROW042
+"$bm" send primary --enter
+"$bm" wait primary --match FRAME3 --timeout 5000
+for step in {1..6}; do send --mouse scroll-up,0,5; done
+see ROW024
+send --mouse release,0,5
+check 28 56
 echo "Scroll selection passed with effects $effects"
