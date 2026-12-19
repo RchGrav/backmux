@@ -59,24 +59,14 @@ pub(super) fn configure(cmd: &Command, home: &Path, api: &str, token: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn dimcode_imports_a_private_provider_before_registering_its_model() {
         assert!(super::super::verified_proxy("dimcode"));
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("private home");
-        let exe = root.path().join("dimcode");
-        fs::write(
-            &exe,
-            r#"#!/bin/sh
-test "$HOME" -ef . && test -s .dimcode/v2/providers.json || exit 1
-printf '%s\n' "$@" > args
-"#,
-        )
-        .unwrap();
-        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
-        let mut cmd = Command::new(&exe);
+        // A parallel fork can inherit a writable script descriptor and block execution.
+        let mut cmd = Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fake_dimcode.sh"));
         cmd.arg("acp");
         super::super::setup(
             &mut cmd,
@@ -101,8 +91,10 @@ printf '%s\n' "$@" > args
         assert_eq!(provider["baseUrl"], "http://127.0.0.1:1234/v1");
         assert_eq!(provider["apiKey"], "local-token");
         assert_eq!(provider["adapter"], "openai-compatible");
-        fs::write(&exe, "#!/bin/sh\nexit 3\n").unwrap();
-        assert!(configure(&cmd, &home, "unused", "unused").is_err());
+        let mut reject = Command::new("/bin/false");
+        reject.arg("acp");
+        let error = configure(&reject, &home, "unused", "unused").unwrap_err();
+        assert!(error.contains("rejected the provider model"), "{error}");
     }
 
     #[test]
