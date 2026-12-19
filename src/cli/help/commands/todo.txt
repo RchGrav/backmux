@@ -27,7 +27,8 @@ Run options
 Track project issues
 
   create <title> [--state Backlog] [--note <text>] [--priority <level>]
-                            Defaults to Todo, eligible for dispatch.
+         [--related <id>] [--blockedBy <id>]
+                            Defaults to Todo. Open prerequisites block dispatch.
   state <id> <state>        Use quotes for "In Progress" or "Human Review".
                             A human moves reviewed work to Merging.
   list [--state <state>] [--priority <level>] [--assignee <name>]

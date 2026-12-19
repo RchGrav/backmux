@@ -90,6 +90,10 @@ The broker enforces local-user controls even if the caller supplies a script.
 | `todo.deploy` | Workspace directory and installed bundle |
 | `todo.run`, `todo.stop` | Attempt counts or stop request |
 
+For a dependent ticket, pass the prerequisite’s numeric ID as `blockedBy`
+to `todo.create` or use `backmux todo create "Follow-up" --blockedBy 1`.
+Read the prerequisite IDs in the `blocked_by` list from `todo.show`.
+
 Use `next` as `after` for more results. The status view accepts `since_ms` in Unix
 milliseconds. It includes up to 20 recent events and a total count. For complete
 issue history, page through `todo.show`. Check `todo.runs` for individual results.

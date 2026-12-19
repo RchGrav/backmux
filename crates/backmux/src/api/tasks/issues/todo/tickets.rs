@@ -133,7 +133,7 @@ impl Journal {
             if let Some(other) = x["related"].as_i64() {
                 self.relate(id, other)?;
             }
-            if let Some(other) = x["blocked_by"].as_i64() {
+            if let Some(other) = x["blockedBy"].as_i64() {
                 self.dependency(id, "block", other)?;
             }
             id

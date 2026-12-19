@@ -75,7 +75,7 @@ def test():
     assert "Follow-up context" in api("todo.preview", id=a, attempt=1)["prompt"]
     assert api("script.run", source="todo.status()['issues'][0]['id']")["value"] == a
     rid = api("request.id")["id"]
-    request = dict(id=rid, method="todo.create", arguments={"title": "Finding", "state": "Backlog", "related": a, "blocked_by": a})
+    request = dict(id=rid, method="todo.create", arguments={"title": "Finding", "state": "Backlog", "related": a, "blockedBy": a})
     script = dict(source='request.submit(id=inputs["id"])', inputs={"id": rid},
                   requests=[request], allow=["request.submit"])
     assert api("script.run", **script)["value"]["issue"]["title"] == "Finding"

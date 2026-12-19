@@ -46,7 +46,7 @@ backmux api todo.list '{"query":"search words","state":"all"}'
 ```
 
 For follow-ups use `todo.create` with title, note (description and acceptance
-criteria), state Backlog and related (the original id). Set blocked_by to
+criteria), state Backlog and related (the original id). Set `blockedBy` to
 the prerequisite issue id when dependent.""")
     text = section(text, "Use this before changing", "### Edit an existing", """Read `states` from `backmux api todo.show '{"id":686}'` before moving the issue.""")
     text = section(text, "Use `commentUpdate`", "### Create a comment", """Reuse the unresolved workpad id. Send the complete new body.
