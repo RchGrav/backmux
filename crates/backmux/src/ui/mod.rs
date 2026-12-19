@@ -74,6 +74,7 @@ pub mod shortcuts_panel;
 pub mod status;
 mod suspend;
 mod terminal_updates;
+mod tool_activity;
 mod tool_content;
 pub mod tool_render;
 pub mod tool_view;

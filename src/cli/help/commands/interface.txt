@@ -329,6 +329,10 @@ diffs render up to 12 balanced lines inline with line numbers and color,
 followed by "… +N lines (Ctrl-G)" when longer. Ctrl-O opens a scrollable
 detailed transcript on the alternate screen without disturbing scrollback.
 
+Recognized Backmux actions by agents show a summary in both views. Routine
+help lookups and reads of terminal images stay out of the transcript.
+Permission requests still show the operation before you answer.
+
 Use /changes to list sessions in this folder. Select a session with Up or
 Down. Enter opens its changes without attaching to the session. For other
 sessions, Backmux reads the latest log segment when you select the session.

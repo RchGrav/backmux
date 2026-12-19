@@ -76,7 +76,7 @@ run_render_checks() {
   local project="$TMP/project-$tag"
   mkdir "$project"
   cp "$FAKE" "$project/"
-  mkfifo "$project/finish-interrupt"
+  mkfifo "$project/finish-interrupt" "$project/release-actions"
   (cd "$project" && "$BM" detach --name "$pane" --size "$cols" "$rows" -- "$BM" interface >/dev/null) \
     || fail "detach $pane failed"
   expect "$pane" 'idle · no agent'
@@ -266,6 +266,31 @@ PY
                 'Queue position 3.' 'Use /resume abcdef012345.'; do
     grep -Fq "$result" "$SNAP_FILE" || fail "($tag) missing $result"
   done
+
+  # Keep broker evidence while showing only the action in the interface.
+  local raw='internal-output-marker|trace[.]png|backmux help run|backmux run -d|backmux_describe|build-worker'
+  "$BM" send "$pane" actions --enter
+  expect "$pane" 'Starting a background process'
+  snap "$pane" "${tag}_actions_live"
+  grep -Eq "$raw" "$SNAP_FILE" && fail "($tag) exposed internal live activity"
+  printf 'done\n' >"$project/release-actions"
+  expect "$pane" 'Action checks finished.'
+  expect "$pane" 'idle · controller'
+  for phase in done details; do
+    if [ "$phase" = details ]; then
+      "$BM" send "$pane" -k C-o
+      expect "$pane" 'Detailed transcript'
+    fi
+    snap "$pane" "${tag}_actions_$phase"
+    grep -Eq "$raw" "$SNAP_FILE" && fail "($tag) exposed internal tool details in $phase"
+    for text in 'Viewed the terminal' 'Started a background process' 'Review the agent'; do
+      grep -Fq "$text" "$SNAP_FILE" || fail "($tag) $phase missing $text: $(cat "$SNAP_FILE")"
+    done
+  done
+  "$BM" send "$pane" -k Escape
+  expect "$pane" 'idle · controller'
+  grep -q 'internal-output-marker' "$XDG_STATE_HOME/backmux/logs/$broker_id.acp."* \
+    || fail "($tag) original operation missing from broker history"
 
   # --- Prefix-only / and . menus, collisions, dot plain text ---
   # /mo must NOT match /purge (whose description contains "Remove").

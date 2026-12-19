@@ -248,11 +248,11 @@ impl Session {
     pub(super) fn record_tool_in_transcript(&mut self, update: &Value) {
         if let Some(id) = update["toolCallId"].as_str() {
             if let Some(call) = self.turn.tools().get(id) {
-                let line = call.line_for(self.turn.tools().cwd(), self.turn.tools().home());
+                let line = call.visible_line(self.turn.tools().cwd(), self.turn.tools().home());
                 if update["sessionUpdate"] == "tool_call" {
                     self.transcript.start_tool(id);
                 }
-                self.transcript.upsert_tool_with_line(call, line);
+                self.transcript.session_tool("", call, line);
             }
         }
     }

@@ -24,7 +24,7 @@ pub const INLINE_DIFF_MAX_LINES: usize = 12;
 /// Returns the last `LIVE_CMD_TAIL_LINES` non-empty-trailing lines of a running
 /// `execute` tool call for the live area above the input.
 pub fn live_command_tail(call: &ToolCall) -> Vec<Line<'static>> {
-    if call.kind != "execute" {
+    if call.activity.is_some() || call.kind != "execute" {
         return Vec::new();
     }
     // ToolCall already sanitized the text, even across chunk boundaries.
@@ -50,7 +50,24 @@ pub fn finished_tool_entries(
     cwd: Option<&Path>,
     home: Option<&Path>,
 ) -> Vec<TranscriptEntry> {
-    let mut out = vec![TranscriptEntry::Tool(call.line_for(cwd, home))];
+    let Some(line) = call.visible_line(cwd, home) else { return Vec::new() };
+    let mut out = vec![TranscriptEntry::Tool(line)];
+    if call.activity.is_some() {
+        if !call.operation_failed && call.status == ToolStatus::Completed
+            && (call.title.contains("backmux_msg") || call.title.contains("backmux_delegate")
+                || call.title.contains("backmux_call"))
+        {
+            let text = collect_text_lines(&call.content);
+            let refs = text.iter().map(String::as_str).collect::<Vec<_>>();
+            if let Some(lines) = delivery_lines(&call.title, &refs) {
+                out.extend(lines.into_iter().map(|s| TranscriptEntry::Dim(format!("  {s}"))));
+            }
+        }
+        for item in call.content.iter().filter(|c| c["type"] == "diff") {
+            out.extend(inline_diff_entries(item, cwd, home));
+        }
+        return out;
+    }
     let text_lines = collect_text_lines(&call.content);
     let refs: Vec<&str> = text_lines.iter().map(String::as_str).collect();
     if let Some(messages) = delivery_lines(&call.title, &refs) {

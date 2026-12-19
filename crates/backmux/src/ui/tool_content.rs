@@ -56,6 +56,17 @@ impl ToolCall {
         if let Some(input) = update.get("rawInput") {
             self.raw_input = input.clone();
         }
+        if update.get("rawInput").is_some() || update.get("title").is_some() || update.get("kind").is_some() {
+            if let Some(op) = super::tool_activity::classify(self) {
+                self.activity = Some(op);
+            }
+        }
+        if let Some(result) = update.get("rawOutput") {
+            self.operation_failed = result["isError"] == true || result["status"] == "error"
+                || ["exitCode", "exit_code"].iter()
+                    .any(|key| result[*key].as_i64().is_some_and(|code| code != 0));
+        }
+        self.check_result();
         if let Some(caps) = update.get("capabilities") {
             self.cancellable = caps["cancel"].is_object();
         }

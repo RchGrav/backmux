@@ -1,7 +1,7 @@
 //! Full detailed transcript view opened by `Ctrl-O`.
 //!
 //! Records every user prompt, full agent reasoning, full agent message, and
-//! every tool call's full input and output in chronological order for the
+//! tool details or Backmux action summaries in chronological order for the
 //! session (both live and replayed). When opened with `Ctrl-O`, renders a
 //! scrollable full-height view above the footer and returns cleanly on
 //! `Ctrl-O` or `Esc`.
@@ -123,19 +123,39 @@ impl DetailedTranscript {
         self.tools.remove(&(String::new(),id.to_string()));
     }
 
-    /// Inserts or updates a tool call with its latest line, full input, and full output.
+    /// Inserts or updates a tool call with its latest visible details.
     pub fn upsert_tool(&mut self, call: &ToolCall) {
-        self.upsert_tool_with_line(call, call.line());
+        self.session_tool("", call, call.visible_line(None, None));
     }
 
     /// Inserts or updates a tool call using a pre-formatted `ToolLine`.
     pub fn upsert_tool_with_line(&mut self, call: &ToolCall, line: ToolLine) {
-        self.session_tool("",call,line);
+        self.session_tool("", call, Some(line));
     }
 
-    pub(super) fn session_tool(&mut self,sid:&str,call:&ToolCall,line:ToolLine) {
+    pub(super) fn session_tool(&mut self, sid: &str, call: &ToolCall, line: Option<ToolLine>) {
         let key=(sid.to_string(),call.id.clone());
         let position = self.tools.get(&key).copied();
+        // An adapter can supply the command in a later update. Clear a
+        // provisional entry without shifting the indices for other events.
+        let Some(line) = line else {
+            if let Some(index) = position {
+                self.items[index] = DetailItem::Activity { label: String::new(), text: String::new() };
+            }
+            return;
+        };
+        if call.activity.is_some() {
+            let item = DetailItem::ToolCall {
+                id: call.id.clone(), line, input: String::new(), output: String::new(),
+            };
+            if let Some(index) = position {
+                self.items[index] = item;
+            } else {
+                self.tools.insert(key, self.items.len());
+                self.items.push(item);
+            }
+            return;
+        }
         if let Some(DetailItem::ToolCall {output,..}) = position.map(|i| &mut self.items[i]) {
             if let Some((text, newline)) = call.appended_text() {
                 if newline { output.push('\n'); }
@@ -169,6 +189,7 @@ impl DetailedTranscript {
 
         for item in &self.items {
             match item {
+                DetailItem::Terminal(output) if output.hidden() => continue,
                 DetailItem::UserPrompt {text, ..} | DetailItem::Reasoning(text)
                 | DetailItem::AgentMessage(text) | DetailItem::Activity {text, ..} if text.is_empty() => continue,
                 _ => {}

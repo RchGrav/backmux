@@ -12,6 +12,7 @@ Prompts:
   many           Emits 30 consecutive completed read tool calls, then replies.
   hang           Waits for session/cancel and a signal from the test before
                  reporting cancellation.
+  actions        Reports Backmux lookups, captures and a detached process launch.
   delivery       Reports compact and structured delivery results.
   which-session  Replies with the active sessionId (for /clear verification).
   <other>        Replies with "Render reply to <text>."
@@ -165,6 +166,25 @@ def handle_prompt(rid, asked):
         run_many(rid)
     elif asked == "hang":
         run_hang(rid)
+    elif asked == "actions":
+        output = [{"type": "content", "content": text_block("internal-output-marker")}]
+        for key, title, kind, raw in (
+            ("docs", "run_commands: backmux help run", "execute", {"commands": ["backmux help run"]}),
+            ("capture", "View screen", "execute", {"CommandLine": "backmux screenshot t --image /tmp/trace.png"}),
+            ("image", "Read /tmp/trace.png", "read", {"file_path": "/tmp/trace.png"}),
+            ("lookup", "MCP Tool backmux_describe", "other", {"action": "process.launch"}),
+        ):
+            upd("tool_call", toolCallId=key, title=title, rawInput=raw, kind=kind,
+                status="completed", content=output)
+        upd("tool_call", toolCallId="bg", title="Bash", kind="execute", status="in_progress",
+            rawInput={"command": "backmux run -d -- build-worker"}, content=output)
+        with open("release-actions") as gate:
+            gate.read()
+        upd("tool_call_update", toolCallId="bg", status="completed")
+        upd("tool_call", toolCallId="fail", title="backmux send", kind="execute", status="failed",
+            content=[{"type": "content", "content": text_block("permission denied: internal-output-marker")}])
+        upd("agent_message_chunk", content=text_block("Action checks finished.\n"))
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
     elif asked == "delivery":
         for key, title, reply in (
             ("inbox", "backmux_msg", dict(status="inbox", note="delivered to inbox")),

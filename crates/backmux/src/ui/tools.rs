@@ -76,6 +76,8 @@ pub struct ToolCall {
     pub raw_input: Value,
     pub cancellable: bool,
     pub metadata: Value,
+    pub(super) operation_failed: bool,
+    pub(super) activity: Option<super::tool_activity::Activity>,
     pub(super) patch: super::tool_content::ContentState,
 }
 
@@ -106,6 +108,8 @@ impl ToolCall {
             raw_input: Value::Null,
             cancellable: false,
             metadata: Value::Null,
+            activity: None,
+            operation_failed: false,
             patch: Default::default(),
         }
     }
@@ -166,6 +170,9 @@ impl ToolCall {
     /// Short present-tense label for the live working status line above the input
     /// (e.g. `Reading src/foo.c`, `Running: make test`, `Editing x.rs`).
     pub fn working_label(&self) -> String {
+        if self.activity.is_some() {
+            return self.visible_line(None, None).map(|line| line.title).unwrap_or_default();
+        }
         if self.status == ToolStatus::Paused {
             return format!("Paused · {}", self.title);
         }
@@ -260,6 +267,7 @@ impl ChangedFile {
 #[derive(Debug, Default)]
 pub struct Tools {
     running: Vec<ToolCall>,
+    captures: super::tool_activity::Captures,
     printed: HashMap<String, ToolCall>,
     pending_group: Vec<ToolCall>,
     last_output: Option<String>,
@@ -288,9 +296,11 @@ impl Tools {
         let id = update["toolCallId"].as_str().unwrap_or_default();
         if let Some(pos) = self.pending_group.iter().position(|c| c.id == id) {
             self.pending_group[pos].apply(update);
+            self.captures.observe(&mut self.pending_group[pos]);
             let updated = self.pending_group[pos].clone();
             self.note_output(&updated);
             if updated.status == ToolStatus::Completed
+                && updated.activity.is_none()
                 && !has_diff_content(&updated)
                 && is_groupable_kind(&updated.kind)
             {
@@ -305,7 +315,8 @@ impl Tools {
             self.running.push(updated);
             return Vec::new();
         }
-        let call = ToolCall::from_update(update);
+        let mut call = ToolCall::from_update(update);
+        self.captures.observe(&mut call);
         self.running.retain(|c| c.id != call.id);
         self.printed.remove(&call.id);
         self.note_output(&call);
@@ -325,6 +336,7 @@ impl Tools {
         if let Some(pos) = self.running.iter().position(|c| c.id == id) {
             let call = &mut self.running[pos];
             call.apply(update);
+            self.captures.observe(call);
             if !call.content.is_empty() {
                 self.last_output = Some(id.to_string());
                 self.output_text.take();
@@ -337,9 +349,11 @@ impl Tools {
         }
         if let Some(pos) = self.pending_group.iter().position(|c| c.id == id) {
             self.pending_group[pos].apply(update);
+            self.captures.observe(&mut self.pending_group[pos]);
             let updated = self.pending_group[pos].clone();
             self.note_output(&updated);
             if updated.status == ToolStatus::Completed
+                && updated.activity.is_none()
                 && !has_diff_content(&updated)
                 && is_groupable_kind(&updated.kind)
             {
@@ -359,6 +373,7 @@ impl Tools {
         let mut call = previous.unwrap_or_else(|| ToolCall::new(id));
         let prev_status = call.status;
         call.apply(update);
+        self.captures.observe(&mut call);
         self.note_output(&call);
         // Never print a second time after Esc already committed it as Cancelled.
         if was_printed && prev_status == ToolStatus::Cancelled {
@@ -400,7 +415,9 @@ impl Tools {
         let calls = std::mem::take(&mut self.running);
         for mut c in calls {
             c.status = ToolStatus::Cancelled;
-            out.push(TranscriptEntry::Tool(c.line_for(self.cwd(), self.home())));
+            if let Some(line) = c.visible_line(self.cwd(), self.home()) {
+                out.push(TranscriptEntry::Tool(line));
+            }
             self.printed.insert(c.id.clone(), c);
         }
         out
@@ -438,7 +455,7 @@ impl Tools {
     /// The latest tool output: the tool's title and the whole text.
     pub fn last_output(&self) -> Option<&(String, String)> {
         let call = self.get(self.last_output.as_deref()?)?;
-        if call.content.is_empty() {
+        if call.activity.is_some() || call.content.is_empty() {
             return None;
         }
         Some(self.output_text.get_or_init(|| (call.title.clone(), call.output_text())))
@@ -453,6 +470,7 @@ impl Tools {
 
     fn finish_call(&mut self, call: ToolCall) -> Vec<TranscriptEntry> {
         if call.status != ToolStatus::Completed
+            || call.activity.is_some()
             || has_diff_content(&call)
             || !is_groupable_kind(&call.kind)
         {

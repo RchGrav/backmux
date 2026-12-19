@@ -61,7 +61,8 @@ pub fn turn_lines(turn: &Turn, width: usize) -> Vec<Line<'static>> {
         rows.extend(wrap_styled_lines(&[line], w16));
     }
     for call in turn.tools().running() {
-        let line = tool_line(&call.line_for(cwd, home));
+        let Some(summary) = call.visible_line(cwd, home) else { continue };
+        let line = tool_line(&summary);
         rows.extend(wrap_styled_lines(&[line], w16));
         let tail = live_command_tail(call);
         rows.extend(wrap_styled_lines(&tail, w16));
@@ -83,7 +84,7 @@ pub fn format_elapsed(secs: u64) -> String {
 
 /// Derives the current activity description for a running turn from ACP updates.
 pub fn current_activity(session: &Session) -> String {
-    if let Some(call) = session.turn().tools().running().last() {
+    if let Some(call) = session.turn().tools().running().iter().rev().find(|c| !c.hidden()) {
         return call.working_label();
     }
     if session.foreground.state() == Some("requires_action") {

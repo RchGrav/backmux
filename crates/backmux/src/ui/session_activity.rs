@@ -161,8 +161,10 @@ impl Session {
                     tools.update(u);
                 }
                 if let Some(call) = tools.get(id) {
-                    let mut line = call.line();
-                    line.title = format!("{prefix}{}", line.title);
+                    let mut line = call.visible_line(None, None);
+                    if let Some(label) = &mut line {
+                        label.title = format!("{prefix}{}", label.title);
+                    }
                     self.transcript.session_tool(sid, call, line);
                 }
                 Vec::new()

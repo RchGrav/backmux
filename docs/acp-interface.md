@@ -341,7 +341,13 @@ Each row names the code and tests that implement the part on `dev` `801889c`.
 3. Today, `backmux` starts the person's shell in the first pane. Once the
    Backmux interface works, it may become what `backmux` starts.
    **(decided)**
-4. The output area shows every ACP session update. It shows:
+4. The output area summarizes recognized Backmux actions by agents. The
+   detailed transcript uses the same summaries. Both omit routine help
+   lookups and reads of terminal images. Permission requests still show
+   the operation for review. Broker events retain the masked tool data.
+   This display rule applies to tool calls the adapter identifies. It
+   leaves messages and commands typed by the user unchanged.
+   The output area includes the following items.
    - message text from the person and the agent, and the agent's
      reasoning text, folded by default **(filled in)**;
    - tool calls and their updates: kind, title, status, and output;

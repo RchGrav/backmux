@@ -4,6 +4,7 @@ use super::{
     commands::TranscriptEntry,
     format_ui::{sanitize_agent_text, AgentTextSanitizer},
     input_wrap::wrap_styled_lines,
+    tool_activity::{self, Activity},
     transcript_view::{DetailItem, DetailedTranscript},
 };
 use base64::prelude::*;
@@ -18,6 +19,8 @@ const RETAIN: usize = 2 * 1024 * 1024;
 pub struct TerminalOutput {
     label: String,
     command: Option<String>,
+    activity: Option<Activity>,
+    successful: bool,
     cwd: Option<String>,
     size: Option<(u16, u16)>,
     exit: Option<String>,
@@ -57,6 +60,9 @@ impl TerminalOutput {
         }
         if let Some(v) = u.get("command") {
             self.command = v.as_str().map(sanitize_agent_text);
+            if let Some(cmd) = &self.command {
+                self.activity = tool_activity::script(cmd, 0);
+            }
         }
         if let Some(v) = u.get("cwd") {
             self.cwd = v.as_str().map(sanitize_agent_text);
@@ -83,6 +89,7 @@ impl TerminalOutput {
             }
         }
         if let Some(status) = u.get("exitStatus") {
+            self.successful = status["exitCode"] == 0 && status["signal"].is_null();
             self.exit = status.as_object().map(|_| {
                 let mut details = Vec::new();
                 if let Some(code) = status["exitCode"].as_i64() {
@@ -100,9 +107,16 @@ impl TerminalOutput {
         }
     }
 
+    pub(super) fn hidden(&self) -> bool {
+        self.activity == Some(Activity::Internal) && (self.exit.is_none() || self.successful)
+    }
+
     fn heading(&self) -> String {
         let mut label = self.label.clone();
-        if let Some(cmd) = &self.command {
+        if let Some(action) = &self.activity {
+            label.push_str(" · ");
+            label.push_str(action.label(self.successful));
+        } else if let Some(cmd) = &self.command {
             label.push_str(&format!(" · {cmd}"));
         }
         if let Some(exit) = &self.exit {
@@ -112,6 +126,9 @@ impl TerminalOutput {
     }
 
     fn tail(&self, cols: u16) -> Vec<String> {
+        if self.activity.is_some() {
+            return Vec::new();
+        }
         let (w, h) = self.size.unwrap_or((cols, 3));
         let count = usize::from(h.min(3));
         let limit = usize::from(w.min(cols).max(1)) * 4;
@@ -134,6 +151,9 @@ impl TerminalOutput {
     }
 
     pub(super) fn lines(&self, width: u16) -> Vec<Line<'static>> {
+        if self.activity.is_some() {
+            return wrap_styled_lines(&[Line::from(self.heading())], width);
+        }
         let mut title = self.heading();
         if let Some((w, h)) = self.size {
             title.push_str(&format!(" · {w}×{h}"));
@@ -195,7 +215,9 @@ impl DetailedTranscript {
                 output.label
             )));
         }
-        if output.exit.is_some() {
+        if output.hidden() {
+            self.terminals.live.remove(&i);
+        } else if output.exit.is_some() {
             self.terminals.live.remove(&i);
             if output.exit != previous {
                 entries.push(TranscriptEntry::Dim(output.heading()));
@@ -226,6 +248,35 @@ impl DetailedTranscript {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn backmux_terminal_updates_preserve_exit_without_showing_output() {
+        let mut dt = DetailedTranscript::default();
+        for (id, cmd) in [
+            ("h", "backmux help run"),
+            ("r", "backmux run -d -- example"),
+        ] {
+            dt.terminal(
+                "s",
+                "",
+                &json!({"terminalId":id, "command":cmd,
+                "output":{"data":BASE64_STANDARD.encode("internal output")}}),
+            );
+            let live = dt.live_terminal(80);
+            assert_eq!(live.is_empty(), id == "h");
+            assert!(!format!("{live:?}").contains("internal output"));
+            let result = dt.terminal(
+                "s",
+                "",
+                &json!({"terminalId":id,"exitStatus":{"exitCode":0}}),
+            );
+            assert_eq!(result.is_empty(), id == "h");
+        }
+        let text = format!("{:?}", dt.render_lines(100));
+        assert!(text.contains("Started a background process") && text.contains("exit 0"));
+        assert!(!text.contains("internal output") && !text.contains("example"));
+        assert!(!text.contains("Terminal h"));
+    }
+
     #[test]
     fn split_sequences_replacements_exit_and_late_data() {
         let mut dt = DetailedTranscript::default();
