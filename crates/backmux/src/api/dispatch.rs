@@ -366,11 +366,12 @@ impl Host {
     ) -> Result<Reply, Error> {
         let config = self.config.clone();
         let masker = self.masker.clone();
+        let timeout = self.background_timeout;
         self.start_operation(move |op| {
             let mut job = Runner::new(&config, Some(&masker));
             job.operation = Some(op);
             job.stream_masker = Some(&masker);
-            job.timeout = Duration::from_secs(86400);
+            job.timeout = timeout;
             run(&job).unwrap_or_else(|r| r)
         })
     }

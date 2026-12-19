@@ -217,9 +217,10 @@ impl Host {
                     let request=client.request("session/prompt",params,!steering)?;
                     if background {
                         let owner=id.to_owned();
+                        let timeout=self.background_timeout;
                         let action = if steering { "agent.steer" } else { "agent.prompt" };
                         return self.start_operation(move |op| {
-                            let reply = turn_result(request.wait(Some(op)), &owner,&sid,steering);
+                            let reply = turn_result(request.wait(Some((op,timeout))), &owner,&sid,steering);
                             super::tasks::finish(binding, action, reply)
                         }).map_err(failed);
                     }

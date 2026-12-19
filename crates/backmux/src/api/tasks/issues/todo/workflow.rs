@@ -106,14 +106,14 @@ impl Tracker {
         }
         Ok(true)
     }
-    pub fn routes(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
-        if !self
-            .active_states
+    pub fn active(&self, state: &str) -> bool {
+        self.active_states
             .iter()
             .any(|s| s.eq_ignore_ascii_case(state.trim()))
-            || self.terminal(state)
-            || !self.dispatchable(j, id, state)?
-        {
+            && !self.terminal(state)
+    }
+    pub fn routes(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
+        if !self.active(state) || !self.dispatchable(j, id, state)? {
             return Ok(false);
         }
         if self.required_labels.is_empty() {
@@ -135,7 +135,9 @@ pub(super) struct Limits {
 }
 impl Limits {
     pub fn backoff(&self, attempt: i64) -> i64 {
-        (10000_i64 << (attempt - 1).clamp(0, 48)).min(self.max_retry_backoff_ms)
+        10000_i64
+            .saturating_mul(1_i64 << attempt.saturating_sub(1).clamp(0, 50))
+            .min(self.max_retry_backoff_ms)
     }
 }
 impl Default for Limits {
@@ -347,15 +349,13 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     if let Some(n) = cfg.acp.stall_timeout_ms {
         l.stall_timeout_ms = n;
     }
-    if !(1..=86400000).contains(&cfg.polling.interval_ms)
-        || !(1..=86400000).contains(&cfg.hooks.timeout_ms)
-        || !(1..=86400000).contains(&cfg.acp.read_timeout_ms.unwrap_or(5000))
+    if cfg.polling.interval_ms == 0
+        || cfg.hooks.timeout_ms == 0
+        || cfg.acp.read_timeout_ms == Some(0)
         || l.max_concurrent_agents < 1
         || l.max_turns < 1
-        || l.stall_timeout_ms > 86400000
-        || [l.max_retry_backoff_ms, l.turn_timeout_ms]
-            .iter()
-            .any(|n| !(1..=86400000).contains(n))
+        || l.max_retry_backoff_ms < 1
+        || l.turn_timeout_ms < 1
     {
         return Err(bad());
     }
