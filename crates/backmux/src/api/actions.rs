@@ -82,7 +82,9 @@ impl Runner<'_> {
         if name == "request.read" {
             return self.read_request(x);
         }
-        if a["group"] == "todo" { return self.todo(name, x); }
+        if a["group"] == "todo" {
+            return self.todo(name, x);
+        }
         if a["group"] == "issues" {
             return self.issue(name, x);
         }

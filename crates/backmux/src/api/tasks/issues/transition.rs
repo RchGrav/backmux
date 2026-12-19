@@ -82,7 +82,21 @@ impl Journal {
             action,
             "approve" | "needs-info" | "revise" | "reject" | "defer" | "wont-fix" | "duplicate"
         );
-        if decision && !reviewer {
+        let supervised = if !reviewer
+            && matches!(action, "verify" | "close")
+            && self.db.table_exists(None, "todo_runs").map_err(failure)?
+        {
+            self.db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM todo_runs WHERE issue=? AND revision=?)",
+                    params![id, revision],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(failure)?
+        } else {
+            false
+        };
+        if (decision || supervised) && !reviewer {
             return Err(Reply::fail(
                 "review_required",
                 "Ask the user to record the decision in the local interface or CLI.",

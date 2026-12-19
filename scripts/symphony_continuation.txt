@@ -1,0 +1,7 @@
+Continuation guidance:
+
+- The previous ACP turn completed normally, but the tracker work item is still in an active state.
+- This is continuation turn #{turn_number} of {max_turns} for the current agent run.
+- Resume from the current workspace and workpad state instead of restarting from scratch.
+- The original task instructions and prior turn context are already present in this thread, so do not restate them before acting.
+- Focus on the remaining ticket work and report results, TODO_CONTINUE or TODO_BLOCKED.

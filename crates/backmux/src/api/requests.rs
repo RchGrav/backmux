@@ -145,7 +145,10 @@ impl Runner<'_> {
             .validate(name, args)
             .map_err(|e| failed("invalid_request", &e.to_string()))?;
         if name == "todo.run" && args["watch"] == true {
-            return Err(failed("invalid_request", "Start a persistent Todo supervisor directly."));
+            return Err(failed(
+                "invalid_request",
+                "Start a persistent Todo supervisor directly.",
+            ));
         }
         if name == "process.launch" {
             let plan: super::launch::LaunchPlan = serde_json::from_value(args.clone())
@@ -347,8 +350,21 @@ fn receipt(body: &Value) -> Value {
         result["data"]["issue"] = json!({"id":id,"revision":data["issue"]["revision"]});
         result["data"]["event"] = data["event"].clone();
     }
-    for key in ["supervisor","queued","stop_requested"] {
-        if let Some(value) = data.get(key) { result["data"][key] = value.clone(); }
+    for key in [
+        "supervisor",
+        "attempts",
+        "handoff",
+        "failed",
+        "stopped",
+        "queued",
+        "stop_requested",
+        "workspace",
+        "revision",
+        "roots",
+    ] {
+        if let Some(value) = data.get(key) {
+            result["data"][key] = value.clone();
+        }
     }
     super::collaboration::delivery_evidence(data, &mut result["data"]);
     result

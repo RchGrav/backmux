@@ -20,6 +20,12 @@ CREATE TABLE IF NOT EXISTS todo_runs(
  status TEXT NOT NULL, started_ms INTEGER NOT NULL, finished_ms INTEGER, due_ms INTEGER,
  workspace TEXT, execution TEXT, session TEXT, output TEXT, prompt TEXT,
  task TEXT REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS todo_steps(
+ step INTEGER PRIMARY KEY, run INTEGER NOT NULL REFERENCES todo_runs(run),
+ phase TEXT NOT NULL, status TEXT NOT NULL, started_ms INTEGER NOT NULL, finished_ms INTEGER,
+ execution TEXT, prompt TEXT, output TEXT);
+CREATE INDEX IF NOT EXISTS step_history ON todo_steps(run,step);
+CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
 
@@ -181,6 +187,17 @@ impl Journal {
             .map_err(failure)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(failure)?;
+        let mut rows = rows;
+        let mut steps=self.db.prepare("SELECT phase,status,started_ms,finished_ms,execution,prompt,output FROM todo_steps WHERE run=? ORDER BY step").map_err(failure)?;
+        for row in &mut rows {
+            let events=steps.query_map([row["run"].as_i64()],|r|Ok(json!({
+                "phase":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,
+                "started_ms":r.get::<_,i64>(2)?,"finished_ms":r.get::<_,Option<i64>>(3)?,
+                "execution":serde_json::from_str::<Value>(&r.get::<_,String>(4)?).map_err(|_|rusqlite::Error::InvalidQuery)?,
+                "prompt":r.get::<_,Option<String>>(5)?,"output":r.get::<_,Option<String>>(6)?
+            }))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+            row["steps"] = json!(events);
+        }
         Ok(page(rows, x, "run", "runs"))
     }
     fn dashboard(&self, x: &Value, path: &Path) -> Result<Value> {
@@ -252,11 +269,20 @@ impl Journal {
                 |r| r.get(0),
             )
             .map_err(failure)?;
+        let workflow_error: Option<String> = self
+            .db
+            .query_row(
+                "SELECT message FROM todo_errors WHERE owner=?",
+                [&owner],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(failure)?;
         let active = owner.is_some() && lock_path(path).exists() && lock(path).is_err();
         Ok(
             json!({"counts":counts,"issues":work,"next":more.then_some(after.saturating_add(limit)),
  "since_ms":since,"changes":changes,"change_count":n,
- "supervisor":{"active":active,"id":owner,"running":running,"recovery_needed":!active&&running>0}}),
+ "supervisor":{"workflow_error":workflow_error,"active":active,"id":owner,"running":running,"recovery_needed":!active&&running>0}}),
         )
     }
 }

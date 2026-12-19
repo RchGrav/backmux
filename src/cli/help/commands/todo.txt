@@ -14,6 +14,7 @@ Review project work and run ACP agents
 Run options
   --skills-dir .example/skills      Add a discovery path for skills, deploy or run.
   --reviewer <harness>              Start a second broker for review.
+  --hooks                           Allow trusted workflow shell hooks.
   --watch                           Wait for new work until stopped.
   --jobs <1..16>                    Limit concurrent brokers.
   --max-attempts <1..20>            Limit attempts per role.

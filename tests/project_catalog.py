@@ -28,6 +28,10 @@ def audit(host):
             broker[name] = spec
     assert broker.keys() == definitions.keys()
     links(broker)
+    bundle = host.action("todo.skills")["data"]
+    assert len(bundle["skills"]) == 7 and ".agents/skills" in bundle["roots"]
+    denied = host.action("todo.deploy", id=1, expect="error")
+    assert denied["error"]["code"] == "review_required", denied
 
     local, methods = {}, {}
     for method, _ in json.loads(cli("api")):

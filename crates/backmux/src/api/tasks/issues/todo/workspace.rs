@@ -10,7 +10,7 @@ pub(super) fn location(db: &Path, project: &Project, id: i64, rev: i64) -> PathB
     let base = db.parent().unwrap().parent().unwrap().join("todo");
     base.join(format!("{}-{id}-r{rev}", project.scope))
 }
-pub(super) fn prepare(project: &Project, path: &Path) -> Result<()> {
+pub(super) fn prepare(project: &Project, path: &Path) -> Result<bool> {
     let parent = path.parent().unwrap();
     let bad = || {
         invalid("Cannot prepare a private linked Git worktree. Check the project, permissions and workspace path.")
@@ -29,7 +29,8 @@ pub(super) fn prepare(project: &Project, path: &Path) -> Result<()> {
     {
         return Err(bad());
     }
-    if !path.try_exists().map_err(|_| bad())? {
+    let created = !path.try_exists().map_err(|_| bad())?;
+    if created {
         let output = Command::new("git")
             .current_dir(&project.root)
             .env_remove("GIT_DIR")
@@ -61,5 +62,5 @@ pub(super) fn prepare(project: &Project, path: &Path) -> Result<()> {
     {
         return Err(bad());
     }
-    Ok(())
+    Ok(created)
 }

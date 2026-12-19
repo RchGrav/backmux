@@ -114,11 +114,6 @@ impl Journal {
         let issue = self.summary(id)?;
         let rev = issue["revision"].as_i64().unwrap();
         let last = self.last(id, rev)?;
-        let task = if last.is_null() {
-            self.create(issue["title"].as_str().unwrap())?["id"].clone()
-        } else {
-            last["task"].clone()
-        };
         let workspace = workspace::location(ctx.path, ctx.project, id, rev);
         let review = role == "review";
         let x = ctx.args;
@@ -141,6 +136,11 @@ impl Journal {
             mask.mask_str(&prompt)
         } else {
             prompt
+        };
+        let task = if last.is_null() {
+            self.create(issue["title"].as_str().unwrap())?["id"].clone()
+        } else {
+            last["task"].clone()
         };
         if issue["state"] == "approved" {
             self.record_issue(

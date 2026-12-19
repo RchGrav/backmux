@@ -23,7 +23,7 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 if params.get(&key).is_some() {
                     return Err(format!("Specify {key} only once."));
                 }
-                let value = if k == "--all" || k == "--watch" {
+                let value = if k == "--all" || k == "--watch" || k == "--hooks" {
                     json!(true)
                 } else if k.starts_with("--") {
                     let v = words
@@ -86,6 +86,14 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                 d["supervisor"]["running"]
             ));
         }
+        if let Some(msg) = d["supervisor"]["workflow_error"].as_str() {
+            out.push(format!("New work paused · {msg}"));
+        }
+        if d["supervisor"]["recovery_needed"] == true {
+            out.push(
+                "Interrupted work · inspect runs and restart the supervisor to recover.".into(),
+            );
+        }
         for row in d["issues"].as_array().unwrap() {
             let mut line = format!(
                 "#{}  {:8}  {:16}  {:15}  {}",
@@ -133,6 +141,18 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                 text(&run["status"]),
                 text(&run["workspace"])
             ));
+            if let Some(steps) = run["steps"].as_array() {
+                for step in steps {
+                    if step["phase"] != "turn" {
+                        out.push(format!(
+                            "  {} · {} · {}",
+                            text(&step["phase"]),
+                            text(&step["status"]),
+                            text(&step["execution"]["process"])
+                        ));
+                    }
+                }
+            }
             if let Some(msg) = run["output"].as_str() {
                 out.extend(msg.lines().map(str::to_owned));
             }
@@ -142,6 +162,12 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
         }
     } else if let Some(prompt) = d["prompt"].as_str() {
         out.push(format!("Workflow   ·   {}", text(&d["workflow"])));
+        for key in ["after_create", "before_run", "after_run"] {
+            if let Some(script) = d["hooks"][key].as_str() {
+                out.push(format!("Hook · {key}"));
+                out.extend(script.lines().map(str::to_owned));
+            }
+        }
         out.extend(prompt.lines().map(str::to_owned));
     } else if d.get("stop_requested").is_some() {
         out.push("Stop requested.".into())

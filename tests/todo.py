@@ -64,7 +64,12 @@ def test():
     cli("todo", "deploy", str(b), ok=False)
     cli("todo", "deploy", str(a), "--skills-dir", "../escape/skills", ok=False)
     cli("todo", "deploy", str(a), "--skills-dir", ".git/skills", ok=False)
-    deployed = api("todo.deploy", id=a, skills_dir=".example/skills")
+    deploy_id = api("request.id")["id"]
+    deploy = dict(id=deploy_id, method="todo.deploy", arguments=dict(id=a, skills_dir=".example/skills"))
+    deployed = api("script.run", source='request.submit(id=inputs["id"])',
+                   inputs={"id": deploy_id}, allow=["request.submit"], requests=[deploy])["value"]
+    receipt = api("request.read", id=deploy_id)["result"]
+    assert receipt["data"]["workspace"] == deployed["workspace"]
     checkout = Path(deployed["workspace"])
     assert checkout != Path.cwd() and not Path(".agents").exists()
     for skill in bundle["skills"]:
@@ -94,7 +99,6 @@ def test():
     print("Tracker, approval, dependencies, preview and Monty passed", flush=True)
     run = api("todo.run", all=True, command=adapter, review_command=adapter, jobs=2, max_attempts=1)
     runs = api("todo.runs")["runs"]
-    print(run, [(r["role"], r["status"], r["output"][:180]) for r in runs], flush=True)
     assert run["handoff"] == 1 and run["attempts"] == 2
     sessions = [json.loads(line) for line in log.read_text().splitlines()]
     assert len(sessions) == 2
@@ -139,7 +143,105 @@ def test():
     assert not api("todo.status")["supervisor"]["active"]
     Path("WORKFLOW.md").write_text("{{ issue.unknown }}")
     cli("todo", "preview", str(a), ok=False)
-    print("ACP implementation, independent review, timeout and strict workflow passed")
+    print("ACP implementation, independent review, timeout, stop and strict workflow passed")
+    reload_and_reconcile()
+    hooks_and_retry()
+    recovery()
+
+
+def reload_and_reconcile():
+    a = approve("Watch first checkout")
+    b = approve("Watch next checkout")
+    workflow = Path("WORKFLOW.md")
+    workflow.write_text("slow first workflow")
+    fifo = Path.cwd() / "watch"
+    os.mkfifo(fifo)
+    with os.fdopen(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), "rb") as marker:
+        proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(
+            all=True, command=fake + ["--log", str(fifo)], watch=True))],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            assert select.select([marker], [], [], 10)[0]
+            assert b"first workflow" in marker.readline()
+            Path("next.md").write_text("slow second workflow")
+            Path("next.md").replace(workflow)
+            cli("todo", "defer", str(a), "hold this change")
+            assert select.select([marker], [], [], 10)[0]
+            assert b"second workflow" in marker.readline()
+            assert api("todo.runs", id=a)["runs"][-1]["status"] == "stopped"
+            assert api("todo.runs", id=b)["runs"][-1]["status"] == "running"
+            api("todo.stop")
+            out, err = proc.communicate(timeout=10)
+            assert not proc.returncode and json.loads(out)["data"]["stopped"] == 2, (out, err)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    print("Workflow reload and eligibility cancellation passed", flush=True)
+
+
+def hooks_and_retry():
+    a = approve("Check lifecycle hooks")
+    b = approve("Concurrent second checkout")
+    Path("WORKFLOW.md").write_text("""---
+agent:
+  max_retry_backoff_ms: 100
+hooks:
+  after_create: echo created >> evidence
+  before_run: echo "$BACKMUX_TODO_ROLE" >> evidence
+  after_run: echo finished >> evidence
+  timeout_ms: 5000
+---
+continue-test""")
+    cli("todo", "run", str(a), "--command", json.dumps(fake), ok=False)
+    run = api("todo.run", all=True, jobs=2, command=fake, hooks=True, max_attempts=1)
+    rows = [api("todo.runs", id=i)["runs"][-1] for i in (a, b)]
+    assert run["handoff"] == 2, (run, [(r["output"], r["steps"]) for r in rows])
+    assert rows[0]["workspace"] != rows[1]["workspace"]
+    for row in rows:
+        assert "continuation turn #2" in row["output"], row["output"]
+        assert [s["phase"] for s in row["steps"]] == [
+            "after_create", "before_run", "turn", "turn", "after_run"]
+        assert all(s["status"] == "ok" for s in row["steps"]), row["steps"]
+        path = Path(row["workspace"])
+        assert (path / "evidence").read_text() == "created\nimplementation\nfinished\n"
+        assert (path / ".agents/skills/backmux-debug/SKILL.md").is_file()
+    cli("todo", "retry", str(a))
+    Path("WORKFLOW.md").write_text("""---
+agent:
+  max_retry_backoff_ms: 100
+hooks:
+  after_create: exit 1
+  before_run: exit 4
+---
+test""")
+    result = api("todo.run", id=a, hooks=True, command=fake)
+    assert result["attempts"] == 2 and result["failed"] == 1, result
+    attempts = api("todo.runs", id=a)["runs"][-2:]
+    assert [r["status"] for r in attempts] == ["retry", "failed"]
+    assert all(r["steps"][0]["phase"] == "before_run" for r in attempts)
+    assert all(r["execution"] is None for r in attempts)
+    print("Parallel jobs, managed hooks, continuation and bounded retries passed", flush=True)
+
+
+def recovery():
+    a = approve("Recover interrupted attempt")
+    Path("WORKFLOW.md").write_text("slow")
+    fifo = Path.cwd() / "recover"
+    os.mkfifo(fifo)
+    with os.fdopen(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), "rb") as marker:
+        proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(
+            id=a, command=fake + ["--log", str(fifo)]))], stdout=subprocess.DEVNULL)
+        try:
+            assert select.select([marker], [], [], 10)[0], "no first prompt"
+        finally:
+            proc.kill()
+            proc.wait()
+    assert api("todo.status")["supervisor"]["recovery_needed"]
+    assert api("todo.run", all=True, command=fake)["attempts"] == 0
+    run, = api("todo.runs", id=a)["runs"]
+    assert run["status"] == run["steps"][-1]["status"] == "interrupted"
+    print("Crash recovery stopped the recorded execution without replaying it")
 
 
 with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:

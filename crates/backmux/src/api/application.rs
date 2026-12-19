@@ -36,7 +36,7 @@ impl Application {
 
     pub(crate) fn local_client(store: PathBuf) -> Self {
         let mut app =
-            Self::with_local_commands(store, &["remote", "run", "detach", "server", "send"]);
+            Self::with_local_commands(store, &["remote", "run", "detach", "server", "send", "stop"]);
         app.config.caller.local_account = true;
         app
     }

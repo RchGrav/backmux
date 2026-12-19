@@ -105,6 +105,9 @@ pub fn cli(args: &[String]) -> Result<i32> {
     } else {
         println!("{}", serde_json::to_string_pretty(&output).unwrap());
     }
+    if command == "todo" && request.method == "todo.run" && output["data"]["failed"].as_i64().unwrap_or_default() > 0 {
+        return Ok(1);
+    }
     if matches!(
         output.get("status").and_then(Value::as_str),
         Some("error" | "timeout" | "cancelled")

@@ -150,15 +150,27 @@ Do not change project policy or expand the approved scope. Keep credentials out 
         "workpad comment", "workpad report").replace("commit/push", "handoff")
 
 
+def continuation():
+    from textwrap import dedent
+    runner = (SOURCE / "elixir/lib/symphony_elixir/agent_runner.ex").read_text()
+    prompt = dedent(cut(runner, "    Continuation guidance:", '    """'))
+    return prompt.replace("Codex turn", "ACP turn").replace(
+        "#{turn_number}", "{turn_number}").replace("#{max_turns}", "{max_turns}").replace(
+        "and do not end the turn while the issue stays active unless you are truly blocked.",
+        "and report results, TODO_CONTINUE or TODO_BLOCKED.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Show drift without writing")
     args = parser.parse_args()
-    result = generate()
-    if args.check:
-        old = TARGET.read_text()
-        if result != old:
-            print("".join(difflib.unified_diff(old.splitlines(True), result.splitlines(True))))
-            raise SystemExit(1)
-    else:
-        TARGET.write_text(result)
+    drift = False
+    for target, result in [(TARGET, generate()), (ROOT / "scripts/symphony_continuation.txt", continuation())]:
+        if args.check:
+            old = target.read_text()
+            if result != old:
+                drift = True
+                print("".join(difflib.unified_diff(old.splitlines(True), result.splitlines(True))))
+        else:
+            target.write_text(result)
+    raise SystemExit(int(drift))

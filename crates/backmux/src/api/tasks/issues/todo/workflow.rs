@@ -10,6 +10,7 @@ const DEFAULT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../W
 struct Settings {
     tracker: Option<Tracker>,
     agent: Limits,
+    hooks: Hooks,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +39,31 @@ impl Default for Limits {
         }
     }
 }
+#[derive(Clone, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Hooks {
+    pub after_create: Option<String>,
+    pub before_run: Option<String>,
+    pub after_run: Option<String>,
+    pub timeout_ms: u64,
+}
+impl Default for Hooks {
+    fn default() -> Self {
+        Self {
+            after_create: None,
+            before_run: None,
+            after_run: None,
+            timeout_ms: 60000,
+        }
+    }
+}
+impl Hooks {
+    pub fn configured(&self) -> bool {
+        self.after_create.is_some() || self.before_run.is_some() || self.after_run.is_some()
+    }
+}
 pub(super) struct Flow {
+    pub hooks: Hooks,
     pub limits: Limits,
     template: liquid::Template,
     source: String,
@@ -110,7 +135,8 @@ fn parse(text: &str, source: &str, x: &Value) -> Result<Flow> {
     if let Some(n) = x["timeout_ms"].as_i64() {
         l.turn_timeout_ms = n
     }
-    if !(1..=16).contains(&l.max_concurrent_agents)
+    if !(100..=86400000).contains(&cfg.hooks.timeout_ms)
+        || !(1..=16).contains(&l.max_concurrent_agents)
         || !(1..=20).contains(&l.max_attempts)
         || !(1..=20).contains(&l.max_turns)
         || [
@@ -132,6 +158,7 @@ fn parse(text: &str, source: &str, x: &Value) -> Result<Flow> {
         .map_err(|_| invalid("Invalid workflow template or unknown filter."))?;
     Ok(Flow {
         limits: l,
+        hooks: cfg.hooks,
         template,
         source: source.into(),
     })
@@ -166,6 +193,8 @@ impl Flow {
         if prompt.trim().is_empty() || prompt.len() > 65536 {
             return Err(invalid("Rendered prompt must contain 1 to 65536 bytes."));
         }
-        Ok(json!({"workflow":self.source,"settings":self.limits,"prompt":prompt}))
+        Ok(
+            json!({"workflow":self.source,"settings":self.limits,"hooks":self.hooks,"prompt":prompt}),
+        )
     }
 }
