@@ -53,7 +53,7 @@ def supervise(binary, api, expected, **args):
         if not expected:
             status = api("todo.status")
             return status["supervisor"]["active"] and (Path.cwd().name != "cleanup" or all(
-                row["status"] in ("removed","retained") for row in status["workspaces"]))
+                row["status"] == "removed" for row in status["workspaces"]))
         return sorted(row["status"] for row in rows) == sorted(expected)
     try:
         until(finished)

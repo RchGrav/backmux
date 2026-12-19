@@ -1,21 +1,78 @@
-//! Reuse a linked checkout for the same project and issue.
-//! Only a checkout created and registered here can be retired by the supervisor.
+//! Only an independently registered directory belongs to a ticket. The
+//! workflow's after_create hook populates it, including any Git clone.
 use super::*;
 use std::{
     fs,
-    os::unix::fs::{DirBuilderExt, MetadataExt},
-    process::Command,
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
 };
-pub(super) fn location(db: &Path, project: &Project, id: i64, flow: &workflow::Flow) -> PathBuf {
-    let base = db
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("todo")
-        .join(&project.scope);
-    flow.root.as_ref().unwrap_or(&base).join(format!("BM-{id}"))
+
+pub(super) fn location(_: &Path, _: &Project, id: i64, flow: &workflow::Flow) -> PathBuf {
+    flow.root
+        .clone()
+        .unwrap_or_else(|| std::env::temp_dir().join("symphony_workspaces"))
+        .join(format!("BM-{id}"))
 }
+fn bad() -> Reply {
+    invalid("Check the workspace path, ownership and project registration.")
+}
+fn identity(path: &Path) -> Result<String> {
+    if path.canonicalize().map_err(|_| bad())? != path {
+        return Err(bad());
+    }
+    let m = path.symlink_metadata().map_err(|_| bad())?;
+    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } {
+        return Err(bad());
+    }
+    let created = m
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    Ok(format!("{}:{}:{created}", m.dev(), m.ino()))
+}
+
+// The binding lives in the private store, outside the checkout. A clone
+// or copy of a project's tracked files cannot grant access to its journal.
+fn binding(tasks: &Path, path: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    tasks.join(format!(
+        "workspace-{:x}",
+        Sha256::digest(path.as_os_str().as_encoded_bytes())
+    ))
+}
+pub(in crate::api::tasks) fn journal(tasks: &Path, cwd: &Path) -> Option<PathBuf> {
+    for dir in cwd.canonicalize().ok()?.ancestors() {
+        if !dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with("BM-"))
+        {
+            continue;
+        }
+        let pointer = binding(tasks, dir);
+        let Ok(text) = fs::read_to_string(&pointer) else {
+            continue;
+        };
+        let (scope, key) = text.split_once('\n')?;
+        if scope.len() == 64
+            && scope.bytes().all(|c| c.is_ascii_hexdigit())
+            && identity(dir).ok()? == key
+        {
+            return Some(tasks.join(format!("{scope}.sqlite")));
+        }
+    }
+    None
+}
+pub(super) fn validate(db: &Path, path: &Path) -> Result<String> {
+    let key = identity(path)?;
+    if journal(db.parent().unwrap(), path).as_deref() != Some(db) {
+        return Err(bad());
+    }
+    Ok(key)
+}
+
 pub(super) fn prepare(
     project: &Project,
     path: &Path,
@@ -23,11 +80,11 @@ pub(super) fn prepare(
     id: i64,
     rev: i64,
 ) -> Result<bool> {
-    let parent = path.parent().unwrap();
-    let bad = || {
-        invalid("Cannot prepare a private linked Git worktree. Check the project, permissions and workspace path.")
-    };
-    if parent == project.root || parent.components().any(|c| c.as_os_str() == ".git") {
+    let parent = path.parent().ok_or_else(bad)?;
+    if !path.is_absolute()
+        || project.root.starts_with(path)
+        || parent.components().any(|c| c.as_os_str() == ".git")
+    {
         return Err(bad());
     }
     let existing = parent.ancestors().find(|p| p.exists()).ok_or_else(bad)?;
@@ -39,84 +96,68 @@ pub(super) fn prepare(
         .recursive(true)
         .create(parent)
         .map_err(|_| bad())?;
-    let meta = parent.symlink_metadata().map_err(|_| bad())?;
-    if !meta.is_dir()
-        || meta.uid() != unsafe { libc::geteuid() }
-        || meta.mode() & 0o077 != 0
-        || parent.canonicalize().map_err(|_| bad())? != parent
-    {
+    identity(parent)?;
+    if parent.metadata().map_err(|_| bad())?.mode() & 0o022 != 0 {
         return Err(bad());
     }
     if path.try_exists().map_err(|_| bad())? {
-        let identity = validate(project, path)?;
+        let key = validate(db, path)?;
         let status:Option<String>=open(db,false)?.db.query_row(
             "SELECT status FROM todo_workspaces WHERE path=? AND issue=? AND revision=? AND identity=?",
-            params![path.to_str(),id,rev,identity],|r|r.get(0)).optional().map_err(failure)?;
+            params![path.to_str(),id,rev,key],|r|r.get(0)).optional().map_err(failure)?;
         match status.as_deref() {
-            Some("preparing") => discard_partial(project, path, db)?,
-            Some("active" | "retained") => return Ok(false),
-            _ => {
-                return Err(invalid(
-                    "Checkout was replaced. Inspect it before moving it aside.",
-                ))
-            }
+            Some("preparing") => remove(db, path, &key)?,
+            Some("active") => return Ok(false),
+            _ => return Err(bad()),
         }
     }
-    let output = Command::new("git")
-        .current_dir(&project.root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "worktree",
-            "add",
-            "--quiet",
-            "-b",
-        ])
-        .arg(format!("symphony/BM-{id}-{:08x}", rand::random::<u32>()))
-        .arg(path)
-        .arg("HEAD")
-        .output()
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path)
         .map_err(|_| bad())?;
-    if !output.status.success() {
-        return Err(bad());
-    }
-    let identity = validate(project, path)?;
+    let key = identity(path)?;
+    let pointer = binding(db.parent().unwrap(), path);
+    let mut file = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(pointer)
+        .map_err(|_| bad())?;
+    write!(file, "{}\n{key}", project.scope).map_err(|_| bad())?;
     open(db, false)?
         .db
         .execute(
             "INSERT OR REPLACE INTO todo_workspaces VALUES(?,?,?,?,'preparing',?,NULL)",
-            params![path.to_str(), id, rev, identity, now()],
+            params![path.to_str(), id, rev, key, now()],
         )
         .map_err(failure)?;
     Ok(true)
 }
-
-// A failed after_create must never turn a retry into a launch in a partially
-// initialized checkout. Keep files and local commits reachable for inspection.
-fn discard_partial(project: &Project, path: &Path, db: &Path) -> Result<()> {
-    let retained = path.with_extension(format!("failed-{:016x}", rand::random::<u64>()));
-    let moved = Command::new("git")
-        .current_dir(&project.root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .args(["-c", "core.hooksPath=/dev/null", "worktree", "move"])
-        .arg(path)
-        .arg(&retained)
-        .output()
-        .is_ok_and(|r| r.status.success());
-    if !moved {
-        return Err(invalid("Cannot relocate a partially initialized checkout. Inspect the failed after_create hook."));
+pub(super) fn remove(db: &Path, path: &Path, key: &str) -> Result<()> {
+    if validate(db, path)? != key {
+        return Err(bad());
     }
-    open(db,false)?.db.execute("UPDATE todo_workspaces SET path=?,status='retained',changed_ms=?,detail='Incomplete after_create' WHERE path=?",
-        params![retained.to_str(),now(),path.to_str()]).map_err(failure)?;
+    fs::remove_dir_all(path).map_err(|_| bad())?;
+    fs::remove_file(binding(db.parent().unwrap(), path)).map_err(|_| bad())?;
+    mark(db, path, "removed", None)
+}
+pub(super) fn failed_creation(db: &Path, path: &Path) -> Result<()> {
+    let key: Option<String> = open(db, false)?
+        .db
+        .query_row(
+            "SELECT identity FROM todo_workspaces WHERE path=? AND status='preparing'",
+            [path.to_str()],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(failure)?;
+    if let Some(key) = key {
+        remove(db, path, &key)?;
+    }
     Ok(())
 }
-
 pub(super) fn mark(db: &Path, path: &Path, status: &str, detail: Option<&str>) -> Result<()> {
     open(db, false)?
         .db
@@ -126,21 +167,4 @@ pub(super) fn mark(db: &Path, path: &Path, status: &str, detail: Option<&str>) -
         )
         .map_err(failure)?;
     Ok(())
-}
-pub(super) fn validate(project: &Project, path: &Path) -> Result<String> {
-    let bad = || invalid("Expected a linked worktree inside the private workspace root.");
-    if path.canonicalize().map_err(|_| bad())? != path
-        || !path
-            .join(".git")
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file())
-        || !Project::resolve(path).is_some_and(|p| p.scope == project.scope && p.root == path)
-    {
-        return Err(bad());
-    }
-    let meta = path.symlink_metadata().map_err(|_| bad())?;
-    if meta.uid() != unsafe { libc::geteuid() } {
-        return Err(bad());
-    }
-    Ok(format!("{}:{}", meta.dev(), meta.ino()))
 }

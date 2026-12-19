@@ -1,5 +1,6 @@
 """Reverse only the Backmux bindings and compare the full Symphony prompts."""
 from pathlib import Path
+import subprocess
 from textwrap import dedent
 
 root = Path(__file__).resolve().parents[1]
@@ -11,6 +12,25 @@ def check():
     actual = (root / "WORKFLOW.md").read_text()
     header, prompt = actual[4:].split("\n---\n", 1)
     reference, body = original[4:].split("\n---\n", 1)
+    assert "  root: ~/code/symphony-workspaces" in header
+    for literal in ("gpt-5.5", "xhigh", "approval_policy: never", "workspace-write"):
+        assert literal in reference and literal in header
+    cleanup = dedent(header.split("  before_remove: |\n")[1].split("\nagent:")[0])
+    stub = """
+git() { echo feature/test; }
+gh() {
+    case "$1 $2" in
+        "auth status") return 0 ;;
+        "pr list") printf '13\\n24\\n' ;;
+        "pr close") echo "$3 $5" ;;
+        *) exit 3 ;;
+    esac
+}
+"""
+    closed = subprocess.check_output(["sh", "-c", stub + cleanup], text=True)
+    assert closed.splitlines() == [
+        f"{pr} Closing because the tracker issue for branch feature/test entered a terminal state without merge."
+        for pr in [13, 24]]
     for start, end in [("  required_labels:", "workspace:"), ("agent:", "codex:")]:
         section = reference[reference.index(start):reference.index(end)]
         assert section in header, section

@@ -56,13 +56,13 @@ impl Live {
         phase: &'static str,
         script: String,
     ) -> Result<()> {
-        workspace::validate(c.project, &self.claim.workspace)?;
+        workspace::validate(c.path, &self.claim.workspace)?;
         let result = call(
             &mut self.host,
             "process.launch",
             json!({
-                "mode":"job","argv":["/bin/sh","-c",script],"cwd":self.claim.workspace,
-                "env":{"BACKMUX_TODO_ID":self.claim.id.to_string(),"BACKMUX_TODO_ROLE":self.claim.role}
+                "mode":"job","argv":["/bin/sh","-lc",script],"cwd":self.claim.workspace,
+                "env":{"BACKMUX_PROJECT_ROOT":c.project.root,"BACKMUX_TODO_ID":self.claim.id.to_string(),"BACKMUX_TODO_ROLE":self.claim.role}
             }),
         )?;
         self.jobs.execution = result["execution"].clone();
@@ -144,6 +144,9 @@ impl Live {
                     .as_str()
                     .unwrap_or("Step failed."),
             )?;
+        }
+        if !self.prepared && (stop || result.is_err()) {
+            workspace::failed_creation(c.path, &self.claim.workspace)?;
         }
         if let Some(outcome) = self.jobs.outcome.take() {
             (result, stop) = outcome;

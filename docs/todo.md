@@ -9,8 +9,9 @@ human review. A human moves the ticket to `Merging` to start the land loop.
 hooks and ACP commands, including changes loaded while it runs. Agents can
 spend provider credit and use the permissions of their harness and available
 tools. The supplied workflow instructs them to push branches, respond to PR
-reviews, and merge after human approval. A linked worktree shares Git refs
-and credentials. It provides no filesystem sandbox.
+reviews, and merge after human approval. The supplied cleanup hook closes open PRs for the workspace branch.
+Terminal state cleanup deletes the registered workspace, including ignored
+files and unpublished commits. Keep other work outside these directories.
 
 ## Try it
 
@@ -48,7 +49,7 @@ Every run prepares its checkout and installs the skills automatically.
 
 For a disposable test without a provider, run
 `make -j4 backmux-test && python3 tests/todo.py` from the Backmux checkout.
-The test ACP harness uses the real tracker in linked Git worktrees and
+The test ACP harness uses the real tracker in disposable workspaces and
 simulates the GitHub side of the workflow.
 
 ## How a ticket moves
@@ -115,7 +116,8 @@ Backmux adapts [OpenAI Symphony](../third_party/symphony/README.md) under
 Apache-2.0. The full upstream prompt is in
 [elixir/WORKFLOW.md](../third_party/symphony/elixir/WORKFLOW.md). The generated
 file substitutes the tracker, skill paths and ACP launch bindings. Backmux
-creates a linked Git worktree in place of cloning the Symphony Elixir project.
+creates a ticket directory. The supplied hook shallow-clones the project origin
+(or the local project when it has no origin) and initializes its submodules.
 The supplied `acp.codex_config` sets GPT-5.5, xhigh effort, inherited environment,
 approval policy `never`, workspace-write and network access through the Codex ACP
 adapter. Other harnesses use their own settings. The supervisor
@@ -149,19 +151,20 @@ the last valid settings for active work and new claims.
   stall timeout disables inactivity detection. A broker permission request
   requiring operator input blocks redispatch for the current supervisor.
 - `workspace.root` accepts absolute paths, paths relative to the workflow,
-  `~/...` or a single `$VARIABLE`. The default is private project storage.
-  Choose a directory owned by your account with mode 0700. Each ticket keeps
+  `~/...` or a single `$VARIABLE`. The supplied root is `~/code/symphony-workspaces`.
+  Without a configured root, Backmux uses `symphony_workspaces` under the
+  system temporary directory. Use a separate root per project to avoid
+  collisions between identical ticket numbers. The root must belong to
+  your account and disallow group and other writes. Each ticket keeps
   its own `BM-<id>` checkout across sessions. A project lock prevents competing
   supervisors. Restart stops any recorded orphan executions, marks attempts
   interrupted and reconciles active tickets with the tracker.
 - `hooks.after_create` runs once at creation. `before_run` runs before ACP
-  starts. Failure prevents launch. A retry moves a partially initialized
-  worktree aside and starts fresh. `after_run` and `before_remove` are best
+  starts. Failure prevents launch. A failed creation removes the partial workspace. `after_run` and `before_remove` are best
   effort. Each hook runs as a Backmux job in the checkout. Default
   `hooks.timeout_ms` is 60000.
 - The supervisor checks terminal workspaces at startup and during operation.
-  It checks checkout identity, Git history, ignored files and local edits
-  before ordinary worktree removal. Inspect `workspaces[].detail` for
+  It verifies the directory identity before and after the cleanup hook. Inspect `workspaces[].detail` for
   retained work. Nonterminal states such as Human Review keep the checkout.
 
 ### Tracker and activity records

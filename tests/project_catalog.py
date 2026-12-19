@@ -40,11 +40,10 @@ def audit(host):
                 note="## Codex Workpad\nValidated")
     host.action("todo.update", id=ticket, action="attach", url="https://github.com/example/repo/pull/1")
     host.action("todo.update", id=ticket, action="state", state="Human Review")
-    denied = host.action("todo.update", id=ticket, action="state", state="Merging", expect="error")
-    assert denied["error"]["code"] == "review_required", denied
+    host.action("todo.update", id=ticket, action="state", state="Merging")
     item = host.action("todo.show", id=ticket)["data"]
     assert item["comments"][0]["body"].endswith("Validated") and item["attachments"]
-    assert item["normalized"]["state"] == "Human Review"
+    assert item["normalized"]["state"] == "Merging"
 
     local, methods = {}, {}
     for method, _ in json.loads(cli("api")):

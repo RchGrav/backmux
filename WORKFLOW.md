@@ -16,7 +16,24 @@ tracker:
     - Done
 polling:
   interval_ms: 5000
-
+workspace:
+  root: ~/code/symphony-workspaces
+hooks:
+  after_create: |
+    set -e
+    source_repo=$(git -C "$BACKMUX_PROJECT_ROOT" remote get-url origin 2>/dev/null || printf '%s' "$BACKMUX_PROJECT_ROOT")
+    git clone --depth 1 -- "$source_repo" .
+    if test -f .gitmodules; then
+      git submodule update --init --recursive
+    fi
+  before_remove: |
+    branch=$(git branch --show-current) || exit 0
+    if test -n "$branch" && command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+      gh pr list --head "$branch" --state open --json number --jq '.[].number' |
+      while read -r pr; do
+        gh pr close "$pr" --comment "Closing because the tracker issue for branch $branch entered a terminal state without merge."
+      done
+    fi
 agent:
   max_concurrent_agents: 10
   max_turns: 20

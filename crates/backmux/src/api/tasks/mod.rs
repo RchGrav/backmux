@@ -31,6 +31,9 @@ impl Runner<'_> {
             .clone()
             .or_else(|| std::env::current_dir().ok())
             .ok_or_else(invalid)?;
+        if let Some(journal)=issues::todo::workspace::journal(&self.config.store_dir.join("tasks"), &cwd){
+            return Ok(journal);
+        }
         let project = Project::resolve(&cwd).ok_or_else(invalid)?;
         Ok(self
             .config

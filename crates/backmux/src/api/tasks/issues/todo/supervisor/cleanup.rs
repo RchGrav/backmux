@@ -1,10 +1,9 @@
-//! Retire only registered terminal workspaces. Git's ordinary worktree check
-//! misses ignored files and detached commits, so verify both separately.
+//! Remove registered workspaces after a terminal transition.
 use super::*;
-use std::{collections::BTreeMap, fs, process::Command};
 
 pub(in super::super) fn lifecycle(
     cfg: &Config,
+    root: &Path,
     db: &Path,
     path: &Path,
     id: i64,
@@ -27,8 +26,8 @@ pub(in super::super) fn lifecycle(
             &mut host,
             "process.launch",
             json!({
-                "mode":"job","argv":["/bin/sh","-c",script],"cwd":path,
-                "env":{"BACKMUX_TODO_ID":id.to_string(),"BACKMUX_TODO_ROLE":"workspace"}
+                "mode":"job","argv":["/bin/sh","-lc",script],"cwd":path,
+                "env":{"BACKMUX_PROJECT_ROOT":root,"BACKMUX_TODO_ID":id.to_string(),"BACKMUX_TODO_ROLE":"workspace"}
             }),
         )?;
         let execution = &data["execution"];
@@ -66,75 +65,6 @@ pub(in super::super) fn lifecycle(
         .map_err(failure)?;
     result
 }
-fn git(path: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(path)
-        .args(["-c", "core.hooksPath=/dev/null"])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    cmd
-}
-fn clean(c: &Context, path: &Path) -> bool {
-    let out = |args: &[&str]| {
-        git(path)
-            .args(args)
-            .output()
-            .ok()
-            .filter(|r| r.status.success())
-            .map(|r| r.stdout)
-    };
-    let Some(head) = out(&["rev-parse", "HEAD"]) else {
-        return false;
-    };
-    let Ok(head) = std::str::from_utf8(&head) else {
-        return false;
-    };
-    if !git(&c.project.root)
-        .args(["merge-base", "--is-ancestor", head.trim(), "HEAD"])
-        .output()
-        .is_ok_and(|r| r.status.success())
-        || out(&["diff", "--quiet", "HEAD", "--"]).is_none()
-    {
-        return false;
-    }
-    // No exclusion flags. This includes ignored build artifacts and private files.
-    let Some(extra) = out(&["ls-files", "--others", "-z"]) else {
-        return false;
-    };
-    let mut allowed = BTreeMap::new();
-    for root in c.skills["roots"].as_array().unwrap() {
-        for skill in c.skills["skills"].as_array().unwrap() {
-            for (file, content) in skills::files(skill) {
-                let rel = format!(
-                    "{}/{}/{}",
-                    root.as_str().unwrap(),
-                    skill["name"].as_str().unwrap(),
-                    file
-                );
-                allowed.insert(rel, content);
-            }
-        }
-    }
-    for raw in extra.split(|b| *b == 0).filter(|b| !b.is_empty()) {
-        let Ok(rel) = std::str::from_utf8(raw) else {
-            return false;
-        };
-        let Some(expected) = allowed.get(rel) else {
-            return false;
-        };
-        let file = path.join(rel);
-        if !file
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() == expected.len() as u64)
-            || !fs::read(file).is_ok_and(|b| b == expected.as_bytes())
-        {
-            return false;
-        }
-    }
-    true
-}
 pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<()> {
     let paths = {
         let j = open(c.path, false)?;
@@ -170,7 +100,7 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
             workspace::mark(c.path, &path, "removed", None)?;
             continue;
         }
-        let same = || workspace::validate(c.project, &path).is_ok_and(|v| v == identity);
+        let same = || workspace::validate(c.path, &path).is_ok_and(|v| v == identity);
         if !same() {
             workspace::mark(
                 c.path,
@@ -190,6 +120,7 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
         if let Some(script) = &flow.hooks.before_remove {
             if lifecycle(
                 cfg,
+                &c.project.root,
                 c.path,
                 &path,
                 id,
@@ -202,23 +133,10 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
                 eprintln!("backmux todo · BM-{id} before_remove failed. Checking checkout safety.");
             }
         }
-        let still_terminal =
-            same() && clean(c, &path) && open(c.path, false)?.summary(id)?["state"] == state;
-        if still_terminal
-            && git(&c.project.root)
-                .args(["worktree", "remove"])
-                .arg(&path)
-                .output()
-                .is_ok_and(|r| r.status.success())
-        {
-            workspace::mark(c.path, &path, "removed", None)?;
-        } else {
-            workspace::mark(
-                c.path,
-                &path,
-                "retained",
-                Some("Inspect local changes, ignored files or unmerged history."),
-            )?;
+        if same() && open(c.path, false)?.summary(id)?["state"] == state {
+            workspace::remove(c.path, &path, &identity)?;
+        } else if same() {
+            workspace::mark(c.path, &path, "active", None)?;
         }
     }
     Ok(())

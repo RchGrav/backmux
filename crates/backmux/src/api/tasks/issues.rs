@@ -1,7 +1,7 @@
 //! Project issues outlive task selections. Journal's exclusive lock covers
 //! the state check, revision check, transition and append in one transaction.
 mod read;
-mod todo;
+pub(super) mod todo;
 mod transition;
 
 use super::{store::now, Journal, Reply, Runner};

@@ -187,17 +187,21 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
     let created = workspace::prepare(&project, &workspace, path, id, rev)?;
     if created {
         if let Some(script) = &flow.hooks.after_create {
-            supervisor::lifecycle(
+            if let Err(e) = supervisor::lifecycle(
                 r.config,
+                &project.root,
                 path,
                 &workspace,
                 id,
                 "after_create",
                 script,
                 flow.hooks.timeout_ms,
-            )?;
+            ) {
+                workspace::failed_creation(path, &workspace)?;
+                return Err(e);
+            }
         }
-        workspace::validate(&project, &workspace)?;
+        workspace::validate(path, &workspace)?;
         workspace::mark(path, &workspace, "active", None)?;
     }
     deploy(&workspace, &plan)?;

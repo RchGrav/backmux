@@ -7,7 +7,7 @@ mod supervisor;
 mod tickets;
 mod tracker;
 mod workflow;
-mod workspace;
+pub(in crate::api::tasks) mod workspace;
 use super::{failure, invalid, now, Journal, Reply, Runner, SCHEMA};
 use crate::{project::Project, vault::mask::mask_json_value};
 use rusqlite::{params, OptionalExtension};

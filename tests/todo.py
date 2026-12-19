@@ -94,7 +94,7 @@ def test():
     receipt = api("request.read", id=deploy_id)["result"]
     assert receipt["data"]["workspace"] == deployed["workspace"]
     checkout = Path(deployed["workspace"])
-    assert checkout != Path.cwd() and not Path(".agents").exists()
+    assert (checkout / ".git").is_dir() and checkout != Path.cwd() and not Path(".agents").exists()
     for skill in bundle["skills"]:
         source = root / "third_party/symphony/.codex/skills" / skill["source"] / "SKILL.md"
         assert source.is_file() and skill["content"] != source.read_text()
@@ -349,17 +349,17 @@ extra_setting: yes
 
 def cleanup():
     clean_id = ticket("Remove clean checkout")
-    changed_id = ticket("Keep ignored files")
-    commit_id = ticket("Keep detached work")
+    changed_id = ticket("Remove ignored files")
+    commit_id = ticket("Remove unpublished commits")
     Path("WORKFLOW.md").write_text("""---
 tracker: {kind: backmux}
 hooks:
   before_remove: exit 6
-  after_create: test -d .
+  after_create: git init -q
 ---
 Check {{ issue.identifier }}""")
     for iid in (clean_id, changed_id, commit_id):
-        first = api("todo.deploy", id=iid, hooks=True)
+        first = api("todo.deploy", id=iid)
         path = Path(first["workspace"])
         if iid == clean_id:
             clean_path = path
@@ -372,11 +372,10 @@ Check {{ issue.identifier }}""")
                             "commit", "-qm", "private", "--allow-empty"], check=True)
         state(iid, "Done")
     assert run_until(command=fake)["attempts"] == 0
-    assert not clean_path.exists() and preserved.read_text() == "preserve a local edit"
-    assert detached.exists()
+    assert not clean_path.exists() and not preserved.exists() and not detached.exists()
     snap = api("todo.status")
     by_id = {r["id"]: r for r in snap["workspaces"]}
-    assert by_id[changed_id]["status"] == by_id[commit_id]["status"] == "retained"
+    assert by_id[changed_id]["status"] == by_id[commit_id]["status"] == "removed"
     assert by_id[clean_id]["status"] == "removed"
     assert [r["status"] for r in snap["lifecycle"] if r["phase"] == "before_remove"] == ["failed"] * 3
     print("Startup cleanup, failed pre-removal hook, ignored files and unmerged history passed")
@@ -465,9 +464,8 @@ Check {{ issue.identifier }}""")
     first, second = api("todo.runs", id=issue)["runs"]
     assert first["execution"] is None and second["execution"]
     assert [r["steps"][0]["status"] for r in (first, second)] == ["failed", "ok"]
-    retained, = [r for r in api("todo.status")["workspaces"] if r["status"] == "retained"]
-    assert (Path(retained["path"]) / "partial").read_text() == "evidence\n"
-    print("Failed after_create preserves evidence and retries in a fresh worktree")
+    assert not (Path(second["workspace"]) / "partial").exists()
+    print("Failed after_create removes partial files and retries in a fresh workspace")
 
 
 def recovery():
@@ -500,5 +498,6 @@ with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
         project = Path(home) / case.__name__
         project.mkdir()
         os.chdir(project)
+        os.environ["TMPDIR"]=str(project)
         project_setup()
         case()

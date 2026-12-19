@@ -108,7 +108,7 @@ impl Live {
     }
     fn agent(&mut self, c: &Context, wake: &Notification) -> Result<()> {
         self.check(c)?;
-        workspace::validate(c.project, &self.claim.workspace)?;
+        workspace::validate(c.path, &self.claim.workspace)?;
         skills::deploy(&self.claim.workspace, &c.skills)?;
         let plan = serde_json::from_value(self.claim.plan.clone()).map_err(error)?;
         let receipt = json!(self.host.launch_session(plan, true)?);

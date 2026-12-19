@@ -30,12 +30,33 @@ def generate():
     if set(skills) != {"commit", "debug", "land", "linear", "pull", "push", "release"}:
         raise ValueError("The upstream skill set changed. Review the mapping.")
     # Keep the upstream prompt body intact apart from literal adapter names.
-    # The host creates a linked Git worktree in place of Symphony's Elixir
-    # checkout hooks. The ACP harness owns the model and sandbox settings.
     header, body = original[4:].split("\n---\n", 1)
     header = header.replace(cut(header, "  kind: linear", "  required_labels:"), "  kind: backmux\n")
-    header = header.replace(cut(header, "workspace:", "\nagent:"), "")
-    header = header.replace(cut(header, "codex:"), "acp:\n  harness: codex-acp")
+    header = header.replace(cut(header, "hooks:", "\nagent:"), """hooks:
+  after_create: |
+    set -e
+    source_repo=$(git -C "$BACKMUX_PROJECT_ROOT" remote get-url origin 2>/dev/null || printf '%s' "$BACKMUX_PROJECT_ROOT")
+    git clone --depth 1 -- "$source_repo" .
+    if test -f .gitmodules; then
+      git submodule update --init --recursive
+    fi
+  before_remove: |
+    branch=$(git branch --show-current) || exit 0
+    if test -n "$branch" && command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+      gh pr list --head "$branch" --state open --json number --jq '.[].number' |
+      while read -r pr; do
+        gh pr close "$pr" --comment "Closing because the tracker issue for branch $branch entered a terminal state without merge."
+      done
+    fi""")
+    header = header.replace(cut(header, "codex:"), """acp:
+  harness: codex-acp
+  codex_config:
+    shell_environment_policy: {inherit: all}
+    model: gpt-5.5
+    model_reasoning_effort: xhigh
+    approval_policy: never
+    sandbox_mode: workspace-write
+    sandbox_workspace_write: {network_access: true}""")
     for old, new in [
         ("a Linear ticket", "a Backmux ticket"),
         ("Linear", "Backmux"),
