@@ -91,8 +91,8 @@ pub fn cli(args: &[String]) -> Result<i32> {
         parse(args)?
     };
     let output = Host::local_client(store).call(&request.method, request.params)?;
-    if command == "issue" {
-        for line in super::issues::lines(&output) {
+    if matches!(command.as_str(), "issue" | "todo") {
+        for line in super::todo::lines(&output) {
             if output["status"] == "ok" {
                 println!("{line}");
             } else {
@@ -125,6 +125,7 @@ pub(crate) struct Request {
 pub(crate) fn parse(args: &[String]) -> Result<Request> {
     let command = args.first().ok_or("Provide a command.")?;
     let (method, params) = match command.as_str() {
+        "todo" => return super::todo::parse(&args[1..]),
         "issue" => return super::issues::parse(&args[1..]),
         "provider" => match args.get(1).map(String::as_str) {
             Some("add") => {

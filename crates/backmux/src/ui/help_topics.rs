@@ -144,6 +144,15 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         related: "/models, /vault, /agent, /help cli provider",
     },
     InterfaceTopic {
+        name: "todo",
+        summary: "Review project work and supervise ACP agents.",
+        usage: "/todo [<action> [<args>...]]",
+        details: &["/todo                  Show priorities and recent progress.",
+                   "/todo preview 3        Inspect the prompt for issue 3.",
+                   "/todo runs 3           Review attempts and evidence."],
+        related: "/issue, /help cli todo",
+    },
+    InterfaceTopic {
         name: "issue",
         summary: "Track project issues.",
         usage: "/issue [<action> [<args>...]]",

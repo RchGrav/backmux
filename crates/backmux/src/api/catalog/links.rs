@@ -24,6 +24,11 @@ impl Config {
         match name {
             "request.submit" => link("request.read", "request", json!({"id":"request.id"})),
             "request.read" => link("wait", "execution", json!({"target":"data.result.data.execution"})),
+            "todo.create" | "todo.update" | "todo.list" | "todo.status" => {
+                let id = if matches!(name, "todo.list" | "todo.status") { "data.issues[].id" } else { "data.issue.id" };
+                link("todo.show", "project", json!({"id":id}));
+                link("todo.runs", "project", json!({"id":id}));
+            }
             "issue.create" | "issue.update" | "issue.list" => {
                 let id = if name == "issue.list" { "data.issues[].id" } else { "data.issue.id" };
                 link("issue.show", "project", json!({"id":id}));

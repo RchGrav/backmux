@@ -1,0 +1,262 @@
+//! One project journal for manual issue work and supervised ACP attempts.
+mod queue;
+mod skills;
+mod supervisor;
+mod workflow;
+mod workspace;
+use super::{failure, invalid, now, Journal, Reply, Runner, SCHEMA};
+use crate::{project::Project, vault::mask::mask_json_value};
+use rusqlite::{params, OptionalExtension};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+type Result<T> = std::result::Result<T, Reply>;
+
+const TABLES: &str = "
+CREATE TABLE IF NOT EXISTS todo_control(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), owner TEXT, stop INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS todo_runs(
+ run INTEGER PRIMARY KEY, issue INTEGER NOT NULL REFERENCES issues(id), revision INTEGER NOT NULL,
+ owner TEXT NOT NULL, role TEXT NOT NULL, agent TEXT NOT NULL, attempt INTEGER NOT NULL,
+ status TEXT NOT NULL, started_ms INTEGER NOT NULL, finished_ms INTEGER, due_ms INTEGER,
+ workspace TEXT, execution TEXT, session TEXT, output TEXT, prompt TEXT,
+ task TEXT REFERENCES tasks(id));
+CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
+
+fn open(path: &Path, create: bool) -> Result<Journal> {
+    let j = Journal::open(path, create)?;
+    j.db.execute_batch(SCHEMA).map_err(failure)?;
+    j.db.execute_batch(TABLES).map_err(failure)?;
+    Ok(j)
+}
+fn project(r: &Runner<'_>) -> Result<Project> {
+    r.config
+        .caller
+        .cwd
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .and_then(|p| Project::resolve(&p))
+        .ok_or_else(|| invalid("Cannot identify this project."))
+}
+fn lock_path(db: &Path) -> PathBuf {
+    db.with_extension("supervisor")
+}
+fn lock(db: &Path) -> Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(lock_path(db))
+        .map_err(|_| invalid("Cannot open the supervisor lock."))?;
+    f.try_lock()
+        .map_err(|_| Reply::fail("todo_busy", "Another supervisor owns this project.", "todo"))?;
+    Ok(f)
+}
+impl Runner<'_> {
+    pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
+        let action = name.strip_prefix("todo.").unwrap_or_default();
+        if matches!(action, "create" | "update" | "list" | "show") {
+            return self.issue(&format!("issue.{action}"), x);
+        }
+        let path = self.task_path()?;
+        let mut data = match action {
+            "skills" => skills::plan(self, x)?,
+            "status" => open(&path, false)?.dashboard(x, &path)?,
+            "runs" => open(&path, false)?.runs(x)?,
+            "preview" => {
+                let p = project(self)?;
+                let flow = workflow::load(&p.root, x)?;
+                let j = open(&path, false)?;
+                let role = x["role"].as_str().unwrap_or("implementation");
+                let id = x["id"].as_i64().unwrap();
+                flow.render(&j, id, role, x["attempt"].as_i64().unwrap_or(0))?
+            }
+            "deploy" | "run" | "stop" | "retry" => {
+                let actor = self.participant()?;
+                if !self.issue_reviewer(&actor) {
+                    return Err(Reply::fail(
+                        "review_required",
+                        "Only a local user can control the supervisor.",
+                        name,
+                    ));
+                }
+                if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                    return Err(Reply::fail(
+                        "cancelled",
+                        "Supervisor action cancelled.",
+                        name,
+                    ));
+                }
+                if action == "deploy" {
+                    skills::prepare(self, &path, x)?
+                } else if action == "run" {
+                    supervisor::run(self, &path, &project(self)?, &actor, x)?
+                } else {
+                    let j = open(&path, true)?;
+                    j.transaction(|| {
+                        if action == "stop" {
+                            let changed =
+                                j.db.execute(
+                                    "UPDATE todo_control SET stop=1 WHERE owner IS NOT NULL",
+                                    [],
+                                )
+                                .map_err(failure)?;
+                            if changed == 0 {
+                                return Err(invalid("No supervisor is running."));
+                            }
+                            Ok(json!({"stop_requested":true}))
+                        } else {
+                            j.retry(x["id"].as_i64().unwrap(), &actor)
+                        }
+                    })?
+                }
+            }
+            _ => return Err(invalid("Unknown todo operation.")),
+        };
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut data, mask);
+        }
+        Ok(Reply::ok(data))
+    }
+}
+
+fn page(mut rows: Vec<Value>, x: &Value, key: &str, field: &str) -> Value {
+    let limit = x["limit"].as_u64().unwrap_or(25) as usize;
+    let more = rows.len() > limit;
+    rows.truncate(limit);
+    let next = more.then(|| rows.last().unwrap()[key].clone());
+    json!({(field):rows,"next":next})
+}
+
+impl Journal {
+    fn runs(&self, x: &Value) -> Result<Value> {
+        let mut stmt=self.db.prepare("SELECT run,issue,revision,owner,role,agent,attempt,status,started_ms,finished_ms,due_ms,workspace,execution,session,output,prompt,task FROM todo_runs WHERE run>?1 AND (?2 IS NULL OR issue=?2) ORDER BY run LIMIT ?3").map_err(failure)?;
+        let rows = stmt
+            .query_map(
+                params![
+                    x["after"].as_i64().unwrap_or(0),
+                    x["id"].as_i64(),
+                    x["limit"].as_i64().unwrap_or(25) + 1
+                ],
+                |row| {
+                    let mut obj = Value::Object(Default::default());
+                    for (idx, key) in [
+                        "run",
+                        "id",
+                        "revision",
+                        "supervisor",
+                        "role",
+                        "agent",
+                        "attempt",
+                        "status",
+                        "started_ms",
+                        "finished_ms",
+                        "due_ms",
+                        "workspace",
+                        "execution",
+                        "session",
+                        "output",
+                        "prompt",
+                        "task",
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        obj[*key] = match row.get_ref(idx)? {
+                            rusqlite::types::ValueRef::Integer(i) => json!(i),
+                            rusqlite::types::ValueRef::Text(_) if *key == "execution" => {
+                                serde_json::from_str(&row.get::<_, String>(idx)?)
+                                    .map_err(|_| rusqlite::Error::InvalidQuery)?
+                            }
+                            _ => json!(row.get::<_, Option<String>>(idx)?),
+                        };
+                    }
+                    Ok(obj)
+                },
+            )
+            .map_err(failure)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(failure)?;
+        Ok(page(rows, x, "run", "runs"))
+    }
+    fn dashboard(&self, x: &Value, path: &Path) -> Result<Value> {
+        let since = x["since_ms"].as_i64().unwrap_or_else(|| now() - 86_400_000);
+        let mut counts = json!({});
+        let mut stmt = self
+            .db
+            .prepare("SELECT state,count(*) FROM issues GROUP BY state")
+            .map_err(failure)?;
+        for row in stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+            .map_err(failure)?
+        {
+            let (key, count) = row.map_err(failure)?;
+            counts[key] = json!(count);
+        }
+        let mut q=self.db.prepare("SELECT id FROM issues WHERE state NOT IN ('closed','duplicate','wont-fix')
+ ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id LIMIT ?1 OFFSET ?2").map_err(failure)?;
+        let after = x["after"].as_i64().unwrap_or(0);
+        let limit = x["limit"].as_i64().unwrap_or(25);
+        let mut work = vec![];
+        for row in q
+            .query_map(params![limit + 1, after], |r| r.get::<_, i64>(0))
+            .map_err(failure)?
+        {
+            let id = row.map_err(failure)?;
+            let mut item = self.summary(id)?;
+            let last = self.last(id, item["revision"].as_i64().unwrap())?;
+            let blocked = self.blocked(id)?;
+            let next = match item["state"].as_str().unwrap() {
+                "proposed" => "decide",
+                "verified" => "resolve",
+                "deferred" => "deferred",
+                "approved" | "in-progress" if blocked => "blocked",
+                "approved" => "ready",
+                "in-progress" if last["due_ms"] == 0 => "queued",
+                "in-progress" => last["status"].as_str().unwrap_or("manual"),
+                "investigated" | "revision-requested" => "propose",
+                _ => "investigate",
+            };
+            item["next_action"] = json!(next);
+            item["last_run"] = last;
+            item["blocked"] = json!(blocked);
+            work.push(item);
+        }
+        let more = work.len() > limit as usize;
+        work.truncate(limit as usize);
+        let mut q=self.db.prepare("SELECT issue,seq,action,substr(note,1,512),datetime(time_ms/1000,'unixepoch'),time_ms,state FROM issue_events WHERE time_ms>=?1 ORDER BY seq DESC LIMIT 20").map_err(failure)?;
+        let changes=q.query_map([since],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"seq":r.get::<_,i64>(1)?,"action":r.get::<_,String>(2)?,"note":r.get::<_,String>(3)?,"time_utc":r.get::<_,String>(4)?,"time_ms":r.get::<_,i64>(5)?,"state":r.get::<_,String>(6)?}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        let n: i64 = self
+            .db
+            .query_row(
+                "SELECT count(*) FROM issue_events WHERE time_ms>=?1",
+                [since],
+                |r| r.get(0),
+            )
+            .map_err(failure)?;
+        let owner: Option<String> = self
+            .db
+            .query_row("SELECT owner FROM todo_control", [], |r| r.get(0))
+            .optional()
+            .map_err(failure)?
+            .flatten();
+        let running: i64 = self
+            .db
+            .query_row(
+                "SELECT count(*) FROM todo_runs WHERE status='running'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(failure)?;
+        let active = owner.is_some() && lock_path(path).exists() && lock(path).is_err();
+        Ok(
+            json!({"counts":counts,"issues":work,"next":more.then_some(after.saturating_add(limit)),
+ "since_ms":since,"changes":changes,"change_count":n,
+ "supervisor":{"active":active,"id":owner,"running":running,"recovery_needed":!active&&running>0}}),
+        )
+    }
+}

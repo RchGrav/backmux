@@ -49,12 +49,17 @@ impl Journal {
 
     // Follow duplicate links when testing a prerequisite. A duplicate may
     // have been closed while its canonical issue still needs work.
-    fn unblocked(&self, id: i64) -> Result<(), Reply> {
+    pub(super) fn blocked(&self, id: i64) -> Result<bool, Reply> {
         let blocked=self.db.query_row("WITH RECURSIVE deps(id) AS (
             SELECT requires FROM issue_dependencies WHERE issue=?1
             UNION SELECT duplicate_of FROM issues i JOIN deps ON i.id=deps.id WHERE duplicate_of IS NOT NULL
         ) SELECT EXISTS(SELECT 1 FROM issues i JOIN deps ON i.id=deps.id WHERE state NOT IN ('closed','wont-fix','duplicate'))",
             [id],|r|r.get::<_,bool>(0)).map_err(failure)?;
+        Ok(blocked)
+    }
+
+    fn unblocked(&self, id: i64) -> Result<(), Reply> {
+        let blocked = self.blocked(id)?;
         if blocked {
             return Err(invalid("Resolve open dependencies first."));
         }

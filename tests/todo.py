@@ -1,0 +1,151 @@
+"""Run a local ACP implementation and review in a disposable Git repository."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import select
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+binary = Path(os.environ.get("BACKMUX_TEST_BIN", root / "backmux-test")).resolve()
+fake = [sys.executable, str(root / "tests/fake_acp_agent.py")]
+
+
+def cli(*args, ok=True):
+    r = subprocess.run([binary, *args], text=True, capture_output=True, timeout=40)
+    assert (r.returncode == 0) == ok, (args, r.returncode, r.stdout[:600], r.stderr[:600])
+    return r.stdout
+
+
+def api(name, **args):
+    result = json.loads(cli("api", name, json.dumps(args)))
+    assert result["status"] == "ok", result
+    return result["data"]
+
+
+def approve(title):
+    issue = api("todo.create", title=title)["issue"]["id"]
+    cli("todo", "investigate", str(issue), "A repeatable example")
+    cli("todo", "propose", str(issue), "Preserve the complete request")
+    cli("todo", "approve", str(issue), "1")
+    return issue
+
+
+def test():
+    subprocess.run(["git", "init", "-q"], check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "initial", "--allow-empty"], check=True)
+    assert api("todo.status")["issues"] == []
+    a = approve("Reproduce the problem")
+    b = approve("Check the fix")
+    cli("todo", "block", str(b), str(a))
+    assert api("issue.show", id=b)["blocked_by"] == [a]
+    rows = api("todo.status")["issues"]
+    assert [r["next_action"] for r in rows] == ["ready", "blocked"], rows
+    assert "Reproduce" in cli("todo")
+    prompt = api("todo.preview", id=a)["prompt"]
+    assert "Preserve the complete request" in prompt and "## Codex Workpad" in prompt
+    assert "linear_graphql" not in prompt and "Follow-up context" not in prompt
+    assert "Follow-up context" in api("todo.preview", id=a, attempt=1)["prompt"]
+    assert api("script.run", source="todo.status()['issues'][0]['id']")["value"] == a
+    rid = api("request.id")["id"]
+    request = dict(id=rid, method="todo.create", arguments={"title": "Finding"})
+    script = dict(source='request.submit(id=inputs["id"])', inputs={"id": rid},
+                  requests=[request], allow=["request.submit"])
+    assert api("script.run", **script)["value"]["issue"]["title"] == "Finding"
+    cli("api", "script.run", json.dumps(script), ok=False)
+    assert api("request.read", id=rid)["result"]["data"]["issue"]["id"] == 3
+    bundle = api("todo.skills", skills_dir=".example/skills")
+    assert bundle["roots"] == [".agents/skills", ".claude/skills", ".example/skills"]
+    assert len(bundle["skills"]) == 7
+    assert api("script.run", source="len(todo.skills()['skills'])")["value"] == 7
+    assert "backmux-todo/SKILL.md" in cli("todo", "skills")
+    cli("todo", "deploy", str(b), ok=False)
+    cli("todo", "deploy", str(a), "--skills-dir", "../escape/skills", ok=False)
+    cli("todo", "deploy", str(a), "--skills-dir", ".git/skills", ok=False)
+    deployed = api("todo.deploy", id=a, skills_dir=".example/skills")
+    checkout = Path(deployed["workspace"])
+    assert checkout != Path.cwd() and not Path(".agents").exists()
+    for skill in bundle["skills"]:
+        source = root / "third_party/symphony/.codex/skills" / skill["source"] / "SKILL.md"
+        assert source.is_file() and skill["content"] != source.read_text()
+        assert "OpenAI Symphony" in skill["content"]
+        assert "linear_graphql" not in skill["content"] and "mix pr_body" not in skill["content"]
+        for prefix in bundle["roots"]:
+            target = checkout / prefix / skill["name"]
+            assert (target / "SKILL.md").read_text() == skill["content"]
+            assert (target / "NOTICE").is_file() and (target / "LICENSE").is_file()
+    assert (checkout / ".agents/skills/backmux-land/land_watch.py").is_file()
+    assert not subprocess.check_output(["git", "-C", checkout, "status", "--porcelain"])
+    local = checkout / ".agents/skills/backmux-todo/SKILL.md"
+    original = local.read_text()
+    local.write_text("user changes")
+    cli("todo", "deploy", str(a), ok=False)
+    assert local.read_text() == "user changes"
+    local.write_text(original)
+    (checkout / ".other").symlink_to(Path.cwd())
+    cli("todo", "deploy", str(a), "--skills-dir", ".other/skills", ok=False)
+    assert not Path("skills").exists()
+    (checkout / ".other").unlink()
+    log = Path.cwd() / "discovery.jsonl"
+    adapter = fake + ["--skills-log", str(log)]
+    print("Monty bundle, deployment, collision and symlink checks passed", flush=True)
+    print("Tracker, approval, dependencies, preview and Monty passed", flush=True)
+    run = api("todo.run", all=True, command=adapter, review_command=adapter, jobs=2, max_attempts=1)
+    runs = api("todo.runs")["runs"]
+    print(run, [(r["role"], r["status"], r["output"][:180]) for r in runs], flush=True)
+    assert run["handoff"] == 1 and run["attempts"] == 2
+    sessions = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(sessions) == 2
+    for session in sessions:
+        assert session["cwd"] == str(checkout), session["cwd"]
+        assert len(session["skills"]) == 21
+    impl, review = runs
+    assert impl["role"] == "implementation" and review["role"] == "review"
+    assert impl["workspace"] == review["workspace"] != os.getcwd()
+    assert impl["execution"]["process"] != review["execution"]["process"]
+    assert impl["session"] and review["session"] and impl["task"] == review["task"]
+    assert api("todo.show", id=a)["issue"]["state"] == "in-progress"
+    assert api("todo.show", id=b)["issue"]["state"] == "approved"
+    assert api("todo.run", all=True, command=fake)["attempts"] == 0
+    assert api("todo.runs", limit=1)["next"] == 1
+    cli("todo", "retry", str(a))
+    Path("WORKFLOW.md").write_text("Check {{ issue.title }} in a slow turn.")
+    run = api("todo.run", id=a, command=fake, timeout_ms=250, max_attempts=1)
+    assert run["failed"] == 1, run
+    assert "deadline" in api("todo.runs", id=a)["runs"][-1]["output"]
+    assert api("todo.status")["issues"][0]["next_action"] == "failed"
+    cli("todo", "retry", str(a))
+    assert api("todo.status")["issues"][0]["next_action"] == "queued"
+    cli("todo", "retry", str(a), ok=False)
+    fifo = Path.cwd() / "turn"
+    os.mkfifo(fifo)
+    with os.fdopen(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), "rb") as marker:
+        proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(
+            all=True, command=fake + ["--log", str(fifo)], watch=True))],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            assert select.select([marker], [], [], 10)[0], "watch did not start a turn"
+            assert api("todo.status")["supervisor"]["active"]
+            cli("todo", "run", "--all", "--command", json.dumps(fake), ok=False)
+            assert api("todo.stop")["stop_requested"]
+            out, err = proc.communicate(timeout=10)
+            assert not proc.returncode and json.loads(out)["data"]["stopped"] == 1, (out, err)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    assert not api("todo.status")["supervisor"]["active"]
+    Path("WORKFLOW.md").write_text("{{ issue.unknown }}")
+    cli("todo", "preview", str(a), ok=False)
+    print("ACP implementation, independent review, timeout and strict workflow passed")
+
+
+with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
+    os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
+                      XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
+    project = Path(home) / "project"
+    project.mkdir()
+    os.chdir(project)
+    test()

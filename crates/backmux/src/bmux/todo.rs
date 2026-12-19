@@ -1,0 +1,157 @@
+//! Human views of the same project operations exposed to JSON clients.
+use super::{issues, operations::Request, providers::Result};
+use crate::agent_text::sanitize_agent_text;
+use serde_json::{json, Value};
+
+pub(super) fn parse(args: &[String]) -> Result<Request> {
+    let mut words = args.iter().map(String::as_str);
+    let op = words.next().unwrap_or("status");
+    let mut params = json!({});
+    let number = |s: &str| {
+        s.parse::<i64>()
+            .map(Value::from)
+            .map_err(|_| format!("Expected a number, got {s}."))
+    };
+    match op {
+        "skills" | "deploy" | "run" | "preview" | "status" | "runs" | "stop" | "retry" => {
+            while let Some(k) = words.next() {
+                let key = if let Some(opt) = k.strip_prefix("--") {
+                    opt.replace('-', "_")
+                } else {
+                    "id".into()
+                };
+                if params.get(&key).is_some() {
+                    return Err(format!("Specify {key} only once."));
+                }
+                let value = if k == "--all" || k == "--watch" {
+                    json!(true)
+                } else if k.starts_with("--") {
+                    let v = words
+                        .next()
+                        .ok_or_else(|| format!("Provide a value for {k}."))?;
+                    match key.as_str() {
+                        "reviewer" | "harness" | "skills_dir" | "workflow" | "role" => json!(v),
+                        "command" | "review_command" => serde_json::from_str(v)
+                            .map_err(|_| "Pass a JSON array of ACP arguments.")?,
+                        _ => number(v)?,
+                    }
+                } else {
+                    number(k)?
+                };
+                params[key] = value;
+            }
+        }
+        _ => {
+            let mut req = issues::parse(args)?;
+            req.method = req.method.replacen("issue.", "todo.", 1);
+            return Ok(req);
+        }
+    }
+    Ok(Request {
+        method: format!("todo.{op}"),
+        params,
+    })
+}
+
+pub(crate) fn lines(result: &Value) -> Vec<String> {
+    let d = &result["data"];
+    if result["status"] != "ok" {
+        return issues::lines(result);
+    }
+    let mut out = Vec::new();
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    if let Some(skills) = d["skills"].as_array() {
+        if let Some(root) = d["workspace"].as_str() {
+            out.push(format!("Deployed to {root}"));
+        }
+        for root in d["roots"].as_array().unwrap() {
+            out.push(text(root));
+            for skill in skills {
+                out.push(format!("  {}/SKILL.md", text(&skill["name"])));
+            }
+        }
+    } else if let Some(counts) = d["counts"].as_object() {
+        out.push(format!(
+            "Project work   ·   {}",
+            counts
+                .iter()
+                .map(|(s, n)| format!("{n} {s}"))
+                .collect::<Vec<_>>()
+                .join("   ")
+        ));
+        if d["supervisor"]["active"] == true {
+            out.push(format!(
+                "Supervisor {}   ·   {} active",
+                text(&d["supervisor"]["id"]),
+                d["supervisor"]["running"]
+            ));
+        }
+        for row in d["issues"].as_array().unwrap() {
+            let mut line = format!(
+                "#{}  {:8}  {:16}  {:15}  {}",
+                row["id"],
+                text(&row["priority"]),
+                text(&row["state"]),
+                text(&row["next_action"]),
+                text(&row["title"])
+            );
+            if let Some(owner) = row["assignee"].as_str() {
+                line.push_str(&format!("  · {owner}"));
+            }
+            out.push(line);
+        }
+        if d["issues"] == json!([]) {
+            out.push("No open work on this page.".into())
+        }
+        out.push(format!(
+            "Recent activity   ·   {} events",
+            d["change_count"]
+        ));
+        for change in d["changes"].as_array().unwrap() {
+            out.push(format!(
+                "{} UTC  #{}  {}  {}",
+                text(&change["time_utc"]),
+                change["id"],
+                text(&change["action"]),
+                text(&change["note"])
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(110)
+                    .collect::<String>()
+            ));
+        }
+    } else if let Some(runs) = d["runs"].as_array() {
+        for run in runs {
+            out.push(format!(
+                "#{}  run {}  {}  {}  {}  {}",
+                run["id"],
+                run["run"],
+                text(&run["role"]),
+                text(&run["agent"]),
+                text(&run["status"]),
+                text(&run["workspace"])
+            ));
+            if let Some(msg) = run["output"].as_str() {
+                out.extend(msg.lines().map(str::to_owned));
+            }
+        }
+        if runs.is_empty() {
+            out.push("No attempts recorded.".into())
+        }
+    } else if let Some(prompt) = d["prompt"].as_str() {
+        out.push(format!("Workflow   ·   {}", text(&d["workflow"])));
+        out.extend(prompt.lines().map(str::to_owned));
+    } else if d.get("stop_requested").is_some() {
+        out.push("Stop requested.".into())
+    } else if d["queued"] == true {
+        out.push(format!("Queued #{} for another attempt.", d["id"]))
+    } else if let Some(id) = d["supervisor"].as_str() {
+        out.push(format!("Supervisor {id}   ·   {} attempts   ·   {} for review   ·   {} failed   ·   {} stopped",d["attempts"],d["handoff"],d["failed"],d["stopped"]));
+        out.push("Run backmux todo runs to inspect results.".into());
+    } else {
+        return issues::lines(result);
+    }
+    out.iter().map(|v| sanitize_agent_text(v)).collect()
+}

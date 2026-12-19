@@ -6,6 +6,7 @@ pub(super) fn continuation(request: &Request, value: &Value) -> Option<Request> 
         || !matches!(
             request.method.as_str(),
             "task.list" | "task.inbox" | "task.activity" | "issue.list" | "issue.show"
+            | "todo.list" | "todo.show" | "todo.status" | "todo.runs"
         )
     {
         return None;

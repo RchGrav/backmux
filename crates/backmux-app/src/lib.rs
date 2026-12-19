@@ -156,7 +156,7 @@ mod entry {
         let _ = backmux::api::install_renderer(super::recordings::render);
         if argc >= 2 {
             let arg = |i| CStr::from_ptr(*argv.add(i)).to_bytes();
-            if matches!(arg(1), b"issue" | b"provider" | b"models" | b"api" | b"_bmux_relay")
+            if matches!(arg(1), b"todo" | b"issue" | b"provider" | b"models" | b"api" | b"_bmux_relay")
                 || (arg(1) == b"acp" && argc >= 3 && arg(2) == b"test")
             {
                 if arg(1) != b"_bmux_relay"

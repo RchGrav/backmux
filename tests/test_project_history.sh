@@ -17,3 +17,4 @@ python3 "$root/tests/project_requests.py" "${BACKMUX_TEST_BIN:-$root/backmux-tes
 python3 "$root/tests/project_handoffs.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
 python3 "$root/tests/project_peers.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
 python3 "$root/tests/project_catalog.py" "${BACKMUX_TEST_BIN:-$root/backmux-test}"
+python3 "$root/tests/todo.py"

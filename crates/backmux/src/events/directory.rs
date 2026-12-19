@@ -263,13 +263,17 @@ pub use imp::DirWatcher;
 
 impl DirWatcher {
     pub(crate) fn database(path: &std::path::Path) -> std::io::Result<Self> {
+        Self::database_dirs(&[path])
+    }
+
+    pub(crate) fn database_dirs(paths: &[&std::path::Path]) -> std::io::Result<Self> {
         let mut watcher = Self::new();
-        let dirs = std::collections::BTreeSet::from([path.to_path_buf()]);
+        let dirs = paths.iter().map(|p| p.to_path_buf()).collect();
         #[cfg(target_os = "linux")]
         let added = watcher.register(&dirs, 0);
         #[cfg(not(target_os = "linux"))]
         let added = watcher.sync_dirs(&dirs);
-        if added.is_empty() {
+        if added.len() != dirs.len() {
             return Err(std::io::Error::other(
                 "Cannot watch the database directory.",
             ));

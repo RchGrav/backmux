@@ -193,6 +193,13 @@ for line in sys.stdin:
             "protocolVersion": 1, "agentCapabilities": caps,
             "agentInfo": {"name": agent_name, "version": "1"}, "authMethods": []}})
     elif method in ("session/new", "session/load", "session/resume"):
+        if "--skills-log" in sys.argv:
+            from pathlib import Path
+            cwd = Path(params["cwd"])
+            discovered = {str(p.relative_to(cwd)): p.read_text().splitlines()[1]
+                          for p in cwd.glob(".*/skills/*/SKILL.md")}
+            with open(sys.argv[sys.argv.index("--skills-log") + 1], "a") as file:
+                print(json.dumps({"cwd": str(cwd), "skills": discovered}), file=file)
         if SESSION_LOG:
             with open(SESSION_LOG, "a") as log:
                 print(json.dumps(params.get("systemPrompt")), file=log)

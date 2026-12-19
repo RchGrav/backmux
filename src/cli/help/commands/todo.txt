@@ -1,0 +1,51 @@
+usage: backmux todo [<action> [<args>...]]
+
+Review project work and run ACP agents
+
+  status [--since-ms <unix-ms>]     Show open work and recent activity.
+  runs [<id>]                       Read attempt history and agent reports.
+  preview <id> [--role review]      Inspect the workflow prompt.
+  skills                            Preview bundled ACP skill paths.
+  deploy <id>                       Prepare the checkout and skills only.
+  run <id>|--all --harness <id>     Work on approved, unblocked issues.
+  stop                              Ask the project supervisor to stop.
+  retry <id>                        Requeue a finished attempt.
+
+Run options
+  --skills-dir .example/skills      Add a discovery path for skills, deploy or run.
+  --reviewer <harness>              Start a second broker for review.
+  --watch                           Wait for new work until stopped.
+  --jobs <1..16>                    Limit concurrent brokers.
+  --max-attempts <1..20>            Limit attempts per role.
+  --timeout-ms <milliseconds>       Set a deadline for each turn.
+  --workflow <file>                 Load a project workflow. Also for preview.
+  --command '<argv-json>'           Supply ACP arguments instead of a harness.
+  --review-command '<argv-json>'    Supply the review adapter arguments.
+
+  Run in a trusted Git project. Agents use linked worktrees and can spend
+  provider credit. Review the prompt first. See docs/todo.md for details.
+  Use --after and --limit to page through status or runs.
+  Use backmux api todo.status and backmux api help '{"query":"todo"}' for JSON.
+
+Track project issues
+
+  list [--state <state>] [--priority <level>] [--assignee <name>]
+       [--query <words>]    List open issues by default. Use --state all
+                            to include closed issues, or proposed for review.
+  search <words>            Search all titles and notes.
+  show <id>                 Read the proposal, dependencies and history.
+  Page list, search or show with --after <number> or --limit <1..50>.
+
+  create <title> [--note <text>] [--priority <level>]
+  priority <id> <level>     Choose critical, high, normal (default) or low.
+  assign <id> <name>        Name the person or agent responsible.
+  comment <id> <text>       Add evidence without changing the state.
+  block|unblock <id> <other>    Require or remove a prerequisite issue.
+  duplicate <id> <other>    Link and close a duplicate.
+
+  investigate|propose <id> <text>    Record findings, then a proposal.
+  approve <id> <revision>            Approve that proposal for work.
+  needs-info|revise|reject <id> <revision> <reason>
+  defer|wont-fix|reopen <id> <reason>
+  start <id>                Begin approved work after prerequisites close.
+  fail|verify|close <id> <text>     Record failures, checks or resolution.

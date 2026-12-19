@@ -308,8 +308,8 @@ fn display(verb: &str, method: &str, value: &Value) -> Vec<Entry> {
             && value["status"]=="ok" => {
             tasks::display(&mut out,method,&value["data"]);
         }
-        _ if method.starts_with("issue.") => {
-            out.extend(crate::bmux::issues::lines(value).into_iter().map(Entry::Plain));
+        _ if method.starts_with("issue.") || method.starts_with("todo.") => {
+            out.extend(crate::bmux::todo::lines(value).into_iter().map(Entry::Plain));
         }
         _ if method == "logs.search" && value["status"] == "ok" => {
             logs::display(&mut out, &value["data"]);
