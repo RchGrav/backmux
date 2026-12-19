@@ -43,9 +43,10 @@ impl BrokerState {
         recipient_label_in(&self.store_dir, &self.broker_id)
     }
 
-    fn build_agent_msg_request(&mut self, entry: &QueuedMsg, use_steering: bool) -> (i64, Value) {
+    fn build_agent_msg_request(&mut self, entry: &QueuedMsg, use_steering: bool, queued: bool) -> (i64, Value) {
         let recipient = self.recipient_label();
-        let prompt_text = format_msg_prompt_text(entry, &recipient, self.mcp.message_tool());
+        let route = if queued { "queued" } else if use_steering { "steered" } else { "direct" };
+        let prompt_text = format_msg_prompt_text(entry, &recipient, self.mcp.message_tool(), route);
         let agent_id = self.alloc_agent_req_id();
         let mut msg_meta = json!({
             "id": entry.id,
@@ -53,6 +54,7 @@ impl BrokerState {
             "fromId": entry.from_id,
             "operator": entry.operator,
             "reply": entry.reply,
+            "route": route,
         });
         if let Some(p) = &entry.payload {
             msg_meta["payload"] = p.clone();
@@ -234,7 +236,7 @@ impl BrokerState {
         drop(lock);
 
         if send_now {
-            match self.dispatch_sending_entry(entry.clone(), can_steer) {
+            match self.dispatch_sending_entry(entry.clone(), can_steer, false) {
                 DispatchOutcome::Sent => {
                     self.send_json_to(
                         client_id,
@@ -261,8 +263,8 @@ impl BrokerState {
         Ok(())
     }
 
-    fn dispatch_sending_entry(&mut self, entry: QueuedMsg, use_steering: bool) -> DispatchOutcome {
-        let (agent_id, req_val) = self.build_agent_msg_request(&entry, use_steering);
+    fn dispatch_sending_entry(&mut self, entry: QueuedMsg, use_steering: bool, queued: bool) -> DispatchOutcome {
+        let (agent_id, req_val) = self.build_agent_msg_request(&entry, use_steering, queued);
         let method = if use_steering { "_session/steering" } else { "session/prompt" };
         let (send_val, injected) = self.prepare_agent_forward(method, &req_val);
         let real_len = serde_json::to_string(&send_val).map(|s| s.len() + 1).unwrap_or(usize::MAX);
@@ -481,7 +483,7 @@ impl BrokerState {
                 }
             }
             drop(lock);
-            match self.dispatch_sending_entry(next, false) {
+            match self.dispatch_sending_entry(next, false, true) {
                 DispatchOutcome::TooLarge(_) => continue,
                 DispatchOutcome::Sent | DispatchOutcome::Queued => return,
             }

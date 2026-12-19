@@ -110,13 +110,14 @@ pub fn validate_prompt_line_size(entry: &QueuedMsg, recipient: &str) -> Result<(
         recipient.to_string()
     };
     // The tool reply hint is longer than the CLI fallback.
-    let prompt_text = super::server_pre_init::format_msg_prompt_text(entry, &rec, true);
+    let prompt_text = super::server_pre_init::format_msg_prompt_text(entry, &rec, true, "steered");
     let mut meta = json!({
         "id": if entry.id.is_empty() { "000000" } else { &entry.id },
         "from": entry.from,
         "fromId": entry.from_id,
         "operator": entry.operator,
         "reply": entry.reply,
+        "route": "steered",
     });
     if let Some(p) = &entry.payload {
         meta["payload"] = p.clone();

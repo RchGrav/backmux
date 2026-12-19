@@ -458,24 +458,17 @@ pub(crate) fn format_msg_prompt_text(
     entry: &QueuedMsg,
     recipient: &str,
     message_tool: bool,
+    route: &str,
 ) -> String {
-    let Some(sender) = entry.from.as_deref().filter(|s| !s.is_empty()) else {
-        return format!("[msg to {recipient}] {}", entry.text);
+    let sender = entry.from.as_deref().filter(|s| !s.is_empty());
+    let from = sender.map(|s| format!(" from {s}")).unwrap_or_default();
+    let reply = match sender {
+        Some(s) if entry.reply && message_tool => format!("; reply with the backmux_msg tool to {s}"),
+        Some(s) if entry.reply => format!("; reply: backmux msg {s} \"...\""),
+        _ => String::new(),
     };
-    if !entry.reply {
-        return format!("[msg from {sender} to {recipient}] {}", entry.text);
-    }
-    if message_tool {
-        format!(
-            "[msg from {sender} to {recipient}; reply with the backmux_msg tool to {sender}] {}",
-            entry.text
-        )
-    } else {
-        format!(
-            "[msg from {sender} to {recipient}; reply: backmux msg {sender} \"...\"] {}",
-            entry.text
-        )
-    }
+    let id = if entry.id.is_empty() { "000000" } else { &entry.id };
+    format!("[msg{from} to {recipient}; {id} {route}{reply}] {}", entry.text)
 }
 
 pub(crate) fn steering_advertised_in(init_result: &Value) -> bool {

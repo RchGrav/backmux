@@ -16,7 +16,8 @@ sender, the receiver, and how to reply, followed by Enter by default:
 The header is one line; it is shown on two here.
 
 ACP brokers (backmux acp --serve) receive messages as ACP session/prompt
-requests with structured sender metadata instead of typed terminal text. When
+requests with structured sender metadata. The header shows the message ID
+and whether it arrived directly, from the queue or by steering. When
 Backmux's MCP server is attached to the session, the header directs replies
 through the backmux_msg MCP tool.
 

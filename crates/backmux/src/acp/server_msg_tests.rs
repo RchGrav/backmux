@@ -137,7 +137,7 @@ fn idle_v1_delivers_to_all_clients_without_stealing_controller() {
         let (before, _) = recv_until(client, |m| is_event(m, "turn_ended"));
         assert!(!before.iter().any(|m| is_event(m, "controller_changed")), "{before:?}");
         let uc = before.iter().find(|m| is_user_chunk(m)).expect("user_message_chunk");
-        assert!(chunk_text(uc).contains("[msg from lead to agent-r; reply: backmux msg lead \"...\"] check status"));
+        assert!(chunk_text(uc).contains(&format!("[msg from lead to agent-r; {msg_id} direct; reply: backmux msg lead \"...\"] check status")));
         assert_eq!(uc["params"]["_meta"]["backmux"]["msg"]["id"], msg_id);
         assert!(before.iter().any(|m| is_event(m, "turn_started")));
     }
@@ -381,7 +381,8 @@ fn busy_v1_with_steering_forwards_steering_and_shell_header_without_mcp() {
 
     let steer = steer_rx.recv_timeout(Duration::from_secs(5)).expect("steering arrived on agent stdin");
     let text = steer["params"]["prompt"][0]["text"].as_str().unwrap();
-    assert!(text.contains("[msg from bob to st1; reply: backmux msg bob \"...\"] steer me"), "{text}");
+    let mid = steer["params"]["_meta"]["backmux"]["msg"]["id"].as_str().unwrap();
+    assert!(text.contains(&format!("[msg from bob to st1; {mid} steered; reply: backmux msg bob \"...\"] steer me")), "{text}");
 
     broker.shutdown_and_join().unwrap();
     let _ = agent.join();

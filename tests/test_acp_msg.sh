@@ -101,6 +101,7 @@ assert "reply: backmux msg " in text and "--as" not in text, text
 assert text.endswith("] hello idle"), text
 meta = msg["params"]["_meta"]["backmux"]["msg"]
 assert meta["id"] == mid and meta["reply"] is True, meta
+assert meta["route"] == "direct" and f"; {mid} direct;" in text, (meta, text)
 PY
 "$BM" msg alpha --received | grep -q "^$MID1 " || fail "msg --received missing $MID1"
 "$BM" msg alpha --received "$MID1" | grep -q "hello idle" || fail "msg --received ID missing text"
@@ -140,7 +141,7 @@ python3 - "$LOG1" <<'PY' || fail "queued drain order failed"
 import json, sys
 lines = [m for m in (json.loads(l) for l in open(sys.argv[1])) if m.get("method") == "session/prompt"]
 texts = [m["params"]["prompt"][0]["text"] for m in lines]
-assert texts[3].endswith("] queued one"), texts
+assert " queued;" in texts[3] and texts[3].endswith("] queued one"), texts
 assert texts[4].endswith("] queued two"), texts
 PY
 python3 "$AGENT" --wait-gone "$STORE/$ID1.acp.queue" 10 \
@@ -238,7 +239,7 @@ assert "error" in resps[3], resps[3]
 prompts = [m for m in (json.loads(l) for l in open(sys.argv[2])) if m.get("method") == "session/prompt"]
 prompt = prompts[0]
 text = prompt["params"]["prompt"][0]["text"]
-assert '[msg from alpha to beta; reply: backmux msg alpha "..."] HOLD from mcp tool' == text, text
+assert f'[msg from alpha to beta; {p2["id"]} direct; reply: backmux msg alpha "..."] HOLD from mcp tool' == text, text
 PY
 touch "$GATE2"
 wait_log_lines "$LOG2" 2
