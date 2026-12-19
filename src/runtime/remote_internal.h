@@ -161,7 +161,7 @@ bool linked_person_line(const struct backmux_store *store, const char *home, con
  * argv[target] the target. Its exit status, or -2 when the generic
  * forward should run it (--received, --help, no text). */
 int linked_msg(const struct backmux_store *store, const char *home, const char *machine, const char *name, int argc,
-               char **argv, int target);
+               char **argv, int target, const char *chat_person);
 /* backmux remote _flush MACHINE: sends the messages held for machine, in
  * order, until one cannot be sent; and whether any are held. */
 int linked_flush(const struct backmux_store *store, const char *home, const char *machine);

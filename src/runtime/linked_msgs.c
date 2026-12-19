@@ -80,8 +80,15 @@ bool backmux_linked_sender(const struct backmux_store *store, char *out, size_t 
  * is found as for a local message (runtime/msg_sender.c); -2 when that
  * refused, having said why. */
 static int sender_here(const struct backmux_store *store, const char *as, char *line, size_t n, char *opname,
-                       size_t on, bool *made) {
+                       size_t on, bool *made, const char *chat_person) {
     char label[ALIAS_MAX_LEN + 1] = "", host[ALIAS_MAX_LEN + 1], self[LINKED_TOKEN_LEN + 1], pane[ID_STR_LEN];
+    /* A person sending from the chat window already has an inbox. The
+     * compositor may itself be nested inside a managed terminal. */
+    if (chat_person) {
+        if (!backmux_valid_alias(chat_person)) return -1;
+        snprintf(label, sizeof(label), "%s", chat_person);
+        goto address;
+    }
     if (backmux_msg_sender(store, as, pane) != 0) return -2;
     const char *id = pane[0] ? pane : getenv("BACKMUX_ID"), *env_name = pane[0] ? NULL : getenv("BACKMUX_NAME");
     if (id && backmux_valid_id(id)) {
@@ -97,6 +104,7 @@ static int sender_here(const struct backmux_store *store, const char *as, char *
     } else if (backmux_operator_name(store, true, opname, on, made) == 0) {
         snprintf(label, sizeof(label), "%s", opname);
     }
+address:
     if (!label[0] || linked_self_id(store, self) != 0) return -1;
     linked_host(host, sizeof(host));
     snprintf(line, n, "%s %s %s", label, host, self);
@@ -292,7 +300,7 @@ int linked_flush(const struct backmux_store *store, const char *home, const char
 /* ---- backmux msg NAME@MACHINE -------------------------------------------- */
 
 int linked_msg(const struct backmux_store *store, const char *home, const char *machine, const char *name, int argc,
-               char **argv, int target) {
+               char **argv, int target, const char *chat_person) {
     bool submit = true, wait_reply = false, from_stdin = false, literal = false;
     const char *as = NULL;
     long timeout_ms = 0;
@@ -360,7 +368,7 @@ int linked_msg(const struct backmux_store *store, const char *home, const char *
     }
     char sender[LINKED_SENDER_MAX], opname[ALIAS_MAX_LEN + 1] = "";
     bool made = false;
-    int named = sender_here(store, as, sender, sizeof(sender), opname, sizeof(opname), &made);
+    int named = sender_here(store, as, sender, sizeof(sender), opname, sizeof(opname), &made, chat_person);
     if (named != 0) {
         if (named == -1) fprintf(stderr, "backmux: error: cannot name the sender: %s\n", strerror(errno));
         free(text);

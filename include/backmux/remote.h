@@ -34,6 +34,8 @@ struct backmux_store;
  * as backmux VERB with NAME, and true with its exit status in *rc. False
  * when the target names no machine, and nothing ran. */
 int backmux_mcp_peer(const char *machine);
+/* Linked chat uses the compositor's inbox. Arguments are borrowed for this call. */
+int backmux_remote_chat(const struct backmux_store *store, const char *person, const char *target, char *body);
 bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc);
 /* A message's sender from another machine (runtime/linked_msgs.c): when
  * BACKMUX_LINK_SENDER gives one, LABEL@NAME in out, NAME being that

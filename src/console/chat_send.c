@@ -6,6 +6,7 @@
 #include "backmux/console.h"
 #include "backmux/console_internal.h"
 #include "chat_send.h"
+#include "backmux/remote.h"
 #include "backmux/store.h"
 #include "backmux_ffi.h"
 
@@ -69,10 +70,10 @@ _Noreturn void chat_send_helper(const char *sock, const char *self_id, bool op, 
 }
 
 /* backmux msg TARGET -- BODY, with self as the sender (BACKMUX_ID, or for
- * a person BACKMUX_NAME): it holds the message while the machine cannot be
+ * a person the chat inbox): it holds the message while the machine cannot be
  * reached. Its exit status gives the line; its last line of standard
  * error, the reason. */
-_Noreturn void chat_send_linked(const char *target, const char *self, bool person, const char *body, size_t body_len,
+_Noreturn void chat_send_linked(const struct backmux_store *store, const char *target, const char *self, bool person, const char *body, size_t body_len,
                                 int wfd) {
     for (int fd = 3; fd < 1024; fd++)
         if (fd != wfd) close(fd);
@@ -82,7 +83,7 @@ _Noreturn void chat_send_linked(const char *target, const char *self, bool perso
     char *text = malloc(body_len + 1);
     int err[2] = {-1, -1};
     snprintf(line, sizeof(line), "error cannot run backmux msg\n");
-    if (text && backmux_resolve_self_executable_path("backmux", exe, sizeof(exe)) == 0 && pipe(err) == 0) {
+    if (text && (person || backmux_resolve_self_executable_path("backmux", exe, sizeof(exe)) == 0) && pipe(err) == 0) {
         memcpy(text, body, body_len);
         text[body_len] = '\0';
         pid_t pid = fork();
@@ -90,9 +91,15 @@ _Noreturn void chat_send_linked(const char *target, const char *self, bool perso
             int null = open("/dev/null", O_RDWR);
             if (null >= 0) dup2(null, STDIN_FILENO), dup2(null, STDOUT_FILENO);
             dup2(err[1], STDERR_FILENO);
-            (void)unsetenv(person ? "BACKMUX_ID" : "BACKMUX_NAME");
+            if (person) {
+                close(err[0]);
+                close(err[1]);
+                close(wfd);
+                _exit(backmux_remote_chat(store, self, target, text));
+            }
+            (void)unsetenv("BACKMUX_NAME");
             (void)unsetenv("BACKMUX_LINK_SENDER");
-            (void)setenv(person ? "BACKMUX_NAME" : "BACKMUX_ID", self, 1);
+            (void)setenv("BACKMUX_ID", self, 1);
             execl(exe, "backmux", "msg", target, "--", text, (char *)NULL);
             _exit(127);
         }

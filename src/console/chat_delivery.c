@@ -130,7 +130,7 @@ static void submit(struct chat *c, struct chat_thread *t, struct chat_msg *m, si
             chat_send_acp(c->host.store->base, dest->key, c->host.person, c->host.run_id,
                           body, body_len, fds[1]);
         if (linked)
-            chat_send_linked(dest->key, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
+            chat_send_linked(c->host.store, dest->key, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
                              body, body_len, fds[1]);
         chat_send_helper(sock, c->host.person ? c->host.person : c->host.run_id, c->host.person != NULL,
                     body, body_len, fds[1]);

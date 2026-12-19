@@ -106,7 +106,8 @@ int backmux_mcp_peer(const char *machine) {
     return exec_machine(&m, machine, (char *)script, false);
 }
 
-bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc) {
+static bool forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc,
+                    const char *chat_person) {
     bool terminal = false, known = linked_verb_forwarded(verb, &terminal);
     int t = known ? target_at(verb, argc, argv) : -1;
     const char *at = t >= 0 ? strchr(argv[t], '@') : NULL;
@@ -127,9 +128,10 @@ bool backmux_remote_forward(const struct backmux_store *store, const char *verb,
     bool linked_back = linked_path(store, machine, ".sock", back, sizeof(back)) == 0 && backmux_path_exists(back);
     if (!strcmp(verb, "msg") && (remote || linked_back ||
                                  (linked_path(store, machine, ".from", from, sizeof(from)) == 0 && backmux_path_exists(from)))) {
-        *rc = linked_msg(store, home, machine, name, argc, argv, t); /* with its sender, and held while the link is down */
+        *rc = linked_msg(store, home, machine, name, argc, argv, t, chat_person); /* with its sender, and held while the link is down */
         if (*rc != -2) return true;
     }
+    if (chat_person) return false;
     if (!remote) {
         if (!linked_back) return false;
         *rc = linked_command_back(store, machine, verb, argc, argv, t, name);
@@ -152,4 +154,14 @@ too_long:
     fprintf(stderr, "backmux: error: the command for %s is too long\n", machine);
     *rc = BACKMUX_EXIT_USAGE;
     return true;
+}
+
+bool backmux_remote_forward(const struct backmux_store *store, const char *verb, int argc, char **argv, int *rc) {
+    return forward(store, verb, argc, argv, rc, NULL);
+}
+
+int backmux_remote_chat(const struct backmux_store *store, const char *person, const char *target, char *body) {
+    char *args[] = {(char *)target, "--", body, NULL};
+    int rc = 1;
+    return store && person && forward(store, "msg", 3, args, &rc, person) ? rc : 1;
 }
