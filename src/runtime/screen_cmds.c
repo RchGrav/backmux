@@ -303,11 +303,7 @@ static const char *const msg_optional_flags[] = {"--received", NULL};
 
 /* ---- peek ----------------------------------------------------------------- */
 
-static const char peek_usage[] =
-    "usage: backmux peek --mux [--image FILE] [--ruler]\n"
-    "       backmux peek <target> [--json] [--ruler] [--last-alt]\n"
-    "                 [--image FILE [--no-ruler] [--cursor-ring] [--scale N]\n"
-    "                               [--no-footer] [--no-mouse-marker] [--text]]\n";
+static const char peek_usage[] = BACKMUX_PEEK_USAGE "\n";
 
 static int peek_action_impl(const struct backmux_invocation *inv,
                          const struct backmux_store *user_store,
@@ -319,6 +315,7 @@ static int peek_action_impl(const struct backmux_invocation *inv,
     bool json = false, text_ruler = false, want_text = false, last_alt = false;
     struct backmux_render_options ro;
     backmux_render_options_init(&ro);
+    ro.cursor_ring = true;
     for (int i = 0; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--json")) json = true;
@@ -328,6 +325,7 @@ static int peek_action_impl(const struct backmux_invocation *inv,
         else if (!strcmp(a, "--ruler")) text_ruler = true, ro.ruler = true;
         else if (!strcmp(a, "--no-ruler")) ro.ruler = false;
         else if (!strcmp(a, "--cursor-ring")) ro.cursor_ring = true;
+        else if (!strcmp(a, "--no-cursor-ring")) ro.cursor_ring = false;
         else if (!strcmp(a, "--no-mouse-marker")) ro.mouse_marker = false;
         else if (!strcmp(a, "--no-footer")) ro.footer = false;
         else if (!strcmp(a, "--image") || !strcmp(a, "-o")) {

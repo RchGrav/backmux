@@ -77,7 +77,7 @@ pub enum Format {
 pub struct Capture {
     pub format: Format,
     pub last_alt: bool,
-    pub cursor_ring: bool,
+    pub cursor_ring: Option<bool>,
     pub no_ruler: bool,
     pub no_footer: bool,
     pub no_mouse_marker: bool,

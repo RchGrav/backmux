@@ -99,11 +99,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"exec", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux exec [OPTIONS] <target> PROGRAM [ARG...]"},
     {"ports", NULL, 1, 1, SPEC_STRICT, "usage: backmux ports <target>"},
     {"stats", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux stats [OPTIONS] [<target>...]"},
-    {"peek", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux peek --mux [--image FILE] [--ruler]\n"
-     "       backmux peek <target> [--json] [--ruler] [--last-alt]\n"
-     "                 [--image FILE [--no-ruler] [--cursor-ring] [--scale N]\n"
-     "                               [--no-footer] [--no-mouse-marker] [--text]]"},
+    {"peek", NULL, 1, -1, SPEC_OWN_HELP, BACKMUX_PEEK_USAGE},
     {"send", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux send --mux --mouse ACTION,COL,ROW[,END_COL,END_ROW]\n"
      "       backmux send --mux --share BROKER_ID|off\n"

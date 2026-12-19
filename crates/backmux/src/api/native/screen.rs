@@ -212,7 +212,10 @@ impl Runner<'_> {
         }
         if format == "png" {
             args.extend(["--image".into(), "-".into()]);
-            for flag in ["no_footer", "no_ruler", "no_mouse_marker", "cursor_ring"] {
+            if x["cursor_ring"] == false {
+                args.push("--no-cursor-ring".into());
+            }
+            for flag in ["no_footer", "no_ruler", "no_mouse_marker"] {
                 if x[flag] == true {
                     args.push(format!("--{}", flag.replace('_', "-")))
                 }

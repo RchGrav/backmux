@@ -19,7 +19,14 @@ struct term_state {
     char title[256];
 };
 
+/* Retain the cells under the live highlight for the PNG crosshair. */
+struct pointer_overlay {
+    int x, y, start, count;
+    struct backmux_cell under[2];
+};
+
 struct compositor {
+    struct pointer_overlay pointer, shown_pointer;
     int rows, cols;
     struct backmux_cell *frame; /* the frame being composed */
     struct backmux_cell *shown; /* what the terminal shows */
@@ -46,6 +53,7 @@ void comp_free(struct compositor *c) {
 }
 
 void comp_invalidate(struct compositor *c) {
+    c->pointer.count = 0;
     c->shown_valid = false;
     c->term_known = false;
 }
@@ -92,6 +100,7 @@ int comp_set_size(struct compositor *c, int rows, int cols) {
     c->cols = cols;
     /* A resized terminal has rearranged what it showed: repaint it all. Its
      * modes are untouched. */
+    c->pointer.count = 0;
     c->shown_valid = false;
     return 0;
 }
@@ -129,7 +138,10 @@ static void resolve_cell_colors(const struct backmux_cell *c, const uint8_t def_
 }
 
 void comp_pointer(struct compositor *c, int x, int y, const uint8_t theme_bg[3], bool pressed) {
+    c->pointer.count = 0;
     if (!c->frame || x < 0 || y < 0 || x >= c->cols || y >= c->rows) return;
+    c->pointer.x = x;
+    c->pointer.y = y;
     uint8_t def_bg[3] = {BACKMUX_THEME_BG_R, BACKMUX_THEME_BG_G, BACKMUX_THEME_BG_B};
     if (theme_bg) memcpy(def_bg, theme_bg, 3);
     struct backmux_cell *cell = &c->frame[(size_t)y * c->cols + x];
@@ -137,6 +149,9 @@ void comp_pointer(struct compositor *c, int x, int y, const uint8_t theme_bg[3],
         cell--;
         x--;
     }
+    c->pointer.start = x;
+    c->pointer.count = cell->width == 2 && x + 1 < c->cols ? 2 : 1;
+    memcpy(c->pointer.under, cell, c->pointer.count * sizeof(*cell));
     uint8_t fg[3], bg[3];
     resolve_cell_colors(cell, def_bg, fg, bg);
     if (cell->attrs & BACKMUX_ATTR_REVERSE) {
@@ -170,6 +185,13 @@ int comp_shown(const struct compositor *c, struct backmux_snapshot *out) {
     out->cursor_col = (uint16_t)c->term.cursor_col;
     out->modes.cursor_visible = c->term.cursor_visible;
     out->meta.running = true;
+    const struct pointer_overlay *p = &c->shown_pointer;
+    if (p->count) {
+        out->meta.has_mouse = true;
+        out->meta.mouse_col = (uint16_t)p->x;
+        out->meta.mouse_row = (uint16_t)p->y;
+        memcpy(out->cells + (size_t)p->y * out->cols + p->start, p->under, p->count * sizeof(*out->cells));
+    }
     return 0;
 }
 
@@ -557,6 +579,8 @@ int comp_flush(struct compositor *c, const struct comp_want *want, char **buf, s
     t->cursor_col = ccol;
     t->cursor_visible = want->cursor_visible;
     memcpy(c->shown, c->frame, ncells * sizeof(*c->shown));
+    c->shown_pointer = c->pointer;
+    c->pointer.count = 0;
     c->shown_valid = true;
     c->term_known = true;
     return 0;

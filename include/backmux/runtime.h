@@ -202,6 +202,12 @@ bool backmux_inbox_target(const struct backmux_store *store, const char **word);
  * Returns -1, having said why, when AS is not one of them or several are
  * found without it. */
 int backmux_msg_sender(const struct backmux_store *store, const char *as, char id[ID_STR_LEN]);
+#define BACKMUX_PEEK_USAGE \
+    "usage: backmux peek <target> [--text | --ruler | --json] [--last-alt]\n" \
+    "       backmux peek --mux [--text | --ruler]\n" \
+    "       Image options: [--image FILE] [--scale N] [--no-ruler] [--no-footer]\n" \
+    "                      [--no-cursor-ring] [--no-mouse-marker]"
+
 /* Help for whoever runs it (runtime/help_reader.c): fills view for this
  * reader, or for the whole page when full. */
 struct backmux_help_view;

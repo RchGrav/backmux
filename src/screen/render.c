@@ -398,22 +398,22 @@ static void draw_ring(struct fb *fb, double cx, double cy, double radius, double
             double d = sqrt_newton(dx * dx + dy * dy);
             double e = d - radius;
             double a = stroke / 2 + 0.5 - (e < 0 ? -e : e);
-            blend(fb, x, y, c, a);
+            blend(fb, x, y, c, 0.5 * (a > 1 ? 1 : a));
         }
     }
 }
 
 static void draw_reticle(struct fb *fb, int x, int y, int cw, int ch, int s, rgb c) {
     /* outline the cell, plus short crosshair arms outside it */
-    fill(fb, x - s, y - s, cw + 2 * s, s, c);
-    fill(fb, x - s, y + ch, cw + 2 * s, s, c);
-    fill(fb, x - s, y - s, s, ch + 2 * s, c);
-    fill(fb, x + cw, y - s, s, ch + 2 * s, c);
+    fill_alpha(fb, x - s, y - s, cw + 2 * s, s, c, 0.5);
+    fill_alpha(fb, x - s, y + ch, cw + 2 * s, s, c, 0.5);
+    fill_alpha(fb, x - s, y, s, ch, c, 0.5);
+    fill_alpha(fb, x + cw, y, s, ch, c, 0.5);
     int arm = 4 * s;
-    fill(fb, x + cw / 2 - s / 2, y - s - arm, s, arm, c);
-    fill(fb, x + cw / 2 - s / 2, y + ch + s, s, arm, c);
-    fill(fb, x - s - arm, y + ch / 2 - s / 2, arm, s, c);
-    fill(fb, x + cw + s, y + ch / 2 - s / 2, arm, s, c);
+    fill_alpha(fb, x + cw / 2 - s / 2, y - s - arm, s, arm, c, 0.5);
+    fill_alpha(fb, x + cw / 2 - s / 2, y + ch + s, s, arm, c, 0.5);
+    fill_alpha(fb, x - s - arm, y + ch / 2 - s / 2, arm, s, c, 0.5);
+    fill_alpha(fb, x + cw + s, y + ch / 2 - s / 2, arm, s, c, 0.5);
 }
 
 static int digits_of(int n) {

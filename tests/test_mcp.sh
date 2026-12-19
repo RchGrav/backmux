@@ -287,7 +287,12 @@ test_mcp_terminal() {
   run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_terminal.py"
 }
 
+test_mcp_peek() {
+  run_mcp_script "$(dirname "${BASH_SOURCE[0]}")/mcp_peek.py"
+}
+
 register_mcp_tests() {
+  run_test "Agent captures show the cursor and mouse over the original cells" test_mcp_peek
   run_test "Local log reads and follows retain process identity and separate output streams" test_mcp_logs
   run_test "Outside sender inbox reads and monitors preserve message boundaries and cancellation" test_mcp_inbox
   run_test "Saved upstream registrations and broker discovery report their separate lifetimes" test_mcp_upstreams

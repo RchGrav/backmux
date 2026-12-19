@@ -155,7 +155,7 @@ impl Endpoint for Snapshot {
             alt: request.last_alt,
             png: request.format == Format::Png,
             ruler: request.format == Format::Ruler,
-            cursor_ring: request.cursor_ring,
+            cursor_ring: request.cursor_ring.unwrap_or(true),
             no_ruler: request.no_ruler,
             no_mouse_marker: request.no_mouse_marker,
             no_footer: request.no_footer,
