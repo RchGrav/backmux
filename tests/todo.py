@@ -221,7 +221,8 @@ def agent_reports():
 
 def reload_and_reconcile():
     a = ticket("Watch first checkout")
-    b = ticket("Watch next checkout")
+    b = ticket("Use last good workflow")
+    c = ticket("Watch next checkout")
     workflow = Path("WORKFLOW.md")
     workflow.write_text("---\ntracker: {kind: backmux}\nhooks:\n  after_run: echo cancelled >> finished\n---\nslow first workflow")
     fifo = Path.cwd() / "watch"
@@ -235,19 +236,23 @@ def reload_and_reconcile():
             assert b"first workflow" in marker.readline()
             workflow.write_text("---\ntracker: {kind: backmux}\nbroken: [\n---\nx")
             until(lambda: api("todo.status")["supervisor"]["workflow_error"])
+            state(a, "Backlog")
+            assert select.select([marker], [], [], 10)[0]
+            assert b"first workflow" in marker.readline()
+            assert api("todo.runs", id=b)["runs"][-1]["status"] == "running"
             Path("next.md").write_text("---\ntracker: {kind: backmux}\nhooks:\n  after_run: echo reloaded >> finished\n---\nslow second workflow")
             Path("next.md").replace(workflow)
             until(lambda: not api("todo.status")["supervisor"]["workflow_error"])
-            state(a, "Backlog")
+            state(b, "Backlog")
             assert select.select([marker], [], [], 10)[0]
             assert b"second workflow" in marker.readline()
-            stopped = api("todo.runs", id=a)["runs"][-1]
+            stopped = api("todo.runs", id=b)["runs"][-1]
             assert stopped["status"] == "stopped" and stopped["steps"][-1]["phase"] == "after_run"
             assert (Path(stopped["workspace"]) / "finished").read_text() == "reloaded\n"
-            assert api("todo.runs", id=b)["runs"][-1]["status"] == "running"
+            assert api("todo.runs", id=c)["runs"][-1]["status"] == "running"
             api("todo.stop")
             out, err = proc.communicate(timeout=10)
-            assert not proc.returncode and json.loads(out)["data"]["stopped"] == 2, (out, err)
+            assert not proc.returncode and json.loads(out)["data"]["stopped"] == 3, (out, err)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -346,6 +351,11 @@ extra_setting: yes
     assert run["tokens"]["context_used"] == 42
     assert status["rate_limits"]["remaining"] == 9
     assert "BM-" in cli("todo", "preview", "WORKFLOW.md", str(id1))
+    flow.write_text('---\ntracker: {kind: backmux, terminal_states: [" BACKLOG ", "human review"]}\nworkspace: {root: $TODO_TEST_WORKSPACES}\n---\nx')
+    assert [r["id"] for r in api("todo.status")["issues"]] == [id2]
+    state(id2, "Backlog")
+    run_until(command=fake, cleanup=True)
+    assert api("todo.status")["agent_totals"]["total_tokens"] == 0
     for text, code in [("---\n[1,2]\n---\nx","workflow_front_matter_not_a_map"),
                        ("---\nbroken: [\n---\nx","workflow_parse_error"),
                        ("---\ntracker: {kind: backmux}\n---\n{{ issue.unknown }}","template_render_error"),
@@ -453,6 +463,27 @@ def continuation_retry():
     print("Normal continuations reset attempt to 1 and refresh the prompt without a session cap")
 
 
+def workflow_routing():
+    dep = ticket("Dependency outside the default terminal states")
+    state(dep, "Backlog")
+    target = ticket("Uses the configured terminal states")
+    cli("todo", "block", str(target), str(dep))
+    assert not api("todo.show", id=target)["eligible"]
+    Path("WORKFLOW.md").write_text("""---
+tracker: {kind: backmux, terminal_states: [Backlog]}
+acp: {stall_timeout_ms: 250}
+---
+slow {{ issue.dispatchable }}""")
+    assert api("todo.show", id=target)["eligible"]
+    prompt = api("todo.preview", id=target)["prompt"]
+    assert prompt == "slow true"
+    run_until("retry", command=fake)
+    row, = api("todo.runs", id=target)["runs"]
+    assert row["prompt"] == prompt and "inactivity" in row["output"]
+    assert 9900 <= row["due_ms"] - row["finished_ms"] <= 10000
+    print("Configured blockers, matching dispatch prompts, stall detection and initial backoff passed")
+
+
 def failed_creation():
     issue = ticket("Retry checkout initialization")
     Path("WORKFLOW.md").write_text("""---
@@ -546,7 +577,7 @@ with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
     os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
                       XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
     for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
-                 terminal_reconcile, continuation_retry, failed_creation, agent_reports, remote_workers]:
+                 terminal_reconcile, continuation_retry, failed_creation, agent_reports, workflow_routing, remote_workers]:
         project = Path(home) / case.__name__
         project.mkdir()
         os.chdir(project)

@@ -3,12 +3,20 @@
 use super::*;
 
 impl Journal {
-    pub(super) fn run_event(
+    pub(super) fn run_event(&self, run: i64, actor: &Value, action: &str, mut detail: Value) {
+        if self
+            .write_run_event(run, actor, action, &mut detail)
+            .is_err()
+        {
+            eprintln!("issue_id={} issue_identifier={} session_id={} run={run} outcome=activity_failed action={action}",detail["issue_id"],detail["issue_identifier"],detail["session_id"]);
+        }
+    }
+    fn write_run_event(
         &self,
         run: i64,
         actor: &Value,
         action: &str,
-        mut detail: Value,
+        detail: &mut Value,
     ) -> Result<()> {
         detail["worker_host"] = self.worker_host(run)?;
         let task = self
@@ -33,12 +41,7 @@ impl Journal {
                 },
             )
             .map_err(failure)?;
-        if self
-            .event(&task, actor["id"].as_str().unwrap(), action, &detail)
-            .is_err()
-        {
-            eprintln!("issue_id={} issue_identifier={} session_id={} run={run} outcome=activity_failed action={action}",detail["issue_id"],detail["issue_identifier"],detail["session_id"]);
-        }
+        self.event(&task, actor["id"].as_str().unwrap(), action, detail)?;
         Ok(())
     }
 
@@ -77,6 +80,28 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn logging_failure_does_not_lose_a_retry() {
+        let j = open(Path::new("/missing-backmux-test/journal"), false).unwrap();
+        let actor = json!({"id":"tester"});
+        j.write_ticket(true, &json!({"title":"Copper"}), &actor, true)
+            .unwrap();
+        let task = j.create("Copper").unwrap();
+        j.db.execute(
+            "INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,task)
+          VALUES(1,0,'owner','implementation','fake',1,'running',1,?)",
+            [task["id"].as_str()],
+        )
+        .unwrap();
+        j.db.execute_batch(
+            "CREATE TRIGGER fail_activity BEFORE INSERT ON events
+            BEGIN SELECT RAISE(ABORT, 'log sink unavailable'); END;",
+        )
+        .unwrap();
+        j.transaction(|| j.complete(1, "retry", "failed", Some(42), &actor))
+            .unwrap();
+        assert_eq!(j.last(1, 0).unwrap()["due_ms"], 42);
+    }
     #[test]
     fn retained_task_records_recover_session_and_failure_context() {
         let j = open(Path::new("/missing-backmux-test/journal"), false).unwrap();

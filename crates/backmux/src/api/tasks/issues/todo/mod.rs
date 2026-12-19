@@ -148,10 +148,9 @@ impl Runner<'_> {
                 let mut data = j.issue_show(x)?;
                 j.details(x["id"].as_i64().unwrap(), &mut data)?;
                 let id = x["id"].as_i64().unwrap();
-                data["normalized"] = j.normalized(id)?;
                 let tracker = self.tracker(&j)?;
                 let state = data["issue"]["state"].as_str().unwrap().to_owned();
-                data["normalized"]["dispatchable"] = json!(tracker.dispatchable(&j, id, &state)?);
+                data["normalized"] = j.normalized(id, &tracker)?;
                 data["eligible"] = json!(tracker.routes(&j, id, &state)?);
                 data
             }
@@ -308,13 +307,18 @@ impl Journal {
             let (key, count) = row.map_err(failure)?;
             counts[key] = json!(count);
         }
-        let mut q=self.db.prepare("SELECT id FROM issues WHERE state NOT IN ('closed','duplicate','wont-fix','Cancelled','Canceled','Closed','Duplicate','Done')
+        let mut q=self.db.prepare("SELECT id FROM issues i LEFT JOIN todo_tickets t ON i.id=t.issue
+ WHERE CASE WHEN t.issue IS NULL THEN i.state NOT IN ('closed','duplicate','wont-fix')
+ ELSE lower(trim(i.state)) NOT IN (SELECT value FROM json_each(?3)) END
  ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id LIMIT ?1 OFFSET ?2").map_err(failure)?;
         let after = x["after"].as_i64().unwrap_or(0);
         let limit = x["limit"].as_i64().unwrap_or(25);
         let mut work = vec![];
         for row in q
-            .query_map(params![limit + 1, after], |r| r.get::<_, i64>(0))
+            .query_map(
+                params![limit + 1, after, json!(tracker.terminal_states).to_string()],
+                |r| r.get::<_, i64>(0),
+            )
             .map_err(failure)?
         {
             let id = row.map_err(failure)?;

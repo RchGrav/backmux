@@ -249,7 +249,10 @@ mod tests {
             |create, args: Value| j.transaction(|| j.write_ticket(create, &args, &actor, false));
         let created = call(true, json!({"title":"ticket","note":"Description"})).unwrap();
         assert_eq!(created["issue"]["state"], "Todo");
-        assert_eq!(j.normalized(1).unwrap()["description"], "Description");
+        assert_eq!(
+            j.normalized(1, &workflow::Tracker::default()).unwrap()["description"],
+            "Description"
+        );
         call(
             false,
             json!({"id":1,"action":"state","state":"In Progress"}),

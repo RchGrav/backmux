@@ -135,7 +135,8 @@ impl Live {
                     params![self.execution.to_string(), id],
                 )
                 .map_err(failure)?;
-                j.run_event(id, c.actor, "todo.execution", json!({"status":"started"}))
+                j.run_event(id, c.actor, "todo.execution", json!({"status":"started"}));
+                Ok(())
             })?;
         }
         let meta = call(
@@ -151,7 +152,8 @@ impl Live {
                     params![meta["session"].as_str(), id],
                 )
                 .map_err(failure)?;
-                j.run_event(id, c.actor, "todo.session", json!({"status":"started"}))
+                j.run_event(id, c.actor, "todo.session", json!({"status":"started"}));
+                Ok(())
             })?;
         }
         self.check(c)?;

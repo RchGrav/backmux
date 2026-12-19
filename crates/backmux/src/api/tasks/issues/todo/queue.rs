@@ -214,7 +214,7 @@ impl Journal {
                 .as_str()
                 .ok_or_else(|| invalid("Missing ACP command."))?
         };
-        let normalized = self.normalized(id)?;
+        let normalized = self.normalized(id, &flow.tracker)?;
         let task = if last.is_null() {
             self.create(issue["title"].as_str().unwrap())?["id"].clone()
         } else {
@@ -236,7 +236,7 @@ impl Journal {
                 .execute("UPDATE todo_runs SET workspace=NULL WHERE run=?", [run])
                 .map_err(failure)?;
         }
-        self.run_event(run, ctx.actor, "todo.run", json!({"status":"claimed"}))?;
+        self.run_event(run, ctx.actor, "todo.run", json!({"status":"claimed"}));
         Ok(Claim {
             run,
             id,
@@ -263,7 +263,7 @@ impl Journal {
         ) {
             detail["reason"] = json!(output.chars().take(512).collect::<String>());
         }
-        self.run_event(run, actor, "todo.result", detail)?;
+        self.run_event(run, actor, "todo.result", detail);
         self.db
             .execute(
                 "UPDATE todo_runs SET status=?,output=?,finished_ms=?,due_ms=? WHERE run=?",
@@ -271,5 +271,56 @@ impl Journal {
             )
             .map_err(failure)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn priority_and_retry_slot_exhaustion() {
+        let root = Path::new("/missing-backmux-test");
+        let j = open(&root.join("journal"), false).unwrap();
+        let actor = json!({"id":"tester"});
+        for priority in ["low", "critical", "high"] {
+            j.write_ticket(
+                true,
+                &json!({"title":"Test","priority":priority}),
+                &actor,
+                true,
+            )
+            .unwrap();
+        }
+        let flow = workflow::load(root, root, &json!({"workflow":"builtin"})).unwrap();
+        assert!(matches!(
+            j.choose(true, &flow, true, "owner").unwrap(),
+            Choice::Start(2, 0)
+        ));
+        j.db.execute("INSERT INTO todo_control VALUES(1,'owner',0)", [])
+            .unwrap();
+        j.db.execute("INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,due_ms)
+            VALUES(2,0,'owner','implementation','test',0,'continuation',1,1)",[]).unwrap();
+        let start = now();
+        let Choice::Wait(due) = j.choose(false, &flow, false, "owner").unwrap() else {
+            panic!("missing retry");
+        };
+        assert!(due >= start + 20_000 && due <= now() + 20_000);
+        let data = j.snapshot(json!({})).unwrap();
+        let entry = &data["retrying"][0];
+        assert_eq!(entry["attempt"], 2);
+        assert_eq!(entry["error"], "no available orchestrator slots");
+        assert_eq!(entry["issue_identifier"], "BM-2");
+        assert_eq!(entry["due_at_ms"], due);
+        assert_eq!(flow.limits.backoff(999), 300_000);
+        assert!(matches!(
+            j.choose(true, &flow, true, "owner").unwrap(),
+            Choice::Start(3, 0)
+        ));
+        j.db.execute("UPDATE todo_runs SET due_ms=1", []).unwrap();
+        assert!(matches!(
+            j.choose(false, &flow, true, "owner").unwrap(),
+            Choice::Start(2, 2)
+        ));
     }
 }

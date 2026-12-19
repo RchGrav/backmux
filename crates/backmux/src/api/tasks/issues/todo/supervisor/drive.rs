@@ -129,6 +129,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
         let mut active: Vec<Worker> = Vec::new();
         let mut startup = true;
         let mut next_retry = None;
+        let mut refresh_failures: i64 = 0;
         let mut cleaning = false;
         let mut sweep = false;
         let mut invalid = false;
@@ -136,7 +137,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
         loop {
             wake.drain();
             let changed = watcher.drain() | std::mem::take(&mut startup);
-            let mut dispatch_ready = changed;
+            let mut dispatch_ready = changed || refresh_failures > 0;
             let mut check_retry = next_retry.is_some_and(|ms| ms <= now());
             for id in completed.try_iter() {
                 if let Some(id) = id {
@@ -215,7 +216,6 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
             // Local SQLite and workflow changes wake the supervisor. The only
             // timed wakeup is a pending Symphony retry or continuation.
             if !stopping && (dispatch_ready || check_retry) {
-                next_retry = None;
                 let mut dispatch = || -> Result<Option<i64>> {
                     let mut args = flow.bindings(c.args)?;
                     loop {
@@ -288,8 +288,22 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                     }
                 };
                 match dispatch() {
-                    Ok(next) => next_retry = next,
-                    Err(e) => log(&e),
+                    Ok(next) => {
+                        refresh_failures = 0;
+                        next_retry = next;
+                    }
+                    Err(e) => {
+                        // A failed tracker read must not strand an outstanding
+                        // retry. Recover that dispatch, including fresh claims.
+                        log(&e);
+                        refresh_failures = refresh_failures.saturating_add(1);
+                        let recovery = now() + flow.limits.backoff(refresh_failures);
+                        next_retry = Some(
+                            next_retry
+                                .filter(|&ms| ms > now())
+                                .map_or(recovery, |ms| ms.min(recovery)),
+                        );
+                    }
                 }
             }
             let deadline = next_retry

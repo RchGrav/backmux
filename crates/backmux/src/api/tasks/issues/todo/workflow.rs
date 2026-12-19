@@ -61,7 +61,7 @@ pub(super) struct Tracker {
     provider: BTreeMap<String, Value>,
     required_labels: Vec<String>,
     active_states: Vec<String>,
-    terminal_states: Vec<String>,
+    pub terminal_states: Vec<String>,
 }
 impl Default for Tracker {
     fn default() -> Self {
@@ -436,11 +436,7 @@ impl Flow {
     }
 
     pub fn render(&self, j: &Journal, id: i64, attempt: i64) -> Result<Value> {
-        let mut issue = j.normalized(id)?;
-        issue["dispatchable"] =
-            json!(self
-                .tracker
-                .dispatchable(j, id, issue["state"].as_str().unwrap())?);
+        let issue = j.normalized(id, &self.tracker)?;
         self.render_issue(issue, attempt)
     }
     pub fn render_issue(&self, issue: Value, attempt: i64) -> Result<Value> {
