@@ -30,7 +30,7 @@ PANES                                       save     Save a process for reuse
 AGENTS                                      remote   Configure remote machines
   mcp      Serve commands to an agent       connect  Sign in to a new machine
   acp      Run or attach to an ACP agent    secret   Manage encrypted secrets
-  provider  Configure model providers
+  provider  Configure model providers       issue    Track project issues
   models    List provider models
   api       Run a local API operation
 HELP

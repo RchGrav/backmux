@@ -8,6 +8,9 @@ import sys
 
 from mcp_driver import Client, cli
 
+# Select the human help reader in the test executable even when launched under a harness.
+os.environ["BACKMUX_TEST_HELP_READER"] = "person"
+
 
 def local(method, **args):
     reply = json.loads(cli("api", method, json.dumps(args)))
@@ -63,6 +66,12 @@ project_task = local("task.create", title="Verify worktree scope", select=True)[
 client = Client("--broker")
 try:
     assert client.action("project.current")["data"] == info
+    created = client.action("issue.create", title="Lost edits", priority="high")
+    assert client.linked_action("issue.create", created, "issue.show", "project")["data"]["issue"]["state"] == "recorded"
+    client.action("issue.update", id=1, action="investigate", note="Edits were omitted.")
+    client.action("issue.update", id=1, action="propose", note="Track the input.")
+    refusal = client.action("issue.update", id=1, action="approve", revision=1, expect="error")
+    assert refusal["error"]["code"] == "review_required", refusal
     client.invalid(action="project.current", arguments={"cwd": str(main)})
     launched = client.action("process.launch", mode="pty", name="sharedhistory",
                              argv=[sys.executable, "-c", f"print('{marker}')"], cols=80, rows=24)
@@ -92,6 +101,31 @@ sub.mkdir()
 os.chdir(sub)
 other = local("project.current")
 assert local("task.current")["task"] == project_task
+assert "Lost edits" in cli("issue", "list", "--state", "proposed")
+assert "Track the input." in cli("issue", "show", "1")
+denied = subprocess.run([sys.argv[1], "issue", "approve", "1", "1"],
+                        env=dict(os.environ, BACKMUX_TEST_HELP_READER="agent"),
+                        text=True, capture_output=True, timeout=10)
+assert denied.returncode and "Ask the user" in denied.stderr, denied
+direct = Client()
+try:
+    denied = direct.tool("issue", argv=["approve", "1", "1"])
+    assert direct.error and "Ask the user" in denied, denied
+finally:
+    direct.close()
+assert "approved" in cli("issue", "approve", "1", "1")
+reviewer = Client("--broker")
+try:
+    reviewer.action("issue.update", id=1, action="start")
+    reviewer.action("issue.update", id=1, action="verify", note="Verified two writes.")
+    reviewer.action("issue.update", id=1, action="close", note="Included in build 42.")
+    events = reviewer.action("issue.show", id=1)["data"]["events"]
+    assert events[0]["actor"]["id"] != events[-1]["actor"]["id"]
+    assert events[3]["task"] == project_task["id"]
+finally:
+    reviewer.close()
+assert local("issue.list")["issues"] == []
+assert "Lost edits" in cli("issue", "search", "two writes")
 assert info["scope"] == other["scope"] and other["root"] == str(main), other
 # Index conversations only. The recording must survive removal even if
 # nobody queried it while the worktree existed.
@@ -118,9 +152,11 @@ os.chdir(topic)
 reused = local("project.current")
 assert local("task.current")["task"] is None
 assert local("task.list")["tasks"] == []
+assert local("issue.list", state="all")["issues"] == []
 assert reused["scope"] != info["scope"] and reused["id"] == info["id"], reused
 assert not search()
 assert not local("history.search", query="brokerworktree")["matches"]
 os.chdir(main)
 assert search() == hits
+assert local("issue.show", id=1)["issue"]["state"] == "closed"
 print("linked worktree history checks passed")

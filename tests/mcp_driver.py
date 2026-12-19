@@ -45,7 +45,7 @@ class Client:
         self.error = result.get("isError", False)
         return self.blocks[0]["text"]
 
-    def action(self, action, *, expect="ok", background=None, **args):
+    def action(self, action, /, *, expect="ok", background=None, **args):
         params = dict(target="backmux", action=action, arguments=args)
         if background is not None:
             params["background"] = background

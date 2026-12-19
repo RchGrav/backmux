@@ -24,6 +24,10 @@ impl Config {
         match name {
             "request.submit" => link("request.read", "request", json!({"id":"request.id"})),
             "request.read" => link("wait", "execution", json!({"target":"data.result.data.execution"})),
+            "issue.create" | "issue.update" | "issue.list" => {
+                let id = if name == "issue.list" { "data.issues[].id" } else { "data.issue.id" };
+                link("issue.show", "project", json!({"id":id}));
+            }
             "task.inbox" => {
                 for action in ["task.select","task.activity"] {
                     link(action,"project",json!({"task":"data.events[].task.id"}));

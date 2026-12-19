@@ -8,13 +8,13 @@ use crate::acp::probe_io::CancelPipe;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-struct Options<'a> {
+pub(super) struct Options<'a> {
     values: std::collections::HashMap<&'a str, &'a str>,
     ids: Vec<&'a str>,
 }
 
 impl<'a> Options<'a> {
-    fn parse(
+    pub(super) fn parse(
         args: &'a [String],
         switches: &[&str],
         operands: &[&str],
@@ -48,7 +48,7 @@ impl<'a> Options<'a> {
     fn has(&self, key: &str) -> bool {
         self.values.contains_key(key)
     }
-    fn value(&self, key: &str) -> Option<String> {
+    pub(super) fn value(&self, key: &str) -> Option<String> {
         self.values.get(key).map(|s| s.to_string())
     }
     fn provider(&self) -> String {
@@ -91,7 +91,20 @@ pub fn cli(args: &[String]) -> Result<i32> {
         parse(args)?
     };
     let output = Host::local_client(store).call(&request.method, request.params)?;
-    println!("{}", serde_json::to_string_pretty(&output).unwrap());
+    if command == "issue" {
+        for line in super::issues::lines(&output) {
+            if output["status"] == "ok" {
+                println!("{line}");
+            } else {
+                eprintln!("backmux: {line}");
+            }
+        }
+        if let Some(next) = output["data"]["next"].as_i64() {
+            println!("Next page · repeat with --after {next}");
+        }
+    } else {
+        println!("{}", serde_json::to_string_pretty(&output).unwrap());
+    }
     if matches!(
         output.get("status").and_then(Value::as_str),
         Some("error" | "timeout" | "cancelled")
@@ -112,6 +125,7 @@ pub(crate) struct Request {
 pub(crate) fn parse(args: &[String]) -> Result<Request> {
     let command = args.first().ok_or("Provide a command.")?;
     let (method, params) = match command.as_str() {
+        "issue" => return super::issues::parse(&args[1..]),
         "provider" => match args.get(1).map(String::as_str) {
             Some("add") => {
                 let id = args

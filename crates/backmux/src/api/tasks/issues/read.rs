@@ -18,6 +18,7 @@ fn event(row: &Row<'_>) -> rusqlite::Result<Value> {
         .map_err(|_| rusqlite::Error::InvalidQuery)?;
     Ok(
         json!({"seq":row.get::<_,i64>(0)?,"time_ms":row.get::<_,i64>(1)?,"actor":actor,
+        "time_utc":row.get::<_,String>(9)?,
         "task":row.get::<_,Option<String>>(3)?,"action":row.get::<_,String>(4)?,
         "state":row.get::<_,String>(5)?,"revision":row.get::<_,i64>(6)?,
         "note":row.get::<_,String>(7)?,"related":row.get::<_,Option<i64>>(8)?}),
@@ -88,7 +89,8 @@ impl Journal {
         let mut query = self
             .db
             .prepare(
-                "SELECT seq,time_ms,actor,task,action,state,revision,note,related
+                "SELECT seq,time_ms,actor,task,action,state,revision,note,related,
+                        datetime(time_ms / 1000, 'unixepoch')
                 FROM issue_events WHERE issue=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
             )
             .map_err(failure)?;

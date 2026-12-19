@@ -80,6 +80,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
     {"acp", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux acp --attach <id> | --serve [--name <name>] [options] [<command>...] | [--host <name>] [--agent <harness>] [--session <id>] [--cwd <dir>] [--vault] [--] [<command> [<args>...]]"},
     {"provider", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux provider [list | add <id> --base-url <url> [options]]"},
+    {"issue", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux issue [<action> [<args>...]]"},
     {"models", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux models [--provider <id>] [options]"},
     {"api", NULL, 0, -1, SPEC_OWN_HELP, "usage: backmux api [<operation> [<json>]]"},
     {"interface", NULL, 0, -1, SPEC_OWN_HELP,

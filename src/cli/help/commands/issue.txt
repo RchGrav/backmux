@@ -1,0 +1,24 @@
+usage: backmux issue [<action> [<args>...]]
+
+Track project issues
+
+  list [--state <state>] [--priority <level>] [--assignee <name>]
+       [--query <words>]    List open issues by default. Use --state all
+                            to include closed issues, or proposed for review.
+  search <words>            Search all titles and notes.
+  show <id>                 Read the proposal, dependencies and history.
+  Page list, search or show with --after <number> or --limit <1..50>.
+
+  create <title> [--note <text>] [--priority <level>]
+  priority <id> <level>     Choose critical, high, normal (default) or low.
+  assign <id> <name>        Name the person or agent responsible.
+  comment <id> <text>       Add evidence without changing the state.
+  block|unblock <id> <other>    Require or remove a prerequisite issue.
+  duplicate <id> <other>    Link and close a duplicate.
+
+  investigate|propose <id> <text>    Record findings, then a proposal.
+  approve <id> <revision>            Approve that proposal for work.
+  needs-info|revise|reject <id> <revision> <reason>
+  defer|wont-fix|reopen <id> <reason>
+  start <id>                Begin approved work after prerequisites close.
+  fail|verify|close <id> <text>     Record failures, checks or resolution.

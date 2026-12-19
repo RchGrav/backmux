@@ -203,6 +203,8 @@ int bm_process_open(const char *directory, const char *token, int view, struct b
 /* Borrow directory through return. Copy the nearest running ancestor's record and
  * execution IDs into caller-owned buffers. Both are empty without a match. */
 int bm_caller_record(const char *directory, char *id, size_t n, char execution[33]);
+/* A recognized harness or MCP command is ineligible for user review. */
+int bm_agent_origin(void);
 #include "backmux/app_messages.h"
 
 /* The snapshot owns the array and strings until the next port query or close.

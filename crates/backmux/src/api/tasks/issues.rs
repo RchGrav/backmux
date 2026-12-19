@@ -51,7 +51,11 @@ impl Runner<'_> {
     // User decisions come through the local interface or CLI. The broker
     // supplies the caller identity. A request cannot set its own origin.
     fn issue_reviewer(&self, participant: &Value) -> bool {
-        if !self.config.caller.local_account {
+        if !self.config.caller.local_account
+            || self
+                .local_processes("")
+                .is_some_and(|source| source.agent_origin())
+        {
             return false;
         }
         match participant["kind"].as_str() {

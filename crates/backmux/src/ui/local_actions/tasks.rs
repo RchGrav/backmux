@@ -5,7 +5,7 @@ pub(super) fn continuation(request: &Request, value: &Value) -> Option<Request> 
     if value["status"] != "ok"
         || !matches!(
             request.method.as_str(),
-            "task.list" | "task.inbox" | "task.activity"
+            "task.list" | "task.inbox" | "task.activity" | "issue.list" | "issue.show"
         )
     {
         return None;

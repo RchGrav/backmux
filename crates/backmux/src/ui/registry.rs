@@ -211,6 +211,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("acp", "Run, attach to or test an ACP agent", "[options] [command...]", true),
     cmd("provider", "Configure model providers", "[list | add <id> --base-url <url>]", false),
     cmd("models", "List provider models", "[--provider <id>] [--tools] [--search <text>]", false),
+    cmd("issue", "Track project issues", "[<action> [<args>...]]", false),
     cmd("api", "Run a local API operation or read the next page", "[<operation> [<json>]|next]", false),
 ];
 

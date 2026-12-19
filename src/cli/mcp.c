@@ -212,6 +212,8 @@ static int run(const char *self, char **argv, const char *in, size_t in_len, int
         dup2(in ? pi[0] : null, STDIN_FILENO);
         dup2(po[1], STDOUT_FILENO);
         dup2(pe[1], STDERR_FILENO);
+        if (!strcmp(argv[1], "issue") || !strcmp(argv[1], "api"))
+            setenv("BACKMUX_MCP_COMMAND", "1", 1);
         if (!strcmp(argv[1], "screenshot")) setenv("BACKMUX_MCP_PEEK", "1", 1);
         if (!strcmp(argv[1], "remote") && argv[2] && !strcmp(argv[2], "agent-auth"))
             setenv("BACKMUX_MCP_AUTH", "1", 1);

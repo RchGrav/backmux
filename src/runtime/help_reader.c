@@ -100,6 +100,12 @@ pid_t backmux_reader_agent(const char *home, bool capture) {
     return agent_ancestor(capture);
 }
 
+int bm_agent_origin(void) {
+    char home[BACKMUX_PATH_MAX];
+    return getenv("BACKMUX_MCP_COMMAND") != NULL ||
+           backmux_reader_agent(backmux_home_dir(home, sizeof(home)), false) > 0;
+}
+
 /* A process's current name by id (a rename since its launch shows), or the
  * word as it is. */
 static void current_name(const struct backmux_store *s, const char *word, char *out, size_t n) {

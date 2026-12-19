@@ -105,6 +105,11 @@ pub trait ProcessSource: Sync + super::RecordSource {
         platform_boot_id()
     }
 
+    /// True when the application recognizes an agent in the caller's ancestry.
+    fn agent_origin(&self) -> bool {
+        false
+    }
+
     /// Resolve the current host through process ancestry, without a caller-supplied ID.
     fn caller(&self, _dir: &Path) -> io::Result<Option<ProcessObservation>> {
         Ok(None)

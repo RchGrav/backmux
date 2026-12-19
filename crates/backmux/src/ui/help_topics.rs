@@ -144,6 +144,18 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         related: "/models, /secret, /agent, /help cli provider",
     },
     InterfaceTopic {
+        name: "issue",
+        summary: "Track project issues.",
+        usage: "/issue [<action> [<args>...]]",
+        details: &[
+            "/issue list --state proposed   List proposals awaiting review.",
+            "/issue show 3                  Read the proposal and history.",
+            "/issue approve 3 2             Approve revision 2 of issue 3.",
+            "Use /help cli issue for the workflow and all actions.",
+        ],
+        related: "/history, /help cli issue",
+    },
+    InterfaceTopic {
         name: "api",
         summary: "Run a local API operation.",
         usage: "/api [<operation> ['<json>']]",

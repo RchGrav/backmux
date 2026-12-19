@@ -35,6 +35,10 @@ pub const COMMAND_HELP_ROWS: &[CommandHelpRow] = &[
         description: "Browse, install, set default, start, or attach agent",
     },
     CommandHelpRow {
+        name: "/issue [action]",
+        description: "Track project issues",
+    },
+    CommandHelpRow {
         name: "/history [phrase]",
         description: "Search local conversations and recordings",
     },
@@ -279,7 +283,7 @@ fn handle_slash_command(
         }
         "help" if args.is_empty() => return CommandAction::Append(build_help_entries()),
         "help" => return CommandAction::Append(build_topic_help(echo_text, args, cwd, term_width)),
-        "provider" | "models" | "api" => {
+        "issue" | "provider" | "models" | "api" => {
             let mut args = tokens;
             args[0].remove(0);
             return CommandAction::Application { input: echo_text.into(), args };
