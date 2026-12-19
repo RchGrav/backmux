@@ -3,6 +3,7 @@ mod queue;
 mod skills;
 mod snapshot;
 mod supervisor;
+mod tracker;
 mod workflow;
 mod workspace;
 use super::{failure, invalid, now, Journal, Reply, Runner, SCHEMA};
@@ -76,11 +77,18 @@ fn lock(db: &Path) -> Result<std::fs::File> {
 impl Runner<'_> {
     pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
         let action = name.strip_prefix("todo.").unwrap_or_default();
-        if matches!(action, "create" | "update" | "list" | "show") {
+        if matches!(action, "create" | "update" | "list") {
             return self.issue(&format!("issue.{action}"), x);
         }
         let path = self.task_path()?;
         let mut data = match action {
+            "show" => {
+                self.participant()?;
+                let j = open(&path, false)?;
+                let mut data = j.issue_show(x)?;
+                data["normalized"] = j.normalized(x["id"].as_i64().unwrap())?;
+                data
+            }
             "skills" => skills::plan(self, x)?,
             "status" => open(&path, false)?.dashboard(x, &path)?,
             "runs" => open(&path, false)?.runs(x)?,
@@ -92,7 +100,7 @@ impl Runner<'_> {
                 {
                     return Err(invalid("Use a project WORKFLOW file."));
                 }
-                let flow = workflow::load(&p.root, x)?;
+                let flow = workflow::load(&p.root, &workflow::cwd(self, &p), x)?;
                 let j = open(&path, false)?;
                 let role = x["role"].as_str().unwrap_or("implementation");
                 let id = x["id"].as_i64().unwrap();
@@ -115,7 +123,7 @@ impl Runner<'_> {
                     ));
                 }
                 if action == "init" {
-                    workflow::init(&project(self)?.root)?
+                    workflow::init(&workflow::cwd(self, &project(self)?))?
                 } else if action == "deploy" {
                     skills::prepare(self, &path, x)?
                 } else if action == "run" {

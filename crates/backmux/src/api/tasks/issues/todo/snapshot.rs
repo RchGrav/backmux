@@ -13,10 +13,16 @@ pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
         ) {
             continue;
         }
+        // Some adapters wrap lifetime counters. Never accumulate last_token_usage.
+        let absolute = update
+            .get("total_token_usage")
+            .or_else(|| update.get("totalTokenUsage"))
+            .or_else(|| update.pointer("/tokenUsage/total"))
+            .unwrap_or(update);
         let value = |snake: &str, camel: &str| {
-            update
+            absolute
                 .get(snake)
-                .or_else(|| update.get(camel))
+                .or_else(|| absolute.get(camel))
                 .and_then(Value::as_i64)
                 .filter(|v| *v >= 0)
         };
@@ -39,14 +45,14 @@ pub(super) fn observe(path: &Path, run: i64, events: &Value) -> Result<()> {
             output=max(ifnull(output,0),ifnull(excluded.output,0)),
             total=max(ifnull(total,0),ifnull(excluded.total,0)),
             used=coalesce(excluded.used,used),capacity=coalesce(excluded.capacity,capacity),
-            limits=coalesce(excluded.limits,limits),changed_ms=excluded.changed_ms",
+            limits=coalesce(excluded.limits,limits),changed_ms=CASE WHEN excluded.limits IS NULL THEN changed_ms ELSE excluded.changed_ms END",
             params![
                 run,
                 input,
                 output,
                 total,
-                value("used", "used"),
-                value("size", "size"),
+                update["used"].as_i64(),
+                update["size"].as_i64(),
                 limits,
                 now(),
                 event["params"]["sessionId"].as_str()

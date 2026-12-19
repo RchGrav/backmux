@@ -33,6 +33,10 @@ pub(super) fn prepare(
     if parent == project.root || parent.components().any(|c| c.as_os_str() == ".git") {
         return Err(bad());
     }
+    let existing = parent.ancestors().find(|p| p.exists()).ok_or_else(bad)?;
+    if existing.canonicalize().map_err(|_| bad())? != existing {
+        return Err(bad());
+    }
     fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)

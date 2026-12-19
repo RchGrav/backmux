@@ -108,18 +108,32 @@ impl Runner<'_> {
 }
 
 impl Journal {
-    fn labels(&self,id:i64)->Result<Vec<String>,Reply>{
-        let mut q=self.db.prepare("SELECT label FROM issue_labels WHERE issue=? ORDER BY label").map_err(failure)?;
-        let rows=q.query_map([id],|r|r.get(0)).map_err(failure)?;
+    fn labels(&self, id: i64) -> Result<Vec<String>, Reply> {
+        let mut q = self
+            .db
+            .prepare("SELECT label FROM issue_labels WHERE issue=? ORDER BY label")
+            .map_err(failure)?;
+        let rows = q.query_map([id], |r| r.get(0)).map_err(failure)?;
         rows.collect::<rusqlite::Result<_>>().map_err(failure)
     }
-    fn set_labels(&self,id:i64,args:&Value)->Result<String,Reply>{
-        let values=args["labels"].as_array().ok_or_else(||invalid("Supply labels as an array."))?;
-        self.db.execute("DELETE FROM issue_labels WHERE issue=?",[id]).map_err(failure)?;
-        for value in values{
-            let label=value.as_str().unwrap_or_default().trim().to_lowercase();
-            if label.is_empty() || label.chars().any(char::is_control){return Err(invalid("Use nonempty, single line labels."));}
-            self.db.execute("INSERT OR IGNORE INTO issue_labels VALUES(?,?)",params![id,label]).map_err(failure)?;
+    fn set_labels(&self, id: i64, args: &Value) -> Result<String, Reply> {
+        let values = args["labels"]
+            .as_array()
+            .ok_or_else(|| invalid("Supply labels as an array."))?;
+        self.db
+            .execute("DELETE FROM issue_labels WHERE issue=?", [id])
+            .map_err(failure)?;
+        for value in values {
+            let label = value.as_str().unwrap_or_default().trim().to_lowercase();
+            if label.is_empty() || label.chars().any(char::is_control) {
+                return Err(invalid("Use nonempty, single line labels."));
+            }
+            self.db
+                .execute(
+                    "INSERT OR IGNORE INTO issue_labels VALUES(?,?)",
+                    params![id, label],
+                )
+                .map_err(failure)?;
         }
         Ok(self.labels(id)?.join(", "))
     }
@@ -146,14 +160,12 @@ impl Journal {
                     params![title, priority, time],
                 )
                 .map_err(failure)?;
-            let created_id=self.db.last_insert_rowid();
-            if args.get("labels").is_some(){self.set_labels(created_id,args)?;}
+            let created_id = self.db.last_insert_rowid();
+            if args.get("labels").is_some() {
+                self.set_labels(created_id, args)?;
+            }
             let detail = args["note"].as_str().unwrap_or(title);
-            (
-                created_id,
-                "create",
-                format!("[{priority}] {detail}"),
-            )
+            (created_id, "create", format!("[{priority}] {detail}"))
         } else {
             let id = args["id"].as_i64().unwrap();
             let action = string(args, "action")?;

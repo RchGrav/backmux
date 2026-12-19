@@ -136,9 +136,13 @@ impl Host {
             return Ok(Reply::ok(observer.joined));
         }
         if !self.agents.contains_key(id) {
-            let mut client = if let Some(ms)=x["read_timeout_ms"].as_u64(){
-                Session::connect_with_timeout(&path,self.masker.clone(),false,std::time::Duration::from_millis(ms))?
-            }else{Session::connect(&path,self.masker.clone(),false)?};
+            let mut client = if let Some(ms) = x["read_timeout_ms"].as_u64() {
+                Session::connect_with_timeout(
+                    &path, self.masker.clone(), false, std::time::Duration::from_millis(ms),
+                )?
+            } else {
+                Session::connect(&path, self.masker.clone(), false)?
+            };
             client.join(x["session"].as_str(), cwd)?;
             self.agents.insert(id.into(), client);
         } else if name == "agent.resume" {

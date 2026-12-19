@@ -45,6 +45,11 @@ def test():
     b = approve("Check the fix")
     cli("todo", "block", str(b), str(a))
     assert api("issue.show", id=b)["blocked_by"] == [a]
+    issue=api("todo.show", id=b)["normalized"]
+    assert issue["id"] == str(b) and issue["native_ref"]["id"] == b
+    assert not issue["dispatchable"] and issue["priority"] == 3
+    assert issue["blocked_by"][0]["identifier"] == f"BM-{a}"
+    assert issue == api("todo.preview", id=b)["issue"]
     rows = api("todo.status")["issues"]
     assert [r["next_action"] for r in rows] == ["ready", "blocked"], rows
     assert "Reproduce" in cli("todo")
@@ -153,6 +158,8 @@ def test():
     recovery()
     conformance()
     cleanup()
+    terminal_reconcile()
+    continuation_retry()
 
 
 def reload_and_reconcile():
@@ -319,6 +326,61 @@ Check {{ issue.identifier }}""")
     assert by_id[clean_id]["status"] == "removed"
     assert [r["status"] for r in snap["lifecycle"] if r["phase"] == "before_remove"] == ["failed"] * 3
     print("Startup cleanup, failed pre-removal hook, ignored files and unmerged history passed")
+
+
+def terminal_reconcile():
+    id1 = approve("Close in flight")
+    id2 = approve("Defer in flight")
+    flow = Path("WORKFLOW.md")
+    flow.write_text("""---
+hooks:
+  after_run: exit 3
+  before_remove: test -d .agents
+agent:
+  max_concurrent_agents_by_state:
+    APPROVED: 1
+---
+slow reconciliation""")
+    fifo = Path.cwd() / "terminal"
+    os.mkfifo(fifo)
+    with os.fdopen(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), "rb") as marker:
+        proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(
+            all=True, jobs=2, command=fake + ["--log", str(fifo)], hooks=True))],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            assert select.select([marker], [], [], 10)[0]
+            marker.readline()
+            current = api("todo.status")
+            assert len(current["running"]) == 1
+            assert current["running"][0]["issue_identifier"] == f"BM-{id1}"
+            cli("todo", "wont-fix", str(id1), "No longer needed")
+            assert select.select([marker], [], [], 10)[0]
+            marker.readline()
+            cli("todo", "defer", str(id2), "Wait for evidence")
+            out, err = proc.communicate(timeout=10)
+            assert not proc.returncode and json.loads(out)["data"]["stopped"] == 2, (out, err)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+    for issue, exists in [(id1, False), (id2, True)]:
+        run, = api("todo.runs", id=issue)["runs"]
+        assert Path(run["workspace"]).exists() == exists
+        assert run["steps"][-1]["phase"] == "after_run" and run["steps"][-1]["status"] == "failed"
+    print("Live terminal cleanup, nonterminal retention, after_run failure and per-state slots passed")
+
+
+def continuation_retry():
+    iid = approve("Continue in a new session")
+    Path("WORKFLOW.md").write_text("---\nagent:\n  max_turns: 1\n  max_attempts: 2\n---\ncontinue-test")
+    result = api("todo.run", id=iid, command=fake)
+    assert result["attempts"] == 2 and result["failed"] == 1
+    first, second = api("todo.runs", id=iid)["runs"]
+    assert first["status"] == "continuation"
+    assert second["started_ms"] - first["finished_ms"] >= 990
+    assert second["workspace"] == first["workspace"]
+    assert second["execution"] != first["execution"]
+    print("Normal continuation restarted after one second in the same checkout")
 
 
 def recovery():

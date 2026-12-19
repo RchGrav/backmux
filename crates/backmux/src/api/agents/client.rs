@@ -22,7 +22,7 @@ use std::{
 const DEADLINE: Duration = Duration::from_secs(30);
 
 pub(in crate::api) struct Session {
-    deadline:Duration,
+    deadline: Duration,
     _connection: Connection,
     writer: Sender<String>,
     route: Arc<Mutex<Router>>,
@@ -36,7 +36,7 @@ pub(super) struct Ticket {
     writer: Sender<String>,
     route: Arc<Mutex<Router>>,
     id: u64,
-    deadline:Duration,
+    deadline: Duration,
     rx: Receiver<Packet>,
 }
 
@@ -106,10 +106,13 @@ impl Ticket {
 
 impl Session {
     pub fn connect(path: &Path, masker: Arc<SecretMasker>, observe: bool) -> Result<Self> {
-        Self::connect_with_timeout(path,masker,observe,DEADLINE)
+        Self::connect_with_timeout(path, masker, observe, DEADLINE)
     }
-    pub fn connect_with_timeout(path:&Path,masker:Arc<SecretMasker>,observe:bool,deadline:Duration)->Result<Self>{
-        let mut conn=Connection::open(path.to_owned(),deadline);
+
+    pub fn connect_with_timeout(
+        path: &Path, masker: Arc<SecretMasker>, observe: bool, deadline: Duration,
+    ) -> Result<Self> {
+        let mut conn = Connection::open(path.to_owned(), deadline);
         match conn.recv_timeout(deadline).map_err(failed)? {
             ConnEvent::Connected => {}
             ConnEvent::Closed(e) => return Err(failed(e)),
@@ -197,7 +200,7 @@ impl Session {
             return Err(router::read_only());
         }
         let ticket = Ticket {
-            deadline:self.deadline,
+            deadline: self.deadline,
             writer: self.writer.clone(),
             route: self.route.clone(),
             id,

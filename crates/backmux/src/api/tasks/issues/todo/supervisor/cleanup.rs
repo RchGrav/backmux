@@ -32,7 +32,7 @@ pub(in super::super) fn lifecycle(
             }),
         )?;
         let execution = &data["execution"];
-        let save = || -> Result<()> {
+        let mut save = || -> Result<()> {
             open(db, false)?
                 .db
                 .execute(
@@ -50,7 +50,6 @@ pub(in super::super) fn lifecycle(
             }
             Ok(())
         };
-        let mut save = save;
         let result = save();
         if result.is_err() {
             terminate(&mut host, execution)?;
@@ -200,9 +199,9 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
                 eprintln!("backmux todo · BM-{id} before_remove failed. Checking checkout safety.");
             }
         }
-        if same()
-            && clean(c, &path)
-            && open(c.path, false)?.summary(id)?["state"] == state
+        let still_terminal =
+            same() && clean(c, &path) && open(c.path, false)?.summary(id)?["state"] == state;
+        if still_terminal
             && git(&c.project.root)
                 .args(["worktree", "remove"])
                 .arg(&path)

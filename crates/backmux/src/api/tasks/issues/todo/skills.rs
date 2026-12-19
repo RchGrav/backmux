@@ -178,7 +178,7 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
         return Err(invalid("Recover the interrupted run first."));
     }
     drop(j);
-    let flow = workflow::load(&project.root, x)?;
+    let flow = workflow::load(&project.root, &workflow::cwd(r, &project), x)?;
     let workspace = workspace::location(path, &project, id, rev, &flow);
     let plan = plan(r, x)?;
     if flow.hooks.after_create.is_some()

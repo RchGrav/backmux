@@ -1,6 +1,6 @@
 use super::*;
 fn current(c: &Context) -> Result<workflow::Flow> {
-    let flow = workflow::load(&c.project.root, c.args)?;
+    let flow = workflow::load(&c.project.root, &c.cwd, c.args)?;
     if flow.hooks.configured() && c.args["hooks"] != true {
         return Err(invalid(
             "Review the workflow shell hooks. Pass --hooks to authorize them.",
@@ -49,8 +49,18 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                 }
             }
         }
-        let stopping =
-            c.stopped(&open(c.path, false)?)? || r.operation.is_some_and(|op| op.cancelled());
+        let stopping = match open(c.path, false).and_then(|j| c.stopped(&j)) {
+            Ok(v) => v,
+            Err(e) if !active.is_empty() => {
+                eprintln!(
+                    "backmux todo · refresh unavailable · {}",
+                    e.body["error"]["message"]
+                );
+                wake.wait_with(Some(&watcher), Some(tick)).map_err(error)?;
+                continue;
+            }
+            Err(e) => return Err(e),
+        } || r.operation.is_some_and(|op| op.cancelled());
         for i in (0..active.len()).rev() {
             let live = &mut active[i];
             let stop = !live.finalizing()

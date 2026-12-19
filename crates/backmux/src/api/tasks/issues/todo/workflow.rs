@@ -192,7 +192,17 @@ fn expand(root: &Path, s: &str) -> Result<PathBuf> {
     }
     Ok(clean)
 }
-pub(super) fn load(root: &Path, x: &Value) -> Result<Flow> {
+pub(super) fn cwd(r: &Runner<'_>, p: &Project) -> PathBuf {
+    r.config
+        .caller
+        .cwd
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .and_then(|v| v.canonicalize().ok())
+        .filter(|dir| dir.starts_with(&p.root))
+        .unwrap_or_else(|| p.root.clone())
+}
+pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
     let name = x["workflow"].as_str().unwrap_or("WORKFLOW.md");
     if name == "builtin" {
         return parse(DEFAULT, "builtin", root, x);
@@ -206,7 +216,7 @@ pub(super) fn load(root: &Path, x: &Value) -> Result<Flow> {
             "Workflow missing. Run backmux todo init or select a workflow.",
         )
     };
-    let path = root.join(name);
+    let path = cwd.join(name);
     let dir = path
         .parent()
         .ok_or_else(missing)?
@@ -373,44 +383,7 @@ impl Flow {
     }
 
     pub fn render(&self, j: &Journal, id: i64, role: &str, attempt: i64) -> Result<Value> {
-        let item = j.issue_show(&json!({"id":id,"limit":1}))?;
-        let mut issue = item["issue"].clone();
-        let previous:Option<String>=j.db.query_row("SELECT output FROM todo_runs WHERE issue=? AND revision=? AND output IS NOT NULL ORDER BY run DESC LIMIT 1",
- params![id,issue["revision"].as_i64()],|r|r.get(0)).optional().map_err(failure)?;
-        let description = format!(
-            "{}\nInvestigation: {}\nProposal (revision {}): {}\nPrevious report: {}",
-            item["events"][0]["note"].as_str().unwrap_or(""),
-            item["latest"]["investigate"].as_str().unwrap_or(""),
-            issue["revision"],
-            item["latest"]["propose"].as_str().unwrap_or(""),
-            previous.as_deref().unwrap_or("None")
-        );
-        issue["description"] = json!(description);
-        issue["identifier"] = json!(format!("BM-{id}"));
-        issue["labels"] = json!(j.labels(id)?);
-        issue["dispatchable"] = json!(
-            matches!(issue["state"].as_str(), Some("approved" | "in-progress"))
-                && !j.blocked(id)?
-        );
-        issue["native_ref"] = json!({"id":id,"revision":issue["revision"]});
-        issue["branch_name"] = Value::Null;
-        issue["created_at"] = item["events"][0]["time_utc"].clone();
-        issue["updated_at"] = json!(j
-            .db
-            .query_row(
-                "SELECT datetime(updated_ms/1000,'unixepoch') FROM issues WHERE id=?",
-                [id],
-                |r| r.get::<_, String>(0)
-            )
-            .map_err(failure)?);
-        issue["url"] = json!(format!("backmux todo show {id}"));
-        let mut blockers = vec![];
-        for dep in item["blocked_by"].as_array().unwrap() {
-            let other = j.summary(dep.as_i64().unwrap())?;
-            blockers
-                .push(json!({"id":dep,"identifier":format!("BM-{dep}"),"state":other["state"]}));
-        }
-        issue["blocked_by"] = json!(blockers);
+        let issue = j.normalized(id)?;
         let vars = liquid::to_object(
             &json!({"issue":issue,"role":role,"attempt":(attempt>0).then_some(attempt)}),
         )
@@ -433,7 +406,7 @@ impl Flow {
             ));
         }
         Ok(
-            json!({"workflow":self.source,"settings":self.limits,"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
+            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
         )
     }
 }

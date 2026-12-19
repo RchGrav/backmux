@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 pub(super) struct Context<'a> {
     pub path: &'a Path,
+    pub cwd: PathBuf,
     pub project: &'a Project,
     pub actor: &'a Value,
     pub owner: String,
@@ -184,6 +185,9 @@ impl Live {
                 if self.jobs.active() {
                     return self.job_result(c, wake, result);
                 }
+                if result["error"]["code"] == "permission_required" {
+                    return Ok(Some("TODO_BLOCKED Permission required. Review the action in the native interface.".into()));
+                }
                 if result["status"] != "ok" {
                     return Err(error(
                         result["error"]["message"]
@@ -330,6 +334,7 @@ pub(super) fn run(
     }
     let c = Context {
         path,
+        cwd: workflow::cwd(r, project),
         project,
         actor,
         owner: format!("{:032x}", rand::random::<u128>()),

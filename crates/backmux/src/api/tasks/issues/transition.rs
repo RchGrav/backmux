@@ -118,7 +118,9 @@ impl Journal {
                 "issue",
             ));
         }
-        if action=="labels"{return self.set_labels(id,args);}
+        if action == "labels" {
+            return self.set_labels(id, args);
+        }
         let mut note = args["note"].as_str().unwrap_or_default().trim().to_owned();
         if !matches!(
             action,
