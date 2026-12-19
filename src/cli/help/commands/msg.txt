@@ -56,11 +56,11 @@ SEND OPTIONS
 
 RECEIVED-MESSAGE HISTORY
   --received [<id>]
-                   list a process's delivered messages, or read one by its
-                   delivery ID. Supply the target, or omit it inside the
-                   recipient process. For an ACP broker, pending queued
-                   messages are also listed and marked queued. Use inbox to
-                   read an outside sender's messages.
+                   list messages or read one by its six-digit hex ID. The
+                   recipient can omit the target. Agent queues show pending
+                   messages. Use inbox for an outside sender's messages.
+                   A terminal keeps its IDs across restarts. If older IDs
+                   conflict, omit the ID to see all previews.
 
 For a Backmux agent, acknowledged means the adapter answered the request.
 Failed means the message was refused or could not be delivered. The fetched

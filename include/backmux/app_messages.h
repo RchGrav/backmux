@@ -41,6 +41,14 @@ struct bm_message_row {
     bool truncated, fetched;
 };
 
+/* The terminal broker starts with a null handle and frees it after the last
+ * delivery. Append consumes fd (a newly opened O_RDWR | O_APPEND file) and
+ * borrows a masked row with six leading ID bytes. On success those bytes
+ * hold the assigned ID. On failure the result is an errno. */
+struct bm_terminal_history;
+int bm_terminal_message_append(struct bm_terminal_history **history, int fd, char *row, size_t len);
+void bm_terminal_history_free(struct bm_terminal_history *history);
+
 /* Load the ACP receipt index for this read. The caller owns the returned
  * handle until free. All strings are borrowed for the duration of the call.
  * Status names are static. A null status keeps the original queue state. */

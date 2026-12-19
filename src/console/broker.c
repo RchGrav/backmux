@@ -1,5 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
+#include "backmux/app.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
@@ -101,7 +102,7 @@ struct broker {
     } msgs[BROKER_MAX_MSGS];
     int64_t sent_ms[BROKER_MSG_RATE];
     int sent_idx;
-    uint32_t msg_count; /* feeds each message's id */
+    struct bm_terminal_history *msg_history;
     int64_t sender_due; /* the oldest message waits on its sender's record until then (0: it does not) */
     struct backmux_event_watch sender_watch; /* armed while it waits: a record write wakes the loop */
     int sender_fd;
@@ -142,6 +143,7 @@ static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     if (b->ep.in_fd >= 0) close(b->ep.in_fd);
     if (b->ep.out_fd >= 0 && b->ep.out_fd != b->ep.in_fd) close(b->ep.out_fd);
     if (b->ep.err_fd >= 0) close(b->ep.err_fd);
+    bm_terminal_history_free(b->msg_history);
     free(b->inq);
     if (b->logfd >= 0) close(b->logfd);
     if (b->output_index >= 0) close(b->output_index);
@@ -967,23 +969,6 @@ static void handle_msg(struct broker *b, struct control_client *c, const char *a
     c->phase = CTL_MSG;
 }
 
-/* A short id per delivered message: the first 6 hex digits of a hash of the
- * process, the time, a counter, and the text (unique within one process's log). */
-static void make_msg_id(struct broker *b, const struct pending_msg *m, char out[7]) {
-    struct sha256_ctx h;
-    unsigned char d[32];
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    uint32_t n = ++b->msg_count;
-    backmux_sha256_init(&h);
-    if (b->run_id) backmux_sha256_update(&h, b->run_id, strlen(b->run_id));
-    backmux_sha256_update(&h, &ts, sizeof(ts));
-    backmux_sha256_update(&h, &n, sizeof(n));
-    backmux_sha256_update(&h, m->text, m->len);
-    backmux_sha256_final(&h, d);
-    snprintf(out, 7, "%02x%02x%02x", d[0], d[1], d[2]);
-}
-
 /* A root broker serving a process in a user's store (sudo from that user's
  * home) gives the files it creates beside the log the log's owner, so the
  * user can still read them (backmux screenshot, backmux msg --received). */
@@ -996,22 +981,26 @@ static void own_like_log(const struct broker *b, int fd) {
 /* <id>.msgs beside <id>.log: one line per delivered message, "ID UNIXTIME
  * FROMCALL SENDER HEXTEXT" - the process's message history (backmux msg
  * --received). FROMCALL is 1 when the sender is a process. */
-static void record_received(const struct broker *b, const char *id, bool from_call, const char *label,
-                            const char *text, size_t len) {
+static int record_received(struct broker *b, const struct pending_msg *m, const char *from, char id[7]) {
     size_t ll = b->log_path ? strlen(b->log_path) : 0;
-    if (ll < 5 || strcmp(b->log_path + ll - 4, ".log") != 0) return;
+    if (ll < 5 || strcmp(b->log_path + ll - 4, ".log") != 0) return EINVAL;
     char path[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(path, sizeof(path), "%.*s.msgs", (int)(ll - 4), b->log_path) != 0) return;
-    size_t o = 0;
-    char *line = backmux_broker_format_msg_line(b->secret_masker, id, from_call, label, text, len, &o);
-    if (!line) return;
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (backmux_checked_snprintf(path, sizeof(path), "%.*s.msgs", (int)(ll - 4), b->log_path) != 0) return ENAMETOOLONG;
+    size_t len = 0;
+    char *line = backmux_broker_format_msg_line(b->secret_masker, "000000", from != NULL, from, m->text, m->len, &len);
+    if (!line) return EIO;
+    int fd = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    int err = errno;
     if (fd >= 0) {
         own_like_log(b, fd);
-        (void)backmux_write_all(fd, line, o); /* one O_APPEND write per message */
-        close(fd);
+        err = bm_terminal_message_append(&b->msg_history, fd, line, len);
+        if (!err) {
+            memcpy(id, line, 6);
+            id[6] = '\0';
+        }
     }
     free(line);
+    return err;
 }
 
 /* A queued message has been handed over: its sender's backmux msg returns, and
@@ -1026,31 +1015,31 @@ static void msg_done(struct pending_msg *m, const char *id, const char *kind) {
 
 static void deliver_msg(struct broker *b, struct pending_msg *m, const char *from, const char *sender_id) {
     char id[7], header[600];
-    make_msg_id(b, m, id);
-    if (b->chat) {
-        record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
-        chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
-        msg_done(m, id, "delivered");
-        return;
+    bool inbox = !b->chat && m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target);
+    size_t hl = 0;
+    char *full = NULL;
+    int err = 0;
+    if (!b->chat && !inbox) {
+        backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
+        hl = strlen(header);
+        full = malloc(hl + m->len + 1);
+        if (!full) err = ENOMEM;
     }
-    if (m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target)) {
-        record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
-        msg_done(m, id, "inbox");
-        return;
-    }
-    backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
-    size_t hl = strlen(header);
-    char *full = malloc(hl + m->len + 1);
-    if (!full) {
-        /* not typed: say so and free the slot, rather than retry it forever */
+    if (!err) err = record_received(b, m, from, id);
+    if (err) {
         struct control_client *w = m->waiter;
         if (w && w->fd >= 0 && w->gen == m->waiter_gen && w->phase == CTL_MSG)
-            control_replyf(w, "error out of memory\n");
+            control_replyf(w, "error cannot record message: %s\n", strerror(err));
+        free(full);
         free(m->text);
         memset(m, 0, sizeof(*m));
         return;
     }
-    record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
+    if (b->chat || inbox) {
+        if (b->chat) chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
+        msg_done(m, id, inbox ? "inbox" : "delivered");
+        return;
+    }
     memcpy(full, header, hl);
     memcpy(full + hl, m->text, m->len);
     size_t flen = hl + m->len;
