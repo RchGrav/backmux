@@ -123,6 +123,7 @@ Join these with run, steps and execution.process.""")
         text = section(text, "# 1) Narrow", "## Investigation Flow", """backmux api todo.status
 backmux api todo.show '{"id":625}'
 backmux api todo.runs '{"id":625}'
+backmux api task.activity '{"task":"<task-id-from-todo.runs>"}'
 backmux api history.list
 ```""")
         text = text.replace("Codex", "ACP").replace("app-server", "ACP broker")
@@ -130,6 +131,11 @@ backmux api history.list
         text = text.replace('rg -n "session_id=<thread>-<turn>" log/symphony.log*',
                             "backmux api todo.runs | rg '<session_id>'")
         text = text.replace("rotated logs (`log/symphony.log*`)", "earlier journal pages")
+        text = text.replace("ACP session started", "todo.session").replace("ACP session completed", "todo.result")
+        text = text.replace("ACP session ended with error", "todo.result status=failed")
+        text = text.replace("ACP session failed", "todo.result before session_id")
+        text = text.replace("Issue stalled ... restarting with backoff", "todo.result status=retry reason=ACP turn or inactivity deadline exceeded")
+        text = text.replace("Agent task exited ... reason=...", "todo.result status=interrupted reason=...")
         text = text.replace("elixir/docs/logging.md", "docs/todo.md").replace("<UUID>", "<number>")
     for other in ["commit", "push", "pull", "land"]:
         text = text.replace("`" + other + "`", "`backmux-" + other + "`")
