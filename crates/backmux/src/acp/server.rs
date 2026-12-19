@@ -8,6 +8,7 @@
 //! `<store>/logs/<id>.acp.<N>`, and serves 1 controller + N read-only observers.
 
 pub(crate) mod mcp;
+pub use mcp::status as session_mcp_status;
 
 use std::fs;
 use std::io::{self, BufRead, BufReader};

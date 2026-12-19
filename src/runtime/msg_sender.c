@@ -123,7 +123,7 @@ int bm_caller_record(const char *directory, char *id, size_t n, char execution[3
 
 /* Credential privileges require a live broker in the direct ancestry. Socket
  * peers, harness names and inherited session IDs do not establish this. */
-bool bm_managed_agent_caller(void) {
+bool backmux_managed_agent_id(char id[ID_STR_LEN]) {
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     struct backmux_store store;
@@ -145,7 +145,10 @@ bool bm_managed_agent_caller(void) {
                 ok = backmux_read_proc_exe(pid, &d, &n) == 0 && dev == d && ino == n &&
                      !backmux_checked_snprintf(address, sizeof(address), "%s/%s.acp.sock", store.console_dir, p->id) &&
                      !lstat(address, &st) && S_ISSOCK(st.st_mode);
-                if (ok) break;
+                if (ok) {
+                    if (id) memcpy(id, p->id, ID_STR_LEN);
+                    break;
+                }
             }
             pid_t parent;
             char name[32];
@@ -155,6 +158,10 @@ bool bm_managed_agent_caller(void) {
     }
     free(scan.panes);
     return ok;
+}
+
+bool bm_managed_agent_caller(void) {
+    return backmux_managed_agent_id(NULL);
 }
 
 static int add_mine(unsigned long long inode, void *ctx) { return ino_add(ctx, inode); }

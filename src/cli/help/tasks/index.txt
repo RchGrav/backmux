@@ -1,6 +1,7 @@
 [agent inside]
 backmux agent help (inside Backmux)
 Your Agent ID: {name} ({name_raw})
+{mcp_status}
 Direct parent: {parent}
 Report back: backmux msg {parent_raw} "..."
 Last message from {last_from} at {last_at}
@@ -21,6 +22,7 @@ Orchestrating Agents    delegate  reply  replies
   backmux inbox --wait     Wait for one unread reply
 [all]
 Process Management (Background Processes)   job  serve  check  cleanup
+  backmux help issue       Record work and review proposals
   {vault_help}       Use stored credentials safely
   backmux help all         List all commands and help topics
 [agent inside]

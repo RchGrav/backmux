@@ -1,5 +1,6 @@
 """Drive the injected MCP server from an ACP harness and check its live status."""
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -35,6 +36,13 @@ def harness(log):
                 # A general server in the same process tree has no session binding.
                 mcp = Client("--control")
                 mcp.request("tools/list")
+            clean = {k: v for k, v in os.environ.items() if k not in {"BACKMUX_ID","BACKMUX_NAME"}}
+            brief = cli("help", env=clean)
+            assert "Observed (observed)" in brief, brief
+            if text.endswith("discover"):
+                assert "MCP connected. Use backmux_msg" in brief, brief
+            else:
+                assert "MCP offered but disconnected. Use backmux msg" in brief, brief
             snapshot = mcp.action("access.self")["data"]
             with log.open("a") as out:
                 print(json.dumps(dict(text=text, snapshot=snapshot)), file=out)

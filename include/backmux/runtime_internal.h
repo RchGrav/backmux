@@ -338,6 +338,7 @@ bool backmux_msg_stdin_size(const char *text, size_t *length);
 struct bm_message_route;
 int backmux_prepare_message(const struct backmux_store *store, const char *as, const char *target,
                             bool embedded, bool wait_reply, struct bm_message_route *route);
+bool backmux_managed_agent_id(char id[ID_STR_LEN]);
 int backmux_message_sender(const struct backmux_store *store, const char *as, bool embedded, char id[ID_STR_LEN]);
 int backmux_acp_msg_deliver(const struct backmux_store *target_store,
                             const char *target_id, const char *target_label, bool submit,

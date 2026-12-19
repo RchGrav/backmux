@@ -57,7 +57,7 @@ for bad in ["0", "-1", "123456", "3oops", ""]:
     assert res.returncode and not res.stdout and b"page" in res.stderr.lower(), bad
 
 # A page as --full prints it: tag lines and lines about the reader left out.
-KEYS = r"\{!?(name|name_raw|parent|parent_raw|last_from|last_from_raw|last_at|inbox|inbox_raw|next|vault|vault_help)\}"
+KEYS = r"\{!?(name|name_raw|parent|parent_raw|last_from|last_from_raw|last_at|inbox|inbox_raw|next|vault|vault_help|mcp_status)\}"
 TAGS = re.compile(r"^\[(agent|managed|person|inside|outside|all)( (agent|person|inside|outside|all))*\]$")
 def lines(path):
     text = path.read_text()

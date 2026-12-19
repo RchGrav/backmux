@@ -5,8 +5,8 @@
  * read, never made: help changes nothing (no inbox, no record, no
  * directory).
  *
- * - Inside or outside backmux: BACKMUX_ID or BACKMUX_NAME set, the rule msg
- *   uses to choose its sender, so help says what msg will do.
+ * - A verified broker supplies its ID even in a shell with a clean
+ *   environment. Other readers use their launch context.
  * - Agent or person: a known harness among help's ancestors (the list chat
  *   uses, plus the config's "agents"), up to the backmux broker, the
  *   process's edge. A harness is told by its name, its argv, or a
@@ -155,7 +155,8 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     static char name[ALIAS_MAX_LEN + 1], name_d[ALIAS_MAX_LEN + 1], parent[ALIAS_MAX_LEN + 1],
         parent_d[ALIAS_MAX_LEN + 1], from[ALIAS_MAX_LEN + 1], from_d[ALIAS_MAX_LEN + 1], at[8],
         inbox[ALIAS_MAX_LEN + 1], inbox_d[ALIAS_MAX_LEN + 1], chat[ALIAS_MAX_LEN + 1];
-    static struct backmux_help_var vars[13];
+    static struct backmux_help_var vars[15];
+    static char broker[ID_STR_LEN], store_path[BACKMUX_PATH_MAX];
     memset(view, 0, sizeof(*view));
     view->full = full;
     if (full) return;
@@ -166,7 +167,11 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     view->inside = (id && *id) || (env_name && *env_name);
     view->operator_role = role && !strcmp(role, "operator");
     /* Operator agents read full command and pane help, never worker stubs. */
-    bool managed = bm_managed_agent_caller();
+    bool managed = backmux_managed_agent_id(broker);
+    if (managed) {
+        view->inside = true;
+        id = broker;
+    }
     view->agent = !view->operator_role && (managed || backmux_reader_agent(home, false) > 0);
     name[0] = parent[0] = from[0] = at[0] = inbox[0] = chat[0] = '\0';
     struct backmux_store s;
@@ -203,6 +208,11 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     vars[k++] = (struct backmux_help_var){"chat", is_person ? chat : ""};
     vars[k++] = (struct backmux_help_var){"vault", managed ? "--secret ENV=NAME" : ""};
     vars[k++] = (struct backmux_help_var){"vault_help", managed ? "backmux help vault" : ""};
+    if (managed && have_store) {
+        snprintf(store_path, sizeof(store_path), "%s", s.base);
+        vars[k++] = (struct backmux_help_var){"broker_id", broker};
+        vars[k++] = (struct backmux_help_var){"broker_store", store_path};
+    }
     view->vars = vars;
     view->nvars = k;
 }

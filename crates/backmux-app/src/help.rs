@@ -24,6 +24,7 @@ const KEYS: &[&str] = &[
     "inbox_raw",
     "vault",
     "vault_help",
+    "mcp_status",
     "next",
     "chat",
 ];
@@ -249,6 +250,23 @@ mod platform {
             "keys/interface-keyboard" => "interface-keys",
             _ => name.rsplit('/').next().unwrap_or_default(),
         };
+        if matches!(topic, "agents" | "operator") {
+            let value = |key| reader.vars.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+            if let (Some(store), Some(id)) = (value("broker_store"), value("broker_id")) {
+                let status = backmux::acp::server::session_mcp_status(std::path::Path::new(store), id)
+                    .unwrap_or_default();
+                let hint = if status["message_tool"] == true {
+                    "MCP connected. Use backmux_msg to reply."
+                } else if status["connected"] == true {
+                    "MCP connected. Message tool unconfirmed. Use backmux msg."
+                } else if status["connected"] == false && status["configured"] == true {
+                    "MCP offered but disconnected. Use backmux msg."
+                } else {
+                    "MCP connection unconfirmed. Use backmux msg."
+                };
+                reader.vars.push(("mcp_status".into(), hint.into()));
+            }
+        }
         let mut text = String::new();
         for &name in names {
             let lines = backmux_help_lines(name);

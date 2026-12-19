@@ -80,7 +80,7 @@ fn request(stream: &mut UnixStream, method: &str) -> Option<Value> {
     (value["id"] == 1).then(|| value["result"].clone())
 }
 
-pub(crate) fn status(store: &Path, broker: &str) -> Option<Value> {
+pub fn status(store: &Path, broker: &str) -> Option<Value> {
     let result = request(&mut connect(store, broker)?, STATUS)?;
     result.is_object().then_some(result)
 }
