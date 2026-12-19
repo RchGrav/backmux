@@ -1,4 +1,5 @@
 //! One project journal for manual issue work and supervised ACP attempts.
+mod activity;
 mod queue;
 mod skills;
 mod snapshot;
@@ -241,6 +242,9 @@ impl Journal {
                 "execution":serde_json::from_str::<Value>(&r.get::<_,String>(4)?).map_err(|_|rusqlite::Error::InvalidQuery)?,
                 "prompt":r.get::<_,Option<String>>(5)?,"output":r.get::<_,Option<String>>(6)?
             }))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+            row["issue_id"] = row["id"].clone();
+            row["issue_identifier"] = json!(format!("BM-{}", row["id"]));
+            row["session_id"] = row["session"].clone();
             row["steps"] = json!(events);
             row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
         }

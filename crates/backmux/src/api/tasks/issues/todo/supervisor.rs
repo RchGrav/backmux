@@ -121,25 +121,33 @@ impl Live {
         let receipt = call(&mut self.host, "agent.start", self.claim.plan.clone())?;
         self.execution = receipt["execution"].clone();
         let id = self.claim.run;
-        open(c.path, false)?
-            .db
-            .execute(
-                "UPDATE todo_runs SET execution=? WHERE run=?",
-                params![self.execution.to_string(), id],
-            )
-            .map_err(failure)?;
+        {
+            let j = open(c.path, false)?;
+            j.transaction(|| {
+                j.db.execute(
+                    "UPDATE todo_runs SET execution=? WHERE run=?",
+                    params![self.execution.to_string(), id],
+                )
+                .map_err(failure)?;
+                j.run_event(id, c.actor, "todo.execution", json!({"status":"started"}))
+            })?;
+        }
         let meta = call(
             &mut self.host,
             "agent.attach",
             json!({"broker":receipt["broker"],"read_timeout_ms":self.read_ms}),
         )?;
-        open(c.path, false)?
-            .db
-            .execute(
-                "UPDATE todo_runs SET session=? WHERE run=?",
-                params![meta["session"].as_str(), id],
-            )
-            .map_err(failure)?;
+        {
+            let j = open(c.path, false)?;
+            j.transaction(|| {
+                j.db.execute(
+                    "UPDATE todo_runs SET session=? WHERE run=?",
+                    params![meta["session"].as_str(), id],
+                )
+                .map_err(failure)?;
+                j.run_event(id, c.actor, "todo.session", json!({"status":"started"}))
+            })?;
+        }
         self.check(c)?;
         self.prompt(c, wake, &self.claim.prompt.clone())
     }

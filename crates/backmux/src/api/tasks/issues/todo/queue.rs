@@ -212,12 +212,7 @@ impl Journal {
         self.db.execute("INSERT INTO todo_runs(issue,revision,owner,role,agent,attempt,status,started_ms,workspace,prompt,task)
  VALUES(?,?,?,?,?,?,'running',?,?,?,?)",params![id,rev,ctx.owner,role,agent,attempt,now(),workspace.to_str(),prompt,task.as_str()]).map_err(failure)?;
         let run = self.db.last_insert_rowid();
-        self.event(
-            task.as_str().unwrap(),
-            ctx.actor["id"].as_str().unwrap(),
-            "todo.run",
-            &json!({"issue":id,"run":run,"role":role,"attempt":attempt}),
-        )?;
+        self.run_event(run, ctx.actor, "todo.run", json!({"status":"claimed"}))?;
         Ok(Claim {
             run,
             id,
@@ -238,26 +233,11 @@ impl Journal {
         due: Option<i64>,
         actor: &Value,
     ) -> Result<()> {
-        let (id, role, task, execution): (i64, String, String, Option<String>) = self
-            .db
-            .query_row(
-                "SELECT issue,role,task,execution FROM todo_runs WHERE run=? AND status='running'",
-                [run],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .map_err(failure)?;
-        let detail = json!({"issue":id,"run":run,"role":role,"status":status,"execution":execution.and_then(|s|serde_json::from_str::<Value>(&s).ok())});
-        self.event(&task, actor["id"].as_str().unwrap(), "todo.result", &detail)?;
-        let note = format!(
-            "Run {run} · {role} · {status}\n{}",
-            output.chars().take(3800).collect::<String>()
-        );
-        self.record_issue(
-            "issue.update",
-            &json!({"id":id,"action":"comment","note":note}),
-            actor,
-            false,
-        )?;
+        let mut detail = json!({"status":status,"due_ms":due});
+        if matches!(status, "failed" | "retry" | "interrupted" | "stopped") {
+            detail["reason"] = json!(output.chars().take(512).collect::<String>());
+        }
+        self.run_event(run, actor, "todo.result", detail)?;
         self.db
             .execute(
                 "UPDATE todo_runs SET status=?,output=?,finished_ms=?,due_ms=? WHERE run=?",
