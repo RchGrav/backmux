@@ -98,31 +98,64 @@ static int write_peek_text(struct backmux_secret_masker *m, const struct backmux
     return rc;
 }
 
+/* Publish the new image only after rendering and closing it successfully. */
+static int save_png(const char *path, const struct backmux_snapshot *snap,
+                    const struct backmux_render_options *ro) {
+    char dir[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(dir, sizeof(dir), "%s", path)) return -1;
+    char *slash = strrchr(dir, '/');
+    if (slash) slash[slash == dir ? 1 : 0] = '\0';
+    else strcpy(dir, ".");
+    int fd = backmux_open_unique_temp(dir, "screenshot", 0600, tmp, sizeof(tmp));
+    if (fd < 0) return -1;
+    FILE *f = fdopen(fd, "wb");
+    int rc = f ? backmux_snapshot_write_png(snap, ro, f) : -1;
+    if (f ? fclose(f) : close(fd)) rc = -1;
+    if (!rc && !rename(tmp, path)) return 0;
+    int err = errno;
+    unlink(tmp);
+    errno = err;
+    return -1;
+}
+
+static int output_png(const struct backmux_snapshot *snap, const struct backmux_peek_output *out) {
+    const char *path = out->image;
+    FILE *f = stdout;
+    if (strcmp(path, "-")) {
+        struct stat st;
+        if (lstat(path, &st) < 0)
+            return errno == ENOENT ? save_png(path, snap, out->render) : -1;
+        if (S_ISREG(st.st_mode)) {
+            /* A writable directory alone must not override a read-only file. */
+            if (access(path, W_OK)) return -1;
+            return save_png(path, snap, out->render);
+        }
+        if (S_ISLNK(st.st_mode)) { errno = ELOOP; return -1; }
+        /* Named pipes and devices are streams. Never rename over them. */
+        if (!S_ISFIFO(st.st_mode) && !S_ISCHR(st.st_mode)) { errno = EINVAL; return -1; }
+        int fd = open(path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) return -1;
+        f = fdopen(fd, "wb");
+        if (!f) { close(fd); return -1; }
+    }
+    int rc = backmux_snapshot_write_png(snap, out->render, f);
+    if ((f == stdout ? fflush(f) : fclose(f)) != 0) rc = -1;
+    return rc;
+}
+
 static int write_png(const struct backmux_snapshot *snap, const struct backmux_peek_output *out) {
-    FILE *f = !strcmp(out->image, "-") ? stdout : fopen(out->image, "wb");
-    int rc = f ? backmux_snapshot_write_png(snap, out->render, f) : -1;
-    if (f && (f == stdout ? fflush(f) : fclose(f)) != 0) rc = -1;
-    if (!rc) return 0;
+    if (!output_png(snap, out)) return 0;
     fprintf(stderr, "backmux: failed to write image %s: %s\n", out->image, strerror(errno));
     return 3;
 }
 
-/* A shell cannot attach an image. Replace the previous private image for
- * this harness and target only after the complete masked PNG is ready. */
+/* A shell cannot attach an image. Keep one image per harness and target. */
 static int shell_capture(const struct backmux_store *store, pid_t reader, const char *target,
                          const struct backmux_snapshot *snap, const struct backmux_render_options *ro) {
-    char path[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX];
+    char path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(path, sizeof(path), "%s/.screenshot-%ld-%s.png", store->base,
                                  (long)reader, *target ? target : "mux")) return 3;
-    int fd = backmux_open_unique_temp(store->base, "screenshot", 0600, tmp, sizeof(tmp));
-    if (fd < 0) return 3;
-    FILE *f = fdopen(fd, "wb");
-    int rc = f ? backmux_snapshot_write_png(snap, ro, f) : -1;
-    if (f ? fclose(f) : close(fd)) rc = -1;
-    if (rc || rename(tmp, path)) {
-        unlink(tmp);
-        return 3;
-    }
+    if (save_png(path, snap, ro)) return 3;
     fprintf(stderr, "Image: %s\n", path);
     return 0;
 }

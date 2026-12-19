@@ -171,6 +171,12 @@ When no more output can come, the broker writes the final snapshot to
 so the file records the exit. `backmux screenshot` reads it for ended processes, and
 purge removes it with `<id>.altscreen` and `<id>.msgs`.
 
+`backmux screenshot <target> --image FILE` saves a private PNG with owner-only permissions.
+Backmux renders a temporary file in the destination directory before replacing a regular file.
+An unsuccessful capture leaves the previous file intact. Other hard links keep their original contents.
+Use a writable directory and a destination that is not a symbolic link.
+Use `--image -` for standard output. Named pipes and character devices receive the PNG directly.
+
 Full-screen programs draw on the alternate screen and switch back when they
 exit, which leaves the normal screen showing none of what they displayed.
 When output contains the switch-back (`CSI ?1049l`, `?1047l`, `?47l`), the
