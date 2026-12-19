@@ -1,9 +1,11 @@
 """Check the captured markers against the same unmarked screen in an isolated store."""
+import os
+from pathlib import Path
 import struct
 import subprocess
 import zlib
 
-from mcp_driver import binary, cli
+from mcp_driver import Client, binary, cli
 
 
 def pixel_reader(data):
@@ -49,11 +51,46 @@ def check(target, cursor=False):
         assert marked(cx, y + 16) == bare(cx, y + 16)
 
 
+def check_agent(target):
+    png = capture(target)
+    text = subprocess.check_output([binary, "screenshot", target, "--text"], text=True)
+    assert len(text.splitlines()) == 24
+    assert all(len(row) == 80 for row in text.splitlines())
+    footer = "MOUSE: col 29, row 4"
+    shell = subprocess.run([binary, "screenshot", target], text=True, capture_output=True,
+                           env=dict(os.environ, BACKMUX_TEST_HELP_READER="agent"), check=True)
+    assert shell.stdout.startswith(text) and footer in shell.stdout.splitlines()[-1]
+    path = Path(shell.stderr.strip().split("Image: ")[1])
+    assert path.read_bytes() == png and path.stat().st_mode & 0o777 == 0o600
+    for mode in [[], ["--control"], ["--broker"]]:
+        host = Client(*mode)
+        try:
+            def invoke(flags):
+                if mode:
+                    return host.tool("backmux_call", target="backmux", args=["screenshot", target, *flags])
+                return host.tool("screenshot", argv=[target, *flags])
+            assert invoke([]) == shell.stdout
+            assert host.image() == png
+            assert invoke(["--text"]) == text and len(host.blocks) == 1
+            if mode and target != "--mux":
+                assert host.tool("screenshot", target=target) == shell.stdout
+                assert host.image() == png
+                assert host.tool("screenshot", target=target, format="text") == text
+                data = host.action("screenshot", target=target)["data"]
+                assert data["format"] == "png" and data["text"] == shell.stdout
+                assert host.image() == png
+                data = host.action("screenshot", target=target, format="json")["data"]
+                assert data["lines"][4].endswith("agents") and len(host.blocks) == 1
+        finally:
+            host.close()
+
+
 cli("-dt", "--name", "editor", "--size", "80", "24", "--", "sh", "-c",
     r"stty raw -echo; printf '\033[?1003h\033[?1006h\033[5;28Hagents\033[5;33H'; exec cat >/dev/null")
 cli("wait", "editor", "--match", "agents", "--timeout", "5s")
 cli("send", "editor", "--mouse", "move,29,4")
 check("editor", cursor=True)
+check_agent("editor")
 cli("-dt", "--name", "host", "--size", "80", "24", "--", binary, "shell", "--name", "inner", "/bin/sh")
 cli("wait", "host", "--match", "inner", "--timeout", "5s")
 cli("send", "--mux", "--mouse", "move,29,4")

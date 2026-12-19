@@ -14,9 +14,9 @@ Those tools run as your account. To send a message, run
 backmux msg TARGET "TEXT" in your shell. A shared MCP server
 may lack the ID of the pane that sent the request.
 
-With --broker, --session <id>, or --control, the broker exposes the five
+With --broker, --session <id>, or --control, the broker exposes six
 discovery and control tools (backmux_catalog, backmux_describe, backmux_call,
-backmux_msg, and backmux_delegate) with full Backmux control and policy
+backmux_msg, backmux_delegate, screenshot) with full Backmux control and policy
 management access as your account. With --expose <csv>, it serves only the
 selected upstream servers.
 

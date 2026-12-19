@@ -1,21 +1,17 @@
 backmux help look · for {name}
-backmux help look - read a terminal app's screen{!name}
+backmux help look - read a terminal screen{!name}
 
-A terminal process's screen stays in memory whether or not anyone is
-attached, so a person's app can be read while they use it.
+  backmux screenshot app        Inspect an application.
+  backmux screenshot --mux      Inspect the whole terminal.
+  backmux screenshot app --text Read the screen as text only.
 
-  backmux screenshot app                       the screen as text
-  backmux screenshot app --ruler         with column and row numbers, from 0
-  backmux screenshot app --json          text, cursor, modes, size, counter
-  backmux screenshot app --image s.png --cursor-ring    a color PNG to read
-  backmux screenshot app --last-alt            the full-screen frame shown last
+Use a process name, ID or pane label. Run backmux list to find a name.
+MCP returns the image and the text together. A local agent shell prints
+the path to a private image and the screen text. The next capture of that
+target by the same harness replaces the file.
 
-Text and --json leave out color, bold and reverse video: pictures, and a
-menu's selected item, show only in --image (--image s.png --text gives
-both in one call). app is a name, an ID, or a label on screen (2C: pane
-2, subquad C; backmux help targets); backmux list shows the names.
+The red ring marks the cursor. The cyan crosshair marks the mouse when
+its position is known. Use the zero-based column and row for mouse input.
+Check the image for colors and selections. Review it before sharing.
 
-Use backmux screenshot --mux --image screen.png for the whole terminal.
-It includes all visible panes and overlays. Images can contain secrets.
-
-Next: backmux help drive (type into it), reply (report what it shows)
+See backmux help drive for input and backmux help screenshot for options.

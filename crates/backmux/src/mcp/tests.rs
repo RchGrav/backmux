@@ -103,9 +103,10 @@ done
             .collect();
         assert_eq!(responses.len(), 5);
 
-        // 1. tools/list returns the 5 compact discovery tools including backmux_msg.
+        // 1. tools/list returns the compact discovery tools including backmux_msg.
         let tools = responses[1]["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 6);
+        assert!(tools.iter().any(|t| t["name"] == "screenshot"));
         assert!(tools.iter().any(|t| t["name"] == "backmux_msg"));
 
         // 2. backmux_catalog includes session identity and registered server with its purpose.

@@ -74,3 +74,26 @@ int backmux_snapshot_write_text(const struct backmux_snapshot *snap, FILE *f, bo
     free(line);
     return ferror(f) ? -1 : 0;
 }
+
+int backmux_snapshot_write_grid(const struct backmux_snapshot *snap, FILE *f, bool positions) {
+    for (int r = 0; r < snap->rows; r++) {
+        for (int c = 0; c < snap->cols; c++) {
+            const struct backmux_cell *cell = &snap->cells[(size_t)r * snap->cols + c];
+            if (!cell->width) continue;
+            if (!cell->ch) fputc(' ', f);
+            else {
+                char u[BACKMUX_CELL_UTF8];
+                size_t n = backmux_cell_utf8(cell, u);
+                fwrite(u, 1, n, f);
+            }
+        }
+        fputc('\n', f);
+    }
+    if (positions) {
+        fprintf(f, "CURSOR: col %u, row %u   SIZE: %ux%u", snap->cursor_col, snap->cursor_row, snap->cols, snap->rows);
+        if (snap->meta.has_mouse)
+            fprintf(f, "   MOUSE: col %u, row %u", snap->meta.mouse_col, snap->meta.mouse_row);
+        fputc('\n', f);
+    }
+    return ferror(f) ? -1 : 0;
+}

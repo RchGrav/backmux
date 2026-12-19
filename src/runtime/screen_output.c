@@ -2,6 +2,7 @@
 #include "backmux/runtime_internal.h"
 #include "backmux/app.h"
 #include "backmux/core.h"
+#include "backmux/platform.h"
 #include "backmux/recording.h"
 #include "backmux/screen.h"
 
@@ -106,17 +107,60 @@ static int write_png(const struct backmux_snapshot *snap, const struct backmux_p
     return 3;
 }
 
+/* A shell cannot attach an image. Replace the previous private image for
+ * this harness and target only after the complete masked PNG is ready. */
+static int shell_capture(const struct backmux_store *store, pid_t reader, const char *target,
+                         const struct backmux_snapshot *snap, const struct backmux_render_options *ro) {
+    char path[BACKMUX_PATH_MAX], tmp[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/.screenshot-%ld-%s.png", store->base,
+                                 (long)reader, *target ? target : "mux")) return 3;
+    int fd = backmux_open_unique_temp(store->base, "screenshot", 0600, tmp, sizeof(tmp));
+    if (fd < 0) return 3;
+    FILE *f = fdopen(fd, "wb");
+    int rc = f ? backmux_snapshot_write_png(snap, ro, f) : -1;
+    if (f ? fclose(f) : close(fd)) rc = -1;
+    if (rc || rename(tmp, path)) {
+        unlink(tmp);
+        return 3;
+    }
+    fprintf(stderr, "Image: %s\n", path);
+    return 0;
+}
+
+static pid_t shell_reader(void) {
+    char home[BACKMUX_PATH_MAX];
+    const char *role = getenv("BACKMUX_ROLE");
+    pid_t pid = backmux_reader_agent(backmux_home_dir(home, sizeof(home)), true);
+    return !pid && role && !strcmp(role, "operator") ? getppid() : pid;
+}
+
 int backmux_write_peek(const struct backmux_store *store, const struct backmux_run_record *record,
                        struct backmux_snapshot *snap, const struct backmux_peek_output *out) {
     /* Escape sequences, row labels and pixels obscure matches after formatting.
      * Apply the same mask to the cells and metadata for this capture. */
-    bool cells = out->image || out->json || out->ruler || out->mcp || out->header;
+    bool automatic = !out->image && !out->json && !out->ruler && !out->text && !out->header;
+    pid_t reader = automatic && !out->mcp ? shell_reader() : 0;
+    bool grid = !out->json && !out->image && !out->ruler && !out->header && (out->text || out->mcp || reader);
+    bool cells = grid || out->image || out->json || out->ruler || out->mcp || out->header;
     bool error = false;
     struct backmux_secret_masker *m = backmux_secret_masker_open(store, &error);
     int rc = 0;
     if ((error && (cells || record->recipe.secretc)) || (cells && backmux_secret_mask_frame(m, snap))) {
         fputs("backmux: cannot mask the screen. Check the credential vault.\n", stderr);
         rc = 3;
+    }
+    if (!rc && grid) {
+        /* One snapshot for both presentations. Only the MCP adapter consumes
+         * the NUL-delimited grid and PNG on its private child pipe. */
+        if (backmux_snapshot_write_grid(snap, stdout, automatic && out->render->footer)) rc = 3;
+        if (!rc && automatic && out->mcp &&
+            (fputc(0, stdout) == EOF || backmux_snapshot_write_png(snap, out->render, stdout))) rc = 3;
+        if (!rc && reader && shell_capture(store, reader, record->id, snap, out->render)) {
+            fputs("backmux: could not save the screenshot. The screen text is available.\n", stderr);
+            rc = 3;
+        }
+        backmux_secret_masker_close(m);
+        return rc;
     }
     if (!rc && out->header) rc = write_frame_header(record, snap);
     if (!rc && out->image) rc = write_png(snap, out);

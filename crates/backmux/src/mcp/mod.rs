@@ -369,6 +369,16 @@ impl McpServer {
             return Err(invalid("Tool arguments must be an object."));
         }
         match name {
+            "screenshot" => {
+                arguments.as_object_mut().unwrap().entry("format").or_insert(json!("png"));
+                let reply = self.host.call("screenshot", arguments, Some(false))?;
+                let text = reply.body["data"]["text"].as_str().map(str::to_owned);
+                let mut result = local::render(reply, self.structured);
+                if let Some(text) = text {
+                    result["content"][0]["text"] = Value::String(text);
+                }
+                Ok(result)
+            }
             "backmux_view" if self.host.config.caller.operator => {
                 view::call(&self.host.config, &arguments)
             }

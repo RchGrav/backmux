@@ -379,7 +379,7 @@ int bm_terminal_exchange(struct bm_process_snapshot *target, const unsigned char
 struct bm_masker;
 struct bm_frame_options {
     struct bm_masker *masker; /* borrowed through render, null if the vault is empty */
-    bool alt, png, ruler, cursor_ring, no_ruler, no_mouse_marker, no_footer;
+    bool alt, png, ruler, grid, cursor_ring, no_ruler, no_mouse_marker, no_footer;
     int scale, timeout_ms, wake;
 };
 struct bm_frame_data {
@@ -393,7 +393,8 @@ struct bm_frame_data {
     char title[256];
 };
 /* Null wire input selects the saved frame of the same execution. Text
- * includes a newline per row. A missing exit or mouse coordinate is -1. */
+ * includes a newline per row. For PNG requests, bytes contains the grid,
+ * a NUL separator, then the PNG. A missing exit or mouse coordinate is -1. */
 int bm_terminal_frame(struct bm_process_snapshot *target, const unsigned char *wire, size_t len,
                       const struct bm_frame_options *options, struct bm_frame_data *out);
 /* Check a final screen with the same match rules as the command. */

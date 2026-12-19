@@ -197,6 +197,8 @@ int backmux_linked_find(const struct backmux_store *store, const char *word, boo
 int backmux_find_record_token(const struct backmux_store *store, const char *token, char out[ID_STR_LEN]);
 struct backmux_snapshot;
 int backmux_mux_snapshot(const struct backmux_store *store, struct backmux_snapshot *snap);
+/* Presentation only. Zero denotes a reader outside a known harness. */
+pid_t backmux_reader_agent(const char *home, bool capture);
 struct backmux_peek_output {
     const struct backmux_render_options *render;
     const char *image;

@@ -111,6 +111,8 @@ static void put_description(FILE *f, const char *name) {
     }
     size_t sl = summary ? strcspn(summary, "\n") : 0;
     if (summary) put_text(f, summary, sl), fputs(sl && summary[sl - 1] == '.' ? "\\n\\n" : ".\\n\\n", f);
+    if (!strcmp(name, "screenshot"))
+        put_str(f, "Returns the annotated image and screen text. Use --text for text alone.\n");
     put_str(f, usage);
     fprintf(f, "\\nArguments go in argv, as typed after `backmux %s`. The whole page: the help tool with argv [\\\"%s\\\"].",
             name, name);
@@ -336,8 +338,15 @@ static void call_tool(const char *id, const char *params, const char *self) {
     FILE *f = open_memstream(&body, &n);
     if (f) {
         fputs("\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"", f);
-        bool png = !strcmp(name, "screenshot") && out.len >= 8 && !memcmp(out.buf, "\x89PNG\r\n\x1a\n", 8);
-        if (out.len && !png) put_text(f, out.buf, out.len);
+        size_t start = 0;
+        bool screen = !strcmp(name, "screenshot") && out.len;
+        if (screen && (unsigned char)out.buf[0] != 0x89) {
+            char *split = memchr(out.buf, 0, out.len);
+            if (split) start = (size_t)(split - out.buf) + 1;
+        }
+        bool png = screen && out.len - start >= 8 && !memcmp(out.buf + start, "\x89PNG\r\n\x1a\n", 8);
+        if (start) put_text(f, out.buf, start - 1);
+        else if (out.len && !png) put_text(f, out.buf, out.len);
         if (out.cut) fputs("\\n[output cut at 1 MiB]", f);
         if (err.len) fputs(out.len ? "\\nstderr:\\n" : "stderr:\\n", f), put_text(f, err.buf, err.len);
         if (err.cut) fputs("\\n[stderr cut at 1 MiB]", f);
@@ -347,7 +356,7 @@ static void call_tool(const char *id, const char *params, const char *self) {
         fputs("\"}", f);
         if (png && !out.cut && !timed_out && !code) {
             fputc(',', f);
-            put_png(f, (const unsigned char *)out.buf, out.len);
+            put_png(f, (const unsigned char *)out.buf + start, out.len - start);
         }
         fprintf(f, "],\"isError\":%s}", timed_out || code != 0 || (png && out.cut) ? "true" : "false");
         fclose(f);

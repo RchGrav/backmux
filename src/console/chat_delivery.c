@@ -27,7 +27,7 @@ void chat_self_label(const struct chat *c, char *out, size_t n) {
  * how to look at it with backmux and how to answer. Why not the screen's
  * text (what the box sent before): a screen pasted into a prompt is stale
  * the moment it lands and loses its colors and cursor, while an agent told
- * how to screenshot sees it live, as an image, and can drive it. */
+ * which screen to capture can inspect the current state. */
 static char *with_assist(const struct chat *c, const char *key, const char *text, size_t len, size_t *out_len) {
     char name[CHAT_LABEL_LEN], as[ALIAS_MAX_LEN + 2] = "@", session[sizeof(name) + sizeof(as)], me[sizeof(session)];
     const char *at = strchr(key, '@'); /* an agent there names this machine */
@@ -41,12 +41,9 @@ static char *with_assist(const struct chat *c, const char *key, const char *text
         "The user is seeking assistance with the application running in Backmux\n"
         "session \"%s\".\n"
         "\n"
-        "Immediately run `backmux help assist` to familiarize yourself with the\n"
-        "terminal inspection and control interface.\n"
+        "Inspect the application with the screenshot tool or run\n"
         "\n"
-        "Capture and examine a screenshot of the application using:\n"
-        "\n"
-        "    backmux screenshot %s --image /tmp/backmux-%s.png --cursor-ring\n"
+        "    backmux screenshot %s\n"
         "\n"
         "Use the Backmux interface to inspect and interact with the application\n"
         "as needed to assist the user.\n"
@@ -54,7 +51,7 @@ static char *with_assist(const struct chat *c, const char *key, const char *text
         "Reply to the user using:\n"
         "\n"
         "    backmux msg %s \"Your response\"";
-    size_t cap = len + sizeof(form) + 3 * sizeof(session) + sizeof(me) + 8;
+    size_t cap = len + sizeof(form) + 2 * sizeof(session) + sizeof(me) + 8;
     char *out = malloc(cap);
     if (!out) return NULL;
     size_t n = 0;
@@ -64,7 +61,7 @@ static char *with_assist(const struct chat *c, const char *key, const char *text
         out[n++] = '\n';
         out[n++] = '\n';
     }
-    n += (size_t)snprintf(out + n, cap - n, form, session, session, session, me);
+    n += (size_t)snprintf(out + n, cap - n, form, session, session, me);
     *out_len = n < cap ? n : cap - 1;
     return out;
 }

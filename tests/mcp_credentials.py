@@ -26,7 +26,7 @@ def credentials(client):
                                    argv=["sh", "-c", 'echo "$TOKEN"; echo READY; exec cat'],
                                    **{key: {"TOKEN": value}})["data"]["target"]
             masked.action("wait", target=target, when=dict(match="READY", timeout_ms=3000))
-            assert masked.action("screenshot", target=target)["data"]["lines"][0] == "*" * len(secret)
+            assert masked.action("screenshot", target=target, format="json")["data"]["lines"][0] == "*" * len(secret)
             masked.action("screenshot", target=target, format="png", no_footer=True)
             images.append(masked.image())
             masked.action("process.end", target=target)

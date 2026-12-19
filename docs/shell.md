@@ -177,12 +177,9 @@ then:
 The user is seeking assistance with the application running in Backmux
 session "APP".
 
-Immediately run `backmux help tui` to familiarize yourself with the
-terminal inspection and control interface.
+Inspect the application with the screenshot tool or run
 
-Capture and examine a screenshot of the application using:
-
-    backmux screenshot APP --image /tmp/backmux-APP.png --cursor-ring
+    backmux screenshot APP
 
 Use the Backmux interface to inspect and interact with the application
 as needed to assist the user.
@@ -195,7 +192,7 @@ Reply to the user using:
 With the box ticked and nothing typed, the request alone is sent. Why not
 the screen's text, as the box sent before: text pasted into a prompt is
 stale the moment it lands and loses colors and the cursor, while an agent
-told how to screenshot sees the app live, as an image, and can drive it.
+given the target can capture the current screen and send input.
 
 ## Delivery and history
 

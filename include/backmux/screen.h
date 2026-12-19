@@ -203,6 +203,8 @@ int backmux_snapshot_parse(const unsigned char *buf, size_t len, struct backmux_
 /* The visible screen as plain UTF-8, one line per row (trailing blanks
  * trimmed; wide-character right halves skipped). With ruler, a two-line
  * column ruler is printed first and each row is prefixed with its number. */
+/* Preserve every display column. Positions follow the last row when requested. */
+int backmux_snapshot_write_grid(const struct backmux_snapshot *snap, FILE *f, bool positions);
 int backmux_snapshot_write_text(const struct backmux_snapshot *snap, FILE *f, bool ruler);
 /* Escape sequences that repaint a terminal of the same size to this screen:
  * clear, every cell with its colors and attributes, the program's input modes,

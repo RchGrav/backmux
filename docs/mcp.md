@@ -1,6 +1,9 @@
 # Operate Backmux through MCP
 
-Backmux offers a session broker with five tools. A client can call a known action directly or ask for its schema and example. An operator also gets `backmux_view` for a display the user shares.
+Backmux offers a session broker with six tools. A client can call a known action directly or ask for its schema and example. An operator also gets `backmux_view` for a display the user shares.
+
+Call `screenshot` with `{"target":"editor"}` to get the annotated image and full text grid in one response.
+Use `{"target":"editor","format":"text"}` for text alone. The standalone command server accepts `{"argv":["editor"]}`.
 
 ## Choose access
 

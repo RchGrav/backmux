@@ -4,6 +4,14 @@ The current priority on `dev` is full alignment of the internal application prog
 
 Rich plans to complete the v6 recording format and export tools separately. Leave libth, playback, recording and export adapters to that branch until integration. Earlier playback tests covered particular fixtures. They do not establish v6 format or exporter completeness.
 
+## Screen capture, December 19, 2026
+
+Use `screenshot` for a live screen and `recording.screenshot` for a recorded frame.
+The CLI, interface, MCP tools and tests use the new names.
+The private console protocol still sends `peek` so existing process brokers can answer.
+Restart the terminal compositor to include its pointer position in whole-terminal captures.
+See [the MCP guide](../docs/mcp.md) and [the capture tests](../tests/mcp_screenshot.py).
+
 ## Provider selection update, 18 December 2026
 
 The local agent inspector reads installed provider settings. The provider list accepts `details` and `refresh`.

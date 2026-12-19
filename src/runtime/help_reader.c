@@ -43,12 +43,26 @@ static bool names_harness(const char *word) {
     return false;
 }
 
-static bool agent_ancestor(void) {
+/* Scripts consume command output even when an agent launches the script.
+ * A shell executing a command string still belongs to its caller. */
+static bool runs_script(const char *comm, int argc, char **argv) {
+    bool shell = !strcmp(comm, "sh") || !strcmp(comm, "bash") || !strcmp(comm, "dash") ||
+                 !strcmp(comm, "zsh") || !strcmp(comm, "ksh");
+    if (!shell && strncmp(comm, "python", 6)) return false;
+    for (int i = 1; i < argc; i++) {
+        if (argv[i][0] != '-') return true;
+        if (!strcmp(argv[i], "-") || !strcmp(argv[i], "--")) return i + 1 < argc;
+        if (argv[i][1] != '-' && strchr(argv[i] + 1, 'c')) return false;
+    }
+    return false;
+}
+
+static pid_t agent_ancestor(bool capture) {
     pid_t pid = getppid();
     for (int depth = 0; depth < 16 && pid > 1; depth++) {
         pid_t ppid = 0;
         char comm[64], cmd[4096], who[AGENT_NAME_MAX];
-        if (backmux_proc_parent_and_name(pid, &ppid, comm, sizeof(comm)) != 0) return false;
+        if (backmux_proc_parent_and_name(pid, &ppid, comm, sizeof(comm)) != 0) return 0;
         size_t len = 0;
         char *argv[64];
         int argc = 0;
@@ -63,26 +77,27 @@ static bool agent_ancestor(void) {
                 pid = ppid;
                 continue;
             }
-            return false;
+            return 0;
         }
-        if (names_harness(comm)) return true;
-        if (argc > 0 && (backmux_agent_of_argv(argv, argc, who, sizeof(who)) || names_harness(argv[0]))) return true;
+        if (names_harness(comm)) return pid;
+        if (argc > 0 && (backmux_agent_of_argv(argv, argc, who, sizeof(who)) || names_harness(argv[0]))) return pid;
+        if (capture && runs_script(comm, argc, argv)) return 0;
         pid = ppid;
     }
-    return false;
+    return 0;
 }
 
-static bool reader_is_agent(const char *home) {
+pid_t backmux_reader_agent(const char *home, bool capture) {
 #ifdef BACKMUX_TESTING
     /* The suite's results must not depend on who runs it (an agent's shell
      * would make every help test read the agent's pages). */
     const char *as = getenv("BACKMUX_TEST_HELP_READER");
-    if (as && !strcmp(as, "agent")) return true;
-    if (as && !strcmp(as, "person")) return false;
+    if (as && !strcmp(as, "agent")) return getppid();
+    if (as && !strcmp(as, "person")) return 0;
 #endif
     char list[BACKMUX_PATH_MAX] = "";
     if (home && *home && backmux_settings_get(home, "agents", list, sizeof(list)) == 0) backmux_agents_set_extra(list);
-    return agent_ancestor();
+    return agent_ancestor(capture);
 }
 
 /* A process's current name by id (a rename since its launch shows), or the
@@ -144,7 +159,7 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     view->inside = (id && *id) || (env_name && *env_name);
     view->operator_role = role && !strcmp(role, "operator");
     /* Operator agents read full command and pane help, never worker stubs. */
-    view->agent = view->operator_role ? false : reader_is_agent(home);
+    view->agent = view->operator_role ? false : backmux_reader_agent(home, false) > 0;
     name[0] = parent[0] = from[0] = at[0] = inbox[0] = chat[0] = '\0';
     struct backmux_store s;
     bool have_store = home && *home && backmux_init_user_store_from_home(home, &s) == 0;

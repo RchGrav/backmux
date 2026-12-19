@@ -250,13 +250,21 @@ impl<'a> Runner<'a> {
         } else {
             (None, out.as_slice())
         };
-        let png = (self.frame || args.first().is_some_and(|v| v == "screenshot"))
-            && out.starts_with(b"\x89PNG\r\n\x1a\n");
+        let screen = self.frame || args.first().is_some_and(|v| v == "screenshot");
+        let (grid, out) = if screen && !out.starts_with(b"\x89PNG") {
+            match out.iter().position(|&b| b == 0).map(|i| (&out[..i], &out[i + 1..])) {
+                Some((text, image)) if image.starts_with(b"\x89PNG") => (Some(mask(text)), image),
+                _ => (None, out),
+            }
+        } else {
+            (None, out)
+        };
+        let png = screen && out.starts_with(b"\x89PNG\r\n\x1a\n");
         Ok(Output {
             metadata,
             code,
             stdout: if png {
-                String::new()
+                grid.unwrap_or_default()
             } else if args.iter().any(|a| a == "--json") {
                 if let (Some(masker), Ok(mut data)) =
                     (self.masker, serde_json::from_slice::<Value>(out))

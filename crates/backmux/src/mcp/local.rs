@@ -29,7 +29,15 @@ impl McpServer {
             if call.get("args").is_some() {
                 return Err(invalid("Use either action or args."));
             }
-            let args = call.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let mut args = call.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let capture = match name {
+                "screenshot" => Some(&mut args),
+                "step" => args.get_mut("observe"),
+                _ => None,
+            };
+            if let Some(Value::Object(options)) = capture {
+                options.entry("format").or_insert(json!("png"));
+            }
             self.host.call(name, args, background)?
         } else {
             if call.get("arguments").is_some() {

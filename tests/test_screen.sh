@@ -169,7 +169,7 @@ test_chat_agents_only_and_assist() {
   "$BACKMUX_TEST_BIN" send term 'the menu is wrong' --enter || return 1
   "$BACKMUX_TEST_BIN" wait g1 --regex "typed:\\[msg from $me to g1; reply: backmux msg --as g1 $me ?\"\\.\\.\\.\"\\] the menu is wrong +The user is seeking assistance" --timeout 5000 >/dev/null ||
     { echo "the Assist request did not arrive" >&2; "$BACKMUX_TEST_BIN" screenshot g1 >&2; return 1; }
-  out_has 'backmux screenshot plainapp --image /tmp/backmux-plainapp.png --cursor-ring' "$BACKMUX_TEST_BIN" logs g1 || { echo "Assist did not name the app on screen" >&2; "$BACKMUX_TEST_BIN" logs g1 >&2; return 1; }
+  out_has 'backmux screenshot plainapp' "$BACKMUX_TEST_BIN" logs g1 || { echo "Assist did not name the app on screen" >&2; "$BACKMUX_TEST_BIN" logs g1 >&2; return 1; }
   out_has "backmux msg $me \"Your response\"" "$BACKMUX_TEST_BIN" logs g1 || { echo "Assist did not say how to answer" >&2; return 1; }
   out_has '\[Assist request included\]' "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" screenshot term | grep -q '\[x\] Assist'; then echo "the box stayed ticked" >&2; return 1; fi

@@ -1,7 +1,7 @@
 //! Context-efficient MCP tool discovery and scoped passthrough routing.
 //!
-//! Default discovery mode exposes 5 compact tools (`backmux_catalog`,
-//! `backmux_describe`, `backmux_call`, `backmux_msg`, `backmux_delegate`)
+//! Default discovery mode exposes compact tools (`backmux_catalog`,
+//! `backmux_describe`, `backmux_call`, `backmux_msg`, `backmux_delegate`, `screenshot`)
 //! modeled on `src/cli/help/tasks/index.txt`. Scoped passthrough mode
 //! (`--expose s1,s2`) exposes native `tools/list` schemas for only those
 //! registered servers.
@@ -17,16 +17,16 @@ use crate::vault::Vault;
 
 const BACKMUX_TASKS_CATALOG: &str = "\
 Tasks: look drive test assist delegate reply replies job serve check cleanup
-Tools: backmux_msg backmux_delegate
+Tools: backmux_msg backmux_delegate screenshot
 Use backmux_call with target backmux and either action and arguments or args.";
 
-/// Returns the 5 compact discovery tool definitions for `tools/list`.
+/// Returns the compact discovery tool definitions for `tools/list`.
 pub fn discovery_tools() -> Vec<Value> {
     tools_for(&crate::api::Config::default())
 }
 
 pub(super) fn tools_for(config: &crate::api::Config) -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         json!({
             "name": "backmux_catalog",
             "description": "Search available actions with query or list a group. Omit both for tasks, session identity and registered servers.",
@@ -67,7 +67,11 @@ pub(super) fn tools_for(config: &crate::api::Config) -> Vec<Value> {
         }),
         msg_tool::definition(config, "backmux_msg", "message.send"),
         msg_tool::definition(config, "backmux_delegate", "agent.delegate"),
-    ]
+    ];
+    if let Ok(spec) = config.describe_action("screenshot") {
+        tools.push(json!({"name":"screenshot","description":spec["description"],"inputSchema":spec["inputSchema"]}));
+    }
+    tools
 }
 
 /// Builds native `tools/list` entries for `--expose server1,server2`.
@@ -217,7 +221,7 @@ pub fn text_result(text: &str) -> Value {
 
 fn describe_backmux_task(task: &str) -> Option<&'static str> {
     match task {
-        "look" | "screenshot" => Some(r#"Inspect a terminal with backmux_call target=backmux args=["screenshot","<name>","--json"]."#),
+        "look" | "screenshot" => Some("Call screenshot with the process name or ID in target. Use format=text for text only."),
         "assist" => Some("Use screenshot for a process screen. For a shared terminal, use backmux_view when available."),
         "test" => Some("Use process.launch with mode pty, a name and argv. Wait for output with wait."),
         "backmux_msg" => Some("Use backmux_msg with text and either target or a targets array. Target :user sends a message to the user's chat."),

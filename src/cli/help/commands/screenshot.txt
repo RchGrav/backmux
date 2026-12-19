@@ -1,47 +1,24 @@
-usage: backmux screenshot <target> [--json] [--ruler] [--last-alt]
-                 [--image <file> [--no-ruler] [--cursor-ring] [--scale <n>]
-                               [--no-footer] [--no-mouse-marker] [--text]]
-       backmux screenshot --mux [--image <file>] [--ruler]
+usage: backmux screenshot <target> [--text | --ruler | --json] [--last-alt]
+       backmux screenshot --mux [--text | --ruler]
 
 Read a process or terminal
 
-Use --mux to capture the last frame the compositor displayed. It includes
-all visible panes, chat and open panels. Use --image - for PNG output.
-Use backmux send --mux --mouse with the column and row on the image ruler.
+Use a process name, ID or pane label. Use --mux for the whole terminal.
+MCP returns the image and screen text together. A recognized local agent
+in a shell gets the text and a private image path. Other shells get text.
+The red ring marks the cursor. The cyan crosshair marks the last mouse
+position when available. Rulers start at zero. Both marks are translucent.
 
-Backmux masks matching vault values of at least eight bytes. Images, JSON
-and ruler text show asterisks over matching cells. Plain text uses a named
-mask. Review captures before sharing. Short, transformed or partly visible
-secrets can remain readable.
+  --text             Print the full text grid without overlays.
+  --ruler            Print text with column and row numbers.
+  --json             Print process screen lines, cursor, modes and size.
+  --last-alt         Read the last saved alternate screen.
+  --image FILE       Save a PNG. Use - for stdout. Add --text for both
+                     file and text output. The short form is -o FILE.
+  --scale N          Scale the image from 1 to 4.
+  --no-ruler         Hide the image rulers.
+  --no-footer        Hide the image footer.
+  --no-cursor-ring   Hide the red ring.
+  --no-mouse-marker  Hide the cyan marker.
 
-Read the visible screen as plain text, one line per row. Terminal processes
-and pipe-input processes (-i without -t) have a screen model; server
-processes (backmux server) do not. An ended process can retain its final screen.
-
-  --ruler          include zero-based column and row coordinates
-  --json           print screen text with cursor position, terminal modes,
-                   title, output counter, and idle time
-  --last-alt       read the saved alternate-screen frame from before the
-                   program returned to the primary screen
-
-IMAGE OPTIONS
-  --image <file>   write a color PNG with a coordinate ruler; the
-                   cursor's row and column are marked in red
-                   (-o <file> is equivalent; - writes the PNG to stdout)
-  --no-ruler       omit the coordinate ruler
-  --cursor-ring    draw a ring around the cursor
-  --scale <n>      scale the image by 1-4; default 2 up to 100 columns,
-                   otherwise 1
-  --no-footer      omit the cursor-position and size footer
-  --no-mouse-marker
-                   omit the marker for the last mouse event
-  --text           print screen text in addition to writing the image
-
-After sending input, use wait or send --wait before inspecting the screen
-when the program needs time to redraw. A quiet screen does not mean the program
-is right.
-[person]
-See backmux help tui for a complete workflow.
-[all]
-[agent]
-Tasks: backmux help look, assist
+Review captures before sharing. Some secrets can remain visible.

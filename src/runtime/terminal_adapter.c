@@ -116,7 +116,11 @@ static int render(const struct backmux_snapshot *s, const struct bm_frame_option
         opts.footer = !options->no_footer;
         opts.mouse_marker = !options->no_mouse_marker;
         opts.scale = options->scale;
-        rc = backmux_snapshot_write_png(s, &opts, f);
+        rc = backmux_snapshot_write_grid(s, f, !options->no_footer);
+        if (!rc && fputc(0, f) == EOF) rc = -1;
+        if (!rc) rc = backmux_snapshot_write_png(s, &opts, f);
+    } else if (options->grid) {
+        rc = backmux_snapshot_write_grid(s, f, false);
     } else {
         rc = backmux_snapshot_write_text(s, f, options->ruler);
     }

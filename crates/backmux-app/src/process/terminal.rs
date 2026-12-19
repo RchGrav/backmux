@@ -20,6 +20,7 @@ struct Options {
     alt: bool,
     png: bool,
     ruler: bool,
+    grid: bool,
     cursor_ring: bool,
     no_ruler: bool,
     no_mouse_marker: bool,
@@ -155,6 +156,7 @@ impl Endpoint for Snapshot {
             alt: request.last_alt,
             png: request.format == Format::Png,
             ruler: request.format == Format::Ruler,
+            grid: request.format == Format::Text,
             cursor_ring: request.cursor_ring.unwrap_or(true),
             no_ruler: request.no_ruler,
             no_mouse_marker: request.no_mouse_marker,
@@ -219,7 +221,10 @@ impl Endpoint for Snapshot {
             image: None,
         };
         if options.png {
-            result.image = Some(Arc::from(bytes.as_ref()));
+            let payload = bytes.as_ref();
+            let end = payload.iter().position(|&b| b == 0).ok_or_else(|| invalid(()))?;
+            result.text = Some(String::from_utf8_lossy(&payload[..end]).into_owned());
+            result.image = Some(Arc::from(&payload[end + 1..]));
         } else {
             let text = String::from_utf8_lossy(bytes.as_ref());
             if request.format == Format::Json {

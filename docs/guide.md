@@ -159,10 +159,10 @@ include:
 
 - **Coordinate rulers** on the top and left (`┬` / `├` ticks, labeled), with a
   one-cell gutter so they never touch the content.
-- **The cursor's column and row marked in red** on both rulers; `--cursor-ring`
-  circles the cursor cell.
-- **The last mouse event in cyan** (a reticle and ruler marks), to confirm a
-  click landed where intended.
+- **The cursor** has a translucent red ring and red marks on the rulers.
+  Use `--no-cursor-ring` to omit the ring.
+- **The last mouse position** has a translucent cyan crosshair and ruler marks.
+  Both the ring and the crosshair use 50% opacity.
 - **A footer** spelling it out: `CURSOR: col 32, row 4   SIZE: 80x24   MOUSE: col 29, row 4`
   (the MOUSE part appears once a mouse event has been sent).
 
@@ -349,12 +349,14 @@ Paste this into your agent's instruction file (`CLAUDE.md`, `AGENTS.md`,
 To run, inspect, or test anything interactive (editors, TUIs, REPLs, installers,
 other agents), never run it directly — run it under backmux:
 - Start: `backmux detach --name NAME -- CMD ARGS...`
-- Look: `backmux screenshot NAME` (text) · `backmux screenshot NAME --ruler` (coordinates) ·
-  `backmux screenshot NAME --image /tmp/NAME.png` (screenshot, then read the image)
+- Use `backmux screenshot NAME` to inspect the screen. MCP returns the image and text together.
+  A recognized local agent shell prints the text and a private image path.
+  Its next capture of the same target replaces that file. Use `--image FILE` to keep a separate copy.
+  Use `--text` for the text grid alone or `--ruler` for numbered rows and columns.
 - Type: `backmux send NAME "text" -k Enter` · keys: Enter Tab Escape Up Down
   Left Right PageUp F1-F24, C-c, M-x · `--paste TEXT` · `--mouse click,COL,ROW`
   · curses apps (htop, ...): send `-k Escape` in a `send` of its own
-- Wait (no sleep), and always before you screenshot: `backmux wait NAME --match "text"` ·
+- Wait (no sleep), and before you capture the screen: `backmux wait NAME --match "text"` ·
   `--idle` · `backmux send NAME ... --wait 300`
 - Finish: `backmux end NAME` · exit code: `backmux wait NAME`
 - Talk to another agent: `backmux msg NAME "..."`. Inside a process, your name is

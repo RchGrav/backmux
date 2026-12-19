@@ -36,7 +36,7 @@ def discovery():
     assert result["structuredContent"]["data"]["control"]
     modern.close()
     tools = client.request("tools/list")["result"]["tools"]
-    assert len(tools) == 5
+    assert len(tools) == 6 and any(tool["name"] == "screenshot" for tool in tools)
     assert client.action("policy.list")["status"] == "ok"
     client.invalid(action="process.list", machine="local")
     client.invalid(args=["list"], action="process.list")

@@ -274,7 +274,7 @@ mcp_cmd() {
 }
 request='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"backmux_view","arguments":{"mouse":"drag,59,20,46,20"}}}'
 mcp_cmd "$request"
-"$BM" screenshot --mux >"$TMP/frame"
+"$BM" screenshot --mux --text >"$TMP/frame"
 python3 - "$TMP/response" "$TMP/frame" <<'PY'
 import base64, json, sys
 reply = json.load(open(sys.argv[1]))
