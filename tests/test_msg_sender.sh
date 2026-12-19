@@ -73,8 +73,8 @@ test_msg_sender_shared_program() {
     { echo "not sent as pb" >&2; "$BACKMUX_TEST_BIN" screenshot rcv >&2; return 1; }
   out=$(serve "$d" 3 "'$BACKMUX_TEST_REAL_BIN' msg --as rcv rcv four")
   case "$out" in rc=1*"is not a pane this command runs for"*) ;; *) echo "msg --as a pane it does not run for was sent: $out" >&2; return 1 ;; esac
-  # with no pane claimed (no BACKMUX_ID), nothing is traced: the sender is
-  # outside backmux, as for a shell under ssh or tmux outside every pane
+  # with no ancestor or pane claim, socket peers do not choose a sender
+  # for a shell under ssh or tmux outside every pane.
   out=$(serve "$d" 4 "env -u BACKMUX_ID -u BACKMUX_NAME '$BACKMUX_TEST_REAL_BIN' msg rcv five")
   case "$out" in rc=0*) ;; *) echo "msg with no pane claimed failed: $out" >&2; return 1 ;; esac
   "$BACKMUX_TEST_BIN" wait rcv --regex '^GOT \[msg from [a-z0-9_-]+ to rcv; .*\] five$' --timeout 5000 >/dev/null || return 1
@@ -90,10 +90,12 @@ test_msg_sender_inside_a_pane() {
   "$BACKMUX_TEST_BIN" -dt --name rcv2 -- sh -c 'echo ready; while IFS= read -r line; do echo "GOT $line"; done' >/dev/null || return 1
   "$BACKMUX_TEST_BIN" wait rcv2 --match ready --timeout 5000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" -dt --name inner -- /bin/sh >/dev/null || return 1
-  "$BACKMUX_TEST_BIN" send inner --text "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv2 hi; '$BACKMUX_TEST_REAL_BIN' msg --as rcv2 rcv2 no; exit" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" send inner --text "BACKMUX_ID=000000000000 '$BACKMUX_TEST_REAL_BIN' msg rcv2 hi; env -u BACKMUX_ID -u BACKMUX_NAME sh -c '\"$BACKMUX_TEST_REAL_BIN\" msg rcv2 nested'; '$BACKMUX_TEST_REAL_BIN' msg --as rcv2 rcv2 no; exit" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait inner --timeout 5000 >/dev/null 2>&1
   "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; reply: backmux msg --as rcv2 inner "\.\.\."\] hi$' --timeout 5000 >/dev/null ||
     { echo "not sent as inner" >&2; "$BACKMUX_TEST_BIN" screenshot rcv2 >&2; return 1; }
+  "$BACKMUX_TEST_BIN" wait rcv2 --regex '^GOT \[msg from inner to rcv2; .*\] nested$' --timeout 5000 >/dev/null ||
+    { echo "missing nested sender" >&2; "$BACKMUX_TEST_BIN" screenshot rcv2 >&2; return 1; }
   "$BACKMUX_TEST_BIN" logs inner | grep -q 'this command runs in inner, not rcv2' || { "$BACKMUX_TEST_BIN" logs inner >&2; return 1; }
   "$BACKMUX_TEST_BIN" end rcv2 >/dev/null 2>&1 || true
 }

@@ -218,12 +218,9 @@ int backmux_msg_sender(const struct backmux_store *store, const char *as, char i
 
 int backmux_message_sender(const struct backmux_store *store, const char *as, bool embedded, char id[ID_STR_LEN]) {
     id[0] = '\0';
-    /* Only a command that claims a pane (BACKMUX_ID) or names one (--as) is
-     * a pane's. Without either it is a person's or an outside sender's: a
-     * terminal sends its person's chat that way, and a shell under ssh or
-     * tmux outside every pane has none. */
+    /* A nested shell may clear its environment. Always check the nearest
+     * running ancestor before considering an outside inbox. */
     const char *claim = getenv("BACKMUX_ID");
-    if (!as && !(claim && *claim)) return 0;
     struct sender_scan head = {0};
     head.has_boot = backmux_current_boot_id(head.boot, sizeof(head.boot));
     if (backmux_for_each_record(store->record_dir, add_pane, &head) != 0 && head.npanes == 0) {
@@ -247,8 +244,9 @@ int backmux_message_sender(const struct backmux_store *store, const char *as, bo
         }
         goto out;
     }
-    /* outside every pane: BACKMUX_ID was passed on by a program started in
-     * one, which may run commands for others */
+    /* A person or an outside command with no pane claim must not inherit
+     * an identity from a socket peer, including a connected terminal. */
+    if (!as && !(claim && *claim)) goto out;
     bool traced = true;
     list_ancestors(s, embedded);
     for (int i = 0; i < s->nancestors; i++)

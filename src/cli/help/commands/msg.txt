@@ -73,8 +73,9 @@ reached, the message is held on this machine and sent when the link is up
 again, for up to an hour; later messages to that machine wait behind it.
 
 SENDER AND DELIVERY
-A command with BACKMUX_ID is sent from the pane it runs in, whatever pane
-BACKMUX_ID names. Outside every pane, a command with BACKMUX_ID, run by a
+The nearest running Backmux process in the parent chain is the sender,
+even if a shell clears BACKMUX_ID or inherits an old ID.
+Outside every pane, a command with BACKMUX_ID, run by a
 program that the programs in several panes connect to (such as an agent's
 app server), is sent from the one connected pane; when more than one is
 connected, msg refuses, lists them, and --as <pane> names the sender. On
