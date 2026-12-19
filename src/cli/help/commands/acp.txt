@@ -65,7 +65,7 @@ An ACP broker requires Unix sockets. If the system denies them or you set
 BACKMUX_CONSOLE_TRANSPORT=fifo, --serve and --attach return an error.
 In that case, backmux acp runs the agent without sharing or replay.
 
-See backmux help mcp and backmux help secret.
+See backmux help mcp and backmux help vault.
 
 Test installed registry agents on Linux
   backmux acp test <id>...|--all --offline

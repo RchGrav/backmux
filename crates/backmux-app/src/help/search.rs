@@ -110,7 +110,7 @@ fn result_title(text: &str) -> String {
 
 fn extra_keywords(topic: &str) -> &'static [&'static str] {
     match topic {
-        "keys" => &["authentication", "auth", "credential", "credentials", "token", "vault"],
+        "vault" => &["authentication", "auth", "credential", "credentials", "token", "secret", "secrets", "api", "key"],
         "connection" => &[
             "authentication", "auth", "signin", "login", "change", "switch", "model",
             "create", "agent", "profile",
@@ -125,7 +125,6 @@ fn extra_keywords(topic: &str) -> &'static [&'static str] {
         "launch" => &["permissions", "permission", "policy", "policies", "sandbox"],
         "acp" => &["permissions", "policy", "policies", "sandbox", "create", "agent"],
         "remote" => &["authentication", "auth", "oauth", "signin", "login"],
-        "secret" => &["authentication", "credential", "credentials", "vault"],
         _ => &[],
     }
 }
@@ -260,12 +259,8 @@ mod tests {
     fn descriptions_typos_and_multiword_queries_rank_relevant_pages() {
         let mut index = Index::default();
         index.add(
-            "commands/secret",
-            "usage: backmux secret set <name>\n\nManage encrypted secrets\n",
-        );
-        index.add(
-            "menus/keys",
-            "API keys\n  backmux secret set openrouter\nSave a key at the prompt.\n",
+            "commands/vault",
+            "usage: backmux vault create <name>\n\nSave an API key and encrypted secrets\n  backmux vault create openrouter\n",
         );
         index.add("keys/prefix", "Terminal keys\n  A   Open Agents\n");
         index.add(
@@ -273,11 +268,11 @@ mod tests {
             "backmux help look - read a terminal screen{!name}\n",
         );
         for (query, topic) in [
-            ("encrpyted", "secret"),
-            ("secreet", "secret"),
-            ("OpenRuter", "keys"),
-            ("openrouter_api_key", "keys"),
-            ("how do I save an api key", "keys"),
+            ("encrpyted", "vault"),
+            ("secreet", "vault"),
+            ("OpenRuter", "vault"),
+            ("openrouter_api_key", "vault"),
+            ("how do I save an api key", "vault"),
         ] {
             let result = index.search(query, false, false);
             assert!(
@@ -295,7 +290,7 @@ mod tests {
     #[test]
     fn compound_synonyms_and_domain_keywords_rank_expected_topics() {
         let mut index = Index::default();
-        index.add("menus/keys", "Save an API key\n  backmux secret set openrouter\n");
+        index.add("commands/vault", "Save an API key\n  backmux vault create openrouter\n");
         index.add(
             "menus/connection",
             "Set up OpenRouter or Venice in a shell\n",
@@ -315,7 +310,7 @@ mod tests {
 
         assert!(index
             .search("apikey", false, false)
-            .starts_with("backmux help keys "));
+            .starts_with("backmux help vault "));
         assert!(!index.search("authentication", false, false).is_empty());
         assert!(!index.search("sandbox", false, false).is_empty());
         let change_model = index.search("change model", false, false);

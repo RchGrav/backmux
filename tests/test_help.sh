@@ -108,29 +108,30 @@ for name, alias in commands:
 order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more", "mouse", "interface-keyboard"]
 assert help_output("help", "--full", "keys") == b"".join(whole(pages / "keys" / (n + ".txt")) for n in order)
 keys = help_output("help", "keys")
-assert keys == person(pages / "menus/keys.txt") and len(keys.splitlines()) <= 8
-assert b"backmux secret set openrouter" in keys and b"backmux secret set venice" in keys
-assert b"backmux help keyboard" in keys and b"RECORD MANAGER" not in keys
+assert keys == person(pages / "menus/keyboard.txt")
+vault = help_output("help", "vault")
+assert vault == person(pages / "commands/vault.txt") and len(vault.splitlines()) <= 24
+assert b"backmux vault create openrouter" in vault and b"backmux vault create venice" in vault
 assert b"--profile <name>" in help_output("help", "interface")
 assert len(help_output("help", "keyboard").splitlines()) <= 12
 for topic in ["prefix", "scrollback", "playback", "windows", "zones"]:
     source = "terminal" if topic == "zones" else topic
     assert help_output("help", topic) == person(pages / "keys" / (source + ".txt"))
 assert help_output("help", "interface-keys") == (pages / "keys/interface-keyboard.txt").read_bytes()
-for query in ("key", "vault", "apikey", "API-KEY"):
-    assert help_output("help", query) == keys
+for query in ("key", "credentials", "token", "secret", "apikey", "API-KEY"):
+    assert help_output("help", query) == vault
 assert b"backmux api help" in help_output("help", "api")
 for provider in ("openrouter", "venice"):
     card = help_output("help", provider)
     first = help_output("help", "search", provider).splitlines()[0]
     assert b"help connection" in first and b"OpenRouter or Venice" in first, first
     assert len(card.splitlines()) <= 12
-    assert b"backmux secret set " + provider.encode() in card and b"Connection" in card
+    assert b"backmux vault create " + provider.encode() in card and b"Connection" in card
     assert b"marked Provider" in card and b"Direct + Proxy" not in card
 assert b".context" in help_output("help", "interface")
-for query, match in [(("search", "encrypted"), b"secret"), (("openruter",), b"connection"),
+for query, match in [(("search", "encrypted"), b"vault"), (("openruter",), b"connection"),
                      (("copy", "text"), b"scrollback"), (("find", "agents"), b"harnesses"),
-                     (("save api key",), b"keys"), (("secreet",), b"secret"),
+                     (("save api key",), b"vault"), (("secreet",), b"vault"),
                      (("agents", "read", "terminal"), b"look")]:
     results = help_output("help", *query)
     assert 1 <= len(results.splitlines()) <= 4, query

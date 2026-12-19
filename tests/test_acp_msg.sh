@@ -159,7 +159,7 @@ touch "$EXIT1"
 wait_broker_down "$ID1"
 
 # ---- 4. Broker down + secret masking in --received + purge protection ------
-printf 'super-secret-value-xyz' | "$BM" secret set TEST_SECRET >/dev/null || fail "secret set failed"
+printf 'super-secret-value-xyz' | "$BM" vault create TEST_SECRET >/dev/null || fail "vault create failed"
 MID_D1="$("$BM" msg alpha "while-down secret=super-secret-value-xyz" 2>"$TEST_ROOT/d1.err")"
 is_hex6 "$MID_D1" || fail "offline ID not 6-hex: '$MID_D1'"
 grep -q "queued for alpha (position 3; alpha's broker is not running)" "$TEST_ROOT/d1.err" ||

@@ -228,7 +228,7 @@ int backmux_cmd_msg_action(const struct backmux_invocation *inv, const struct ba
                         const struct backmux_store *system_store, int argc, char **argv);
 /* backmux config get|set|unset <setting> [value] (src/runtime/config_cmd.c). */
 int backmux_cmd_config_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
-/* backmux secret set|ls|rm|get (src/runtime/secret_cmd.c). */
+/* backmux vault create|update|list|delete (src/runtime/secret_cmd.c). */
 int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc, char **argv);
 /* backmux mcp add|ls|rm and broker mode (src/runtime/mcp_cmd.c). */
 int backmux_workspace_request(const struct backmux_store *store, const char *selector, const char *request);

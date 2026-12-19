@@ -3,7 +3,7 @@ Find agents and harness names
   backmux api agent.harnesses        Check local delegation options
   backmux api agents.list '{}'   List harness IDs and availability
   backmux provider list                Show provider IDs and vault labels
-  backmux help keys                    Save a provider API key
+  backmux help vault                   Save a provider API key
 Agents marked Provider can use a key saved for Venice or OpenRouter.
 Agents marked Agent only use their own sign-in or API key.
 [person inside]

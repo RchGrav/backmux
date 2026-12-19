@@ -109,7 +109,7 @@ def run(home):
     cache=state/"backmux/inference/provider-info.json"
     cache.parent.mkdir(exist_ok=True,parents=True)
     cache.write_text(json.dumps(dict(fetched=int(time.time()),entries={})))
-    bm("secret","set","venice",data=VENICE)
+    bm("vault","create","venice",data=VENICE)
     try:
         for i,name in enumerate(["cline","opencode","dynamic","broken","unknown","cline"]):
             pane=f"test{i}"
@@ -164,7 +164,7 @@ def run(home):
                 expect("OpenRouter · Ready")
             else:
                 if i==5:
-                    bm("secret","set","openrouter",data=FIRST)
+                    bm("vault","create","openrouter",data=FIRST)
                 send("/agent list","--enter")
                 expect("Sign-in")
                 send("p")

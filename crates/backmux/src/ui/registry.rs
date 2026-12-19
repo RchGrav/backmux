@@ -196,7 +196,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("config", "Change your defaults", "get|set|unset <setting> [value]", false),
     cmd("remote", "Configure remote machines", "ls | add | rm | link | unlink", true),
     tty("connect", "Sign in to a new machine", "[user@]<address>", true),
-    tty("secret", "Manage encrypted secrets", "set|ls|rm|get [name]", true),
+    tty("vault", "Manage encrypted credentials", "create|update|list|delete [name]", true),
     // Message
     cmd("msg", "Message a process or person", "<target> <text>...", true),
     cmd("inbox", "Read replies sent to you", "[name] [options]", false),

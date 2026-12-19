@@ -37,7 +37,7 @@ for i in (10, 11):
     assert error['message'] in answers[1]['result']['instructions']
 print('answers', len(answers))
 print('server', answers[1]['result']['serverInfo']['name'])
-print('tools', all(n in names for n in ('ps', 'screenshot', 'help')), any(n in names for n in ('attach', 'shell', 'interface', 'manager', 'top', 'mcp', 'acp', 'secret')))
+print('tools', all(n in names for n in ('ps', 'screenshot', 'help')), any(n in names for n in ('attach', 'shell', 'interface', 'manager', 'top', 'mcp', 'acp', 'secret', 'vault')))
 print('ps', 'mcp1' in text_of(3), answers[3]['result']['isError'])
 print('send', answers[4]['result']['isError'])
 print('wait', answers[5]['result']['isError'])

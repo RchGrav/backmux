@@ -136,12 +136,12 @@ const INTERFACE_TOPICS: &[InterfaceTopic] = &[
         details: &[
             "The add command replaces any saved provider with the same ID.",
             "Use HTTPS or loopback HTTP. Include the API version prefix in the URL.",
-            "Run /secret set openrouter or /secret set venice. Paste the key at the masked prompt.",
+            "Run /vault create openrouter or /vault create venice. Paste the key at the masked prompt.",
             "For a custom provider, pass the saved key's name to --secret.",
             "Example  /provider add local --base-url http://127.0.0.1:11434/v1",
             "List the models with /models --provider local.",
         ],
-        related: "/models, /secret, /agent, /help cli provider",
+        related: "/models, /vault, /agent, /help cli provider",
     },
     InterfaceTopic {
         name: "issue",
@@ -278,7 +278,7 @@ fn related_for_shared(cmd: &str) -> &'static str {
         "open" | "swap" | "layout" => "/list, /shell, /attach, /agent",
         "send" | "msg" | "inbox" => "/list, /screenshot, /wait, /attach",
         "shell" | "call" | "detach" | "run" | "server" => "/list, /attach, /open, /end",
-        "secret" => "/run, /detach, /permissions, /agent",
+        "vault" => "/run, /detach, /permissions, /agent",
         "remote" | "connect" => "/list, /attach, /shell, /wizard",
         _ => "/help, /list, /agent, /permissions",
     }

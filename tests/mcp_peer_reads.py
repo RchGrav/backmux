@@ -44,7 +44,7 @@ def peer_reads(client, env):
     absent = action("logs.read", target="samejob", machine="absent", expect="error")
     assert absent["error"]["code"] == "peer_unavailable", absent
 
-    cli("secret", "set", "owner-test", input='detail"42')
+    cli("vault", "create", "owner-test", input='detail"42')
     try:
         masked = action("logs.read", target="samejob@box")["data"]
         assert masked["stderr"] == "[secret:owner-test]\n", masked
@@ -58,7 +58,7 @@ def peer_reads(client, env):
         end = action("logs.search", target="samejob@box", cursor=page_masked["cursor"])
         assert end["data"]["eof"] and not end["data"]["lines"], end
     finally:
-        cli("secret", "rm", "owner-test")
+        cli("vault", "delete", "owner-test")
 
     log = Path(env["HOME"]) / ".local/state/backmux" / f'{data["process"]}.msgs'
     log.write_text("abcd01 1234567890 0 - " + b"owner entry".hex() + "\n")

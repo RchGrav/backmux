@@ -1,5 +1,6 @@
 """Exercise the interactive secret prompt with a disposable vault."""
 import os
+from pathlib import Path
 import pty
 import select
 import subprocess
@@ -10,10 +11,10 @@ import termios
 bm = os.path.abspath(sys.argv[1])
 
 
-def check_prompt(cancel, name="mask-test", empty=False):
+def check_prompt(cancel, name="mask-test", empty=False, operation="create"):
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
-    process = subprocess.Popen([bm, "secret", "set", name],
+    process = subprocess.Popen([bm, "vault", operation, name],
                                stdin=slave, stdout=slave, stderr=slave)
 
     def expect(data):
@@ -59,23 +60,27 @@ with tempfile.TemporaryDirectory() as root:
                       XDG_CONFIG_HOME=root + "/config",
                       BACKMUX_TEST_SYSTEM_STATE_DIR=root + "/system")
     check_prompt(False)
-    assert subprocess.check_output([bm, "secret", "get", "mask-test"]) == b"paste-test-123"
-    saved = subprocess.run([bm, "secret", "set", "mask-test"], input=b"original-value",
+    vault = Path(root, ".local/state/backmux/vault")
+    original = vault.read_bytes()
+    saved = subprocess.run([bm, "vault", "update", "mask-test"], input=b"original-value",
                            check=True, capture_output=True)
     assert not saved.stdout and not saved.stderr
-    check_prompt(True)
-    assert subprocess.check_output([bm, "secret", "get", "mask-test"]) == b"original-value"
+    updated = vault.read_bytes()
+    assert original != updated
+    check_prompt(True, operation="update")
+    assert vault.read_bytes() == updated
 
     # A key pasted as a label must never reach the prompt or a diagnostic.
     mistaken = "sk-or-v1-" + "0" * 64
     for label in [mistaken, "invalid name", "bad\x1b[2J"]:
-        result = subprocess.run([bm, "secret", "set", label], input=b"", capture_output=True)
+        result = subprocess.run([bm, "vault", "create", label], input=b"", capture_output=True)
         assert result.returncode != 0
         assert label.encode() not in result.stdout + result.stderr
-        assert b"backmux secret set openrouter" in result.stderr
-    assert subprocess.check_output([bm, "secret", "ls"]) == b"mask-test\n"
+        assert b"backmux vault create openrouter" in result.stderr
+    assert subprocess.check_output([bm, "vault", "list"]) == b"mask-test\n"
     check_prompt(False, "openrouter", empty=True)
-    assert subprocess.check_output([bm, "secret", "ls"]) == b"mask-test\n"
+    assert subprocess.check_output([bm, "vault", "list"]) == b"mask-test\n"
     check_prompt(False, "openrouter")
-    check_prompt(False, "openrouter", empty=True)
-    assert subprocess.check_output([bm, "secret", "get", "openrouter"]) == b"paste-test-123"
+    saved = vault.read_bytes()
+    check_prompt(False, "openrouter", empty=True, operation="update")
+    assert vault.read_bytes() == saved

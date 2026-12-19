@@ -19,7 +19,7 @@ MANAGE PROCESSES
 
 FIND HELP
   backmux help <words>             Try backmux help copy text
-  backmux help keys                Save a provider API key
+  backmux help vault               Save a provider API key
   backmux help harnesses           Find agents and choose a connection
   backmux help agents              Browse tasks for agents
   backmux help aliases             Find Docker-style command names

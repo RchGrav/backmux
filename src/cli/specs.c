@@ -136,8 +136,8 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
      "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
      "          record-compositor on|off"},
-    {"secret", NULL, 1, -1, SPEC_OWN_HELP,
-     "usage: backmux secret set <name> | ls | rm <name> | get <name>"},
+    {"vault", NULL, 1, -1, SPEC_OWN_HELP,
+     "usage: backmux vault create <name> | update <name> | list | delete <name>"},
     /* cli/main.c parses shell launches; this row provides help. */
     {"shell", NULL, 0, -1, 0,
      "usage: backmux shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm]\n"
@@ -263,14 +263,15 @@ static const char *const help_renamed[][2] = {
     {"users", "share"},
     {"comms", "messaging"},
     {"services", "service"},
-    {"key", "keys"},
-    {"apikey", "keys"},
-    {"api-key", "keys"},
-    {"api-keys", "keys"},
-    {"vault", "keys"},
-    {"secrets", "secret"},
-    {"token", "keys"},
-    {"credentials", "keys"},
+    {"key", "vault"},
+    {"apikey", "vault"},
+    {"api-key", "vault"},
+    {"api-keys", "vault"},
+    {"secret", "vault"},
+    {"secrets", "vault"},
+    {"token", "vault"},
+    {"credential", "vault"},
+    {"credentials", "vault"},
     {"providers", "provider"},
     {"venice", "connection"},
     {"openrouter", "connection"},
@@ -315,7 +316,6 @@ int backmux_show_help_for(const char *topic, bool full) {
     for (size_t i = 0; i < sizeof(help_renamed) / sizeof(help_renamed[0]); i++)
         if (!strcasecmp(topic, help_renamed[i][0])) {
             topic = help_renamed[i][1];
-            if (full && !strcmp(topic, "keys")) topic = "secret";
             break;
         }
     if (!strcasecmp(topic, "all") || !strcasecmp(topic, "index"))
@@ -324,7 +324,7 @@ int backmux_show_help_for(const char *topic, bool full) {
     if (!strcmp(topic, "tasks/index") || !strcmp(topic, "operator"))
         return backmux_help_print_view(topic, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcasecmp(topic, "keys") && !full)
-        return backmux_help_print_view("menus/keys", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
+        return backmux_help_print_view("menus/keyboard", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcmp(topic, "zones")) topic = "terminal";
     if (!strcmp(topic, "interface-keys")) topic = "interface-keyboard";
     if (!strcasecmp(topic, "keys") || (full && !strcmp(topic, "keyboard"))) { /* the keys pages, one source with the Ctrl-Space ? panel */

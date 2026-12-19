@@ -153,7 +153,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 
 | Feature | Details |
 | --- | --- |
-| Encrypted per-user vault | `backmux secret set\|ls\|rm\|get` stores named secrets in `<store>/vault` (mode `0600`, format `BMV1`, XChaCha20-Poly1305 with HKDF-SHA256 key derivation). Values are never accepted on the command line. |
+| Encrypted per-user vault | `backmux vault create\|update\|list\|delete` stores named secrets in `<store>/vault` (mode `0600`, format `BMV1`, XChaCha20-Poly1305 with HKDF-SHA256 key derivation). Values are never accepted on the command line. |
 | Launch injection | Pass `--secret ENV=NAME` to `run`, `call`, `detach`, `server`, or `create`. Process records store only the reference, never the secret value. |
 | Output masking | Active secret values are replaced with `[secret:NAME]` in `screenshot`, `logs`, and ACP/MCP broker streams. |
 
@@ -170,7 +170,7 @@ Run `backmux` in a terminal to open the pane compositor (`backmux shell` opens o
 | Search project history from a script | `backmux help api` | [Scripting and agent orchestration](docs/scripting.md) |
 | Play or export a recording | `backmux help manager` | [Record Manager](src/cli/help/commands/manager.txt) |
 | Run and link remote machines | `backmux help remote` | [Remote machines](docs/remote.md) |
-| Manage encrypted secrets | `backmux help secret` | [Secrets](docs/secrets.md) |
+| Manage encrypted secrets | `backmux help vault` | [Secrets](docs/secrets.md) |
 | Bridge agents with MCP or ACP | `backmux help mcp` / `backmux help acp` | [MCP actions and access](docs/mcp.md) · [ACP](src/cli/help/commands/acp.txt) |
 
 Run `backmux help all` for the full command and topic index, or `backmux COMMAND --help` for one command's usage and options.

@@ -288,7 +288,7 @@ _Noreturn void backmux_run_restart_supervisor(const struct backmux_restart_super
  * envc/env overrides (on a clean base when clean_base), HOME when home is
  * set, TERM for a terminal, and that identity. */
 void backmux_child_identity_prepare(const char *id, const char *name, bool tty);
-/* Reads each --secret from the vault that `backmux secret` manages: the user
+/* Reads each --secret from the vault that `backmux vault` manages: the user
  * store's, also when a root launch records its process in the system store.
  * When `out_masker` is non-NULL and `secretc > 0`, builds a secret masker from
  * the opened vault for write-time log/screen masking; free with

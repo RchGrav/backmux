@@ -49,7 +49,7 @@ impl Config {
         }
         self.control
             && self.verbs.iter().any(|v| v == verb)
-            && !matches!(verb, "shell" | "attach" | "secret" | "connect")
+            && !matches!(verb, "shell" | "attach" | "vault" | "connect")
     }
 
     pub(crate) fn check(&self, args: &[String]) -> Result<(), Error> {

@@ -28,7 +28,7 @@
 /* A shared MCP server can lack the calling pane's identity. */
 static const char message_help[] = "To send a message, run `backmux msg TARGET \"TEXT\"` in your shell.";
 static const char *const not_tools[] = {
-    "attach", "shell", "interface", "manager", "top", "mcp", "acp", "secret", "connect", "msg", NULL
+    "attach", "shell", "interface", "manager", "top", "mcp", "acp", "vault", "connect", "msg", NULL
 };
 
 static bool is_tool(const char *name) {

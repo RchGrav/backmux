@@ -38,7 +38,7 @@ log_path_of() {
 }
 
 TOK='Zq7-pAFTER'
-printf '%s' "$TOK" | "$BM" secret set tok || fail "secret set tok failed"
+printf '%s' "$TOK" | "$BM" vault create tok || fail "vault create tok failed"
 
 # 1. Attach replay includes held prefix (-di --secret T=tok).
 "$BM" -di --quiet --name replay-held --secret T=tok -- python3 -c '
@@ -332,10 +332,10 @@ fi
 
 # 10. Multi-line secret over PTY (\r\n) is masked on write.
 ML_VAL="$(printf '%s\n%s\n%s' '-----BEGIN KEY-----' 'ML-SECRET-LINE-99' '-----END KEY-----')"
-printf '%s' "$ML_VAL" | "$BM" secret set mlkey || fail "secret set mlkey failed"
+printf '%s' "$ML_VAL" | "$BM" vault create mlkey || fail "vault create mlkey failed"
 "$BM" detach --name pty-multiline --secret K=mlkey -- sh -c 'printf "%s\n" "$K"' >/dev/null
 "$BM" wait pty-multiline --exit --timeout 5000 >/dev/null || true
-"$BM" secret rm mlkey || fail "secret rm mlkey failed"
+"$BM" vault delete mlkey || fail "vault delete mlkey failed"
 ml_logs="$("$BM" logs pty-multiline)"
 case "$ml_logs" in
   *"[secret:mlkey]"*) ;;
@@ -369,7 +369,7 @@ PY
 . "$(dirname -- "$0")/test_secret_mask_pipes.sh"
 
 # Remove tok from vault and confirm replay-held's compressed .log was masked on write.
-"$BM" secret rm tok || fail "secret rm tok failed"
+"$BM" vault delete tok || fail "vault delete tok failed"
 replay_logs="$("$BM" logs replay-held)"
 case "$replay_logs" in
   *"before [secret:tok](hello)"*) ;;

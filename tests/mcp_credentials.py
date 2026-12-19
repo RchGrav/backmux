@@ -9,7 +9,7 @@ def credentials(client):
     formatted_frames(client)
     action = client.action
     secret = "test-only-credential"
-    cli("secret", "set", "demo", input=secret)
+    cli("vault", "create", "demo", input=secret)
     masked = Client("--control")
     try:
         desc = json.loads(masked.tool("backmux_describe", target="backmux", action="credentials.list"))["description"]
@@ -41,7 +41,7 @@ def credentials(client):
         assert images[0] == images[1]
     finally:
         masked.close()
-        cli("secret", "rm", "demo")
+        cli("vault", "delete", "demo")
 
 
 def attached_session(client, broker):
@@ -57,7 +57,7 @@ def attached_session(client, broker):
     assert previous in result["data"]["text"] and current in result["data"]["text"]
     try:
         for value in [previous, current]:
-            cli("secret", "set", "example", input=value)
+            cli("vault", "create" if value == previous else "update", "example", input=value)
             saved = json.dumps(action("agent.events", broker=broker))
             assert value not in saved and "[secret:example]" in saved
             stale = action("operation.read", id=handle, expect="error")
@@ -72,11 +72,11 @@ def attached_session(client, broker):
             assert value not in json.dumps(live)
             assert "[secret:example]" in live["data"]["text"]
         # The fake harness sends the reply prefix and the input in separate updates.
-        cli("secret", "set", "example", input="reply to streamed-test")
+        cli("vault", "update", "example", input="reply to streamed-test")
         _, live = prompt("streamed-test")
         assert "reply to streamed-test" not in live["data"]["text"]
     finally:
-        cli("secret", "rm", "example")
+        cli("vault", "delete", "example")
     assert "example" not in action("credentials.list")["data"]["names"]
 
 
@@ -93,7 +93,7 @@ def formatted_frames(client):
                 "sh", "-c", 'echo "$1"; echo READY; exec cat', "sh", value)
             targets.append(target)
             cli("wait", target, "--match", "READY", "--timeout", "5000")
-        cli("secret", "set", "quoted", input=secret)
+        cli("vault", "create", "quoted", input=secret)
         for target in targets:
             lines = json.loads(cli("screenshot", target, "--json"))["lines"]
             assert lines[:2] == ["*" * 12, "*" * (len(secret) - 12)], lines
@@ -110,4 +110,4 @@ def formatted_frames(client):
         for target in targets:
             cli("end", target)
         if len(targets) == 2:
-            cli("secret", "rm", "quoted")
+            cli("vault", "delete", "quoted")

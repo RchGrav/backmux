@@ -18,7 +18,7 @@ throughout, and apply the product-language rules in [AGENTS.md](../AGENTS.md).
 | Agent tasks | [tasks/](../src/cli/help/tasks/) | `help agents` (the index) and `help assist`, `look`, `drive`, `reply`, `replies`, `test`, `serve`, `job`, `delegate`, `check`, `cleanup`. |
 | Task guides and command aliases | [guides/](../src/cli/help/guides/) | `help install`, `tui`, `share`, `messaging`, `service`, `panes`, and `aliases`. |
 | One command | [commands/](../src/cli/help/commands/) | `help COMMAND` or `COMMAND --help`; aliases share the canonical page. |
-| Provider keys | [menus/keys.txt](../src/cli/help/menus/keys.txt) | `help keys` gives the commands to save an OpenRouter or Venice key and links to keyboard help. |
+| Provider keys | [commands/vault.txt](../src/cli/help/commands/vault.txt) | `help vault` explains how to save and update API keys. Use `help keys` or `help keyboard` for keyboard shortcuts. |
 | Terminal keyboard shortcuts | [menus/keyboard.txt](../src/cli/help/menus/keyboard.txt) and [keys/](../src/cli/help/keys/) | `help keyboard` lists shortcuts by task. `help prefix`, `playback`, `scrollback`, `windows` and `zones` share text with [mux_help.c](../src/console/mux_help.c). `help --full keys` prints the combined reference. |
 | Interface keyboard shortcuts | [interface-keyboard.txt](../src/cli/help/keys/interface-keyboard.txt) | `help interface-keys`, the interface command `/help keys` and the `?` panel use this file. [build.rs](../crates/backmux/build.rs) generates the rows used by the panel. |
 | Additional examples and background | [extra/](../src/cli/help/extra/) | `help examples` and `help features`, listed by `help help`. |

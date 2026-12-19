@@ -10,7 +10,7 @@ fn backmux_call_allows_standard_control_commands_and_blocks_interactive_ones() {
     let cfg = crate::api::Config {
         verbs: [
             "list", "screenshot", "run", "detach", "send", "end", "stop", "models", "provider",
-            "bmux", "config", "acp", "shell", "attach", "secret", "connect",
+            "bmux", "config", "acp", "shell", "attach", "vault", "connect",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -39,7 +39,7 @@ fn backmux_call_allows_standard_control_commands_and_blocks_interactive_ones() {
     let blocked = [
         vec!["shell"],
         vec!["attach", "pane1"],
-        vec!["secret", "get", "demo"],
+        vec!["vault", "get", "demo"],
         vec!["connect", "box"],
         vec!["acp", "--attach", "abc123def456"],
     ];

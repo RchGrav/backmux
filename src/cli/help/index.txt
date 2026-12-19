@@ -29,7 +29,7 @@ PANES                                       save     Save a process for reuse
   manager  Manage sessions and recordings   config   Change your defaults
 AGENTS                                      remote   Configure remote machines
   mcp      Serve commands to an agent       connect  Sign in to a new machine
-  acp      Run or attach to an ACP agent    secret   Manage encrypted secrets
+  acp      Run or attach to an ACP agent    vault    Manage encrypted secrets
   provider  Configure model providers       issue    Track project issues
   models    List provider models
   api       Run a local API operation
@@ -40,7 +40,7 @@ HELP
 GUIDES  backmux help <guide>
   install    Install or update Backmux
   panes      Window Panel, zones, panes and subquads
-  keys       Save an API key for a provider
+  keys       Show keyboard shortcuts
   keyboard   Find terminal shortcuts by task
   harnesses  Find agent names and connection options
   tui        Inspect and control a terminal app

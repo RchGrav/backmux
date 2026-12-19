@@ -94,14 +94,14 @@ for line in sys.stdin:
     first.action("mcp.add", name="other", command=["true"])
     assert not json.loads(cfg.read_text())["servers"]["other"]["secret_refs"]
     sample = 'temporary"fixture-key'
-    cli("secret", "set", "mask-test", input=sample, env=env)
+    cli("vault", "create", "mask-test", input=sample, env=env)
     try:
         cli("mcp", "add", "masked", "--desc", sample, "--", "false", sample, env=env)
         reply = first.action("mcp.list")["data"]
         assert sample not in str(reply["servers"]), "Credential exposed in structured fields"
         assert sample not in str(json.loads(reply["stdout"])), "Credential exposed in compatibility JSON"
     finally:
-        cli("secret", "rm", "mask-test", env=env)
+        cli("vault", "delete", "mask-test", env=env)
     cfg.write_text("broken registry")
     assert cli("mcp", "ls", env=env) == "broken registry"
     for action, args in [("mcp.list", {}), ("mcp.add", params), ("mcp.rm", {"name": "other"})]:

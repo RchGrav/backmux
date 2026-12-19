@@ -107,14 +107,14 @@ try:
     assert run("msg", name, "start monitoring").returncode == 0
     assert "start monitoring" in read_line()
     token = "inbox-example-value"
-    subprocess.run([bm, "secret", "set", "inbox-test"], env=env, input=token, text=True, check=True)
+    subprocess.run([bm, "vault", "create", "inbox-test"], env=env, input=token, text=True, check=True)
     assert run("msg", name, "check " + token).returncode == 0
     for value in (read_line(), run("inbox").stdout):
         assert "[secret:inbox-test]" in value and token not in value
 finally:
     monitor.terminate()
     monitor.wait(timeout=5)
-    run("secret", "rm", "inbox-test")
+    run("vault", "delete", "inbox-test")
 PY
   "$BACKMUX_TEST_BIN" end inev >/dev/null 2>&1 || true
 }

@@ -3,7 +3,7 @@
 [Docs index](index.md) | [Glossary](glossary.md) | [Remote machines](remote.md)
 
 Status: implemented (2026-12-09). Backmux includes the encrypted user vault,
-`backmux secret` CLI, `--secret ENV=NAME` launch injection, and output masking
+`backmux vault` CLI, `--secret ENV=NAME` launch injection, and output masking
 across `screenshot`, `logs`, and the ACP/MCP brokers.
 
 This page describes how Backmux keeps secrets, such as API keys and sign-in
@@ -33,11 +33,11 @@ tokens, and gives them to the programs that use them.
 
 ## 3. Commands
 
-1. Use a label for `NAME`. Run `backmux secret set openrouter` for OpenRouter
-   or `backmux secret set venice` for Venice. Paste the key at the prompt.
+1. Use a label for `NAME`. Run `backmux vault create openrouter` for OpenRouter
+   or `backmux vault create venice` for Venice. Paste the key at the prompt.
    An empty answer at the prompt leaves the vault unchanged. Backmux
    rejects labels that match known API key patterns.
-   `backmux secret set NAME` shows one asterisk per character typed or
+   `backmux vault create NAME` shows one asterisk per character typed or
    pasted at the terminal. Backspace deletes a character. Ctrl-U clears the
    input. Press Enter to save or Ctrl-C to cancel. After a successful save,
    the terminal shows the character count and the masked value. The last
@@ -45,14 +45,12 @@ tokens, and gives them to the programs that use them.
    Piped input produces no preview. The value is never taken
    from the command line, where it would be kept in the shell's history and
    shown in the process list.
-2. `backmux secret ls` lists names and hides older labels that match
+2. `backmux vault list` lists names and hides older labels that match
    known API key patterns. It never shows a value.
-3. `backmux secret rm NAME` deletes a secret.
-4. `backmux secret get NAME` writes the value, and nothing else, to
-   standard output. It is for tools that ask a helper program for a key
-   when they need one, such as Claude Code's `apiKeyHelper`, so that the
-   key is never in an environment. A program that runs this command itself
-   receives the value; that is a deliberate act, not an accident.
+3. `backmux vault delete NAME` deletes a secret.
+4. `backmux vault update NAME` replaces a saved value. Create fails when
+   the name already exists. Update fails when the name is missing. The CLI
+   has no command to print a saved value.
 5. `backmux run|call|detach|server|create --secret ENV=NAME` names the
    secrets a launch needs by reference (for example,
    `CLAUDE_CODE_OAUTH_TOKEN=claude-token`). Backmux resolves `NAME` from the
@@ -127,13 +125,12 @@ tokens, and gives them to the programs that use them.
    the program ends and zeroes its stored pattern and pending buffers on exit
    (the compiled Aho-Corasick automaton and any reallocated temporary buffers
    are freed without explicit zeroing).
-2. **Standard output.** `backmux secret get NAME` (rule 3.4).
-3. **Remote machines.** The vault stays on the person's machine. For a
+2. **Remote machines.** The vault stays on the person's machine. For a
    launch on a remote machine, Backmux sends the values through the
    existing ssh connection as part of that launch. The remote machine keeps
    no vault and its process record stores no secret values, though remote
    process output logs are not masked on write.
-4. A program's environment can be read by the person's account while the
+3. A program's environment can be read by the person's account while the
    program runs (`/proc/PID/environ`), and the programs it starts inherit
    it. That is accepted under rule 1.3: a dump of the environment is a
    deliberate act, rarely an accident.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise `backmux secret` CLI (set via stdin, ls, get, rm, argv rejection).
+# Exercise the vault commands and process output masking.
 set -euo pipefail
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -28,20 +28,20 @@ fail() {
 python3 "$ROOT/tests/test_secret_tty.py" "$BM"
 
 # 1. Help page renders cleanly.
-"$BM" secret --help >/dev/null || fail "secret --help failed"
+"$BM" vault --help >/dev/null || fail "vault --help failed"
 
 # 2. Reject secret value passed on argv.
-if "$BM" secret set mykey supersecret 2>/dev/null; then
-  fail "secret set accepted value on argv"
+if "$BM" vault create mykey supersecret 2>/dev/null; then
+  fail "vault create accepted value on argv"
 fi
 
 # 3. Empty vault lists nothing.
-out="$("$BM" secret ls)"
+out="$("$BM" vault list)"
 [ -z "$out" ] || fail "expected empty ls, got: $out"
 
 # 4. Set secrets via stdin (with and without trailing newline).
-printf 'sk-live-12345\n' | "$BM" secret set zebra-key || fail "secret set zebra-key failed"
-printf 'tok_abc=999&x=1' | "$BM" secret set alpha-token || fail "secret set alpha-token failed"
+printf 'sk-live-12345\n' | "$BM" vault create zebra-key || fail "vault create zebra-key failed"
+printf 'tok_abc=999&x=1' | "$BM" vault create alpha-token || fail "vault create alpha-token failed"
 
 # 5. Vault file exists with mode 0600.
 vault="$XDG_STATE_HOME/backmux/vault"
@@ -50,40 +50,38 @@ mode="$(stat -c '%a' "$vault" 2>/dev/null || stat -f '%Lp' "$vault")"
 [ "$mode" = "600" ] || fail "expected vault mode 600, got $mode"
 
 # 6. ls prints sorted names and never values.
-ls_out="$("$BM" secret ls)"
+ls_out="$("$BM" vault list)"
 expected_ls="$(printf 'alpha-token\nzebra-key')"
 [ "$ls_out" = "$expected_ls" ] || fail "unexpected ls output: $ls_out"
 case "$ls_out" in
-  *sk-live-12345*|*tok_abc*) fail "secret ls leaked a value" ;;
+  *sk-live-12345*|*tok_abc*) fail "vault list leaked a value" ;;
 esac
 
-# 7. get prints exact raw value with no trailing newline.
-val1="$("$BM" secret get zebra-key)"
-[ "$val1" = "sk-live-12345" ] || fail "unexpected zebra-key value: $val1"
-raw_len="$("$BM" secret get alpha-token | wc -c | tr -d ' ')"
-[ "$raw_len" = "15" ] || fail "expected 15 raw bytes for alpha-token, got $raw_len"
-val2="$("$BM" secret get alpha-token)"
-[ "$val2" = "tok_abc=999&x=1" ] || fail "unexpected alpha-token value: $val2"
+# 7. Neither command exposes a raw value.
+for cmd in vault secret; do
+  if "$BM" "$cmd" get zebra-key >"$TMP/result" 2>/dev/null; then
+    fail "$cmd get should not exist"
+  fi
+  [ ! -s "$TMP/result" ] || fail "$cmd get printed a value"
+done
 
-# 8. Updating an existing secret replaces its value.
-printf 'updated-secret-value\n' | "$BM" secret set zebra-key || fail "secret update failed"
-val1_new="$("$BM" secret get zebra-key)"
-[ "$val1_new" = "updated-secret-value" ] || fail "unexpected updated value: $val1_new"
+# 8. Failed writes preserve the encrypted file. Only update can replace a key.
+cp "$vault" "$TMP/before"
+if printf 'duplicate' | "$BM" vault create zebra-key 2>/dev/null; then fail "duplicate create"; fi
+if printf 'absent' | "$BM" vault update unknown 2>/dev/null; then fail "update absent"; fi
+if printf '' | "$BM" vault update zebra-key 2>/dev/null; then fail "empty update"; fi
+cmp "$vault" "$TMP/before"
+printf 'updated-secret-value\n' | "$BM" vault update zebra-key || fail "vault update failed"
+if cmp -s "$vault" "$TMP/before"; then fail "unchanged vault"; fi
 
-# 9. rm deletes a secret; subsequent get/rm fail.
-"$BM" secret rm zebra-key || fail "secret rm zebra-key failed"
-ls_after="$("$BM" secret ls)"
-[ "$ls_after" = "alpha-token" ] || fail "unexpected ls after rm: $ls_after"
-if "$BM" secret get zebra-key >/dev/null 2>&1; then
-  fail "secret get succeeded after rm"
-fi
-if "$BM" secret rm zebra-key >/dev/null 2>&1; then
-  fail "secret rm succeeded on missing key"
-fi
+# 9. Delete removes the name.
+"$BM" vault delete zebra-key || fail "vault delete failed"
+[ "$("$BM" vault list)" = "alpha-token" ] || fail "unexpected names after delete"
+if "$BM" vault delete zebra-key >/dev/null 2>&1; then fail "deleted missing key"; fi
 
 # 10. --secret ENV=NAME injects decrypted secret into child while record stores only reference,
 # and foreground run output + raw <id>.log on disk are masked on write.
-printf 'super-secret-launch-val-999' | "$BM" secret set demo || fail "secret set demo failed"
+printf 'super-secret-launch-val-999' | "$BM" vault create demo || fail "vault create demo failed"
 launch_file="$TMP/launch-secret.out"
 launch_out="$("$BM" run --name secret-launch-test --secret MY_API_KEY=demo -- sh -c "printf '%s' \"\$MY_API_KEY\" > \"$launch_file\"; printf '%s' \"\$MY_API_KEY\"")"
 [ "$(cat "$launch_file")" = "super-secret-launch-val-999" ] || fail "expected decrypted secret in child, got: $(cat "$launch_file")"
@@ -154,7 +152,7 @@ grep -q 'MY_API_KEY=demo' "$create_rec" || fail "created record missing MY_API_K
 "$BM" wait secret-create-test --exit --timeout 5000 >/dev/null || true
 [ "$(cat "$create_file")" = "super-secret-launch-val-999" ] || fail "started created process did not receive secret"
 
-# 15. Bare `backmux mcp` hides `secret` and refuses `secret` calls and `--secret` arguments.
+# 15. Bare `backmux mcp` hides `vault` and refuses `vault` calls and `--secret` arguments.
 python3 - "$BM" <<'PY' || fail "bare backmux mcp exposed secret or allowed --secret"
 import json, subprocess, sys
 
@@ -163,7 +161,7 @@ calls = [
                                                  "clientInfo": {"name": "test_secret", "version": "1"}}},
     {"method": "notifications/initialized"},
     {"id": 2, "method": "tools/list"},
-    {"id": 3, "method": "tools/call", "params": {"name": "secret", "arguments": {"argv": ["get", "demo"]}}},
+    {"id": 3, "method": "tools/call", "params": {"name": "vault", "arguments": {"argv": ["get", "demo"]}}},
     {"id": 4, "method": "tools/call", "params": {"name": "run", "arguments": {"argv": ["--secret", "K=demo", "--", "sh", "-c", "printf %s \"$K\""]}}},
     {"id": 5, "method": "tools/call", "params": {"name": "run", "arguments": {"argv": ["--secret=K=demo", "--", "sh", "-c", "printf %s \"$K\""]}}},
 ]
@@ -177,7 +175,7 @@ assert "super-secret-launch-val-999" not in raw_err, "secret value leaked to mcp
 answers = {m["id"]: m for m in map(json.loads, raw_out.splitlines())}
 assert answers[1]["result"]["serverInfo"]["name"] == "backmux"
 names = [t["name"] for t in answers[2]["result"]["tools"]]
-assert "secret" not in names, f"secret tool listed in tools/list: {names}"
+assert "secret" not in names and "vault" not in names, f"secret tool listed in tools/list: {names}"
 assert answers[3]["error"]["code"] == -32602, f"secret tool call not refused: {answers[3]}"
 assert answers[4]["error"]["code"] == -32602, f"--secret arg not refused: {answers[4]}"
 assert answers[5]["error"]["code"] == -32602, f"--secret= arg not refused: {answers[5]}"
@@ -186,7 +184,7 @@ PY
 # 16. F3: Write-time masking on <id>.log (single-write and chunk-split) for non-PTY run,
 # detached non-PTY (-d), and PTY detach (<id>.log + <id>.screen).
 f3_val='f3-top-secret-value-987654321'
-printf '%s' "$f3_val" | "$BM" secret set f3key || fail "secret set f3key failed"
+printf '%s' "$f3_val" | "$BM" vault create f3key || fail "vault create f3key failed"
 
 f3_run_fifo="$TMP/f3-run.fifo"
 mkfifo "$f3_run_fifo"
@@ -299,7 +297,7 @@ assert f"ptysplit={stars}" in text, f"missing ptysplit={stars} in raw .screen: {
 PY
 
 # Remove f3key from vault so read-time masking cannot hide an unmasked disk artifact.
-"$BM" secret rm f3key || fail "secret rm f3key failed"
+"$BM" vault delete f3key || fail "vault delete f3key failed"
 pty_logs_after_rm="$("$BM" logs f3-pty-test)"
 case "$pty_logs_after_rm" in
   *"pty=[secret:f3key]"*"ptysplit=[secret:f3key]"*) ;;
@@ -318,4 +316,4 @@ case "$pty_peek_after_rm" in
   *"$f3_val"*) fail "pty .screen leaked plain secret after vault rm!" ;;
 esac
 
-echo "test_secret: PASS (set/stdin, argv rejection, ls, get, update, rm, mode 0600, --secret launch/recall/create, logs/screenshot/wrap masking, write-time .log/.screen masking, mcp secret refusal)"
+echo "test_secret: PASS (create, argv rejection, list, get rejection, update, delete, mode 0600, --secret launch/recall/create, logs/screenshot/wrap masking, write-time .log/.screen masking, mcp secret refusal)"

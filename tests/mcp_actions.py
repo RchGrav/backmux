@@ -49,6 +49,7 @@ def discovery():
     client.invalid(action="view.divider", arguments=dict(divider="D1", even=False))
     client.invalid(action="pane.open", arguments={})
     client.invalid(args=["secret", "get", "demo"])
+    client.invalid(args=["vault", "get", "demo"])
     spec = json.loads(client.tool("backmux_describe", target="backmux", action="step"))
     assert spec["inputSchema"]["required"] == ["target", "events"] and "verb" not in spec
     for name in client.tool("backmux_catalog", group="cli").splitlines():
@@ -122,7 +123,7 @@ def screens():
     client.image()
     direct = Client()
     direct_tools = direct.request("tools/list")["result"]["tools"]
-    assert not any(t["name"] in ("network", "sandbox", "secret") for t in direct_tools)
+    assert not any(t["name"] in ("network", "sandbox", "secret", "vault") for t in direct_tools)
     direct_run = direct.request("tools/call", name="run", arguments=dict(argv=["--", "true"]))
     assert not direct_run["result"]["isError"], direct_run
     direct.tool("screenshot", argv=[target, "--image", "-"])
@@ -516,7 +517,7 @@ def administration():
     assert admin.action("policy.show", name="demo")["data"]["origin"] == "file"
     admin.action("policy.rm", name="demo")
     if CAN_BROKER:
-        cli("secret", "set", "worker-key", input="worker-test-value")
+        cli("vault", "create", "worker-key", input="worker-test-value")
         harness = Path(__file__).resolve().with_name("fake_acp_agent.py")
         sessions = Path.home() / "supported.jsonl"
         command = ["sh", "-c", 'test -n "$TOKEN" && exec python3 "$@"', "worker",
@@ -554,7 +555,7 @@ def administration():
             admin.action("agent.release", broker=broker)
         finally:
             cli("end", broker)
-            cli("secret", "rm", "worker-key")
+            cli("vault", "delete", "worker-key")
     admin.close()
 
 

@@ -61,7 +61,7 @@ def check(host):
     assert waited["data"]["exit_code"] == 17, waited
     assert page["data"]["execution"] == end["execution"], page
     assert page["data"]["lines"][0]["text"] == "DETAIL42\n", page
-    cli("secret", "set", "log-test", input="DETAIL42")
+    cli("vault", "create", "log-test", input="DETAIL42")
     try:
         masked = host.action("logs.read", target=target)["data"]
         value = host.action("script.run", source='logs.read(target=inputs["job"])',
@@ -69,7 +69,7 @@ def check(host):
         assert value == masked, value
         assert "DETAIL42" not in str(masked) and "[secret:log-test]" in masked["stderr"], masked
     finally:
-        cli("secret", "rm", "log-test")
+        cli("vault", "delete", "log-test")
 
 
 def replaced_execution(host):

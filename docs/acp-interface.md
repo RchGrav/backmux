@@ -690,12 +690,8 @@ or ACP, for example debugging full-screen terminal programs.
    start programs, or run workflows.
 5. An editor can attach to a brokered session as its controller or an
    observer, through `backmux acp` (section 4.5).
-6. An MCP server for editors never offers `secret`, and never accepts
-   `--secret`, as the broker's discovery mode already refuses them
-   (`crates/backmux/src/mcp/discovery.rs`). Defect found on
-   2026-12-09: bare `backmux mcp` offers a `secret` tool today, and a
-   `secret get` call through it returned the stored value (checked in a
-   scratch store). It is reported for a fix apart from this design.
+6. The CLI tools exposed through MCP exclude `vault` and reject
+   `--secret` arguments. The API lists credential names without their values.
 7. One MCP server: bare `backmux mcp` is C (`src/cli/mcp.c`), and the
    broker's MCP server is Rust (`crates/backmux/src/mcp/`). Both move
    into the Rust crate, so typed tools, images, masking, and the list of

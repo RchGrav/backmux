@@ -40,7 +40,7 @@ def live_reads(client, env):
     gate = Path(env["HOME"]) / "gate"
     os.mkfifo(gate)
     script = 'echo FIRST; printf split-; read -r line < "$1"; echo "$line"; echo detail >&2; exit 19'
-    cli("secret", "set", "split-test", input="split-token")
+    cli("vault", "create", "split-test", input="split-token")
     owner = Client("--control", env=env)
     try:
         launch = owner.action("process.launch", mode="job", name="runningjob",
@@ -100,7 +100,7 @@ def live_reads(client, env):
         waited = client.follow(wait_id)
         assert waited["data"]["execution"] == expected and waited["data"]["exit_code"] == 19, waited
     finally:
-        cli("secret", "rm", "split-test")
+        cli("vault", "delete", "split-test")
 
 
 def legacy_owner(client):

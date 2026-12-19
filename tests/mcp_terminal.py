@@ -147,7 +147,7 @@ def concurrent_captures():
         unmasked = host.action("screenshot", target=target, format="json")["data"]
         assert unmasked["title"] == secret and secret in "".join(unmasked["lines"])
         prior = subprocess.check_output([binary, "screenshot", target, "--image", "-", "--scale", "1"], timeout=10)
-        cli("secret", "set", "frame-test", input=secret)
+        cli("vault", "create", "frame-test", input=secret)
         current = host.action("screenshot", target=target, format="json")["data"]
         assert secret not in current["title"] and secret not in "".join(current["lines"]), current
         assert current["output_seq"] == unmasked["output_seq"]
@@ -159,7 +159,7 @@ def concurrent_captures():
         for handle in handles:
             result = host.follow(handle)
             assert result["status"] == "ok" and host.image() == reference, result
-        cli("secret", "rm", "frame-test")
+        cli("vault", "delete", "frame-test")
     finally:
         host.close()
         cli("end", target)

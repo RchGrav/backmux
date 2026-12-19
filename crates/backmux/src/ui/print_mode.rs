@@ -239,7 +239,7 @@ fn resolve_print_broker(
                             .unwrap_or(false);
                         if !has_key {
                             return Err(UiError::Message(format!(
-                                "vault credential '{cred_name}' is not set for provider '{provider}'; run 'backmux secret set {cred_name}' first"
+                                "vault credential '{cred_name}' is not set for provider '{provider}'; run 'backmux vault create {cred_name}' first"
                             )));
                         }
                     }

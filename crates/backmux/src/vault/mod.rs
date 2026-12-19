@@ -171,12 +171,19 @@ impl Vault {
         self.write_secret(name,value,Some(replace))
     }
 
-    fn write_secret(&mut self,name:&str,value:&str,expected:Option<bool>)->Result<(),VaultError>{
+    pub(crate) fn write_secret(&mut self, name: &str, value: &str, expected: Option<bool>) -> Result<(), VaultError> {
         validate_secret_name(name)?;
         let _lock = VaultLock::acquire(&self.path)?;
         self.reload_under_lock()?;
-        if expected.is_some_and(|saved|saved!=self.secrets.contains_key(name)) {
-            return Err(VaultError::InvalidArg("The vault changed. Refresh the provider list.".into()));
+        if let Some(replace) = expected {
+            if replace != self.secrets.contains_key(name) {
+                let message = if replace {
+                    "No such vault entry. Use backmux vault create to add it."
+                } else {
+                    "This vault entry already exists. Use backmux vault update to replace it."
+                };
+                return Err(VaultError::InvalidArg(message.into()));
+            }
         }
         let prev = self.secrets.insert(name.to_string(), value.to_string());
         if let Err(err) = self.save() {

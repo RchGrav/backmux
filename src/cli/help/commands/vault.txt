@@ -1,0 +1,20 @@
+usage: backmux vault create <name>
+       backmux vault update <name>
+       backmux vault list
+       backmux vault delete <name>
+
+Manage encrypted secrets
+
+Save an API key, password or token in your vault.
+The vault works with Backmux agents.
+
+  backmux vault create openrouter    Save a new OpenRouter key
+  backmux vault create venice        Save a new Venice key
+  backmux vault update openrouter    Replace a saved key
+  backmux vault list                 Show names only
+  backmux vault delete venice        Remove a saved key
+
+Use a label for <name>. Run backmux provider list to find provider labels.
+Enter the value at the masked prompt. Press Enter to save or Ctrl-C to
+cancel. Confirmation shows the last five characters of longer values.
+Piped input has no preview. Never put a value on the command line.

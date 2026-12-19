@@ -5,8 +5,8 @@ usage: backmux provider [list]
 Configure model providers
 
 Run the command for your provider. Paste the API key at the masked prompt.
-  backmux secret set venice
-  backmux secret set openrouter
+  backmux vault create venice
+  backmux vault create openrouter
 Backmux uses the same saved key for agents that share a provider.
 Agent settings use the agent's own sign-in or API key.
 

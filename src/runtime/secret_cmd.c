@@ -4,22 +4,22 @@
 #include "backmux/runtime.h"
 #include "backmux_ffi.h"
 
-/* runtime/secret_cmd.c - backmux secret set|ls|rm|get (docs/secrets.md).
+/* runtime/secret_cmd.c - backmux vault create|update|list|delete (docs/secrets.md).
  * Values are read from a masked terminal prompt or stdin, never from argv. */
 
 #define SECRET_MAX_BYTES 65536
 
 #define PROVIDER_KEY_HELP \
     "Type one of these commands exactly as shown.\n" \
-    "  backmux secret set openrouter\n" \
-    "  backmux secret set venice\n" \
+    "  backmux vault create openrouter\n" \
+    "  backmux vault create venice\n" \
     "Paste the API key only at the masked prompt.\n"
 
-static const char secret_usage[] =
-    "usage: backmux secret set <name>\n"
-    "       backmux secret ls\n"
-    "       backmux secret rm <name>\n"
-    "       backmux secret get <name>\n\n"
+static const char vault_usage[] =
+    "usage: backmux vault create <name>\n"
+    "       backmux vault list\n"
+    "       backmux vault delete <name>\n"
+    "       backmux vault update <name>\n\n"
     "The name is a label. Use backmux provider list to find each provider's credential.\n"
     PROVIDER_KEY_HELP;
 
@@ -170,14 +170,14 @@ static int read_secret_stdin(char **out) {
     return 0;
 }
 
-static int cmd_set(const char *path, int argc, char **argv) {
+static int cmd_write(bool replace, const char *path, int argc, char **argv) {
     if (argc > 2) {
         fprintf(stderr, "backmux: error: secret value cannot be passed on the command line; pipe via stdin or enter at the prompt\n%s",
-                secret_usage);
+                vault_usage);
         return BACKMUX_EXIT_USAGE;
     }
     if (argc != 2 || !argv[1][0]) {
-        fprintf(stderr, "%s", secret_usage);
+        fprintf(stderr, "%s", vault_usage);
         return BACKMUX_EXIT_USAGE;
     }
     char err[256] = {0};
@@ -192,7 +192,7 @@ static int cmd_set(const char *path, int argc, char **argv) {
               PROVIDER_KEY_HELP, stderr);
     int rrc = interactive ? read_secret_tty(argv[1], &val) : read_secret_stdin(&val);
     if (rrc != 0 || !val) return 1;
-    if (interactive && !val[0]) {
+    if (!val[0]) {
         free(val);
         fputs("backmux: No value entered. Nothing was saved.\n", stderr);
         return 1;
@@ -205,7 +205,7 @@ static int cmd_set(const char *path, int argc, char **argv) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to open vault");
         return 1;
     }
-    int rc = bm_vault_set(v, argv[1], val, err, sizeof(err));
+    int rc = bm_vault_write(v, argv[1], val, replace, err, sizeof(err));
     size_t vlen = strlen(val);
     zero_mem(val, vlen);
     free(val);
@@ -228,7 +228,7 @@ static int cmd_set(const char *path, int argc, char **argv) {
 
 static int cmd_ls(const char *path, int argc) {
     if (argc != 1) {
-        fprintf(stderr, "%s", secret_usage);
+        fprintf(stderr, "%s", vault_usage);
         return BACKMUX_EXIT_USAGE;
     }
     char err[256] = {0};
@@ -260,10 +260,14 @@ static int cmd_ls(const char *path, int argc) {
 
 static int cmd_rm(const char *path, int argc, char **argv) {
     if (argc != 2 || !argv[1][0]) {
-        fprintf(stderr, "%s", secret_usage);
+        fprintf(stderr, "%s", vault_usage);
         return BACKMUX_EXIT_USAGE;
     }
     char err[256] = {0};
+    if (bm_vault_validate_name(argv[1], err, sizeof(err)) != BM_OK) {
+        fprintf(stderr, "backmux: %s\n", err);
+        return BACKMUX_EXIT_USAGE;
+    }
     bm_vault_t *v = bm_vault_open(path, err, sizeof(err));
     if (!v) {
         fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to open vault");
@@ -278,29 +282,6 @@ static int cmd_rm(const char *path, int argc, char **argv) {
     return 0;
 }
 
-static int cmd_get(const char *path, int argc, char **argv) {
-    if (argc != 2 || !argv[1][0]) {
-        fprintf(stderr, "%s", secret_usage);
-        return BACKMUX_EXIT_USAGE;
-    }
-    char err[256] = {0};
-    bm_vault_t *v = bm_vault_open(path, err, sizeof(err));
-    if (!v) {
-        fprintf(stderr, "backmux: %s\n", err[0] ? err : "failed to open vault");
-        return 1;
-    }
-    char *val = NULL;
-    int rc = bm_vault_get(v, argv[1], &val, err, sizeof(err));
-    bm_vault_close(v);
-    if (rc != BM_OK || !val) {
-        fprintf(stderr, "backmux: %s\n", err[0] ? err : "secret not found");
-        return 1;
-    }
-    int wrc = backmux_write_all(STDOUT_FILENO, val, strlen(val));
-    bm_secret_free(val);
-    return wrc == 0 ? 0 : 1;
-}
-
 int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct backmux_store *user_store, int argc,
                               char **argv) {
     (void)inv;
@@ -308,7 +289,7 @@ int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return BACKMUX_RC_SHOW_HELP;
     }
     if (argc < 1) {
-        fprintf(stderr, "%s", secret_usage);
+        fprintf(stderr, "%s", vault_usage);
         return BACKMUX_EXIT_USAGE;
     }
     char path[BACKMUX_PATH_MAX];
@@ -316,10 +297,10 @@ int backmux_cmd_secret_action(const struct backmux_invocation *inv, const struct
         fprintf(stderr, "backmux: cannot resolve vault path\n");
         return 1;
     }
-    if (!strcmp(argv[0], "set")) return cmd_set(path, argc, argv);
-    if (!strcmp(argv[0], "ls")) return cmd_ls(path, argc);
-    if (!strcmp(argv[0], "rm")) return cmd_rm(path, argc, argv);
-    if (!strcmp(argv[0], "get")) return cmd_get(path, argc, argv);
-    fprintf(stderr, "backmux: error: unknown secret command '%s'\n%s", argv[0], secret_usage);
+    if (!strcmp(argv[0], "create")) return cmd_write(false, path, argc, argv);
+    if (!strcmp(argv[0], "update")) return cmd_write(true, path, argc, argv);
+    if (!strcmp(argv[0], "list")) return cmd_ls(path, argc);
+    if (!strcmp(argv[0], "delete")) return cmd_rm(path, argc, argv);
+    fputs(vault_usage, stderr);
     return BACKMUX_EXIT_USAGE;
 }

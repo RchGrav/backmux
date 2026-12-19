@@ -1,6 +1,6 @@
 Set up OpenRouter or Venice in a shell
-  backmux secret set openrouter
-  backmux secret set venice
+  backmux vault create openrouter
+  backmux vault create venice
 Run one command. Paste the API key at the masked prompt. Press Enter to save.
 
 In an attached Backmux terminal

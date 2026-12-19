@@ -9,7 +9,7 @@ struct help_line {
     const char *key, *what; /* key NULL: a section heading (what) */
 };
 /* The keys come from the help pages src/cli/help/keys/ (prefix.txt,
- * playback.txt, scrollback.txt): the same text backmux help keys prints, so
+ * playback.txt, scrollback.txt): the same text backmux help --full keys prints, so
  * the panel and the page cannot disagree. A line at the margin is a section; an indented
  * one is a key, then two or more spaces, then what it does. The ] and
  * Ctrl-Space entries stand for the detach key and the prefix, and show the

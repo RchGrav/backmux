@@ -152,6 +152,31 @@ pub unsafe extern "C" fn bm_vault_set(
     err: *mut c_char,
     err_cap: usize,
 ) -> c_int {
+    write_vault(vault, name, value, None, err, err_cap)
+}
+
+/// # Safety
+/// All arguments are borrowed for this call as specified by backmux_ffi.h.
+#[no_mangle]
+pub unsafe extern "C" fn bm_vault_write(
+    vault: *mut bm_vault_t,
+    name: *const c_char,
+    value: *const c_char,
+    replace: bool,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
+    write_vault(vault, name, value, Some(replace), err, err_cap)
+}
+
+unsafe fn write_vault(
+    vault: *mut bm_vault_t,
+    name: *const c_char,
+    value: *const c_char,
+    replace: Option<bool>,
+    err: *mut c_char,
+    err_cap: usize,
+) -> c_int {
     ffi_catch_status(err, err_cap, || {
         clear_error(err, err_cap);
         if vault.is_null() {
@@ -172,7 +197,7 @@ pub unsafe extern "C" fn bm_vault_set(
                 return status_of(&e);
             }
         };
-        match (*vault).inner.set(name_str, val_str) {
+        match (*vault).inner.write_secret(name_str, val_str, replace) {
             Ok(()) => BM_OK,
             Err(e) => {
                 write_error(err, err_cap, &e.to_string());

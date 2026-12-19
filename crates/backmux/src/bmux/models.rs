@@ -222,7 +222,7 @@ impl Model {
     /// The host must obtain explicit approval for this billable request.
     pub(crate) fn check(&self, store: &Path) -> Result<(), String> {
         let name = self.provider.secret();
-        let missing = || format!("Run backmux secret set {name} first.");
+        let missing = || format!("Run backmux vault create {name} first.");
         let path = store.join("vault");
         if !path.exists() {
             return Err(missing());

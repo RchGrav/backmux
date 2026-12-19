@@ -79,7 +79,7 @@ def check(host):
 
     token = "inbox-test-credential"
     send(token)
-    cli("secret", "set", "reply-test", input=token)
+    cli("vault", "create", "reply-test", input=token)
     try:
         job, cursor = monitor()
         reply, cursor = event(job, cursor)
@@ -88,7 +88,7 @@ def check(host):
         listing = host.action("inbox.read")["data"]
         assert token not in str(listing) and "[secret:reply-test]" in listing["stdout"]
     finally:
-        cli("secret", "rm", "reply-test")
+        cli("vault", "delete", "reply-test")
 
 
 

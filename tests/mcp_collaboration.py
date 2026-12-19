@@ -123,7 +123,7 @@ def stopped_history(client, broker):
     ids = {row["id"] for row in history}
     unused = next(f"{i:06x}" for i in range(len(ids) + 1) if f"{i:06x}" not in ids)
     secret = "example-test-token-12345"
-    cli("secret", "set", "history-key", input=secret)
+    cli("vault", "create", "history-key", input=secret)
     text = "z" * 59 + "🚀" + secret
     with lock.open("a") as writer:
         fcntl.flock(writer, fcntl.LOCK_EX)
@@ -143,7 +143,7 @@ def stopped_history(client, broker):
         finally:
             signal.alarm(0)
             queue.unlink()
-            cli("secret", "rm", "history-key")
+            cli("vault", "delete", "history-key")
 
     # Order cancellation between submission and the durable queue write.
     with lock.open("a") as writer:

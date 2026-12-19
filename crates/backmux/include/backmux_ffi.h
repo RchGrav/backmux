@@ -71,6 +71,11 @@ int bm_vault_set(bm_vault_t *vault,
                  char *err,
                  size_t err_cap);
 
+/* Borrows all buffers. Under the vault lock, require an existing name
+ * for replace, or an unused name when creating a credential. */
+int bm_vault_write(bm_vault_t *vault, const char *name, const char *value,
+                   bool replace, char *err, size_t err_cap);
+
 /* Removes the secret named `name` and atomically writes the updated vault file.
  * Returns BM_ERR_NOT_FOUND if the secret does not exist. */
 int bm_vault_remove(bm_vault_t *vault,

@@ -170,11 +170,11 @@ pub(super) fn format_agent_error_with_context(
                 || lower.contains("bearer")
             {
                 format!(
-                    "{prov} rejected the API key for {label} ({detail}{code_tag}). Update the vault key with /secret, or run /agent to adjust provider settings."
+                    "{prov} rejected the API key for {label} ({detail}{code_tag}). Update the vault key with /vault, or run /agent to adjust provider settings."
                 )
             } else if crate::bmux::gateway::harness::verified_proxy(harness) {
                 format!(
-                    "{label} asked for sign-in despite Backmux's {prov} proxy route ({detail}{code_tag}). Check the {prov} vault key (/secret) or run /agent to review provider settings."
+                    "{label} asked for sign-in despite Backmux's {prov} proxy route ({detail}{code_tag}). Check the {prov} vault key (/vault) or run /agent to review provider settings."
                 )
             } else {
                 format!(
@@ -555,7 +555,7 @@ mod tests {
             &ErrorContext::Prompt,
         );
         let TranscriptEntry::Notice(ref msg) = bad_key[0] else { panic!() };
-        assert!(msg.contains("openrouter rejected the API key") && msg.contains("/secret"), "{msg}");
+        assert!(msg.contains("openrouter rejected the API key") && msg.contains("/vault"), "{msg}");
         assert!(!msg.contains("proxy-verified harness"), "{msg}");
 
         let empty_prompt_err = format_agent_error_with_context(

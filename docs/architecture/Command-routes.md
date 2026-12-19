@@ -114,7 +114,7 @@ The rows below join three independent observations. Usage comes from the compile
 | monitor | yes | — | `monitor [<name>] [--timeout <ms>]` |
 | resize | yes | yes | `resize <target> <cols> <rows>   (or <cols>x<rows>)` |
 | config | yes | — | `config get <setting> / config set <setting> <value> / config unset <setting>` |
-| secret | — | — | `secret set <name> / secret ls / secret rm <name> / secret get <name>` |
+| vault | — | — | `vault create <name> / vault update <name> / vault list / vault delete <name>` |
 | network | — | — | `network ls / network create <name> --allow <host>... [--from <network>] / network inspect <name> / network rm <name> / network connect <network> <target> / network disconnect <target>` |
 | sandbox | — | — | `sandbox setup [--print] [--bin <path>]` |
 | shell | — | — | `shell [--name <name>] [--size <cols> <rows>] [-e <key>=<value>]... [--rm] [<shell> [<args>...]]` |
