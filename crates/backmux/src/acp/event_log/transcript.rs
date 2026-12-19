@@ -1,15 +1,14 @@
-//! A broker has no PTY. Project the already masked conversation onto
-//! libth logical lines so the standard terminal reader can reflow it.
+//! An ACP broker has no PTY. Render the masked conversation once into
+//! Format 6. The run directory only records launch and exit boundaries.
 use super::EventRecord;
 use crate::acp::messages::{content_text, Change, Message, Role};
 use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt, path::Path};
 use th::{
+    cell::{RowMeta, ROW_SPATIAL},
     gop::TRANSPORT_PIPE,
     io::FileStorage,
-    lines::THEME_LEN,
     rec::{recorder::CellIn, save::FileRecorder},
-    style::Style,
-    text::{Glyph, NO_CURSOR, SOURCE_PTY},
+    state::State,
     writer::{Writer, WriterConfig},
 };
 use unicode_width::UnicodeWidthChar;
@@ -28,9 +27,8 @@ struct Archive {
     row: u16,
     col: u16,
     writer: Writer<FileStorage>,
-    theme: u32,
+    wraps: u64,
     at: u64,
-    line: Option<(u64, u64)>,
     speaker: &'static str,
 }
 
@@ -122,42 +120,54 @@ impl Archive {
         if path.symlink_metadata().is_ok_and(|m| !m.is_file()) {
             return Err(th::Error::Io);
         }
-        let screens = FileRecorder::append(&path, ROWS, COLS, now, 3)?;
+        let mut screens = FileRecorder::append(&path, ROWS, COLS, now, 3)?;
         let now = screens.run_start_ns();
         writer.begin_run(now, TRANSPORT_PIPE, b"ACP")?;
-        writer.begin_logical_span(now)?;
-        let theme = writer.register_theme(&[0; THEME_LEN])?;
+        let mut initial = State::new(COLS.into(), ROWS.into())?;
+        for buffer in 0..2 {
+            for row in 0..u32::from(ROWS) {
+                let meta = RowMeta {
+                    ending: ROW_SPATIAL,
+                    ..Default::default()
+                };
+                initial.set_row_meta(buffer, row, &meta)?;
+            }
+        }
+        writer.begin_spatial_span(now, initial)?;
+        writer.commit()?;
+        // Every scroll is explicit. No redraw inference or synchronized
+        // update should combine the characters of a streamed reply.
+        screens.recorder().set_motion_compensation(false);
         Ok(Self {
             writer,
             screens: Some(screens),
             row: 0,
             col: 0,
             at: now,
-            line: None,
-            theme,
+            wraps: 0,
             speaker: "",
         })
     }
-    fn next_row(&mut self) -> th::Result<()> {
+    fn next_row(&mut self, wrapped: bool) -> th::Result<()> {
+        if wrapped {
+            self.wraps |= 1 << self.row;
+        }
         self.col = 0;
         if self.row + 1 == ROWS {
-            self.screens
-                .as_mut()
-                .unwrap()
-                .recorder()
-                .scroll(self.at, 0, ROWS - 1, 1)?;
+            self.screens.as_mut().unwrap().recorder().scroll_rows(
+                self.at,
+                0,
+                ROWS - 1,
+                1,
+                Some(self.wraps & 1),
+            )?;
+            self.wraps >>= 1;
         } else {
             self.row += 1;
         }
         Ok(())
     }
-    fn newline(&mut self) -> th::Result<()> {
-        if let Some((id, _)) = self.line.take() {
-            self.writer.end_line(self.at, id, 1)?;
-            self.next_row()?;
-        }
-        Ok(())
-    }
+
     fn write(
         &mut self,
         speaker: &'static str,
@@ -166,65 +176,45 @@ impl Archive {
         now: u64,
     ) -> th::Result<()> {
         self.at = self.at.max(now);
-        self.screens.as_mut().unwrap().recorder().begin_change();
-        let mut prefix = String::new();
         if self.speaker != speaker || !chunk {
-            self.newline()?;
+            if self.col != 0 {
+                self.next_row(false)?;
+            }
             self.speaker = speaker;
-            prefix = format!("{speaker}> ");
+            self.write_text(&format!("{speaker}> "))?;
         }
-        let mut glyphs: Vec<Glyph> = Vec::new();
-        for c in prefix.chars().chain(text.chars()) {
-            if c == '\n' {
-                self.insert(&mut glyphs)?;
-                self.newline()?;
-                continue;
-            }
-            let c = if c == '\t' { ' ' } else { c };
-            let Some(width) = c.width() else {
-                continue;
-            };
-            let mut buf = [0u8; 4];
-            let bytes = c.encode_utf8(&mut buf).as_bytes();
-            if width == 0 {
-                if let Some(prev) = glyphs.last_mut().filter(|g| g.text.len() < 24) {
-                    prev.text.extend_from_slice(bytes);
-                }
-                continue;
-            }
-            glyphs.push(Glyph {
-                text: bytes.to_vec(),
-                width: width as u8,
-                style: Style::default(),
-            });
-            if glyphs.len() >= 2048 {
-                self.insert(&mut glyphs)?;
-            }
-        }
-        if !glyphs.is_empty() {
-            self.insert(&mut glyphs)?;
-        }
+        self.write_text(text)?;
         let screens = self.screens.as_mut().unwrap();
         screens
             .recorder()
             .cursor(self.at, self.row, self.col.min(COLS - 1))?;
-        screens.recorder().try_end_change()?;
-        screens.flush()?;
-        self.writer.commit()
+        screens.flush()
     }
-    fn insert(&mut self, glyphs: &mut Vec<Glyph>) -> th::Result<()> {
-        let (id, pos) = match self.line {
-            Some(line) => line,
-            None => (self.writer.begin_line(self.at, SOURCE_PTY)?, 0),
-        };
-        for g in glyphs.iter() {
-            let width = u16::from(g.width);
-            if self.col + width > COLS {
-                self.next_row()?;
+
+    fn write_text(&mut self, text: &str) -> th::Result<()> {
+        let mut chars = text.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\n' {
+                self.next_row(false)?;
+                continue;
+            }
+            let c = if c == '\t' { ' ' } else { c };
+            let Some(width @ 1..=2) = c.width() else {
+                continue;
+            };
+            if usize::from(self.col) + width > usize::from(COLS) {
+                self.next_row(true)?;
+            }
+            let mut bytes = [0; 28];
+            let mut n = c.encode_utf8(&mut bytes).len();
+            while let Some(c) = chars.next_if(|c| c.width() == Some(0)) {
+                if n < 24 {
+                    n += c.encode_utf8(&mut bytes[n..]).len();
+                }
             }
             let pair = [
                 CellIn {
-                    text: &g.text,
+                    text: &bytes[..n],
                     attr: if width == 2 { 2 << 12 } else { 0 },
                     ..Default::default()
                 },
@@ -234,34 +224,22 @@ impl Archive {
                 self.at,
                 self.row,
                 self.col,
-                &pair[..width as usize],
+                &pair[..width],
             )?;
-            self.col += width;
+            self.col += width as u16;
         }
-        let refs: Vec<_> = glyphs.iter().map(Glyph::as_ref).collect();
-        if !refs.is_empty() {
-            self.writer
-                .edit_line(self.at, id, pos, 0, &refs, self.theme, NO_CURSOR)?;
-            self.writer.keep_line(id)?;
-        }
-        self.line = Some((id, pos + refs.len() as u64));
-        glyphs.clear();
         Ok(())
     }
 }
 
 impl Drop for Archive {
     fn drop(&mut self) {
-        if let Some((id, _)) = self.line.take() {
-            let _ = self.writer.end_line(self.at, id, 1);
-        }
         if let Some(screen) = self.screens.take() {
             let _ = screen.finish(self.at);
         }
         let _ = self
             .writer
-            .commit()
-            .and_then(|_| self.writer.end_span(self.at))
+            .end_span(self.at)
             .and_then(|_| self.writer.end_run(self.at, 1, 0));
     }
 }
@@ -315,5 +293,52 @@ mod tests {
         assert!(text.contains("You> hello [secret:KEY]"), "{text:?}");
         assert!(text.contains("Agent> hi你好"), "{text:?}");
         assert!(!text.contains("private-credential") && !text.contains("internal"));
+    }
+
+    #[test]
+    fn streamed_text_has_one_recording_and_constant_run_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("123456abcdef");
+        let index = base.with_extension("thst");
+        let file = base.with_extension("th5");
+        let mut archive = Archive::open(&base, 1_000_000_000).unwrap();
+        let start_size = fs::metadata(&index).unwrap().len();
+        for i in 0..6203 {
+            let text = format!("{i:04} sample text\n");
+            archive
+                .write("Agent", &text, true, 1_000_000_000 + i * 10_000_000)
+                .unwrap();
+        }
+        assert_eq!(fs::metadata(&index).unwrap().len(), start_size);
+        let mut running = Some(archive);
+        for closed in [false, true] {
+            if closed {
+                // End the run without creating another transcript.
+                drop(running.take());
+            }
+            let reader =
+                th::reader::Reader::open(FileStorage::new(fs::File::open(&index).unwrap()))
+                    .unwrap();
+            assert_eq!(reader.line_range().unwrap(), None);
+            let mut rec = th::rec::file::Recording::open(&file).unwrap();
+            let end = rec.end_ns().unwrap();
+            let (window, _) = reader.run_window(1, Some(end)).unwrap();
+            assert!(window.end_ns >= 63_000_000_000);
+            for (at, expected) in [
+                (end, "6202 sample text"),
+                (window.start_ns, "0000 sample text"),
+            ] {
+                let frame = rec.seek(at, None).unwrap();
+                let text: String = (0..3000)
+                    .filter_map(|i| rec.text(frame.screens[0].cell(i)[0]))
+                    .map(|v| std::str::from_utf8(v).unwrap())
+                    .collect();
+                assert!(text.contains(expected), "missing {expected}");
+            }
+            if closed {
+                break;
+            }
+        }
+        assert!(fs::metadata(index).unwrap().len() < 4096);
     }
 }
