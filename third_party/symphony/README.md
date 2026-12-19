@@ -1,9 +1,13 @@
 # OpenAI Symphony
 
-The user supplied the [OpenAI Symphony](https://github.com/openai/symphony/tree/be10a1b79df723d6d7612b5651c8522704dafb2e) archive.
-This directory preserves its specification, workflow, skill prompts, Elixir agent instructions, license and notice unchanged.
-The skills refer to upstream tools and release procedures. They are reference material.
+The upstream source is [OpenAI Symphony at be10a1b7](https://github.com/openai/symphony/tree/be10a1b79df723d6d7612b5651c8522704dafb2e).
+Copyright 2025 OpenAI. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-Backmux adapts the workflow in the repository root. The adaptation uses local issues,
-linked worktrees and ACP agents. It replaces publishing and merging with a review handoff.
-See [Todo](../../docs/todo.md) for the supported settings.
+The specification, workflow, Elixir agent instructions and runner, seven skill
+documents and land watcher are unchanged copies from the supplied archive.
+
+[The generator](../../scripts/symphony_prompts.py) derives the Backmux workflow
+and continuation prompt. [The embedded Monty script](../../scripts/symphony_skills.py)
+adapts the skills at runtime. Backmux uses local issues, linked worktrees and
+ACP agents. It leaves publishing and merging to the user.
+See [Todo](../../docs/todo.md) for the supported settings and update procedure.
