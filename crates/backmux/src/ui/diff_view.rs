@@ -142,10 +142,10 @@ pub fn render_diff_panel(frame: &mut Frame<'_>, area: Rect, panel: &DiffPanel, d
     // Reserve a gutter so the layout stays stable as the scrollbar appears.
     let content_w = diff.width.saturating_sub(1).max(1);
     panel.set_layout(list, diff, content_w);
-    let review = panel.cache.get(file, panel.view, content_w, panel.wrap(), panel.h_scroll());
+    let review = panel.review(file);
     let total = review.rows.len();
     let need_bar = diff.width >= 2 && total > page;
-    let scroll = panel.scroll().min(total.saturating_sub(page));
+    let scroll = panel.scroll();
 
     frame.render_widget(
         Paragraph::new(title_line(diffs, scroll, page, total, panel, area.width)),
@@ -470,6 +470,41 @@ mod tests {
         (0..height)
             .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_string())
             .collect()
+    }
+
+    fn long_file() -> (DiffPanel, SessionDiffs) {
+        let mut files = SessionDiffs::default();
+        let text = format!("start {} last\n", "y".repeat(48)).repeat(80);
+        files.note(&json!({"content":[{"type":"diff","path":"wide","newText":text}]}));
+        let mut panel = DiffPanel::default();
+        assert!(panel.open(&files));
+        (panel, files)
+    }
+
+    #[test]
+    fn resized_review_scrolls_from_the_first_visible_row() {
+        let (mut panel, files) = long_file();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        render_to_lines(40, 12, &panel, &files);
+        panel.key(key(KeyCode::End), &files);
+        let end = render_to_lines(84, 22, &panel, &files);
+        assert!(end[0].contains("100%"), "{end:?}");
+        panel.key(key(KeyCode::Up), &files);
+        let moved = render_to_lines(84, 22, &panel, &files);
+        assert!(!moved[0].contains("100%"), "{moved:?}");
+    }
+
+    #[test]
+    fn widening_the_review_restores_text_that_now_fits() {
+        let (mut panel, files) = long_file();
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        render_to_lines(40, 12, &panel, &files);
+        panel.key(key(KeyCode::Char('w')), &files);
+        panel.key(key(KeyCode::Right), &files);
+        assert!(panel.h_scroll() > 0);
+        let wide = render_to_lines(84, 12, &panel, &files);
+        assert!(wide.iter().any(|row| row.contains("start ")), "{wide:?}");
+        assert_eq!(panel.h_scroll(), 0);
     }
 
     #[test]

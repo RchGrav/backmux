@@ -174,4 +174,22 @@ expect ui-preview 'No file changes reported'
 expect ui-preview 'Diff · 4 files'
 expect ui-preview 'new_value = 1'
 
+# Resize a wrapped single-file review while scrolled to its end.
+mkdir "$TMP/long"
+cd "$TMP/long"
+"$BM" acp --serve --name long-review -- python3 "$ROOT/tests/fake_acp_v2.py" >/dev/null
+"$BM" detach --name review --size 44 16 -- "$BM" interface -r long-review >/dev/null
+expect review 'idle · controller'
+"$BM" send review 'long review' --enter
+expect review 'long review.'
+"$BM" send review -k C-g
+expect review 'row-000'
+"$BM" send review -k End
+expect review 'row-099'
+"$BM" resize review 90 30
+expect review '100%)'
+"$BM" send review -k Up
+expect review '100 of 101'
+"$BM" send review --mouse scroll-up,20,12
+expect review '97 of 101'
 echo "test_interface_diff: PASS"

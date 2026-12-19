@@ -2,13 +2,13 @@
 //! opens it; while it is open it takes every key, and Esc, Ctrl-G, or Ctrl-C
 //! closes it.
 
-use std::cell::Cell;
+use std::cell::{Cell, Ref};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 
-use super::diff_files::SessionDiffs;
-use super::review::{Cache, View};
+use super::diff_files::{ChangedFile, SessionDiffs};
+use super::review::{Cache, Review, View};
 
 /// Rows or file items scrolled per mouse wheel notch.
 const WHEEL_STEP: usize = 3;
@@ -25,15 +25,15 @@ pub enum Focus {
 
 #[derive(Debug)]
 pub struct DiffPanel {
-    pub(super) cache: Cache,
+    cache: Cache,
     pub(super) view: View,
     open: bool,
     selected: usize,
     focus: Focus,
     /// The first visual diff row shown.
-    scroll: usize,
+    scroll: Cell<usize>,
     /// Horizontal column offset when soft-wrap is off.
-    h_scroll: usize,
+    h_scroll: Cell<usize>,
     /// Whether diff lines soft-wrap to the diff pane width.
     wrap: bool,
     /// Diff rows shown by the last drawing: the page for PgUp and PgDn.
@@ -54,8 +54,8 @@ impl Default for DiffPanel {
             open: false,
             selected: 0,
             focus: Focus::List,
-            scroll: 0,
-            h_scroll: 0,
+            scroll: Cell::new(0),
+            h_scroll: Cell::new(0),
             wrap: true,
             page: Cell::new(0),
             diff_width: Cell::new(0),
@@ -79,15 +79,30 @@ impl DiffPanel {
     }
 
     pub fn scroll(&self) -> usize {
-        self.scroll
+        self.scroll.get()
     }
 
     pub fn h_scroll(&self) -> usize {
-        self.h_scroll
+        self.h_scroll.get()
     }
 
     pub fn wrap(&self) -> bool {
         self.wrap
+    }
+
+    /// Use the same offsets for display and input after a resize, a wrap
+    /// change or an update that shortens the file.
+    pub(super) fn review(&self, file: &ChangedFile) -> Ref<'_, Review> {
+        let render = || self.cache.get(file, self.view, self.diff_width.get(), self.wrap, self.h_scroll());
+        let mut review = render();
+        if self.h_scroll() > review.layout.max_h_scroll {
+            self.h_scroll.set(review.layout.max_h_scroll);
+            drop(review);
+            review = render();
+        }
+        let last = review.layout.total_rows.saturating_sub(self.page.get().max(1));
+        self.scroll.set(self.scroll().min(last));
+        review
     }
 
     /// Records how many diff rows the drawing showed.
@@ -146,11 +161,11 @@ impl DiffPanel {
                 _ => View::Diff,
             };
             self.focus = Focus::Diff;
-            self.scroll = 0;
-            self.h_scroll = 0;
+            self.scroll.set(0);
+            self.h_scroll.set(0);
             return;
         }
-        let layout = self.cache.get(file, self.view, self.diff_width.get(), self.wrap, self.h_scroll).layout.clone();
+        let layout = self.review(file).layout.clone();
         let last = layout.total_rows.saturating_sub(page);
         match key.code {
             KeyCode::Esc => self.close(),
@@ -163,42 +178,39 @@ impl DiffPanel {
             }
             KeyCode::Up | KeyCode::Char('k') if !ctrl => match self.focus {
                 Focus::List => self.select(self.selected.saturating_sub(1)),
-                Focus::Diff => self.scroll = self.scroll.saturating_sub(1),
+                Focus::Diff => self.scroll.set(self.scroll().saturating_sub(1)),
             },
             KeyCode::Down | KeyCode::Char('j') if !ctrl => match self.focus {
                 Focus::List => self.select((self.selected + 1).min(count - 1)),
-                Focus::Diff => self.scroll = (self.scroll + 1).min(last),
+                Focus::Diff => self.scroll.set((self.scroll() + 1).min(last)),
             },
-            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(page),
-            KeyCode::PageDown => self.scroll = (self.scroll + page).min(last),
+            KeyCode::PageUp => self.scroll.set(self.scroll().saturating_sub(page)),
+            KeyCode::PageDown => self.scroll.set((self.scroll() + page).min(last)),
             KeyCode::Char('g') | KeyCode::Home if !ctrl && self.focus == Focus::Diff => {
-                self.scroll = 0;
+                self.scroll.set(0);
             }
             KeyCode::Char('G') | KeyCode::End if !ctrl && self.focus == Focus::Diff => {
-                self.scroll = last;
+                self.scroll.set(last);
             }
             KeyCode::Char('w') if !ctrl => {
                 self.wrap = !self.wrap;
-                self.h_scroll = 0;
-                let next_last = self.cache.get(file, self.view, self.diff_width.get(), self.wrap, self.h_scroll).layout
-                    .total_rows
-                    .saturating_sub(page);
-                self.scroll = self.scroll.min(next_last);
+                self.h_scroll.set(0);
+                drop(self.review(file));
             }
             KeyCode::Left if !ctrl && !self.wrap => {
-                self.h_scroll = self.h_scroll.saturating_sub(H_SCROLL_STEP);
+                self.h_scroll.set(self.h_scroll().saturating_sub(H_SCROLL_STEP));
             }
             KeyCode::Right if !ctrl && !self.wrap => {
-                self.h_scroll = (self.h_scroll + H_SCROLL_STEP).min(layout.max_h_scroll);
+                self.h_scroll.set((self.h_scroll() + H_SCROLL_STEP).min(layout.max_h_scroll));
             }
             KeyCode::Char('n') if !ctrl => {
-                if let Some(row) = layout.hunk_rows.into_iter().find(|&r| r > self.scroll) {
-                    self.scroll = row.min(last);
+                if let Some(row) = layout.hunk_rows.into_iter().find(|&r| r > self.scroll()) {
+                    self.scroll.set(row.min(last));
                 }
             }
             KeyCode::Char('p') if !ctrl => {
-                if let Some(row) = layout.hunk_rows.into_iter().rev().find(|&r| r < self.scroll) {
-                    self.scroll = row;
+                if let Some(row) = layout.hunk_rows.into_iter().rev().find(|&r| r < self.scroll()) {
+                    self.scroll.set(row);
                 }
             }
             _ => {}
@@ -246,13 +258,13 @@ impl DiffPanel {
         if rect_contains(diff_rect, mouse.column, mouse.row) || unrendered {
             let file = &files.files()[self.selected];
             let page = self.page.get().max(1);
-            let last = self.cache.get(file, self.view, self.diff_width.get(), self.wrap, self.h_scroll).layout
+            let last = self.review(file).layout
                 .total_rows
                 .saturating_sub(page);
             if up {
-                self.scroll = self.scroll.saturating_sub(WHEEL_STEP);
+                self.scroll.set(self.scroll().saturating_sub(WHEEL_STEP));
             } else {
-                self.scroll = (self.scroll + WHEEL_STEP).min(last);
+                self.scroll.set((self.scroll() + WHEEL_STEP).min(last));
             }
             return true;
         }
@@ -262,8 +274,8 @@ impl DiffPanel {
     fn select(&mut self, index: usize) {
         if index != self.selected {
             self.selected = index;
-            self.scroll = 0;
-            self.h_scroll = 0;
+            self.scroll.set(0);
+            self.h_scroll.set(0);
         }
     }
 }
