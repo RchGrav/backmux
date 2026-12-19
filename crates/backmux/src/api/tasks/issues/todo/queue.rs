@@ -176,7 +176,7 @@ impl Journal {
         let issue = self.summary(id)?;
         let rev = issue["revision"].as_i64().unwrap();
         let last = self.last(id, rev)?;
-        let workspace = workspace::location(ctx.path, ctx.project, id, rev, flow);
+        let workspace = workspace::location(ctx.path, ctx.project, id, flow);
         let role = String::from("implementation");
 
         let mut plan = json!({"cwd":workspace});

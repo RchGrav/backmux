@@ -203,7 +203,7 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
     } else if d["queued"] == true {
         out.push(format!("Queued #{} for another attempt.", d["id"]))
     } else if let Some(id) = d["supervisor"].as_str() {
-        out.push(format!("Supervisor {id}   ·   {} attempts   ·   {} for review   ·   {} failed   ·   {} stopped",d["attempts"],d["handoff"],d["failed"],d["stopped"]));
+        out.push(format!("Supervisor {id}   ·   {} attempts   ·   {} handed off   ·   {} failed   ·   {} stopped   ·   {} blocked   ·   {} at limit",d["attempts"],d["handoff"],d["failed"],d["stopped"],d["blocked"],d["limit"]));
         out.push("Run backmux todo runs to inspect results.".into());
     } else {
         out = issues::lines(result);

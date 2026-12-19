@@ -17,8 +17,11 @@ impl Journal {
             .map_or_else(|| item["events"][0]["note"].clone(), |d| json!(d));
         issue["identifier"] = json!(format!("BM-{id}"));
         issue["labels"] = json!(self.labels(id)?);
-        issue["dispatchable"] =
-            json!(self.ticket(id)? && (issue["state"] != "Todo" || !self.blocked(id)?));
+        issue["dispatchable"] = json!(workflow::Tracker::default().dispatchable(
+            self,
+            id,
+            issue["state"].as_str().unwrap()
+        )?);
         issue["native_ref"] = json!({"id":id,"revision":issue["revision"]});
         issue["branch_name"] = Value::Null;
         issue["created_at"] = json!(self.db.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ',time_ms/1000.0,'unixepoch') FROM issue_events WHERE issue=? ORDER BY seq LIMIT 1",[id],|r|r.get::<_,String>(0)).map_err(failure)?);

@@ -276,7 +276,15 @@ impl Journal {
             let id = row.map_err(failure)?;
             let mut item = self.summary(id)?;
             let last = self.last(id, item["revision"].as_i64().unwrap())?;
-            let blocked = self.blocked(id)?;
+            let blocked = if self.ticket(id)? {
+                !workflow::Tracker::default().dispatchable(
+                    self,
+                    id,
+                    item["state"].as_str().unwrap(),
+                )?
+            } else {
+                self.blocked(id)?
+            };
             let next = match item["state"].as_str().unwrap() {
                 "Backlog" => "backlog",
                 "Human Review" => "review",
@@ -291,7 +299,7 @@ impl Journal {
                 "verified" => "resolve",
                 "deferred" => "deferred",
                 "approved" | "in-progress" if blocked => "blocked",
-                "approved" => "ready",
+                "approved" => "manual",
                 "in-progress" if last["due_ms"] == 0 => "queued",
                 "in-progress" => last["status"].as_str().unwrap_or("manual"),
                 "investigated" | "revision-requested" => "propose",

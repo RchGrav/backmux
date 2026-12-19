@@ -36,6 +36,7 @@ impl Live {
         self.before(c, wake)
     }
     fn before(&mut self, c: &Context, wake: &Notification) -> Result<()> {
+        self.prepared = true;
         self.check(c)?;
         if let Some(script) = self.jobs.spec.before_run.clone() {
             return self.job(c, wake, "before_run", script);

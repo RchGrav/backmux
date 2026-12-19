@@ -23,6 +23,7 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
     let mut started = false;
     let mut tick = Instant::now() + Duration::from_millis(flow.interval_ms);
     let mut load_error = None;
+    let mut sweep = true;
     loop {
         wake.drain();
         let reconcile = Instant::now() >= tick;
@@ -93,10 +94,12 @@ pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
                 }
             };
             if live.settle(c, &wake, result, stop)? {
+                sweep = true;
                 active.swap_remove(i);
             }
         }
-        if load_error.is_none() {
+        if load_error.is_none() && (sweep || reconcile || active.is_empty()) {
+            sweep = false;
             if let Err(e) = cleanup::sweep(c, cfg, &flow) {
                 eprintln!("backmux todo cleanup · {}", e.body["error"]["message"]);
             }

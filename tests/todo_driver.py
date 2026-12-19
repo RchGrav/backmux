@@ -19,6 +19,15 @@ def advance(binary, prompt):
     data = call("show")
     state = data["issue"]["state"]
     live = [c for c in data["comments"] if c["workpad"] and not c["resolved"]]
+    if prompt.startswith("resume-test"):
+        if state == "Todo":
+            move("In Progress")
+            return "Resuming later."
+        if not Path("progress").exists():
+            Path("progress").touch()
+            return "Additional work."
+        move("Human Review")
+        return "Finished."
     if state == "Merging":
         assert data["attachments"] and len(live) == 1
         move("Done")

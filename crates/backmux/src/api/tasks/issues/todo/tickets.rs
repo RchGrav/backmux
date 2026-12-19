@@ -38,7 +38,7 @@ fn workpad(text: &str) -> bool {
 }
 
 impl Journal {
-    pub(super) fn ticket(&self, id: i64) -> Result<bool> {
+    pub(in crate::api::tasks::issues) fn ticket(&self, id: i64) -> Result<bool> {
         self.db
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM todo_tickets WHERE issue=?)",

@@ -156,7 +156,8 @@ last valid settings and set `supervisor.workflow_error`.
   supervisors. Restart stops any recorded orphan executions, marks attempts
   interrupted and reconciles active tickets with the tracker.
 - `hooks.after_create` runs once at creation. `before_run` runs before ACP
-  starts. Failure prevents launch. `after_run` and `before_remove` are best
+  starts. Failure prevents launch. A retry moves a partially initialized
+  worktree aside and starts fresh. `after_run` and `before_remove` are best
   effort. Each hook runs as a Backmux job in the checkout. Default
   `hooks.timeout_ms` is 60000.
 - The supervisor checks terminal workspaces at startup and during operation.

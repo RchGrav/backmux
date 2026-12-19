@@ -160,9 +160,9 @@ pub(super) fn sweep(c: &Context, cfg: &Config, flow: &workflow::Flow) -> Result<
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(failure)?
     };
-    for (path, id, rev, identity, state) in paths {
+    for (path, id, _rev, identity, state) in paths {
         if !flow.tracker.terminal(&state)
-            || path != workspace::location(c.path, c.project, id, rev, flow)
+            || path != workspace::location(c.path, c.project, id, flow)
         {
             continue;
         }

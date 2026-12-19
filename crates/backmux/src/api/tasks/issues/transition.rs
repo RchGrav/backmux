@@ -77,7 +77,11 @@ impl Journal {
         let item = self.summary(id)?;
         let state = item["state"].as_str().unwrap();
         let revision = item["revision"].as_i64().unwrap();
-        if state.starts_with(char::is_uppercase)
+        if self
+            .db
+            .table_exists(None, "todo_tickets")
+            .map_err(failure)?
+            && self.ticket(id)?
             && !matches!(
                 action,
                 "labels" | "priority" | "assign" | "block" | "unblock"

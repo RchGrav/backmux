@@ -105,7 +105,6 @@ impl Live {
             self.claim.id,
             self.claim.revision,
         )?;
-        self.prepared = true;
         self.check(c)?;
         self.setup(c, wake, created)
     }

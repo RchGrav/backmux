@@ -171,7 +171,7 @@ def test():
     os.mkfifo(fifo)
     with os.fdopen(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), "rb") as marker:
         proc = subprocess.Popen([binary, "api", "todo.run", json.dumps(dict(
-            all=True, command=fake + ["--log", str(fifo)], watch=True, jobs=1, hooks=True))],
+            command=fake + ["--log", str(fifo)], jobs=1))],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             assert select.select([marker], [], [], 10)[0], "watch did not start a turn"
@@ -414,15 +414,43 @@ slow reconciliation""")
 
 def continuation_retry():
     iid = ticket("Continue in a new session")
-    Path("WORKFLOW.md").write_text("---\nagent:\n  max_turns: 1\n  max_attempts: 2\n---\ncontinue-test")
-    result = api("todo.run", id=iid, command=fake)
-    assert result["attempts"] == 2 and result["limit"] == 1
-    first, second = api("todo.runs", id=iid)["runs"]
-    assert first["status"] == "continuation"
-    assert second["started_ms"] - first["finished_ms"] >= 990
-    assert second["workspace"] == first["workspace"]
-    assert second["execution"] != first["execution"]
-    print("Normal continuation restarted after one second in the same checkout")
+    Path("WORKFLOW.md").write_text(
+        "---\nagent: {max_turns: 1}\n---\nresume-test {{ issue.state }} {{ attempt }}")
+    result = api("todo.run", id=iid, command=driver)
+    assert result["attempts"] == 3 and result["handoff"] == 1
+    runs = api("todo.runs", id=iid)["runs"]
+    assert [r["prompt"].strip() for r in runs] == [
+        "resume-test Todo", "resume-test In Progress 1", "resume-test In Progress 1"]
+    for first, second in zip(runs, runs[1:]):
+        assert first["status"] == "continuation"
+        assert second["started_ms"] - first["finished_ms"] >= 990
+        assert second["workspace"] == first["workspace"]
+        assert second["execution"] != first["execution"]
+    print("Normal continuations reset attempt to 1 and refresh the prompt without a session cap")
+
+
+def failed_creation():
+    issue = ticket("Retry checkout initialization")
+    Path("WORKFLOW.md").write_text("""---
+agent: {max_retry_backoff_ms: 100}
+hooks:
+  after_create: |
+    if [ ! -f ../retried ]; then
+      touch ../retried
+      echo evidence > partial
+      exit 4
+    fi
+    test ! -e partial
+---
+Check {{ issue.identifier }}""")
+    result = api("todo.run", id=issue, command=driver, max_attempts=2)
+    assert result["attempts"] == 2 and result["handoff"] == 1, result
+    first, second = api("todo.runs", id=issue)["runs"]
+    assert first["execution"] is None and second["execution"]
+    assert [r["steps"][0]["status"] for r in (first, second)] == ["failed", "ok"]
+    retained, = [r for r in api("todo.status")["workspaces"] if r["status"] == "retained"]
+    assert (Path(retained["path"]) / "partial").read_text() == "evidence\n"
+    print("Failed after_create preserves evidence and retries in a fresh worktree")
 
 
 def recovery():
@@ -451,7 +479,7 @@ with tempfile.TemporaryDirectory(prefix="bm-todo-") as home:
     os.environ.update(HOME=home, BACKMUX_ACTOR_HOME=home, XDG_STATE_HOME=home + "/.local/state",
                       XDG_CONFIG_HOME=home + "/.config", BACKMUX_TEST_HELP_READER="person")
     for case in [test, reload_and_reconcile, hooks_and_retry, recovery, conformance, cleanup,
-                 terminal_reconcile, continuation_retry, agent_reports]:
+                 terminal_reconcile, continuation_retry, failed_creation, agent_reports]:
         project = Path(home) / case.__name__
         project.mkdir()
         os.chdir(project)

@@ -88,7 +88,7 @@ fn directory(base: &File, name: &str) -> io::Result<File> {
     Ok(openat(base, name, DIRECTORY, Mode::empty())?.into())
 }
 
-// A retry or independent reviewer may reuse byte-identical files only.
+// A retry may reuse byte-identical files only.
 fn write_once(dir: &File, name: &str, value: &str) -> io::Result<()> {
     let flags = OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     match openat(
@@ -179,7 +179,7 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
         return Err(invalid("Recover the interrupted run first."));
     }
     drop(j);
-    let workspace = workspace::location(path, &project, id, rev, &flow);
+    let workspace = workspace::location(path, &project, id, &flow);
     let plan = plan(r, x)?;
     if flow.hooks.after_create.is_some() && (!r.config.allows("run") || !r.config.allows("stop")) {
         return Err(invalid("This host does not allow workflow jobs."));
