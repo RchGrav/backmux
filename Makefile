@@ -295,13 +295,16 @@ test: backmux-test backmux-shim viewer-demo $(THST_TEXT) $(STREAM_PROBE)
 	@$(CARGO_ENV) $(CARGO) test --locked -p backmux-app -p backmux
 	@BACKMUX_TEST_BIN="$(CURDIR)/backmux-test" experiments/terminal-history/run.sh --capture --strict
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_backmux.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_screen_control.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_run_latency.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_crt.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_export_options.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_fx.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_fx_zones.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_weather.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_last_alt.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_console_capture.sh
+	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_screenshot_files.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_scroll_selection.sh
 	@BACKMUX_TEST_BIN=./backmux-test bash tests/test_scroll_selection.sh on
 	@BACKMUX_SHIM_BIN=./backmux-shim BACKMUX_TEST_BIN=./backmux-test bash tests/test_events_step2.sh

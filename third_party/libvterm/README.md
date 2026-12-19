@@ -12,6 +12,10 @@ replace these files from a new release tarball and rerun `make check`.
 
 ## Local patches
 
+- The optional `before_alt_exit` callback runs before the alternate screen
+  switches to the primary buffer. Backmux saves the outgoing frame there.
+  Mode 47 switches buffers without clearing the alternate grid.
+
 - Primary screen reflow in `src/screen.c` and `src/reflow.inc` retains
   rows displaced by resizing and keeps wide glyphs together. The alternate
   screen uses the fixed grid. `src/state.c` and `src/vterm_internal.h`

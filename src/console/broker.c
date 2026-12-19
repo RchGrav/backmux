@@ -1,5 +1,6 @@
 #include "backmux/config.h"
 #include "backmux/types.h"
+#include "backmux/app.h"
 #include "backmux/console.h"
 #include "backmux/core.h"
 #include "backmux/store.h"
@@ -101,7 +102,7 @@ struct broker {
     } msgs[BROKER_MAX_MSGS];
     int64_t sent_ms[BROKER_MSG_RATE];
     int sent_idx;
-    uint32_t msg_count; /* feeds each message's id */
+    struct bm_terminal_history *msg_history;
     int64_t sender_due; /* the oldest message waits on its sender's record until then (0: it does not) */
     struct backmux_event_watch sender_watch; /* armed while it waits: a record write wakes the loop */
     int sender_fd;
@@ -142,6 +143,7 @@ static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     if (b->ep.in_fd >= 0) close(b->ep.in_fd);
     if (b->ep.out_fd >= 0 && b->ep.out_fd != b->ep.in_fd) close(b->ep.out_fd);
     if (b->ep.err_fd >= 0) close(b->ep.err_fd);
+    bm_terminal_history_free(b->msg_history);
     free(b->inq);
     if (b->logfd >= 0) close(b->logfd);
     if (b->output_index >= 0) close(b->output_index);
@@ -967,23 +969,6 @@ static void handle_msg(struct broker *b, struct control_client *c, const char *a
     c->phase = CTL_MSG;
 }
 
-/* A short id per delivered message: the first 6 hex digits of a hash of the
- * process, the time, a counter, and the text (unique within one process's log). */
-static void make_msg_id(struct broker *b, const struct pending_msg *m, char out[7]) {
-    struct sha256_ctx h;
-    unsigned char d[32];
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    uint32_t n = ++b->msg_count;
-    backmux_sha256_init(&h);
-    if (b->run_id) backmux_sha256_update(&h, b->run_id, strlen(b->run_id));
-    backmux_sha256_update(&h, &ts, sizeof(ts));
-    backmux_sha256_update(&h, &n, sizeof(n));
-    backmux_sha256_update(&h, m->text, m->len);
-    backmux_sha256_final(&h, d);
-    snprintf(out, 7, "%02x%02x%02x", d[0], d[1], d[2]);
-}
-
 /* A root broker serving a process in a user's store (sudo from that user's
  * home) gives the files it creates beside the log the log's owner, so the
  * user can still read them (backmux screenshot, backmux msg --received). */
@@ -996,22 +981,26 @@ static void own_like_log(const struct broker *b, int fd) {
 /* <id>.msgs beside <id>.log: one line per delivered message, "ID UNIXTIME
  * FROMCALL SENDER HEXTEXT" - the process's message history (backmux msg
  * --received). FROMCALL is 1 when the sender is a process. */
-static void record_received(const struct broker *b, const char *id, bool from_call, const char *label,
-                            const char *text, size_t len) {
+static int record_received(struct broker *b, const struct pending_msg *m, const char *from, char id[7]) {
     size_t ll = b->log_path ? strlen(b->log_path) : 0;
-    if (ll < 5 || strcmp(b->log_path + ll - 4, ".log") != 0) return;
+    if (ll < 5 || strcmp(b->log_path + ll - 4, ".log") != 0) return EINVAL;
     char path[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(path, sizeof(path), "%.*s.msgs", (int)(ll - 4), b->log_path) != 0) return;
-    size_t o = 0;
-    char *line = backmux_broker_format_msg_line(b->secret_masker, id, from_call, label, text, len, &o);
-    if (!line) return;
-    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (backmux_checked_snprintf(path, sizeof(path), "%.*s.msgs", (int)(ll - 4), b->log_path) != 0) return ENAMETOOLONG;
+    size_t len = 0;
+    char *line = backmux_broker_format_msg_line(b->secret_masker, "000000", from != NULL, from, m->text, m->len, &len);
+    if (!line) return EIO;
+    int fd = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    int err = errno;
     if (fd >= 0) {
         own_like_log(b, fd);
-        (void)backmux_write_all(fd, line, o); /* one O_APPEND write per message */
-        close(fd);
+        err = bm_terminal_message_append(&b->msg_history, fd, line, len);
+        if (!err) {
+            memcpy(id, line, 6);
+            id[6] = '\0';
+        }
     }
     free(line);
+    return err;
 }
 
 /* A queued message has been handed over: its sender's backmux msg returns, and
@@ -1026,31 +1015,31 @@ static void msg_done(struct pending_msg *m, const char *id, const char *kind) {
 
 static void deliver_msg(struct broker *b, struct pending_msg *m, const char *from, const char *sender_id) {
     char id[7], header[600];
-    make_msg_id(b, m, id);
-    if (b->chat) {
-        record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
-        chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
-        msg_done(m, id, "delivered");
-        return;
+    bool inbox = !b->chat && m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target);
+    size_t hl = 0;
+    char *full = NULL;
+    int err = 0;
+    if (!b->chat && !inbox) {
+        backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
+        hl = strlen(header);
+        full = malloc(hl + m->len + 1);
+        if (!full) err = ENOMEM;
     }
-    if (m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target)) {
-        record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
-        msg_done(m, id, "inbox");
-        return;
-    }
-    backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
-    size_t hl = strlen(header);
-    char *full = malloc(hl + m->len + 1);
-    if (!full) {
-        /* not typed: say so and free the slot, rather than retry it forever */
+    if (!err) err = record_received(b, m, from, id);
+    if (err) {
         struct control_client *w = m->waiter;
         if (w && w->fd >= 0 && w->gen == m->waiter_gen && w->phase == CTL_MSG)
-            control_replyf(w, "error out of memory\n");
+            control_replyf(w, "error cannot record message: %s\n", strerror(err));
+        free(full);
         free(m->text);
         memset(m, 0, sizeof(*m));
         return;
     }
-    record_received(b, id, from != NULL, from ? from : "", m->text, m->len);
+    if (b->chat || inbox) {
+        if (b->chat) chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
+        msg_done(m, id, inbox ? "inbox" : "delivered");
+        return;
+    }
     memcpy(full, header, hl);
     memcpy(full + hl, m->text, m->len);
     size_t flen = hl + m->len;
@@ -1211,22 +1200,8 @@ static void deliver_initial_input(struct broker *b, int64_t now) {
 
 /* ---- the last full-screen frame -------------------------------------------- */
 
-/* Full-screen programs (vim, less, htop) draw on the alternate screen and
- * switch back when they exit, which leaves the normal screen showing nothing
- * of what they displayed. Before the switch-back takes effect, keep that
- * frame: feed up to the leave sequence, snapshot, feed the rest. Best effort
- * (a leave sequence split across reads is fed whole). */
-static const char *find_alt_leave(const char *buf, size_t n) {
-    static const char *const seqs[] = {"\033[?1049l", "\033[?1047l", "\033[?47l"};
-    const char *first = NULL;
-    for (size_t i = 0; i < sizeof(seqs) / sizeof(seqs[0]); i++) {
-        const char *hit = memmem(buf, n, seqs[i], strlen(seqs[i]));
-        if (hit && (!first || hit < first)) first = hit;
-    }
-    return first;
-}
-
-static void keep_alt_frame(struct broker *b) {
+static void keep_alt_frame(void *context) {
+    struct broker *b = context;
     struct backmux_snapshot snap;
     unsigned char *blob = NULL;
     size_t len = 0;
@@ -1237,40 +1212,23 @@ static void keep_alt_frame(struct broker *b) {
     b->last_alt_len = len;
 }
 
-static void feed_screen_raw(struct broker *b, const char *buf, size_t n);
-
 /* A program on pipes writes bare "\n": a PTY would have turned it into
  * "\r\n" (onlcr), so the headless screen gets the same - its lines then read
  * as they do on a terminal, and screenshot and wait work for it too. */
 static void feed_screen(void *context, const char *buf, size_t n) {
     struct broker *b = context;
     if (b->ep.pty) {
-        feed_screen_raw(b, buf, n);
+        backmux_screen_feed(b->screen, buf, n);
         return;
     }
     size_t from = 0;
     for (size_t i = 0; i < n; i++) {
         if (buf[i] != '\n') continue;
-        if (i > from) feed_screen_raw(b, buf + from, i - from);
-        feed_screen_raw(b, "\r\n", 2);
+        if (i > from) backmux_screen_feed(b->screen, buf + from, i - from);
+        backmux_screen_feed(b->screen, "\r\n", 2);
         from = i + 1;
     }
-    if (from < n) feed_screen_raw(b, buf + from, n - from);
-}
-
-static void feed_screen_raw(struct broker *b, const char *buf, size_t n) {
-    struct backmux_screen_modes modes;
-    backmux_screen_modes(b->screen, &modes);
-    const char *leave = modes.alt_screen ? find_alt_leave(buf, n) : NULL;
-    if (!leave) {
-        backmux_screen_feed(b->screen, buf, n);
-        return;
-    }
-    size_t head = (size_t)(leave - buf);
-    backmux_screen_feed(b->screen, buf, head);
-    backmux_screen_modes(b->screen, &modes);
-    if (modes.alt_screen) keep_alt_frame(b);
-    backmux_screen_feed(b->screen, buf + head, n - head);
+    if (from < n) backmux_screen_feed(b->screen, buf + from, n - from);
 }
 
 /* ---- the final frame ----------------------------------------------------- */
@@ -1408,7 +1366,7 @@ static void broker_serve(struct broker *b) {
     /* The program's exit wakes the loop (a pidfd, or a kqueue on macOS), armed before the first look. */
     struct backmux_event_watch ew;
     backmux_event_watch_init(&ew);
-    bool exit_watched = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target);
+    bool capacity_waiters = false, exit_watched = b->target > 0 && backmux_event_watch_add_pid(&ew, b->target);
     while (1) {
         if (!b->target_done) reap_target(b, false);
 
@@ -1449,6 +1407,11 @@ static void broker_serve(struct broker *b) {
         if (b->initial_input && timeout > 50) timeout = 50;
         for (int i = 0; i < BROKER_MAX_CONTROL; i++) {
             ctl_idx[i] = -1;
+            /* One change wakes every client waiting for a free slot. */
+            if (capacity_waiters && ctl[i].fd < 0) {
+                (void)utimensat(AT_FDCWD, b->sock_path, NULL, AT_SYMLINK_NOFOLLOW);
+                capacity_waiters = false;
+            }
             if (ctl[i].fd < 0) continue;
             ctl_idx[i] = (int)nfds;
             pfds[nfds++] = (struct pollfd){.fd = ctl[i].fd, .events = POLLIN};
@@ -1523,6 +1486,10 @@ static void broker_serve(struct broker *b) {
             int next = fifo ? backmux_fifo_accept(b->listener, b->sock_path, &kind, &output, &fifo_uid, &fifo_pid)
                             : accept(b->listener, NULL, NULL);
             if (!fifo) output = next;
+#ifdef __APPLE__
+            /* A full Unix accept queue can refuse a connect on macOS. */
+            if (!fifo && next >= 0) capacity_waiters = true;
+#endif
             if (next >= 0 && fifo && !uid_allowed(b, fifo_uid)) {
                 (void)!write(output, "D", 1);
                 close(output);
@@ -1551,17 +1518,8 @@ static void broker_serve(struct broker *b) {
                 } else if (!fifo && (set_fd_nonblocking(next) != 0 || !authorize_client(b, next))) {
                     close(next);
                 } else if (slot < 0) {
-                    /* Full: say so in protocol, so the client knows nothing
-                     * was done and can retry, instead of seeing a bare reset. */
-                    static const char busy[] = "error busy\n";
-                    unsigned char frame[4 + sizeof(busy) - 1];
-                    console_store_be32(frame, (uint32_t)(sizeof(busy) - 1));
-                    memcpy(frame + 4, busy, sizeof(busy) - 1);
-                    if (fifo) {
-                        (void)!write(output, "B", 1);
-                        close(output);
-                    } else (void)!write(next, frame, sizeof(frame));
-                    close(next);
+                    capacity_waiters = true;
+                    backmux_control_busy(next, output);
                 } else {
                     /* Every connection starts undecided; its first bytes
                      * route it to control or attach (polled next pass). */
@@ -1781,6 +1739,7 @@ void backmux_run_console_broker(int parent_pipe,
     if (!b.screen) {
         broker_fail_errno(&b, ENOMEM);
     }
+    backmux_screen_before_alt_exit(b.screen, keep_alt_frame, &b);
     if (options && options->start_row > 0) {
         /* Inline: the model's cursor starts where the person's is, so the
          * model and their terminal scroll together and a repaint paints

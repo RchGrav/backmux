@@ -102,6 +102,22 @@ bool backmux_event_watch_add_file(struct backmux_event_watch *w, int fd, const c
 #endif
 }
 
+/* A broker changes the endpoint timestamps when a slot opens. Watch
+ * metadata only. Opening and closing a FIFO writer must not wake itself. */
+bool backmux_event_watch_add_endpoint(struct backmux_event_watch *w, const char *path) {
+    if (!w || !path || !path[0]) return false;
+#ifdef __linux__
+    int fd = ensure_watch_fd(w);
+    if (fd < 0 || inotify_add_watch(fd, path, IN_ATTRIB | IN_DELETE_SELF | IN_MOVE_SELF) < 0) return false;
+    w->watching_path = true;
+    return true;
+#elif defined(__APPLE__)
+    return add_vnode_watch(w, -1, path, NOTE_ATTRIB | NOTE_RENAME | NOTE_DELETE);
+#else
+    return false;
+#endif
+}
+
 bool backmux_event_watch_add_dir(struct backmux_event_watch *w, const char *dir_path) {
     if (!w || !dir_path || !dir_path[0]) return false;
 #ifdef __linux__

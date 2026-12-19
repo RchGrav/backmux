@@ -137,8 +137,9 @@ To set a fixed home directory, use backmux manager set <target> home=<dir>.
 Use backmux manager unset <target> home to take the home directory from
 the selected pane at the next launch. CLI launch and relaunch accept a
 source pane or process. Without a source pane, they use the caller's home
-directory. launch starts in the caller's current directory. relaunch starts
-in the directory that recall uses and ignores multi.
+directory. launch uses the caller's current directory unless the record
+pins a working directory. relaunch uses the same directory as recall and
+ignores multi.
 
 HTML includes the compressed recording and a standalone player.
 --views takes all or a comma-separated list of terminal,classic,studio,wide,lcd.

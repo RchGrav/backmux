@@ -396,12 +396,11 @@ fn handle_input_key(
         }
         KeyCode::Enter if ctrl && !alt => {
             if ctx.agent.turn_running() {
-                let extra = (!ctx.input.is_empty()).then(|| ctx.input.submit()).flatten();
-                if extra.is_some() {
-                    if let Some(store) = ctx.store_dir {
-                        let _ = super::history::save_folder_history(store, ctx.cwd, ctx.input.history());
-                    }
-                }
+                let extra = if ctx.input.is_empty() {
+                    None
+                } else {
+                    super::dispatch::submit_prompt(ctx)
+                };
                 if let Some(entries) = ctx.agent.send_queued_now(extra.as_deref()) {
                     print_session(terminal, ctx.history, ctx.last_was_sep, &entries)?;
                 }

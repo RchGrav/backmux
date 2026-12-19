@@ -43,6 +43,8 @@ pub enum MsgState {
     #[default]
     Pending,
     Sending,
+    Acknowledged,
+    Failed,
 }
 
 /// One queued message waiting for an ACP broker to forward as `session/prompt`.
@@ -109,6 +111,8 @@ impl QueuedMsg {
 #[derive(Debug, Default)]
 pub struct QueueSnapshot {
     pub entries: Vec<QueuedMsg>,
+    /// Final outcomes awaiting a durable history append. Never dispatch or withdraw these.
+    pub receipts: Vec<QueuedMsg>,
     pub preserved_bad_lines: Vec<Vec<u8>>,
     pub malformed_count: usize,
     pub total_bytes: usize,
@@ -276,6 +280,9 @@ impl QueueLock {
                 .ok()
                 .and_then(|s| serde_json::from_str::<QueuedMsg>(s.trim()).ok())
             {
+                Some(item) if matches!(item.state, MsgState::Acknowledged | MsgState::Failed) => {
+                    snap.receipts.push(item);
+                }
                 Some(item) => snap.entries.push(item),
                 None => {
                     snap.malformed_count += 1;
@@ -290,7 +297,7 @@ impl QueueLock {
     /// Returns the resulting file's `FileStamp` (`None` when removed).
     pub fn write_snapshot(&self, snap: &QueueSnapshot) -> Result<Option<FileStamp>, QueueError> {
         let parent = self.path.parent().unwrap_or_else(|| Path::new("."));
-        if snap.entries.is_empty() && snap.preserved_bad_lines.is_empty() {
+        if snap.entries.is_empty() && snap.receipts.is_empty() && snap.preserved_bad_lines.is_empty() {
             match fs::remove_file(&self.path) {
                 Ok(()) => {
                     fsync_dir(parent);
@@ -316,7 +323,7 @@ impl QueueLock {
                 .mode(0o600)
                 .open(&tmp)
                 .map_err(|e| QueueError::Io(format!("create {}: {e}", tmp.display())))?;
-            for item in &snap.entries {
+            for item in snap.entries.iter().chain(&snap.receipts) {
                 let s = serde_json::to_string(item).map_err(|e| QueueError::Json(e.to_string()))?;
                 f.write_all(s.as_bytes())
                     .and_then(|_| f.write_all(b"\n"))
@@ -355,6 +362,9 @@ fn enqueue_inner(
         return Ok((snap.entries[i].clone(), i + 1));
     }
     let now = now_ms();
+    if let Some(i) = find_duplicate_key_pos(&snap.receipts, &entry.idempotency_key) {
+        return Err(QueueError::AlreadyDelivered(snap.receipts[i].id.clone()));
+    }
     // Load `.msgs` at most once per offline invocation for dedup, unique ID, and rate check.
     let idx = load_msgs_index(store_dir, broker_id, now / 1000);
     if !entry.idempotency_key.is_empty() {
@@ -366,7 +376,8 @@ fn enqueue_inner(
         return Err(QueueError::Full);
     }
     let req_id = if entry.id.is_empty() { None } else { Some(entry.id.as_str()) };
-    entry.id = resolve_unique_msg_id_with_set(req_id, &snap.entries, &idx.delivered_ids);
+    entry.id = resolve_unique_msg_id_with_set(req_id, &snap, &idx.delivered_ids)
+        .ok_or_else(|| QueueError::Io("no message IDs available".into()))?;
     if entry.idempotency_key.is_empty() {
         entry.idempotency_key = generate_idempotency_key();
     }
@@ -379,6 +390,7 @@ fn enqueue_inner(
         let queued_recent = snap
             .entries
             .iter()
+            .chain(&snap.receipts)
             .filter(|e| now.saturating_sub(e.ts_ms) < BROKER_MSG_WINDOW_MS)
             .count();
         if queued_recent.saturating_add(idx.recent_delivered_count) >= BROKER_MSG_RATE {
@@ -469,7 +481,9 @@ pub fn set_queued_msg_state(
 
 pub(crate) fn published_messages(store: &Path, id: &str) -> Result<Vec<QueuedMsg>, QueueError> {
     let path = queue_path(store, id).map_err(|e| QueueError::Io(e.to_string()))?;
-    Ok(QueueLock::read_published(&path)?.entries)
+    let mut snap = QueueLock::read_published(&path)?;
+    snap.entries.extend(snap.receipts);
+    Ok(snap.entries)
 }
 
 /// Reads all currently queued entries for `broker_id` under a shared `flock`.
@@ -516,8 +530,7 @@ pub fn withdraw_queued_msg(
     Ok((WithdrawOutcome::Withdrawn(removed), remaining))
 }
 
-/// Returns true if `<msg_dir>/<broker_id>.acp.queue` holds any pending/sending
-/// messages or preserved malformed lines (used by `backmux purge`).
+/// Keep the record during purge until queued messages and receipts are saved.
 pub fn has_pending_queued_msgs(store_dir: &Path, broker_id: &str) -> Result<bool, QueueError> {
     let qpath = queue_path(store_dir, broker_id).map_err(|e| QueueError::Io(e.to_string()))?;
     if !qpath.exists() {
@@ -525,7 +538,7 @@ pub fn has_pending_queued_msgs(store_dir: &Path, broker_id: &str) -> Result<bool
     }
     let lock = QueueLock::shared(store_dir, broker_id)?;
     let snap = lock.read_snapshot()?;
-    Ok(!snap.entries.is_empty() || !snap.preserved_bad_lines.is_empty())
+    Ok(!snap.entries.is_empty() || !snap.receipts.is_empty() || !snap.preserved_bad_lines.is_empty())
 }
 
 #[cfg(test)]

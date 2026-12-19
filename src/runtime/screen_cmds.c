@@ -31,6 +31,11 @@ struct screen_target {
     char label[ALIAS_MAX_LEN + 16];
 };
 
+static int changed_console(void) {
+    fputs("backmux: the console changed during the operation\n", stderr);
+    return 11;
+}
+
 static int open_screen_target(const struct backmux_invocation *inv,
                               const struct backmux_store *user_store,
                               const struct backmux_store *system_store,
@@ -47,8 +52,7 @@ static int open_screen_target(const struct backmux_invocation *inv,
     const char *expected = getenv("BACKMUX_MCP_CONSOLE_PID");
     if (expected && t->r.broker_pid != (pid_t)atol(expected)) {
         backmux_free_run_record(&t->r);
-        fputs("backmux: the console changed during the operation\n", stderr);
-        return 11;
+        return changed_console();
     }
     char boot[128];
     t->st = backmux_eval_state(&t->r, backmux_boot_id_or_null(boot));
@@ -72,36 +76,6 @@ static bool state_ended(enum run_state st) {
     return st == STATE_EXITED || st == STATE_STALE || st == STATE_FAILED;
 }
 
-/* One control request, retried while the broker answers "error busy" (it
- * serves a bounded number of clients and turns the rest away without acting,
- * so retrying is safe) or a running process's socket refuses the connection
- * (possibly a full accept queue); backs off for up to 10 s. -1 with errno when the
- * broker cannot be reached; *reply stays "error busy" if it never frees up. */
-static int control_quiet(const struct screen_target *t, const char *req, size_t len, unsigned char **reply, size_t *reply_len) {
-    long delay_ms = 20, waited_ms = 0;
-    for (;;) {
-        if (backmux_console_request(t->r.console_sock, req, len, reply, reply_len) != 0) {
-            /* Connection refusal may indicate a full accept queue. Retry
-             * while the recorded process is running. */
-            if (errno != ECONNREFUSED || t->st != STATE_RUNNING || waited_ms >= 10000) return -1;
-            int saved = errno;
-            struct timespec sl = {.tv_sec = delay_ms / 1000, .tv_nsec = (delay_ms % 1000) * 1000000L};
-            nanosleep(&sl, NULL);
-            waited_ms += delay_ms;
-            delay_ms = delay_ms * 2 > 500 ? 500 : delay_ms * 2;
-            errno = saved;
-            continue;
-        }
-        if (strcmp((const char *)*reply, "error busy\n") != 0 || waited_ms >= 10000) return 0;
-        free(*reply);
-        *reply = NULL;
-        struct timespec sl = {.tv_sec = delay_ms / 1000, .tv_nsec = (delay_ms % 1000) * 1000000L};
-        nanosleep(&sl, NULL);
-        waited_ms += delay_ms;
-        delay_ms = delay_ms * 2 > 500 ? 500 : delay_ms * 2;
-    }
-}
-
 /* The process's state now (t->st is from when the command started). */
 static enum run_state current_state(const struct screen_target *t) {
     struct backmux_run_record cur;
@@ -118,7 +92,8 @@ static enum run_state current_state(const struct screen_target *t) {
 /* Send one control request; *reply is the malloc'd reply. rc 0 when the
  * broker answered, else a nonzero exit status (message printed). */
 static int control(const struct screen_target *t, const char *req, size_t len, unsigned char **reply, size_t *reply_len) {
-    if (control_quiet(t, req, len, reply, reply_len) != 0) {
+    if (backmux_screen_request(&t->target.store, &t->r, req, len, reply, reply_len) != 0) {
+        if (errno == ESTALE) return changed_console();
         if (errno == ENOENT) {
             /* The broker stops listening once no more output can come. */
             enum run_state st = current_state(t);
@@ -156,11 +131,12 @@ static int reply_error(const struct screen_target *t, const unsigned char *reply
  * the last full-screen (alternate) frame the program left instead. */
 static int load_snapshot(const struct screen_target *t, struct backmux_snapshot *snap, bool last_alt) {
     if (!t->r.has_console) return no_screen(t);
-    if (!state_ended(t->st)) {
+    enum run_state observed = t->st;
+    if (!state_ended(observed)) {
         unsigned char *reply = NULL;
         size_t len = 0;
         const char *req = last_alt ? "peek alt=1" : "peek";
-        int got = control_quiet(t, req, strlen(req), &reply, &len);
+        int got = backmux_screen_request(&t->target.store, &t->r, req, strlen(req), &reply, &len);
         int err = errno;
         if (got == 0) {
             int rc = 0;
@@ -178,22 +154,22 @@ static int load_snapshot(const struct screen_target *t, struct backmux_snapshot 
         /* The console has closed: the program ended, or closed its terminal
          * and runs on. Either way its last screen is saved. Anything else is
          * a console we cannot reach: say so, then show what was saved. */
+        if (err == ESTALE) return changed_console();
         if (err != ENOENT)
             fprintf(stderr, "backmux: cannot reach %s's console (%s); showing its last saved screen\n", t->label,
                     strerror(err));
         else {
-            enum run_state st = current_state(t);
-            if (st == STATE_RUNNING)
+            observed = current_state(t);
+            if (observed == STATE_RUNNING)
                 fprintf(stderr, "backmux: note: %s closed its terminal; this is its last screen (the program is still running)\n",
                         t->label);
-            else if (st == STATE_UNKNOWN)
+            else if (observed == STATE_UNKNOWN)
                 fprintf(stderr, "backmux: cannot reach %s's console; its process state is unknown; showing its last saved screen\n",
                         t->label);
         }
     }
-    if (t->st == STATE_EXITED && backmux_await_final_frame(&t->target.store, &t->r, 0, -1) == ESTALE) {
-        fputs("backmux: the console changed during the operation\n", stderr);
-        return 11;
+    if (observed == STATE_EXITED && backmux_await_final_frame(&t->target.store, &t->r, 0, -1) == ESTALE) {
+        return changed_console();
     }
     if (last_alt) {
         if (backmux_saved_frame(&t->target.store, &t->r, true, snap) == 0) return 0;
@@ -607,7 +583,8 @@ static int run_wait(const struct screen_target *t, const char *args, bool after_
     size_t len = 0;
     /* A closed console (the program ended, or closed its terminal) is not an
      * error here: the caller decides from the record or the last screen. */
-    if (control_quiet(t, args, strlen(args), &reply, &len) != 0) {
+    if (backmux_screen_request(&t->target.store, &t->r, args, strlen(args), &reply, &len) != 0) {
+        if (errno == ESTALE) return changed_console();
         /* A broker that went away while we wrote the request breaks the
          * connection instead (EPIPE or ECONNRESET; the FIFO transport is
          * slow enough to show it after a send --wait ended the program). */
@@ -663,8 +640,7 @@ static int final_wait(const struct screen_target *t, const char *match, bool reg
     struct backmux_snapshot snap;
     if (!err) err = backmux_saved_frame(&t->target.store, &t->r, false, &snap);
     if (err == ESTALE) {
-        fputs("backmux: the console changed during the operation\n", stderr);
-        return 11;
+        return changed_console();
     }
     bool hit = !err && backmux_saved_match(&snap, match, regex, since);
     bool exited = state == STATE_EXITED;

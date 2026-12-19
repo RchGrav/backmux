@@ -369,7 +369,9 @@ pub(crate) fn handle_pre_init_client_line(
             let dup = &snap.entries[i];
             return reply_ok(&mut pre.clients, client_id, req_id, json!({"id": dup.id, "status": "queued", "position": i + 1}));
         }
-        if let Some(prev_id) = pre.delivered_keys.get(key) {
+        if let Some(prev_id) = pre.delivered_keys.get(key).or_else(|| {
+            find_duplicate_key_pos(&snap.receipts, key).map(|i| &snap.receipts[i].id)
+        }) {
             return reply_ok(&mut pre.clients, client_id, req_id, json!({"id": prev_id, "status": "sent"}));
         }
     }
@@ -377,7 +379,10 @@ pub(crate) fn handle_pre_init_client_line(
         return reply_err(&mut pre.clients, client_id, req_id, ERR_MSG_QUEUE_FULL, QueueError::Full.to_string());
     }
     let entry = QueuedMsg {
-        id: resolve_unique_msg_id_with_set(parsed.id.as_deref(), &snap.entries, &pre.delivered_ids),
+        id: match resolve_unique_msg_id_with_set(parsed.id.as_deref(), &snap, &pre.delivered_ids) {
+            Some(id) => id,
+            None => return reply_err(&mut pre.clients, client_id, req_id, -32603, "no message IDs available"),
+        },
         idempotency_key: parsed.idempotency_key.unwrap_or_else(generate_idempotency_key),
         state: MsgState::Pending,
         ts_ms: now_ms(),

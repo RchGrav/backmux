@@ -99,26 +99,8 @@ pub fn handle_msg(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
-    use rand::rngs::OsRng;
-    use rand::RngCore;
-
-    fn make_mock_backmux(tag: &str, body: &str) -> std::path::PathBuf {
-        let mut r = [0u8; 8];
-        OsRng.fill_bytes(&mut r);
-        let dir = std::env::temp_dir().join(format!(
-            "bm-mcp-msg-{tag}-{}-{:016x}",
-            std::process::id(),
-            u64::from_le_bytes(r)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("mock-backmux");
-        fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-        script
-    }
+    const MOCK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fake_mcp_msg.sh");
 
     #[test]
     fn rejects_from_and_as_and_enforces_session_identity() {
@@ -155,19 +137,9 @@ mod tests {
             Err(McpError::InvalidArg(_))
         ));
 
-        let sent_bin = make_mock_backmux(
-            "sent",
-            r#"
-if [ "$1" != "msg" ] || [ "$2" != "--as" ] || [ "$3" != "a0123456789b" ] || [ "$4" != "peer" ] || [ "$5" != "--stdin" ] || [ "$#" != 5 ] || [ "$BACKMUX_ID" != "$3" ] || [ "$(cat)" != "hello world" ]; then
-  echo "bad args: $*" >&2
-  exit 2
-fi
-printf 'a1b2c3\n'
-"#,
-        );
         let res = handle_msg(
             &json!({"target": "peer", "text": "hello world"}),
-            sent_bin.to_str().unwrap(),
+            MOCK,
             "a0123456789b",
             &masker,
             &none,
@@ -177,18 +149,10 @@ printf 'a1b2c3\n'
         let parsed: Value =
             serde_json::from_str(res["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(parsed, json!({"id": "a1b2c3", "status": "sent"}));
-        let _ = fs::remove_dir_all(sent_bin.parent().unwrap());
 
-        let queued_bin = make_mock_backmux(
-            "queued",
-            r#"
-printf 'd4e5f6\n'
-printf 'backmux: queued for peer (position 3)\n' >&2
-"#,
-        );
         let res_q = handle_msg(
             &json!({"target": "peer", "text": "later"}),
-            queued_bin.to_str().unwrap(),
+            MOCK,
             "a0123456789b",
             &masker,
             &none,
@@ -201,18 +165,10 @@ printf 'backmux: queued for peer (position 3)\n' >&2
             parsed_q,
             json!({"id": "d4e5f6", "status": "queued", "position": 3})
         );
-        let _ = fs::remove_dir_all(queued_bin.parent().unwrap());
 
-        let full_bin = make_mock_backmux(
-            "full",
-            r#"
-printf 'backmux: peer: message queue full (64 messages)\n' >&2
-exit 1
-"#,
-        );
         let res_f = handle_msg(
             &json!({"target": "peer", "text": "overflow"}),
-            full_bin.to_str().unwrap(),
+            MOCK,
             "a0123456789b",
             &masker,
             &none,
@@ -223,20 +179,17 @@ exit 1
             .as_str()
             .unwrap()
             .contains("64 messages"));
-        let _ = fs::remove_dir_all(full_bin.parent().unwrap());
     }
 
     #[test]
     fn timeout_returns_promptly_when_grandchild_holds_pipes() {
         let masker = SecretMasker::from_pairs(std::iter::empty::<(&str, &str)>()).unwrap();
         let none = CallerScope::default();
-        let hang_bin =
-            make_mock_backmux("grandchild-hang", "echo abc123\nsleep 45 &\nexec sleep 100");
         let t0 = std::time::Instant::now();
         let err = invoke(
             "message.send",
             &json!({"target": "bob", "text": "hi"}),
-            hang_bin.to_str().unwrap(),
+            MOCK,
             "default",
             &masker,
             &none,
@@ -244,7 +197,6 @@ exit 1
         )
         .unwrap_err();
         let elapsed = t0.elapsed();
-        let _ = fs::remove_dir_all(hang_bin.parent().unwrap());
         assert!(
             matches!(err, McpError::Io(ref m) if m.contains("timed out")),
             "{err:?}"

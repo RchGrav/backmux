@@ -57,6 +57,10 @@ rule. The interface keeps the transcript above the input box while it runs.
 Long input lines wrap at the box width and grow up
 to min(10, height/3) rows before scrolling internally.
 
+On startup, the interface loads prompts saved for the working folder across
+all windows. Backmux keeps up to 500 recent prompts within 2 MiB of saved data.
+It skips consecutive repeats and any prompt too large to fit on its own.
+
 Keys:
   Enter                   Send the input (or run/complete menu item)
   Ctrl-J / Shift-Enter    Insert a new line in the input

@@ -71,6 +71,35 @@ is_hex6() {
 
 TEST_ROOT="$TEST_ROOT" BACKMUX_ACTOR_HOME="$HOME" python3 -B "$ROOT/tests/acp_mcp_observation.py" "$BM"
 
+# A completed prompt must survive a history write failure without being sent again.
+RLOG="$TEST_ROOT/recovery.jsonl"
+RGATE="$TEST_ROOT/recovery.done"
+RID="$(FAKE_ACP_LOG="$RLOG" FAKE_ACP_EXIT_GATE="$RGATE" "$BM" acp --serve --name recovery -- python3 "$AGENT")"
+wait_broker_ready "$RID" "$RLOG" 1
+mkdir "$STORE/$RID.msgs"
+RMID="$("$BM" msg recovery "EXIT_AFTER_TURN save this result")"
+wait_log_lines "$RLOG" 1
+touch "$RGATE"
+wait_broker_down "$RID"
+rmdir "$STORE/$RID.msgs"
+"$BM" msg recovery --received "$RMID" | grep -q 'status: acknowledged' ||
+  fail "the broker discarded the outcome after a history write error"
+FAKE_ACP_LOG="$RLOG" FAKE_ACP_EXIT_GATE="$RGATE" "$BM" recall recovery >/dev/null
+wait_broker_ready "$RID" "$RLOG" 2
+"$BM" msg recovery "next message" >/dev/null
+wait_log_lines "$RLOG" 2
+python3 "$AGENT" --wait-gone "$STORE/$RID.acp.queue" 10 || fail "receipt still queued after recovery"
+python3 - "$RLOG" "$STORE/$RID.msgs" "$RMID" <<'PY' || fail "receipt or prompt duplicated"
+import json, sys
+wire = [json.loads(line) for line in open(sys.argv[1])]
+messages = [m["params"]["prompt"][0]["text"] for m in wire if m.get("method") == "session/prompt"]
+assert len(messages) == 2 and messages[-1].endswith("] next message"), messages
+assert sum(line.startswith(sys.argv[3]+" ") for line in open(sys.argv[2])) == 1
+PY
+"$BM" end recovery >/dev/null
+wait_broker_down "$RID"
+"$BM" rm recovery >/dev/null
+
 # ---- 1. Idle ACP broker + --no-enter refusal + --stdin NUL + --received ----
 LOG1="$TEST_ROOT/agent1.jsonl"
 GATE1="$TEST_ROOT/gate1"

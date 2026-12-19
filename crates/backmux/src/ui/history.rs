@@ -2,23 +2,20 @@
 //!
 //! History is stored under `<store>/history/<sha256-prefix>.jsonl` (mode
 //! `0600` inside a `0700` directory), opened with `O_NOFOLLOW`, bounded to 500
-//! entries, updated atomically via temp file + `rename`, and stripped of
+//! entries and 2 MiB, updated atomically under a per-folder lock, and stripped of
 //! terminal control-sequence injections on both write and load.
 
+use std::collections::VecDeque;
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use crate::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use sha2::{Digest, Sha256};
 
 /// Maximum number of prompt history entries retained per folder.
 pub const MAX_HISTORY_ENTRIES: usize = 500;
-const MAX_HISTORY_BYTES: u64 = 2 * 1024 * 1024;
-
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+const MAX_HISTORY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Strips ANSI CSI/OSC escape sequences and C0/C1 control characters (keeping
 /// `\n` and `\t`) so persisted history can never inject terminal controls.
@@ -91,113 +88,136 @@ pub fn history_path(store_dir: &Path, cwd: &Path) -> PathBuf {
         .join(format!("{}.jsonl", folder_key(cwd)))
 }
 
-/// Loads up to `MAX_HISTORY_ENTRIES` sanitized prompt history entries for `cwd`.
-/// Returns an empty list if the file is missing, is a symlink, or cannot be read.
-pub fn load_folder_history(store_dir: &Path, cwd: &Path) -> Vec<String> {
-    let dir = store_dir.join("history");
-    if is_symlink(&dir) {
-        return Vec::new();
-    }
-    let path = history_path(store_dir, cwd);
-    let Ok(file) = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&path)
-    else {
-        return Vec::new();
-    };
-    let Ok(meta) = file.metadata() else {
-        return Vec::new();
-    };
-    if !meta.is_file() {
-        return Vec::new();
-    }
-    let mut buf = String::new();
-    if file.take(MAX_HISTORY_BYTES).read_to_string(&mut buf).is_err() {
-        return Vec::new();
-    }
-    let mut entries: Vec<String> = Vec::new();
-    for line in buf.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(raw) = serde_json::from_str::<String>(trimmed) else {
-            continue;
-        };
-        let clean = sanitize_history_entry(&raw);
-        if clean.trim().is_empty() {
-            continue;
-        }
-        if entries.last().map(String::as_str) != Some(clean.as_str()) {
-            entries.push(clean);
-        }
-    }
-    if entries.len() > MAX_HISTORY_ENTRIES {
-        let drain = entries.len() - MAX_HISTORY_ENTRIES;
-        entries.drain(..drain);
-    }
-    entries
+/// Keep the exact JSON representation with each entry. Quotes, escapes and
+/// the terminating newline count towards the byte limit.
+#[derive(Default)]
+struct History {
+    entries: VecDeque<(String, Vec<u8>)>,
+    bytes: usize,
 }
 
-/// Atomically persists `entries` (sanitized, bounded to `MAX_HISTORY_ENTRIES`)
-/// for `cwd` under `store_dir/history/` with mode `0600` and `O_NOFOLLOW`.
-pub fn save_folder_history(store_dir: &Path, cwd: &Path, entries: &[String]) -> io::Result<()> {
-    let dir = store_dir.join("history");
-    ensure_private_dir(&dir)?;
+impl History {
+    fn push(&mut self, raw: &str) -> io::Result<()> {
+        let clean = sanitize_history_entry(raw);
+        if clean.trim().is_empty()
+            || clean.len() > MAX_HISTORY_BYTES
+            || self.entries.back().is_some_and(|(last, _)| last == &clean)
+        {
+            return Ok(());
+        }
+        let mut line = serde_json::to_vec(&clean)?;
+        line.push(b'\n');
+        if line.len() > MAX_HISTORY_BYTES {
+            // A single paste must not evict the entire history.
+            return Ok(());
+        }
+        self.bytes += line.len();
+        self.entries.push_back((clean, line));
+        while self.entries.len() > MAX_HISTORY_ENTRIES || self.bytes > MAX_HISTORY_BYTES {
+            self.bytes -= self.entries.pop_front().unwrap().1.len();
+        }
+        Ok(())
+    }
+}
 
-    let key = folder_key(cwd);
-    let target = dir.join(format!("{key}.jsonl"));
-    if is_symlink(&target) {
+fn read_history(path: &Path, recover: bool) -> io::Result<History> {
+    let mut history = History::default();
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(history),
+        Err(err) => return Err(err),
+    };
+    if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "refusing to overwrite symlinked history file",
+            "expected a history file",
         ));
     }
 
-    let mut clean: Vec<String> = Vec::with_capacity(entries.len().min(MAX_HISTORY_ENTRIES));
-    for raw in entries {
-        let s = sanitize_history_entry(raw);
-        if s.trim().is_empty() {
+    // Older versions wrote files larger than the read limit. Decode whole
+    // records, even when a multibyte character straddles the old cutoff.
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = (&mut reader)
+            .take(MAX_HISTORY_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)?;
+        if n == 0 {
+            break;
+        }
+        if n > MAX_HISTORY_BYTES {
+            if !line.ends_with(b"\n") {
+                reader.skip_until(b'\n')?;
+            }
             continue;
         }
-        if clean.last().map(String::as_str) != Some(s.as_str()) {
-            clean.push(s);
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        match serde_json::from_slice::<String>(&line) {
+            Ok(text) => history.push(&text)?,
+            // Recall can display intact entries around a damaged line.
+            // Never overwrite that file during a later submission.
+            Err(_) if recover => continue,
+            Err(err) => return Err(io::Error::new(io::ErrorKind::InvalidData, err)),
         }
     }
-    if clean.len() > MAX_HISTORY_ENTRIES {
-        let drain = clean.len() - MAX_HISTORY_ENTRIES;
-        clean.drain(..drain);
-    }
+    Ok(history)
+}
 
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let tmp = dir.join(format!(".{key}.{pid}.{seq}.tmp"));
-    let mut file = OpenOptions::new()
+/// Load recent complete prompts from this folder. Missing or inaccessible
+/// history does not prevent starting the interface.
+pub fn load_folder_history(store_dir: &Path, cwd: &Path) -> Vec<String> {
+    if is_symlink(&store_dir.join("history")) {
+        return Vec::new();
+    }
+    read_history(&history_path(store_dir, cwd), true)
+        .unwrap_or_default()
+        .entries
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect()
+}
+
+/// Merge new submissions in order. Callers pass only the submitted prompts,
+/// since their local history can predate another window's submissions.
+pub fn save_folder_history(store_dir: &Path, cwd: &Path, entries: &[String]) -> io::Result<()> {
+    let dir = store_dir.join("history");
+    ensure_private_dir(&dir)?;
+    let key = folder_key(cwd);
+    let target = dir.join(format!("{key}.jsonl"));
+    // Atomic replacement changes the history inode. The separate lock file
+    // must stay in place across the read, merge and rename.
+    let lock = OpenOptions::new()
+        .read(true)
         .write(true)
-        .create_new(true)
+        .create(true)
+        .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&tmp)?;
-    let write_res = (|| -> io::Result<()> {
-        for entry in &clean {
-            let encoded = serde_json::to_string(entry)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-            file.write_all(encoded.as_bytes())?;
-            file.write_all(b"\n")?;
-        }
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(err) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(format!("{key}.lock")))?;
+    if !lock.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a history lock file",
+        ));
     }
-    drop(file);
-    if let Err(err) = fs::rename(&tmp, &target) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
+    lock.lock()?;
+    let mut history = read_history(&target, false)?;
+    for entry in entries {
+        history.push(entry)?;
     }
+    let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
+    for (_, line) in history.entries {
+        tmp.write_all(&line)?;
+    }
+    tmp.as_file().sync_all()?;
+    tmp.persist(target)?;
     Ok(())
 }
 
@@ -224,6 +244,9 @@ fn ensure_private_dir(dir: &Path) -> io::Result<()> {
             "history path is not a directory",
         ));
     }
-    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    Ok(())
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

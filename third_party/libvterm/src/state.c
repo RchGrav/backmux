@@ -791,6 +791,9 @@ static void set_mode(VTermState *state, int num, int val)
   }
 }
 
+/* Backmux patch: mode 47 switches buffers without clearing the alternate. */
+static int set_termprop(VTermState *state, VTermProp prop, VTermValue *val, bool clear_alt);
+
 static void set_dec_mode(VTermState *state, int num, int val)
 {
   switch(num) {
@@ -861,6 +864,12 @@ static void set_dec_mode(VTermState *state, int num, int val)
   case 1015:
     state->mouse_protocol = val ? MOUSE_RXVT : MOUSE_X10;
     break;
+
+  case 47: {
+    VTermValue value = { .boolean = val };
+    set_termprop(state, VTERM_PROP_ALTSCREEN, &value, false);
+    break;
+  }
 
   case 1047:
     settermprop_bool(state, VTERM_PROP_ALTSCREEN, val);
@@ -946,6 +955,7 @@ static void request_dec_mode(VTermState *state, int num)
       reply = state->mouse_protocol == MOUSE_RXVT;
       break;
 
+    case 47:
     case 1047:
       reply = state->mode.alt_screen;
       break;
@@ -2241,6 +2251,11 @@ void *vterm_state_get_unrecognised_fbdata(VTermState *state)
 
 int vterm_state_set_termprop(VTermState *state, VTermProp prop, VTermValue *val)
 {
+  return set_termprop(state, prop, val, true);
+}
+
+static int set_termprop(VTermState *state, VTermProp prop, VTermValue *val, bool clear_alt)
+{
   /* Only store the new value of the property if usercode said it was happy.
    * This is especially important for altscreen switching */
   if(state->callbacks && state->callbacks->settermprop)
@@ -2267,7 +2282,7 @@ int vterm_state_set_termprop(VTermState *state, VTermProp prop, VTermValue *val)
   case VTERM_PROP_ALTSCREEN:
     state->mode.alt_screen = val->boolean;
     state->lineinfo = state->lineinfos[state->mode.alt_screen ? BUFIDX_ALTSCREEN : BUFIDX_PRIMARY];
-    if(state->mode.alt_screen) {
+    if(state->mode.alt_screen && clear_alt) {
       VTermRect rect = {
         .start_row = 0,
         .start_col = 0,

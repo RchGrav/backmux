@@ -2,21 +2,18 @@ usage: backmux screenshot <target> [--text | --ruler | --json] [--last-alt]
        backmux screenshot --mux [--text | --ruler]
 
 Read a process or terminal
-
-Visible panes get a red border for five seconds after capture.
-
 Use a process name, ID or pane label. Use --mux for the whole terminal.
-MCP returns the image and screen text together. A recognized local agent
-in a shell gets the text and a private image path. Other shells get text.
-The red ring marks the cursor. The cyan crosshair marks the last mouse
-position when available. Rulers start at zero. Both marks are translucent.
+Visible panes get a red border for five seconds after capture.
+MCP returns text and an image. Shells return text. Recognized local agents
+also get a private image path. Rulers start at zero. Translucent marks show
+the cursor in red and the last known mouse position in cyan.
 
   --text             Print the full text grid without overlays.
   --ruler            Print text with column and row numbers.
   --json             Print process screen lines, cursor, modes and size.
   --last-alt         Read the last saved alternate screen.
-  --image FILE       Save a PNG. Use - for stdout. Add --text for both
-                     file and text output. The short form is -o FILE.
+  --image FILE       Save a private PNG. Use - for stdout. Add --text for both.
+  -o FILE            Same as --image FILE. Use a file path without a symlink.
   --scale N          Scale the image from 1 to 4.
   --no-ruler         Hide the image rulers.
   --no-footer        Hide the image footer.

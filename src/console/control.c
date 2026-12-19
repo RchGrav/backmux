@@ -59,6 +59,21 @@ static int transfer(int fd, const unsigned char *send, unsigned char *receive, s
     return 0;
 }
 
+/* The broker refuses this channel before reading or acting on input. */
+void backmux_control_busy(int fd, int output) {
+    if (fd != output) {
+        (void)!write(output, "B", 1);
+        close(output);
+    } else {
+        static const char busy[] = "error busy\n";
+        unsigned char frame[4 + sizeof(busy) - 1];
+        console_store_be32(frame, (uint32_t)(sizeof(busy) - 1));
+        memcpy(frame + 4, busy, sizeof(busy) - 1);
+        (void)!write(fd, frame, sizeof(frame));
+    }
+    close(fd);
+}
+
 /* Client side of the broker's control protocol (console_internal.h).
  * A CLI request without a deadline can remain pending indefinitely. */
 int backmux_console_request(const char *path, const char *request, size_t len,
@@ -76,7 +91,10 @@ int backmux_console_exchange(const char *path, const char *request, size_t len,
         return -1;
     }
     int output = -1;
-    int fd = backmux_open_control_channel(path, 'C', &output, ctl);
+    /* Without cancellation or a deadline let connect queue in the kernel.
+     * A nonblocking Unix connect can fail with EAGAIN on a full backlog. */
+    const struct backmux_control *limit = ctl && ctl->queue_connect && ctl->wake < 0 && !ctl->deadline ? NULL : ctl;
+    int fd = backmux_open_control_channel(path, 'C', &output, limit);
     if (fd < 0 && errno == EBUSY) {
         *reply = (unsigned char *)strdup("error busy\n");
         if (!*reply) return -1;
@@ -97,12 +115,12 @@ int backmux_console_exchange(const char *path, const char *request, size_t len,
     /* A full broker can answer "error busy" before the write completes.
      * Read that answer before deciding whether the request reached it. */
     int write_errno = 0;
-    if (transfer(output, hdr + skip, NULL, sizeof(hdr) - skip, ctl) != 0 ||
-        transfer(output, (const unsigned char *)request, NULL, len, ctl) != 0) {
+    if (transfer(output, hdr + skip, NULL, sizeof(hdr) - skip, limit) != 0 ||
+        transfer(output, (const unsigned char *)request, NULL, len, limit) != 0) {
         write_errno = errno;
         if (write_errno != EPIPE && write_errno != ECONNRESET) goto out;
     } else if (ctl) ctl->submitted = true;
-    if (transfer(fd, NULL, lenbuf, 4, ctl)) {
+    if (transfer(fd, NULL, lenbuf, 4, limit)) {
         if (write_errno && errno != ECANCELED && errno != ETIMEDOUT) errno = write_errno;
         goto out;
     }
@@ -110,7 +128,7 @@ int backmux_console_exchange(const char *path, const char *request, size_t len,
     if (n > (64u << 20)) { errno = EPROTO; goto out; }
     *reply = malloc((size_t)n + 1);
     if (!*reply) goto out;
-    if (transfer(fd, NULL, *reply, n, ctl)) {
+    if (transfer(fd, NULL, *reply, n, limit)) {
         free(*reply);
         *reply = NULL;
         goto out;

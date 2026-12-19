@@ -50,6 +50,7 @@ pub mod server_client;
 pub mod server_handshake;
 mod server_join;
 mod server_msg;
+mod receipt_recovery;
 pub(crate) mod server_pre_init;
 pub mod server_perms;
 mod server_policy;
@@ -408,3 +409,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod receipt_recovery_tests;

@@ -22,6 +22,8 @@ struct backmux_screen {
     int cursor_shape;  /* VTERM_PROP_CURSORSHAPE_*; 0 until the program picks one */
     bool cursor_blink;
     unsigned bells;
+    void (*before_alt_exit)(void *);
+    void *alt_ctx;
     char sel_scratch[256];
     char *clip, *clip_ready;
     size_t clip_len, clip_cap, clip_ready_len;

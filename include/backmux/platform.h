@@ -187,6 +187,8 @@ void backmux_event_watch_remove_fd(struct backmux_event_watch *w, int slot);
 /* Watch a file for writes, truncation or deletion. Pass a null path to watch
  * a borrowed descriptor. Linux resolves that descriptor through /proc/self/fd. */
 bool backmux_event_watch_add_file(struct backmux_event_watch *w, int fd, const char *path);
+/* Watch for capacity notices and removal of a console endpoint. */
+bool backmux_event_watch_add_endpoint(struct backmux_event_watch *w, const char *path);
 /* Watch a directory for atomic rename, close-write, or unlink. Returns true if armed. */
 bool backmux_event_watch_add_dir(struct backmux_event_watch *w, const char *dir_path);
 /* Watch a directory for creation/rename/close-write/unlink (includes IN_CREATE). */

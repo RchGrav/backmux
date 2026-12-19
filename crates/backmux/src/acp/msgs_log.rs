@@ -10,11 +10,11 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::acp::client::AcpError;
-use crate::acp::queue::{msg_dir_for_store, QueuedMsg};
+use crate::acp::queue::{msg_dir_for_store, QueueSnapshot};
 use crate::acp::sock::validate_broker_id;
 
 #[cfg(test)]
@@ -109,7 +109,7 @@ pub fn load_msgs_index(store_dir: &Path, broker_id: &str, now_secs: u64) -> Msgs
         let Some(first) = parts.next() else {
             continue;
         };
-        if first == "#key" {
+        if first == "#key" && buf.ends_with(b"\n") {
             if parts.next() == Some("-") {
                 if let (Some(k), Some(id)) = (parts.next(), parts.next()) {
                     idx.delivered_keys.insert(k.to_string(), id.to_string());
@@ -132,25 +132,23 @@ pub fn load_msgs_index(store_dir: &Path, broker_id: &str, now_secs: u64) -> Msgs
     idx
 }
 
-/// Returns `requested` when unused in both `used` and `delivered_ids`,
-/// otherwise generates a fresh non-colliding 6-hex display ID (zero disk I/O).
+/// Reserve IDs until both the queue and the history release them.
 pub fn resolve_unique_msg_id_with_set(
     requested: Option<&str>,
-    used: &[QueuedMsg],
+    snap: &QueueSnapshot,
     delivered_ids: &HashSet<String>,
-) -> String {
-    if let Some(req) = requested.filter(|s| !s.is_empty()) {
-        if !used.iter().any(|m| m.id == req) && !delivered_ids.contains(req) {
-            return req.to_string();
-        }
+) -> Option<String> {
+    let free = |id: &str| {
+        !delivered_ids.contains(id)
+            && !snap.entries.iter().chain(&snap.receipts).any(|m| m.id == id)
+    };
+    if let Some(req) = requested.filter(|s| !s.is_empty() && free(s)) {
+        return Some(req.to_owned());
     }
-    for _ in 0..64 {
-        let cand = crate::acp::queue::generate_msg_id(used);
-        if !delivered_ids.contains(&cand) {
-            return cand;
-        }
-    }
-    crate::acp::queue::generate_msg_id(used)
+    let start = rand::random::<u32>() & 0xffffff;
+    (0..=0xffffff)
+        .map(|n| format!("{:06x}", (start + n) & 0xffffff))
+        .find(|id| free(id))
 }
 
 /// Appends one delivered message line (plus optional `#key - <key> <id>` index
@@ -191,11 +189,50 @@ pub fn append_msgs_history(
     }
     let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .mode(0o600)
         .open(&path)
         .map_err(|e| AcpError::Io(format!("open {}: {e}", path.display())))?;
-    file.write_all(line.as_bytes())
-        .map_err(|e| AcpError::Io(format!("write {}: {e}", path.display())))?;
+    let io_error = |e| AcpError::Io(format!("write {}: {e}", path.display()));
+    let offset = file.metadata().map_err(io_error)?.len();
+    if offset == 0 {
+        if let Some(dir) = path.parent() {
+            File::open(dir).and_then(|d| d.sync_all()).map_err(io_error)?;
+        }
+    }
+    let written = if idempotency_key.is_some() && offset > 0 {
+        history_prefix(&file, offset, line.as_bytes()).map_err(io_error)?
+    } else {
+        0
+    };
+    if let Err(err) = file.write_all(&line.as_bytes()[written..]).and_then(|_| file.sync_all()) {
+        // The broker holds the queue lock. Leave no partial row on a short write.
+        file.set_len(offset).map_err(io_error)?;
+        return Err(io_error(err));
+    }
     Ok(())
+}
+
+// A broker can exit between writing the text and its outcome. Complete only
+// an exact prefix at a row boundary. Normally the previous outcome ends in
+// a newline and fits in the last 80 bytes.
+fn history_prefix(file: &File, offset: u64, record: &[u8]) -> std::io::Result<usize> {
+    let len = offset.min(80) as usize;
+    let mut end = [0; 80];
+    file.read_exact_at(&mut end[..len], offset - len as u64)?;
+    if end[len - 1] == b'\n' && end[..len - 1].rsplit(|&b| b == b'\n').next()
+        .is_some_and(|row| row.starts_with(b"#key - ")) {
+        return Ok(0);
+    }
+    let len = offset.min(record.len() as u64) as usize;
+    let mut tail = vec![0; len];
+    file.read_exact_at(&mut tail, offset - len as u64)?;
+    for i in 0..len {
+        if (i == 0 && offset == len as u64 || i > 0 && tail[i - 1] == b'\n')
+            && record.starts_with(&tail[i..]) {
+            return Ok(len - i);
+        }
+    }
+    Ok(0)
 }

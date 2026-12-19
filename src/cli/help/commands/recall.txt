@@ -2,25 +2,23 @@ usage: backmux recall <target>
 
 Restart an ended process
 
-Relaunch the recorded command with its stored arguments, working directory,
-and launch mode. The process retains its name and Backmux ID.
-Existing log output is retained.
+Keep the name, Backmux ID, launch mode and existing log. Backmux refuses
+a running target. An unknown state can proceed to further checks.
 
-A shell comes back as it was last observed (list, info and save observe
-it): in the directory it was in, then with its environment source (set NAME
-source=FILE) and the program it was running, with the same arguments, in
-that program's own directory; the shell stays after it ends. A pipeline is
-not started again (one command line cannot rebuild it), and recall says so.
-Arguments are passed exactly as typed, so a program launched directly comes
-back where it was launched.
+For a local terminal, recall uses the last observed program, arguments
+and directory. If a shell ran exec, recall starts the replacement program.
+Without an observed command, recall uses the launch recipe. Services and
+remote processes also use the launch recipe.
 
-Targets reported as running are refused. Unknown targets can proceed to
-relaunch; that state does not confirm that the previous execution ended.
+In a hosting shell, recall tries to restart the foreground program.
+Bourne-style shells and fish load any configured source file first.
+Backmux skips pipelines. The shell stays open when the program exits.
 
-Use set to change program, args, or working before the next launch. Unsetting
-working makes recall use its caller's working directory.
+Use backmux set <target> working=<dir> to choose a directory.
+Use backmux unset <target> working to clear the saved directory.
+The program, args and shell settings override the observed command.
 
-Use attach or tail to access a process that is already running.
-start is an alias. See backmux help set and help launch.
+Use attach or tail for a running process. start is an alias for recall.
+See backmux help set and backmux help launch.
 [agent]
 Tasks: backmux help test
