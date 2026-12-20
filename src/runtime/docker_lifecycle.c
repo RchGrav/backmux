@@ -99,6 +99,7 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
         fprintf(stderr, "backmux: %s changed execution before signal delivery\n", target->id);
         return BACKMUX_SIGNAL_CHANGED;
     }
+    bool diagnosed = false;
     enum run_state state = backmux_eval_state(&r, backmux_boot_id_or_null(boot));
     if (start && state == STATE_RUNNING) {
         if (opts->publication) {
@@ -112,7 +113,11 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
         if (!strcmp(verb, "end") && state == STATE_STALE) ended = true;
         if (opts->inactive) *opts->inactive = ended;
         if (kill && ended) {
-            fprintf(stderr, "backmux kill: %s: process is not running\n", token);
+            if (state == STATE_EXITED || state == STATE_FAILED)
+                fprintf(stderr, "backmux kill: %s: process is not running (already exited; see 'backmux help delete' to remove the record)\n", token);
+            else
+                fprintf(stderr, "backmux kill: %s: process is not running\n", token);
+            diagnosed = true;
             rc = 1;
         } else if (!start && !restart && (print_cmd || !ended)) {
             bool done = false;
@@ -120,7 +125,8 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
                                          kill ? BACKMUX_SIGNAL_NOW : BACKMUX_SIGNAL_GRACE, print_cmd, opts->timeout, &done);
             if (opts->inactive && done) *opts->inactive = true;
             if (kill && (done || ended) && rc == 0) {
-                fprintf(stderr, "backmux kill: %s: process is not running\n", token);
+                fprintf(stderr, "backmux kill: %s: process is not running (already exited; see 'backmux help delete' to remove the record)\n", token);
+                diagnosed = true;
                 rc = 1;
             }
         }
@@ -133,7 +139,7 @@ static int act(const struct backmux_invocation *inv, const struct backmux_store 
     if (rc && restart && r.auto_remove) backmux_auto_remove_settle(&target->store, target->id, r.execution_id, 2000);
     backmux_free_run_record(&r);
     if (!rc && !print_cmd && !opts->attaching && !opts->input && !opts->publication && !opts->execution) puts(token);
-    if (rc && !start && !restart) fprintf(stderr, "backmux %s: %s: operation failed\n", verb, token);
+    if (rc && !start && !restart && !diagnosed) fprintf(stderr, "backmux %s: %s: operation failed\n", verb, token);
     return rc;
 }
 

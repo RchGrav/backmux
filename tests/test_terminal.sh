@@ -276,9 +276,9 @@ test_manager_click_selects_and_attaches() {
 # The bar shows the recording's size, and a terminal too small for it
 # leaves it out.
 check_recording_size() {
-  "$BACKMUX_TEST_BIN" wait term --regex 'REC [1-9][0-9]*[KMG]' --timeout 8000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait term --regex 'Saved [1-9][0-9]*[KMG]' --timeout 8000 >/dev/null || return 1
   "$BACKMUX_TEST_BIN" resize term 50 16 >/dev/null || return 1
-  wait_gone term 'REC ' || return 1
+  wait_gone term 'Saved ' || return 1
 }
 
 # Local clipboard helpers, wrapped OAuth URLs, pane OSC 52, and Alt-drag over

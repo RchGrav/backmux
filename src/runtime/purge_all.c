@@ -22,7 +22,7 @@ struct purge_all_walk {
     const char *boot_id;
     pid_t own_sid;
     const char *own_id;
-    int kept_running, kept_saved;
+    int kept_running, kept_saved, kept_queued;
     char (*ids)[ID_STR_LEN];
     bool *live, *own, *saved;
     int n, cap;
@@ -158,6 +158,14 @@ int backmux_cmd_purge_all_action(const struct backmux_invocation *inv,
         bool gone = false;
         int prc = backmux_prune_one_run_ex(store, w.ids[i], w.boot_id, true, true, "purge", &gone);
         if (gone) removed++;
+        else if (prc == 0 && !w.saved[i]) {
+            struct backmux_run_record rec;
+            char rpath[BACKMUX_PATH_MAX];
+            if (backmux_load_record_by_id(store->record_dir, w.ids[i], &rec, rpath, sizeof(rpath)) == 0) {
+                if (backmux_acp_msg_has_pending(store, &rec)) w.kept_queued++;
+                backmux_free_run_record(&rec);
+            }
+        }
         if (prc > rc) rc = prc;
     }
     if (stopped > 0)
@@ -170,6 +178,9 @@ int backmux_cmd_purge_all_action(const struct backmux_invocation *inv,
                       w.kept_running == 1 ? "" : "es");
     if (w.kept_saved)
         backmux_sig_note(inv, "Kept %d saved process%s.\n", w.kept_saved, w.kept_saved == 1 ? "" : "es");
+    if (w.kept_queued)
+        backmux_sig_note(inv, "Kept %d ended ACP service%s with pending or malformed queued messages: backmux delete removes %s.\n",
+                         w.kept_queued, w.kept_queued == 1 ? "" : "s", w.kept_queued == 1 ? "it" : "them");
     int collected = 0;
     if (backmux_collect_history(store, w.boot_id, true, &collected) != 0) {
         fprintf(stderr, "backmux: error: could not remove every log and recording that is not kept\n");

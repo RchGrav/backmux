@@ -486,7 +486,6 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
             backmux_snapshot_free(&panes_snap);
         }
     }
-    mux_fx_apply_pane(m, want);
     if (nlogos) {
         struct bm_logo_theme theme;
         memcpy(theme.fg, m->fx->term_fg, sizeof(theme.fg));
@@ -495,6 +494,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         comp_size(m->comp, &rows, &cols);
         bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme);
     }
+    mux_fx_apply_pane(m, want);
     mux_copy_draw(m);
     bool coming_on = mux_fx_attaching(m);
     if (coming_on) {

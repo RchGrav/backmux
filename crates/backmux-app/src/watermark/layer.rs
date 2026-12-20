@@ -68,7 +68,7 @@ impl Logo {
             cell.ch = 0x2800 + u32::from(bits);
             cell.flags &= !(BACKMUX_CELL_FG_DEFAULT | BACKMUX_CELL_FG_INDEXED);
             for (i, c) in bg.iter().enumerate() {
-                cell.fg[i] = ((u16::from(*c) * 13 + u16::from(theme.fg[i]) + 7) / 14) as u8;
+                cell.fg[i] = ((u16::from(*c) * 4 + u16::from(theme.fg[i]) + 2) / 5) as u8;
             }
         }
     }
@@ -283,9 +283,9 @@ mod tests {
         let before = frame;
         solid().draw(&mut frame, 24, &p, &THEME);
         assert_eq!(&frame[start..start + 6], &before[start..start + 6]);
-        assert_eq!(frame[start + 6].fg, [28, 54, 80]);
+        assert_eq!(frame[start + 6].fg, [53, 76, 98]);
         assert_eq!(frame[start + 6].bg, before[start + 6].bg);
-        assert_eq!(frame[start + 7].fg, [28; 3]);
+        assert_eq!(frame[start + 7].fg, [53; 3]);
         assert!(frame
             .iter()
             .enumerate()

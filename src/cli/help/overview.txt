@@ -15,11 +15,12 @@ MANAGE PROCESSES
   backmux list [all]               List running processes or include ended ones
   backmux attach <name>            Return to a running process
   backmux logs <name>              Read a program's output
+  backmux stop / kill / delete     Graceful stop, SIGKILL, remove ended record
 
 FIND HELP
+  backmux help commands            Browse the full command index
   backmux help <words>             Try backmux help copy text
-  backmux help vault               Save a provider API key
-  backmux help harnesses           Find agents and choose a connection
+  backmux help harnesses           Find agents, vault keys, and connections
   backmux help agents              Browse tasks for agents
   backmux help keyboard            Find terminal shortcuts
   backmux help aliases             Find Docker-style process commands

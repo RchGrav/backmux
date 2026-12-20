@@ -177,11 +177,23 @@ static void draw_bar(struct mux *m, bool try_drain) {
         snprintf(b->brief, sizeof(b->brief), " S(%zu) ", shelf_n);
     }
 
+    int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
+    if (cap_mode > 0) {
+        ITEM(-1, 2, 11, &ST_BTN_ON, BA_RECORDS, 0);
+        b->brief_rank = 8;
+        if (cap_mode == 2) {
+            strcpy(b->full, " \xe2\x97\x8f" " Cap Full ");
+            strcpy(b->brief, " \xe2\x97\x8f" "Full ");
+        } else {
+            strcpy(b->full, " \xe2\x97\x8f" " Cap Screen ");
+            strcpy(b->brief, " \xe2\x97\x8f" "Scr ");
+        }
+    }
     if (m->recording_bytes) {
         char size[24];
         mux_human_bytes(m->recording_bytes, size, sizeof(size));
         ITEM(-1, 2, 0, &ST_BAR_DIM, BA_NONE, 98);
-        snprintf(b->full, sizeof(b->full), "REC %s", size);
+        snprintf(b->full, sizeof(b->full), "Saved %s", size);
     }
 
     ITEM(BM_BTN_RECORDS, 2, 6, m->fl == FL_MANAGER ? &ST_BTN_ON : &ST_BTN_OFF, BA_RECORDS, 0);
