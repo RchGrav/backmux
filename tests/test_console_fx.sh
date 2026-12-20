@@ -372,6 +372,24 @@ sleep 0.1
 "$BM" send outer --text 'exit' -k Enter >/dev/null || fail "exit outer failed"
 "$BM" wait outer --exit --timeout 8000 >/dev/null || fail "outer did not exit"
 
+# BM-18: Escape coalesced with text or SGR mouse in one PTY read closes the FX modal.
+"$BM" detach --name esc_repro --size 100 28 -- "$BM" shell /bin/sh
+"$BM" wait esc_repro --match Records --timeout 8000 || fail "esc_repro did not start"
+"$BM" send esc_repro -k C-Space e || fail "open Effects for BM-18 text failed"
+"$BM" wait esc_repro --match 'Special effects' --timeout 5000 || fail "Effects modal did not open for BM-18 text"
+seq=$("$BM" send esc_repro --seq -k Escape --text "printf '%s_%s' ESC TEXT") || fail "coalesced Escape+text failed"
+"$BM" send esc_repro -k Enter >/dev/null || fail "Enter after Escape+text failed"
+"$BM" wait esc_repro --since "$seq" --match 'ESC_TEXT' --timeout 5000 || { "$BM" screenshot esc_repro >&2; fail "Escape+text swallowed text or left modal open"; }
+if "$BM" screenshot esc_repro | grep -q 'Special effects'; then fail "Effects modal stayed open after Escape+text"; fi
+"$BM" send esc_repro -k C-Space e || fail "open Effects for BM-18 mouse failed"
+"$BM" wait esc_repro --match 'Special effects' --timeout 5000 || fail "Effects modal did not open for BM-18 mouse"
+"$BM" send esc_repro -k Escape --mouse click,10,10 || fail "coalesced Escape+mouse failed"
+"$BM" send esc_repro --text "printf '%s_%s' ESC MOUSE" -k Enter >/dev/null || fail "probe after Escape+mouse failed"
+"$BM" wait esc_repro --match 'ESC_MOUSE' --timeout 5000 || { "$BM" screenshot esc_repro >&2; fail "Escape+mouse did not return input to shell"; }
+if "$BM" screenshot esc_repro | grep -q 'Special effects'; then fail "Effects modal stayed open after Escape+mouse"; fi
+"$BM" send esc_repro --text 'exit' -k Enter >/dev/null || fail "exit esc_repro failed"
+"$BM" wait esc_repro --exit --timeout 8000 || fail "esc_repro did not exit"
+
 if "$BM" ps -q | grep -q .; then
   "$BM" ps >&2
   fail "leaked running processes remain before purge"
