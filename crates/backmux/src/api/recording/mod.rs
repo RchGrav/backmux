@@ -8,6 +8,7 @@ mod history;
 mod playback;
 pub use bookmark::SearchBookmark;
 pub use playback::{RecordedRun, RecordedRuns};
+pub(crate) use playback::render_target_at;
 mod pages;
 mod source;
 mod view;

@@ -2,6 +2,7 @@
 mod activity;
 mod assets;
 mod queue;
+mod replay;
 mod skills;
 mod snapshot;
 mod supervisor;
@@ -194,6 +195,10 @@ impl Runner<'_> {
                 j.dashboard(x, &path, &self.tracker(&j)?)?
             }
             "runs" => open(&path, false)?.runs(x)?,
+            "replay" => {
+                self.participant()?;
+                replay::resolve(self, &open(&path, false)?, x)?
+            }
             "export" => {
                 self.participant()?;
                 let p = project(self)?;

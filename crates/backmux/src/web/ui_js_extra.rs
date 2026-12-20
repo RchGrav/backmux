@@ -134,11 +134,16 @@ function renderReplayTab(runs) {
   const execParts = (lastRun && lastRun.execution ? String(lastRun.execution).split(":") : []);
   const target = state.recordingView.target || execParts[0] || "";
   const runNum = state.recordingView.run || execParts[1] || "";
+  const atMs = Number(state.recordingView.atMs || 0);
   const banner = state.recordingView.viewingHistory
     ? `<div class="inline-warn">Viewing history — live stream paused while inspecting reconstructed frame.</div>` : "";
+  const atQuery = atMs > 0 ? `?at_ms=${encodeURIComponent(String(atMs))}` : "";
   const player = canWrite() && target && runNum
-    ? `<iframe class="player-frame" title="Recording player" src="/api/recording/${encodeURIComponent(target)}/${encodeURIComponent(runNum)}/player"></iframe>`
+    ? `<iframe class="player-frame" title="Recording player" src="/api/recording/${encodeURIComponent(target)}/${encodeURIComponent(runNum)}/player${atQuery}"></iframe>`
     : `<div class="muted" style="font-size:12px">Full raw HTML player requires an operator session and a recorded target/run. Viewers can reconstruct masked frames below.</div>`;
+  const frameBox = state.recordingView.lines && state.recordingView.lines.length
+    ? `<div class="inline-warn">${esc(state.recordingView.header || "Matched recording frame")}</div><pre class="code-block">${esc(state.recordingView.lines.join("\n"))}</pre>`
+    : (state.recordingView.header ? `<div class="inline-warn">${esc(state.recordingView.header)}</div>` : "");
   return `${banner}
     <div class="row-actions">
       <input id="rec-target" class="mono" placeholder="target id" value="${esc(target)}" style="width:130px">
@@ -149,7 +154,7 @@ function renderReplayTab(runs) {
       <button id="btn-rec-undo" type="button" class="btn btn-sm">Undo</button>
       <button id="btn-rec-live" type="button" class="btn btn-sm">Jump to live</button>
     </div>
-    <div id="rec-screen"></div>
+    <div id="rec-screen">${frameBox}</div>
     <div id="rec-results" class="prose-block muted">Search a target recording to inspect exact retained occurrences. Raw logs remain distinct from playable recordings.</div>
     ${player}`;
 }

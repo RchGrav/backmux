@@ -125,6 +125,91 @@ impl Player {
     }
 }
 
+pub struct ReplayFrame {
+    pub target: String,
+    pub run: u64,
+    pub frame_time_ns: u64,
+    pub elapsed_ns: u64,
+    pub clamped: bool,
+    pub cols: u32,
+    pub rows: u32,
+    pub lines: Vec<String>,
+    pub text: String,
+    pub image_len: usize,
+}
+
+/// Resolve an absolute event timestamp to the matching recorded run and render
+/// the frame at or immediately preceding `event_ns`.
+pub(crate) fn render_target_at(
+    runner: &Runner<'_>,
+    target: &str,
+    event_ns: u64,
+    cols: u32,
+    rows: u32,
+    format: Option<RenderFormat>,
+) -> ActionResult<ReplayFrame> {
+    let archive = runner.recording_archive(target)?;
+    let mut idx = archive.clone().index()?;
+    let total = idx.count;
+    if total == 0 {
+        return Err(failure(
+            "frame_unavailable",
+            "No recorded runs exist for this target.",
+        ));
+    }
+    let mut chosen: Option<(u64, u64, u64)> = None;
+    for num in 1..=total {
+        let (run, _) = idx.details(num)?;
+        let start = run.reference.start_ns;
+        let end = run.end;
+        if (start..=end).contains(&event_ns) {
+            chosen = Some((num, start, end));
+            break;
+        }
+        if start <= event_ns {
+            chosen = Some((num, start, end));
+        }
+    }
+    let (run_num, start, end) = chosen.ok_or_else(|| {
+        failure(
+            "frame_unavailable",
+            "No recorded frame precedes this event timestamp.",
+        )
+    })?;
+    let clamped = event_ns > end;
+    let seek_ns = event_ns.clamp(start, end);
+    let mut player = Player::open(archive, run_num, cols, rows)?;
+    let (elapsed_ns, frame) = player.frame(seek_ns, runner.masker)?;
+    let (fcols, frows) = frame.state.dims();
+    let (text, image_len) = match format {
+        None => (String::new(), 0),
+        Some(RenderFormat::Ruler) => (
+            String::from_utf8_lossy(&frame.render(RenderFormat::Ruler)?).into_owned(),
+            0,
+        ),
+        Some(RenderFormat::Png) => {
+            let bytes = frame.render(RenderFormat::Png)?;
+            (String::new(), bytes.len())
+        }
+    };
+    Ok(ReplayFrame {
+        target: player.run.reference.process.id().to_string(),
+        run: run_num,
+        frame_time_ns: start.saturating_add(elapsed_ns),
+        elapsed_ns,
+        clamped,
+        cols: fcols,
+        rows: frows,
+        text: if text.is_empty() {
+            frame.lines.join("\n") + "\n"
+        } else {
+            text
+        },
+        lines: frame.lines,
+        image_len,
+    })
+}
+
 impl Runner<'_> {
     pub(crate) fn recorded_runs(&self, x: &Value) -> ActionResult<Reply> {
         let archive = self.recording_archive(x["target"].as_str().unwrap_or_default())?;

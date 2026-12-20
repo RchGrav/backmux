@@ -215,8 +215,8 @@ function renderDetail() {
     </div>`;
   } else if (state.selectedTab === "activity") {
     const events = show.events || [];
-    html += `<h3>Attempt history</h3>${runs.length ? runs.map((r) => `<div class="prose-block"><div class="mono">Attempt #${esc(r.attempt || 1)} · ${esc(r.status)} · ${esc(r.worker_host || "local")} · ${esc(r.session_id || "no session")}</div>${esc(r.final_message || r.reason || "")}</div>`).join("") : `<div class="muted">No attempts recorded yet.</div>`}`;
-    html += `<h3>Ticket events</h3>${events.length ? events.map((e) => `<div class="row"><div class="row-top"><span class="mono">#${esc(e.seq)} ${esc(e.action)}</span><span class="muted mono">${esc(fmtTime(e.time_ms))}</span></div><div class="row-meta"><span>${esc(e.state || "")}</span><span>${esc(e.note || "")}</span></div></div>`).join("") : `<div class="muted">No event entries loaded.</div>`}`;
+    html += `<h3>Attempt history</h3>${runs.length ? runs.map((r) => `<div class="prose-block"><div class="row-actions" style="justify-content:space-between"><div class="mono">Attempt #${esc(r.attempt || 1)} · ${esc(r.status)} · ${esc(r.worker_host || "local")} · ${esc(r.session_id || "no session")}</div><button type="button" class="btn btn-sm" data-replay-run="${esc(r.run || "")}" data-replay-ms="${esc(r.finished_ms || r.started_ms || "")}">Replay @ time</button></div>${esc(r.final_message || r.reason || "")}</div>`).join("") : `<div class="muted">No attempts recorded yet.</div>`}`;
+    html += `<h3>Ticket events</h3>${events.length ? events.map((e) => `<div class="row"><div class="row-top"><span class="mono">#${esc(e.seq)} ${esc(e.action)}</span><div class="row-actions"><span class="muted mono">${esc(fmtTime(e.time_ms))}</span><button type="button" class="btn btn-sm btn-ghost" data-replay-seq="${esc(e.seq || "")}" data-replay-ms="${esc(e.time_ms || "")}">Replay @ time</button></div></div><div class="row-meta"><span>${esc(e.state || "")}</span><span>${esc(e.note || "")}</span></div></div>`).join("") : `<div class="muted">No event entries loaded.</div>`}`;
   } else if (state.selectedTab === "replay") {
     html += window.BM_EXTRA.renderReplayTab(runs);
   } else if (state.selectedTab === "conversation") {
@@ -255,7 +255,40 @@ function renderDetail() {
   if (state.selectedTab === "overview") window.BM_TODAY_REVIEW.bindDecisionHandlers(show);
   if (state.selectedTab === "changes") window.BM_EXTRA.populateAgentChanges(runs);
   if (state.selectedTab === "conversation") window.BM_EXTRA.bindConversationTab(runs);
+  if (state.selectedTab === "activity") bindActivityReplay(id);
   if (state.selectedTab === "replay") bindReplaySearch();
+}
+
+function bindActivityReplay(id) {
+  document.querySelectorAll("[data-replay-run],[data-replay-seq]").forEach((btn) => {
+    btn.onclick = async () => {
+      const args = { id, format: "json", cols: 100, rows: 28 };
+      const run = btn.getAttribute("data-replay-run");
+      const seq = btn.getAttribute("data-replay-seq");
+      const ms = btn.getAttribute("data-replay-ms");
+      if (run) args.run = Number(run);
+      if (seq) args.event_seq = Number(seq);
+      if (ms) args.time_ms = Number(ms);
+      try {
+        const res = await apiAction("todo.replay", args);
+        const d = res.data || {};
+        if (!d.available) {
+          toast(d.reason || "No recording available for this event.", true);
+          return;
+        }
+        state.recordingView = {
+          target: d.target,
+          run: d.run,
+          atMs: d.elapsed_ms || 0,
+          lines: d.lines || [],
+          header: `Event ${fmtTime(d.event_time_ms)} · frame ${fmtTime(d.frame_time_ms)} (elapsed ${d.elapsed_ms || 0} ms${d.clamped ? ", clamped" : ""}) · ${d.target} run ${d.run}`,
+          viewingHistory: true,
+        };
+        state.selectedTab = "replay";
+        renderDetail();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
 }
 
 function bindReplaySearch() {
