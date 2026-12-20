@@ -13,10 +13,10 @@ use crate::acp::transport::resolve_backmux_bin;
 pub(super) fn definition() -> Value {
     json!({
         "name": "backmux_view",
-        "description": "Return the shared terminal PNG. Optionally move, click, scroll or drag first. Use zero-based ruler coordinates. The user enables access with /view on.",
+        "description": "Return the shared terminal PNG. Optionally move, click, scroll, press, drag or release first. A press holds through screenshots until release or local input. Use zero-based ruler coordinates. The user enables access with /view on.",
         "inputSchema": {
             "type":"object", "additionalProperties":false,
-            "properties":{"mouse":{"type":"string","description":"move|click|scroll-up|scroll-down,COL,ROW or drag,COL,ROW,END_COL,END_ROW"}}
+            "properties":{"mouse":{"type":"string","description":"move|click|scroll-up|scroll-down|press|drag|release,COL,ROW or drag,COL,ROW,END_COL,END_ROW"}}
         }
     })
 }
@@ -43,8 +43,8 @@ pub(super) fn call(cfg: &Config, args: &Value) -> Result<Value, McpError> {
     }
     if let Some(mouse) = args.get("mouse") {
         let action = mouse.as_str().unwrap_or_default();
-        if !matches!(action.split(',').next(), Some("move" | "drag" | "click" | "scroll-up" | "scroll-down")) {
-            return Err(McpError::InvalidArg("Use move,COL,ROW or drag,COL,ROW,END_COL,END_ROW.".into()));
+        if !matches!(action.split(',').next(), Some("move" | "press" | "release" | "drag" | "click" | "scroll-up" | "scroll-down")) {
+            return Err(McpError::InvalidArg("Use move, click, scroll-up, scroll-down, press, drag or release with column and row.".into()));
         }
         run(cfg, &["send", "--mux", "--mouse", action])?;
     }

@@ -120,4 +120,33 @@ check 51 58
 # The application owns the reverse-video mark on the left. A separate
 # selection on the right must be visible before release and copy its text.
 see 'Left mark'
+"$bm" open --name second -- /bin/sh -c 'printf "\033[6;4HRight  \033[7mtext\033[0m"; exec cat'
+see 'Right  text'
+pointer() { "$bm" send --mux --mouse "$1"; }
+capture() { "$bm" screenshot --mux --scale 1 --image "${BACKMUX_SELECTION_IMAGES:-$root}/$1-$effects.png"; }
+capture before
+pointer press,43,6
+pointer drag,53,6
+capture held
+if pointer click,14,7 2>/dev/null; then echo "Click stole a held selection"; exit 1; fi
+pointer release,53,6
+capture released
+PYTHONPATH="$(dirname "$0")" python3 - "$root/clip" "${BACKMUX_SELECTION_IMAGES:-$root}" "$effects" <<'PY'
+from pathlib import Path
+import signal, sys
+from mcp_capture import pixel_reader
+signal.alarm(5)
+with open(sys.argv[1]) as f:
+    got = f.read()
+assert got == "Right  text", repr(got)
+# At scale 1 the default ruler offsets the 8x16 cell grid by 34x42.
+def background(stage, col):
+    image = Path(sys.argv[2]) / f"{stage}-{sys.argv[3]}.png"
+    return pixel_reader(image.read_bytes())(34 + 8 * col, 42 + 16 * 6)
+for col in (3, 7, 11):
+    assert background("before", col) == background("held", col) == background("released", col)
+for col in (43, 48, 50):
+    assert background("held", col) == (153, 204, 102)
+    assert background("released", col) != background("held", col)
+PY
 echo "Scroll selection passed with effects $effects"

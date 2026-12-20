@@ -3,8 +3,6 @@ import struct
 import subprocess
 import zlib
 
-from mcp_driver import binary
-
 
 def pixel_reader(data):
     assert data.startswith(b"\x89PNG\r\n\x1a\n")
@@ -27,4 +25,5 @@ def pixel_reader(data):
 
 
 def capture(target, *flags):
+    from mcp_driver import binary
     return subprocess.check_output([binary, "screenshot", target, "--image", "-", *flags], timeout=10)

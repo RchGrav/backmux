@@ -205,7 +205,9 @@ impl Pointer {
             };
             step.release = matches!(action, Action::Release | Action::Click);
             step.done = self.queue.is_empty();
-            self.control = !step.done;
+            // A completed press frees the request slot for a screenshot,
+            // while the gesture still owns the button until release.
+            self.control = !step.done || matches!(action, Action::Press | Action::Drag);
         }
         match action {
             Action::Press | Action::Drag => {
@@ -261,7 +263,7 @@ pub unsafe extern "C" fn bm_feedback_queue(
         b"scroll-up" => Action::Up,
         b"scroll-down" => Action::Down,
         b"press" => Action::Press,
-        b"drag" if !control => Action::Drag,
+        b"drag" if !control || bm_feedback_held(state) => Action::Drag,
         b"release" => Action::Release,
         _ => return false,
     };
@@ -281,7 +283,12 @@ pub unsafe extern "C" fn bm_feedback_queue(
 
 #[no_mangle]
 pub extern "C" fn bm_feedback_busy(state: &Feedback) -> bool {
-    state.pointer.control
+    state.pointer.control && state.pointer.pending()
+}
+
+#[no_mangle]
+pub extern "C" fn bm_feedback_held(state: &Feedback) -> bool {
+    state.pointer.control && state.pointer.pressed
 }
 
 #[no_mangle]
@@ -328,7 +335,7 @@ pub extern "C" fn bm_feedback_cancel(state: &mut Feedback) -> Step {
     let p = std::mem::take(&mut state.pointer);
     let mut step = Step::at(p.position.unwrap_or_default());
     step.release = p.control && p.pressed;
-    step.done = p.control;
+    step.done = p.control && p.pending();
     step.redraw = p.position.is_some();
     step
 }
@@ -346,6 +353,29 @@ mod tests {
             Point { x: 10, y: 5 },
             control,
         );
+    }
+
+    #[test]
+    fn held_button_allows_capture_and_survives_feedback_until_cancelled() {
+        let mut state = Feedback::default();
+        for (action, x, button) in [(Action::Press, 10, 0), (Action::Drag, 17, 32)] {
+            queue(&mut state, action, x, true);
+            assert!(bm_feedback_busy(&state));
+            let step = bm_feedback_tick(&mut state, 1, 0);
+            assert_eq!(
+                (step.x, step.button, step.done, step.release),
+                (x, button, true, false)
+            );
+            assert!(bm_feedback_held(&state));
+            assert!(!bm_feedback_busy(&state));
+        }
+        queue(&mut state, Action::Move, 30, false);
+        bm_feedback_tick(&mut state, 10000, 0);
+        assert_eq!(bm_feedback_due(&state, 10000), -1);
+        let stop = bm_feedback_cancel(&mut state);
+        assert_eq!((stop.x, stop.release, stop.done), (17, true, false));
+        assert!(!bm_feedback_held(&state));
+        assert!(!bm_feedback_cancel(&mut state).release);
     }
 
     #[test]

@@ -80,7 +80,7 @@ void mux_motion_cancel(struct mux *m) {
 }
 
 void mux_motion_tick(struct mux *m) {
-    if (bm_feedback_busy(m->feedback) && (mux_approval_active(m) || m->esc_len)) {
+    if ((bm_feedback_busy(m->feedback) || bm_feedback_held(m->feedback)) && (mux_approval_active(m) || m->esc_len)) {
         mux_motion_cancel(m);
         return;
     }
@@ -125,23 +125,30 @@ int mux_control(struct mux *m, const char *id, const char *action, char *why, si
         snprintf(why, n, "No complete frame available. Wait for the terminal to draw.");
         return -1;
     }
-    if (mux_approval_active(m) || m->esc_len || m->adj_drag || m->copying.pane) {
+    bool held = bm_feedback_held(m->feedback);
+    if (mux_approval_active(m) || m->esc_len || (held && local != m->local_grab) ||
+        (!held && (m->adj_drag || m->copying.pane || mux_scroll_dragging(m)))) {
         snprintf(why, n, "Finish the current selection, input or approval in the terminal first.");
         return -1;
     }
     char kind[16], extra;
     int x, y, end_x, end_y;
     int cx = m->tcols / 2, cy = m->trows / 2;
-    if (sscanf(action, "drag,%6d,%6d,%6d,%6d%c", &x, &y, &end_x, &end_y, &extra) == 4 &&
+    if (!held && sscanf(action, "drag,%6d,%6d,%6d,%6d%c", &x, &y, &end_x, &end_y, &extra) == 4 &&
         inside(m, x, y) && inside(m, end_x, end_y)) {
         bm_feedback_queue(m->feedback, "press", x, y, cx, cy, true);
         bm_feedback_queue(m->feedback, "release", end_x, end_y, cx, cy, true);
         return 1;
     }
-    if (sscanf(action, "%15[^,],%6d,%6d%c", kind, &x, &y, &extra) == 3 && inside(m, x, y) &&
-        strcmp(kind, "press") && strcmp(kind, "release") &&
-        bm_feedback_queue(m->feedback, kind, x, y, cx, cy, true)) return 1;
-    snprintf(why, n, "Use move, click, scroll-up, scroll-down or drag within columns 0-%d and rows 0-%d.",
+    if (sscanf(action, "%15[^,],%6d,%6d%c", kind, &x, &y, &extra) == 3 && inside(m, x, y)) {
+        bool continuation = !strcmp(kind, "drag") || !strcmp(kind, "release");
+        if (held == continuation && bm_feedback_queue(m->feedback, kind, x, y, cx, cy, true)) {
+            if (!strcmp(kind, "press")) m->local_grab = local;
+            return 1;
+        }
+    }
+    snprintf(why, n, held ? "Button held. Use drag or release within columns 0-%d and rows 0-%d."
+                          : "Use move, click, scroll-up, scroll-down, press or a full drag within columns 0-%d and rows 0-%d.",
              m->tcols - 1, m->trows - 1);
     return -1;
 }

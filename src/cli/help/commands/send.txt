@@ -9,9 +9,10 @@ Send text, keys, mouse input
 
 WHOLE TERMINAL
   Use backmux screenshot --mux --image screen.png to locate the target.
-  Use zero-based columns and rows. The actions are move, click, scroll-up,
-  scroll-down and drag. A drag includes the destination column and row.
-  For example, backmux send --mux --mouse drag,59,20,46,20 drags to the left.
+  Use zero-based columns and rows for move, click, scroll-up and scroll-down.
+  Run backmux send --mux --mouse drag,59,20,46,20 for a complete drag.
+  To hold the button, send press,59,20 then drag,46,20 in separate commands.
+  You can take a screenshot while held. Send release,46,20 to let go.
   The pointer moves to the target and inverts the cell under it.
   Its cyan outline turns amber when you click, scroll or drag.
   When Slide is off, pointer actions jump directly without animation.

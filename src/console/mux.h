@@ -231,6 +231,7 @@ struct mux {
     struct bm_feedback *feedback;
     struct bm_watermarks *watermarks;
     char view_session[13];
+    bool local_grab; /* Distinguish the local controller from the shared broker. */
     struct backmux_event_watch requests;
     bool dirty;
     int64_t now;

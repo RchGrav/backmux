@@ -183,7 +183,7 @@ pub unsafe extern "C" fn bm_feedback_draw(
     }
     let p = &state.pointer;
     if let Some(at) = p.position {
-        if p.hide > now {
+        if p.hide > now || (p.control && p.pressed) {
             let pressed = p.pressed || p.pulse > now;
             frame.pointer(at, pressed, p.reticle > now || pressed);
         }

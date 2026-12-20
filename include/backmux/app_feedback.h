@@ -23,6 +23,8 @@ void bm_feedback_free(struct bm_feedback *);
 void bm_feedback_view(struct bm_feedback *, const char *id, int64_t now);
 bool bm_feedback_queue(struct bm_feedback *, const char *action, int x, int y,
                        int start_x, int start_y, bool control);
+/* A held button can outlive a request. Only a pending motion is busy. */
+bool bm_feedback_held(const struct bm_feedback *);
 bool bm_feedback_busy(const struct bm_feedback *);
 int64_t bm_feedback_due(const struct bm_feedback *, int64_t now);
 struct bm_pointer_step bm_feedback_tick(struct bm_feedback *, int64_t now, int speed);
