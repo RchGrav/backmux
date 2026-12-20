@@ -112,8 +112,11 @@ test_shell_is_the_persons_screen() {
   out_has '╭' "$BACKMUX_TEST_BIN" screenshot sterm || { echo "the keys are not framed" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" send sterm -k Escape || return 1
   wait_gone sterm 'Keys after' || return 1
-  # exit gives the person's screen back as it was: no pane's last screen printed on it
-  "$BACKMUX_TEST_BIN" send sterm 'exit' -k Enter && "$BACKMUX_TEST_BIN" wait sterm --regex '^SHELL-LEFT$' --timeout 8000 >/dev/null || { echo "the shell did not end" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
+  # BM-36: exit keeps resident backmux shell open with the empty-state notice;
+  # prefix x leaves and restores the person's screen as it was
+  "$BACKMUX_TEST_BIN" send sterm 'exit' -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait sterm --match 'No terminals are attached here' --timeout 5000 >/dev/null || { echo "resident shell did not stay open" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send sterm -k C-Space x && "$BACKMUX_TEST_BIN" wait sterm --regex '^SHELL-LEFT$' --timeout 8000 >/dev/null || { echo "the shell did not end" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   out_has '^BEFORE-LINE$' "$BACKMUX_TEST_BIN" screenshot sterm && ! "$BACKMUX_TEST_BIN" screenshot sterm | grep -q 'TYPED-IN-SHELL' || { echo "the person's screen did not come back as it was" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" end sh1 sterm >/dev/null 2>&1 || true
 }

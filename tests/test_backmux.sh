@@ -6693,6 +6693,7 @@ test_nested_attach_detaches_innermost_first() {
     console_free inner INNER-UP || { echo "($t) the inner process stayed attached" >&2; return 1; }
     # nothing nested now: the same keys detach the outer process, which runs on
     "$BACKMUX_TEST_BIN" send "term-$t" -k C-Space -k ']' || return 1
+    if [ "$t" = sh ]; then "$BACKMUX_TEST_BIN" wait "term-$t" --match 'No terminals are attached here' --timeout 5000 >/dev/null && "$BACKMUX_TEST_BIN" send "term-$t" -k C-Space x || { echo "($t) resident shell did not stay open" >&2; return 1; }; fi
     "$BACKMUX_TEST_BIN" wait "term-$t" --timeout 8000 >/dev/null || { echo "($t) the outer process did not detach" >&2; return 1; }
     out_has " around-$t\$" "$BACKMUX_TEST_BIN" list -l || { echo "($t) detaching ended the outer process" >&2; return 1; }
     # picked up again, attached inside again - and then its terminal is gone

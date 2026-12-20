@@ -86,10 +86,10 @@ impl BmPtyTyping {
                         }
                     }
                     // Other Ctrl keys (Ctrl-A/E/W/K/etc.): editing if already dirty.
-                    0x01 | 0x02 | 0x05 | 0x06 | 0x0b | 0x0e | 0x10 | 0x17 | 0x19 => {
-                        if self.dirty {
-                            self.last_input_ms = Some(now_ms);
-                        }
+                    0x01 | 0x02 | 0x05 | 0x06 | 0x0b | 0x0e | 0x10 | 0x17 | 0x19
+                        if self.dirty =>
+                    {
+                        self.last_input_ms = Some(now_ms);
                     }
                     _ => {}
                 },
@@ -146,10 +146,11 @@ impl BmPtyTyping {
                         let ignored = private && matches!(b, b'M' | b'm' | b'R' | b'c' | b'n')
                             || matches!(b, b'I' | b'O' | b'R' | b'c' | b'n')
                             || (b == b'~' && param == 201);
-                        if !ignored && matches!(b, b'A'..=b'D' | b'H' | b'F' | b'~') {
-                            if (b == b'~' && param == 200) || self.dirty {
-                                self.touch(now_ms, 0);
-                            }
+                        if !ignored
+                            && matches!(b, b'A'..=b'D' | b'H' | b'F' | b'~')
+                            && ((b == b'~' && param == 200) || self.dirty)
+                        {
+                            self.touch(now_ms, 0);
                         }
                     } else if b == 0x1b {
                         self.esc = EscState::Esc;

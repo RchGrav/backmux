@@ -54,6 +54,8 @@ test_chat_name_rename() {
   # the terminal ends: the old names go with it, the current one stays
   "$BACKMUX_TEST_BIN" send cterm -k Escape || return 1
   "$BACKMUX_TEST_BIN" send cterm 'exit' -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait cterm --match 'No terminals are attached here' --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" send cterm -k C-Space x || return 1
   for i in $(seq 1 50); do [ ! -e "$HOME/.local/state/backmux/inbox/firstme.who" ] && break; sleep 0.1; done
   rc=0; BACKMUX_ID= BACKMUX_NAME= "$BACKMUX_TEST_BIN" msg firstme "late" >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || { echo "the old name still took messages after the terminal ended" >&2; return 1; }

@@ -334,7 +334,7 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
         if (mux_pane_here(m) == 0) {
             static const char empty[] = "No terminals are attached here";
             char hint[160];
-            snprintf(hint, sizeof(hint), "%s Enter: new shell · %s r: Record Manager · %s x: leave", key, key, key);
+            snprintf(hint, sizeof(hint), "%s Enter: shell · %s r: Records · %s x: leave", key, key, key);
             int el = mux_text_cols(empty), hl = mux_text_cols(hint);
             mux_put(m, m->arows / 2, el < m->tcols ? (m->tcols - el) / 2 : 0, m->tcols, empty, &ST_NB_STAT);
             if (m->arows > 3)
