@@ -207,6 +207,86 @@
       "resolved": false,
       "updated_ms": 1797800068988,
       "workpad": false
+    },
+    {
+      "body": "Wave 2A (a7cd0e9d): added agent field to mux_link_row, propagated/refreshed agent/program/interface in mux_links_open/mux_links_follow (with backmux_agent_name fallback), and added backmux_agent_in_foreground fallback in linked_list.c and mux_pane.c (with m->dirty=true on change). Verified foreground gemini detection in isolated bm37-header-80x24/120x40 PNGs; make lint, clippy -D warnings, and builds PASS.",
+      "id": 210,
+      "issue": 47,
+      "resolved": false,
+      "updated_ms": 1797801319267,
+      "workpad": false
+    },
+    {
+      "body": "Wave 2A (a7cd0e9d): added Rust bm_link_color_fg() in crates/backmux-app/src/links.rs + include/backmux/app_links.h; deleted C palette[] from mux_links.c; switched mux_links_style() and mux_draw.c name bar/@machine badges to foreground color with bg=-1; preserved style->bg in mux_manager_draw.c. Verified in backmux-app links test and isolated bm37-header-80x24/120x40 PNGs.",
+      "id": 211,
+      "issue": 37,
+      "resolved": false,
+      "updated_ms": 1797801319280,
+      "workpad": false
+    },
+    {
+      "body": "Wave 2A (a7cd0e9d, f464fd76): guarded mux.c lines 41 & 263 with !m->resident, moved is_dir_path/arm_config_watch (mux_arm_config_watch) to mux_workspace.c (mux.c 597 -> 572 lines), added centered empty-workspace notice + prefix hint (shortened for 80x24) in mux_draw.c. Also folded BM-18 modal_takes_plain_esc() follow-up into mux_input.c. Explicitly updated 3 existing test assertions invalidated by BM-36: tests/test_screen.sh:115-119, tests/test_chat_name.sh:56-58, tests/test_backmux.sh:6695-6697. Verified: 3/3 updated tests PASS, test_wave2a_ergonomics.sh BM-36 PASS, isolated 80x24/120x40 PNGs inspected.",
+      "id": 212,
+      "issue": 36,
+      "resolved": false,
+      "updated_ms": 1797801319309,
+      "workpad": false
+    },
+    {
+      "body": "Wave 2A (c5d88843): migrated linked-chat cursor/dedup (initial_end vs live_seen, 16,384-entry FIFO dedup) and :user@<machine> target parsing to crates/backmux-app/src/chat_history.rs; deleted chat_loaded/chat_from/chat_looked from mux.h and history_seen from mux_chat.c; added local_terminal_owns_chat() in linked_chat.c; wired bm_chat_target_split() in remote_forward.c. Verified: backmux-app chat_history tests (5/5) PASS, test_wave2a_ergonomics.sh BM-49 PASS, three linked machines are one person PASS. Linux test_link_chat.sh requested (wait_file.py kqueue fails on macOS Python 3.15 per BM-50).",
+      "id": 213,
+      "issue": 49,
+      "resolved": false,
+      "updated_ms": 1797801319332,
+      "workpad": false
+    },
+    {
+      "body": "Wave 2A (c5d88843, f464fd76): migrated PTY active-user-typing detector and atomic .queued badge writer to crates/backmux-app/src/pty_msg.rs + include/backmux/app_pty_msg.h; wired broker.c (1887/1893 lines) with BACKMUX_PTY_MSG_HOLD_MS (default 15s), immediate 'ok queued id=<id>' reply, and event-driven poll deadline; handled 'ok queued' in crates/backmux/src/api/collaboration/delivery.rs; added ' MSG +N ' pane badge in mux_pane.c/mux_draw.c. Verified: backmux-app pty_msg tests (7/7) PASS, test_wave2a_ergonomics.sh BM-43 PASS, clippy -D warnings PASS.",
+      "id": 214,
+      "issue": 43,
+      "resolved": false,
+      "updated_ms": 1797801319349,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS + Linux (cppcheck 306/306 PASS, test_link_one_person PASS confirming linked agent metadata propagation & watermark logos). Merged to dev.",
+      "id": 215,
+      "issue": 47,
+      "resolved": false,
+      "updated_ms": 1797802097291,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS (80x24/120x40 screenshots) + Linux (cppcheck/lint PASS). Rust-owned bm_link_color_fg() in crates/backmux-app/src/links.rs replaces mux_links.c palette[]. Merged to dev.",
+      "id": 217,
+      "issue": 37,
+      "resolved": false,
+      "updated_ms": 1797802097337,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS + Linux (test_wave2a_ergonomics.sh BM-36 PASS, plus all 3 explicitly updated BM-36 tests PASS; mux.c shrunk 597->572). Merged to dev.",
+      "id": 219,
+      "issue": 36,
+      "resolved": false,
+      "updated_ms": 1797802097382,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS + Linux (test_wave2a_ergonomics.sh BM-49 PASS, test_link_one_person PASS, test_link_three_one_person PASS, test_link_acp PASS). Rust-owned BmChatHistory & bm_chat_target_split() in crates/backmux-app/src/chat_history.rs. Merged to dev.",
+      "id": 221,
+      "issue": 49,
+      "resolved": false,
+      "updated_ms": 1797802097427,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS + Linux (test_wave2a_ergonomics.sh BM-43 PASS, test_codex_empty_paste PASS, cppcheck PASS). Rust-owned BmPtyTyping in crates/backmux-app/src/pty_msg.rs. Merged to dev.",
+      "id": 223,
+      "issue": 43,
+      "resolved": false,
+      "updated_ms": 1797802097469,
+      "workpad": false
     }
   ],
   "events": [
@@ -2398,6 +2478,281 @@
       "seq": 199,
       "state": "Todo",
       "time_ms": 1797800069038
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 47,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 200,
+      "state": "In Progress",
+      "time_ms": 1797800355449
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 37,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 201,
+      "state": "In Progress",
+      "time_ms": 1797800355464
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 36,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 202,
+      "state": "In Progress",
+      "time_ms": 1797800355493
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 49,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 203,
+      "state": "In Progress",
+      "time_ms": 1797800462910
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 43,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 204,
+      "state": "In Progress",
+      "time_ms": 1797800462922
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 47,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 205,
+      "state": "Human Review",
+      "time_ms": 1797801300674
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 37,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 206,
+      "state": "Human Review",
+      "time_ms": 1797801300685
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 36,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 207,
+      "state": "Human Review",
+      "time_ms": 1797801300713
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 49,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 208,
+      "state": "Human Review",
+      "time_ms": 1797801300735
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 43,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 209,
+      "state": "Human Review",
+      "time_ms": 1797801300752
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 47,
+      "note": "Wave 2A (a7cd0e9d): added agent field to mux_link_row, propagated/refreshed agent/program/interface in mux_links_open/mux_links_follow (with backmux_agent_name fallback), and added backmux_agent_in_foreground fallback in linked_list.c and mux_pane.c (with m->dirty=true on change). Verified foreground gemini detection in isolated bm37-header-80x24/120x40 PNGs; make lint, clippy -D warnings, and builds PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 210,
+      "state": "Human Review",
+      "time_ms": 1797801319267
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 37,
+      "note": "Wave 2A (a7cd0e9d): added Rust bm_link_color_fg() in crates/backmux-app/src/links.rs + include/backmux/app_links.h; deleted C palette[] from mux_links.c; switched mux_links_style() and mux_draw.c name bar/@machine badges to foreground color with bg=-1; preserved style->bg in mux_manager_draw.c. Verified in backmux-app links test and isolated bm37-header-80x24/120x40 PNGs.",
+      "related": null,
+      "revision": 0,
+      "seq": 211,
+      "state": "Human Review",
+      "time_ms": 1797801319280
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 36,
+      "note": "Wave 2A (a7cd0e9d, f464fd76): guarded mux.c lines 41 & 263 with !m->resident, moved is_dir_path/arm_config_watch (mux_arm_config_watch) to mux_workspace.c (mux.c 597 -> 572 lines), added centered empty-workspace notice + prefix hint (shortened for 80x24) in mux_draw.c. Also folded BM-18 modal_takes_plain_esc() follow-up into mux_input.c. Explicitly updated 3 existing test assertions invalidated by BM-36: tests/test_screen.sh:115-119, tests/test_chat_name.sh:56-58, tests/test_backmux.sh:6695-6697. Verified: 3/3 updated tests PASS, test_wave2a_ergonomics.sh BM-36 PASS, isolated 80x24/120x40 PNGs inspected.",
+      "related": null,
+      "revision": 0,
+      "seq": 212,
+      "state": "Human Review",
+      "time_ms": 1797801319309
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 49,
+      "note": "Wave 2A (c5d88843): migrated linked-chat cursor/dedup (initial_end vs live_seen, 16,384-entry FIFO dedup) and :user@<machine> target parsing to crates/backmux-app/src/chat_history.rs; deleted chat_loaded/chat_from/chat_looked from mux.h and history_seen from mux_chat.c; added local_terminal_owns_chat() in linked_chat.c; wired bm_chat_target_split() in remote_forward.c. Verified: backmux-app chat_history tests (5/5) PASS, test_wave2a_ergonomics.sh BM-49 PASS, three linked machines are one person PASS. Linux test_link_chat.sh requested (wait_file.py kqueue fails on macOS Python 3.15 per BM-50).",
+      "related": null,
+      "revision": 0,
+      "seq": 213,
+      "state": "Human Review",
+      "time_ms": 1797801319332
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 43,
+      "note": "Wave 2A (c5d88843, f464fd76): migrated PTY active-user-typing detector and atomic .queued badge writer to crates/backmux-app/src/pty_msg.rs + include/backmux/app_pty_msg.h; wired broker.c (1887/1893 lines) with BACKMUX_PTY_MSG_HOLD_MS (default 15s), immediate 'ok queued id=<id>' reply, and event-driven poll deadline; handled 'ok queued' in crates/backmux/src/api/collaboration/delivery.rs; added ' MSG +N ' pane badge in mux_pane.c/mux_draw.c. Verified: backmux-app pty_msg tests (7/7) PASS, test_wave2a_ergonomics.sh BM-43 PASS, clippy -D warnings PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 214,
+      "state": "Human Review",
+      "time_ms": 1797801319349
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 47,
+      "note": "Peer-reviewed & verified on macOS + Linux (cppcheck 306/306 PASS, test_link_one_person PASS confirming linked agent metadata propagation & watermark logos). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 215,
+      "state": "Human Review",
+      "time_ms": 1797802097291
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 47,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 216,
+      "state": "Done",
+      "time_ms": 1797802097307
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 37,
+      "note": "Peer-reviewed & verified on macOS (80x24/120x40 screenshots) + Linux (cppcheck/lint PASS). Rust-owned bm_link_color_fg() in crates/backmux-app/src/links.rs replaces mux_links.c palette[]. Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 217,
+      "state": "Human Review",
+      "time_ms": 1797802097337
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 37,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 218,
+      "state": "Done",
+      "time_ms": 1797802097364
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 36,
+      "note": "Peer-reviewed & verified on macOS + Linux (test_wave2a_ergonomics.sh BM-36 PASS, plus all 3 explicitly updated BM-36 tests PASS; mux.c shrunk 597->572). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 219,
+      "state": "Human Review",
+      "time_ms": 1797802097382
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 36,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 220,
+      "state": "Done",
+      "time_ms": 1797802097408
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "Peer-reviewed & verified on macOS + Linux (test_wave2a_ergonomics.sh BM-49 PASS, test_link_one_person PASS, test_link_three_one_person PASS, test_link_acp PASS). Rust-owned BmChatHistory & bm_chat_target_split() in crates/backmux-app/src/chat_history.rs. Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 221,
+      "state": "Human Review",
+      "time_ms": 1797802097427
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 222,
+      "state": "Done",
+      "time_ms": 1797802097449
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 43,
+      "note": "Peer-reviewed & verified on macOS + Linux (test_wave2a_ergonomics.sh BM-43 PASS, test_codex_empty_paste PASS, cppcheck PASS). Rust-owned BmPtyTyping in crates/backmux-app/src/pty_msg.rs. Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 223,
+      "state": "Human Review",
+      "time_ms": 1797802097469
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 43,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 224,
+      "state": "Done",
+      "time_ms": 1797802097490
     }
   ],
   "format": "backmux.tickets.v1",
@@ -2962,10 +3317,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Keep resident backmux workspace open with empty-state notice when zero panes are attached (mux.c:292)",
-      "updated_ms": 1797792740465
+      "updated_ms": 1797802097408
     },
     {
       "assignee": null,
@@ -2980,10 +3335,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Replace inverted solid-background color fills on remote @machine and pane header badges (mux_links.c:258, mux_draw.c:177-191)",
-      "updated_ms": 1797792740487
+      "updated_ms": 1797802097364
     },
     {
       "assignee": null,
@@ -3100,10 +3455,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Prevent incoming PTY backmux msg delivery from cutting off active user typing in a terminal pane",
-      "updated_ms": 1797797678915
+      "updated_ms": 1797802097490
     },
     {
       "assignee": null,
@@ -3178,10 +3533,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Propagate agent harness metadata to linked remote panes (and foreground shell children) so watermark logos and harness styling render",
-      "updated_ms": 1797797995409
+      "updated_ms": 1797802097307
     },
     {
       "assignee": null,
@@ -3222,10 +3577,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Target :user chat messages to the specific machine and fix linked-chat unread relay & replay_log message duplication (mux_chat.c:205-255, linked_chat.c)",
-      "updated_ms": 1797798436474
+      "updated_ms": 1797802097449
     },
     {
       "assignee": null,
