@@ -1,14 +1,14 @@
 usage: backmux todo [<action> [<args>...]]
 
-Run the OpenAI Symphony workflow with the Backmux tracker and ACP
+Track issues and supervise ACP agents with Backmux Todo
 
   init                              Create WORKFLOW.md in this directory.
-  status [--since-ms <unix-ms>]     Show open work and recent activity.
+  status [--since-ms <unix-ms>]     Show proposals, work and supervisor status.
   runs [<id>]                       Read attempts and agent reports.
   preview <id> [--attempt <n>]      Inspect the workflow prompt.
   skills                            Preview bundled ACP skill paths.
   deploy <id>                       Prepare the checkout and skills only.
-  run [<workflow.md>]               Supervise active tickets until stopped.
+  run [<workflow.md>]               Run eligible tickets and approved issues.
   stop                              Stop the supervisor and active jobs.
 
 Run options
@@ -25,6 +25,9 @@ Run options
   Use backmux api todo.status and backmux api help '{"query":"todo"}' for JSON.
 
 Track project issues
+
+  Record confirmed defects with create. A running supervisor can start them
+  immediately. Use --state Backlog to record work for later.
 
   create <title> [--state Backlog] [--note <text>] [--priority <level>]
          [--related <id>] [--blockedBy <id>]

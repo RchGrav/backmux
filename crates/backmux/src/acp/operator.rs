@@ -16,7 +16,7 @@ use crate::acp::server_state::BrokerState;
 
 pub const OPERATOR_ROLE: &str = "operator";
 
-/// Validates an optional `--role` value. Symphony supplies its instructions in the workflow.
+/// Validates an optional `--role` value. Backmux Todo supplies its instructions in the workflow.
 pub fn validate_role(role: Option<&str>) -> Result<(), AcpError> {
     match role {
         None => Ok(()),

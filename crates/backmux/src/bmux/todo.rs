@@ -115,9 +115,11 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                 text(&d["supervisor"]["id"]),
                 d["supervisor"]["running"]
             ));
+        } else {
+            out.push("Supervisor inactive · backmux todo run starts eligible work.".into());
         }
         if let Some(msg) = d["supervisor"]["workflow_error"].as_str() {
-            out.push(format!("New work paused · {msg}"));
+            out.push(format!("Workflow error · {msg}"));
         }
         if d["supervisor"]["recovery_needed"] == true {
             out.push(
@@ -137,6 +139,11 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
                 line.push_str(&format!("  · {owner}"));
             }
             out.push(line);
+            if let Some(proposal) = row["proposal"].as_str() {
+                out.push(format!("  Proposal {} · {proposal}", row["revision"]));
+                out.push(format!("  Review history · backmux issue show {}", row["id"]));
+                out.push(format!("  Approve · backmux issue approve {} {}", row["id"], row["revision"]));
+            }
         }
         if d["issues"] == json!([]) {
             out.push("No open work on this page.".into())

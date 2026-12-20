@@ -359,7 +359,7 @@ impl Journal {
             let mut item = self.summary(id)?;
             let last = self.last(id, item["revision"].as_i64().unwrap())?;
             let ticket = self.ticket(id)?;
-            let blocked = if ticket {
+            let blocked = if ticket || item["state"] == "approved" {
                 !tracker.dispatchable(self, id, item["state"].as_str().unwrap())?
             } else {
                 self.blocked(id)?
@@ -387,12 +387,15 @@ impl Journal {
                 "verified" => "resolve",
                 "deferred" => "deferred",
                 "approved" | "in-progress" if blocked => "blocked",
-                "approved" => "manual",
+                "approved" => "inactive",
                 "in-progress" if last["due_ms"] == 0 => "queued",
                 "in-progress" => last["status"].as_str().unwrap_or("manual"),
                 "investigated" | "revision-requested" => "propose",
                 _ => "investigate",
             };
+            if state == "proposed" {
+                item["proposal"] = self.latest_note(id, "propose")?;
+            }
             item["eligible"] = json!(eligible);
             item["next_action"] = json!(next);
             item["last_run"] = last;

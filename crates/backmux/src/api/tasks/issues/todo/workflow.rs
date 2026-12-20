@@ -1,4 +1,4 @@
-//! Symphony workflow settings.
+//! Backmux Todo workflow settings.
 use super::*;
 use serde::Deserialize;
 use std::{
@@ -79,6 +79,12 @@ impl Default for Tracker {
         }
     }
 }
+// Before the supervisor claims an approved revision it remains a manual
+// issue. Apply the same workflow routes and capacity limits as a new ticket.
+pub(super) fn queue_state(state: &str) -> &str {
+    if state == "approved" { "Todo" } else { state }
+}
+
 impl Tracker {
     pub fn terminal(&self, state: &str) -> bool {
         self.terminal_states
@@ -86,7 +92,7 @@ impl Tracker {
             .any(|s| s.eq_ignore_ascii_case(state.trim()))
     }
     pub fn dispatchable(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
-        if !j.ticket(id)? {
+        if state != "approved" && !j.ticket(id)? {
             return Ok(false);
         }
         if let Some(assignee) = self.provider.get("assignee").and_then(Value::as_str) {
@@ -94,12 +100,27 @@ impl Tracker {
                 return Ok(false);
             }
         }
-        if state.eq_ignore_ascii_case("Todo") {
-            let mut stmt=j.db.prepare("SELECT i.state FROM issue_dependencies d JOIN issues i ON d.requires=i.id WHERE d.issue=?").map_err(failure)?;
+        if queue_state(state).eq_ignore_ascii_case("Todo") {
+            // Follow a manual duplicate to its original. A manual issue can
+            // close as wont-fix, which is not a native ticket state.
+            let mut stmt = j.db.prepare(
+                "WITH RECURSIVE deps(id) AS (
+                    SELECT requires FROM issue_dependencies WHERE issue=?
+                    UNION SELECT duplicate_of FROM issues i JOIN deps ON i.id=deps.id
+                          WHERE duplicate_of IS NOT NULL
+                 ) SELECT i.state,t.issue IS NOT NULL FROM deps d JOIN issues i ON d.id=i.id
+                   LEFT JOIN todo_tickets t ON i.id=t.issue"
+            ).map_err(failure)?;
             let mut rows = stmt.query([id]).map_err(failure)?;
             while let Some(row) = rows.next().map_err(failure)? {
                 let dep: String = row.get(0).map_err(failure)?;
-                if !self.terminal(&dep) {
+                let ticket: bool = row.get(1).map_err(failure)?;
+                let closed = if ticket {
+                    self.terminal(&dep)
+                } else {
+                    matches!(dep.as_str(), "closed" | "duplicate" | "wont-fix")
+                };
+                if !closed {
                     return Ok(false);
                 }
             }
@@ -113,7 +134,7 @@ impl Tracker {
             && !self.terminal(state)
     }
     pub fn routes(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
-        if !self.active(state) || !self.dispatchable(j, id, state)? {
+        if !self.active(queue_state(state)) || !self.dispatchable(j, id, state)? {
             return Ok(false);
         }
         if self.required_labels.is_empty() {

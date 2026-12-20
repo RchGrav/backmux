@@ -33,7 +33,7 @@ pub(super) fn plan(r: &Runner<'_>, x: &Value) -> Result<Value> {
         .map_err(|_| invalid("Monty scripting is unavailable."))?;
     let mut reply = r.script("script.run", &args)?;
     let mut data = reply.body["data"]["value"].take();
-    let bad = || invalid("Check the bundled Symphony skill mapping.");
+    let bad = || invalid("Check the bundled Backmux Todo skill mapping.");
     let roots = data["roots"].as_array().ok_or_else(bad)?;
     for root in roots {
         let prefix = root

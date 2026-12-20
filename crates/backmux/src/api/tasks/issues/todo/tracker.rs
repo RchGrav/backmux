@@ -1,4 +1,4 @@
-//! Map project-native data to the same Symphony record used by preview,
+//! Map project issues to the Backmux Todo record used by preview,
 //! agent prompts and the API. Keep the numeric local ID in native_ref.
 use super::*;
 pub(super) fn issue_url(id: i64) -> String {
@@ -19,6 +19,27 @@ impl Journal {
             .optional()
             .map_err(failure)?
             .map_or_else(|| item["events"][0]["note"].clone(), |d| json!(d));
+        // The first event is the report. Findings and proposals live in later
+        // events, sometimes beyond the first history page. Include them on
+        // manual previews as well as after enrollment, including old checkouts.
+        let revision = issue["revision"].as_i64().unwrap();
+        if revision > 0 || item["latest"]["investigate"].is_string() {
+            let mut text = issue["description"].as_str().unwrap_or_default().to_owned();
+            if let Some(note) = item["latest"]["investigate"].as_str() {
+                text.push_str(&format!("\nInvestigation: {note}"));
+            }
+            if let Some(note) = item["latest"]["propose"].as_str() {
+                text.push_str(&format!("\nProposal (revision {revision}): {note}"));
+            }
+            let previous: Option<String> = self.db.query_row(
+                "SELECT output FROM todo_runs WHERE issue=? AND revision=? AND output IS NOT NULL ORDER BY run DESC LIMIT 1",
+                params![id, revision], |r| r.get(0),
+            ).optional().map_err(failure)?;
+            if let Some(report) = previous {
+                text.push_str(&format!("\nPrevious report: {report}"));
+            }
+            issue["description"] = json!(text);
+        }
         issue["identifier"] = json!(format!("BM-{id}"));
         issue["labels"] = json!(self.labels(id)?);
         issue["dispatchable"] =

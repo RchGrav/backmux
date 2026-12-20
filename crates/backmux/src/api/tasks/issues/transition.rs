@@ -87,7 +87,7 @@ impl Journal {
                 "labels" | "priority" | "assign" | "block" | "unblock"
             )
         {
-            return Err(invalid("Use backmux todo to update this Symphony ticket."));
+            return Err(invalid("Use backmux todo to update this ticket."));
         }
         let closed = matches!(state, "closed" | "wont-fix" | "duplicate");
         let decision = matches!(

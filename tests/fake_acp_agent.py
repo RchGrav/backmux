@@ -240,7 +240,7 @@ for line in sys.stdin:
     elif method == "session/prompt":
         blocks = params.get("prompt", [])
         if "--todo-driver" in sys.argv:
-            assert len(blocks) == 1 and "Wait for the user's approval" not in str(blocks), blocks
+            assert len(blocks) == 1 and "Record each confirmed defect directly" not in str(blocks), blocks
         if PROMPT_LOG:
             with open(PROMPT_LOG, "a") as f:
                 f.write(json.dumps({"env_role": os.environ.get("BACKMUX_ROLE"), "prompt": blocks}) + "\n")

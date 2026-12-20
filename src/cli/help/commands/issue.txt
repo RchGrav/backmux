@@ -18,7 +18,7 @@ Track project issues
   duplicate <id> <other>    Link and close a duplicate.
 
   investigate|propose <id> <text>    Record findings, then a proposal.
-  approve <id> <revision>            Approve that proposal for work.
+  approve <id> <revision>            Allow Todo to run that revision.
   needs-info|revise|reject <id> <revision> <reason>
   defer|wont-fix|reopen <id> <reason>
   start <id>                Begin approved work after prerequisites close.

@@ -20,13 +20,18 @@ macro_rules! vault_rules {
 }
 const VAULT_RULES: &str = vault_rules!();
 pub(crate) const PROJECT_RULES: &str = concat!(
-    "Record all work before starting. Record every issue you discover, including issues the user has not mentioned. ",
-    "Use backmux issue or the issue.list, issue.show, issue.create and issue.update actions. ",
-    "Search first and add evidence to an existing issue when it matches. Investigate and record brief findings. ",
-    "Propose the change, its effects and how to verify it. Ask the user to review that revision. ",
-    "Wait for the user's approval before implementing it. Never approve your own work or infer approval from silence. ",
-    "Address review feedback and submit changes as a new revision. Start approved work, verify the result directly, ",
-    "record evidence and close the issue. Record failures and leave unresolved issues open.\n\n",
+    "Record every issue you discover. Search the project with todo.list first. ",
+    "Record each confirmed defect directly with todo.create (backmux todo create). ",
+    "Include the location, evidence, expected behavior and verification steps in note. ",
+    "Use Todo for actionable defects. No proposal or approval is needed to record them. ",
+    "A running supervisor can dispatch Todo tickets immediately. Use Backlog for capture only. ",
+    "Add evidence to a matching ticket with todo.update action comment. Use issue.update for a manual issue. ",
+    "Report the ticket IDs. A review request does not authorize the reviewer to implement changes. ",
+    "For work requiring a user decision, use backmux issue to investigate and propose. Wait for that decision. ",
+    "Show the user the proposal, issue number and revision. Never approve your own work. ",
+    "Approved issues can be claimed by Backmux Todo. Check todo.status before starting manual work. ",
+    "For manual work, record the start, verify the result directly and record evidence. ",
+    "Record failures and leave unresolved issues open.\n\n",
     vault_rules!()
 );
 pub(crate) static BACKMUX_SYSTEM_PREFIX: std::sync::LazyLock<String> =

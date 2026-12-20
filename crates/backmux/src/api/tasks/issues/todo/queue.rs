@@ -32,13 +32,15 @@ impl Journal {
  }))).optional().map_err(failure).map(Option::unwrap_or_default)
     }
     pub(super) fn candidates(&self, tracker: &workflow::Tracker) -> Result<Vec<i64>> {
-        let mut stmt = self.db.prepare("SELECT id,state FROM issues i JOIN todo_tickets t ON i.id=t.issue
+        let mut stmt = self.db.prepare("SELECT id,state FROM issues i LEFT JOIN todo_tickets t ON i.id=t.issue
+ WHERE t.issue IS NOT NULL OR i.state='approved'
  ORDER BY CASE priority WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'normal' THEN 3 WHEN 'low' THEN 4 ELSE 5 END,
  (SELECT time_ms FROM issue_events e WHERE e.issue=i.id ORDER BY seq LIMIT 1),'BM-'||id").map_err(failure)?;
         let mut rows = stmt.query([]).map_err(failure)?;
         let mut ids = Vec::new();
         while let Some(row) = rows.next().map_err(failure)? {
-            if tracker.active(&row.get::<_, String>(1).map_err(failure)?) {
+            let state: String = row.get(1).map_err(failure)?;
+            if tracker.active(workflow::queue_state(&state)) {
                 ids.push(row.get(0).map_err(failure)?)
             }
         }
@@ -52,7 +54,7 @@ impl Journal {
             .map_err(failure)?;
         if let Some(state) = state {
             if tracker.routes(self, id, &state)? {
-                return Ok(Some(state.trim().to_lowercase()));
+                return Ok(Some(workflow::queue_state(&state).trim().to_lowercase()));
             }
         }
         Ok(None)
@@ -94,6 +96,18 @@ impl Journal {
                 .as_str()
                 .ok_or_else(|| invalid("Missing ACP command."))?
         };
+        // Enrollment and the first run share the claim transaction. A failed
+        // claim leaves the approval available to the next supervisor.
+        if issue["state"] == "approved" {
+            self.enroll(id)?;
+            self.write_ticket(
+                false,
+                &json!({"id":id, "action":"state", "state":"Todo",
+                        "note":format!("Claimed approved revision {rev}.")}),
+                ctx.actor,
+                false,
+            )?;
+        }
         let normalized = self.normalized(id, &flow.tracker)?;
         let task = if last.is_null() {
             self.create(issue["title"].as_str().unwrap())?["id"].clone()

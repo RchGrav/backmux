@@ -49,7 +49,7 @@ def test():
             out = subprocess.check_output([binary,"mcp",*options],text=True, input=json.dumps(init)+"\n",
                                           env=dict(os.environ,BACKMUX_ROLE=role),timeout=5)
             instructions = json.loads(out.splitlines()[0])["result"]["instructions"]
-            assert ("Wait for the user's approval" in instructions) == (role=="operator")
+            assert ("Record each confirmed defect directly with todo.create" in instructions) == (role=="operator")
             assert "private credential" in instructions
     assert api("todo.status")["issues"] == []
     result=json.loads(cli("api","todo.run",json.dumps(dict(command=fake)),ok=False))

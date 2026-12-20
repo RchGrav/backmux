@@ -201,7 +201,7 @@ expect ui-a 'Fake reply to Second turn.'
 screen="$("$BM" screenshot ui-a)"
 grep -q '> Hello operator' <<<"$screen" || fail "turn 1 user prompt missing from UI: $screen"
 grep -q '> Second turn' <<<"$screen" || fail "turn 2 user prompt missing from UI: $screen"
-if grep -Eq 'Backmux operator context|Record all work before starting' <<<"$screen"; then
+if grep -Eq 'Backmux operator context|Record every issue you discover' <<<"$screen"; then
   fail "operator context leaked into UI transcript: $screen"
 fi
 
@@ -215,7 +215,7 @@ p1 = rows[0]["prompt"]
 assert len(p1) == 2, f"expected 2 blocks on turn 1, got {p1}"
 primer = p1[0]["text"]
 assert primer.startswith("[Backmux operator context]\n"), f"missing primer header: {primer}"
-for needle in ("Record all work before starting.", "backmux help vault", "backmux_catalog", "backmux_describe", "backmux_call", "backmux_msg", "backmux_delegate",
+for needle in ("Record every issue you discover.", "todo.create", "backmux help vault", "backmux_catalog", "backmux_describe", "backmux_call", "backmux_msg", "backmux_delegate",
                "backmux open [--name N]", "open | panes | swap | layout"):
     assert needle in primer, f"missing {needle!r} in primer: {primer}"
 assert p1[1]["text"] == "Hello operator", f"unexpected turn 1 user block: {p1[1]}"

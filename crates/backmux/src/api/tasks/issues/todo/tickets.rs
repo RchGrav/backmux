@@ -1,5 +1,5 @@
-//! Backmux tracker operations. Only tickets in this adapter participate in
-//! Symphony scheduling. Manual issues retain their own workflow.
+//! The supervisor enrolls approved issues when it claims them.
+//! A local user can also enroll an existing issue by setting a ticket state.
 use super::super::string;
 use super::*;
 
@@ -99,6 +99,14 @@ impl Journal {
         Ok(())
     }
 
+    pub(super) fn enroll(&self, id: i64) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO todo_tickets SELECT issue,note FROM issue_events WHERE issue=? AND action='create'",
+            [id],
+        ).map_err(failure)?;
+        Ok(())
+    }
+
     pub(super) fn write_ticket(
         &self,
         create: bool,
@@ -144,7 +152,7 @@ impl Journal {
                 if action != "state" || !human {
                     return Err(invalid("Use backmux issue for manual issues. Move to a Todo state locally to enroll."));
                 }
-                self.db.execute("INSERT INTO todo_tickets SELECT issue,note FROM issue_events WHERE issue=? AND action='create'",[id]).map_err(failure)?;
+                self.enroll(id)?;
             }
             id
         };

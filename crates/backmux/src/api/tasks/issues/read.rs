@@ -105,6 +105,14 @@ impl Journal {
         Ok(out)
     }
 
+    pub(super) fn latest_note(&self, id: i64, action: &str) -> Result<Value, Reply> {
+        let note = self.db.query_row(
+            "SELECT note FROM issue_events WHERE issue=?1 AND action=?2 ORDER BY seq DESC LIMIT 1",
+            params![id, action], |r| r.get::<_, String>(0),
+        ).optional().map_err(failure)?;
+        Ok(json!(note))
+    }
+
     pub(super) fn issue_show(&self, args: &Value) -> Result<Value, Reply> {
         let id = args["id"].as_i64().unwrap();
         let item = self.summary(id)?;
@@ -126,9 +134,7 @@ impl Journal {
         let mut out = page(rows, limit, "events", "seq")?;
         out["issue"] = item;
         for action in ["investigate", "propose", "verify"] {
-            let note=self.db.query_row("SELECT note FROM issue_events WHERE issue=?1 AND action=?2 ORDER BY seq DESC LIMIT 1",
-                params![id,action],|r|r.get::<_,String>(0)).optional().map_err(failure)?;
-            out["latest"][action] = json!(note);
+            out["latest"][action] = self.latest_note(id, action)?;
         }
         for (key, sql) in [
             (
