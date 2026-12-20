@@ -110,7 +110,7 @@ fn result_title(text: &str) -> String {
 
 fn extra_keywords(topic: &str) -> &'static [&'static str] {
     match topic {
-        "keys" => &["authentication", "auth", "credential", "credentials", "token", "vault"],
+        "api-key" => &["authentication", "auth", "credential", "credentials", "token", "vault", "key", "keys"],
         "connection" => &[
             "authentication", "auth", "signin", "login", "change", "switch", "model",
             "create", "agent", "profile",
@@ -264,7 +264,7 @@ mod tests {
             "usage: backmux secret set <name>\n\nManage encrypted secrets\n",
         );
         index.add(
-            "menus/keys",
+            "menus/api-key",
             "API keys\n  backmux secret set openrouter\nSave a key at the prompt.\n",
         );
         index.add("keys/prefix", "Terminal keys\n  A   Open Agents\n");
@@ -275,9 +275,9 @@ mod tests {
         for (query, topic) in [
             ("encrpyted", "secret"),
             ("secreet", "secret"),
-            ("OpenRuter", "keys"),
-            ("openrouter_api_key", "keys"),
-            ("how do I save an api key", "keys"),
+            ("OpenRuter", "api-key"),
+            ("openrouter_api_key", "api-key"),
+            ("how do I save an api key", "api-key"),
         ] {
             let result = index.search(query, false, false);
             assert!(
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn compound_synonyms_and_domain_keywords_rank_expected_topics() {
         let mut index = Index::default();
-        index.add("menus/keys", "Save an API key\n  backmux secret set openrouter\n");
+        index.add("menus/api-key", "Save an API key\n  backmux secret set openrouter\n");
         index.add(
             "menus/connection",
             "Set up OpenRouter or Venice in a shell\n",
@@ -315,7 +315,7 @@ mod tests {
 
         assert!(index
             .search("apikey", false, false)
-            .starts_with("backmux help keys "));
+            .starts_with("backmux help api-key "));
         assert!(!index.search("authentication", false, false).is_empty());
         assert!(!index.search("sandbox", false, false).is_empty());
         let change_model = index.search("change model", false, false);

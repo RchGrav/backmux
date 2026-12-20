@@ -18,7 +18,7 @@ The default picker showed 10 of the 12 as installed.
 
 ## Choose an agent
 
-In a shell, run `backmux help keys` to find the commands for saving a provider key.
+In a shell, run `backmux help api-key` to find the commands for saving a provider key.
 Paste the key only at the masked prompt.
 Open the Agents panel with Ctrl-Space A.
 Choose New and select a harness marked Provider.

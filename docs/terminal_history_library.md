@@ -12,7 +12,7 @@ recorded as one change and shown at once.
 
 1. Run `backmux manager runs NAME` to list the available runs.
 2. Run `backmux manager play NAME RUN` to open playback at the selected run.
-3. Use the playback keys listed by `backmux help keys`. `[` and `]` change
+3. Use the playback keys listed by `backmux help playback`. `[` and `]` change
    runs, and Enter or Esc closes playback.
 
 In the terminal, press **Ctrl-Space**, then **,** to open the active pane’s recording

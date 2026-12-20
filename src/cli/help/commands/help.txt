@@ -4,7 +4,7 @@ Show help on a topic
 
   backmux help find agents        Find a task by description
   backmux help search record    Find matching topics, including close spellings
-  backmux help keys             Add an API key
+  backmux help api-key          Add an API key
   backmux help keyboard         Find keyboard shortcuts
   backmux help agents           Choose an agent task
   backmux help agents reply     Read one task

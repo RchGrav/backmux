@@ -40,7 +40,7 @@ HELP
 GUIDES  backmux help <guide>
   install    Install or update Backmux
   panes      Window Panel, zones, panes and subquads
-  keys       Save an API key for a provider
+  api-key    Save an API key for a provider
   keyboard   Find terminal shortcuts by task
   harnesses  Find agent names and connection options
   tui        Inspect and control a terminal app

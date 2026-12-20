@@ -266,15 +266,14 @@ static const char *const help_renamed[][2] = {
     {"users", "share"},
     {"comms", "messaging"},
     {"services", "service"},
-    {"key", "keys"},
-    {"api", "keys"},
-    {"apikey", "keys"},
-    {"api-key", "keys"},
-    {"api-keys", "keys"},
-    {"vault", "keys"},
+    {"key", "api-key"},
+    {"api", "api-key"},
+    {"apikey", "api-key"},
+    {"api-keys", "api-key"},
+    {"vault", "api-key"},
     {"secrets", "secret"},
-    {"token", "keys"},
-    {"credentials", "keys"},
+    {"token", "api-key"},
+    {"credentials", "api-key"},
     {"providers", "provider"},
     {"venice", "connection"},
     {"openrouter", "connection"},
@@ -319,7 +318,7 @@ int backmux_show_help_for(const char *topic, bool full) {
     for (size_t i = 0; i < sizeof(help_renamed) / sizeof(help_renamed[0]); i++)
         if (!strcasecmp(topic, help_renamed[i][0])) {
             topic = help_renamed[i][1];
-            if (full && !strcmp(topic, "keys")) topic = "secret";
+            if (full && !strcmp(topic, "api-key")) topic = "secret";
             break;
         }
     if (!strcasecmp(topic, "all") || !strcasecmp(topic, "index"))
@@ -327,11 +326,11 @@ int backmux_show_help_for(const char *topic, bool full) {
     if (!strcasecmp(topic, "agents")) topic = "tasks/index";
     if (!strcmp(topic, "tasks/index") || !strcmp(topic, "operator"))
         return backmux_help_print_view(topic, &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
-    if (!strcasecmp(topic, "keys") && !full)
-        return backmux_help_print_view("menus/keys", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
     if (!strcmp(topic, "zones")) topic = "terminal";
     if (!strcmp(topic, "interface-keys")) topic = "interface-keyboard";
-    if (!strcasecmp(topic, "keys") || (full && !strcmp(topic, "keyboard"))) { /* the keys pages, one source with the Ctrl-Space ? panel */
+    if (!full && (!strcasecmp(topic, "keys") || !strcasecmp(topic, "keyboard")))
+        return backmux_help_print_view("menus/keyboard", &view) == 0 ? 0 : BACKMUX_EXIT_USAGE;
+    if (!strcasecmp(topic, "keys") || !strcasecmp(topic, "keyboard")) { /* the keys pages, one source with the Ctrl-Space ? panel */
         static const char *const keys[] = {"keys/about", "keys/prefix", "keys/playback", "keys/scrollback", "keys/windows", "keys/terminal", "keys/more", "keys/mouse", "keys/interface-keyboard"};
         for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
             if (backmux_help_print_view(keys[i], &view) != 0) return BACKMUX_EXIT_USAGE;

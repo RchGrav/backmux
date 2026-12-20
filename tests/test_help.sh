@@ -107,18 +107,24 @@ for name, alias in commands:
 # same pages, and every key there is one the prefix code handles.
 order = ["about", "prefix", "playback", "scrollback", "windows", "terminal", "more", "mouse", "interface-keyboard"]
 assert help_output("help", "--full", "keys") == b"".join(whole(pages / "keys" / (n + ".txt")) for n in order)
+api_key = help_output("help", "api-key")
+assert api_key == person(pages / "menus/api-key.txt") and len(api_key.splitlines()) <= 8
+assert b"backmux secret set openrouter" in api_key and b"backmux secret set venice" in api_key
+assert b"backmux help keyboard" in api_key and b"RECORD MANAGER" not in api_key
+# keys names the keyboard, never the vault: a reader looking for shortcuts
+# must not land on credential setup, and vice versa.
 keys = help_output("help", "keys")
-assert keys == person(pages / "menus/keys.txt") and len(keys.splitlines()) <= 8
-assert b"backmux secret set openrouter" in keys and b"backmux secret set venice" in keys
-assert b"backmux help keyboard" in keys and b"RECORD MANAGER" not in keys
+assert keys == help_output("help", "keyboard") == person(pages / "menus/keyboard.txt")
+assert b"backmux secret" not in keys and b"backmux help prefix" in keys
+assert help_output("help", "--full", "api-key") == whole(pages / "commands/secret.txt")
 assert b"--profile <name>" in help_output("help", "interface")
 assert len(help_output("help", "keyboard").splitlines()) <= 12
 for topic in ["prefix", "scrollback", "playback", "windows", "zones"]:
     source = "terminal" if topic == "zones" else topic
     assert help_output("help", topic) == person(pages / "keys" / (source + ".txt"))
 assert help_output("help", "interface-keys") == (pages / "keys/interface-keyboard.txt").read_bytes()
-for query in ("key", "vault", "api", "apikey", "API-KEY"):
-    assert help_output("help", query) == keys
+for query in ("key", "vault", "api", "apikey", "API-KEY", "api-keys", "token", "credentials"):
+    assert help_output("help", query) == api_key, query
 for provider in ("openrouter", "venice"):
     card = help_output("help", provider)
     first = help_output("help", "search", provider).splitlines()[0]
@@ -129,7 +135,7 @@ for provider in ("openrouter", "venice"):
 assert b".context" in help_output("help", "interface")
 for query, match in [(("search", "encrypted"), b"secret"), (("openruter",), b"connection"),
                      (("copy", "text"), b"scrollback"), (("find", "agents"), b"harnesses"),
-                     (("save api key",), b"keys"), (("secreet",), b"secret"),
+                     (("save api key",), b"api-key"), (("secreet",), b"secret"),
                      (("agents", "read", "terminal"), b"look")]:
     results = help_output("help", *query)
     assert 1 <= len(results.splitlines()) <= 4, query
