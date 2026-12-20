@@ -38,6 +38,7 @@ mod machines;
 mod settings;
 #[cfg(not(test))]
 mod workspace;
+mod watermark;
 mod zones;
 
 #[no_mangle]
