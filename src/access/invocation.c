@@ -62,12 +62,15 @@ int backmux_init_invoking_user_store(const struct backmux_invocation *inv, struc
 }
 
 int backmux_init_personal_store(const struct backmux_invocation *inv, struct backmux_store *store) {
+    if (inv && inv->euid_root && inv->have_sudo_user && inv->invoking_home[0] == '/') {
+        return backmux_init_user_store_from_home(inv->invoking_home, store);
+    }
     char home[BACKMUX_PATH_MAX] = "";
     if (backmux_resolve_home(inv, home, sizeof(home)) != 0) {
         errno = EINVAL;
         return -1;
     }
-    return backmux_init_user_store_from_home(home, store);
+    return backmux_init_current_user_store(home, store);
 }
 
 int backmux_resolve_home(const struct backmux_invocation *inv, char *out, size_t cap) {

@@ -913,7 +913,7 @@ int backmux_perform_start_options(const struct backmux_invocation *inv,
             /* placed from inside another process: this attach is nested in it */
             struct backmux_store home_store;
             char home_buf[BACKMUX_PATH_MAX]; const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
-            bool have_home = home && *home && backmux_init_user_store_from_home(home, &home_store) == 0;
+            bool have_home = home && *home && backmux_init_current_user_store(home, &home_store) == 0;
             backmux_note_enclosing_call(store, have_home ? &home_store : NULL);
             backmux_console_set_composited(opts->chat);
             backmux_console_set_line_mode(pipe_mode, opts->split_output);

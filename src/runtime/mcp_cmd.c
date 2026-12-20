@@ -172,7 +172,7 @@ int backmux_cmd_mcp_action(int argc, char **argv, const char *verbs) {
     char vault_path[BACKMUX_PATH_MAX] = "", home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     struct backmux_store store = {0};
-    if (home && *home && backmux_init_user_store_from_home(home, &store) == 0) {
+    if (home && *home && backmux_init_current_user_store(home, &store) == 0) {
         char vp[BACKMUX_PATH_MAX];
         if (backmux_checked_snprintf(vp, sizeof(vp), "%s/vault", store.base) == 0)
             snprintf(vault_path, sizeof(vault_path), "%s", vp);

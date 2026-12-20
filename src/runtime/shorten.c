@@ -59,7 +59,10 @@ int backmux_shorten_word(const char *word, bool lone, const char *const *verbs, 
     (void)backmux_init_system_store(&system_store);
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_inv_home(&inv, home_buf, sizeof(home_buf));
-    if (home && *home) (void)backmux_init_user_store_from_home(home, &user_store);
+    if (home && *home) {
+        if (inv.euid_root && inv.have_sudo_user) (void)backmux_init_user_store_from_home(home, &user_store);
+        else (void)backmux_init_current_user_store(home, &user_store);
+    }
 
     /* What already has a meaning keeps it. */
     if (lone && (backmux_valid_alias(word) || backmux_valid_id_prefix(word)) &&

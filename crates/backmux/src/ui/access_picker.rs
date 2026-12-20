@@ -128,6 +128,13 @@ fn resolve_folder(raw: &str, home: &Path) -> Result<String, String> {
             return Err("Cannot add Backmux's config or state folder.".to_string());
         }
     }
+    if let Some(xdg) = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute()) {
+        let prot = xdg.join("backmux");
+        let prot = prot.canonicalize().unwrap_or(prot);
+        if real.starts_with(&prot) || prot.starts_with(&real) {
+            return Err("Cannot add Backmux's config or state folder.".to_string());
+        }
+    }
     Ok(real.to_string_lossy().into_owned())
 }
 
