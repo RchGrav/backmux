@@ -407,6 +407,14 @@
       "resolved": false,
       "updated_ms": 1797807639965,
       "workpad": false
+    },
+    {
+      "body": "Implemented in d94d3d83 on feature/wave3b-replay-proposals: gated setrlimit(RLIMIT_AS) off macOS (kept RLIMIT_CORE/RLIMIT_CPU + Monty ResourceLimits), surfaced non-ok script.run replies in skills.rs, canonicalized HOME/temp_dir/store_dir prefixes (workflow.rs, workspace.rs, src/store/layout.c), and lowercased program check in tests/project_history.py. Verified natively on macOS: script.run probe OK (value: 2), backmux-app worker_limits_apply_without_error PASS, todo_branch.py PASS, todo_intake.py PASS, project_worktrees/tasks/requests/peers/catalog PASS, todo.py Monty/PR/workpad/ACP PASS. Remaining macOS-only test_project_history.sh gaps filed as BM-53 (Backlog).",
+      "id": 300,
+      "issue": 51,
+      "resolved": false,
+      "updated_ms": 1797808956576,
+      "workpad": false
     }
   ],
   "events": [
@@ -3621,12 +3629,177 @@
       "seq": 292,
       "state": "Todo",
       "time_ms": 1797807640047
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 52,
+      "note": "Proposal captured during the Maiden Voyage:\n- Today script.run/script.catalog are only documented in commands/api.txt and commands/mcp.txt (not operator.txt or reference/scripting.txt), so agents rarely discover or use Monty.\n- Backmux already embeds Python recipes via include_str! (crates/backmux/src/api/tasks/issues/todo/skills.rs:10-29 -> scripts/symphony_skills.py).\n- Once BM-51 fixes setrlimit(RLIMIT_AS) EINVAL on macOS, expose a concise 1-line Monty hint in operator.txt and design a two-tier recipe model (built-in include_str! recipes shipped in the binary for zero-install cross-OS summaries/audits/BM-10/BM-16 helpers, plus optional .backmux/scripts/ overrides), and evaluate Monty binary size vs value during BM-28.",
+      "related": null,
+      "revision": 0,
+      "seq": 293,
+      "state": "Backlog",
+      "time_ms": 1797808062797
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 52,
+      "note": "discoverability, mcp, monty, roadmap",
+      "related": null,
+      "revision": 0,
+      "seq": 294,
+      "state": "Backlog",
+      "time_ms": 1797808062821
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 53,
+      "note": "Follow-up discovered during BM-51 verification on macOS arm64 (Python 3.15):\n1. process.ports returns unavailable (ENOTSUP) on Darwin in crates/backmux/src/api/process.rs:450 (blocks tests/script_host.py:120).\n2. tests/todo_reconnect.py:69 fails because the quoted remote command inherits full macOS PATH and exceeds 1023 bytes.\n3. tests/todo.py:238 (reload_and_reconcile) assertion failed on macOS timing.\n4. tests/project_handoffs.py:132 hit agent.prompt busy timing once on macOS.\nNote: Monty script.run, todo_branch.py, todo_intake.py, project_worktrees.py, project_tasks.py, project_requests.py, project_peers.py, project_catalog.py, and todo.py Monty/PR/workpad/ACP all PASS natively on macOS after BM-51.",
+      "related": null,
+      "revision": 0,
+      "seq": 295,
+      "state": "Backlog",
+      "time_ms": 1797808946834
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 1,
+      "note": "Wave 3B audit & verification on macOS arm64: zero LogicalThst references remain in crates/; libth tests (rec6, rec6_stream, rec6_spool, rec6_scrollback, rec6_stress, ffi_rec) all PASS; stream_pty.py confirmed zero idle output when waiting for \\x1b[?2026l (macOS 1024-byte PTY buffer splits the initial READY frame across reads); api::recording (18/18) and history (23/23) PASS; test_console_capture.sh PASS; all 3 targeted test_backmux.sh tests (idle recordings stay unchanged, a recording holds a resize, compositor input with and without a live Format 6 stream) PASS after dropping rank-0 passive Saved label before shortening Records (bar.rs) and lowering cap_mode brief_rank=7 (mux_bar.c) so Records stays full on 100-col streaming bars (commit 1f0050ef).",
+      "related": null,
+      "revision": 1,
+      "seq": 296,
+      "state": "approved",
+      "time_ms": 1797808956493
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 1,
+      "note": "Wave 3B Format 6 audit",
+      "related": null,
+      "revision": 1,
+      "seq": 297,
+      "state": "in-progress",
+      "time_ms": 1797808956523
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 1,
+      "note": "All Format 6 recording, stream, idle, resize, and compositor backchannel checks pass.",
+      "related": null,
+      "revision": 1,
+      "seq": 298,
+      "state": "verified",
+      "time_ms": 1797808956543
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 1,
+      "note": "Format 6 two-way stream verified and closed on dev + Wave 3B.",
+      "related": null,
+      "revision": 1,
+      "seq": 299,
+      "state": "closed",
+      "time_ms": 1797808956556
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 51,
+      "note": "Implemented in d94d3d83 on feature/wave3b-replay-proposals: gated setrlimit(RLIMIT_AS) off macOS (kept RLIMIT_CORE/RLIMIT_CPU + Monty ResourceLimits), surfaced non-ok script.run replies in skills.rs, canonicalized HOME/temp_dir/store_dir prefixes (workflow.rs, workspace.rs, src/store/layout.c), and lowercased program check in tests/project_history.py. Verified natively on macOS: script.run probe OK (value: 2), backmux-app worker_limits_apply_without_error PASS, todo_branch.py PASS, todo_intake.py PASS, project_worktrees/tasks/requests/peers/catalog PASS, todo.py Monty/PR/workpad/ACP PASS. Remaining macOS-only test_project_history.sh gaps filed as BM-53 (Backlog).",
+      "related": null,
+      "revision": 0,
+      "seq": 300,
+      "state": "Todo",
+      "time_ms": 1797808956576
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 51,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 301,
+      "state": "Human Review",
+      "time_ms": 1797808956596
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 9,
+      "note": "Wave 3B compression benchmark",
+      "related": null,
+      "revision": 1,
+      "seq": 302,
+      "state": "in-progress",
+      "time_ms": 1797808956612
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 9,
+      "note": "Implemented in 1be2a66e on feature/wave3b-replay-proposals: bench_f6_compression.rs compares STORED (codec 0) vs Zstd L3 across 5 workloads (idle 1.26x, 5k scrolling 7.31x, agent transcript 14.05x, 120x40 redraw 5.15x, weather storm 5.68x; 0.02-0.80ms Zstd pack time; peak RSS 15,168 KiB; 5/5 replay parity & stored HTML export parity; web/chunk.js:304 supports codec===0). Full report & BM-30 recommendation in docs/terminal-history-compression-20261220.md.",
+      "related": null,
+      "revision": 1,
+      "seq": 303,
+      "state": "verified",
+      "time_ms": 1797808956624
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 10,
+      "note": "Wave 3B Activity->Replay implementation",
+      "related": null,
+      "revision": 1,
+      "seq": 304,
+      "state": "in-progress",
+      "time_ms": 1797808956639
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 10,
+      "note": "Implemented in fac5b933 + 1f0050ef on feature/wave3b-replay-proposals: render_target_at + todo.replay API/schema with unit tests (simultaneous agents, restarts, missing media, preceding-frame seek between two timestamps), Todo TUI Activity -> [Replay @ time] (p/P/click), and Web UI ?at_ms= player seek + store fallback + [Replay @ time] buttons. Verified with cargo test, clippy -D warnings, and test_todo_window.sh.",
+      "related": null,
+      "revision": 1,
+      "seq": 305,
+      "state": "verified",
+      "time_ms": 1797808956661
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 16,
+      "note": "Wave 3B proposal notifications",
+      "related": null,
+      "revision": 1,
+      "seq": 306,
+      "state": "in-progress",
+      "time_ms": 1797808956673
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 16,
+      "note": "Implemented in 1f0050ef on feature/wave3b-replay-proposals: Rust ProposalNotifier (todo_panel/proposals.rs) with per-project (scope, id) -> revision tracking, one-time notices, and unit tests; app_todo.h FFI + thin C hooks in mux.c/mux_todo.c/mux_bar.c (dynamic Proposals ●N only when >0 & BM_BTN_TODO hidden, clean BM-41 bar untouched when 0); [i] Ask a question & [R] Reject in Todo Review; Web UI header badge + sessionStorage-deduped clickable toast. Verified via isolated nested Backmux TUI screenshots at 120x40 & 80x24 (badge visible, click opens Review with all 4 controls, Approve clears badge cleanly).",
+      "related": null,
+      "revision": 1,
+      "seq": 307,
+      "state": "verified",
+      "time_ms": 1797808956689
     }
   ],
   "format": "backmux.tickets.v1",
   "issues": [
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3635,10 +3808,10 @@
       "labels": [],
       "priority": "critical",
       "revision": 1,
-      "state": "approved",
+      "state": "closed",
       "ticket": false,
       "title": "Fix Format 6 two-way terminal stream and remove the duplicate logical stream",
-      "updated_ms": 1797784183104
+      "updated_ms": 1797808956556
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -3746,7 +3919,7 @@
       "updated_ms": 1797807639781
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3755,13 +3928,13 @@
       "labels": [],
       "priority": "high",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Measure uncompressed Format 6 recording and two-way transport before unifying the shim for the web interface",
-      "updated_ms": 1797784213703
+      "updated_ms": 1797808956624
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3770,10 +3943,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Open the matching recording at a Todo activity timestamp",
-      "updated_ms": 1797784781103
+      "updated_ms": 1797808956661
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -3851,7 +4024,7 @@
       "updated_ms": 1797807639854
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3860,10 +4033,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Notify users when a project proposal is ready for review",
-      "updated_ms": 1797784831399
+      "updated_ms": 1797808956689
     },
     {
       "assignee": null,
@@ -4483,10 +4656,45 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Fix Monty script worker setrlimit(RLIMIT_AS) EINVAL on macOS and surface script failures in todo skills",
-      "updated_ms": 1797807640047
+      "updated_ms": 1797808956596
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Proposal captured during the Maiden Voyage:\n- Today script.run/script.catalog are only documented in commands/api.txt and commands/mcp.txt (not operator.txt or reference/scripting.txt), so agents rarely discover or use Monty.\n- Backmux already embeds Python recipes via include_str! (crates/backmux/src/api/tasks/issues/todo/skills.rs:10-29 -> scripts/symphony_skills.py).\n- Once BM-51 fixes setrlimit(RLIMIT_AS) EINVAL on macOS, expose a concise 1-line Monty hint in operator.txt and design a two-tier recipe model (built-in include_str! recipes shipped in the binary for zero-install cross-OS summaries/audits/BM-10/BM-16 helpers, plus optional .backmux/scripts/ overrides), and evaluate Monty binary size vs value during BM-28.",
+      "duplicate_of": null,
+      "id": 52,
+      "labels": [
+        "discoverability",
+        "mcp",
+        "monty",
+        "roadmap"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Backlog",
+      "ticket": true,
+      "title": "Add operator.txt discovery for Monty script.run and design baked-in reusable recipes",
+      "updated_ms": 1797808062821
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Follow-up discovered during BM-51 verification on macOS arm64 (Python 3.15):\n1. process.ports returns unavailable (ENOTSUP) on Darwin in crates/backmux/src/api/process.rs:450 (blocks tests/script_host.py:120).\n2. tests/todo_reconnect.py:69 fails because the quoted remote command inherits full macOS PATH and exceeds 1023 bytes.\n3. tests/todo.py:238 (reload_and_reconcile) assertion failed on macOS timing.\n4. tests/project_handoffs.py:132 hit agent.prompt busy timing once on macOS.\nNote: Monty script.run, todo_branch.py, todo_intake.py, project_worktrees.py, project_tasks.py, project_requests.py, project_peers.py, project_catalog.py, and todo.py Monty/PR/workpad/ACP all PASS natively on macOS after BM-51.",
+      "duplicate_of": null,
+      "id": 53,
+      "labels": [],
+      "priority": "low",
+      "revision": 0,
+      "state": "Backlog",
+      "ticket": true,
+      "title": "macOS test_project_history.sh remaining portability gaps (process.ports ENOTSUP, todo_reconnect 1023B PATH, reload/handoff timing)",
+      "updated_ms": 1797808946834
     }
   ],
   "relations": [
