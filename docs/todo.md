@@ -113,7 +113,7 @@ to `todo.create` or use `backmux todo create "Follow-up" --blockedBy 1`.
 Read the prerequisite IDs in the `blocked_by` list from `todo.show`.
 
 Use `next` as `after` for more results. The status view accepts `since_ms` in Unix
-milliseconds. It includes up to 20 recent events and a total count. For complete
+milliseconds. It includes up to 12 recent events (single-line summaries) and a total count. For complete
 issue history, page through `todo.show`. Check `todo.runs` for individual results.
 
 Monty can call the read methods directly, including `todo.asset`. The deployed
@@ -140,6 +140,33 @@ backmux api script.run "$(jq -nc --arg id "$id" '{
 
 Recover a receipt with `request.read`. Reusing an ID cannot repeat the effect.
 Start the supervisor directly with `backmux todo run`.
+
+## Portable ticket snapshots (`.backmux/tickets.json`)
+
+Backmux stores each project's live journal in a private per-machine SQLite
+database keyed to the local Git directory. To share tickets, states, labels,
+dependencies, comments, and event history across machines without sharing
+machine-local execution handles or secrets, export a Git-tracked snapshot:
+
+```sh
+backmux todo export [<file>]                # default: .backmux/tickets.json
+backmux todo import [<file>] [--replace]    # requires a local user
+```
+
+Exports pass through the vault masker and strip local `execution` and `process`
+handles.
+
+### Peer-agent sync and `issue_reviewer` boundary
+
+- `backmux todo export` (`todo.export`) is safe for agents inside panes.
+- `backmux todo import` (`todo.import`) requires a local user (`issue_reviewer`)
+  and is refused inside agent-tagged panes so agents cannot bypass proposal
+  approval or inject state transitions directly into the journal.
+- **Cross-machine convention:** designate one host's SQLite store as
+  authoritative. After creating or updating tickets, run `backmux todo export`
+  and commit `.backmux/tickets.json` (on your feature branch or as a single-file
+  commit on clean `dev`). On secondary machines, a local user (outside an
+  agent-tagged pane) pulls and runs `backmux todo import`.
 
 ## Web interface and floating Todo window
 

@@ -106,7 +106,7 @@ pub fn cli(args: &[String]) -> Result<i32> {
             }
         }
         if let Some(next) = output["data"]["next"].as_i64() {
-            println!("Next page · repeat with --after {next}");
+            println!("Next page · repeat with --after {next} (or pass --limit 50)");
         }
     } else {
         println!("{}", serde_json::to_string_pretty(&output).unwrap());

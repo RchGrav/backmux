@@ -180,24 +180,26 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
         if d["issues"] == json!([]) {
             out.push("No open work on this page.".into())
         }
-        out.push(format!(
-            "Recent activity   ·   {} events",
-            d["change_count"]
-        ));
-        for change in d["changes"].as_array().unwrap() {
+        if d["after"].as_i64().unwrap_or(0) == 0 {
             out.push(format!(
-                "{} UTC  #{}  {}  {}",
-                text(&change["time_utc"]),
-                change["id"],
-                text(&change["action"]),
-                text(&change["note"])
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(110)
-                    .collect::<String>()
+                "Recent activity   ·   {} events",
+                d["change_count"]
             ));
+            for change in d["changes"].as_array().unwrap() {
+                out.push(format!(
+                    "{} UTC  #{}  {}  {}",
+                    text(&change["time_utc"]),
+                    change["id"],
+                    text(&change["action"]),
+                    text(&change["note"])
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(110)
+                        .collect::<String>()
+                ));
+            }
         }
     } else if let Some(runs) = d["runs"].as_array() {
         for run in runs {
@@ -265,4 +267,31 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
         }
     }
     out.iter().map(|v| sanitize_agent_text(v)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn todo_status_omits_recent_activity_on_later_pages() {
+        let base = json!({
+            "status": "ok",
+            "data": {
+                "counts": {"Todo": 2},
+                "supervisor": {"active": false},
+                "issues": [{"id": 1, "priority": "normal", "state": "Todo", "next_action": "ready", "title": "One"}],
+                "change_count": 3,
+                "changes": [{"time_utc": "2026-12-20 00:00:00", "id": 1, "action": "create", "note": "First"}],
+                "after": 0
+            }
+        });
+        let page1 = lines(&base).join("\n");
+        assert!(page1.contains("Recent activity"), "{page1}");
+        let mut page2_json = base;
+        page2_json["data"]["after"] = json!(25);
+        page2_json["data"]["changes"] = json!([]);
+        let page2 = lines(&page2_json).join("\n");
+        assert!(!page2.contains("Recent activity"), "{page2}");
+    }
 }

@@ -369,8 +369,8 @@ impl Journal {
             counts[key] = json!(count);
         }
         let mut q=self.db.prepare("SELECT id FROM issues i LEFT JOIN todo_tickets t ON i.id=t.issue
- WHERE CASE WHEN t.issue IS NULL THEN i.state NOT IN ('closed','duplicate','wont-fix')
- ELSE lower(trim(i.state)) NOT IN (SELECT value FROM json_each(?3)) END
+ WHERE CASE WHEN t.issue IS NULL THEN i.state NOT IN ('closed','duplicate','wont-fix','rejected')
+ ELSE lower(trim(i.state))!='rejected' AND lower(trim(i.state)) NOT IN (SELECT value FROM json_each(?3)) END
  ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id LIMIT ?1 OFFSET ?2").map_err(failure)?;
         let after = x["after"].as_i64().unwrap_or(0);
         let limit = x["limit"].as_i64().unwrap_or(25);
@@ -431,8 +431,32 @@ impl Journal {
         }
         let more = work.len() > limit as usize;
         work.truncate(limit as usize);
-        let mut q=self.db.prepare("SELECT issue,seq,action,substr(note,1,512),datetime(time_ms/1000,'unixepoch'),time_ms,state FROM issue_events WHERE time_ms>=?1 ORDER BY seq DESC LIMIT 20").map_err(failure)?;
-        let changes=q.query_map([since],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"seq":r.get::<_,i64>(1)?,"action":r.get::<_,String>(2)?,"note":r.get::<_,String>(3)?,"time_utc":r.get::<_,String>(4)?,"time_ms":r.get::<_,i64>(5)?,"state":r.get::<_,String>(6)?}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        let changes = if after == 0 {
+            let mut q = self
+                .db
+                .prepare("SELECT issue,seq,action,substr(note,1,256),datetime(time_ms/1000,'unixepoch'),time_ms,state FROM issue_events WHERE time_ms>=?1 ORDER BY seq DESC LIMIT 12")
+                .map_err(failure)?;
+            let rows = q
+                .query_map([since], |r| {
+                    let raw_note = r.get::<_, String>(3)?;
+                    let first = raw_note
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                        .unwrap_or("");
+                    let mut note: String = first.chars().take(60).collect();
+                    if first.chars().count() > 60 {
+                        note.push('…');
+                    }
+                    Ok(json!({"id":r.get::<_,i64>(0)?,"seq":r.get::<_,i64>(1)?,"action":r.get::<_,String>(2)?,"note":note,"time_utc":r.get::<_,String>(4)?,"time_ms":r.get::<_,i64>(5)?,"state":r.get::<_,String>(6)?}))
+                })
+                .map_err(failure)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(failure)?;
+            rows
+        } else {
+            vec![]
+        };
         let n: i64 = self
             .db
             .query_row(
@@ -466,7 +490,7 @@ impl Journal {
             .map_err(failure)?;
         let active = owner.is_some() && lock_path(path).exists() && lock(path).is_err();
         self.snapshot(
-            json!({"counts":counts,"issues":work,"next":more.then_some(after.saturating_add(limit)),
+            json!({"counts":counts,"issues":work,"after":after,"next":more.then_some(after.saturating_add(limit)),
  "since_ms":since,"changes":changes,"change_count":n,
  "supervisor":{"workflow_error":workflow_error,"active":active,"id":owner,"running":running,"recovery_needed":!active&&running>0}}),
         )
