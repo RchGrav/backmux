@@ -241,8 +241,9 @@ fn expand(root: &Path, s: &str) -> Result<PathBuf> {
         return Err(bad());
     }
     let path = if raw == "~" || raw.starts_with("~/") {
-        std::env::home_dir()
-            .ok_or_else(bad)?
+        let home = std::env::home_dir().ok_or_else(bad)?;
+        home.canonicalize()
+            .unwrap_or(home)
             .join(raw.strip_prefix("~/").unwrap_or(""))
     } else {
         root.join(raw)

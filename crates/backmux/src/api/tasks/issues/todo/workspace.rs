@@ -10,7 +10,10 @@ use std::{
 pub(super) fn location(_: &Path, _: &Project, id: i64, flow: &workflow::Flow) -> PathBuf {
     flow.root
         .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join("symphony_workspaces"))
+        .unwrap_or_else(|| {
+            let tmp = std::env::temp_dir();
+            tmp.canonicalize().unwrap_or(tmp).join("symphony_workspaces")
+        })
         .join(format!("BM-{id}"))
 }
 fn bad() -> Reply {

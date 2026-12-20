@@ -81,9 +81,11 @@ int backmux_init_current_user_store(const char *home, struct backmux_store *stor
 
 int backmux_init_user_store_dir(const char *directory, struct backmux_store *store) {
     if (!directory || *directory != '/') { errno = EINVAL; return -1; }
+    char resolved[BACKMUX_PATH_MAX];
+    const char *base = canonicalize_existing_prefix(directory, resolved, sizeof(resolved));
     memset(store, 0, sizeof(*store));
     store->kind = STORE_USER_LOCAL;
-    if (backmux_checked_snprintf(store->base, sizeof(store->base), "%s", directory) != 0 ||
+    if (backmux_checked_snprintf(store->base, sizeof(store->base), "%s", base) != 0 ||
         backmux_checked_snprintf(store->record_dir, sizeof(store->record_dir), "%s", store->base) != 0 ||
         backmux_checked_snprintf(store->log_dir, sizeof(store->log_dir), "%s", store->base) != 0 ||
         backmux_checked_snprintf(store->console_dir, sizeof(store->console_dir), "%s/console", store->base) != 0)

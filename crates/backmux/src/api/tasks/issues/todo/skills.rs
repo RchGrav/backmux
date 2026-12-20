@@ -32,6 +32,9 @@ pub(super) fn plan(r: &Runner<'_>, x: &Value) -> Result<Value> {
         .validate("script.run", &args)
         .map_err(|_| invalid("Monty scripting is unavailable."))?;
     let mut reply = r.script("script.run", &args)?;
+    if reply.body["status"] != "ok" {
+        return Err(reply);
+    }
     let mut data = reply.body["data"]["value"].take();
     let bad = || invalid("Check the bundled Backmux Todo skill mapping.");
     let roots = data["roots"].as_array().ok_or_else(bad)?;

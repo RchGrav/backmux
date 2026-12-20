@@ -23,7 +23,7 @@ def recording(client):
     cli("wait", target, "--exit", "--timeout", "15000")
     sessions = client.action("history.list", source="recording")
     session, = sessions["data"]["sessions"]
-    assert session["process"] == target and session["program"].startswith("python"), session
+    assert session["process"] == target and session["program"].lower().startswith("python"), session
     first = client.linked_action("history.list", sessions, "history.read", "history", limit=1)
     assert first["data"]["messages"][0]["text"] == "boundary FIRST", first
     assert first["data"]["total"] >= 5202

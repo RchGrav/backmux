@@ -22,11 +22,15 @@ pub fn start() -> io::Result<Command> {
 fn limits() -> io::Result<()> {
     // The interpreter's allocator must never impose a memory ceiling on
     // the whole compositor. Keep even compiler failures inside this process.
-    for (resource, limit) in [
+    let specs: &[(libc::c_int, libc::rlim_t)] = &[
         (libc::RLIMIT_CORE, 0),
         (libc::RLIMIT_CPU, 5),
+        // Darwin arm64 XNU maps the dyld shared cache above 512 MiB of virtual
+        // address space and rejects RLIMIT_AS with EINVAL.
+        #[cfg(not(target_os = "macos"))]
         (libc::RLIMIT_AS, 512 * 1024 * 1024),
-    ] {
+    ];
+    for &(resource, limit) in specs {
         let mut r = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
@@ -82,6 +86,10 @@ fn interpret(mut input: impl io::Read, mut output: impl io::Write) -> Result<Fra
         } => {
             let tracker = ResourceTracker::new(ResourceLimits {
                 max_feed_duration: Some(Duration::from_secs(2)),
+                max_turn_duration: Some(Duration::from_secs(2)),
+                // Recorded for Monty; hard allocator enforcement requires monty-alloc.
+                max_memory: Some(256 * 1024 * 1024),
+                gc_interval: Some(10_000),
                 max_recursion_depth: 64,
                 max_suspensions: MAX_CALLS,
                 ..Default::default()
@@ -177,4 +185,14 @@ pub fn worker() -> i32 {
         .and_then(|()| interpret(io::stdin().lock(), &mut out))
         .unwrap_or_else(Frame::Failed);
     i32::from(result.send(out).is_err())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_limits_apply_without_error() {
+        limits().expect("worker resource limits should succeed on this OS");
+    }
 }
