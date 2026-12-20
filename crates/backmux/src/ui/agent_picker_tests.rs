@@ -26,6 +26,7 @@ fn mk_agent(id: &str, name: &str) -> RegistryAgent {
         name: name.into(),
         version: "1.0.0".into(),
         description: String::new(),
+        icon: None,
         distribution: Distribution::default(),
     }
 }

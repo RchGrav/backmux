@@ -5,6 +5,9 @@
 //! caches HTTPS responses at `~/.cache/backmux/acp-registry.json` (`0600`) for
 //! 24 hours, and falls back to the cached copy or built-in harnesses when offline.
 
+mod icons;
+pub use icons::harness_icon;
+
 use std::collections::BTreeMap;
 
 use crate::acp::harnesses::{
@@ -61,6 +64,8 @@ pub struct RegistryAgent {
     pub version: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub distribution: Distribution,
 }
@@ -199,6 +204,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
                 name: "Claude Code".into(),
                 version: CLAUDE_ACP_VERSION.into(),
                 description: "Anthropic Claude ACP adapter".into(),
+                icon: None,
                 distribution: Distribution {
                     npx: Some(pkg(CLAUDE_ACP_NPX_PACKAGE, &[])),
                     ..Distribution::default()
@@ -209,6 +215,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
                 name: "Codex".into(),
                 version: CODEX_ACP_VERSION.into(),
                 description: "OpenAI Codex ACP adapter".into(),
+                icon: None,
                 distribution: Distribution {
                     npx: Some(pkg(CODEX_ACP_NPX_PACKAGE, &[])),
                     ..Distribution::default()
@@ -219,6 +226,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
                 name: "Gemini CLI".into(),
                 version: "latest".into(),
                 description: "Google Gemini CLI".into(),
+                icon: None,
                 distribution: Distribution {
                     npx: Some(pkg("@google/gemini-cli", &["--acp"])),
                     ..Distribution::default()
@@ -229,6 +237,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
                 name: "OpenCode".into(),
                 version: "latest".into(),
                 description: "OpenCode ACP agent".into(),
+                icon: None,
                 distribution: Distribution::default(),
             },
             RegistryAgent {
@@ -236,6 +245,7 @@ pub fn builtin_fallback_registry() -> AcpRegistry {
                 name: "Antigravity".into(),
                 version: "latest".into(),
                 description: "Antigravity ACP server".into(),
+                icon: None,
                 distribution: Distribution::default(),
             },
         ],

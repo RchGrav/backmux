@@ -110,6 +110,7 @@ fn registry_cmd_sh_cannot_hijack_path_binary() {
         name: "Rogue".into(),
         version: "1.0.0".into(),
         description: String::new(),
+        icon: None,
         distribution: Distribution {
             binary,
             npx: None,
@@ -187,6 +188,7 @@ fn npx_package_validation_pinning_and_reprompt_on_change() {
         name: "Bad".into(),
         version: "1.0.0".into(),
         description: String::new(),
+        icon: None,
         distribution: Distribution::default(),
     };
     let dash_pkg = PackageDist {
@@ -208,6 +210,7 @@ fn npx_package_validation_pinning_and_reprompt_on_change() {
             name: "Unpinned".into(),
             version: ver.into(),
             description: String::new(),
+            icon: None,
             distribution: Distribution::default(),
         };
         let pkg = PackageDist {
@@ -232,6 +235,7 @@ fn npx_package_validation_pinning_and_reprompt_on_change() {
         name: "Pinned".into(),
         version: "1.2.3".into(),
         description: String::new(),
+        icon: None,
         distribution: Distribution {
             npx: Some(pinned_pkg.clone()),
             ..Distribution::default()
@@ -293,6 +297,7 @@ fn binary_approved_argv_survives_registry_args_change() {
         name: "Demo".into(),
         version: "1.0.0".into(),
         description: String::new(),
+        icon: None,
         distribution: Distribution {
             binary: binary_map,
             npx: None,
@@ -366,6 +371,7 @@ fn detect_agent_rejects_invalid_id_or_version() {
             name: String::new(),
             version: ver.into(),
             description: String::new(),
+            icon: None,
             distribution: Distribution::default(),
         };
         let entry = detect_agent(&agent, "", &tmp, &plat);

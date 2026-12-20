@@ -288,6 +288,7 @@ fn binary_install_always_prompts_first_and_verifies_sha256() {
         name: "Demo Agent".into(),
         version: "0.9.0".into(),
         description: String::new(),
+        icon: None,
         distribution: Distribution::default(),
     };
 
