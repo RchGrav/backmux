@@ -1202,6 +1202,50 @@
       "seq": 107,
       "state": "approved",
       "time_ms": 1797784831399
+    },
+    {
+      "action": "approve",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 13,
+      "note": "",
+      "related": null,
+      "revision": 1,
+      "seq": 108,
+      "state": "approved",
+      "time_ms": 1797787840272
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 35,
+      "note": "Currently only Chat dodges an obstructed focused pane via `mux_chat_avoid` (`src/console/mux_chat.c:442-463`) and `chat_step_aside` / `chat_come_back` (`src/console/chat_window.c:69-81`), sliding to one of 4 screen corners (or hiding when `p->interface` and no corner is clear). Other floating windows (`Todo` `PANEL_TODO` in `src/console/mux_todo.c`, `Agents`/`Changes` `PANEL_AGENTS` in `src/console/mux_changes.c`, map panels in `mux_panel.h`, and floaters in `floatwin.c`) do not dodge or collapse when blocking the active pane.\n\nGoal:\n- Generalize active-pane obstruction handling across all floating windows.\n- Keep Chat's specific corner-dodging behavior, while non-Chat floaters slide (`motion_scaled_ms()` / `motion_ease`) onto an unobstructed non-active pane/region when one fits cleanly.\n- Add **Shelf** on the bottom bar (`src/console/mux_bar.c`), displayed as `Shelf (N)` or `[ ≡ Shelf N ]` when one or more floating windows are shelved.\n- Vocabulary: *shelve window*, *shelve overlapping windows*, *show shelf*, *unshelve window*.\n\nBehavior:\n- When focus enters or the user clicks an obstructed pane and no clear off-pane spot fits (e.g., 1-pane layout, zoomed pane, narrow split) — or when explicitly shelved via a title-bar control/shortcut — collapse obstructing floating windows into `Shelf (N)`.\n- Preserve each window's saved user rectangle (`ux, uy, uw, uh`), scroll position, and unsaved drafts/state.\n- Clicking `Shelf (N)` opens a stacked list popup to unshelve or reposition any shelved window on demand.\n- Leaving the obstructed pane automatically returns auto-dodged and auto-shelved windows to their saved user positions.\n- Update `docs/glossary.md` and `src/cli/help/keys/{windows,prefix}.txt` with Shelf terminology.\n\nAcceptance criteria:\n- Unit/compositor test covering: (1) non-Chat floater sliding off an active pane in a multi-pane layout, (2) auto-shelving into `Shelf (N)` when no clear space exists, (3) clicking `Shelf (N)` to inspect and unshelve, (4) automatic return when focus leaves the pane, and (5) preserved state/drafts across shelve/unshelve.",
+      "related": null,
+      "revision": 0,
+      "seq": 109,
+      "state": "Todo",
+      "time_ms": 1797792740456
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 36,
+      "note": "General compositor lifecycle issue (NOT remote-specific): observed when the last shell was moved to another machine, and applies whenever the last pane in a resident `backmux` / `backmux shell` workspace (`m->resident == true`) exits, detaches (`prefix ]`), is attached from another local terminal, or is pulled away.\n\nSource location:\n- `src/console/mux.c:292`: `if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;`\n\nExpected behavior:\n- Keep a resident workspace (`m->resident`) alive when `mux_pane_here(m) == 0`; explicitly leaving the workspace remains `prefix x`.\n- Display a clear empty-workspace message (e.g., \"No terminals are attached here\") with hints for `prefix Enter` (new shell) and `prefix r` (Record Manager).\n- Keep the bottom bar, prefix shortcuts, and floating windows (`Todo`, `Chat`, `Record Manager`, `Shelf`) responsive so panes can be opened or re-attached without restarting `backmux`.\n\nObserved behavior:\n- `bm_console_prepare` returns `0` immediately and kills the resident `backmux` session whenever its last attached pane leaves.\n\nAcceptance criteria:\n- Test that detaching, exiting, or pulling away the last pane in a resident `backmux shell` keeps the workspace alive showing the empty-state notice, allows opening a new shell or re-attaching a running process via Record Manager, and still exits cleanly on `prefix x`.",
+      "related": null,
+      "revision": 0,
+      "seq": 110,
+      "state": "Todo",
+      "time_ms": 1797792740465
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 37,
+      "note": "The user noted dissatisfaction with inverted solid-background color fills on pane / remote `@machine` header badges.\n\nSource locations:\n- `src/console/mux_links.c:242-267`: `mux_links_style` returns `{BACKMUX_ATTR_BOLD, 231, palette[color]}` (bright white fg `231` on solid colored bg fill).\n- `src/console/mux_draw.c:177-191`: renders pane header chips with `mux_agent_style(mux_pane_harness(p), true)` and `mux_links_style(p->machine)`.\n\nGoal / acceptance criteria:\n- Replace harsh inverted solid-background fills on `@machine` and pane name-bar badges with clean foreground accent colors on the standard bar/frame surface, aligned with `DESIGN.md`.\n- Preserve readability across dark/light terminals and keep distinct machine colors identifiable.\n- Verify rendered output with `backmux screenshot --image` at 80x24 and 120x40.",
+      "related": null,
+      "revision": 0,
+      "seq": 111,
+      "state": "Todo",
+      "time_ms": 1797792740487
     }
   ],
   "format": "backmux.tickets.v1",
@@ -1396,10 +1440,10 @@
       "labels": [],
       "priority": "low",
       "revision": 1,
-      "state": "proposed",
+      "state": "approved",
       "ticket": false,
       "title": "Avoid the duplicate error when kill targets an exited process",
-      "updated_ms": 1797754104858
+      "updated_ms": 1797787840272
     },
     {
       "assignee": null,
@@ -1733,6 +1777,61 @@
       "ticket": true,
       "title": "Phase 9: Unified permission-gated computer use across capable agents (incl. Windows app testing)",
       "updated_ms": 1797783026556
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Currently only Chat dodges an obstructed focused pane via `mux_chat_avoid` (`src/console/mux_chat.c:442-463`) and `chat_step_aside` / `chat_come_back` (`src/console/chat_window.c:69-81`), sliding to one of 4 screen corners (or hiding when `p->interface` and no corner is clear). Other floating windows (`Todo` `PANEL_TODO` in `src/console/mux_todo.c`, `Agents`/`Changes` `PANEL_AGENTS` in `src/console/mux_changes.c`, map panels in `mux_panel.h`, and floaters in `floatwin.c`) do not dodge or collapse when blocking the active pane.\n\nGoal:\n- Generalize active-pane obstruction handling across all floating windows.\n- Keep Chat's specific corner-dodging behavior, while non-Chat floaters slide (`motion_scaled_ms()` / `motion_ease`) onto an unobstructed non-active pane/region when one fits cleanly.\n- Add **Shelf** on the bottom bar (`src/console/mux_bar.c`), displayed as `Shelf (N)` or `[ ≡ Shelf N ]` when one or more floating windows are shelved.\n- Vocabulary: *shelve window*, *shelve overlapping windows*, *show shelf*, *unshelve window*.\n\nBehavior:\n- When focus enters or the user clicks an obstructed pane and no clear off-pane spot fits (e.g., 1-pane layout, zoomed pane, narrow split) — or when explicitly shelved via a title-bar control/shortcut — collapse obstructing floating windows into `Shelf (N)`.\n- Preserve each window's saved user rectangle (`ux, uy, uw, uh`), scroll position, and unsaved drafts/state.\n- Clicking `Shelf (N)` opens a stacked list popup to unshelve or reposition any shelved window on demand.\n- Leaving the obstructed pane automatically returns auto-dodged and auto-shelved windows to their saved user positions.\n- Update `docs/glossary.md` and `src/cli/help/keys/{windows,prefix}.txt` with Shelf terminology.\n\nAcceptance criteria:\n- Unit/compositor test covering: (1) non-Chat floater sliding off an active pane in a multi-pane layout, (2) auto-shelving into `Shelf (N)` when no clear space exists, (3) clicking `Shelf (N)` to inspect and unshelve, (4) automatic return when focus leaves the pane, and (5) preserved state/drafts across shelve/unshelve.",
+      "duplicate_of": null,
+      "id": 35,
+      "labels": [
+        "compositor",
+        "floating-windows",
+        "ui"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Add bottom-bar Shelf and active-pane obstruction dodging for all floating windows",
+      "updated_ms": 1797792740456
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "General compositor lifecycle issue (NOT remote-specific): observed when the last shell was moved to another machine, and applies whenever the last pane in a resident `backmux` / `backmux shell` workspace (`m->resident == true`) exits, detaches (`prefix ]`), is attached from another local terminal, or is pulled away.\n\nSource location:\n- `src/console/mux.c:292`: `if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;`\n\nExpected behavior:\n- Keep a resident workspace (`m->resident`) alive when `mux_pane_here(m) == 0`; explicitly leaving the workspace remains `prefix x`.\n- Display a clear empty-workspace message (e.g., \"No terminals are attached here\") with hints for `prefix Enter` (new shell) and `prefix r` (Record Manager).\n- Keep the bottom bar, prefix shortcuts, and floating windows (`Todo`, `Chat`, `Record Manager`, `Shelf`) responsive so panes can be opened or re-attached without restarting `backmux`.\n\nObserved behavior:\n- `bm_console_prepare` returns `0` immediately and kills the resident `backmux` session whenever its last attached pane leaves.\n\nAcceptance criteria:\n- Test that detaching, exiting, or pulling away the last pane in a resident `backmux shell` keeps the workspace alive showing the empty-state notice, allows opening a new shell or re-attaching a running process via Record Manager, and still exits cleanly on `prefix x`.",
+      "duplicate_of": null,
+      "id": 36,
+      "labels": [
+        "compositor",
+        "lifecycle"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Keep resident backmux workspace open with empty-state notice when zero panes are attached (mux.c:292)",
+      "updated_ms": 1797792740465
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "The user noted dissatisfaction with inverted solid-background color fills on pane / remote `@machine` header badges.\n\nSource locations:\n- `src/console/mux_links.c:242-267`: `mux_links_style` returns `{BACKMUX_ATTR_BOLD, 231, palette[color]}` (bright white fg `231` on solid colored bg fill).\n- `src/console/mux_draw.c:177-191`: renders pane header chips with `mux_agent_style(mux_pane_harness(p), true)` and `mux_links_style(p->machine)`.\n\nGoal / acceptance criteria:\n- Replace harsh inverted solid-background fills on `@machine` and pane name-bar badges with clean foreground accent colors on the standard bar/frame surface, aligned with `DESIGN.md`.\n- Preserve readability across dark/light terminals and keep distinct machine colors identifiable.\n- Verify rendered output with `backmux screenshot --image` at 80x24 and 120x40.",
+      "duplicate_of": null,
+      "id": 37,
+      "labels": [
+        "design",
+        "ui"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Replace inverted solid-background color fills on remote @machine and pane header badges (mux_links.c:258, mux_draw.c:177-191)",
+      "updated_ms": 1797792740487
     }
   ],
   "relations": [
