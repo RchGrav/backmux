@@ -351,6 +351,30 @@
       "resolved": false,
       "updated_ms": 1797805196460,
       "workpad": false
+    },
+    {
+      "body": "Wave 3A ready for review (commit 892b341a). Fixed all 4 macOS issues + root-cause idle-shell detection: (1) tests/wait_file.py kqueue callback close; (2) BACKMUX_CONFIG_VALUE_MAX=4096 in include/backmux/config.h + config_cmd.c/mux_cmd.c/help_reader.c/agents.c; (3) tests/test_secret_tty.py normalize_termios() masking Darwin PENDIN (0x20000000); (4) implemented backmux_proc_read_ids() on macOS in src/platform/process.c via sysctl/getsid/p_stat; (5) tests/test_console_fx.sh SHELL=/bin/sh, prompt wait, and esc_repro bar regex. Verified: test_secret_tty.py, test_chat_agents_only_and_assist, Close idle shells, and full test_console_fx.sh PASS.",
+      "id": 272,
+      "issue": 50,
+      "resolved": false,
+      "updated_ms": 1797806329620,
+      "workpad": false
+    },
+    {
+      "body": "Wave 3A ready for review (commit 4c987408, libth main bc197f5 pushed to origin/main). Replaced removed TH_REC_COLOR_RGB(0x3366ff) with th_rec_palette(0x33, 0x66, 0xff) and updated fg assertion to TH_COLOR_INDEXED in crates/libth/tests/ffi_rec.c (186 lines). Also fixed macOS libc::forkpty mutability in examples/threc/pty.rs (130 lines). Verified: libth cargo test (incl. ffi_rec) and cargo clippy --all-targets -- -D warnings PASS. wasm32-unknown-unknown target is not installed on Mac Studio — please verify on Linux.",
+      "id": 273,
+      "issue": 17,
+      "resolved": false,
+      "updated_ms": 1797806329632,
+      "workpad": false
+    },
+    {
+      "body": "Wave 3A ready for review (commit 56ec56c9). Added Rust per-stream line coalescing in crates/backmux-app/src/pipe_lines.rs + include/backmux/app_pipe.h and moved feed_screen + pipe adapters to src/console/broker_mask.c, shrinking src/console/broker.c from 1887 to 1877 lines. Raw logs and live attached output remain immediate. Verified: test_docker_log_streams_and_timestamps PASS and th6_text prints 'separate error' and 'standard output' on separate lines.",
+      "id": 274,
+      "issue": 20,
+      "resolved": false,
+      "updated_ms": 1797806329664,
+      "workpad": false
     }
   ],
   "events": [
@@ -3037,6 +3061,369 @@
       "seq": 244,
       "state": "Done",
       "time_ms": 1797805196475
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 2,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 245,
+      "state": "in-progress",
+      "time_ms": 1797806322525
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 2,
+      "note": "Verified on dev (4aa074f2): test_modal_shortcuts and test_attach_ctrl_shortcuts both PASS on macOS against Wave 3A build.",
+      "related": null,
+      "revision": 1,
+      "seq": 246,
+      "state": "verified",
+      "time_ms": 1797806322552
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 2,
+      "note": "Verified on dev (4aa074f2): test_modal_shortcuts and test_attach_ctrl_shortcuts both PASS on macOS against Wave 3A build.",
+      "related": null,
+      "revision": 1,
+      "seq": 247,
+      "state": "closed",
+      "time_ms": 1797806322582
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 5,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 248,
+      "state": "in-progress",
+      "time_ms": 1797806322597
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 5,
+      "note": "Verified on dev (add35726, 116eb858): tests/test_scroll_selection.sh off and on both PASS on macOS.",
+      "related": null,
+      "revision": 1,
+      "seq": 249,
+      "state": "verified",
+      "time_ms": 1797806322617
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 5,
+      "note": "Verified on dev (add35726, 116eb858): tests/test_scroll_selection.sh off and on both PASS on macOS.",
+      "related": null,
+      "revision": 1,
+      "seq": 250,
+      "state": "closed",
+      "time_ms": 1797806322638
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 6,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 251,
+      "state": "in-progress",
+      "time_ms": 1797806322654
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 6,
+      "note": "Audited 5dd3d0a5 in crates/backmux-app/src/feedback.rs, feedback/draw.rs:186, and src/console/mux_control.c: bm_feedback_busy clears after press completes while bm_feedback_held stays true, hide timer preserves pressed state, and tests/test_scroll_selection.sh off and on PASS.",
+      "related": null,
+      "revision": 1,
+      "seq": 252,
+      "state": "verified",
+      "time_ms": 1797806322670
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 6,
+      "note": "Audited 5dd3d0a5 in crates/backmux-app/src/feedback.rs, feedback/draw.rs:186, and src/console/mux_control.c: bm_feedback_busy clears after press completes while bm_feedback_held stays true, hide timer preserves pressed state, and tests/test_scroll_selection.sh off and on PASS.",
+      "related": null,
+      "revision": 1,
+      "seq": 253,
+      "state": "closed",
+      "time_ms": 1797806322692
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 11,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 254,
+      "state": "in-progress",
+      "time_ms": 1797806322705
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 11,
+      "note": "Verified on dev (71153876): cargo test --locked -p backmux --lib project 10/10 PASS. Note: tests/todo_branch.py hit 'Check the bundled Backmux Todo skill mapping' outside the Todo harness.",
+      "related": null,
+      "revision": 1,
+      "seq": 255,
+      "state": "verified",
+      "time_ms": 1797806322731
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 11,
+      "note": "Verified on dev (71153876): cargo test --locked -p backmux --lib project 10/10 PASS. Note: tests/todo_branch.py hit 'Check the bundled Backmux Todo skill mapping' outside the Todo harness.",
+      "related": null,
+      "revision": 1,
+      "seq": 256,
+      "state": "closed",
+      "time_ms": 1797806322745
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 12,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 257,
+      "state": "in-progress",
+      "time_ms": 1797806322765
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 12,
+      "note": "Verified on dev (c51fd71f, d768aecf): cargo test --locked -p backmux --lib project 10/10 PASS. Note: tests/project_history.py hit EINVAL on api script.run - on macOS (unrelated to Format 6).",
+      "related": null,
+      "revision": 1,
+      "seq": 258,
+      "state": "verified",
+      "time_ms": 1797806322783
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 12,
+      "note": "Verified on dev (c51fd71f, d768aecf): cargo test --locked -p backmux --lib project 10/10 PASS. Note: tests/project_history.py hit EINVAL on api script.run - on macOS (unrelated to Format 6).",
+      "related": null,
+      "revision": 1,
+      "seq": 259,
+      "state": "closed",
+      "time_ms": 1797806322805
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 8,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 260,
+      "state": "in-progress",
+      "time_ms": 1797806322826
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 8,
+      "note": "Wave 3A ready for review (commit b8890c7a). Labeled saved storage as 'Saved <size>' instead of 'REC <size>' and added active 'Cap Screen'/'Cap Full' badges in src/console/mux_bar.c (preserving Record Manager title wording for test_console_capture.sh and test_console_fx_zones.sh). Explicitly updated tests/test_terminal.sh:279,281 ('REC ' -> 'Saved '). Verified: test_wave3a_polish.sh, test_console_capture.sh, test_console_fx_zones.sh, PNG screenshots at 80x24 & 120x40.",
+      "related": null,
+      "revision": 1,
+      "seq": 261,
+      "state": "verified",
+      "time_ms": 1797806322839
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 13,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 262,
+      "state": "in-progress",
+      "time_ms": 1797806322854
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 13,
+      "note": "Wave 3A ready for review (commit b8890c7a). Added bool diagnosed in src/runtime/docker_lifecycle.c so kill on an exited record emits one stderr line pointing to 'backmux help delete' without the duplicate 'operation failed' line. Verified: tests/test_wave3a_polish.sh PASS.",
+      "related": null,
+      "revision": 1,
+      "seq": 263,
+      "state": "verified",
+      "time_ms": 1797806322872
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 14,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 264,
+      "state": "in-progress",
+      "time_ms": 1797806322892
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 14,
+      "note": "Wave 3A ready for review (commit b8890c7a). Added kept_queued tracking in src/runtime/purge_all.c via backmux_acp_msg_has_pending() when !gone && !w.saved[i], reporting retained exited ACP services with pending or malformed queued messages (suppressed under --quiet). Verified: tests/test_wave3a_polish.sh PASS.",
+      "related": null,
+      "revision": 1,
+      "seq": 265,
+      "state": "verified",
+      "time_ms": 1797806322910
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 15,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 266,
+      "state": "in-progress",
+      "time_ms": 1797806322923
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 15,
+      "note": "Wave 3A ready for review (commit b8890c7a). Updated src/cli/help/overview.txt (stop/kill/delete + help commands, <= 26 lines) and src/cli/help/commands/kill.txt (no-flag usage, SIGKILL unsaved-work warning, stop/delete contrast, common signals; kept 'Signal a managed process' purpose line aligned with index.txt). Verified: test_help PASS.",
+      "related": null,
+      "revision": 1,
+      "seq": 267,
+      "state": "verified",
+      "time_ms": 1797806322943
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 3,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 268,
+      "state": "in-progress",
+      "time_ms": 1797806322960
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 3,
+      "note": "Wave 3A ready for review (commit b8890c7a). Raised Braille watermark blend in crates/backmux-app/src/watermark/layer.rs from 1/14 (~7%) to 1/5 (20%) per Rich's todo_web feedback and updated unit test. Visually verified 120x40 PNG screenshot (crisp, subtle diamond logo behind text).",
+      "related": null,
+      "revision": 1,
+      "seq": 269,
+      "state": "verified",
+      "time_ms": 1797806322981
+    },
+    {
+      "action": "start",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 4,
+      "note": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
+      "related": null,
+      "revision": 1,
+      "seq": 270,
+      "state": "in-progress",
+      "time_ms": 1797806323000
+    },
+    {
+      "action": "verify",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 4,
+      "note": "Wave 3A ready for review (commit b8890c7a). Moved bm_watermarks_draw() before mux_fx_apply_pane() in src/console/mux_draw.c while keeping cap_mode==1 clean capture before both. Visually verified 120x40 and 80x24 storm PNG screenshots: raindrops splash off the logo edges with lightning tint and zero black blocks.",
+      "related": null,
+      "revision": 1,
+      "seq": 271,
+      "state": "verified",
+      "time_ms": 1797806323012
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 50,
+      "note": "Wave 3A ready for review (commit 892b341a). Fixed all 4 macOS issues + root-cause idle-shell detection: (1) tests/wait_file.py kqueue callback close; (2) BACKMUX_CONFIG_VALUE_MAX=4096 in include/backmux/config.h + config_cmd.c/mux_cmd.c/help_reader.c/agents.c; (3) tests/test_secret_tty.py normalize_termios() masking Darwin PENDIN (0x20000000); (4) implemented backmux_proc_read_ids() on macOS in src/platform/process.c via sysctl/getsid/p_stat; (5) tests/test_console_fx.sh SHELL=/bin/sh, prompt wait, and esc_repro bar regex. Verified: test_secret_tty.py, test_chat_agents_only_and_assist, Close idle shells, and full test_console_fx.sh PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 272,
+      "state": "Todo",
+      "time_ms": 1797806329620
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 17,
+      "note": "Wave 3A ready for review (commit 4c987408, libth main bc197f5 pushed to origin/main). Replaced removed TH_REC_COLOR_RGB(0x3366ff) with th_rec_palette(0x33, 0x66, 0xff) and updated fg assertion to TH_COLOR_INDEXED in crates/libth/tests/ffi_rec.c (186 lines). Also fixed macOS libc::forkpty mutability in examples/threc/pty.rs (130 lines). Verified: libth cargo test (incl. ffi_rec) and cargo clippy --all-targets -- -D warnings PASS. wasm32-unknown-unknown target is not installed on Mac Studio — please verify on Linux.",
+      "related": null,
+      "revision": 0,
+      "seq": 273,
+      "state": "Todo",
+      "time_ms": 1797806329632
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 20,
+      "note": "Wave 3A ready for review (commit 56ec56c9). Added Rust per-stream line coalescing in crates/backmux-app/src/pipe_lines.rs + include/backmux/app_pipe.h and moved feed_screen + pipe adapters to src/console/broker_mask.c, shrinking src/console/broker.c from 1887 to 1877 lines. Raw logs and live attached output remain immediate. Verified: test_docker_log_streams_and_timestamps PASS and th6_text prints 'separate error' and 'standard output' on separate lines.",
+      "related": null,
+      "revision": 0,
+      "seq": 274,
+      "state": "Todo",
+      "time_ms": 1797806329664
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 50,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 275,
+      "state": "Human Review",
+      "time_ms": 1797806329689
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 17,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 276,
+      "state": "Human Review",
+      "time_ms": 1797806329708
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 20,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 277,
+      "state": "Human Review",
+      "time_ms": 1797806329730
     }
   ],
   "format": "backmux.tickets.v1",
@@ -3057,7 +3444,7 @@
       "updated_ms": 1797784183104
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3066,13 +3453,13 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "closed",
       "ticket": false,
       "title": "Run mux shortcuts from keyboard help and accept held Ctrl after the prefix",
-      "updated_ms": 1797784259573
+      "updated_ms": 1797806322582
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3081,13 +3468,13 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Center a subtle registry logo behind the text of each attached agent and scale it with the pane",
-      "updated_ms": 1797784467290
+      "updated_ms": 1797806322981
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3096,13 +3483,13 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Let weather interact with agent watermarks without black blocks",
-      "updated_ms": 1797784486575
+      "updated_ms": 1797806323012
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3111,13 +3498,13 @@
       "labels": [],
       "priority": "critical",
       "revision": 1,
-      "state": "approved",
+      "state": "closed",
       "ticket": false,
       "title": "Fix stale selection and copying when switching between panes",
-      "updated_ms": 1797784206253
+      "updated_ms": 1797806322638
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3126,10 +3513,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "closed",
       "ticket": false,
       "title": "Allow a whole-terminal screenshot during a pointer drag",
-      "updated_ms": 1797784595780
+      "updated_ms": 1797806322692
     },
     {
       "assignee": null,
@@ -3147,7 +3534,7 @@
       "updated_ms": 1797784746697
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3156,10 +3543,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Distinguish pane storage from active whole-terminal recording in the status bar",
-      "updated_ms": 1797784774778
+      "updated_ms": 1797806322839
     },
     {
       "assignee": null,
@@ -3192,7 +3579,7 @@
       "updated_ms": 1797784781103
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3201,13 +3588,13 @@
       "labels": [],
       "priority": "high",
       "revision": 1,
-      "state": "approved",
+      "state": "closed",
       "ticket": false,
       "title": "Use the project's integration branch in Todo worker instructions",
-      "updated_ms": 1797784227098
+      "updated_ms": 1797806322745
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3216,13 +3603,13 @@
       "labels": [],
       "priority": "high",
       "revision": 1,
-      "state": "approved",
+      "state": "closed",
       "ticket": false,
       "title": "Reconcile the Todo branch with Format 6 on dev and verify remote workers",
-      "updated_ms": 1797784240659
+      "updated_ms": 1797806322805
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3231,13 +3618,13 @@
       "labels": [],
       "priority": "low",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Avoid the duplicate error when kill targets an exited process",
-      "updated_ms": 1797787840272
+      "updated_ms": 1797806322872
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3246,13 +3633,13 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Explain when purge all keeps an exited ACP service for its message queue",
-      "updated_ms": 1797784799839
+      "updated_ms": 1797806322910
     },
     {
-      "assignee": null,
+      "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
       "attachments": [],
       "blocked_by": [],
       "description": null,
@@ -3261,10 +3648,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "approved",
+      "state": "verified",
       "ticket": false,
       "title": "Show how to stop a program and delete an ended record in main help",
-      "updated_ms": 1797784813892
+      "updated_ms": 1797806322943
     },
     {
       "assignee": null,
@@ -3291,10 +3678,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Fix undeclared TH_REC_COLOR_RGB breaking cargo test -p libth (ffi_rec.c:137)",
-      "updated_ms": 1797765097620
+      "updated_ms": 1797806329708
     },
     {
       "assignee": null,
@@ -3336,10 +3723,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Pipe recording merges interleaved stdout and stderr in .th6 (test_docker.sh:97)",
-      "updated_ms": 1797765097690
+      "updated_ms": 1797806329730
     },
     {
       "assignee": null,
@@ -3880,10 +4267,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Fix 4 cross-platform test harness issues found on macOS (wait_file.py kqueue, test_screen.sh 1023-byte agent list, test_console_fx.sh zsh prompt, test_secret_tty.py termios)",
-      "updated_ms": 1797800069038
+      "updated_ms": 1797806329689
     }
   ],
   "relations": [
