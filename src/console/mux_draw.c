@@ -410,6 +410,23 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     mux_approval_draw(m);
 }
 
+/* Give Rust the visible live panes. Effects have already painted their
+ * backgrounds, and the panels and dialogs will cover the result. */
+static size_t logo_panes(struct mux *m, struct bm_logo_pane *panes) {
+    if (!m->fx || mux_sliding(m) || mux_selecting(m)) return 0;
+    size_t count = 0;
+    for (int i = 0; i < m->nparts; i++) {
+        const struct pane *p = m->part[i].pane;
+        if (!p || !p->visible || p->ended || mux_play_on(m, p) || mux_scroll_on(m, p)) continue;
+        const char *id = mux_pane_harness(p);
+        if (!*id) continue;
+        size_t j = 0;
+        while (j < count && panes[j].harness != id) j++;
+        if (j == count) panes[count++] = (struct bm_logo_pane){id, p->col, p->row, p->cols, p->rows};
+    }
+    return count;
+}
+
 /* Over the panes: chat and the map panels, the one pressed last on top;
  * the pane list or the Record Manager, which are up alone; the keys, the
  * bar; then the frame goes out. The attach effect is the terminal coming
@@ -417,7 +434,9 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
  * Why: chat and the panels float over the terminal, not in it. */
 void mux_finish_frame(struct mux *m, struct comp_want *want) {
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
-    bool fx_active = cap_mode == 1 && mux_fx_keeps_mux(m);
+    struct bm_logo_pane logos[MUX_VIEW_CELLS];
+    size_t nlogos = logo_panes(m, logos);
+    bool fx_active = cap_mode == 1 && (nlogos || mux_fx_keeps_mux(m));
     if (m->chat) chat_set_can_quick_focus(m->chat, mux_chat_quick_keys(m));
     if (cap_mode == 1 && fx_active) {
         struct backmux_snapshot panes_snap = {0};
@@ -433,6 +452,14 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         }
     }
     mux_fx_apply_pane(m, want);
+    if (nlogos) {
+        struct bm_logo_theme theme;
+        memcpy(theme.fg, m->fx->term_fg, sizeof(theme.fg));
+        memcpy(theme.bg, m->fx->term_bg, sizeof(theme.bg));
+        int rows, cols;
+        comp_size(m->comp, &rows, &cols);
+        bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme);
+    }
     bool coming_on = mux_fx_attaching(m);
     if (coming_on) {
         draw_bar_line(m, want, true);

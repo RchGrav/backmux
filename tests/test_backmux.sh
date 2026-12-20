@@ -7022,6 +7022,7 @@ run_test "a launch on a terminal is inline: the screen stays, chat is no eraser"
 run_test "panes: A B / C D; swap by letter, past the window to the next; Ctrl-Space 1-9 and m; z; backmux swap by name" test_panes_windows_and_swap
 run_test "footers, b, lock and Alt-arrows, n rename and ; save" test_footers_lock_rearrange_and_names
 run_test "chat is the person's: messages behind the header, replies come back, it follows them" test_chat_is_the_persons
+run_test "Local registry artwork follows the pane size and stays out of its text" test_registry_watermark
 run_test "the grid: half-window slides, o and O, a new pane in the next window when the active one is full" test_grid_new_terminals
 run_test "the slide: a move between windows passes through frames in between" test_slide_shows_frames_between
 register_layout_tests

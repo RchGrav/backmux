@@ -2,6 +2,7 @@
 //! Rasterize ordinary artwork once. For dotted artwork reconstruct the
 //! silhouette before resampling so the two dot grids cannot cancel out.
 mod halftone;
+mod layer;
 
 use resvg::{tiny_skia, usvg};
 

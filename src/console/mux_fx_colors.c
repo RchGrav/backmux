@@ -33,7 +33,7 @@ void mux_fx_give_colors(const struct mux_fx *f, struct fx *fx) {
 
 void mux_fx_ask_colors(struct mux *m) {
     struct mux_fx *f = m->fx;
-    if (!f || !f->fx_enabled || f->term_asked || f->term_bg_set) return;
+    if (!f || f->term_asked || f->term_bg_set) return;
     f->term_asked = true;
     /* Why ST, not BEL: a terminal answers in the terminator it was asked in,
      * and a BEL in the answer would ring in a terminal that echoes it. */
@@ -68,6 +68,7 @@ bool mux_fx_on_osc(struct mux *m, const unsigned char *s, size_t n) {
     if (!parse_rgb(buf, rgb)) return true; /* ours, but not a color: dropped all the same */
     if (s[3] == '0') {
         memcpy(f->term_fg, rgb, 3);
+        m->dirty = true;
         return true;
     }
     if (f->term_bg_set) return true; /* fx-bg says otherwise, and it wins */

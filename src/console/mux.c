@@ -124,7 +124,7 @@ struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
     int input, requests, config, changes_fd, chat_start, chat_count, bus_start, bus_count;
-    int activity, activity_guard;
+    int activity, activity_guard, icons;
 };
 
 int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t *fd_cap, size_t *pane_cap,
@@ -221,7 +221,8 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     }
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
-    *fd_cap = 12 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    m->watermarks = bm_watermarks_new();
+    *fd_cap = 13 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
     m->comp_cap = bm_comp_capture_open(store->base, backmux_console_home(), m->trows, m->tcols);
@@ -257,7 +258,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         if (!m->first_run_hint) backmux_event_watch_close(&m->cfg_watch);
     }
     if (rest_len && mux_handle_input(m, rest, rest_len) == 1) return BM_DETACH;
-    mux_fx_ask_colors(m);
+    if (m->fx && m->fx->fx_enabled) mux_fx_ask_colors(m);
     char requests[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(requests, sizeof(requests), "%s/chat", store->base) == 0)
         (void)backmux_event_watch_add_dir_create(&m->requests, requests);
@@ -354,6 +355,8 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     mux_export_fds(m, pfds + nf);
     nf += 2;
     pfds[nf++] = (struct pollfd){.fd = m->fx && m->fx->monitoring ? bm_weather_fd() : -1, .events = POLLIN};
+    console->icons = (int)nf;
+    pfds[nf++] = (struct pollfd){.fd = bm_watermarks_fd(m->watermarks), .events = POLLIN};
     console->input = -1;
     if (!mux_fx_exiting(m)) { /* preserve stdin for the outer shell during exit animations */
         console->input = (int)nf;
@@ -416,6 +419,10 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     if (ready && pfds[3].revents) mux_manager_growth(m);
     if (ready && pfds[4].revents) backmux_term_signal_drain(&console->signals);
     mux_export_ready(m, pfds + 5);
+    if (ready && pfds[console->icons].revents && bm_watermarks_ready(m->watermarks)) {
+        mux_fx_ask_colors(m);
+        m->dirty = true;
+    }
     if (ready && pfds[7].revents && m->fx) {
         bm_weather_received();
         m->fx->sky_at = 0;
@@ -525,6 +532,7 @@ void bm_console_close(struct bm_console *console, int result) {
     bus_activity_close(store, console->activity, console->activity_guard);
     comp_free(m->comp);
     bm_feedback_free(m->feedback);
+    bm_watermarks_free(m->watermarks);
     char mux_path[BACKMUX_PATH_MAX];
     if (backmux_checked_snprintf(mux_path, sizeof(mux_path), "%s/chat/mux.%d", store->base, (int)getpid()) == 0)
         unlink(mux_path);

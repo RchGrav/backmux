@@ -128,6 +128,15 @@ redirecting messages addressed to the shell process. Stored `mode.chat`
 records retain the earlier broker-composed path; current launches do not
 enable it. See [Shell and chat](shell.md).
 
+When a live pane shows an agent, the compositor centers a faint watermark
+using the harness icon from the ACP registry. It scales with the pane and
+appears only in blank cells. The first use downloads the SVG in the
+background and caches it under `~/.cache/backmux/icons/`. A missing icon
+leaves the pane unchanged.
+
+The watermark appears in full compositor captures with effects. The pane's
+own recording, copied text, scrollback and playback stay free of it.
+
 The terminal a process starts on is settled by the launcher before the broker
 exists — `--size COLS ROWS`, else the saved `detach-size` for a detached
 launch, else the invoking terminal's size, else 80x24 — and both the PTY and

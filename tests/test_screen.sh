@@ -564,3 +564,25 @@ test_send_mouse_off_is_reported() {
   "$b" wait nomouse --match delivered --timeout 5000 || return 1
   "$b" end nomouse >/dev/null 2>&1 || true
 }
+
+# An arbitrary registry ID and local SVG exercise discovery and the compositor
+# without downloading an icon. A 16-row solid square fills 32 Braille columns.
+test_registry_watermark() {
+  local b="$BACKMUX_TEST_BIN" registry="$TEST_ROOT/wm.json" icon="$TEST_ROOT/wm.svg"
+  printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="4" height="4"/></svg>' >"$icon"
+  printf '{"agents":[{"id":"test-logo","icon":"file://%s"}]}\n' "$icon" >"$registry"
+  printf '%s\n' '#!/bin/sh' 'stty raw -echo' 'printf "\033[2J\033[HREADY\n"' 'exec cat' >"$TEST_ROOT/test-logo"
+  chmod +x "$TEST_ROOT/test-logo"
+  "$b" -dt --name term --size 80 26 -e "BACKMUX_ACP_REGISTRY_FILE=$registry" -- \
+    "$BACKMUX_TEST_REAL_BIN" shell --name source "$TEST_ROOT/test-logo" || return 1
+  "$b" wait term --match READY --timeout 5000 || return 1
+  "$b" wait term --match '⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿' --timeout 5000 || { "$b" screenshot term --text >&2; return 1; }
+  "$b" send term --text $'\033[13;37HREAD' || return 1
+  "$b" wait term --match '⣿READ⣿' --timeout 5000 || return 1
+  "$b" screenshot source --text >"$TEST_ROOT/raw.txt" || return 1
+  grep -q READ "$TEST_ROOT/raw.txt" && ! grep -q ⣿ "$TEST_ROOT/raw.txt" || return 1
+  "$b" resize term 24 8 || return 1
+  "$b" wait term --match '⣿⣿⣿⣿⣿⣿⣿⣿' --timeout 5000 || return 1
+  "$b" screenshot term --text >"$TEST_ROOT/compact.txt" || return 1
+  ! grep -q '⣿⣿⣿⣿⣿⣿⣿⣿⣿' "$TEST_ROOT/compact.txt"
+}

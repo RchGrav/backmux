@@ -229,6 +229,7 @@ struct mux {
     struct compositor *comp;
     int trows, tcols;
     struct bm_feedback *feedback;
+    struct bm_watermarks *watermarks;
     char view_session[13];
     struct backmux_event_watch requests;
     bool dirty;
