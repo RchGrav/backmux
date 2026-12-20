@@ -22,7 +22,7 @@ pub fn start() -> io::Result<Command> {
 fn limits() -> io::Result<()> {
     // The interpreter's allocator must never impose a memory ceiling on
     // the whole compositor. Keep even compiler failures inside this process.
-    let specs: &[(libc::c_int, libc::rlim_t)] = &[
+    let specs = &[
         (libc::RLIMIT_CORE, 0),
         (libc::RLIMIT_CPU, 5),
         // Darwin arm64 XNU maps the dyld shared cache above 512 MiB of virtual
