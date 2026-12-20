@@ -3,7 +3,7 @@ use rusqlite::params;
 use serde_json::Value;
 
 impl Journal {
-    fn dependency(&self, id: i64, action: &str, other: i64) -> Result<(), Reply> {
+    pub(super) fn dependency(&self, id: i64, action: &str, other: i64) -> Result<(), Reply> {
         self.summary(other)?;
         if action == "unblock" {
             if self
@@ -53,7 +53,7 @@ impl Journal {
         let blocked=self.db.query_row("WITH RECURSIVE deps(id) AS (
             SELECT requires FROM issue_dependencies WHERE issue=?1
             UNION SELECT duplicate_of FROM issues i JOIN deps ON i.id=deps.id WHERE duplicate_of IS NOT NULL
-        ) SELECT EXISTS(SELECT 1 FROM issues i JOIN deps ON i.id=deps.id WHERE state NOT IN ('closed','wont-fix','duplicate'))",
+        ) SELECT EXISTS(SELECT 1 FROM issues i JOIN deps ON i.id=deps.id WHERE state NOT IN ('closed','wont-fix','duplicate','Closed','Duplicate','Cancelled','Canceled','Done'))",
             [id],|r|r.get::<_,bool>(0)).map_err(failure)?;
         Ok(blocked)
     }
@@ -77,6 +77,18 @@ impl Journal {
         let item = self.summary(id)?;
         let state = item["state"].as_str().unwrap();
         let revision = item["revision"].as_i64().unwrap();
+        if self
+            .db
+            .table_exists(None, "todo_tickets")
+            .map_err(failure)?
+            && self.ticket(id)?
+            && !matches!(
+                action,
+                "labels" | "priority" | "assign" | "block" | "unblock"
+            )
+        {
+            return Err(invalid("Use backmux todo to update this Symphony ticket."));
+        }
         let closed = matches!(state, "closed" | "wont-fix" | "duplicate");
         let decision = matches!(
             action,

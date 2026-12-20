@@ -33,6 +33,26 @@ def audit(host):
     denied = host.action("todo.deploy", id=1, expect="error")
     assert denied["error"]["code"] == "review_required", denied
 
+    ticket = host.action("todo.create", title="Check MCP workpad")["data"]["issue"]["id"]
+    host.action("todo.update", id=ticket, action="state", state="In Progress")
+    workpad = host.action("todo.update", id=ticket, action="comment", note="## Codex Workpad")["data"]
+    host.action("todo.update", id=ticket, action="edit-comment", comment_id=workpad["comment_id"],
+                note="## Codex Workpad\nValidated")
+    host.action("todo.update", id=ticket, action="attach", url="https://github.com/example/repo/pull/1")
+    host.action("todo.update", id=ticket, action="state", state="Human Review")
+    host.action("todo.update", id=ticket, action="state", state="Merging")
+    item = host.action("todo.show", id=ticket)["data"]
+    assert item["comments"][0]["body"].endswith("Validated") and item["attachments"]
+    assert item["normalized"]["state"] == "Merging"
+
+    fields = broker["todo.create"]["inputSchema"]["properties"]
+    assert "blockedBy" in fields and "blocked_by" not in fields
+    child = host.action("todo.create", title="Follow-up", blockedBy=ticket)["data"]["issue"]["id"]
+    shown = host.action("todo.show", id=child)["data"]
+    assert shown["blocked_by"] == [ticket] and not shown["eligible"]
+    cli("todo", "create", "CLI follow-up", "--blockedBy", str(ticket))
+    assert len(host.action("todo.show", id=ticket)["data"]["blocks"]) == 2
+
     local, methods = {}, {}
     for method, _ in json.loads(cli("api")):
         spec = json.loads(cli("api", "help", json.dumps({"method": method})))

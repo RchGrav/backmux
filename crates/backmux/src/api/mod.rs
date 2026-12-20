@@ -176,6 +176,7 @@ impl HandleIds {
 }
 
 pub struct Host {
+    background_timeout: Option<Duration>,
     pub(crate) config: Config,
     pub(crate) vault: Option<Vault>,
     pub(crate) masker: Arc<SecretMasker>,
@@ -189,6 +190,7 @@ pub struct Host {
 impl Host {
     pub fn open(config: Config) -> Result<Self, Error> {
         let mut host = Self {
+            background_timeout: Some(Duration::from_secs(86400)),
             config,
             vault: None,
             vault_revision: Default::default(),

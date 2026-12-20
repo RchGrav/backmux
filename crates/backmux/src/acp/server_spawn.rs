@@ -146,13 +146,16 @@ fn spawn_agent_process(
         } else {
             None
         };
-        build_ssh_env_command(
-            host,
-            argv,
-            config.cwd.as_deref(),
-            env_pairs.len(),
-            remote_harness,
-        )?
+        if config.role.as_deref() == Some("symphony") {
+            let script = super::transport::build_remote_env_script(
+                argv, config.cwd.as_deref(), env_pairs.len(), remote_harness,
+            );
+            super::transport::remote_stream(host, &["sh".into(), "-c".into(), script])?
+        } else {
+            build_ssh_env_command(
+                host, argv, config.cwd.as_deref(), env_pairs.len(), remote_harness,
+            )?
+        }
     } else {
         let mut local = Command::new(&argv[0]);
         local.args(&argv[1..]);
@@ -217,7 +220,7 @@ pub(crate) fn run_with_credentials(
     let sock_path = broker_socket_path(&config.store_dir, &config.id)?;
     let log_path = broker_event_log_path(&config.store_dir, &config.id)?;
 
-    let broker_cfg = AcpBrokerConfig {
+    let mut broker_cfg = AcpBrokerConfig {
         backmux_bin: config.backmux_bin.clone(),
         backmux_session_id: Some(config.id.clone()),
         host: config.host.clone(),
@@ -225,6 +228,16 @@ pub(crate) fn run_with_credentials(
         harness: config.harness.clone(),
         role: config.role.clone(),
         command: config.command.clone(),
+    };
+    // Resolve the installed adapter normally. The overrides apply to this child only.
+    let codex_config = match config.command.as_slice() {
+        [flag, value] if flag == "@backmux-symphony-codex"
+            && config.role.as_deref() == Some("symphony")
+            && matches!(config.harness.as_deref(), Some("codex-acp" | "codex")) => {
+                broker_cfg.command.clear();
+                Some(value.clone())
+            }
+        _ => None,
     };
     let route = if config.command.first().is_some_and(|a| a == "@backmux-route") {
         if config.host.is_some() || config.command.len() != 2 || !refs.is_empty() {
@@ -277,6 +290,10 @@ pub(crate) fn run_with_credentials(
         argv = super::auth::installed_argv(config.harness.as_deref().unwrap_or(""), &home, &argv)
             .ok_or_else(|| AcpError::Protocol("Prepare the installed adapter before signing in.".into()))?;
     }
+    if let Some(value) = codex_config {
+        env_pairs.retain(|(key, _)| key != "CODEX_CONFIG");
+        env_pairs.push(("CODEX_CONFIG".into(), value));
+    }
     let mut provider = None;
     for mapping in refs {
         let (key, name) = mapping
@@ -305,6 +322,11 @@ pub(crate) fn run_with_credentials(
     }
     if let Some(role) = config.role.as_deref().filter(|s| !s.is_empty()) {
         env_pairs.push(("BACKMUX_ROLE".to_string(), role.to_string()));
+        if role == "symphony" && config.host.is_some() {
+            if let Some(cwd) = &config.cwd {
+                env_pairs.push(("BACKMUX_TODO_WORKSPACE".into(), cwd.clone()));
+            }
+        }
     }
     let masker = match vault {
         Some(v) => Arc::new(v.masker().map_err(|e| AcpError::Protocol(e.to_string()))?),

@@ -1,160 +1,332 @@
+//! The scheduler owns dispatch. A worker owns its checkout, hooks and ACP
+//! connection. A blocked handshake cannot prevent reconciliation or another start.
+mod schedule;
 use super::*;
-fn current(c: &Context) -> Result<workflow::Flow> {
+use schedule::Schedule;
+use std::sync::{mpsc, Arc, Mutex};
+
+fn current(c: &Context, cfg: &Config) -> Result<workflow::Flow> {
     let flow = workflow::load(&c.project.root, &c.cwd, c.args)?;
-    if flow.hooks.configured() && c.args["hooks"] != true {
-        return Err(invalid(
-            "Review the workflow shell hooks. Pass --hooks to authorize them.",
-        ));
+    if flow.hooks.configured() && !cfg.allows("run") {
+        return Err(invalid("This host does not allow workflow jobs."));
     }
     flow.bindings(c.args)?;
     Ok(flow)
 }
+
+enum Control {
+    Reload(Arc<workflow::Flow>),
+    Stop,
+    Stalled,
+}
+
+// A worker publishes only the latest ACP activity. Wake the supervisor on
+// first activity. Further updates can only move the deadline later.
+#[derive(Clone, Default)]
+struct Activity(Arc<Mutex<Option<Instant>>>);
+impl Activity {
+    fn publish(&self, progress: Option<Instant>, wake: &crate::events::WakeSender) {
+        let mut last = self.0.lock().unwrap();
+        if *last == progress {
+            return;
+        }
+        let arm = last.is_none();
+        *last = progress;
+        if arm {
+            wake.wake()
+        }
+    }
+    fn check(&self, ms: i64, now: Instant) -> std::result::Result<Option<Instant>, ()> {
+        if ms <= 0 {
+            return Ok(None);
+        }
+        let mut last = self.0.lock().unwrap();
+        let deadline = last.map(|time| time + Duration::from_millis(ms as u64));
+        if deadline.is_some_and(|time| time <= now) {
+            *last = None;
+            return Err(());
+        }
+        Ok(deadline)
+    }
+}
+struct Worker {
+    activity: Activity,
+    id: i64,
+    run: i64,
+    state: String,
+    attempt: i64,
+    host: Option<String>,
+    send: mpsc::Sender<Control>,
+    wake: crate::events::WakeSender,
+}
+impl Worker {
+    fn signal(&self, update: Control) {
+        let _ = self.send.send(update);
+        self.wake.wake();
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.signal(Control::Stop);
+    }
+}
+
+fn work(
+    c: &Context,
+    cfg: &Config,
+    claim: Claim,
+    flow: Arc<workflow::Flow>,
+    wake: Notification,
+    control: mpsc::Receiver<Control>,
+    activity: Activity,
+    supervisor: &crate::events::WakeSender,
+) -> Result<Exit> {
+    let now = Instant::now();
+    let mut live = Live {
+        remote: None,
+        prepared: false,
+        tracker: flow.tracker.clone(),
+        blocked: false,
+        read_ms: flow.acp.read_timeout_ms.unwrap_or(5000),
+        jobs: hooks::Jobs::new(&flow.hooks),
+        claim,
+        host: Host::open(cfg.clone()).map_err(error)?,
+        execution: Value::Null,
+        reader: None,
+        started: now,
+        progress: now,
+        turn: 0,
+        limits: flow.limits.clone(),
+        flow,
+    };
+    let mut start = live.begin(c, &wake).err();
+    let mut cancel = false;
+    loop {
+        wake.drain();
+        for update in control.try_iter() {
+            match update {
+                Control::Reload(flow) => {
+                    live.tracker = flow.tracker.clone();
+                    live.jobs.reload(&flow.hooks);
+                    live.flow = flow;
+                }
+                Control::Stalled if !live.finalizing() => {
+                    start = Some(error("ACP inactivity deadline exceeded."))
+                }
+                Control::Stalled => {}
+                Control::Stop => cancel = true,
+            }
+        }
+        let stop = cancel && !live.finalizing();
+        let result = if stop {
+            Some(Ok(String::new()))
+        } else if let Some(e) = start.take() {
+            Some(Err(e))
+        } else {
+            live.read(c, &wake).transpose()
+        };
+        if let Some(outcome) = result {
+            if let Some(exit) = live.settle(c, &wake, outcome, stop)? {
+                return Ok(exit);
+            }
+        }
+        activity.publish(
+            (live.remote.is_none() && !live.jobs.active()).then_some(live.progress),
+            supervisor,
+        );
+        wake.wait_until(live.deadline()).map_err(error)?;
+    }
+}
+
+fn save_config(c: &Context, flow: &workflow::Flow, problem: Option<&Reply>) -> Result<()> {
+    let j = open(c.path, false)?;
+    j.transaction(|| {
+        if let Some(e) = problem {
+            j.db.execute(
+                "INSERT OR REPLACE INTO todo_errors VALUES(?,?)",
+                params![c.owner, e.body["error"]["message"].as_str()],
+            )
+            .map_err(failure)?;
+        } else {
+            j.db.execute("DELETE FROM todo_errors WHERE owner=?", [&c.owner])
+                .map_err(failure)?;
+            j.db.execute(
+                "INSERT OR REPLACE INTO todo_settings VALUES(1,?,?)",
+                params![c.owner, json!(flow.tracker).to_string()],
+            )
+            .map_err(failure)?;
+        }
+        Ok(())
+    })
+}
+fn log(e: &Reply) {
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "backmux todo · {}",
+        e.body["error"]["message"]
+    );
+}
 pub(super) fn drive(c: &Context, r: &Runner<'_>, cfg: &Config) -> Result<()> {
-    let mut active: Vec<Live> = vec![];
     let wake = Notification::new().map_err(error)?;
     if let Some(op) = r.operation {
         let sender = wake.sender();
         op.on_cancel(move || sender.wake());
     }
-    let mut flow = current(c)?;
+    let mut flow = Arc::new(current(c, cfg)?);
     let mut watcher =
         DirWatcher::database_dirs(&[c.path.parent().unwrap(), &flow.watch_dir]).map_err(error)?;
-    let watch = c.args["watch"] == true;
-    let mut started = false;
-    let mut tick = Instant::now() + Duration::from_millis(flow.interval_ms);
-    let mut load_error = None;
-    loop {
-        wake.drain();
-        if watcher.drain() || Instant::now() >= tick {
-            let was_invalid = load_error.is_some();
-            match current(c) {
-                Ok(new) => {
-                    flow = new;
-                    load_error = None;
-                }
-                Err(e) => load_error = Some(e),
-            }
-            tick = Instant::now() + Duration::from_millis(flow.interval_ms);
-            if load_error.is_some() != was_invalid {
-                let j = open(c.path, false)?;
-                if let Some(e) = &load_error {
-                    j.db.execute(
-                        "INSERT OR REPLACE INTO todo_errors VALUES(?,?)",
-                        params![c.owner, e.body["error"]["message"].as_str()],
-                    )
-                    .map_err(failure)?;
+    save_config(c, &flow, None)?;
+    if let Err(e) = cleanup::discover(c, &flow) {
+        log(&e);
+    }
+    if let Err(e) = cleanup::sweep(c, cfg, &flow) {
+        log(&e);
+    }
+    let (done, completed) = mpsc::channel::<Option<(i64, Result<Exit>)>>();
+    std::thread::scope(|scope| {
+        let mut active: Vec<Worker> = Vec::new();
+        let mut startup = true;
+        let mut schedule = Schedule::default();
+        let mut cleaning = false;
+        let mut sweep = false;
+        let mut invalid = false;
+        let mut stopping = false;
+        loop {
+            wake.drain();
+            let changed = watcher.drain() | std::mem::take(&mut startup);
+            let mut dispatch_ready = changed;
+            for event in completed.try_iter() {
+                if let Some((run, result)) = event {
+                    if let Some(index) = active.iter().position(|w| w.run == run) {
+                        let worker = active.swap_remove(index);
+                        schedule.finish(c, &flow.limits, worker, result)?;
+                        dispatch_ready = true;
+                        sweep = true;
+                    }
                 } else {
-                    j.db.execute("DELETE FROM todo_errors WHERE owner=?", [&c.owner])
-                        .map_err(failure)?;
+                    cleaning = false;
                 }
             }
-        }
-        let stopping = match open(c.path, false).and_then(|j| c.stopped(&j)) {
-            Ok(v) => v,
-            Err(e) if !active.is_empty() => {
-                eprintln!(
-                    "backmux todo · refresh unavailable · {}",
-                    e.body["error"]["message"]
-                );
-                wake.wait_with(Some(&watcher), Some(tick)).map_err(error)?;
-                continue;
-            }
-            Err(e) => return Err(e),
-        } || r.operation.is_some_and(|op| op.cancelled());
-        for i in (0..active.len()).rev() {
-            let live = &mut active[i];
-            let stop = !live.finalizing()
-                && (stopping || {
-                    let j = open(c.path, false)?;
-                    !j.eligible(live.claim.id, live.claim.revision)?
-                        || !flow.tracker.routes(&j, live.claim.id, "in-progress")?
-                });
-            let result = if stop {
-                Ok(String::new())
-            } else {
-                match live.read(c, &wake) {
-                    Ok(None) => continue,
-                    Ok(Some(s)) => Ok(s),
-                    Err(e) => Err(e),
-                }
-            };
-            if live.settle(c, &wake, result, stop)? {
-                active.swap_remove(i);
-            }
-        }
-        if active.is_empty() && load_error.is_none() {
-            if let Err(e) = cleanup::sweep(c, cfg, &flow) {
-                eprintln!("backmux todo cleanup · {}", e.body["error"]["message"]);
-            }
-        }
-        if stopping && active.is_empty() {
-            break;
-        }
-        let mut deadline = active.iter().map(Live::deadline).chain([tick]).min();
-        if active.is_empty() && !watch {
-            if let Some(e) = load_error.take() {
-                return Err(e);
-            }
-        }
-        if load_error.is_none() && !stopping {
-            let args = flow.bindings(c.args)?;
-            let j = open(c.path, false)?;
-            if c.stopped(&j)? {
-                continue;
-            }
-            match j.choose(
-                &args,
-                &flow,
-                active.len() < flow.limits.max_concurrent_agents as usize,
-            )? {
-                Choice::Start(id, role, n) => {
-                    let claim = j.transaction(|| j.claim(id, role, n, c, &flow, &args, r))?;
-                    drop(j);
-                    let now = Instant::now();
-                    let mut live = Live {
-                        prepared: false,
-                        review: args.get("reviewer").is_some()
-                            || args.get("review_command").is_some(),
-                        read_ms: flow.acp.read_timeout_ms.unwrap_or(5000),
-                        jobs: hooks::Jobs::new(&flow.hooks),
-                        claim,
-                        host: Host::open(cfg.clone()).map_err(error)?,
-                        execution: Value::Null,
-                        reader: None,
-                        started: now,
-                        progress: now,
-                        turn: 0,
-                        limits: flow.limits.clone(),
-                    };
-                    started = true;
-                    match live.begin(c, &wake) {
-                        Ok(()) => active.push(live),
-                        Err(e) => {
-                            let stopped = live.check(c).is_err();
-                            if !live.settle(c, &wake, Err(e), stopped)? {
-                                active.push(live);
+            if changed {
+                match current(c, cfg) {
+                    Ok(new) => {
+                        let changed = invalid || json!(flow.tracker) != json!(new.tracker);
+                        flow = Arc::new(new);
+                        if changed {
+                            if let Err(e) = save_config(c, &flow, None) {
+                                log(&e);
                             }
                         }
+                        invalid = false;
+                        for w in &active {
+                            w.signal(Control::Reload(flow.clone()));
+                        }
                     }
-                    continue;
-                }
-                Choice::Wait(ms) => {
-                    let due = Instant::now()
-                        + Duration::from_millis((ms - now()).clamp(0, 86400000) as u64);
-                    deadline = Some(deadline.map_or(due, |d| d.min(due)))
-                }
-                Choice::Empty if active.is_empty() && !watch => {
-                    if !started && c.args.get("id").is_some() {
-                        return Err(invalid(
-                            "No eligible work. Check approval, dependencies and previous attempts.",
-                        ));
+                    Err(e) if !invalid => {
+                        log(&e);
+                        invalid = true;
+                        if let Err(e) = save_config(c, &flow, Some(&e)) {
+                            log(&e);
+                        }
                     }
-                    break;
+                    Err(_) => {}
                 }
-                Choice::Empty => {}
             }
+            if changed {
+                sweep = true;
+            }
+            stopping |= r.operation.is_some_and(|op| op.cancelled());
+            match open(c.path, false).and_then(|j| c.stopped(&j)) {
+                Ok(stop) => stopping |= stop,
+                Err(e) => log(&e),
+            }
+            let mut stall = None::<Instant>;
+            for w in &mut active {
+                if !stopping {
+                    match w
+                        .activity
+                        .check(flow.limits.stall_timeout_ms, Instant::now())
+                    {
+                        Ok(Some(end)) => stall = Some(stall.map_or(end, |s| s.min(end))),
+                        Err(()) => w.signal(Control::Stalled),
+                        _ => {}
+                    }
+                }
+                if stopping {
+                    w.signal(Control::Stop);
+                } else if changed {
+                    match open(c.path, false).and_then(|j| j.route(w.id, &flow.tracker)) {
+                        Ok(Some(state)) => w.state = state,
+                        Ok(None) => w.signal(Control::Stop),
+                        Err(e) => log_issue(c, w.id, w.run, w.host.as_deref(), "reconcile", &e),
+                    }
+                }
+            }
+            if sweep && !cleaning {
+                cleaning = true;
+                sweep = false;
+                let (flow, tx, signal) = (flow.clone(), done.clone(), wake.sender());
+                scope.spawn(move || {
+                    if let Err(e) = cleanup::sweep(c, cfg, &flow) {
+                        log(&e);
+                    }
+                    let _ = tx.send(None);
+                    signal.wake();
+                });
+            }
+            if stopping && active.is_empty() && !cleaning {
+                break;
+            }
+            // Journal and workflow changes wake the supervisor. Only pending
+            // retries, continuations and inactivity deadlines arm a timer.
+            if !stopping {
+                let candidates = schedule.candidates(c, &flow.tracker, dispatch_ready);
+                for id in candidates {
+                    if active.iter().any(|w| w.id == id) {
+                        continue;
+                    }
+                    let (claim, state, host, worker_wake) =
+                        match schedule.claim(c, &flow, &active, id) {
+                            Ok(Some(start)) => start,
+                            Ok(None) => continue,
+                            Err(e) => {
+                                schedule.failed(c, &flow.limits, id, &e);
+                                continue;
+                            }
+                        };
+                    let (send, rx) = mpsc::channel();
+                    let run = claim.run;
+                    let activity = Activity::default();
+                    active.push(Worker {
+                        activity: activity.clone(),
+                        id,
+                        run,
+                        state,
+                        attempt: claim.attempt,
+                        host,
+                        send,
+                        wake: worker_wake.sender(),
+                    });
+                    let (flow, tx, signal) = (flow.clone(), done.clone(), wake.sender());
+                    scope.spawn(move || {
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            work(c, cfg, claim, flow, worker_wake, rx, activity, &signal)
+                        }))
+                        .unwrap_or_else(|_| Err(error("Worker panicked.")));
+                        let _ = tx.send(Some((run, result)));
+                        signal.wake();
+                    });
+                }
+            }
+            let deadline = schedule
+                .next()
+                .into_iter()
+                .chain(stall)
+                .min()
+                .filter(|_| !stopping);
+            wake.wait_with(Some(&watcher), deadline).map_err(error)?;
         }
-        wake.wait_with(Some(&watcher), deadline).map_err(error)?;
-    }
-    Ok(())
+        Ok(())
+    })
 }

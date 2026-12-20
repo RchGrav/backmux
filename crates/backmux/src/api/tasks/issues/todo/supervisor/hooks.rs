@@ -18,6 +18,9 @@ impl Jobs {
             outcome: None,
         }
     }
+    pub fn reload(&mut self, spec: &Hooks) {
+        self.spec = spec.clone();
+    }
     pub fn active(&self) -> bool {
         !self.execution.is_null()
     }
@@ -26,16 +29,23 @@ impl Jobs {
     }
 }
 impl Live {
+    fn initialized(&self, c: &Context) -> Result<()> {
+        if let Some(remote) = &self.remote {
+            return remote.mark(c, "active");
+        }
+        workspace::mark(c.path, &self.claim.workspace, "active", None)
+    }
     pub(super) fn setup(&mut self, c: &Context, wake: &Notification, created: bool) -> Result<()> {
         if created {
             if let Some(script) = self.jobs.spec.after_create.clone() {
                 return self.job(c, wake, "after_create", script);
             }
-            workspace::mark(c.path, &self.claim.workspace, "active", None)?;
+            self.initialized(c)?;
         }
         self.before(c, wake)
     }
     fn before(&mut self, c: &Context, wake: &Notification) -> Result<()> {
+        self.prepared = true;
         self.check(c)?;
         if let Some(script) = self.jobs.spec.before_run.clone() {
             return self.job(c, wake, "before_run", script);
@@ -52,18 +62,27 @@ impl Live {
         phase: &'static str,
         script: String,
     ) -> Result<()> {
-        workspace::validate(c.project, &self.claim.workspace)?;
-        let result = call(
-            &mut self.host,
-            "process.launch",
+        let plan = if let Some(worker) = &self.remote {
+            remote::hook(
+                &worker.host,
+                &self.claim.workspace,
+                self.claim.id,
+                &script,
+                &c.project.root,
+            )?
+        } else {
+            workspace::validate(c.path, &self.claim.workspace)?;
             json!({
-                "mode":"job","argv":["/bin/sh","-c",script],"cwd":self.claim.workspace,
-                "env":{"BACKMUX_TODO_ID":self.claim.id.to_string(),"BACKMUX_TODO_ROLE":self.claim.role}
-            }),
-        )?;
+                "mode":"job","argv":["/bin/sh","-lc",script],"cwd":self.claim.workspace,
+                "env":{"BACKMUX_PROJECT_ROOT":c.project.root,"BACKMUX_TODO_ID":self.claim.id.to_string(),"BACKMUX_TODO_ROLE":self.claim.role}
+            })
+        };
+        let result = call(&mut self.host, "process.launch", plan)?;
         self.jobs.execution = result["execution"].clone();
         self.jobs.phase = phase;
         self.record(c, phase, &self.jobs.execution, None)?;
+        self.host.background_timeout =
+            Some(Duration::from_millis(self.jobs.spec.timeout_ms) + Duration::from_secs(5));
         let wait = call(
             &mut self.host,
             "wait",
@@ -113,7 +132,7 @@ impl Live {
         self.recorded(c, "ok", "exit 0")?;
         match self.jobs.phase {
             "after_create" => {
-                workspace::mark(c.path, &self.claim.workspace, "active", None)?;
+                self.initialized(c)?;
                 self.before(c, wake)?;
             }
             "before_run" => self.agent(c, wake)?,
@@ -128,7 +147,12 @@ impl Live {
         wake: &Notification,
         mut result: Result<String>,
         mut stop: bool,
-    ) -> Result<bool> {
+    ) -> Result<Option<Exit>> {
+        // The tracker or stop command can win the race with the control
+        // message while the worker is preparing a checkout or attaching.
+        stop |= result
+            .as_ref()
+            .is_err_and(|e| e.body["error"]["code"] == "todo_ineligible");
         self.end_job()?;
         if stop {
             self.recorded(c, "stopped", "Cancelled by supervisor.")?;
@@ -141,6 +165,15 @@ impl Live {
                     .unwrap_or("Step failed."),
             )?;
         }
+        if !self.prepared && (stop || result.is_err()) {
+            if let Some(worker) = &self.remote {
+                if self.jobs.phase == "after_create" {
+                    worker.remove(c)?;
+                }
+            } else if self.claim.plan["host"].is_null() {
+                workspace::failed_creation(c.path, &self.claim.workspace)?;
+            }
+        }
         if let Some(outcome) = self.jobs.outcome.take() {
             (result, stop) = outcome;
         } else if self.prepared && self.jobs.phase != "after_run" {
@@ -149,7 +182,7 @@ impl Live {
                 self.execution = Value::Null;
                 self.jobs.outcome = Some((result, stop));
                 match self.job(c, wake, "after_run", script) {
-                    Ok(()) => return Ok(false),
+                    Ok(()) => return Ok(None),
                     Err(_) => {
                         self.end_job()?;
                         self.recorded(c, "failed", "Cannot launch after_run.")?;
@@ -158,7 +191,6 @@ impl Live {
                 }
             }
         }
-        self.finish(c, result, stop)?;
-        Ok(true)
+        self.finish(result, stop).map(Some)
     }
 }

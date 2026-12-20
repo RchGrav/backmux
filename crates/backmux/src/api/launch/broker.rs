@@ -24,6 +24,7 @@ pub struct BrokerLaunch {
     pub policy: Option<String>,
     pub dirs: Vec<String>,
     pub operator: bool,
+    pub symphony: bool,
     pub(crate) delegated: bool,
     pub(crate) administrative: bool,
 }
@@ -70,6 +71,14 @@ pub struct BrokerReceipt {
 
 impl Host {
     pub fn start_broker(&mut self, plan: BrokerPlan) -> Result<BrokerReceipt, Reply> {
+        self.launch_session(plan, false)
+    }
+
+    pub(in crate::api) fn launch_session(
+        &mut self,
+        plan: BrokerPlan,
+        symphony: bool,
+    ) -> Result<BrokerReceipt, Reply> {
         self.refresh_mask()?;
         let runner = Runner::new(&self.config, Some(&self.masker));
         runner.native_launch(
@@ -77,6 +86,7 @@ impl Host {
             || {
                 runner.broker(BrokerLaunch {
                     plan,
+                    symphony,
                     ..Default::default()
                 })
             },

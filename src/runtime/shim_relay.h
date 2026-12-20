@@ -28,6 +28,7 @@ struct shim_apply {
     uint64_t applied;  /* the log offset after the last whole record */
     uint64_t received; /* the log offset after the last byte received */
     uint64_t run;      /* the holder's run that applied names an offset of */
+    bool stream; /* raw pipes owned by a live broker, no terminal recording */
     bool replay;       /* the replay here has the recording's calls from its run's start */
     bool had_exit;     /* the place says an earlier relay applied the run's exit, */
     int had_status;    /* with this status */

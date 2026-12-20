@@ -16,11 +16,11 @@ use crate::acp::server_state::BrokerState;
 
 pub const OPERATOR_ROLE: &str = "operator";
 
-/// Validates an optional `--role` value. Only `"operator"` is supported.
+/// Validates an optional `--role` value. Symphony supplies its instructions in the workflow.
 pub fn validate_role(role: Option<&str>) -> Result<(), AcpError> {
     match role {
         None => Ok(()),
-        Some(OPERATOR_ROLE) => Ok(()),
+        Some(OPERATOR_ROLE | "symphony") => Ok(()),
         Some(other) => Err(AcpError::Protocol(format!(
             "unknown ACP role '{other}' (supported: {OPERATOR_ROLE})"
         ))),
@@ -128,11 +128,11 @@ pub(super) fn rewrite_stdio_client_line(
         negotiation.request(val.get("id"));
     } else if matches!(method, "session/new" | "session/load" | "session/resume") {
         *primer_pending = method == "session/new" && is_operator_role(role);
-        negotiation.fallback_pending = !negotiation.enabled;
+        negotiation.fallback_pending = role != Some("symphony") && !negotiation.enabled;
         if let (Some(bin), Some(sid)) = (backmux_bin.filter(|b| !b.is_empty()), session_id) {
             if let Some(params) = val.get_mut("params") {
                 if negotiation.no_stdio {
-                    if negotiation.enabled {
+                    if negotiation.enabled && role != Some("symphony") {
                         super::system_prompt::prepend(params, false);
                         return val.to_string();
                     }
@@ -146,7 +146,7 @@ pub(super) fn rewrite_stdio_client_line(
                         params["_meta"] = meta;
                     }
                 }
-                if negotiation.enabled {
+                if negotiation.enabled && role != Some("symphony") {
                     super::system_prompt::prepend(params, true);
                 }
                 changed = true;
@@ -183,14 +183,14 @@ impl BrokerState {
         is_new_session: bool,
     ) {
         self.operator_primer_pending = is_new_session && is_operator_role(role.as_deref());
-        self.project_primer_pending = !super::system_prompt::supported(&self.cached_init_result);
         self.role = role;
+        self.project_primer_pending = self.role.as_deref() != Some("symphony") && !super::system_prompt::supported(&self.cached_init_result);
         self.cwd = location;
     }
 
     pub(crate) fn reset_operator_primer(&mut self) {
         self.operator_primer_pending = is_operator_role(self.role.as_deref());
-        self.project_primer_pending = !super::system_prompt::supported(&self.cached_init_result);
+        self.project_primer_pending = self.role.as_deref() != Some("symphony") && !super::system_prompt::supported(&self.cached_init_result);
     }
 
     pub(crate) fn primer_sent(&mut self) {
@@ -246,8 +246,9 @@ mod tests {
     }
 
     #[test]
-    fn validate_role_accepts_only_operator_or_none() {
+    fn validate_broker_roles() {
         assert!(validate_role(None).is_ok());
+        assert!(validate_role(Some("symphony")).is_ok());
         assert!(validate_role(Some("operator")).is_ok());
         assert!(validate_role(Some("worker")).is_err());
         assert!(validate_role(Some("")).is_err());

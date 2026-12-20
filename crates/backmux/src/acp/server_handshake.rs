@@ -259,17 +259,25 @@ pub(crate) fn run_initial_handshake<R: BufRead, W: Write>(
         )?;
     }
 
-    let mcp_servers = if support.stdio {
+    let mut mcp_servers = if support.stdio {
         build_mcp_servers(support.mcp, configured_bin, host, broker_id, role)
     } else {
         Vec::new()
     };
+    if role == Some("symphony") && host.is_some() {
+        for server in &mut mcp_servers {
+            server.env.push(super::protocol::EnvVar {
+                name: "BACKMUX_TODO_WORKSPACE".into(),
+                value: cwd.into(),
+            });
+        }
+    }
     let has_backmux_mcp = !mcp_servers.is_empty();
     let supported = super::system_prompt::supported(&init_result);
     if !supported && custom.is_some() {
         eprintln!("backmux: the harness did not advertise ACP system prompt support. Backmux omitted the custom prompt.");
     }
-    let system_prompt = super::system_prompt::session(supported, has_backmux_mcp, custom);
+    let system_prompt = super::system_prompt::session(supported && role != Some("symphony"), has_backmux_mcp, custom);
 
     // Attempt restart recovery if a previous sessionId was recorded.
     if let Some(old_sid) = prev_session {

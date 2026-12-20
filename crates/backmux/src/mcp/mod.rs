@@ -287,7 +287,7 @@ impl McpServer {
                     .as_ref()
                     .is_some_and(|p| p["protocolVersion"] == "2025-06-18");
                 let instructions = if self.expose.is_empty() {
-                    format!("{}\n\nUse backmux_catalog without arguments for the server index. Select a server with backmux_describe for its instructions and tools. Search actions with query. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX.as_str())
+                    format!("{}\n\nUse backmux_catalog without arguments for the server index. Select a server with backmux_describe for its instructions and tools. Search actions with query. Start with access.self for project and participant identity. Call known actions directly with backmux_call. A process can keep running after its pane detaches.", crate::acp::system_prompt::mcp_prefix(&crate::acp::system_prompt::BACKMUX_SYSTEM_PREFIX))
                 } else {
                     match self.direct_instructions() {
                         Ok(text) => text,

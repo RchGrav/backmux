@@ -80,8 +80,8 @@ enum shim_frame {
      * process), u64 run and u64 applied (the relay's place: the holder's run
      * it applied the log of, 0 for none, and the offset it applied to), then
      * the process ID, NUL-ended. To start the process when it is not
-     * running there: u16 cols, u16 rows, u64 not_before_ns (its recording
-     * starts no earlier), then NUL-ended strings: the environment entries,
+     * running there: u16 cols, u16 rows (both zero for a byte stream),
+     * u64 not_before_ns (earliest recording time), then the environment entries,
      * an empty string, and argv. Answered with SHIM_STATE. A relay of
      * another session than the one before gets a new recording run
      * (SHIM_REC_RUN): the calls before it are for a replay that relay lost. */
@@ -115,6 +115,7 @@ enum shim_state_flags {
 
 /* Spool log records: a type byte, a length (u32, big-endian), the payload. */
 enum shim_record {
+    SHIM_REC_STDERR = 's',    /* separate diagnostic bytes for a pipe stream */
     SHIM_REC_OUTPUT = 'o',    /* what the terminal printed */
     SHIM_REC_CALLS = 'c',     /* whole frames of the archive writer's call log */
     SHIM_REC_TH6_HEAD = 'h',  /* the Format 6 file's header */

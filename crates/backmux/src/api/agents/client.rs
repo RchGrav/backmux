@@ -57,8 +57,8 @@ impl Drop for Ticket {
 }
 
 impl Ticket {
-    pub fn wait(&self, op: Option<&Arc<Operation>>) -> Result<Value> {
-        if let Some(op) = op {
+    pub fn wait(&self, op: Option<(&Arc<Operation>, Option<Duration>)>) -> Result<Value> {
+        if let Some((op, _)) = op {
             let (writer, router, id) = (self.writer.clone(), self.route.clone(), self.id);
             let weak = Arc::downgrade(op);
             op.on_cancel(move || {
@@ -79,13 +79,16 @@ impl Ticket {
                 }
             });
         }
-        let timeout = if op.is_some() {
-            Duration::from_secs(86400)
-        } else {
-            self.deadline
-        };
+        let timeout = op.map_or(Some(self.deadline), |(_, timeout)| timeout);
         loop {
-            match self.rx.recv_timeout(timeout).map_err(|e| match e {
+            let packet = match timeout {
+                Some(limit) => self.rx.recv_timeout(limit),
+                None => self
+                    .rx
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+            };
+            match packet.map_err(|e| match e {
                 mpsc::RecvTimeoutError::Timeout => Reply::fail(
                     "timeout",
                     "The broker did not respond before the deadline.",
@@ -95,7 +98,7 @@ impl Ticket {
             })? {
                 Packet::Done(result) => return result,
                 Packet::Update(msg) => {
-                    if let Some(op) = op {
+                    if let Some((op, _)) = op {
                         op.update(msg)
                     }
                 }
@@ -110,7 +113,10 @@ impl Session {
     }
 
     pub fn connect_with_timeout(
-        path: &Path, masker: Arc<SecretMasker>, observe: bool, deadline: Duration,
+        path: &Path,
+        masker: Arc<SecretMasker>,
+        observe: bool,
+        deadline: Duration,
     ) -> Result<Self> {
         let mut conn = Connection::open(path.to_owned(), deadline);
         match conn.recv_timeout(deadline).map_err(failed)? {
@@ -163,7 +169,12 @@ impl Session {
             meta["role"] = json!("observer");
         }
         use crate::acp::protocol::{InitializeParams, ACP_PROTOCOL_VERSION};
-        let mut init = InitializeParams::new(ACP_PROTOCOL_VERSION, "backmux-api", env!("CARGO_PKG_VERSION")).wire();
+        let mut init = InitializeParams::new(
+            ACP_PROTOCOL_VERSION,
+            "backmux-api",
+            env!("CARGO_PKG_VERSION"),
+        )
+        .wire();
         init["_meta"] = json!({"backmux":meta});
         client.init = client.call("initialize", init)?;
         client.support = Support::from_init(&client.init).map_err(failed)?;

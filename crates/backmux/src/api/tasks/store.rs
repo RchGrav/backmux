@@ -261,6 +261,9 @@ impl Journal {
             .map_err(failure)?;
         let more = rows.len() > limit as usize;
         rows.truncate(limit as usize);
+        if let Some(task) = task {
+            self.correlate(task, &mut rows)?;
+        }
         let next = more.then(|| rows.last().unwrap()["seq"].clone());
         Ok(json!({(field):rows,"next":next}))
     }

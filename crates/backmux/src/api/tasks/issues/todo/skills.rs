@@ -71,7 +71,7 @@ pub(super) fn plan(r: &Runner<'_>, x: &Value) -> Result<Value> {
     }
     data["origin"] = json!("OpenAI Symphony");
     data["license"] = json!("Apache-2.0");
-    data["companions"] = json!({"backmux-land":["land_watch.py"]});
+    data["companions"] = json!({"backmux-land":["land_watch.py"],"backmux-push":["pr_body.py","pull_request_template.md"],"backmux-todo":["media.py"]});
     Ok(data)
 }
 
@@ -88,7 +88,7 @@ fn directory(base: &File, name: &str) -> io::Result<File> {
     Ok(openat(base, name, DIRECTORY, Mode::empty())?.into())
 }
 
-// A retry or independent reviewer may reuse byte-identical files only.
+// A retry may reuse byte-identical files only.
 fn write_once(dir: &File, name: &str, value: &str) -> io::Result<()> {
     let flags = OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
     match openat(
@@ -119,7 +119,23 @@ pub(super) fn files(skill: &Value) -> Vec<(&'static str, &str)> {
         ("LICENSE", bundled!("third_party/symphony/LICENSE")),
         ("NOTICE", bundled!("third_party/symphony/NOTICE")),
     ];
-    if skill["name"] == "backmux-land" {
+    if skill["name"] == "backmux-push" {
+        files.push(("pr_body.py", bundled!("scripts/symphony_pr_body.py")));
+        files.push((
+            "pull_request_template.md",
+            bundled!("third_party/symphony/pull_request_template.md"),
+        ));
+        files.push((
+            ".gitignore",
+            "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/pr_body.py\n/pull_request_template.md\n",
+        ));
+    } else if skill["name"] == "backmux-todo" {
+        files.push(("media.py", bundled!("scripts/symphony_media.py")));
+        files.push((
+            ".gitignore",
+            "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/media.py\n/.relay\n",
+        ));
+    } else if skill["name"] == "backmux-land" {
         files.push((
             "land_watch.py",
             bundled!("third_party/symphony/.codex/skills/land/land_watch.py"),
@@ -170,38 +186,44 @@ pub(super) fn prepare(r: &Runner<'_>, path: &Path, x: &Value) -> Result<Value> {
     let _guard = lock(path)?;
     let id = x["id"].as_i64().unwrap();
     let issue = j.summary(id)?;
-    if !matches!(issue["state"].as_str(), Some("approved" | "in-progress")) || j.blocked(id)? {
-        return Err(invalid("Select an approved, unblocked issue."));
+    let flow = workflow::load(&project.root, &workflow::cwd(r, &project), x)?;
+    if !flow.worker.ssh_hosts.is_empty() {
+        return Err(invalid(
+            "Remote skills deploy when the supervisor assigns a worker.",
+        ));
+    }
+    if !j.eligible(id, &flow.tracker)? {
+        return Err(invalid("Select an active, routable ticket."));
     }
     let rev = issue["revision"].as_i64().unwrap();
     if j.last(id, rev)?["status"] == "running" {
         return Err(invalid("Recover the interrupted run first."));
     }
     drop(j);
-    let flow = workflow::load(&project.root, &workflow::cwd(r, &project), x)?;
-    let workspace = workspace::location(path, &project, id, rev, &flow);
+    let workspace = workspace::location(path, &project, id, &flow);
     let plan = plan(r, x)?;
-    if flow.hooks.after_create.is_some()
-        && (x["hooks"] != true || !r.config.allows("run") || !r.config.allows("stop"))
-    {
-        return Err(invalid(
-            "Review the after_create hook and pass --hooks to authorize it.",
-        ));
+    if flow.hooks.after_create.is_some() && (!r.config.allows("run") || !r.config.allows("stop")) {
+        return Err(invalid("This host does not allow workflow jobs."));
     }
     let created = workspace::prepare(&project, &workspace, path, id, rev)?;
     if created {
         if let Some(script) = &flow.hooks.after_create {
-            supervisor::lifecycle(
+            if let Err(e) = supervisor::lifecycle(
                 r.config,
+                &project.root,
                 path,
                 &workspace,
                 id,
                 "after_create",
                 script,
                 flow.hooks.timeout_ms,
-            )?;
+                None,
+            ) {
+                workspace::failed_creation(path, &workspace)?;
+                return Err(e);
+            }
         }
-        workspace::validate(&project, &workspace)?;
+        workspace::validate(path, &workspace)?;
         workspace::mark(path, &workspace, "active", None)?;
     }
     deploy(&workspace, &plan)?;

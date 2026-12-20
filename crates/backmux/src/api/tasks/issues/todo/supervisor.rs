@@ -3,12 +3,10 @@
 mod cleanup;
 pub(super) use cleanup::lifecycle;
 mod drive;
+mod remote;
+pub(super) use remote::forward;
 mod hooks;
-use super::{
-    queue::{Choice, Claim},
-    workflow::Limits,
-    *,
-};
+use super::{queue::Claim, workflow::Limits, *};
 use crate::{
     api::{Config, EventReader, Host},
     events::{DirWatcher, Notification},
@@ -22,12 +20,6 @@ fn report(data: &Value) -> Option<&str> {
         None => 0,
     };
     text.get(start..).map(str::trim)
-}
-
-fn control(msg: &str) -> Option<&str> {
-    msg.split_whitespace()
-        .next()
-        .map(|s| s.strip_suffix(':').unwrap_or(s))
 }
 
 pub(super) struct Context<'a> {
@@ -50,6 +42,26 @@ impl Context<'_> {
         let j = open(self.path, false)?;
         j.transaction(|| j.complete(run, status, msg, due, self.actor))
     }
+}
+// Call outside journal locks. Failure to enrich or write a diagnostic must
+// never turn a successful attempt into a retry.
+fn log_issue(c: &Context, id: i64, run: i64, host: Option<&str>, action: &str, e: &Reply) {
+    use std::io::Write;
+    let session: Option<String> = if run == 0 {
+        None
+    } else {
+        open(c.path, false).ok().and_then(|j| {
+            j.db.query_row("SELECT session FROM todo_runs WHERE run=?", [run], |r| {
+                r.get(0)
+            })
+            .ok()
+        })
+    };
+    let _ = writeln!(
+        std::io::stderr(),
+        "backmux todo · {}",
+        json!({"issue_id":id,"issue_identifier":format!("BM-{id}"),"session_id":session,"run":(run!=0).then_some(run),"worker_host":host,"action":action,"outcome":"error","reason":e.body["error"]["message"]})
+    );
 }
 fn error(e: impl std::fmt::Display) -> Reply {
     Reply::fail("todo_runner", &e.to_string(), "todo.run")
@@ -84,10 +96,18 @@ fn terminate(host: &mut Host, execution: &Value) -> Result<()> {
     }
 }
 
+enum Exit {
+    Cancelled,
+    Blocked(String),
+    Finished(String),
+}
 struct Live {
+    remote: Option<remote::Remote>,
     prepared: bool,
     jobs: hooks::Jobs,
-    review: bool,
+    tracker: workflow::Tracker,
+    flow: std::sync::Arc<workflow::Flow>,
+    blocked: bool,
     read_ms: u64,
     claim: Claim,
     host: Host,
@@ -100,59 +120,69 @@ struct Live {
 }
 impl Live {
     fn begin(&mut self, c: &Context, wake: &Notification) -> Result<()> {
-        if let Some(e) = self.claim.render_error.take() {
-            return Err(e);
-        }
-        let created = workspace::prepare(
-            c.project,
-            &self.claim.workspace,
-            c.path,
-            self.claim.id,
-            self.claim.revision,
-        )?;
-        self.prepared = true;
+        let created = if let Some(host) = self.claim.plan["host"].as_str().map(str::to_owned) {
+            let (remote, created) = remote::Remote::prepare(c, &mut self.claim, &self.flow, &host)?;
+            self.remote = Some(remote);
+            created
+        } else {
+            workspace::prepare(
+                c.project,
+                &self.claim.workspace,
+                c.path,
+                self.claim.id,
+                self.claim.revision,
+            )?
+        };
         self.check(c)?;
         self.setup(c, wake, created)
     }
     fn agent(&mut self, c: &Context, wake: &Notification) -> Result<()> {
         self.check(c)?;
-        workspace::validate(c.project, &self.claim.workspace)?;
-        skills::deploy(&self.claim.workspace, &c.skills)?;
-        let receipt = call(&mut self.host, "agent.start", self.claim.plan.clone())?;
+        if let Some(remote) = &mut self.remote {
+            remote.serve(c, self.claim.run, self.host.config.clone())?;
+        } else {
+            workspace::validate(c.path, &self.claim.workspace)?;
+            skills::deploy(&self.claim.workspace, &c.skills)?;
+        }
+        let plan = serde_json::from_value(self.claim.plan.clone()).map_err(error)?;
+        let receipt = json!(self.host.launch_session(plan, true)?);
         self.execution = receipt["execution"].clone();
         let id = self.claim.run;
-        open(c.path, false)?
-            .db
-            .execute(
-                "UPDATE todo_runs SET execution=? WHERE run=?",
-                params![self.execution.to_string(), id],
-            )
-            .map_err(failure)?;
+        open(c.path, false)?.execution_started(id, c.actor, &self.execution)?;
         let meta = call(
             &mut self.host,
             "agent.attach",
             json!({"broker":receipt["broker"],"read_timeout_ms":self.read_ms}),
         )?;
-        open(c.path, false)?
-            .db
-            .execute(
-                "UPDATE todo_runs SET session=? WHERE run=?",
-                params![meta["session"].as_str(), id],
-            )
-            .map_err(failure)?;
+        open(c.path, false)?.session_started(id, c.actor, meta["session"].as_str())?;
         self.check(c)?;
-        self.prompt(c, wake, &self.claim.prompt.clone())
+        let rendered = self
+            .flow
+            .render_issue(self.claim.issue.take(), self.claim.attempt)?;
+        let prompt = self
+            .host
+            .masker
+            .mask_str(rendered["prompt"].as_str().unwrap());
+        open(c.path, false)?.run_prompt(id, &prompt)?;
+        self.prompt(c, wake, &prompt)
     }
     fn check(&self, c: &Context) -> Result<()> {
         let j = open(c.path, false)?;
-        if c.stopped(&j)? || !j.eligible(self.claim.id, self.claim.revision)? {
-            return Err(error("Issue no longer eligible."));
+        if c.stopped(&j)? || !j.eligible(self.claim.id, &self.tracker)? {
+            return Err(Reply::fail(
+                "todo_ineligible",
+                "Issue no longer eligible or supervisor stopped.",
+                "todo.run",
+            ));
         }
         Ok(())
     }
     fn prompt(&mut self, c: &Context, wake: &Notification, text: &str) -> Result<()> {
         // Write intent first. An interrupted submission must never be replayed.
         self.record(c, "turn", &self.execution, Some(text))?;
+        self.host.background_timeout = self.remote.is_none().then(|| {
+            Duration::from_millis(self.limits.turn_timeout_ms as u64) + Duration::from_secs(5)
+        });
         let data = call(
             &mut self.host,
             "agent.prompt",
@@ -171,16 +201,15 @@ impl Live {
         self.progress = self.started;
         Ok(())
     }
-    fn deadline(&self) -> Instant {
+    // The local broker cannot infer a remote agent's liveness from silence.
+    // The holder reports exit and the relay owns transport recovery.
+    fn deadline(&self) -> Option<Instant> {
         if self.jobs.active() {
-            return self.jobs.deadline(self.started);
+            return Some(self.jobs.deadline(self.started));
         }
-        let end = self.started + Duration::from_millis(self.limits.turn_timeout_ms as u64);
-        if self.limits.stall_timeout_ms <= 0 {
-            end
-        } else {
-            end.min(self.progress + Duration::from_millis(self.limits.stall_timeout_ms as u64))
-        }
+        self.remote
+            .is_none()
+            .then(|| self.progress + Duration::from_millis(self.limits.turn_timeout_ms as u64))
     }
     fn read(&mut self, c: &Context, wake: &Notification) -> Result<Option<String>> {
         let reader = self.reader.as_mut().unwrap();
@@ -189,10 +218,14 @@ impl Live {
                 return Err(r);
             }
             self.progress = Instant::now();
-            if snapshot::observe(c.path, self.claim.run, &r.body["data"]["events"]).is_err() {
-                eprintln!(
-                    "backmux todo · BM-{} usage update unavailable",
-                    self.claim.id
+            if let Err(e) = snapshot::observe(c.path, self.claim.run, &r.body["data"]["events"]) {
+                log_issue(
+                    c,
+                    self.claim.id,
+                    self.claim.run,
+                    self.claim.plan["host"].as_str(),
+                    "usage",
+                    &e,
                 );
             }
             if reader.is_finished() {
@@ -200,8 +233,21 @@ impl Live {
                 if self.jobs.active() {
                     return self.job_result(c, wake, result);
                 }
-                if result["error"]["code"] == "permission_required" {
-                    return Ok(Some("TODO_BLOCKED Permission required. Review the action in the native interface.".into()));
+                if matches!(
+                    result["error"]["code"].as_str(),
+                    Some(
+                        "permission_required"
+                            | "input_required"
+                            | "approval_required"
+                            | "elicitation_required"
+                    )
+                ) {
+                    self.blocked = true;
+                    let reason = result["error"]["message"]
+                        .as_str()
+                        .unwrap_or("Permission required.");
+                    self.recorded(c, "blocked", reason)?;
+                    return Ok(Some(reason.to_owned()));
                 }
                 if result["status"] != "ok" {
                     return Err(error(
@@ -211,11 +257,10 @@ impl Live {
                     ));
                 }
                 let msg = report(&result["data"]).unwrap_or_default();
-                if msg.is_empty() || result["data"]["truncated"] == true {
-                    return Err(error("Missing or truncated ACP report."));
-                }
                 self.recorded(c, "ok", msg)?;
-                if control(msg) == Some("TODO_CONTINUE") && self.turn < self.limits.max_turns {
+                if self.turn < self.limits.max_turns
+                    && open(c.path, false)?.eligible(self.claim.id, &self.tracker)?
+                {
                     self.check(c)?;
                     let prompt = format!(
                         include_str!(concat!(
@@ -231,52 +276,25 @@ impl Live {
                 return Ok(Some(msg.chars().take(16384).collect()));
             }
         }
-        if Instant::now() >= self.deadline() {
+        if self.deadline().is_some_and(|end| Instant::now() >= end) {
             return Err(error(if self.jobs.active() {
                 "Hook deadline exceeded."
             } else {
-                "ACP turn or inactivity deadline exceeded."
+                "ACP turn silence deadline exceeded."
             }));
         }
         Ok(None)
     }
-    fn finish(&mut self, c: &Context, outcome: Result<String>, stopped: bool) -> Result<()> {
+    fn finish(&mut self, outcome: Result<String>, stopped: bool) -> Result<Exit> {
         terminate(&mut self.host, &self.execution)?;
         self.execution = Value::Null;
-        let (status, msg, due) = match outcome {
-            _ if stopped => (
-                "stopped",
-                "Supervisor stopped or issue eligibility changed.".into(),
-                None,
-            ),
-            Ok(s)
-                if control(&s) == Some("TODO_CONTINUE")
-                    && self.claim.attempt < self.limits.max_attempts =>
-            {
-                ("continuation", s, Some(now() + 1000))
-            }
-            Ok(s) if matches!(control(&s), Some("TODO_BLOCKED" | "TODO_CONTINUE")) => {
-                ("failed", s, None)
-            }
-            Ok(s) if self.claim.role == "implementation" && self.review => {
-                ("ready-review", s, Some(now() + 1000))
-            }
-            Ok(s) => ("handoff", s, None),
-            Err(e) => {
-                let msg = e.body["error"]["message"]
-                    .as_str()
-                    .unwrap_or("ACP attempt failed.")
-                    .to_owned();
-                if self.claim.attempt < self.limits.max_attempts {
-                    let delay = (10000_i64 << (self.claim.attempt - 1))
-                        .min(self.limits.max_retry_backoff_ms);
-                    ("retry", msg, Some(now() + delay))
-                } else {
-                    ("failed", msg, None)
-                }
-            }
-        };
-        c.update(self.claim.run, status, &msg, due)
+        if stopped {
+            Ok(Exit::Cancelled)
+        } else if self.blocked {
+            outcome.map(Exit::Blocked)
+        } else {
+            outcome.map(Exit::Finished)
+        }
     }
 }
 impl Drop for Live {
@@ -292,6 +310,11 @@ impl Drop for Live {
 fn recover(c: &Context, cfg: &Config) -> Result<()> {
     let pending = {
         let j = open(c.path, false)?;
+        j.db.execute(
+            "UPDATE todo_runs SET due_ms=NULL WHERE due_ms IS NOT NULL",
+            [],
+        )
+        .map_err(failure)?;
         let mut q =
             j.db.prepare("SELECT run,execution FROM todo_runs WHERE status='running'")
                 .map_err(failure)?;
@@ -315,7 +338,7 @@ fn recover(c: &Context, cfg: &Config) -> Result<()> {
         c.update(
             run,
             "interrupted",
-            "Previous supervisor exited. Check workspace and broker history before retrying.",
+            "Previous supervisor exited. Reconciled recorded executions.",
             None,
         )?;
     }
@@ -329,20 +352,14 @@ pub(super) fn run(
     actor: &Value,
     args: &Value,
 ) -> Result<Value> {
-    let has = |key: &str| args.get(key).is_some();
-    if has("id") == (args["all"] == true)
-        || (has("harness") && has("command"))
-        || (has("reviewer") && has("review_command"))
-    {
-        return Err(invalid(
-            "Select id or all, one ACP harness or command, and at most one reviewer.",
-        ));
+    if args.get("harness").is_some() && args.get("command").is_some() {
+        return Err(invalid("Select one ACP harness or command."));
     }
     if !r.config.allows("acp") || !r.config.control {
         return Err(error("ACP control is required."));
     }
     let cfg = r.config;
-    if !cfg.allows("stop") || (args["hooks"] == true && !cfg.allows("run")) {
+    if !cfg.allows("stop") {
         return Err(error(
             "This host requires local process control for supervision.",
         ));
@@ -372,9 +389,9 @@ pub(super) fn run(
     )
     .map_err(failure)?;
     outcome?;
-    j.db.query_row("SELECT count(*),coalesce(sum(status='handoff'),0),coalesce(sum(status='failed'),0),coalesce(sum(status='stopped'),0) FROM todo_runs WHERE owner=?",[&c.owner],|row|Ok(json!({
+    j.db.query_row("SELECT count(*),coalesce(sum(status='handoff'),0),coalesce(sum(status='failed'),0),coalesce(sum(status='stopped'),0),coalesce(sum(status='blocked'),0),coalesce(sum(status='continuation'),0) FROM todo_runs WHERE owner=?",[&c.owner],|row|Ok(json!({
  "supervisor":c.owner,"attempts":row.get::<_,i64>(0)?,"handoff":row.get::<_,i64>(1)?,
- "failed":row.get::<_,i64>(2)?,"stopped":row.get::<_,i64>(3)?
+ "failed":row.get::<_,i64>(2)?,"stopped":row.get::<_,i64>(3)?,"blocked":row.get::<_,i64>(4)?,"continuation":row.get::<_,i64>(5)?
  }))).map_err(failure)
 }
 
@@ -383,16 +400,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_first_word_of_the_last_message_controls_routing() {
+    fn extract_final_message_after_progress() {
         for marker in ["TODO_BLOCKED", "TODO_CONTINUE"] {
             let last = format!("{marker} details");
             let data =
                 json!({"text":format!("Progress…{last}"), "final_message_start":"Progress…".len()});
             let msg = report(&data).unwrap();
             assert_eq!(msg, last);
-            assert_eq!(control(msg), Some(marker));
-            assert_ne!(control(&format!("{marker}_EXTRA")), Some(marker));
-            assert_ne!(control(&format!("Mention {marker}")), Some(marker));
         }
         assert_eq!(report(&json!({"text":" done "})), Some("done"));
         assert_eq!(
@@ -400,6 +414,5 @@ mod tests {
             Some("")
         );
         assert_eq!(report(&json!({"text":"…","final_message_start":1})), None);
-        assert_eq!(control("TODO_BLOCKED: reason"), Some("TODO_BLOCKED"));
     }
 }

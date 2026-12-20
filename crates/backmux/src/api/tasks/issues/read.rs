@@ -58,29 +58,45 @@ impl Journal {
         Ok(item)
     }
 
-    pub(super) fn issue_list(&self, args: &Value) -> Result<Value, Reply> {
+    pub(super) fn issue_list(
+        &self,
+        args: &Value,
+        terminal: Option<&[String]>,
+    ) -> Result<Value, Reply> {
         let limit = args["limit"].as_i64().unwrap_or(25);
         let state = args["state"].as_str().unwrap_or("open");
+        // The manual issue store can exist before the first Todo action.
+        let open = if terminal.is_some() {
+            "CASE WHEN EXISTS(SELECT 1 FROM todo_tickets WHERE issue=i.id)
+             THEN lower(trim(i.state)) NOT IN (SELECT value FROM json_each(?7))
+             ELSE i.state NOT IN ('closed','duplicate','wont-fix') END"
+        } else {
+            "i.state NOT IN ('closed','duplicate','wont-fix','Closed','Duplicate','Cancelled','Canceled','Done')"
+        };
         let sql=format!("SELECT {FIELDS} FROM issues i WHERE i.id>?1
-            AND (?2='all' OR (?2='open' AND i.state NOT IN ('closed','duplicate','wont-fix')) OR i.state=?2)
+            AND (?2='all' OR (?2='open' AND {open}) OR i.state=?2)
             AND (?3 IS NULL OR i.priority=?3)
             AND (?4 IS NULL OR instr(lower(i.title),lower(?4))>0 OR EXISTS(
                 SELECT 1 FROM issue_events e WHERE e.issue=i.id AND instr(lower(e.note),lower(?4))>0))
             AND (?5 IS NULL OR i.assignee=?5)
             ORDER BY i.id LIMIT ?6");
         let mut query = self.db.prepare(&sql).map_err(failure)?;
+        let after = args["after"].as_i64().unwrap_or(0);
+        let priority = args["priority"].as_str();
+        let query_text = args["query"].as_str();
+        let assignee = args["assignee"].as_str();
+        let states = json!(terminal).to_string();
+        let values = params![
+            after,
+            state,
+            priority,
+            query_text,
+            assignee,
+            limit + 1,
+            states
+        ];
         let rows = query
-            .query_map(
-                params![
-                    args["after"].as_i64().unwrap_or(0),
-                    state,
-                    args["priority"].as_str(),
-                    args["query"].as_str(),
-                    args["assignee"].as_str(),
-                    limit + 1
-                ],
-                summary,
-            )
+            .query_map(&values[..query.parameter_count()], summary)
             .map_err(failure)?;
         let mut out = page(rows, limit, "issues", "id")?;
         for row in out["issues"].as_array_mut().unwrap() {

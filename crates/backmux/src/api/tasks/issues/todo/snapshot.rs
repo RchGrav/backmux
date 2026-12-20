@@ -74,41 +74,44 @@ impl Journal {
         let mut retrying = vec![];
         let mut q=self.db.prepare("SELECT r.run,r.issue,r.role,r.attempt,r.session,r.started_ms,r.due_ms,
             coalesce(w.error,CASE WHEN r.status='retry' THEN r.output END),i.state,r.status,
-            (SELECT count(*) FROM todo_steps WHERE run=r.run AND phase='turn')
+            (SELECT count(*) FROM todo_steps WHERE run=r.run AND phase='turn'),(SELECT attempt FROM todo_requeues WHERE run=r.run)
             FROM todo_runs r JOIN issues i ON i.id=r.issue LEFT JOIN todo_waits w ON w.run=r.run
-            WHERE r.status='running' OR (r.due_ms IS NOT NULL AND i.state='in-progress' AND i.revision=r.revision)
+            WHERE r.owner=(SELECT owner FROM todo_control) AND (r.status='running' OR (r.due_ms IS NOT NULL AND i.revision=r.revision))
             ORDER BY r.due_ms,r.run").map_err(failure)?;
         let rows=q.query_map([],|r|{
             let id=r.get::<_,i64>(1)?;
             let due=r.get::<_,Option<i64>>(6)?;
             let attempt=r.get::<_,i64>(3)?;
             let status=r.get::<_,String>(9)?;
-            let next=if due==Some(0)||status=="ready-review"{1}else{attempt+i64::from(due.is_some())};
-            Ok(json!({"run":r.get::<_,i64>(0)?,"issue_id":id,"issue_identifier":format!("BM-{id}"),
+            let next=if due==Some(0){0}else if due.is_none(){attempt}else{r.get::<_,Option<i64>>(11)?.unwrap_or(if status=="continuation"{1}else{attempt+1})};
+            Ok(json!({"run":r.get::<_,i64>(0)?,"issue_id":id,"issue_identifier":format!("BM-{id}"),"issue_url":tracker::issue_url(id),
                 "role":r.get::<_,String>(2)?,"attempt":next,"session_id":r.get::<_,Option<String>>(4)?,
                 "started_ms":r.get::<_,i64>(5)?,"due_at_ms":due,"error":r.get::<_,Option<String>>(7)?,
                 "state":r.get::<_,String>(8)?,"status":status,"turn_count":r.get::<_,i64>(10)?}))
         }).map_err(failure)?;
         for row in rows {
             let mut row = row.map_err(failure)?;
+            row["worker_host"] = self.worker_host(row["run"].as_i64().unwrap())?;
             if row["due_at_ms"].is_null() {
                 row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
                 running.push(row);
             } else {
-                if row["status"] == "ready-review" {
-                    row["role"] = json!("review");
-                }
                 retrying.push(row);
             }
         }
         let totals=self.db.query_row("SELECT coalesce(sum(u.input),0),coalesce(sum(u.output),0),coalesce(sum(u.total),0),
-            coalesce(sum(max(0,coalesce(r.finished_ms,?)-r.started_ms)),0)/1000.0 FROM todo_runs r LEFT JOIN todo_usage u ON u.run=r.run",
+            coalesce(sum(max(0,coalesce(r.finished_ms,?)-r.started_ms)),0)/1000.0 FROM todo_runs r LEFT JOIN todo_usage u ON u.run=r.run WHERE r.owner=(SELECT owner FROM todo_settings)",
             [now()],|r|Ok(json!({"input_tokens":r.get::<_,i64>(0)?,"output_tokens":r.get::<_,i64>(1)?,
                 "total_tokens":r.get::<_,i64>(2)?,"seconds_running":r.get::<_,f64>(3)?}))).map_err(failure)?;
-        let limits:Option<String>=self.db.query_row("SELECT limits FROM todo_usage WHERE limits IS NOT NULL ORDER BY changed_ms DESC,run DESC LIMIT 1",[],|r|r.get(0)).optional().map_err(failure)?;
+        let limits:Option<String>=self.db.query_row("SELECT limits FROM todo_usage u JOIN todo_runs r USING(run) WHERE r.owner=(SELECT owner FROM todo_settings) AND limits IS NOT NULL ORDER BY changed_ms DESC,run DESC LIMIT 1",[],|r|r.get(0)).optional().map_err(failure)?;
         data["rate_limits"] = limits
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let mut blocked=self.db.prepare("SELECT issue,run,session,output,finished_ms FROM todo_runs r WHERE status='blocked' AND owner=(SELECT owner FROM todo_control) AND NOT EXISTS (SELECT 1 FROM todo_runs n WHERE n.issue=r.issue AND n.run>r.run)").map_err(failure)?;
+        data["blocked"]=json!(blocked.query_map([],|r|{
+            let id=r.get::<_,i64>(0)?;
+            Ok(json!({"issue_id":id,"issue_identifier":format!("BM-{id}"),"issue_url":tracker::issue_url(id),"run":r.get::<_,i64>(1)?,"session_id":r.get::<_,Option<String>>(2)?,"reason":r.get::<_,String>(3)?,"blocked_at_ms":r.get::<_,i64>(4)?}))
+        }).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?);
         data["running"] = json!(running);
         data["retrying"] = json!(retrying);
         data["agent_totals"] = totals;
@@ -116,11 +119,32 @@ impl Journal {
         let mut q=self.db.prepare("SELECT path,issue,revision,status,detail,changed_ms FROM todo_workspaces ORDER BY changed_ms DESC LIMIT 25").map_err(failure)?;
         let spaces=q.query_map([],|r|Ok(json!({"path":r.get::<_,String>(0)?,"id":r.get::<_,i64>(1)?,"revision":r.get::<_,i64>(2)?,
             "status":r.get::<_,String>(3)?,"detail":r.get::<_,Option<String>>(4)?,"changed_ms":r.get::<_,i64>(5)?}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        let mut spaces = spaces;
+        let mut remote = self
+            .db
+            .prepare("SELECT issue,host,path,status FROM todo_remote ORDER BY rowid DESC LIMIT 25")
+            .map_err(failure)?;
+        for row in remote.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"worker_host":r.get::<_,String>(1)?,"path":r.get::<_,String>(2)?,"status":r.get::<_,String>(3)?}))).map_err(failure)?{
+            spaces.push(row.map_err(failure)?);
+        }
         data["workspaces"] = json!(spaces);
         let mut q=self.db.prepare("SELECT path,phase,status,started_ms,finished_ms,execution FROM todo_lifecycle ORDER BY seq DESC LIMIT 25").map_err(failure)?;
         let hooks=q.query_map([],|r|Ok(json!({"workspace":r.get::<_,String>(0)?,"phase":r.get::<_,String>(1)?,
             "status":r.get::<_,String>(2)?,"started_ms":r.get::<_,i64>(3)?,"finished_ms":r.get::<_,Option<i64>>(4)?,
             "execution":r.get::<_,Option<String>>(5)?.and_then(|v|serde_json::from_str::<Value>(&v).ok())}))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+        let mut hooks = hooks;
+        for hook in &mut hooks {
+            let identifier = hook["workspace"]
+                .as_str()
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|s| s.to_str());
+            let id = identifier
+                .and_then(|s| s.strip_prefix("BM-"))
+                .and_then(|s| s.parse::<i64>().ok());
+            hook["issue_identifier"] = json!(identifier);
+            hook["issue_id"] = json!(id);
+            hook["session_id"] = Value::Null;
+        }
         data["lifecycle"] = json!(hooks);
         Ok(data)
     }

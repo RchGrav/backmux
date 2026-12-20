@@ -1,55 +1,51 @@
 usage: backmux todo [<action> [<args>...]]
 
-Review work and run ACP agents
+Run the OpenAI Symphony workflow with the Backmux tracker and ACP
 
   init                              Create WORKFLOW.md in this directory.
   status [--since-ms <unix-ms>]     Show open work and recent activity.
-  runs [<id>]                       Read attempt history and agent reports.
-  preview <id> [--role review]      Inspect the workflow prompt.
+  runs [<id>]                       Read attempts and agent reports.
+  preview <id> [--attempt <n>]      Inspect the workflow prompt.
   skills                            Preview bundled ACP skill paths.
   deploy <id>                       Prepare the checkout and skills only.
-  run <id>|--all [<workflow.md>]    Work on approved, unblocked issues.
-  stop                              Ask the project supervisor to stop.
-  retry <id>                        Requeue a finished attempt.
+  run [<workflow.md>]               Supervise active tickets until stopped.
+  stop                              Stop the supervisor and active jobs.
 
 Run options
   --skills-dir .example/skills      Add a skill directory for deploy or run.
   --harness <id>                    Choose an ACP adapter or set acp.harness.
-  --reviewer <harness>              Start a second broker for review.
-  --hooks                           Allow workflow hooks and command arrays.
-  --watch                           Wait for new work until stopped.
-  --jobs <1..16>                    Limit concurrent brokers.
-  --max-attempts <1..20>            Limit attempts per role.
+  --jobs <1..16>                    Limit concurrent agents.
   --timeout-ms <milliseconds>       Set a deadline for each turn.
-  --workflow <file>                 Select Markdown in this project or builtin.
+  --workflow <file>                 Select a workflow file or builtin.
   --command '<argv-json>'           Supply ACP arguments instead of a harness.
-  --review-command '<argv-json>'    Supply the review adapter arguments.
 
-  Run in a trusted Git project. Agents use linked worktrees and can spend
-  provider credit. Review the prompt first. See docs/todo.md for details.
-  Use --after and --limit to page through status or runs.
+  Use a trusted project. Workflow hooks run automatically. The workflow
+  directs agents to publish PRs and land them after a human selects Merging.
+  Active tickets continue across turns and sessions. Provider charges apply.
   Use backmux api todo.status and backmux api help '{"query":"todo"}' for JSON.
 
 Track project issues
 
+  create <title> [--state Backlog] [--note <text>] [--priority <level>]
+         [--related <id>] [--blockedBy <id>]
+                            Defaults to Todo. Open prerequisites block dispatch.
+  state <id> <state>        Use quotes for "In Progress" or "Human Review".
+                            A human moves reviewed work to Merging.
   list [--state <state>] [--priority <level>] [--assignee <name>]
        [--query <words>]    List open issues by default. Use --state all
-                            to include closed issues, or proposed for review.
-  search <words>            Search all titles and notes.
-  show <id>                 Read the proposal, dependencies and history.
-  Page list, search or show with --after <number> or --limit <1..50>.
+                            to include terminal issues.
+  search <words>            Search titles and history.
+  show <id>                 Read the ticket, workpad, links and history.
+  Page list, search, show, status or runs with --after and --limit.
 
-  create <title> [--note <text>] [--priority <level>]
   labels <id> [<label> ...] Replace issue labels. Omit all labels to clear.
   priority <id> <level>     Choose critical, high, normal (default) or low.
   assign <id> <name>        Name the person or agent responsible.
-  comment <id> <text>       Add evidence without changing the state.
-  block|unblock <id> <other>    Require or remove a prerequisite issue.
-  duplicate <id> <other>    Link and close a duplicate.
+  comment <id> <text>       Add a comment and return its ID.
+  edit-comment <id> <comment-id> <text>
+  resolve-comment|remove-comment <id> <comment-id>
+  attach <id> <url> [title] Link a PR or another URL.
+  related <id> <other>      Link two related issues.
+  block|unblock <id> <other>    Require or remove a prerequisite.
 
-  investigate|propose <id> <text>    Record findings, then a proposal.
-  approve <id> <revision>            Approve that proposal for work.
-  needs-info|revise|reject <id> <revision> <reason>
-  defer|wont-fix|reopen <id> <reason>
-  start <id>                Begin approved work after prerequisites close.
-  fail|verify|close <id> <text>     Record failures, checks or resolution.
+  See docs/todo.md for states, adapter settings and skill deployment.

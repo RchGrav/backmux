@@ -1,4 +1,4 @@
-//! Symphony workflow settings. The Backmux adapter owns approval and scope.
+//! Symphony workflow settings.
 use super::*;
 use serde::Deserialize;
 use std::{
@@ -16,12 +16,19 @@ fn problem(code: &str, message: &str) -> Reply {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Settings {
-    tracker: Tracker,
+    tracker: Option<Tracker>,
     agent: Limits,
     hooks: Hooks,
     workspace: Workspace,
+    worker: Worker,
     polling: Polling,
     acp: Acp,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct Worker {
+    pub ssh_hosts: Vec<String>,
+    pub max_concurrent_agents_per_host: Option<usize>,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -29,6 +36,7 @@ struct Workspace {
     root: Option<String>,
 }
 #[derive(Deserialize)]
+#[serde(default)]
 struct Polling {
     interval_ms: u64,
 }
@@ -38,24 +46,23 @@ impl Default for Polling {
     }
 }
 #[derive(Deserialize, Default, Clone, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct Acp {
     pub harness: Option<String>,
+    pub codex_config: Option<BTreeMap<String, Value>>,
     pub command: Option<Vec<String>>,
-    pub reviewer: Option<String>,
-    pub review_command: Option<Vec<String>>,
     pub read_timeout_ms: Option<u64>,
     turn_timeout_ms: Option<i64>,
     stall_timeout_ms: Option<i64>,
 }
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub(super) struct Tracker {
     kind: String,
     provider: BTreeMap<String, Value>,
     required_labels: Vec<String>,
     active_states: Vec<String>,
-    terminal_states: Vec<String>,
+    pub terminal_states: Vec<String>,
 }
 impl Default for Tracker {
     fn default() -> Self {
@@ -63,17 +70,50 @@ impl Default for Tracker {
             kind: "backmux".into(),
             provider: BTreeMap::new(),
             required_labels: vec![],
-            active_states: vec!["approved".into(), "in-progress".into()],
-            terminal_states: vec!["closed".into(), "duplicate".into(), "wont-fix".into()],
+            active_states: ["todo", "in progress", "merging", "rework"]
+                .map(String::from)
+                .to_vec(),
+            terminal_states: ["done", "closed", "duplicate", "cancelled", "canceled"]
+                .map(String::from)
+                .to_vec(),
         }
     }
 }
 impl Tracker {
     pub fn terminal(&self, state: &str) -> bool {
-        self.terminal_states.iter().any(|s| s == state)
+        self.terminal_states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(state.trim()))
+    }
+    pub fn dispatchable(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
+        if !j.ticket(id)? {
+            return Ok(false);
+        }
+        if let Some(assignee) = self.provider.get("assignee").and_then(Value::as_str) {
+            if j.summary(id)?["assignee"] != assignee {
+                return Ok(false);
+            }
+        }
+        if state.eq_ignore_ascii_case("Todo") {
+            let mut stmt=j.db.prepare("SELECT i.state FROM issue_dependencies d JOIN issues i ON d.requires=i.id WHERE d.issue=?").map_err(failure)?;
+            let mut rows = stmt.query([id]).map_err(failure)?;
+            while let Some(row) = rows.next().map_err(failure)? {
+                let dep: String = row.get(0).map_err(failure)?;
+                if !self.terminal(&dep) {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+    pub fn active(&self, state: &str) -> bool {
+        self.active_states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(state.trim()))
+            && !self.terminal(state)
     }
     pub fn routes(&self, j: &Journal, id: i64, state: &str) -> Result<bool> {
-        if !self.active_states.iter().any(|s| s == state) || self.terminal(state) {
+        if !self.active(state) || !self.dispatchable(j, id, state)? {
             return Ok(false);
         }
         if self.required_labels.is_empty() {
@@ -87,18 +127,23 @@ impl Tracker {
 #[serde(default)]
 pub(super) struct Limits {
     pub max_concurrent_agents: i64,
-    pub max_attempts: i64,
     pub max_turns: i64,
     pub max_retry_backoff_ms: i64,
     pub stall_timeout_ms: i64,
     pub turn_timeout_ms: i64,
     pub max_concurrent_agents_by_state: BTreeMap<String, Value>,
 }
+impl Limits {
+    pub fn backoff(&self, attempt: i64) -> i64 {
+        10000_i64
+            .saturating_mul(1_i64 << attempt.saturating_sub(1).clamp(0, 50))
+            .min(self.max_retry_backoff_ms)
+    }
+}
 impl Default for Limits {
     fn default() -> Self {
         Self {
             max_concurrent_agents: 10,
-            max_attempts: 2,
             max_turns: 20,
             max_retry_backoff_ms: 300000,
             stall_timeout_ms: 300000,
@@ -108,7 +153,7 @@ impl Default for Limits {
     }
 }
 #[derive(Clone, Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct Hooks {
     pub after_create: Option<String>,
     pub before_run: Option<String>,
@@ -140,6 +185,8 @@ pub(super) struct Flow {
     pub limits: Limits,
     pub tracker: Tracker,
     pub root: Option<PathBuf>,
+    pub worker: Worker,
+    pub remote_root: String,
     pub watch_dir: PathBuf,
     pub interval_ms: u64,
     pub acp: Acp,
@@ -207,7 +254,7 @@ pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
     if name == "builtin" {
         return parse(DEFAULT, "builtin", root, x);
     }
-    if name.chars().any(char::is_control) || !name.ends_with(".md") {
+    if name.chars().any(char::is_control) {
         return Err(invalid("Select a Markdown workflow file."));
     }
     let missing = || {
@@ -222,24 +269,17 @@ pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
         .ok_or_else(missing)?
         .canonicalize()
         .map_err(|_| missing())?;
-    if !dir.starts_with(root) {
-        return Err(invalid("Keep workflow files inside this project."));
-    }
     let mut text = String::new();
-    let f = File::options()
+    let mut f = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)
         .map_err(|_| missing())?;
-    if !f.metadata().is_ok_and(|m| m.is_file() && m.len() <= 65536) {
-        return Err(invalid("Use a regular workflow file up to 64 KiB."));
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(invalid("Use a regular workflow file."));
     }
-    f.take(65537)
-        .read_to_string(&mut text)
+    f.read_to_string(&mut text)
         .map_err(|_| invalid("Cannot read workflow."))?;
-    if text.len() > 65536 {
-        return Err(invalid("The workflow exceeds 64 KiB."));
-    }
     parse(&text, name, &dir, x)
 }
 fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
@@ -250,7 +290,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
             "Check the YAML and typed workflow settings.",
         )
     };
-    let (mut cfg, body) = if let Some(s) = text.strip_prefix("---\n") {
+    let (cfg, body) = if let Some(s) = text.strip_prefix("---\n") {
         let (yaml, body) = s
             .split_once("\n---\n")
             .or_else(|| s.strip_suffix("\n---").map(|y| (y, "")))
@@ -262,6 +302,12 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
                 "Workflow front matter must be a mapping.",
             ));
         }
+        if raw.get("tracker").and_then(|t| t.get("kind")).is_none() {
+            return Err(problem(
+                "missing_tracker_kind",
+                "Set tracker.kind to backmux.",
+            ));
+        }
         (
             serde_yaml_ng::from_value::<Settings>(raw).map_err(|_| bad())?,
             body,
@@ -269,16 +315,19 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     } else {
         (Settings::default(), text.as_str())
     };
-    if cfg.tracker.kind != "backmux" {
+    let mut tracker = cfg
+        .tracker
+        .ok_or_else(|| problem("missing_tracker_kind", "Set tracker.kind to backmux."))?;
+    if tracker.kind != "backmux" {
         return Err(problem(
             "unsupported_tracker_kind",
             "Use the Backmux tracker.",
         ));
     }
     for names in [
-        &mut cfg.tracker.active_states,
-        &mut cfg.tracker.terminal_states,
-        &mut cfg.tracker.required_labels,
+        &mut tracker.active_states,
+        &mut tracker.terminal_states,
+        &mut tracker.required_labels,
     ] {
         for s in names {
             *s = s.trim().to_lowercase();
@@ -294,36 +343,47 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     if let Some(j) = x["jobs"].as_i64() {
         l.max_concurrent_agents = j;
     }
-    if let Some(n) = x["max_attempts"].as_i64() {
-        l.max_attempts = n;
-    }
     if let Some(n) = x["timeout_ms"].as_i64().or(cfg.acp.turn_timeout_ms) {
         l.turn_timeout_ms = n;
     }
     if let Some(n) = cfg.acp.stall_timeout_ms {
         l.stall_timeout_ms = n;
     }
-    if !(1..=86400000).contains(&cfg.polling.interval_ms)
-        || !(1..=86400000).contains(&cfg.hooks.timeout_ms)
-        || !(1..=86400000).contains(&cfg.acp.read_timeout_ms.unwrap_or(5000))
-        || !(1..=16).contains(&l.max_concurrent_agents)
-        || !(1..=20).contains(&l.max_attempts)
-        || !(1..=1000).contains(&l.max_turns)
-        || l.stall_timeout_ms > 86400000
-        || [l.max_retry_backoff_ms, l.turn_timeout_ms]
-            .iter()
-            .any(|n| !(1..=86400000).contains(n))
+    if cfg.polling.interval_ms == 0
+        || cfg.hooks.timeout_ms == 0
+        || cfg.acp.read_timeout_ms == Some(0)
+        || l.max_concurrent_agents < 1
+        || l.max_turns < 1
+        || l.max_retry_backoff_ms < 1
+        || l.turn_timeout_ms < 1
     {
         return Err(bad());
     }
-    let root = cfg
+    if cfg.worker.max_concurrent_agents_per_host == Some(0)
+        || cfg
+            .worker
+            .ssh_hosts
+            .iter()
+            .any(|s| s.trim().is_empty() || s.starts_with('-') || s.chars().any(char::is_control))
+    {
+        return Err(bad());
+    }
+    let remote_root = cfg
         .workspace
         .root
-        .as_deref()
-        .map(|s| expand(dir, s))
-        .transpose()?;
+        .clone()
+        .unwrap_or_else(|| "/tmp/symphony_workspaces".into());
+    let root = if cfg.worker.ssh_hosts.is_empty() {
+        cfg.workspace
+            .root
+            .as_deref()
+            .map(|s| expand(dir, s))
+            .transpose()?
+    } else {
+        None
+    };
     let body = if body.trim().is_empty() {
-        "You are working on {{ issue.identifier }}. {{ issue.description }}"
+        "You are working on an issue from the configured tracker.\n\nIdentifier: {{ issue.identifier }}\nTitle: {{ issue.title }}\n\nBody:\n{% if issue.description %}\n{{ issue.description }}\n{% else %}\nNo description provided.\n{% endif %}"
     } else {
         body.trim()
     };
@@ -334,8 +394,10 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     Ok(Flow {
         limits: l,
         hooks: cfg.hooks,
-        tracker: cfg.tracker,
+        tracker,
         root,
+        worker: cfg.worker,
+        remote_root,
         watch_dir: dir.into(),
         interval_ms: cfg.polling.interval_ms,
         acp: cfg.acp,
@@ -347,17 +409,13 @@ impl Flow {
     pub fn bindings(&self, x: &Value) -> Result<Value> {
         let mut args = x.clone();
         let acp = serde_json::to_value(&self.acp).map_err(|_| invalid("Invalid ACP adapter."))?;
-        for (key, cmd) in [("harness", "command"), ("reviewer", "review_command")] {
+        {
+            let (key, cmd) = ("harness", "command");
             if x.get(key).is_none() && x.get(cmd).is_none() {
                 if !acp[key].is_null() {
                     args[key] = acp[key].clone();
                 }
                 if !acp[cmd].is_null() {
-                    if x["hooks"] != true {
-                        return Err(invalid(
-                            "Review workflow commands and pass --hooks to authorize them.",
-                        ));
-                    }
                     args[cmd] = acp[cmd].clone();
                 }
             }
@@ -369,25 +427,23 @@ impl Flow {
                         || v.iter().any(|a| a.as_str().is_none_or(str::is_empty))
                 })
             {
-                return Err(invalid(
-                    "Use one ACP harness or one command array per role.",
-                ));
+                return Err(invalid("Use one ACP harness or one command array."));
             }
         }
         if args.get("command").is_none() && args.get("harness").is_none() {
-            return Err(invalid(
-                "Select an ACP harness or command in the workflow or run options.",
-            ));
+            args["harness"] = json!("codex-acp");
         }
         Ok(args)
     }
 
-    pub fn render(&self, j: &Journal, id: i64, role: &str, attempt: i64) -> Result<Value> {
-        let issue = j.normalized(id)?;
-        let vars = liquid::to_object(
-            &json!({"issue":issue,"role":role,"attempt":(attempt>0).then_some(attempt)}),
-        )
-        .map_err(|_| invalid("Invalid issue context."))?;
+    pub fn render(&self, j: &Journal, id: i64, attempt: i64) -> Result<Value> {
+        let issue = j.normalized(id, &self.tracker)?;
+        self.render_issue(issue, attempt)
+    }
+    pub fn render_issue(&self, issue: Value, attempt: i64) -> Result<Value> {
+        let vars =
+            liquid::to_object(&json!({"issue":issue,"attempt":(attempt>0).then_some(attempt)}))
+                .map_err(|_| invalid("Invalid issue context."))?;
         let prompt = self
             .template
             .as_ref()
@@ -399,14 +455,14 @@ impl Flow {
                     "Cannot render workflow. Check the issue variables.",
                 )
             })?;
-        if prompt.trim().is_empty() || prompt.len() > 65536 {
+        if prompt.trim().is_empty() {
             return Err(problem(
                 "template_render_error",
-                "Rendered prompt must contain 1 to 65536 bytes.",
+                "The rendered prompt is empty.",
             ));
         }
         Ok(
-            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
+            json!({"workflow":self.source,"issue":issue,"settings":self.limits,"acp":self.acp,"worker":{"ssh_hosts":self.worker.ssh_hosts,"max_concurrent_agents_per_host":self.worker.max_concurrent_agents_per_host},"hooks":self.hooks,"polling":{"interval_ms":self.interval_ms},"required_labels":self.tracker.required_labels,"active_states":self.tracker.active_states,"terminal_states":self.tracker.terminal_states,"prompt":prompt}),
         )
     }
 }

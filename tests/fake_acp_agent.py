@@ -193,6 +193,18 @@ for line in sys.stdin:
             "protocolVersion": 1, "agentCapabilities": caps,
             "agentInfo": {"name": agent_name, "version": "1"}, "authMethods": []}})
     elif method in ("session/new", "session/load", "session/resume"):
+        if "--todo-driver" in sys.argv:
+            assert os.getenv("BACKMUX_ROLE") == "symphony", params
+            assert "systemPrompt" not in params, params
+            for server in params["mcpServers"]:
+                if server["name"] == "backmux":
+                    assert {"name": "BACKMUX_ROLE", "value": "symphony"} in server["env"]
+        if "--close-on-attach" in sys.argv:
+            import subprocess
+            from pathlib import Path
+            issue = Path(params["cwd"]).name.removeprefix("BM-")
+            subprocess.run([sys.argv[-1], "todo", "state", issue, "Done"],
+                           stdout=subprocess.DEVNULL, check=True)
         if "--skills-log" in sys.argv:
             from pathlib import Path
             cwd = Path(params["cwd"])
@@ -227,6 +239,8 @@ for line in sys.stdin:
             finish_tools({"outcome": "cancelled"})
     elif method == "session/prompt":
         blocks = params.get("prompt", [])
+        if "--todo-driver" in sys.argv:
+            assert len(blocks) == 1 and "Wait for the user's approval" not in str(blocks), blocks
         if PROMPT_LOG:
             with open(PROMPT_LOG, "a") as f:
                 f.write(json.dumps({"env_role": os.environ.get("BACKMUX_ROLE"), "prompt": blocks}) + "\n")
@@ -238,6 +252,28 @@ for line in sys.stdin:
         if "--context-only" in sys.argv:
             for used in (35, 42):
                 update("usage_update", used=used, size=1000)
+        if "--todo-usage" in sys.argv:
+            for _ in range(2):
+                update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,
+                       totalTokens=100, rateLimits={"remaining": 9})
+        if "--test-link" in sys.argv:
+            from todo_reconnect import worker
+            answer = worker(sys.argv[-2], sys.argv[-1], asked, lambda s: update(
+                "agent_message_chunk", messageId="same", content=text(s)))
+            update("agent_message_chunk", messageId="same", content=text(answer))
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            continue
+        if "--todo-driver" in sys.argv:
+            from todo_driver import advance
+            try:
+                result = advance(sys.argv[sys.argv.index("--todo-driver") + 1], asked)
+            except Exception as exc:
+                send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": repr(exc)}})
+                continue
+            update("agent_message_chunk", messageId="progress", content=text("Working."))
+            update("agent_message_chunk", messageId="final", content=text(result))
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+            continue
         if asked.strip().startswith("report-test "):
             # Progress and final answers have different IDs in a Codex turn.
             update("agent_message_chunk", messageId="progress", content=text("Checking evidence."))
@@ -246,10 +282,6 @@ for line in sys.stdin:
                 update("agent_message_chunk", messageId="final", content=text(part))
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
-        if "--todo-usage" in sys.argv:
-            for _ in range(2):
-                update("usage_update", used=42, size=1000, inputTokens=70, outputTokens=30,
-                       totalTokens=100, rateLimits={"remaining": 9})
         if asked.strip() == "continue-test":
             update("agent_message_chunk", content=text("TODO_CONTINUE one more turn"))
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -293,6 +325,14 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             continue
         update("agent_thought_chunk", content=text("Weighing the question before answering it"))
+        if asked.strip() in ("progress-test", "mark-done-test"):
+            if asked.strip() == "mark-done-test":
+                import subprocess
+                subprocess.run([sys.argv[-1], "todo", "state", "1", "Done"],
+                               stdout=subprocess.DEVNULL, check=True)
+            for _ in range(15):
+                update("agent_message_chunk", content=text("progress"))
+                threading.Event().wait(0.1)
         if "slow" in asked:
             slow_cancel.clear()
             def finish_slow(req_id=rid, prompt_text=asked):

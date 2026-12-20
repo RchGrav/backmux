@@ -1,7 +1,7 @@
 //! Project issues outlive task selections. Journal's exclusive lock covers
 //! the state check, revision check, transition and append in one transaction.
 mod read;
-mod todo;
+pub(super) mod todo;
 mod transition;
 
 use super::{store::now, Journal, Reply, Runner};
@@ -87,7 +87,7 @@ impl Runner<'_> {
             }
         }
         let mut result = match name {
-            "issue.list" => journal.issue_list(&args)?,
+            "issue.list" => journal.issue_list(&args, None)?,
             "issue.show" => journal.issue_show(&args)?,
             "issue.update" | "issue.create" => {
                 let reviewer = self.issue_reviewer(&who);

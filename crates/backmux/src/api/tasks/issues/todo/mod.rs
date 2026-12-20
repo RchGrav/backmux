@@ -1,11 +1,14 @@
 //! One project journal for manual issue work and supervised ACP attempts.
+mod activity;
+mod assets;
 mod queue;
 mod skills;
 mod snapshot;
 mod supervisor;
+mod tickets;
 mod tracker;
 mod workflow;
-mod workspace;
+pub(in crate::api::tasks) mod workspace;
 use super::{failure, invalid, now, Journal, Reply, Runner, SCHEMA};
 use crate::{project::Project, vault::mask::mask_json_value};
 use rusqlite::{params, OptionalExtension};
@@ -14,6 +17,8 @@ use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, Reply>;
 
 const TABLES: &str = "
+CREATE TABLE IF NOT EXISTS todo_hosts(run INTEGER PRIMARY KEY,host TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS todo_remote(issue INTEGER NOT NULL,host TEXT NOT NULL,root TEXT NOT NULL,path TEXT NOT NULL,identity TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(issue,host,root));
 CREATE TABLE IF NOT EXISTS todo_control(
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), owner TEXT, stop INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS todo_runs(
@@ -31,12 +36,14 @@ CREATE TABLE IF NOT EXISTS todo_lifecycle(
 CREATE TABLE IF NOT EXISTS todo_usage(
  run INTEGER PRIMARY KEY REFERENCES todo_runs(run), input INTEGER, output INTEGER, total INTEGER,
  used INTEGER, capacity INTEGER, limits TEXT, changed_ms INTEGER);
+CREATE TABLE IF NOT EXISTS todo_requeues(run INTEGER PRIMARY KEY REFERENCES todo_runs(run), attempt INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS todo_waits(run INTEGER PRIMARY KEY REFERENCES todo_runs(run), error TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS todo_steps(
  step INTEGER PRIMARY KEY, run INTEGER NOT NULL REFERENCES todo_runs(run),
  phase TEXT NOT NULL, status TEXT NOT NULL, started_ms INTEGER NOT NULL, finished_ms INTEGER,
  execution TEXT, prompt TEXT, output TEXT);
 CREATE INDEX IF NOT EXISTS step_history ON todo_steps(run,step);
+CREATE TABLE IF NOT EXISTS todo_settings(singleton INTEGER PRIMARY KEY,owner TEXT, tracker TEXT);
 CREATE TABLE IF NOT EXISTS todo_errors(owner TEXT PRIMARY KEY,message TEXT);
 CREATE INDEX IF NOT EXISTS todo_history ON todo_runs(issue,revision,run);
 CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='running';";
@@ -44,6 +51,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_active ON todo_runs(issue) WHERE status='r
 fn open(path: &Path, create: bool) -> Result<Journal> {
     let j = Journal::open(path, create)?;
     j.db.execute_batch(SCHEMA).map_err(failure)?;
+    j.db.execute_batch(tickets::SCHEMA).map_err(failure)?;
+    j.db.execute_batch(assets::SCHEMA).map_err(failure)?;
     j.db.execute_batch(TABLES).map_err(failure)?;
     Ok(j)
 }
@@ -75,22 +84,114 @@ fn lock(db: &Path) -> Result<std::fs::File> {
     Ok(f)
 }
 impl Runner<'_> {
-    pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
-        let action = name.strip_prefix("todo.").unwrap_or_default();
-        if matches!(action, "create" | "update" | "list") {
-            return self.issue(&format!("issue.{action}"), x);
+    // A relay identifies the live run on its private channel. Never accept
+    // actor identity or operator authority from the request payload.
+    fn todo_mutation(
+        &self,
+        path: &Path,
+        name: &str,
+        x: &Value,
+        relay: Option<i64>,
+    ) -> Result<Value> {
+        let mut args = x.clone();
+        if let Some(mask) = self.masker {
+            mask_json_value(&mut args, mask);
         }
+        let j = open(path, relay.is_none())?;
+        let (actor, human) = if let Some(run) = relay {
+            let execution: String =
+                j.db.query_row(
+                    "SELECT execution FROM todo_runs WHERE run=? AND status='running'",
+                    [run],
+                    |r| r.get(0),
+                )
+                .map_err(failure)?;
+            let target: Value =
+                serde_json::from_str(&execution).map_err(|_| invalid("Invalid execution."))?;
+            (
+                json!({"id":format!("worker:{run}"),"kind":"process","process":target["process"],"execution":target}),
+                false,
+            )
+        } else {
+            let actor = self.participant()?;
+            let human = self.issue_reviewer(&actor);
+            (actor, human)
+        };
+        j.transaction(|| {
+            if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                return Err(Reply::fail("cancelled", "Ticket update cancelled.", name));
+            }
+            j.write_ticket(name == "todo.create", &args, &actor, human)
+        })
+    }
+    fn tracker(&self, j: &Journal) -> Result<workflow::Tracker> {
+        let saved: Option<String> =
+            j.db.query_row(
+                "SELECT tracker FROM todo_settings JOIN todo_control USING(owner)",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(failure)?;
+        if let Some(text) = saved {
+            return serde_json::from_str(&text).map_err(|_| invalid("Invalid stored JSON."));
+        }
+        let p = project(self)?;
+        Ok(
+            workflow::load(&p.root, &workflow::cwd(self, &p), &json!({}))
+                .map(|f| f.tracker)
+                .unwrap_or_default(),
+        )
+    }
+    pub(in crate::api) fn todo(&self, name: &str, x: &Value) -> Result<Reply> {
+        if let Ok(workspace) = std::env::var("BACKMUX_TODO_WORKSPACE") {
+            return supervisor::forward(&workspace, name, x);
+        }
+        let action = name.strip_prefix("todo.").unwrap_or_default();
         let path = self.task_path()?;
         let mut data = match action {
+            "list" => {
+                self.participant()?;
+                let j = open(&path, false)?;
+                let tracker = self.tracker(&j)?;
+                let mut args = x.clone();
+                if let Some(mask) = self.masker {
+                    mask_json_value(&mut args, mask);
+                }
+                j.issue_list(&args, Some(&tracker.terminal_states))?
+            }
+            "asset" => {
+                self.participant()?;
+                open(&path, false)?.asset(x)?
+            }
+            "upload" => {
+                self.participant()?;
+                let j = open(&path, true)?;
+                j.transaction(|| {
+                    if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                        return Err(Reply::fail("cancelled", "Upload cancelled.", name));
+                    }
+                    j.upload(x)
+                })?
+            }
+            "create" | "update" => self.todo_mutation(&path, name, x, None)?,
             "show" => {
                 self.participant()?;
                 let j = open(&path, false)?;
                 let mut data = j.issue_show(x)?;
-                data["normalized"] = j.normalized(x["id"].as_i64().unwrap())?;
+                j.details(x["id"].as_i64().unwrap(), &mut data)?;
+                let id = x["id"].as_i64().unwrap();
+                let tracker = self.tracker(&j)?;
+                let state = data["issue"]["state"].as_str().unwrap().to_owned();
+                data["normalized"] = j.normalized(id, &tracker)?;
+                data["eligible"] = json!(tracker.routes(&j, id, &state)?);
                 data
             }
             "skills" => skills::plan(self, x)?,
-            "status" => open(&path, false)?.dashboard(x, &path)?,
+            "status" => {
+                let j = open(&path, false)?;
+                j.dashboard(x, &path, &self.tracker(&j)?)?
+            }
             "runs" => open(&path, false)?.runs(x)?,
             "preview" => {
                 let p = project(self)?;
@@ -102,11 +203,10 @@ impl Runner<'_> {
                 }
                 let flow = workflow::load(&p.root, &workflow::cwd(self, &p), x)?;
                 let j = open(&path, false)?;
-                let role = x["role"].as_str().unwrap_or("implementation");
                 let id = x["id"].as_i64().unwrap();
-                flow.render(&j, id, role, x["attempt"].as_i64().unwrap_or(0))?
+                flow.render(&j, id, x["attempt"].as_i64().unwrap_or(0))?
             }
-            "init" | "deploy" | "run" | "stop" | "retry" => {
+            "init" | "deploy" | "run" | "stop" => {
                 let actor = self.participant()?;
                 if !self.issue_reviewer(&actor) {
                     return Err(Reply::fail(
@@ -131,20 +231,14 @@ impl Runner<'_> {
                 } else {
                     let j = open(&path, true)?;
                     j.transaction(|| {
-                        if action == "stop" {
-                            let changed =
-                                j.db.execute(
-                                    "UPDATE todo_control SET stop=1 WHERE owner IS NOT NULL",
-                                    [],
-                                )
-                                .map_err(failure)?;
-                            if changed == 0 {
-                                return Err(invalid("No supervisor is running."));
-                            }
-                            Ok(json!({"stop_requested":true}))
-                        } else {
-                            j.retry(x["id"].as_i64().unwrap(), &actor)
+                        let changed = j
+                            .db
+                            .execute("UPDATE todo_control SET stop=1 WHERE owner IS NOT NULL", [])
+                            .map_err(failure)?;
+                        if changed == 0 {
+                            return Err(invalid("No supervisor is running."));
                         }
+                        Ok(json!({"stop_requested":true}))
                     })?
                 }
             }
@@ -218,17 +312,22 @@ impl Journal {
         let mut steps=self.db.prepare("SELECT phase,status,started_ms,finished_ms,execution,prompt,output FROM todo_steps WHERE run=? ORDER BY step").map_err(failure)?;
         for row in &mut rows {
             let events=steps.query_map([row["run"].as_i64()],|r|Ok(json!({
+                "issue_id":row["id"],"issue_identifier":format!("BM-{}",row["id"]),"session_id":row["session"],
                 "phase":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,
                 "started_ms":r.get::<_,i64>(2)?,"finished_ms":r.get::<_,Option<i64>>(3)?,
                 "execution":serde_json::from_str::<Value>(&r.get::<_,String>(4)?).map_err(|_|rusqlite::Error::InvalidQuery)?,
                 "prompt":r.get::<_,Option<String>>(5)?,"output":r.get::<_,Option<String>>(6)?
             }))).map_err(failure)?.collect::<rusqlite::Result<Vec<_>>>().map_err(failure)?;
+            row["worker_host"] = self.worker_host(row["run"].as_i64().unwrap())?;
+            row["issue_id"] = row["id"].clone();
+            row["issue_identifier"] = json!(format!("BM-{}", row["id"]));
+            row["session_id"] = row["session"].clone();
             row["steps"] = json!(events);
             row["tokens"] = self.usage(row["run"].as_i64().unwrap())?;
         }
         Ok(page(rows, x, "run", "runs"))
     }
-    fn dashboard(&self, x: &Value, path: &Path) -> Result<Value> {
+    fn dashboard(&self, x: &Value, path: &Path, tracker: &workflow::Tracker) -> Result<Value> {
         let since = x["since_ms"].as_i64().unwrap_or_else(|| now() - 86_400_000);
         let mut counts = json!({});
         let mut stmt = self
@@ -242,30 +341,59 @@ impl Journal {
             let (key, count) = row.map_err(failure)?;
             counts[key] = json!(count);
         }
-        let mut q=self.db.prepare("SELECT id FROM issues WHERE state NOT IN ('closed','duplicate','wont-fix')
+        let mut q=self.db.prepare("SELECT id FROM issues i LEFT JOIN todo_tickets t ON i.id=t.issue
+ WHERE CASE WHEN t.issue IS NULL THEN i.state NOT IN ('closed','duplicate','wont-fix')
+ ELSE lower(trim(i.state)) NOT IN (SELECT value FROM json_each(?3)) END
  ORDER BY CASE priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,id LIMIT ?1 OFFSET ?2").map_err(failure)?;
         let after = x["after"].as_i64().unwrap_or(0);
         let limit = x["limit"].as_i64().unwrap_or(25);
         let mut work = vec![];
         for row in q
-            .query_map(params![limit + 1, after], |r| r.get::<_, i64>(0))
+            .query_map(
+                params![limit + 1, after, json!(tracker.terminal_states).to_string()],
+                |r| r.get::<_, i64>(0),
+            )
             .map_err(failure)?
         {
             let id = row.map_err(failure)?;
             let mut item = self.summary(id)?;
             let last = self.last(id, item["revision"].as_i64().unwrap())?;
-            let blocked = self.blocked(id)?;
-            let next = match item["state"].as_str().unwrap() {
+            let ticket = self.ticket(id)?;
+            let blocked = if ticket {
+                !tracker.dispatchable(self, id, item["state"].as_str().unwrap())?
+            } else {
+                self.blocked(id)?
+            };
+            let state = item["state"].as_str().unwrap();
+            let eligible = tracker.routes(self, id, state)?;
+            let current: bool = self
+                .db
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM todo_control WHERE owner=?)",
+                    [last["owner"].as_str()],
+                    |r| r.get(0),
+                )
+                .map_err(failure)?;
+            let next = match state {
+                _ if ticket && current && last["status"] == "running" => "running",
+                _ if eligible && current && last["status"] == "blocked" => "blocked",
+                _ if eligible && current && last["due_ms"].is_number() => "retry",
+                _ if eligible => "ready",
+                "Backlog" => "backlog",
+                "Human Review" => "review",
+                "Todo" if blocked => "blocked",
+                _ if ticket => "inactive",
                 "proposed" => "decide",
                 "verified" => "resolve",
                 "deferred" => "deferred",
                 "approved" | "in-progress" if blocked => "blocked",
-                "approved" => "ready",
+                "approved" => "manual",
                 "in-progress" if last["due_ms"] == 0 => "queued",
                 "in-progress" => last["status"].as_str().unwrap_or("manual"),
                 "investigated" | "revision-requested" => "propose",
                 _ => "investigate",
             };
+            item["eligible"] = json!(eligible);
             item["next_action"] = json!(next);
             item["last_run"] = last;
             item["blocked"] = json!(blocked);

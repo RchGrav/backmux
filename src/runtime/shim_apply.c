@@ -157,6 +157,9 @@ static bool screens(struct shim_apply *a) {
 
 static int record(struct shim_apply *a, unsigned char type, const unsigned char *p, size_t n) {
     switch (type) {
+    case SHIM_REC_STDERR:
+        if (a->stream) (void)backmux_write_all(STDERR_FILENO, p, n);
+        return 0;
     case SHIM_REC_OUTPUT:
         a->output_pending = true;
         return backmux_write_all(a->out, p, n) == 0 ? 0 : fail(a, "the terminal here closed");
@@ -235,7 +238,7 @@ void shim_apply_state(struct shim_apply *a, uint64_t run, uint64_t first, bool e
      * kept is where this side starts. From byte 0, the replay has the run's
      * calls from their start. */
     if (a->calls) th_calls_close(a->calls), a->calls = NULL;
-    if (!a->calls && th_calls_open(&a->calls) != TH_OK) a->calls = NULL;
+    if (!a->stream && !a->calls && th_calls_open(&a->calls) != TH_OK) a->calls = NULL;
     a->run = run, a->applied = a->received = first, a->rec_len = a->held_len = 0;
     a->replay = first == 0 && a->calls;
     a->had_exit = a->exited = false;
@@ -300,7 +303,9 @@ static int sync_data(struct shim_apply *a) {
 }
 
 int shim_apply_keep_place(struct shim_apply *a) {
-    if (a->why[0] || sync_data(a) != 0 || publish(a) != 0) return -1;
+    /* The stream's consumer is the existing broker. Its transcript is the
+     * recording. ACK only whole spool records delivered to that process. */
+    if (a->why[0] || (!a->stream && (sync_data(a) != 0 || publish(a) != 0))) return -1;
     a->output_pending = false;
     a->durable_run = a->run;
     a->durable = a->applied;
@@ -308,7 +313,7 @@ int shim_apply_keep_place(struct shim_apply *a) {
 }
 
 void shim_apply_drop_place(struct shim_apply *a) {
-    (void)unlink(a->place);
+    if (!a->stream) (void)unlink(a->place);
 }
 
 void shim_apply_reconnect(struct shim_apply *a) {
