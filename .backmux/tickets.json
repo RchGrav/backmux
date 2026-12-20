@@ -319,6 +319,38 @@
       "resolved": false,
       "updated_ms": 1797803578107,
       "workpad": false
+    },
+    {
+      "body": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "id": 237,
+      "issue": 35,
+      "resolved": false,
+      "updated_ms": 1797805196274,
+      "workpad": false
+    },
+    {
+      "body": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "id": 239,
+      "issue": 38,
+      "resolved": false,
+      "updated_ms": 1797805196349,
+      "workpad": false
+    },
+    {
+      "body": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "id": 241,
+      "issue": 39,
+      "resolved": false,
+      "updated_ms": 1797805196410,
+      "workpad": false
+    },
+    {
+      "body": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "id": 243,
+      "issue": 41,
+      "resolved": false,
+      "updated_ms": 1797805196460,
+      "workpad": false
     }
   ],
   "events": [
@@ -2917,6 +2949,94 @@
       "seq": 236,
       "state": "Human Review",
       "time_ms": 1797803578107
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 35,
+      "note": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "related": null,
+      "revision": 0,
+      "seq": 237,
+      "state": "Human Review",
+      "time_ms": 1797805196274
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 35,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 238,
+      "state": "Done",
+      "time_ms": 1797805196320
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 38,
+      "note": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "related": null,
+      "revision": 0,
+      "seq": 239,
+      "state": "Human Review",
+      "time_ms": 1797805196349
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 38,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 240,
+      "state": "Done",
+      "time_ms": 1797805196381
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 39,
+      "note": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "related": null,
+      "revision": 0,
+      "seq": 241,
+      "state": "Human Review",
+      "time_ms": 1797805196410
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 39,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 242,
+      "state": "Done",
+      "time_ms": 1797805196437
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 41,
+      "note": "Merged to dev at cb4f144a (installed 0.6.8-cb4f144a). Verified on macOS (make lint, clippy -D warnings, backmux-app 64/64, test_wave2b_ergonomics.sh, test_todo_window.sh, 14/14 map/zoom/panel tests) and Linux WSL (cppcheck 307/307, lints, test_wave2b_ergonomics.sh, test_todo_window.sh, full test_console_fx.sh, 19/19 test_backmux.sh map/zoom/panel/chat/linked tests). Includes cb4f144a review fixes: compact narrow floater controls so Terminal zones title renders untruncated, bm_zoom_follow() keeping zoom across focus changes, and BM-35/BM-36 test expectation updates.",
+      "related": null,
+      "revision": 0,
+      "seq": 243,
+      "state": "Human Review",
+      "time_ms": 1797805196460
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 41,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 244,
+      "state": "Done",
+      "time_ms": 1797805196475
     }
   ],
   "format": "backmux.tickets.v1",
@@ -3463,10 +3583,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Add bottom-bar Shelf and active-pane obstruction dodging for all floating windows",
-      "updated_ms": 1797803578107
+      "updated_ms": 1797805196320
     },
     {
       "assignee": null,
@@ -3519,10 +3639,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Add Window Panel right-click pane create/attach (prefix-Enter subquad order) and double-click viewport-preserving zoom",
-      "updated_ms": 1797803578021
+      "updated_ms": 1797805196381
     },
     {
       "assignee": null,
@@ -3539,10 +3659,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Make pane zoom non-destructive to viewport geometry and add centered \"Add to bar\" quick-peek terminal buttons",
-      "updated_ms": 1797803577966
+      "updated_ms": 1797805196437
     },
     {
       "assignee": null,
@@ -3579,10 +3699,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Replace 2x2 bar button with ' ☰ ' menu and add mux-first clean default bar with Button Manager",
-      "updated_ms": 1797803578061
+      "updated_ms": 1797805196475
     },
     {
       "assignee": null,
