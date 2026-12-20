@@ -39,6 +39,94 @@
       "resolved": false,
       "updated_ms": 1797797726300,
       "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (dev 53c36901 / feature/wave1-foundation): src/cli/help/commands/todo.txt:3 and src/cli/help/index.txt:34 match word-for-word ('Review work and run ACP agents'). BACKMUX_TEST_BIN=./backmux-test BACKMUX_TEST_JOBS=1 BACKMUX_TEST_ONLY='help' bash tests/test_backmux.sh passed all 3 test_help.sh checks (help stays concise, help is for its reader, friendly names resolve).",
+      "id": 154,
+      "issue": 21,
+      "resolved": false,
+      "updated_ms": 1797798511265,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in f6de563d on feature/wave1-foundation: added backmux_init_current_user_store() honoring absolute XDG_STATE_HOME (with existing-prefix canonicalization for macOS /var -> /private/var symlinks) while preserving sudo invoking-user paths; updated access_picker.rs. Updated tests/test_secret_tty.py:63 assertion to state/backmux/vault (was asserting .local/state/backmux/vault while setting XDG_STATE_HOME=$root/state). Verified: tests/test_xdg_state_home.sh PASS.",
+      "id": 158,
+      "issue": 19,
+      "resolved": false,
+      "updated_ms": 1797799132391,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 04cc1753 on feature/wave1-foundation: restricted Esc-prefixed sequences in esc_len() to 4-byte arrows matching mux_arrow_of(), and split leading Escape from following text when a modal/floater/panel/help/prompt/mode/copy is active. Verified: direct Escape+text and Escape+mouse repro against Effects modal both closed modal and delivered ESC_TEXT / ESC_MOUSE. Added regression check to tests/test_console_fx.sh.",
+      "id": 160,
+      "issue": 18,
+      "resolved": false,
+      "updated_ms": 1797799132426,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in bdc7744b on feature/wave1-foundation: removed duplicated lines 57-105 in src/cli/help/commands/config.txt. Verified: backmux-test help --full config | grep -c 'detach-size <cols> <rows>' == 1 and all 3 test_help.sh checks PASS.",
+      "id": 162,
+      "issue": 22,
+      "resolved": false,
+      "updated_ms": 1797799132469,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in bdc7744b on feature/wave1-foundation: updated reply.txt, messaging.txt, msg.txt, operator.txt, src/cli/main.c (remote-discovery hint on list @<machine>), actions.json (message.send target/targets <name>@<machine>), discovery.rs, added console/<id>.mcp marker lifecycle (mcp/local.rs + mod.rs) and mcp_attached() header switching in src/console/msg_header.c. Verified: mcp::tests (7/7), test_help.sh (3/3), list @mac hint, and test_msg_header_prefers_mcp_when_attached PASS.",
+      "id": 164,
+      "issue": 42,
+      "resolved": false,
+      "updated_ms": 1797799132513,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 5a3b064d on feature/wave1-foundation: excluded rejected issues from todo.status open work (counts preserved), summarized changes[].note to single-line <=60 chars across up to 12 events, returned empty changes[] when after > 0 (docs/todo.md updated). Verified: api::tasks::issues::tests (5/5, compact JSON <9000 bytes for 44 tickets + 1 rejected).",
+      "id": 166,
+      "issue": 44,
+      "resolved": false,
+      "updated_ms": 1797799132551,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 5a3b064d on feature/wave1-foundation: pagination footer now prints 'Next page · repeat with --after <n> (or pass --limit 50)' and bmux/todo.rs omits Recent activity when after > 0. Verified: bmux::todo::tests (1/1) and CLI backmux-test todo status page 1 vs --after 25.",
+      "id": 168,
+      "issue": 45,
+      "resolved": false,
+      "updated_ms": 1797799132588,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 5a3b064d on feature/wave1-foundation: deduplicated todo.list schema state enum (no Cancelled/Canceled or closed/Closed pairs) while keeping issue_list state filter case-insensitive + Cancelled/Canceled equivalent. Documented .backmux/tickets.json peer-agent sync and issue_reviewer boundary in docs/todo.md. Verified: mcp::tests::todo_list_schema_has_no_duplicate_states and api::tasks::issues::tests::todo_list_matches_legacy_and_title_case_state_aliases PASS.",
+      "id": 170,
+      "issue": 46,
+      "resolved": false,
+      "updated_ms": 1797799132618,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in ad343c45 on feature/wave1-foundation: safe C refactors in broker.c (static attach_client, free(full) on early return) and record_feed.c (null guard) for cppcheck; cleared all strict clippy errors in backmux and backmux-app. Verified on Mac Studio: cargo clippy -p backmux -p backmux-app --all-targets -- -D warnings exits 0, make lint PASS, -Werror build PASS. Needs Linux verification for cppcheck (not installed on Mac Studio).",
+      "id": 172,
+      "issue": 23,
+      "resolved": false,
+      "updated_ms": 1797799132652,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in ad343c45 on feature/wave1-foundation: capped default TEST_JOBS in tests/lib_runner.sh to max(1, fs.inotify.max_user_instances / 32) on Linux while keeping BACKMUX_TEST_JOBS override. Verified: bash -n tests/lib_runner.sh PASS. Needs Linux verification with default 128 inotify instances.",
+      "id": 174,
+      "issue": 24,
+      "resolved": false,
+      "updated_ms": 1797799132680,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in ad343c45 on feature/wave1-foundation: replaced ? with let..else continue inside /proc/self/task scan in crates/backmux/src/oauth/tunnel_tests.rs so exited sibling threads are skipped. Needs Linux verification with repeated parallel cargo test --locked -p backmux --lib.",
+      "id": 176,
+      "issue": 25,
+      "resolved": false,
+      "updated_ms": 1797799132715,
+      "workpad": false
     }
   ],
   "events": [
@@ -1669,6 +1757,325 @@
       "seq": 148,
       "state": "Backlog",
       "time_ms": 1797798278695
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 21,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 149,
+      "state": "In Progress",
+      "time_ms": 1797798295923
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "Observed live across WSL <-> Mac Studio link (2026-12-20):\nMessages sent locally to `:user` (`Rich`) on WSL were already read in WSL's open Chat window, yet the Mac Studio (sharing the same chat name `Rich`) showed `Rich ●3` unread and duplicated messages across systems.\n\nVerified root causes:\n1. **Unscoped cross-machine `:user` / chat log relay causes phantom unread counts (`Rich ●3`):**\n   - `read_inbox()` (`src/console/mux_chat.c:270-279`) writes every local `:user` (`Rich`) inbox message into `<store>/chat/Rich.log` via `backmux_chat_log_inbox()` (line 274).\n   - `linked_chat_collect()` (`src/runtime/linked_chat.c:126-148`) unconditionally streams every `<store>/chat/*.log` entry across the link into `<store>/links/chat-<PEER_ID>.log` with no machine targeting and no cross-machine seen/read synchronization.\n   - On the peer machine, `look_history()` (`src/console/mux_chat.c:250-255`) -> `replay_history(..., live=true)` (`src/console/mux_chat.c:223-235`) treats every streamed inbound line (`live && !l->mine && !l->past`) as a brand-new unread message via `chat_inbound()`, inflating the peer bar badge (e.g. `Rich ●3`).\n2. **Double-insertion duplication in `gather_history()` / `replay_log()` (`src/console/mux_chat.c:205-211, 238-255`):**\n   - While Chat is initially closed (`m->chat_loaded == false`), `mux_chat_look()` (`mux_chat.c:352-360`) calls `look_history()` (`g.past = false`), initializes `*seen` to initial file size `S0`, reads newly arrived linked lines `S0..S3`, advances `*seen` to `S3`, and inserts them via `chat_inbound()`.\n   - When the user later opens Chat (`mux_chat_key_pressed()` -> `replay_log()` at `mux_chat.c:238-246, 389`), `gather_history()` runs with `g.past = true` and reads `0 .. *seen` (`0 .. S3` instead of `0 .. S0`) at line 210.\n   - Because `chat_replay()` (`src/console/chat.c:478-485`) performs no deduplication, bytes `S0..S3` are inserted a **second time**, duplicating every live message that arrived before Chat was opened.\n\nExpected behavior:\n- Local `:user` / `<chat-name>` messages target the specific machine where they were sent (supporting explicit `:user@<machine>` / `<chat-name>@<machine>` when targeting a linked machine) rather than echoing as unread notifications on every linked system that shares the same user handle.\n- Separate the initial startup replay boundary (`start_off = S0`) from the live read cursor (`seen = S3`) and/or deduplicate replayed lines so no message is ever inserted twice or miscounted across linked systems.\n- Keep `src/console/mux.c` untouched (`597/600` lines hard ceiling).\n\nAcceptance criteria:\n- Sending 3 replies to `:user` on machine A (read there) does NOT increment the unread badge on linked machine B even when both machines share the same chat name.\n- Explicit `:user@<machine>` / `<chat-name>@<machine>` delivers directly to the targeted linked machine's chat.\n- Test covers live linked lines arriving before Chat is first opened: opening Chat renders each message exactly once (no `S0..S3` double insertion).",
+      "related": null,
+      "revision": 0,
+      "seq": 150,
+      "state": "Todo",
+      "time_ms": 1797798436411
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "chat, compositor, links, messaging, remote",
+      "related": null,
+      "revision": 0,
+      "seq": 151,
+      "state": "Todo",
+      "time_ms": 1797798436422
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "",
+      "related": 42,
+      "revision": 0,
+      "seq": 152,
+      "state": "Todo",
+      "time_ms": 1797798436453
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "",
+      "related": 43,
+      "revision": 0,
+      "seq": 153,
+      "state": "Todo",
+      "time_ms": 1797798436474
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 21,
+      "note": "Verified on Mac Studio (dev 53c36901 / feature/wave1-foundation): src/cli/help/commands/todo.txt:3 and src/cli/help/index.txt:34 match word-for-word ('Review work and run ACP agents'). BACKMUX_TEST_BIN=./backmux-test BACKMUX_TEST_JOBS=1 BACKMUX_TEST_ONLY='help' bash tests/test_backmux.sh passed all 3 test_help.sh checks (help stays concise, help is for its reader, friendly names resolve).",
+      "related": null,
+      "revision": 0,
+      "seq": 154,
+      "state": "In Progress",
+      "time_ms": 1797798511265
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 21,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 155,
+      "state": "Done",
+      "time_ms": 1797798511276
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 19,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 156,
+      "state": "In Progress",
+      "time_ms": 1797798511305
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 18,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 157,
+      "state": "In Progress",
+      "time_ms": 1797798511327
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 19,
+      "note": "Fixed in f6de563d on feature/wave1-foundation: added backmux_init_current_user_store() honoring absolute XDG_STATE_HOME (with existing-prefix canonicalization for macOS /var -> /private/var symlinks) while preserving sudo invoking-user paths; updated access_picker.rs. Updated tests/test_secret_tty.py:63 assertion to state/backmux/vault (was asserting .local/state/backmux/vault while setting XDG_STATE_HOME=$root/state). Verified: tests/test_xdg_state_home.sh PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 158,
+      "state": "In Progress",
+      "time_ms": 1797799132391
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 19,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 159,
+      "state": "Human Review",
+      "time_ms": 1797799132401
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 18,
+      "note": "Fixed in 04cc1753 on feature/wave1-foundation: restricted Esc-prefixed sequences in esc_len() to 4-byte arrows matching mux_arrow_of(), and split leading Escape from following text when a modal/floater/panel/help/prompt/mode/copy is active. Verified: direct Escape+text and Escape+mouse repro against Effects modal both closed modal and delivered ESC_TEXT / ESC_MOUSE. Added regression check to tests/test_console_fx.sh.",
+      "related": null,
+      "revision": 0,
+      "seq": 160,
+      "state": "In Progress",
+      "time_ms": 1797799132426
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 18,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 161,
+      "state": "Human Review",
+      "time_ms": 1797799132452
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 22,
+      "note": "Fixed in bdc7744b on feature/wave1-foundation: removed duplicated lines 57-105 in src/cli/help/commands/config.txt. Verified: backmux-test help --full config | grep -c 'detach-size <cols> <rows>' == 1 and all 3 test_help.sh checks PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 162,
+      "state": "Todo",
+      "time_ms": 1797799132469
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 22,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 163,
+      "state": "Human Review",
+      "time_ms": 1797799132491
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 42,
+      "note": "Fixed in bdc7744b on feature/wave1-foundation: updated reply.txt, messaging.txt, msg.txt, operator.txt, src/cli/main.c (remote-discovery hint on list @<machine>), actions.json (message.send target/targets <name>@<machine>), discovery.rs, added console/<id>.mcp marker lifecycle (mcp/local.rs + mod.rs) and mcp_attached() header switching in src/console/msg_header.c. Verified: mcp::tests (7/7), test_help.sh (3/3), list @mac hint, and test_msg_header_prefers_mcp_when_attached PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 164,
+      "state": "Todo",
+      "time_ms": 1797799132513
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 42,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 165,
+      "state": "Human Review",
+      "time_ms": 1797799132534
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 44,
+      "note": "Fixed in 5a3b064d on feature/wave1-foundation: excluded rejected issues from todo.status open work (counts preserved), summarized changes[].note to single-line <=60 chars across up to 12 events, returned empty changes[] when after > 0 (docs/todo.md updated). Verified: api::tasks::issues::tests (5/5, compact JSON <9000 bytes for 44 tickets + 1 rejected).",
+      "related": null,
+      "revision": 0,
+      "seq": 166,
+      "state": "Todo",
+      "time_ms": 1797799132551
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 44,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 167,
+      "state": "Human Review",
+      "time_ms": 1797799132569
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 45,
+      "note": "Fixed in 5a3b064d on feature/wave1-foundation: pagination footer now prints 'Next page · repeat with --after <n> (or pass --limit 50)' and bmux/todo.rs omits Recent activity when after > 0. Verified: bmux::todo::tests (1/1) and CLI backmux-test todo status page 1 vs --after 25.",
+      "related": null,
+      "revision": 0,
+      "seq": 168,
+      "state": "Todo",
+      "time_ms": 1797799132588
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 45,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 169,
+      "state": "Human Review",
+      "time_ms": 1797799132599
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 46,
+      "note": "Fixed in 5a3b064d on feature/wave1-foundation: deduplicated todo.list schema state enum (no Cancelled/Canceled or closed/Closed pairs) while keeping issue_list state filter case-insensitive + Cancelled/Canceled equivalent. Documented .backmux/tickets.json peer-agent sync and issue_reviewer boundary in docs/todo.md. Verified: mcp::tests::todo_list_schema_has_no_duplicate_states and api::tasks::issues::tests::todo_list_matches_legacy_and_title_case_state_aliases PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 170,
+      "state": "Todo",
+      "time_ms": 1797799132618
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 46,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 171,
+      "state": "Human Review",
+      "time_ms": 1797799132635
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 23,
+      "note": "Fixed in ad343c45 on feature/wave1-foundation: safe C refactors in broker.c (static attach_client, free(full) on early return) and record_feed.c (null guard) for cppcheck; cleared all strict clippy errors in backmux and backmux-app. Verified on Mac Studio: cargo clippy -p backmux -p backmux-app --all-targets -- -D warnings exits 0, make lint PASS, -Werror build PASS. Needs Linux verification for cppcheck (not installed on Mac Studio).",
+      "related": null,
+      "revision": 0,
+      "seq": 172,
+      "state": "Todo",
+      "time_ms": 1797799132652
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 23,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 173,
+      "state": "Human Review",
+      "time_ms": 1797799132664
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 24,
+      "note": "Fixed in ad343c45 on feature/wave1-foundation: capped default TEST_JOBS in tests/lib_runner.sh to max(1, fs.inotify.max_user_instances / 32) on Linux while keeping BACKMUX_TEST_JOBS override. Verified: bash -n tests/lib_runner.sh PASS. Needs Linux verification with default 128 inotify instances.",
+      "related": null,
+      "revision": 0,
+      "seq": 174,
+      "state": "Todo",
+      "time_ms": 1797799132680
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 24,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 175,
+      "state": "Human Review",
+      "time_ms": 1797799132697
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 25,
+      "note": "Fixed in ad343c45 on feature/wave1-foundation: replaced ? with let..else continue inside /proc/self/task scan in crates/backmux/src/oauth/tunnel_tests.rs so exited sibling threads are skipped. Needs Linux verification with repeated parallel cargo test --locked -p backmux --lib.",
+      "related": null,
+      "revision": 0,
+      "seq": 176,
+      "state": "Todo",
+      "time_ms": 1797799132715
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 25,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 177,
+      "state": "Human Review",
+      "time_ms": 1797799132733
     }
   ],
   "format": "backmux.tickets.v1",
@@ -1938,10 +2345,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Fix Escape coalescing with text/SGR mouse in single PTY read (mux_input.c:218-235)",
-      "updated_ms": 1797765097644
+      "updated_ms": 1797799132452
     },
     {
       "assignee": null,
@@ -1953,10 +2360,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Unify XDG_STATE_HOME store resolution between C runtime and Rust API/providers",
-      "updated_ms": 1797765097667
+      "updated_ms": 1797799132401
     },
     {
       "assignee": null,
@@ -1983,10 +2390,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Sync todo.txt purpose line with index.txt (fails test_help.sh:196)",
-      "updated_ms": 1797765097713
+      "updated_ms": 1797798511276
     },
     {
       "assignee": null,
@@ -1998,10 +2405,10 @@
       "labels": [],
       "priority": "low",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Remove verbatim duplicated block in src/cli/help/commands/config.txt:57-105",
-      "updated_ms": 1797765097734
+      "updated_ms": 1797799132491
     },
     {
       "assignee": null,
@@ -2013,10 +2420,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Fix cppcheck CI exit-1 false positives and pre-existing backmux clippy errors",
-      "updated_ms": 1797765097756
+      "updated_ms": 1797799132664
     },
     {
       "assignee": null,
@@ -2028,10 +2435,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Bound default TEST_JOBS in lib_runner.sh against fs.inotify.max_user_instances",
-      "updated_ms": 1797765097779
+      "updated_ms": 1797799132697
     },
     {
       "assignee": null,
@@ -2043,10 +2450,10 @@
       "labels": [],
       "priority": "low",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Fix /proc/self/task race in oauth::tunnel::tests (tunnel_tests.rs:68-73)",
-      "updated_ms": 1797765097808
+      "updated_ms": 1797799132733
     },
     {
       "assignee": null,
@@ -2351,10 +2758,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Fix messaging help & MCP schema discoverability for in-pane agents and name@machine remote targets",
-      "updated_ms": 1797797679069
+      "updated_ms": 1797799132534
     },
     {
       "assignee": null,
@@ -2390,10 +2797,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Trim MCP todo.status payload bloat (>10 KB on 41 tickets) and exclude rejected tickets from open work",
-      "updated_ms": 1797797679111
+      "updated_ms": 1797799132569
     },
     {
       "assignee": null,
@@ -2409,10 +2816,10 @@
       ],
       "priority": "low",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Advertise --limit in backmux todo pagination footer (operations.rs:109) and omit repeated Recent activity on todo status --after",
-      "updated_ms": 1797797679007
+      "updated_ms": 1797799132599
     },
     {
       "assignee": null,
@@ -2429,10 +2836,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Clean up todo.list 26 overlapping mixed-case states and document safe peer-agent .backmux/tickets.json sync",
-      "updated_ms": 1797797679052
+      "updated_ms": 1797799132635
     },
     {
       "assignee": null,
@@ -2476,6 +2883,27 @@
       "ticket": true,
       "title": "Phase 10: Add Vault-backed Discord & Telegram messaging bridge so agents can reach :user and receive replies away from the desk",
       "updated_ms": 1797798278695
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Observed live across WSL <-> Mac Studio link (2026-12-20):\nMessages sent locally to `:user` (`Rich`) on WSL were already read in WSL's open Chat window, yet the Mac Studio (sharing the same chat name `Rich`) showed `Rich ●3` unread and duplicated messages across systems.\n\nVerified root causes:\n1. **Unscoped cross-machine `:user` / chat log relay causes phantom unread counts (`Rich ●3`):**\n   - `read_inbox()` (`src/console/mux_chat.c:270-279`) writes every local `:user` (`Rich`) inbox message into `<store>/chat/Rich.log` via `backmux_chat_log_inbox()` (line 274).\n   - `linked_chat_collect()` (`src/runtime/linked_chat.c:126-148`) unconditionally streams every `<store>/chat/*.log` entry across the link into `<store>/links/chat-<PEER_ID>.log` with no machine targeting and no cross-machine seen/read synchronization.\n   - On the peer machine, `look_history()` (`src/console/mux_chat.c:250-255`) -> `replay_history(..., live=true)` (`src/console/mux_chat.c:223-235`) treats every streamed inbound line (`live && !l->mine && !l->past`) as a brand-new unread message via `chat_inbound()`, inflating the peer bar badge (e.g. `Rich ●3`).\n2. **Double-insertion duplication in `gather_history()` / `replay_log()` (`src/console/mux_chat.c:205-211, 238-255`):**\n   - While Chat is initially closed (`m->chat_loaded == false`), `mux_chat_look()` (`mux_chat.c:352-360`) calls `look_history()` (`g.past = false`), initializes `*seen` to initial file size `S0`, reads newly arrived linked lines `S0..S3`, advances `*seen` to `S3`, and inserts them via `chat_inbound()`.\n   - When the user later opens Chat (`mux_chat_key_pressed()` -> `replay_log()` at `mux_chat.c:238-246, 389`), `gather_history()` runs with `g.past = true` and reads `0 .. *seen` (`0 .. S3` instead of `0 .. S0`) at line 210.\n   - Because `chat_replay()` (`src/console/chat.c:478-485`) performs no deduplication, bytes `S0..S3` are inserted a **second time**, duplicating every live message that arrived before Chat was opened.\n\nExpected behavior:\n- Local `:user` / `<chat-name>` messages target the specific machine where they were sent (supporting explicit `:user@<machine>` / `<chat-name>@<machine>` when targeting a linked machine) rather than echoing as unread notifications on every linked system that shares the same user handle.\n- Separate the initial startup replay boundary (`start_off = S0`) from the live read cursor (`seen = S3`) and/or deduplicate replayed lines so no message is ever inserted twice or miscounted across linked systems.\n- Keep `src/console/mux.c` untouched (`597/600` lines hard ceiling).\n\nAcceptance criteria:\n- Sending 3 replies to `:user` on machine A (read there) does NOT increment the unread badge on linked machine B even when both machines share the same chat name.\n- Explicit `:user@<machine>` / `<chat-name>@<machine>` delivers directly to the targeted linked machine's chat.\n- Test covers live linked lines arriving before Chat is first opened: opening Chat renders each message exactly once (no `S0..S3` double insertion).",
+      "duplicate_of": null,
+      "id": 49,
+      "labels": [
+        "chat",
+        "compositor",
+        "links",
+        "messaging",
+        "remote"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Target :user chat messages to the specific machine and fix linked-chat unread relay & replay_log message duplication (mux_chat.c:205-255, linked_chat.c)",
+      "updated_ms": 1797798436474
     }
   ],
   "relations": [
@@ -2520,8 +2948,16 @@
       43
     ],
     [
+      42,
+      49
+    ],
+    [
       43,
       48
+    ],
+    [
+      43,
+      49
     ],
     [
       44,
