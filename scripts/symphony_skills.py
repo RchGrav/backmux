@@ -165,6 +165,16 @@ skills = []
 for key, original in inputs["skills"].items():
     name = "backmux-" + ("todo" if key == "linear" else key)
     text = adapt(key, original)
+    branch = inputs.get("integration_branch")
+    if branch and key in ("pull", "push", "land"):
+        text = text.replace("origin/main", "origin/" + branch)
+        if key == "push":
+            text = change(text, "gh pr create --title", "gh pr create --base " + branch + " --title")
+        if key == "land":
+            text = change(text, "conflict-free with main.", "conflict-free with " + branch + ".")
+            text = change(text, "conflicts against main.", "conflicts against " + branch + ".")
+            text = change(text, "Locate the PR for the current branch.",
+                          "Locate the PR for the current branch. Verify its base is `" + branch + "` before merging.")
     text = change(text, "name: " + key + "\n", "name: " + name + "\n")
     header, body = text.split("\n---\n", 1)
     guard = """

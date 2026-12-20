@@ -22,7 +22,10 @@ hooks:
   after_create: |
     set -e
     source_repo=${BACKMUX_PROJECT_ORIGIN:-$(git -C "$BACKMUX_PROJECT_ROOT" remote get-url origin 2>/dev/null || printf '%s' "$BACKMUX_PROJECT_ROOT")}
-    git clone --depth 1 -- "$source_repo" .
+    branch='{{ integration_branch }}'
+    set --
+    if test -n "$branch"; then set -- --branch "$branch"; fi
+    git clone --depth 1 "$@" -- "$source_repo" .
     if test -f .gitmodules; then
       git submodule update --init --recursive
     fi
@@ -110,7 +113,7 @@ The agent should be able to talk to Backmux, either via a configured Backmux MCP
 - `backmux-todo`: interact with Backmux.
 - `backmux-commit`: produce clean, logical commits during implementation.
 - `backmux-push`: keep remote branch current and publish updates.
-- `backmux-pull`: keep branch updated with latest `origin/main` before handoff.
+- `backmux-pull`: keep branch updated with latest `origin/{{ integration_branch }}` before handoff.
 - `backmux-land`: when ticket reaches `Merging`, explicitly open and follow `.agents/skills/backmux-land/SKILL.md`, which includes the `backmux-land` loop.
 
 ## Status map
@@ -139,7 +142,7 @@ The agent should be able to talk to Backmux, either via a configured Backmux MCP
    - `Done` -> do nothing and shut down.
 4. Check whether a PR already exists for the current branch and whether it is closed.
    - If a branch PR exists and is `CLOSED` or `MERGED`, treat prior branch work as non-reusable for this run.
-   - Create a fresh branch from `origin/main` and restart execution flow as a new attempt.
+   - Create a fresh branch from `origin/{{ integration_branch }}` and restart execution flow as a new attempt.
 5. For `Todo` tickets, do startup sequencing in this exact order:
    - `backmux todo state {{ issue.id }} "In Progress"`
    - find/create `## Codex Workpad` bootstrap comment
@@ -170,7 +173,7 @@ The agent should be able to talk to Backmux, either via a configured Backmux MCP
     - If the ticket description/comment context includes `Validation`, `Test Plan`, or `Testing` sections, copy those requirements into the workpad `Acceptance Criteria` and `Validation` sections as required checkboxes (no optional downgrade).
 7.  Run a principal-style self-review of the plan and refine it in the comment.
 8.  Before implementing, capture a concrete reproduction signal and record it in the workpad `Notes` section (command/output, screenshot, or deterministic UI behavior).
-9.  Run the `backmux-pull` skill to sync with latest `origin/main` before any code edits, then record the pull/sync result in the workpad `Notes`.
+9.  Run the `backmux-pull` skill to sync with latest `origin/{{ integration_branch }}` before any code edits, then record the pull/sync result in the workpad `Notes`.
     - Include a `pull skill evidence` note with:
       - merge source(s),
       - result (`clean` or `conflicts resolved`),
@@ -229,7 +232,7 @@ Use this only when completion is blocked by missing required tools or missing au
 7.  Before every `git push` attempt, run the required validation for your scope and confirm it passes; if it fails, address issues and rerun until green, then commit and push changes.
 8.  Attach PR URL to the issue (prefer attachment; use the workpad comment only if attachment is unavailable).
     - Ensure the GitHub PR has label `symphony` (add it if missing).
-9.  Merge latest `origin/main` into branch, resolve conflicts, and rerun checks.
+9.  Merge latest `origin/{{ integration_branch }}` into branch, resolve conflicts, and rerun checks.
 10. Update the workpad comment with final checklist status and validation notes.
     - Mark completed plan/acceptance/validation checklist items as checked.
     - Add final handoff notes (commit + validation summary) in the same workpad comment.
@@ -265,7 +268,7 @@ Use this only when completion is blocked by missing required tools or missing au
 2. Re-read the full issue body and all human comments; explicitly identify what will be done differently this attempt.
 3. Close the existing PR tied to the issue.
 4. Remove the existing `## Codex Workpad` comment from the issue.
-5. Create a fresh branch from `origin/main`.
+5. Create a fresh branch from `origin/{{ integration_branch }}`.
 6. Start over from the normal kickoff flow:
    - If current issue state is `Todo`, move it to `In Progress`; otherwise keep the current state.
    - Create a new bootstrap `## Codex Workpad` comment.
@@ -284,7 +287,7 @@ Use this only when completion is blocked by missing required tools or missing au
 ## Guardrails
 
 - If the branch PR is already closed/merged, do not reuse that branch or prior implementation state for continuation.
-- For closed/merged branch PRs, create a new branch from `origin/main` and restart from reproduction/planning as if starting fresh.
+- For closed/merged branch PRs, create a new branch from `origin/{{ integration_branch }}` and restart from reproduction/planning as if starting fresh.
 - If issue state is `Backlog`, do not modify it; wait for human to move to `Todo`.
 - Do not edit the issue body/description for planning or progress tracking.
 - Use exactly one persistent workpad comment (`## Codex Workpad`) per issue.

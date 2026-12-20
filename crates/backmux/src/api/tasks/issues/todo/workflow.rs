@@ -192,6 +192,7 @@ pub(super) struct Flow {
     pub acp: Acp,
     template: std::result::Result<liquid::Template, ()>,
     source: String,
+    integration_branch: String,
 }
 pub(super) fn init(root: &Path) -> Result<Value> {
     let path = root.join("WORKFLOW.md");
@@ -250,9 +251,10 @@ pub(super) fn cwd(r: &Runner<'_>, p: &Project) -> PathBuf {
         .unwrap_or_else(|| p.root.clone())
 }
 pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
+    let branch = Project::integration_branch(root).map_err(invalid)?;
     let name = x["workflow"].as_str().unwrap_or("WORKFLOW.md");
     if name == "builtin" {
-        return parse(DEFAULT, "builtin", root, x);
+        return parse(DEFAULT, "builtin", root, x, branch);
     }
     if name.chars().any(char::is_control) {
         return Err(invalid("Select a Markdown workflow file."));
@@ -280,9 +282,9 @@ pub(super) fn load(root: &Path, cwd: &Path, x: &Value) -> Result<Flow> {
     }
     f.read_to_string(&mut text)
         .map_err(|_| invalid("Cannot read workflow."))?;
-    parse(&text, name, &dir, x)
+    parse(&text, name, &dir, x, branch)
 }
-fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
+fn parse(text: &str, source: &str, dir: &Path, x: &Value, branch: Option<String>) -> Result<Flow> {
     let text = text.replace("\r\n", "\n");
     let bad = || {
         problem(
@@ -290,7 +292,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
             "Check the YAML and typed workflow settings.",
         )
     };
-    let (cfg, body) = if let Some(s) = text.strip_prefix("---\n") {
+    let (mut cfg, body) = if let Some(s) = text.strip_prefix("---\n") {
         let (yaml, body) = s
             .split_once("\n---\n")
             .or_else(|| s.strip_suffix("\n---").map(|y| (y, "")))
@@ -315,6 +317,10 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
     } else {
         (Settings::default(), text.as_str())
     };
+    // Keep the remote's default checkout when a project has no explicit base.
+    if let Some(script) = &mut cfg.hooks.after_create {
+        *script = script.replace("{{ integration_branch }}", branch.as_deref().unwrap_or(""));
+    }
     let mut tracker = cfg
         .tracker
         .ok_or_else(|| problem("missing_tracker_kind", "Set tracker.kind to backmux."))?;
@@ -403,6 +409,7 @@ fn parse(text: &str, source: &str, dir: &Path, x: &Value) -> Result<Flow> {
         acp: cfg.acp,
         template,
         source: source.into(),
+        integration_branch: branch.unwrap_or_else(|| "main".into()),
     })
 }
 impl Flow {
@@ -442,7 +449,7 @@ impl Flow {
     }
     pub fn render_issue(&self, issue: Value, attempt: i64) -> Result<Value> {
         let vars =
-            liquid::to_object(&json!({"issue":issue,"attempt":(attempt>0).then_some(attempt)}))
+            liquid::to_object(&json!({"issue":issue,"attempt":(attempt>0).then_some(attempt),"integration_branch":self.integration_branch}))
                 .map_err(|_| invalid("Invalid issue context."))?;
         let prompt = self
             .template

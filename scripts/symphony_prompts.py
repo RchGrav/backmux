@@ -36,7 +36,10 @@ def generate():
   after_create: |
     set -e
     source_repo=${BACKMUX_PROJECT_ORIGIN:-$(git -C "$BACKMUX_PROJECT_ROOT" remote get-url origin 2>/dev/null || printf '%s' "$BACKMUX_PROJECT_ROOT")}
-    git clone --depth 1 -- "$source_repo" .
+    branch='{{ integration_branch }}'
+    set --
+    if test -n "$branch"; then set -- --branch "$branch"; fi
+    git clone --depth 1 "$@" -- "$source_repo" .
     if test -f .gitmodules; then
       git submodule update --init --recursive
     fi
@@ -58,6 +61,7 @@ def generate():
     sandbox_mode: workspace-write
     sandbox_workspace_write: {network_access: true}""")
     for old, new in [
+        ("origin/main", "origin/{{ integration_branch }}"),
         ("a Linear ticket", "a Backmux ticket"),
         ("Linear", "Backmux"),
         ("injected `linear_graphql` tool", "`backmux api` CLI"),

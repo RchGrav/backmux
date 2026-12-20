@@ -85,6 +85,30 @@ fn manifest(root: &Path) -> Option<PathBuf> {
 }
 
 impl Project {
+    // Branch names appear in both shell examples and the checkout hook.
+    // Accept simple branch paths only and never interpret them as shell input.
+    pub(crate) fn integration_branch(root: &Path) -> Result<Option<String>, &'static str> {
+        let Some(path) = manifest(root) else {
+            return Ok(None);
+        };
+        #[derive(Deserialize)]
+        struct Settings {
+            integration_branch: Option<String>,
+        }
+        let invalid = "Check integration_branch in .backmux/project.toml.";
+        let text = read(&path).ok_or(invalid)?;
+        let cfg: Settings = toml::from_str(&text).map_err(|_| invalid)?;
+        if let Some(name) = &cfg.integration_branch {
+            if name.starts_with('-') || name.ends_with('.') || name.contains("..")
+                || name.split('/').any(|s| s.is_empty() || s.starts_with('.') || s.ends_with(".lock"))
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+            {
+                return Err(invalid);
+            }
+        }
+        Ok(cfg.integration_branch)
+    }
+
     pub fn resolve(cwd: &Path) -> Option<Self> {
         let cwd = cwd.canonicalize().ok()?;
         if !cwd.is_dir() {

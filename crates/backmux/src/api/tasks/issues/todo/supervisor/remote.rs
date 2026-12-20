@@ -175,9 +175,10 @@ impl Remote {
     pub fn serve(&mut self, c: &Context, run: i64, cfg: Config) -> Result<()> {
         let mut req = self.key.clone();
         req["op"] = json!("serve");
+        let watch = skills::land_watch(&c.skills);
         for root in c.skills["roots"].as_array().unwrap() {
             for skill in c.skills["skills"].as_array().unwrap() {
-                for (file, text) in skills::files(skill) {
+                for (file, text) in skills::files(skill, &watch) {
                     let name = format!(
                         "{}/{}/{}",
                         root.as_str().unwrap(),

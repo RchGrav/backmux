@@ -22,10 +22,11 @@ macro_rules! sources {
 }
 
 pub(super) fn plan(r: &Runner<'_>, x: &Value) -> Result<Value> {
+    let branch = Project::integration_branch(&project(r)?.root).map_err(invalid)?;
     let sources = sources!("commit", "debug", "land", "linear", "pull", "push", "release");
     let args = json!({
         "source":bundled!("scripts/symphony_skills.py"),
-        "inputs":{"skills":sources,"extra":x["skills_dir"]},"allow":[]
+        "inputs":{"skills":sources,"integration_branch":branch,"extra":x["skills_dir"]},"allow":[]
     });
     r.config
         .validate("script.run", &args)
@@ -69,6 +70,7 @@ pub(super) fn plan(r: &Runner<'_>, x: &Value) -> Result<Value> {
     if seen.len() != sources.as_object().unwrap().len() || roots.is_empty() {
         return Err(bad());
     }
+    data["integration_branch"] = json!(branch.as_deref().unwrap_or("main"));
     data["origin"] = json!("OpenAI Symphony");
     data["license"] = json!("Apache-2.0");
     data["companions"] = json!({"backmux-land":["land_watch.py"],"backmux-push":["pr_body.py","pull_request_template.md"],"backmux-todo":["media.py"]});
@@ -113,7 +115,13 @@ fn write_once(dir: &File, name: &str, value: &str) -> io::Result<()> {
     }
 }
 
-pub(super) fn files(skill: &Value) -> Vec<(&'static str, &str)> {
+pub(super) fn land_watch(plan: &Value) -> String {
+    let branch = plan["integration_branch"].as_str().unwrap_or("main");
+    bundled!("third_party/symphony/.codex/skills/land/land_watch.py")
+        .replace("against main and push", &format!("against {branch} and push"))
+}
+
+pub(super) fn files<'a>(skill: &'a Value, watch: &'a str) -> Vec<(&'static str, &'a str)> {
     let mut files = vec![
         ("SKILL.md", skill["content"].as_str().unwrap()),
         ("LICENSE", bundled!("third_party/symphony/LICENSE")),
@@ -136,10 +144,7 @@ pub(super) fn files(skill: &Value) -> Vec<(&'static str, &str)> {
             "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/media.py\n/.relay\n",
         ));
     } else if skill["name"] == "backmux-land" {
-        files.push((
-            "land_watch.py",
-            bundled!("third_party/symphony/.codex/skills/land/land_watch.py"),
-        ));
+        files.push(("land_watch.py", watch));
         files.push((
             ".gitignore",
             "/.gitignore\n/SKILL.md\n/LICENSE\n/NOTICE\n/land_watch.py\n",
@@ -154,6 +159,7 @@ pub(super) fn deploy(workspace: &Path, plan: &Value) -> Result<()> {
         openat(CWD, workspace, DIRECTORY, Mode::empty())
             .map_err(|_| invalid("Cannot open the ACP checkout."))?,
     );
+    let watch = land_watch(plan);
     for root in plan["roots"].as_array().unwrap() {
         let root = root.as_str().unwrap();
         let mut dir = top
@@ -172,7 +178,7 @@ pub(super) fn deploy(workspace: &Path, plan: &Value) -> Result<()> {
                 invalid(&format!("Cannot deploy {root}/{name}. Check permissions or move conflicting files aside."))
             };
             let sub = directory(&dir, name).map_err(conflict)?;
-            for (file, content) in files(skill) {
+            for (file, content) in files(skill, &watch) {
                 write_once(&sub, file, content).map_err(conflict)?;
             }
         }

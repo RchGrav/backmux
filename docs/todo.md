@@ -22,8 +22,16 @@ From a built feature checkout, use `export PATH="$PWD:$PATH"` before starting
 Backmux so agent shell commands use the same version as the supervisor.
 Run `backmux todo init` in a Git project with a commit if it has no
 `WORKFLOW.md`. Inspect an existing workflow before running it. The built-in
-workflow retains Symphony's `origin/main`, PR label `symphony`, GitHub CLI,
-runtime validation and media requirements. Check these bindings in your repo.
+workflow uses the GitHub CLI, PR label `symphony`, runtime validation and media
+requirements. Check these settings in your repo.
+
+Set `integration_branch = "dev"` in `.backmux/project.toml` for a project
+that integrates on dev. The supplied checkout hook clones that branch. The
+worker prompt and pull, push and land skills use it for synchronization and
+pull requests. The release skill still uses main. Without an explicit branch,
+Git clones the remote default and the supplied instructions assume main.
+Existing custom workflows keep their literal branch names. Review older
+copies of WORKFLOW.md before switching branches.
 
 ```sh
 backmux todo create "Search skips the matching frame" --state Backlog \
@@ -142,7 +150,7 @@ to overwrite files. If you previously generated a workflow, compare it with
 the new version before running. The former proposal and separate reviewer
 workflow used different state names and instructions.
 
-The strict Liquid template receives `issue` and `attempt`. The initial attempt
+The strict Liquid template receives `issue`, `attempt` and `integration_branch`. The initial attempt
 is null. A retry or continuation receives a positive number. Unknown variables
 and filters fail the affected attempt. The supervisor reloads the workflow on
 changes. Invalid settings set `supervisor.workflow_error`. The supervisor keeps using

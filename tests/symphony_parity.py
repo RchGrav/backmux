@@ -34,6 +34,9 @@ gh() {
     for start, end in [("  required_labels:", "workspace:"), ("agent:", "codex:")]:
         section = reference[reference.index(start):reference.index(end)]
         assert section in header, section
+    binding = "origin/{{ integration_branch }}"
+    assert prompt.count(binding) == body.count("origin/main") > 0
+    prompt = prompt.replace(binding, "origin/main")
     for key in ["commit", "land", "push", "pull"]:
         prompt = prompt.replace(f"`backmux-{key}`", f"`{key}`")
     prompt = (prompt.replace("`backmux-todo`", "`linear`")
