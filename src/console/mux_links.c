@@ -8,6 +8,7 @@
  * process from the pane that showed it there, and that machine's
  * terminal can take it back the same way. */
 #include "mux_links.h"
+#include "backmux/app.h"
 
 
 static int links_dir(const struct mux *m, char *out, size_t n) {
@@ -31,6 +32,7 @@ static bool as_row(const struct link_row *l, void *v) {
     memcpy(row.id, l->id, sizeof(row.id));
     memcpy(row.name, l->name, sizeof(row.name));
     memcpy(row.machine, l->machine, sizeof(row.machine));
+    memcpy(row.agent, l->agent, sizeof(row.agent));
     memcpy(row.command, l->command, sizeof(row.command));
     row.acp = l->kind == LINK_ACP;
     row.kind = row.acp || l->kind == LINK_TERMINAL ? PK_TTY : l->kind == LINK_RUNNING ? PK_SCROLL : PK_ENDED;
@@ -127,6 +129,26 @@ static int new_generation(char out[17]) {
     return 0;
 }
 
+static bool apply_link_row(struct pane *p, const struct mux_link_row *row) {
+    char cmd[MUX_LINK_COMMAND_MAX];
+    size_t first = strcspn(row->command, " ");
+    if (first >= sizeof(cmd)) first = sizeof(cmd) - 1;
+    memcpy(cmd, row->command, first);
+    cmd[first] = '\0';
+    const char *base = strrchr(cmd, '/');
+    const char *prog_src = base ? base + 1 : cmd;
+    char prog[sizeof(p->program)];
+    snprintf(prog, sizeof(prog), "%.*s", (int)sizeof(prog) - 1, prog_src);
+    char agent[AGENT_NAME_MAX] = "";
+    if (row->agent[0]) snprintf(agent, sizeof(agent), "%s", row->agent);
+    else if (prog[0]) (void)backmux_agent_name(prog, agent, sizeof(agent));
+    bool changed = p->interface != row->acp || strcmp(p->program, prog) != 0 || strcmp(p->agent, agent) != 0;
+    p->interface = row->acp;
+    snprintf(p->program, sizeof(p->program), "%s", prog);
+    snprintf(p->agent, sizeof(p->agent), "%s", agent);
+    return changed;
+}
+
 struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, const char *name) {
     struct backmux_remote r;
     char dir[BACKMUX_PATH_MAX], back[BACKMUX_PATH_MAX];
@@ -174,13 +196,9 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
         return NULL;
     }
     snprintf(p->machine, sizeof(p->machine), "%s", machine);
-    struct wanted w = {.id = id}; /* the name bar shows its program, from the command its machine listed */
+    struct wanted w = {.id = id}; /* the name bar shows its program and agent, from the row its machine listed */
     each_row(m, match, &w);
-    p->interface = w.found.acp;
-    size_t first = strcspn(w.found.command, " ");
-    w.found.command[first] = '\0';
-    const char *base = strrchr(w.found.command, '/');
-    snprintf(p->program, sizeof(p->program), "%.*s", (int)sizeof(p->program) - 1, base ? base + 1 : w.found.command);
+    if (w.got) (void)apply_link_row(p, &w.found);
     return p;
 }
 
@@ -206,11 +224,6 @@ bool mux_links_attach(struct mux *m, const char *machine, const char *id, const 
     }
     return true;
 }
-
-/* Backgrounds that white text reads on, apart from the bar's and the name
- * bar's own colors. */
-/* blue, orange, purple, teal, red, green, pink, brown (backmux_remote_color_name) */
-static const int palette[BACKMUX_REMOTE_COLORS] = {25, 130, 91, 30, 124, 64, 133, 94};
 
 bool mux_links_run_apart(const struct mux *m, char *const args[], const char *machine) {
     char dir[BACKMUX_PATH_MAX], path[BACKMUX_PATH_MAX];
@@ -256,7 +269,7 @@ struct comp_style mux_links_style(const char *machine) {
         read_at = now;
     }
     for (int i = 0; i < count; i++)
-        if (!strcmp(known[i].name, machine)) return (struct comp_style){BACKMUX_ATTR_BOLD, 231, palette[known[i].color]};
+        if (!strcmp(known[i].name, machine)) return (struct comp_style){BACKMUX_ATTR_BOLD, bm_link_color_fg(known[i].color), -1};
     int k = 0;
     while (k < nothers && strcmp(others[k].name, machine) != 0) k++;
     if (k == nothers && nothers < (int)(sizeof(others) / sizeof(others[0]))) {
@@ -265,7 +278,7 @@ struct comp_style mux_links_style(const char *machine) {
         nothers++;
     }
     int color = k < nothers && others[k].color >= 0 ? others[k].color : 0;
-    return (struct comp_style){BACKMUX_ATTR_BOLD, 231, palette[color]};
+    return (struct comp_style){BACKMUX_ATTR_BOLD, bm_link_color_fg(color), -1};
 }
 
 void mux_links_follow(struct mux *m) {
@@ -273,13 +286,29 @@ void mux_links_follow(struct mux *m) {
     if (m->now < next) return;
     next = m->now + 1000;
     char now[ALIAS_MAX_LEN + 1];
+    bool any_linked = false;
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
-        if (p && p->machine[0] && backmux_link_renamed(m->store, p->machine, now, sizeof(now))) {
+        if (!p || !p->machine[0]) continue;
+        any_linked = true;
+        if (backmux_link_renamed(m->store, p->machine, now, sizeof(now))) {
             snprintf(p->machine, sizeof(p->machine), "%s", now);
             m->dirty = true;
         }
     }
+    if (!any_linked) return;
+    struct mux_link_row *rows = NULL;
+    size_t nrows = mux_links_rows(m, &rows);
+    for (int i = 0; i < MUX_SLOTS; i++) {
+        struct pane *p = m->base[i];
+        if (!p || !p->machine[0]) continue;
+        for (size_t r = 0; r < nrows; r++) {
+            if (rows[r].kind != PK_TTY || strcmp(rows[r].id, p->id) != 0) continue;
+            if (apply_link_row(p, &rows[r])) m->dirty = true;
+            break;
+        }
+    }
+    free(rows);
 }
 
 void mux_links_label(const char *name, const char *machine, char *out, size_t n) {

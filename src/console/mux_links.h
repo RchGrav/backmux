@@ -9,6 +9,7 @@
 /* A process record of a linked machine, as its link lists it. */
 struct mux_link_row {
     char id[ID_STR_LEN], name[ALIAS_MAX_LEN + 1], machine[ALIAS_MAX_LEN + 1];
+    char agent[AGENT_NAME_MAX];
     char command[MUX_LINK_COMMAND_MAX];
     int kind; /* PK_TTY (a running terminal), PK_SCROLL (running, no terminal), PK_ENDED */
     bool saved, acp;

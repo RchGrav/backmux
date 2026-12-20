@@ -7,6 +7,7 @@
 #include "mux_links.h"
 #include "mux_approval.h"
 #include "mux_field.h"
+#include "mux_share.h"
 
 int mux_put(struct mux *m, int row, int col, int max, const char *text, const struct comp_style *st) {
     return max > 0 ? comp_text(m->comp, row, col, max, text, strlen(text), st) : 0;
@@ -174,7 +175,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
     bool has_hv = mux_info_on(m) && marks_window(m, p) && mux_window_hv_matters(m, win);
     p->box_col = bx;
     p->box_w = bw;
-    struct comp_style title = mux_agent_style(mux_pane_harness(p), true);
+    struct comp_style title = {focus ? BACKMUX_ATTR_BOLD : 0, mux_agent_color(mux_pane_harness(p)), -1};
     const struct comp_style *nst = editing ? (m->in_fresh ? &ST_NB_FRESH : &ST_NB_EDIT) : &title;
     if (bw >= 4) {
         /* A label below the active pane can meet a heavy arm on only one side. */
@@ -187,6 +188,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
         else if (other) {
             int used = mux_put(m, row, bx + 2, bw - 4, p->name, nst);
             struct comp_style ms = mux_links_style(p->machine);
+            ms.attrs = focus ? BACKMUX_ATTR_BOLD : 0;
             mux_put(m, row, bx + 2 + used, bw - 4 - used, shown + strlen(p->name), &ms);
         } else mux_put(m, row, bx + 2, bw - 4, shown, nst);
         comp_put(m->comp, row, bx + bw - 1, right ? 0x251d : 0x251c, line);
@@ -325,12 +327,27 @@ void mux_compose_panes(struct mux *m, struct comp_want *want) {
     if (!m->dry || n) draw_separators(m, m->part, m->nparts);
     if (n > 0 && !full && !m->dry && !m->edges.count) draw_empty(m);
     if (n == 0 && m->arows > 2 && !m->dry && !m->edges.count) { /* nothing in this part of the grid */
-        static const char empty[] = "No processes here. Ctrl-Space r opens the Record Manager.";
-        int el = mux_text_cols(empty);
-        mux_put(m, m->arows / 2, el < m->tcols ? (m->tcols - el) / 2 : 0, m->tcols, empty, &ST_NB_STAT);
+        char key[16];
+        mux_key_label(m->prefix, key);
+        int notice_row = m->arows / 2 + 1;
+        if (mux_pane_here(m) == 0) {
+            static const char empty[] = "No terminals are attached here";
+            char hint[160];
+            snprintf(hint, sizeof(hint), "%s Enter: new shell · %s r: Record Manager · %s x: leave", key, key, key);
+            int el = mux_text_cols(empty), hl = mux_text_cols(hint);
+            mux_put(m, m->arows / 2, el < m->tcols ? (m->tcols - el) / 2 : 0, m->tcols, empty, &ST_NB_STAT);
+            if (m->arows > 3)
+                mux_put(m, m->arows / 2 + 1, hl < m->tcols ? (m->tcols - hl) / 2 : 0, m->tcols, hint, &ST_BOX_DIM);
+            notice_row = m->arows / 2 + 2;
+        } else {
+            char empty[128];
+            snprintf(empty, sizeof(empty), "No processes here. %s r opens the Record Manager.", key);
+            int el = mux_text_cols(empty);
+            mux_put(m, m->arows / 2, el < m->tcols ? (m->tcols - el) / 2 : 0, m->tcols, empty, &ST_NB_STAT);
+        }
         int nl = mux_text_cols(m->notice);
-        if (m->now < m->notice_until && m->arows > 3)
-            mux_put(m, m->arows / 2 + 1, nl < m->tcols ? (m->tcols - nl) / 2 : 0, m->tcols, m->notice, &ST_BAD);
+        if (m->now < m->notice_until && notice_row < m->arows)
+            mux_put(m, notice_row, nl < m->tcols ? (m->tcols - nl) / 2 : 0, m->tcols, m->notice, &ST_BAD);
     }
     memset(want, 0, sizeof(*want));
     struct backmux_screen_modes modes = {0};

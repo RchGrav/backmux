@@ -129,10 +129,12 @@ static void draw_row(struct mux *m, const struct grid *grid, int y, int x, int w
     mux_put(m, y, x, 2, layout ? " " : mux_manager_tagged(g, item->id) ? "\u25a0" : "\u25a1", style);
     const char *name = item->name[0] ? item->name : backmux_run_id_display(item->id, display);
     struct comp_style own = remote ? mux_links_style(item->name) : *style; /* a machine: in its color */
+    if (remote) own.bg = style->bg;
     const struct comp_style *cursor = selected && g->column == COL_NAME ? &ST_LETTER : remote ? &own : style;
     if (cursor != style) comp_fill(m->comp, y, g->col_x[COL_NAME], grid->name, cursor);
     int named = mux_put(m, y, g->col_x[COL_NAME], grid->name, name, cursor);
     struct comp_style machine = item->machine[0] ? mux_links_style(item->machine) : *style;
+    if (item->machine[0]) machine.bg = style->bg;
     if (item->machine[0] && named < grid->name) { /* name@machine, the machine in its color (section 11) */
         char at[ALIAS_MAX_LEN + 2];
         snprintf(at, sizeof(at), "@%s", item->machine);

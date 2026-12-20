@@ -288,8 +288,12 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     p->pid = r.pid;
     p->interface = false;
     p->broker[0] = '\0';
+    char prev_agent[sizeof(p->agent)];
+    memcpy(prev_agent, p->agent, sizeof(prev_agent));
     p->agent[0] = '\0';
     (void)backmux_agent_of_record(&r, p->agent, sizeof(p->agent));
+    if (!p->agent[0] && r.pid > 0 && !r.has_exit_code)
+        (void)backmux_agent_in_foreground(-1, r.pid, p->agent, sizeof(p->agent));
     if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
         const char *b = strrchr(r.recipe.argv[0], '/');
         snprintf(p->program, sizeof(p->program), "%s", b ? b + 1 : r.recipe.argv[0]);
@@ -331,6 +335,7 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
             backmux_free_run_record(&br);
         }
     }
+    if (strcmp(prev_agent, p->agent) != 0) m->dirty = true;
     if (strcmp(p->broker_harness, harness)) {
         snprintf(p->broker_harness, sizeof(p->broker_harness), "%s", harness);
         m->dirty = true;

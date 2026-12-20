@@ -38,7 +38,7 @@ static void drop_ended(struct mux *m) {
             if (to) snprintf(back, sizeof(back), "%s", to->id);
             bool detached = detaching(m, p);
             if (!detached && mux_play_on(m, p)) continue;
-            if (detached && mux_pane_here(m) == 1) {
+            if (!m->resident && detached && mux_pane_here(m) == 1) {
                 /* the last pane let go: leave the terminal cleanly */
                 mux_fx_on_last_detach(m);
                 backmux_console_note_detached(NULL);
@@ -76,35 +76,6 @@ static bool last_is_linked(const struct mux *m) {
     return false;
 }
 
-static bool is_dir_path(const char *path) {
-    struct stat st;
-    return path && path[0] && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
-}
-
-/* Arm a fresh watch on ~/.config/backmux (and config if present), or on the
- * nearest existing parent directory for subdir creation only so normal $HOME
- * file writes (e.g. shell history) never wake mux, and old macOS vnodes are
- * released before re-arming. */
-static void arm_config_watch(struct mux *m, const char *home) {
-    if (!m) return;
-    backmux_event_watch_close(&m->cfg_watch);
-    if (!home || !*home) return;
-    char bm_dir[BACKMUX_PATH_MAX], cfg_dir[BACKMUX_PATH_MAX], cfg_file[BACKMUX_PATH_MAX];
-    if (backmux_checked_snprintf(bm_dir, sizeof(bm_dir), "%s/.config/backmux", home) == 0 && is_dir_path(bm_dir)) {
-        (void)backmux_event_watch_add_dir_create(&m->cfg_watch, bm_dir);
-        if (backmux_checked_snprintf(cfg_file, sizeof(cfg_file), "%s/config", bm_dir) == 0)
-            (void)backmux_event_watch_add_file(&m->cfg_watch, -1, cfg_file);
-        return;
-    }
-    if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config", home) == 0 && is_dir_path(cfg_dir)) {
-        (void)backmux_event_watch_add_dir_subdirs(&m->cfg_watch, cfg_dir, "backmux");
-        return;
-    }
-    if (is_dir_path(home)) {
-        (void)backmux_event_watch_add_dir_subdirs(&m->cfg_watch, home, ".config");
-    }
-}
-
 static void on_config_watch_event(struct mux *m) {
     if (!m->first_run_hint) {
         backmux_event_watch_close(&m->cfg_watch);
@@ -112,7 +83,7 @@ static void on_config_watch_event(struct mux *m) {
     }
     const char *home = backmux_console_home();
     /* Re-arm FIRST, then check the setting, so no write between check and arm is missed. */
-    arm_config_watch(m, home);
+    mux_arm_config_watch(m, home);
     if (!backmux_setup_is_pending(home)) {
         m->first_run_hint = false;
         m->dirty = true;
@@ -256,7 +227,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
      * write between check and poll is missed, and show the setup hint. */
     if (m->resident) {
         const char *home = backmux_console_home();
-        arm_config_watch(m, home);
+        mux_arm_config_watch(m, home);
         m->first_run_hint = backmux_setup_is_pending(home);
         if (!m->first_run_hint) backmux_event_watch_close(&m->cfg_watch);
     }
@@ -289,7 +260,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     (void)backmux_term_take_interrupt(); /* Ctrl-C arrives as a key for the focused pane */
     drop_ended(m);
     if (mux_fx_detach_ready(m)) return BM_DETACH;
-    if (mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
+    if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
     /* One pane left and nothing floating: back to plain attach, the
      * screen exactly as it is without panes - unless the compositor is
      * here for good (backmux shell). */

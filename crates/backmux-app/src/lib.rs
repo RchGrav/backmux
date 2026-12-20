@@ -15,6 +15,7 @@ mod feedback;
 mod fill;
 mod help;
 mod identity;
+mod links;
 mod message;
 mod receipts;
 mod terminal_messages;

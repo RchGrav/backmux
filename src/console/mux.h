@@ -516,6 +516,7 @@ void mux_chat_pointer(void *app, int b, int x, int y, bool release);
 void mux_chat_key_pressed(struct mux *m);
 void mux_chat_click(struct mux *m, int row, int col);
 bool mux_chat_quick_keys(struct mux *m);
+void mux_arm_config_watch(struct mux *m, const char *home);
 void mux_chat_avoid(struct mux *m, struct pane *p, bool always); /* chat off p: if it covers it, or always */
 void mux_advertise(struct mux *m);
 /* mux_changes.c */

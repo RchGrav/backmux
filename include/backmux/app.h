@@ -584,3 +584,5 @@ void bm_console_inject_resize(struct bm_console *console, int rows, int cols);
 
 /* Run a Rust-owned CLI command (provider, models, bmux, or acp test). */
 int bm_cli_operation(const char *verb, int argc, char *const *argv);
+
+#include "backmux/app_links.h"

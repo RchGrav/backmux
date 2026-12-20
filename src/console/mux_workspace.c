@@ -166,3 +166,31 @@ int bm_workspace_apply(struct mux *m, const struct bm_workspace_change *change, 
     snprintf(why, capacity, "%s", error);
     return -1;
 }
+
+static bool is_dir_path(const char *path) {
+    struct stat st;
+    return path && path[0] && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* Arm a fresh watch on ~/.config/backmux (and config if present), or on the
+ * nearest existing parent directory for subdir creation only so normal $HOME
+ * file writes (e.g. shell history) never wake mux, and old macOS vnodes are
+ * released before re-arming. */
+void mux_arm_config_watch(struct mux *m, const char *home) {
+    if (!m) return;
+    backmux_event_watch_close(&m->cfg_watch);
+    if (!home || !*home) return;
+    char bm_dir[BACKMUX_PATH_MAX], cfg_dir[BACKMUX_PATH_MAX], cfg_file[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(bm_dir, sizeof(bm_dir), "%s/.config/backmux", home) == 0 && is_dir_path(bm_dir)) {
+        (void)backmux_event_watch_add_dir_create(&m->cfg_watch, bm_dir);
+        if (backmux_checked_snprintf(cfg_file, sizeof(cfg_file), "%s/config", bm_dir) == 0)
+            (void)backmux_event_watch_add_file(&m->cfg_watch, -1, cfg_file);
+        return;
+    }
+    if (backmux_checked_snprintf(cfg_dir, sizeof(cfg_dir), "%s/.config", home) == 0 && is_dir_path(cfg_dir)) {
+        (void)backmux_event_watch_add_dir_subdirs(&m->cfg_watch, cfg_dir, "backmux");
+        return;
+    }
+    if (is_dir_path(home))
+        (void)backmux_event_watch_add_dir_subdirs(&m->cfg_watch, home, ".config");
+}

@@ -229,7 +229,10 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
 static bool modal_takes_plain_esc(const struct mux *m) {
     return m->help || m->pn.choice.owner || m->prompt != PROMPT_NONE ||
            m->fl != FL_NONE || m->pn.keys != PANEL_NONE ||
-           m->mode != MODE_NONE || m->copying.pane != NULL;
+           m->mode != MODE_NONE || m->copying.pane != NULL ||
+           mux_play_on(m, m->active) || mux_scroll_on(m, m->active) ||
+           (m->chat && chat_has_keyboard(m->chat)) ||
+           mux_chat_quick_keys((struct mux *)m);
 }
 
 /* A key from the help panel follows the same path as a prefix command.
