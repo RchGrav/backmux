@@ -149,6 +149,8 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
      * scrollback is already open. While the past is shown the pointer is
      * not the program's. */
     bool scrolled = mux_scroll_on(m, p);
+    /* The earlier scrollback handler only saw the previously active pane. */
+    if (changed_focus && scrolled && mux_scroll_mouse(m, b, row, col, release)) return;
     bool lock_wheel = mux_pane_locked(p) && !(b & 4) && !scrolled;
     if (wheel && !lock_wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled) && mux_scroll_wheel(m, p, button == 0)) return;
     if (!scrolled && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 12)) && mux_copy_mouse(m, p, b, row, col, release)) return;

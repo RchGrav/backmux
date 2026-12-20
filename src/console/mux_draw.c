@@ -241,7 +241,6 @@ static void draw_content(struct mux *m, struct pane *p) {
     /* this pane shows its recording, or its scrollback (dry: its screen, since those follow the pane's real size) */
     if (!m->dry && (mux_play_blit(m, p) || mux_scroll_blit(m, p) || mux_copy_blit(m, p))) return;
     if (backmux_screen_snapshot(p->scr, &snap) == 0) {
-        mux_copy_highlight(m, p, &snap);
         comp_blit(m->comp, &snap, p->row, p->col, p->rows, p->cols);
         backmux_snapshot_free(&snap);
     }
@@ -413,7 +412,7 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
 /* Give Rust the visible live panes. Effects have already painted their
  * backgrounds, and the panels and dialogs will cover the result. */
 static size_t logo_panes(struct mux *m, struct bm_logo_pane *panes) {
-    if (!m->fx || mux_sliding(m) || mux_selecting(m)) return 0;
+    if (!m->fx || mux_sliding(m)) return 0;
     size_t count = 0;
     for (int i = 0; i < m->nparts; i++) {
         const struct pane *p = m->part[i].pane;
@@ -442,6 +441,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         struct backmux_snapshot panes_snap = {0};
         if (comp_take_frame(m->comp, &panes_snap) == 0) {
             struct comp_want clean = *want;
+            mux_copy_draw(m);
             draw_gui_chrome(m, &clean);
             draw_bar_line(m, &clean, false);
             if (m->prompt == PROMPT_END) mux_end_draw(m, &clean);
@@ -460,6 +460,7 @@ void mux_finish_frame(struct mux *m, struct comp_want *want) {
         comp_size(m->comp, &rows, &cols);
         bm_watermarks_draw(m->watermarks, comp_frame_cells(m->comp), rows, cols, logos, nlogos, &theme);
     }
+    mux_copy_draw(m);
     bool coming_on = mux_fx_attaching(m);
     if (coming_on) {
         draw_bar_line(m, want, true);

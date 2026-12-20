@@ -189,16 +189,42 @@ static void range_bounds(const struct backmux_snapshot *snap, int r0, int c0, in
     if (*last % snap->cols + 1 < snap->cols && snap->cells[*last].width == 2) (*last)++;
 }
 
-void mux_copy_highlight_range(struct backmux_snapshot *snap, int r0, int c0, int r1, int c1) {
-    if (!snap || !snap->cells || !snap->rows || !snap->cols || (r0 == r1 && c0 == c1)) return;
+/* Highlight the same cells that will be copied. Paint over weather and
+ * artwork without modifying either the frozen page or the simulation. */
+static void draw_range(struct mux *m, const struct pane *p, const struct backmux_snapshot *snap,
+                       int r0, int c0, int r1, int c1) {
+    if (!p || !p->visible || !snap->cells || !snap->rows || !snap->cols || (r0 == r1 && c0 == c1)) return;
     size_t first, last;
     range_bounds(snap, r0, c0, r1, c1, &first, &last);
-    for (size_t i = first; i <= last; i++) snap->cells[i].attrs ^= BACKMUX_ATTR_REVERSE;
+    for (int row = (int)(first / snap->cols); row <= (int)(last / snap->cols) && row < p->rows; row++) {
+        size_t base = (size_t)row * snap->cols;
+        int left = first > base ? (int)(first - base) : 0;
+        int end = last - base < snap->cols ? (int)(last - base + 1) : snap->cols;
+        if (end > p->cols) end = p->cols;
+        if (end <= left) continue;
+        struct backmux_snapshot line = {.rows = 1, .cols = end - left, .cells = snap->cells + base + left};
+        comp_blit(m->comp, &line, p->row + row, p->col + left, 1, end - left);
+        comp_restyle(m->comp, p->row + row, p->col + left, end - left, &ST_SEL);
+    }
 }
 
-void mux_copy_highlight(const struct mux *m, const struct pane *p, struct backmux_snapshot *snap) {
-    if (m->copying.pane != p || (m->copying.row == m->copying.end_row && m->copying.col == m->copying.end_col)) return;
-    mux_copy_highlight_range(snap, m->copying.row, m->copying.col, m->copying.end_row, m->copying.end_col);
+void mux_copy_draw(struct mux *m) {
+    if (m->dry) return;
+    if (m->copying.pane)
+        draw_range(m, m->copying.pane, &m->copying.snap, m->copying.row, m->copying.col,
+                   m->copying.end_row, m->copying.end_col);
+    struct mux_scroll *s = m->scroll;
+    if (!s || !s->sp_sel || !s->drawn || !s->ready) return;
+    uint64_t top = s->spatial_max - s->spatial_up;
+    int r = 0, c = 0;
+    if (s->sp_anchor >= top + s->rows) {
+        r = s->rows - 1;
+        c = s->cols - 1;
+    } else if (s->sp_anchor >= top) {
+        r = (int)(s->sp_anchor - top);
+        c = s->sp_col;
+    }
+    draw_range(m, s->pane, &s->frame, r, c, s->select_row, s->select_col);
 }
 
 static bool copy_snap_range(struct mux_copy_buffer *b, const struct backmux_snapshot *snap,
@@ -243,14 +269,7 @@ void mux_copy_cancel(struct mux *m) {
  * cannot scroll text out from under the selection. */
 bool mux_copy_blit(struct mux *m, const struct pane *p) {
     if (m->copying.pane != p || !m->copying.snap.cells) return false;
-    size_t n = (size_t)m->copying.snap.rows * m->copying.snap.cols;
-    struct backmux_snapshot view = m->copying.snap;
-    view.cells = malloc(n * sizeof(*view.cells));
-    if (!view.cells) return false;
-    memcpy(view.cells, m->copying.snap.cells, n * sizeof(*view.cells));
-    mux_copy_highlight(m, p, &view);
-    comp_blit(m->comp, &view, p->row, p->col, p->rows, p->cols);
-    free(view.cells);
+    comp_blit(m->comp, &m->copying.snap, p->row, p->col, p->rows, p->cols);
     return true;
 }
 

@@ -338,7 +338,6 @@ bool mux_scroll_blit(struct mux *m, const struct pane *p) {
         s->drawn = false;
         if (!mux_scroll_frame(s, s->spatial_max - s->spatial_up, &s->frame)) return false;
         s->live_dirty = true;
-        if (s->sp_sel) mux_scroll_highlight(s);
         s->drawn_spatial_up = s->spatial_up;
         s->drawn = true;
     }

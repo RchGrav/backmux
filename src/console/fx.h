@@ -138,6 +138,11 @@ int fx_ocean_view(struct fx *, const struct backmux_snapshot *, struct backmux_s
 const float *fx_view_depth(struct fx *, int rows, int cols);
 void fx_pan(struct fx *, int dx, int dy);
 const float *fx_storm_depth(const struct fx *f, int rows, int cols);
+/* Restore terminal and pane controls after painting a same-size layer.
+ * The optional border mask has one byte per cell. A hidden cursor has row -1. */
+void fx_restore_pane(const struct backmux_snapshot *live, struct backmux_snapshot *out,
+                     const uint8_t *border, int cursor_row, int cursor_col);
+
 /* Paint over a sky using the original terminal cells as obstacles. Borrow
  * both frames and optional two-sample depths until return. The caller frees out->cells. */
 int fx_draw_layer(struct fx *f, const struct backmux_snapshot *sky, const struct backmux_snapshot *terminal,

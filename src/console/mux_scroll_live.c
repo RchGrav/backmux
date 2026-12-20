@@ -82,16 +82,3 @@ bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapsho
     }
     return true;
 }
-
-void mux_scroll_highlight(struct mux_scroll *s) {
-    uint64_t top = s->spatial_max - s->spatial_up;
-    int r = 0, c = 0;
-    if (s->sp_anchor >= top + s->rows) {
-        r = s->rows - 1;
-        c = s->cols - 1;
-    } else if (s->sp_anchor >= top) {
-        r = (int)(s->sp_anchor - top);
-        c = s->sp_col;
-    }
-    mux_copy_highlight_range(&s->frame, r, c, s->select_row, s->select_col);
-}

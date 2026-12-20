@@ -35,5 +35,4 @@ void mux_scroll_update_live(struct mux_scroll *s);
 
 bool mux_scroll_frame(struct mux_scroll *s, uint64_t top, struct backmux_snapshot *out);
 void mux_copy_spatial(struct mux *m, struct mux_scroll *s);
-void mux_scroll_highlight(struct mux_scroll *s);
 void mux_scroll_begin_drag(struct mux_scroll *s, struct backmux_snapshot *frame, int row, int col);

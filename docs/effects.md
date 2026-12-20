@@ -1,5 +1,25 @@
 # Screen effects
 
+## Pane input, selection and display
+
+A weather effect can read pane contents to simulate collisions. It cannot
+change input routing, selection, clipboard text, scrollback or the pane recording.
+
+- The input handler routes a mouse gesture to the application or to Backmux.
+  A program that requests mouse events handles a plain drag. Alt-drag selects
+  through Backmux. Shift-drag also works when the host terminal forwards it.
+- Backmux freezes the pane cells at the start of a drag and tracks the range
+  in pane coordinates. Scrollback anchors the range to history rows. The
+  clipboard reads those cells on release, including wrapped text.
+- The compositor paints weather on a copy. After each persistent layer it
+  restores borders, the cursor and application reverse video. An application
+  can keep its own selection after release. Starting a Backmux selection
+  in another pane must leave that appearance unchanged.
+- Backmux draws its selection from the source cells over weather and the
+  watermark, before menus and dialogs. Only the selected range gets the
+  copy highlight. A screenshot of the whole terminal includes these layers.
+  A screenshot of the process shows the program screen.
+
 ## Storm controls
 
 Click Effects (FX on a narrow bar) or press Ctrl-Space e.

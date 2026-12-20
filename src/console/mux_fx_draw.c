@@ -226,17 +226,9 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
     }
     /* Keep pane names, controls and split handles legible above the scene. */
     if (world || local) {
-        bool selecting = mux_selecting(m);
         const uint8_t *border = world && m->borders.w == cols && m->borders.h == rows ? m->borders.cell : NULL;
-        if (selecting || border)
-            for (size_t i = 0; i < (size_t)rows * cols; i++)
-                if ((border && border[i]) || (selecting && (live->cells[i].attrs & BACKMUX_ATTR_REVERSE)))
-                    out.cells[i] = live->cells[i];
-        int cy = want->cursor_row - r0, cx = want->cursor_col - c0;
-        if (want->cursor_visible && (unsigned)cy < (unsigned)rows && (unsigned)cx < (unsigned)cols) {
-            size_t i = (size_t)cy * cols + cx;
-            out.cells[i] = live->cells[i];
-        }
+        fx_restore_pane(live, &out, border, want->cursor_visible ? want->cursor_row - r0 : -1,
+                        want->cursor_col - c0);
     }
     if (scoped) comp_blit(m->comp, &out, r0, c0, out.rows, out.cols);
     else comp_begin(m->comp, &out);

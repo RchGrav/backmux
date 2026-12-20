@@ -125,3 +125,16 @@ void fx_repair_wide(struct backmux_snapshot *out) {
         }
     }
 }
+
+void fx_restore_pane(const struct backmux_snapshot *live, struct backmux_snapshot *out,
+                     const uint8_t *border, int cursor_row, int cursor_col) {
+    /* Applications can keep a reverse-video selection between drags.
+     * Its visibility is independent of the mux's own selection. */
+    for (size_t i = 0; i < (size_t)out->rows * out->cols; i++)
+        if ((border && border[i]) || (live->cells[i].attrs & BACKMUX_ATTR_REVERSE))
+            out->cells[i] = live->cells[i];
+    if ((unsigned)cursor_row < out->rows && (unsigned)cursor_col < out->cols) {
+        size_t i = (size_t)cursor_row * out->cols + cursor_col;
+        out->cells[i] = live->cells[i];
+    }
+}

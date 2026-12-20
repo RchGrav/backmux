@@ -431,7 +431,42 @@ static void shared_storm_and_ocean(void) {
     fx_free(sea);
 }
 
+/* A mouse-aware program can keep a selection after button release.
+ * Weather must preserve it even while the mux has no drag of its own. */
+static void submerged_selection(void) {
+    struct backmux_cell cells[W * H];
+    for (int i = 0; i < W * H; i++)
+        cells[i] = (struct backmux_cell){.ch = ' ', .width = 1, .flags = BACKMUX_CELL_BG_DEFAULT | BACKMUX_CELL_FG_DEFAULT};
+    int left = (H - 4) * W + 3, right = left + W / 2;
+    for (int x = 0; x < 8; x++) {
+        cells[left + x].ch = "old text"[x];
+        cells[left + x].attrs = BACKMUX_ATTR_REVERSE;
+        cells[right + x].ch = "new text"[x];
+    }
+    struct backmux_snapshot in = {.rows = H, .cols = W, .cells = cells}, out;
+    struct fx *f = start(FX_STORM);
+    fx_set_level(f, 0);
+    assert(!fx_draw(f, &in, NULL, &out, 0));
+    free(out.cells);
+    for (int tick = 1; tick <= 45; tick++) {
+        assert(!fx_draw(f, &in, NULL, &out, tick * FX_STEP_MS));
+        free(out.cells);
+    }
+    fx_test_fill(f, 56);
+    for (int t = 1; t <= 3; t++) {
+        for (int x = 0; x < 8; x++) cells[right + x].attrs = t == 2 ? BACKMUX_ATTR_REVERSE : 0;
+        assert(!fx_draw(f, &in, NULL, &out, (45 + t) * FX_STEP_MS));
+        fx_restore_pane(&in, &out, NULL, -1, -1);
+        assert(!(out.cells[left - 1].flags & BACKMUX_CELL_BG_DEFAULT));
+        assert(!memcmp(cells + left, out.cells + left, 8 * sizeof(*cells)));
+        if (t == 2) assert(!memcmp(cells + right, out.cells + right, 8 * sizeof(*cells)));
+        free(out.cells);
+    }
+    fx_free(f);
+}
+
 void test_effect_layers(void) {
+    submerged_selection();
     shared_storm_and_ocean();
     rain_on_tree_branches();
     thin_water_on_letters();

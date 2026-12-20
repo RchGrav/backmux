@@ -247,8 +247,13 @@ void comp_put(struct compositor *c, int row, int col, uint32_t cp, const struct 
 /* Preserve the glyphs and their widths when changing the selection. */
 void comp_restyle(struct compositor *c, int row, int col, int width, const struct comp_style *st) {
     if (!c->frame || row < 0 || row >= c->rows) return;
-    for (int x = col; x < col + width && x < c->cols; x++)
-        if (x >= 0) style_cell(&c->frame[(size_t)row * c->cols + x], st);
+    for (int x = col; x < col + width && x < c->cols; x++) {
+        if (x < 0) continue;
+        struct backmux_cell *cell = &c->frame[(size_t)row * c->cols + x];
+        bool concealed = cell->attrs & BACKMUX_ATTR_CONCEAL;
+        style_cell(cell, st);
+        if (concealed) cell->attrs |= BACKMUX_ATTR_CONCEAL;
+    }
 }
 
 /* Keep the glyph at the edge of a full row, including both cells of a
