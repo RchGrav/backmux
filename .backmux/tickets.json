@@ -31,6 +31,14 @@
       "resolved": false,
       "updated_ms": 1797797109820,
       "workpad": false
+    },
+    {
+      "body": "Cancelled per user clarification: BA_CHAT (src/console/mux_bar.c:53-70) shows the user's own chat handle (m->me, initially an auto-generated alias until right-clicked to rename, e.g. 'Rich'), not an agent's name. Keep the user's own handle and right-click rename behavior intact when shown via the Button Manager (BM-41).",
+      "id": 138,
+      "issue": 40,
+      "resolved": false,
+      "updated_ms": 1797797726300,
+      "workpad": false
     }
   ],
   "events": [
@@ -1540,6 +1548,28 @@
       "seq": 137,
       "state": "Todo",
       "time_ms": 1797797679111
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 40,
+      "note": "Cancelled per user clarification: BA_CHAT (src/console/mux_bar.c:53-70) shows the user's own chat handle (m->me, initially an auto-generated alias until right-clicked to rename, e.g. 'Rich'), not an agent's name. Keep the user's own handle and right-click rename behavior intact when shown via the Button Manager (BM-41).",
+      "related": null,
+      "revision": 0,
+      "seq": 138,
+      "state": "Todo",
+      "time_ms": 1797797726300
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 40,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 139,
+      "state": "Cancelled",
+      "time_ms": 1797797726334
     }
   ],
   "format": "backmux.tickets.v1",
@@ -2182,10 +2212,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Cancelled",
       "ticket": true,
       "title": "Label bottom-bar Chat button \"Chat\" instead of user/agent handle (mux_bar.c:53-70)",
-      "updated_ms": 1797797109986
+      "updated_ms": 1797797726334
     },
     {
       "assignee": null,
