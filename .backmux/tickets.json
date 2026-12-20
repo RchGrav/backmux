@@ -415,6 +415,22 @@
       "resolved": false,
       "updated_ms": 1797808956576,
       "workpad": false
+    },
+    {
+      "body": "Merged in Wave 3B (62fd02b7, dev) including Linux glibc RLIMIT_* type-inference fix (72c47638). Verified on Mac Studio (clean-env todo_branch.py, script.run OK) and WSL2 (backmux-app 67/67 + full test_project_history.sh: 164 broker, 81 local, 27 Monty reads).",
+      "id": 311,
+      "issue": 51,
+      "resolved": false,
+      "updated_ms": 1797810898661,
+      "workpad": false
+    },
+    {
+      "body": "Architectural direction from Rich (2026-12-20): Unify local brokers (broker.c) and remote C backmux-shim (and eliminate running a full second backmux mux on remote hosts) into ONE identical, compact Rust headless process holder. SSH bootstraps the holder -> disconnects -> holder reconnects over authenticated two-way Format 6 wss://, spools .th6 locally on the execution host, prunes spooled chunks only once the home hub acks durable receipt, and gives remote agents full parity (MCP, A2A, Vault) minus the TUI mux.",
+      "id": 313,
+      "issue": 30,
+      "resolved": false,
+      "updated_ms": 1797810898713,
+      "workpad": false
     }
   ],
   "events": [
@@ -3794,6 +3810,116 @@
       "seq": 307,
       "state": "verified",
       "time_ms": 1797808956689
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 9,
+      "note": "--note Merged in Wave 3B (62fd02b7, dev). Benchmarked 5 workloads across Mac Studio and WSL2; exact byte parity and 5/5 HTML stored export parity PASS. Report: docs/terminal-history-compression-20261220.md. Recommendation for BM-30: keep Zstd L3 default for sealed .th6 archives & WAN two-way streams (5.15x-14.05x, <3.2ms Linux / <0.8ms Mac), STORED for live .tail sidecars and <256B packets.",
+      "related": null,
+      "revision": 1,
+      "seq": 308,
+      "state": "closed",
+      "time_ms": 1797810898570
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 10,
+      "note": "--note Merged in Wave 3B (62fd02b7, dev). Added todo.replay API + render_target_at (simultaneous agents, restarts, missing media, preceding-frame seek), Web UI ?at_ms= seek with [Replay @ time], and Todo TUI Activity -> [Replay @ time]. Verified on Mac Studio and WSL2 (backmux-app + backmux lib tests + todo_ui_e2e.py).",
+      "related": null,
+      "revision": 1,
+      "seq": 309,
+      "state": "closed",
+      "time_ms": 1797810898606
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 16,
+      "note": "--note Merged in Wave 3B (62fd02b7, dev). Added Rust ProposalNotifier, dynamic Proposals ●N bar badge when >0 & Todo hidden, [i] Ask a question & [R] Reject in Todo Review, and Web UI header badge + sessionStorage-deduped clickable toast. Verified on Mac Studio (120x40 & 80x24 isolated screenshots) and WSL2.",
+      "related": null,
+      "revision": 1,
+      "seq": 310,
+      "state": "closed",
+      "time_ms": 1797810898641
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 51,
+      "note": "Merged in Wave 3B (62fd02b7, dev) including Linux glibc RLIMIT_* type-inference fix (72c47638). Verified on Mac Studio (clean-env todo_branch.py, script.run OK) and WSL2 (backmux-app 67/67 + full test_project_history.sh: 164 broker, 81 local, 27 Monty reads).",
+      "related": null,
+      "revision": 0,
+      "seq": 311,
+      "state": "Human Review",
+      "time_ms": 1797810898661
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 51,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 312,
+      "state": "Done",
+      "time_ms": 1797810898688
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 30,
+      "note": "Architectural direction from Rich (2026-12-20): Unify local brokers (broker.c) and remote C backmux-shim (and eliminate running a full second backmux mux on remote hosts) into ONE identical, compact Rust headless process holder. SSH bootstraps the holder -> disconnects -> holder reconnects over authenticated two-way Format 6 wss://, spools .th6 locally on the execution host, prunes spooled chunks only once the home hub acks durable receipt, and gives remote agents full parity (MCP, A2A, Vault) minus the TUI mux.",
+      "related": null,
+      "revision": 0,
+      "seq": 313,
+      "state": "Backlog",
+      "time_ms": 1797810898713
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 54,
+      "note": "Polish friction surfaced during Maiden Voyage Waves 1-3B:\n1. Allow backmux todo state <id> <State> to work seamlessly on manual issues (no \"Use backmux issue\" rejection; route/enroll cleanly while preserving revision & user checks).\n2. Document --limit <1..50> in src/cli/help/commands/todo.txt (and keep help consistent with CLI parser).\n3. Normalize closed vs Done display wording across todo/issue list & status output.\n4. Mark read-only todo.replay with \"monty\": true in crates/backmux/src/api/actions.json so Monty scripts can query replay timestamps directly.",
+      "related": null,
+      "revision": 0,
+      "seq": 314,
+      "state": "Todo",
+      "time_ms": 1797810898738
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 55,
+      "note": "Bug report from Rich (2026-12-20) in crates/libth/web/:\n1. Missing 2D drag-pan / recenter when zoomed in or pushed off-screen: controls.js:179-212 (thLens) has no pointer-drag pan (x, y); lcd.js:322 maps interior drags (!edge) only to vertical stand height; monitor.js:268-283 only swivels yaw/tilt on bezel drags (frame center drag does nothing); check history.js:233-253. Add smooth 2D drag-pan + recenter/reset control when zoomed or off-screen without breaking bezel/edge controls.\n2. Fuzzy bitmap magnification on zoom: player.js:101-103 passes ratio = window.devicePixelRatio || 1 without multiplying by lens.scale (2**zoom), and thLens never triggers redraw at zoomed backing resolution (controls.js:3-35). Re-rasterize vector font at ratio * Math.max(1, lens.scale) clamped <= 4096px backing dimension on zoom settle/update so zoomed text stays crisp.\nConstraints: Read crates/libth/AGENTS.md first. player.js is 500/500 lines — split cleanly by responsibility so EVERY libth file stays <= 500 lines. Commit on crates/libth main (never detached HEAD), push to origin/main before bumping submodule pointer, and pass cargo test, clippy --all-targets -- -D warnings, and wasm32-unknown-unknown.",
+      "related": null,
+      "revision": 0,
+      "seq": 315,
+      "state": "Todo",
+      "time_ms": 1797810898764
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 52,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 316,
+      "state": "Todo",
+      "time_ms": 1797810898785
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 53,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 317,
+      "state": "Todo",
+      "time_ms": 1797810898804
     }
   ],
   "format": "backmux.tickets.v1",
@@ -3928,10 +4054,10 @@
       "labels": [],
       "priority": "high",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Measure uncompressed Format 6 recording and two-way transport before unifying the shim for the web interface",
-      "updated_ms": 1797808956624
+      "updated_ms": 1797810898570
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -3943,10 +4069,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Open the matching recording at a Todo activity timestamp",
-      "updated_ms": 1797808956661
+      "updated_ms": 1797810898606
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -4033,10 +4159,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Notify users when a project proposal is ready for review",
-      "updated_ms": 1797808956689
+      "updated_ms": 1797810898641
     },
     {
       "assignee": null,
@@ -4256,7 +4382,7 @@
       "state": "Backlog",
       "ticket": true,
       "title": "Phase 5: Unify local broker & remote shim into Rust holder w/ Format 6 WSS transport",
-      "updated_ms": 1797782484905
+      "updated_ms": 1797810898713
     },
     {
       "assignee": null,
@@ -4656,10 +4782,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Fix Monty script worker setrlimit(RLIMIT_AS) EINVAL on macOS and surface script failures in todo skills",
-      "updated_ms": 1797808956596
+      "updated_ms": 1797810898688
     },
     {
       "assignee": null,
@@ -4676,10 +4802,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Backlog",
+      "state": "Todo",
       "ticket": true,
       "title": "Add operator.txt discovery for Monty script.run and design baked-in reusable recipes",
-      "updated_ms": 1797808062821
+      "updated_ms": 1797810898785
     },
     {
       "assignee": null,
@@ -4691,10 +4817,51 @@
       "labels": [],
       "priority": "low",
       "revision": 0,
-      "state": "Backlog",
+      "state": "Todo",
       "ticket": true,
       "title": "macOS test_project_history.sh remaining portability gaps (process.ports ENOTSUP, todo_reconnect 1023B PATH, reload/handoff timing)",
-      "updated_ms": 1797808946834
+      "updated_ms": 1797810898804
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Polish friction surfaced during Maiden Voyage Waves 1-3B:\n1. Allow backmux todo state <id> <State> to work seamlessly on manual issues (no \"Use backmux issue\" rejection; route/enroll cleanly while preserving revision & user checks).\n2. Document --limit <1..50> in src/cli/help/commands/todo.txt (and keep help consistent with CLI parser).\n3. Normalize closed vs Done display wording across todo/issue list & status output.\n4. Mark read-only todo.replay with \"monty\": true in crates/backmux/src/api/actions.json so Monty scripts can query replay timestamps directly.",
+      "duplicate_of": null,
+      "id": 54,
+      "labels": [
+        "cli",
+        "monty",
+        "todo",
+        "ux"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Todo/Issue CLI unity, --limit docs, closed/Done normalization, and todo.replay Monty flag",
+      "updated_ms": 1797810898738
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Bug report from Rich (2026-12-20) in crates/libth/web/:\n1. Missing 2D drag-pan / recenter when zoomed in or pushed off-screen: controls.js:179-212 (thLens) has no pointer-drag pan (x, y); lcd.js:322 maps interior drags (!edge) only to vertical stand height; monitor.js:268-283 only swivels yaw/tilt on bezel drags (frame center drag does nothing); check history.js:233-253. Add smooth 2D drag-pan + recenter/reset control when zoomed or off-screen without breaking bezel/edge controls.\n2. Fuzzy bitmap magnification on zoom: player.js:101-103 passes ratio = window.devicePixelRatio || 1 without multiplying by lens.scale (2**zoom), and thLens never triggers redraw at zoomed backing resolution (controls.js:3-35). Re-rasterize vector font at ratio * Math.max(1, lens.scale) clamped <= 4096px backing dimension on zoom settle/update so zoomed text stays crisp.\nConstraints: Read crates/libth/AGENTS.md first. player.js is 500/500 lines — split cleanly by responsibility so EVERY libth file stays <= 500 lines. Commit on crates/libth main (never detached HEAD), push to origin/main before bumping submodule pointer, and pass cargo test, clippy --all-targets -- -D warnings, and wasm32-unknown-unknown.",
+      "duplicate_of": null,
+      "id": 55,
+      "labels": [
+        "libth",
+        "player",
+        "ui",
+        "web",
+        "zoom"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Browser recording player: 2D drag-pan/recenter and crisp vector-font zoom",
+      "updated_ms": 1797810898764
     }
   ],
   "relations": [
