@@ -1669,6 +1669,61 @@
       "seq": 148,
       "state": "Backlog",
       "time_ms": 1797798278695
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 21,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 149,
+      "state": "In Progress",
+      "time_ms": 1797798295923
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "Observed live across WSL <-> Mac Studio link (2026-12-20):\nMessages sent locally to `:user` (`Rich`) on WSL were already read in WSL's open Chat window, yet the Mac Studio (sharing the same chat name `Rich`) showed `Rich ●3` unread and duplicated messages across systems.\n\nVerified root causes:\n1. **Unscoped cross-machine `:user` / chat log relay causes phantom unread counts (`Rich ●3`):**\n   - `read_inbox()` (`src/console/mux_chat.c:270-279`) writes every local `:user` (`Rich`) inbox message into `<store>/chat/Rich.log` via `backmux_chat_log_inbox()` (line 274).\n   - `linked_chat_collect()` (`src/runtime/linked_chat.c:126-148`) unconditionally streams every `<store>/chat/*.log` entry across the link into `<store>/links/chat-<PEER_ID>.log` with no machine targeting and no cross-machine seen/read synchronization.\n   - On the peer machine, `look_history()` (`src/console/mux_chat.c:250-255`) -> `replay_history(..., live=true)` (`src/console/mux_chat.c:223-235`) treats every streamed inbound line (`live && !l->mine && !l->past`) as a brand-new unread message via `chat_inbound()`, inflating the peer bar badge (e.g. `Rich ●3`).\n2. **Double-insertion duplication in `gather_history()` / `replay_log()` (`src/console/mux_chat.c:205-211, 238-255`):**\n   - While Chat is initially closed (`m->chat_loaded == false`), `mux_chat_look()` (`mux_chat.c:352-360`) calls `look_history()` (`g.past = false`), initializes `*seen` to initial file size `S0`, reads newly arrived linked lines `S0..S3`, advances `*seen` to `S3`, and inserts them via `chat_inbound()`.\n   - When the user later opens Chat (`mux_chat_key_pressed()` -> `replay_log()` at `mux_chat.c:238-246, 389`), `gather_history()` runs with `g.past = true` and reads `0 .. *seen` (`0 .. S3` instead of `0 .. S0`) at line 210.\n   - Because `chat_replay()` (`src/console/chat.c:478-485`) performs no deduplication, bytes `S0..S3` are inserted a **second time**, duplicating every live message that arrived before Chat was opened.\n\nExpected behavior:\n- Local `:user` / `<chat-name>` messages target the specific machine where they were sent (supporting explicit `:user@<machine>` / `<chat-name>@<machine>` when targeting a linked machine) rather than echoing as unread notifications on every linked system that shares the same user handle.\n- Separate the initial startup replay boundary (`start_off = S0`) from the live read cursor (`seen = S3`) and/or deduplicate replayed lines so no message is ever inserted twice or miscounted across linked systems.\n- Keep `src/console/mux.c` untouched (`597/600` lines hard ceiling).\n\nAcceptance criteria:\n- Sending 3 replies to `:user` on machine A (read there) does NOT increment the unread badge on linked machine B even when both machines share the same chat name.\n- Explicit `:user@<machine>` / `<chat-name>@<machine>` delivers directly to the targeted linked machine's chat.\n- Test covers live linked lines arriving before Chat is first opened: opening Chat renders each message exactly once (no `S0..S3` double insertion).",
+      "related": null,
+      "revision": 0,
+      "seq": 150,
+      "state": "Todo",
+      "time_ms": 1797798436411
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "chat, compositor, links, messaging, remote",
+      "related": null,
+      "revision": 0,
+      "seq": 151,
+      "state": "Todo",
+      "time_ms": 1797798436422
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "",
+      "related": 42,
+      "revision": 0,
+      "seq": 152,
+      "state": "Todo",
+      "time_ms": 1797798436453
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 49,
+      "note": "",
+      "related": 43,
+      "revision": 0,
+      "seq": 153,
+      "state": "Todo",
+      "time_ms": 1797798436474
     }
   ],
   "format": "backmux.tickets.v1",
@@ -1983,10 +2038,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "In Progress",
       "ticket": true,
       "title": "Sync todo.txt purpose line with index.txt (fails test_help.sh:196)",
-      "updated_ms": 1797765097713
+      "updated_ms": 1797798295923
     },
     {
       "assignee": null,
@@ -2476,6 +2531,27 @@
       "ticket": true,
       "title": "Phase 10: Add Vault-backed Discord & Telegram messaging bridge so agents can reach :user and receive replies away from the desk",
       "updated_ms": 1797798278695
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Observed live across WSL <-> Mac Studio link (2026-12-20):\nMessages sent locally to `:user` (`Rich`) on WSL were already read in WSL's open Chat window, yet the Mac Studio (sharing the same chat name `Rich`) showed `Rich ●3` unread and duplicated messages across systems.\n\nVerified root causes:\n1. **Unscoped cross-machine `:user` / chat log relay causes phantom unread counts (`Rich ●3`):**\n   - `read_inbox()` (`src/console/mux_chat.c:270-279`) writes every local `:user` (`Rich`) inbox message into `<store>/chat/Rich.log` via `backmux_chat_log_inbox()` (line 274).\n   - `linked_chat_collect()` (`src/runtime/linked_chat.c:126-148`) unconditionally streams every `<store>/chat/*.log` entry across the link into `<store>/links/chat-<PEER_ID>.log` with no machine targeting and no cross-machine seen/read synchronization.\n   - On the peer machine, `look_history()` (`src/console/mux_chat.c:250-255`) -> `replay_history(..., live=true)` (`src/console/mux_chat.c:223-235`) treats every streamed inbound line (`live && !l->mine && !l->past`) as a brand-new unread message via `chat_inbound()`, inflating the peer bar badge (e.g. `Rich ●3`).\n2. **Double-insertion duplication in `gather_history()` / `replay_log()` (`src/console/mux_chat.c:205-211, 238-255`):**\n   - While Chat is initially closed (`m->chat_loaded == false`), `mux_chat_look()` (`mux_chat.c:352-360`) calls `look_history()` (`g.past = false`), initializes `*seen` to initial file size `S0`, reads newly arrived linked lines `S0..S3`, advances `*seen` to `S3`, and inserts them via `chat_inbound()`.\n   - When the user later opens Chat (`mux_chat_key_pressed()` -> `replay_log()` at `mux_chat.c:238-246, 389`), `gather_history()` runs with `g.past = true` and reads `0 .. *seen` (`0 .. S3` instead of `0 .. S0`) at line 210.\n   - Because `chat_replay()` (`src/console/chat.c:478-485`) performs no deduplication, bytes `S0..S3` are inserted a **second time**, duplicating every live message that arrived before Chat was opened.\n\nExpected behavior:\n- Local `:user` / `<chat-name>` messages target the specific machine where they were sent (supporting explicit `:user@<machine>` / `<chat-name>@<machine>` when targeting a linked machine) rather than echoing as unread notifications on every linked system that shares the same user handle.\n- Separate the initial startup replay boundary (`start_off = S0`) from the live read cursor (`seen = S3`) and/or deduplicate replayed lines so no message is ever inserted twice or miscounted across linked systems.\n- Keep `src/console/mux.c` untouched (`597/600` lines hard ceiling).\n\nAcceptance criteria:\n- Sending 3 replies to `:user` on machine A (read there) does NOT increment the unread badge on linked machine B even when both machines share the same chat name.\n- Explicit `:user@<machine>` / `<chat-name>@<machine>` delivers directly to the targeted linked machine's chat.\n- Test covers live linked lines arriving before Chat is first opened: opening Chat renders each message exactly once (no `S0..S3` double insertion).",
+      "duplicate_of": null,
+      "id": 49,
+      "labels": [
+        "chat",
+        "compositor",
+        "links",
+        "messaging",
+        "remote"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Target :user chat messages to the specific machine and fix linked-chat unread relay & replay_log message duplication (mux_chat.c:205-255, linked_chat.c)",
+      "updated_ms": 1797798436474
     }
   ],
   "relations": [
@@ -2520,8 +2596,16 @@
       43
     ],
     [
+      42,
+      49
+    ],
+    [
       43,
       48
+    ],
+    [
+      43,
+      49
     ],
     [
       44,
