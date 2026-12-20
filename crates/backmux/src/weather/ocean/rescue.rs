@@ -311,7 +311,7 @@ impl Rescue {
                 self.home = 1;
                 self.pursuit = None;
             }
-            if age % 18 == 0 {
+            if age.is_multiple_of(18) {
                 p.spawn_bubble(ix as f32, sy + 3.);
             }
         }

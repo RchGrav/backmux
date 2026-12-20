@@ -145,7 +145,7 @@ impl Pool {
             let period = 112 + n % 111;
             let time = self.tick.wrapping_add(n >> 8);
             let phase = ((time % period) as f32 / 32.).min(1.);
-            let dir = if (time / period) % 2 == 0 { 1 } else { -1 };
+            let dir = if (time / period).is_multiple_of(2) { 1 } else { -1 };
             let center = home + span / 2;
             let x = center as i32 + dir * (16. * phase - 8.).round() as i32;
             let y = floor - 2 - (32. * phase * (1. - phase)).round() as i32;

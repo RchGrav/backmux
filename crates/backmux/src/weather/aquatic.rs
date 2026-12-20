@@ -202,8 +202,13 @@ impl Pool {
             // passed. Update only the few fish, never scan the entire pool.
             if !self.draining && f.cooldown < 16 && self.surface.len() == w {
                 let mut best = 0.18;
-                for x in ix.saturating_sub(18)..(ix + 19).min(w) {
-                    let wave = self.surface[x];
+                for (x, &wave) in self
+                    .surface
+                    .iter()
+                    .enumerate()
+                    .take((ix + 19).min(w))
+                    .skip(ix.saturating_sub(18))
+                {
                     let activity = wave.flow.abs() / (1. + 0.07 * ix.abs_diff(x) as f32);
                     if wave.col_depth > 10. && activity > best {
                         best = activity;

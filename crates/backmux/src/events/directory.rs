@@ -89,6 +89,12 @@ mod imp {
         }
     }
 
+    impl Default for DirWatcher {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
     impl Drop for DirWatcher {
         fn drop(&mut self) {
             if self.fd >= 0 {
@@ -218,6 +224,12 @@ mod imp {
                 }
             }
             fired
+        }
+    }
+
+    impl Default for DirWatcher {
+        fn default() -> Self {
+            Self::new()
         }
     }
 

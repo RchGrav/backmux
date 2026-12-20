@@ -162,8 +162,13 @@ impl ChangesInbox {
             format!("   {:<path_width$}  Added   Removed   Status", "File"),
         )]);
 
-        for idx in self.scroll..(self.scroll + vp).min(ag.files.len()) {
-            let f = &ag.files[idx];
+        for (idx, f) in ag
+            .files
+            .iter()
+            .enumerate()
+            .take((self.scroll + vp).min(ag.files.len()))
+            .skip(self.scroll)
+        {
             let sel = idx == self.selected;
             let base = if sel { CellRole::Selected } else { CellRole::Normal };
             let status = if !f.has_counts() && f.previous_path.is_none() {

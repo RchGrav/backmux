@@ -25,7 +25,6 @@ impl Artwork {
         let options = usvg::roxmltree::ParsingOptions {
             allow_dtd: true,
             nodes_limit: 20_000,
-            ..Default::default()
         };
         let doc = usvg::roxmltree::Document::parse_with_options(svg, options).ok()?;
         if let Some(grid) = halftone::Grid::parse(&doc) {

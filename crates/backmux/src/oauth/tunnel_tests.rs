@@ -67,27 +67,37 @@ fn idle_tunnel_accept_thread_does_not_poll() {
     let target_comm = format!("bm-oauth-{}", tunnel.port());
 
     let find_tid_and_vcs = || -> Option<(String, u64, char)> {
-        for entry in std::fs::read_dir("/proc/self/task").ok()? {
-            let tid = entry.ok()?.file_name().to_string_lossy().into_owned();
-            let comm = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm")).ok()?;
+        let entries = std::fs::read_dir("/proc/self/task").ok()?;
+        for entry in entries {
+            let Ok(entry) = entry else { continue; };
+            let tid = entry.file_name().to_string_lossy().into_owned();
+            let Ok(comm) = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm")) else {
+                continue;
+            };
             if comm.trim() != target_comm {
                 continue;
             }
-            let stat = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")).ok()?;
-            let state = stat
+            let Ok(stat) = std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")) else {
+                continue;
+            };
+            let Some(state) = stat
                 .rsplit(')')
-                .next()?
-                .split_whitespace()
-                .next()?
-                .chars()
-                .next()?;
-            let status = std::fs::read_to_string(format!("/proc/self/task/{tid}/status")).ok()?;
-            let vcs = status
+                .next()
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(|s| s.chars().next())
+            else {
+                continue;
+            };
+            let Ok(status) = std::fs::read_to_string(format!("/proc/self/task/{tid}/status")) else {
+                continue;
+            };
+            let Some(vcs) = status
                 .lines()
-                .find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"))?
-                .trim()
-                .parse::<u64>()
-                .ok()?;
+                .find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"))
+                .and_then(|s| s.trim().parse::<u64>().ok())
+            else {
+                continue;
+            };
             return Some((tid, vcs, state));
         }
         None

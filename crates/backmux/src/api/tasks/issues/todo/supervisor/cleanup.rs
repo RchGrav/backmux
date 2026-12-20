@@ -1,6 +1,7 @@
 //! Remove registered workspaces after a terminal transition.
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(in super::super) fn lifecycle(
     cfg: &Config,
     root: &Path,

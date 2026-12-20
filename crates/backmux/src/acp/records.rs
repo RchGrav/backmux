@@ -285,6 +285,7 @@ fn linux_pid_matches(pid: i32, rec: &Value) -> bool {
 /// True when `rec`'s `pid` still matches its recorded `boot_id`, `pid_ns`, and
 /// `proc_starttime_ticks` (and is not a zombie) so reused PIDs never read as live.
 pub(crate) fn record_pid_matches_identity(rec: &Value) -> bool {
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     let Some(pid) = rec["pid"]
         .as_i64()
         .filter(|&p| p > 1 && p <= i64::from(i32::MAX))

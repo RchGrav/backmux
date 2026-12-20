@@ -171,6 +171,7 @@ fn read_linux_machine_id() -> Result<String, VaultError> {
 }
 
 /// Parses `MachineGuid` from Windows `reg.exe query` output.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn parse_reg_machine_guid(stdout: &str) -> Option<String> {
     for line in stdout.lines() {
         let mut parts = line.split_whitespace();

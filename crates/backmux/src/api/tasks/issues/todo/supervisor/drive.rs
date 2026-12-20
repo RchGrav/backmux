@@ -71,6 +71,7 @@ impl Drop for Worker {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn work(
     c: &Context,
     cfg: &Config,

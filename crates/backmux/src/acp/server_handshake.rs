@@ -415,7 +415,7 @@ mod login_tests {
     fn exchange(init: Value, response: Value, ok: bool) -> Vec<Value> {
         let dir = tempfile::tempdir().unwrap();
         let masker = Arc::new(SecretMasker::from_pairs([("key", "private-value")]).unwrap());
-        let mut log = EventLog::open_latest_segment(&dir.path().join("login.acp"), masker.clone()).unwrap();
+        let mut log = EventLog::open_latest_segment(dir.path().join("login.acp"), masker.clone()).unwrap();
         let input = format!(
             "{}\n{}\n{}\n",
             json!({"jsonrpc":"2.0","id":1,"result":init}),
