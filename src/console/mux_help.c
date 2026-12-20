@@ -91,19 +91,39 @@ static struct help_column measure_column(const struct help_line *l, int n) {
     return (struct help_column){keys + 1, width > headings ? width : headings, height};
 }
 
+enum key_page { PREFIX_KEYS, WINDOW_KEYS, ZONE_KEYS, PLAY_KEYS, SCROLL_KEYS };
+
+static enum key_page help_page(struct mux *m) {
+    int panel = mux_panel_is_open(m, m->pn.keys) ? m->pn.keys : PANEL_NONE;
+    if (panel == PANEL_WINDOWS) return WINDOW_KEYS;
+    if (panel == PANEL_ZONES) return ZONE_KEYS;
+    if (mux_play_on(m, m->active)) return PLAY_KEYS;
+    if (mux_scroll_on(m, m->active)) return SCROLL_KEYS;
+    return PREFIX_KEYS;
+}
+
+/* The displayed page owns the key. Never pass a missed shortcut to the pane. */
+bool mux_help_key(struct mux *m, const unsigned char *k, size_t n) {
+    switch (help_page(m)) {
+    case PREFIX_KEYS: return false;
+    case WINDOW_KEYS:
+    case ZONE_KEYS: (void)mux_panel_key(m, k, n); break;
+    case PLAY_KEYS:
+        if (n != 1 || *k != 'h') (void)mux_play_key(m, k, n);
+        break;
+    case SCROLL_KEYS: (void)mux_scroll_key(m, k, n); break;
+    }
+    return true;
+}
+
 void mux_draw_help(struct mux *m) {
     char pk[16], dk[16];
     mux_key_label(m->prefix, pk);
     mux_key_label(m->detach_key, dk);
-    /* the keys of what has the keyboard: a map panel, playback or the
-     * scrollback, else the prefix keys */
-    int panel = mux_panel_is_open(m, m->pn.keys) ? m->pn.keys : PANEL_NONE;
-    const char *page = panel == PANEL_WINDOWS            ? "keys/windows"
-                       : panel == PANEL_ZONES            ? "keys/terminal"
-                       : mux_play_on(m, m->active)       ? "keys/playback"
-                       : mux_scroll_on(m, m->active)     ? "keys/scrollback"
-                                                         : "keys/prefix";
-    bool pane_keys = strcmp(page, "keys/prefix") != 0;
+    static const char *const pages[] = {"keys/prefix", "keys/windows", "keys/terminal", "keys/playback", "keys/scrollback"};
+    enum key_page which = help_page(m);
+    const char *page = pages[which];
+    bool pane_keys = which != PREFIX_KEYS;
     int n = load_keys(page, pk, dk);
     const struct help_line *l = g_keys;
     if (n == 0) return;
@@ -141,7 +161,7 @@ void mux_draw_help(struct mux *m) {
         if (left.key_width > left.width / 2) left.key_width = left.width / 2;
     }
     int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, top = y + 1 + pad, last = y + h - 2 - pad;
-    mux_draw_frame(m, y, x, h, w, title, "any key or click closes");
+    mux_draw_frame(m, y, x, h, w, title, "Press a shortcut   ? or Esc closes");
     draw_help_lines(m, l, split, top, x + 2, left.width, left.key_width, last);
     if (split < n) draw_help_lines(m, l + split, n - split, top, x + left.width + 4, right.width, right.key_width, last);
 }

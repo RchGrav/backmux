@@ -4,10 +4,12 @@ commands instead. Its tasks: backmux help.
 [person]
 Keyboard shortcuts in an attached terminal
 
-Press Ctrl-Space, release it, then the key: Ctrl-Space ] means that, and
-Ctrl-x means hold both. Ctrl-Space twice sends one Ctrl-Space to the
-program. --detach-keys changes the prefix and the detach key (]).
-Ctrl-Space ? shows the keys after the prefix. Press h in playback or
-? in scrollback to see controls for that view.
+Press Ctrl-Space, then a shortcut. You can hold Ctrl for the second key.
+Some terminals send Enter for Ctrl-M or Ctrl-J and Esc for Ctrl-[.
+In those terminals, release Ctrl for m and [.
+Press Ctrl-Space twice to send it to the program. Use --detach-keys to
+change the prefix and the detach key (]).
+Ctrl-Space ? opens help. Press a shortcut there, or ? or Esc to close.
+Press h in playback or ? in scrollback for that view's shortcuts.
 
 AFTER THE PREFIX

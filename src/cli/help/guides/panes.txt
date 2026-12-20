@@ -5,7 +5,7 @@ The whole page: backmux help --full panes
 backmux help panes - the window, panes, subquads and zones
 
 TRY TWO SHELLS
-Run backmux shell. Press Ctrl-Space, release both keys, then press Enter
+Run backmux shell. Press Ctrl-Space, then Enter
 for a second shell. Use the same prefix before each shortcut below.
 
   Ctrl-Space n   Type practice and press Enter. Run echo hello.

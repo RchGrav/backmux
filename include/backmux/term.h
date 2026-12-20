@@ -53,6 +53,9 @@ typedef size_t (*backmux_term_pump_filter)(void *ctx, const char *in, size_t n, 
 ssize_t backmux_term_pump_master_filtered(int master, char *buf, size_t n,
                                        backmux_term_pump_filter filter, void *ctx);
 
+/* Decode a Ctrl shortcut byte or terminal key report. Return -1 for other input. */
+int backmux_term_ctrl_key(const unsigned char *s, size_t n);
+
 /* Detach-key state machine (Ctrl-Space ] by default). The prefix is buffered
  * without a timeout. Completing the sequence reports *completed = 1 and
  * consumes it; repeating the prefix sends one prefix byte to the program.

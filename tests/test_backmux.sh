@@ -7046,6 +7046,8 @@ run_test "chat lists running agent harnesses only; --agent remembers one; Assist
 run_test "Show foreground programs in the Window Panel and keep pane names stable" test_name_bar_and_foreground_program
 run_test "the bar's counters open the Record Manager: open a log in a pane, relaunch as a pane" test_bar_counters_launch
 run_test "the prefix: twice is one, others cancel, ? shows the keys" test_lead_key_commands_and_cancel
+run_test "Help shortcuts run the displayed command and preserve pane focus on dismissal" test_modal_shortcuts
+run_test "Direct attach accepts held Ctrl after the prefix and passes ordinary Ctrl keys through" test_attach_ctrl_shortcuts
 run_test "chat: its x closes it, its title bar drags it" test_chat_close_and_drag
 run_test "backmux shell is a process: no chat, messages behind the header, never headless" test_shell_is_a_call
 run_test "settings: working, program, args, name; recall, delete, purge all" test_settings_recall_delete_purge_all

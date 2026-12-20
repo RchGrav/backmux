@@ -19,7 +19,7 @@ TERMINAL PROCESS CONTROLS
   Ctrl-Space [     open the Record Manager to attach a process as a pane
   Ctrl-Space x     exit; every pane detaches and its process keeps running
 
-Ctrl-Space is a prefix: press and release it, then press the next key.
+Press Ctrl-Space, then the shortcut. You can keep Ctrl down for most keys.
 The prefix has no timeout. Press it twice to send one Ctrl-Space to the
 program. An unrecognized prefix command is discarded.
 

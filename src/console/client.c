@@ -68,8 +68,30 @@ static size_t scrollback_key(const struct backmux_client *c, const unsigned char
     if (!c->on_command || !c->keys || !c->keys->ncommands) return 0;
     bool lead = c->keys->nkeys == 2 && c->keys->pending_len == 1;
     if (!lead && n >= 6 && memcmp(b, "\x1b[5;2~", 6) == 0) return 6;
+    if (lead && n >= 6 && !memcmp(b, "\033[5;5~", 6)) return 6;
     if (lead && n >= 4 && memcmp(b, "\x1b[5~", 4) == 0) return 4;
     return 0;
+}
+
+/* Plain attach reads the prefix before handing a shortcut to the mux.
+ * A bare Ctrl key belongs to the program outside a command sequence. */
+static size_t attach_shortcut(const struct backmux_term_detach *keys, const unsigned char *s, size_t n,
+                              unsigned char *key) {
+    *key = *s;
+    if (!keys->ncommands || keys->nkeys != 2 || keys->esc_pass) return 1;
+    bool lead = keys->pending_len == 1;
+    if (*s == keys->keys[0] || (lead && *s == keys->keys[1])) return 1;
+    size_t len = 1;
+    if (*s == 27 && n >= 2 && s[1] == '[') {
+        len = 2;
+        while (len < n && len < 12 && s[len] < 0x40) len++;
+        if (len >= n) return 1;
+        len++;
+    } else if (!lead) return 1;
+    int ctrl = backmux_term_ctrl_key(s, len);
+    if (ctrl < 0 || (!lead && (ctrl != 0 || keys->keys[0] != 0))) return 1;
+    *key = (unsigned char)ctrl;
+    return len;
 }
 
 enum backmux_client_end backmux_client_run(const struct backmux_client *c) {
@@ -221,7 +243,10 @@ enum backmux_client_end backmux_client_run(const struct backmux_client *c) {
                         i += (ssize_t)hot - 1;
                         continue;
                     }
-                    if (backmux_term_detach_feed(c->keys, buf[i], key_sink, &ks, &completed) != 0) {
+                    unsigned char key;
+                    size_t used = attach_shortcut(c->keys, buf + i, (size_t)(n - i), &key);
+                    i += (ssize_t)used - 1;
+                    if (backmux_term_detach_feed(c->keys, key, key_sink, &ks, &completed) != 0) {
                         end = BACKMUX_CLIENT_ERROR;
                         stop = true;
                     } else if (completed == 1) {

@@ -1,5 +1,5 @@
 Terminal keyboard shortcuts
-In an attached terminal, press Ctrl-Space, release it, then press ? for help.
+Press Ctrl-Space then ? for help. Press a shortcut there or ? to close.
   backmux help prefix          Keys after Ctrl-Space
   backmux help scrollback      Select and copy text
   backmux help playback        Play and search a recording

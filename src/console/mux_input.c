@@ -15,8 +15,8 @@ static const struct bar_hit *bar_item_at(const struct mux *m, int row, int col) 
 
 /* A pointer report while keyboard help is shown, or while the press that
  * closed help or the Record Manager (mux_manager_mouse) is still held.
- * True when the report was used here. A press closes help, as any key
- * does, and goes no further: it selects no pane, starts no copy or drag,
+ * True when the report was used here. A press closes help,
+ * selects no pane, starts no copy or drag,
  * and is not the program's. The rest of that click is dropped too, so no
  * program gets a release without its press. A press on a bar item is left
  * to the item, which closes help itself. */
@@ -218,6 +218,45 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
     return 2; /* Alt and a key */
 }
 
+/* A key from the help panel follows the same path as a prefix command.
+ * An explicit prefix still selects global shortcuts over a mode's help. */
+static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
+    if (n == 3 && s[0] == 27 && s[1] == '[' && (s[2] == 'I' || s[2] == 'O')) return 0;
+    flush_keys(m);
+    bool lead = m->lead;
+    m->lead = false;
+    m->dirty = true;
+    int key = n == 1 ? *s : -1;
+    if (key != m->prefix && key != m->detach_key) {
+        int ctrl = backmux_term_ctrl_key(s, n);
+        if (ctrl >= 0) key = ctrl;
+    }
+    if (m->help) {
+        m->help = false;
+        if (key == '?' || key == 27) return 0;
+        if (!lead && mux_help_key(m, s, n)) return 0;
+    }
+    if (key >= 0) return mux_command(m, (unsigned char)key);
+
+    int mod;
+    char arrow = mux_arrow_of(s, n, &mod, false);
+    bool nav = arrow && (mod == 1 || mod == 5);
+    bool page = (n == 4 && !memcmp(s, "\033[5~", 4)) || (n == 6 && !memcmp(s, "\033[5;5~", 6));
+    int preset = mux_preset_key(s, n);
+    if (!nav && !page && preset < 0) return 0;
+    m->fl = FL_NONE;
+    m->prompt = PROMPT_NONE;
+    m->prompt_pane = NULL;
+    m->mode = nav ? MODE_NAV : MODE_NONE;
+    if (nav) {
+        const unsigned char dir[] = {27, '[', (unsigned char)arrow};
+        (void)mux_mode_key(m, dir, sizeof(dir));
+    } else if (preset >= 0) mux_preset(m, preset);
+    else if (mux_scroll_on(m, m->active)) (void)mux_scroll_key(m, s, n);
+    else mux_scroll_enter(m, -1);
+    return 0;
+}
+
 /* One key, not the prefix's: whoever has the keyboard gets it. */
 static void key_in(struct mux *m, const unsigned char *k, size_t n) {
     if (m->copying.pane) {
@@ -236,9 +275,6 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         mux_changes_key(m, k, n);
     } else if (m->mode != MODE_NONE && mux_mode_key(m, k, n)) {
         /* the arrows select or move: this was one of their keys */
-    } else if (m->help) {
-        m->help = false; /* any key puts the keys away */
-        m->dirty = true;
     } else if (m->pn.keys != PANEL_NONE && mux_panel_key(m, k, n)) {
         /* a map panel has the keyboard: 1-9 or Esc was its key */
     } else if (mux_play_on(m, m->active) && mux_play_key(m, k, n)) {
@@ -340,7 +376,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                 if (k == 6 && !memcmp(s, "\033[201~", 6)) m->end_paste = false;
                 continue;
             }
-            if ((m->prompt == PROMPT_END || m->pn.choice.owner) && k == 6 && !memcmp(s, "\033[200~", 6)) {
+            if ((m->help || m->lead || m->prompt == PROMPT_END || m->pn.choice.owner) && k == 6 && !memcmp(s, "\033[200~", 6)) {
                 m->end_paste = true;
                 continue;
             }
@@ -394,53 +430,13 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             int arrow_mod = 0;
             if (mux_sliding(m) && !(m->cam && mux_arrow_of(s, k, &arrow_mod, false) && arrow_mod == 3))
                 mux_slide_stop(m);
-            if (m->prefix == KEY_PREFIX && !m->panel &&
-                ((k == 7 && memcmp(s, "\x1b[32;5u", 7) == 0) || (k == 10 && memcmp(s, "\x1b[27;5;32~", 10) == 0))) {
-                if (m->lead) {
-                    m->lead = false;
-                    m->dirty = true;
-                    flush_keys(m);
-                    rc = mux_command(m, KEY_PREFIX);
-                } else {
-                    m->lead = true;
-                    m->dirty = true;
-                }
+            if (!m->lead && !m->panel && m->prefix == KEY_PREFIX && backmux_term_ctrl_key(s, k) == KEY_PREFIX) {
+                m->lead = true;
+                m->dirty = true;
                 continue;
             }
-            if (m->lead) {
-                /* A sequence after the prefix: an arrow selects the
-                 * adjacent pane, and arrows go on selecting until another
-                 * key (MODE_NAV); Alt-1 to Alt-5 arrange the window
-                 * (mux_preset.c); PgUp scrolls back; anything else cancels
-                 * the prefix. */
-                int amod = 1;
-                m->lead = false;
-                m->dirty = true;
-                if (mux_arrow_of(s, k, &amod, false) && amod == 1) {
-                    flush_keys(m);
-                    m->fl = FL_NONE;
-                    m->prompt = PROMPT_NONE;
-                    m->prompt_pane = NULL;
-                    m->mode = MODE_NAV;
-                    m->help = false;
-                    (void)mux_mode_key(m, s, k);
-                } else if (mux_preset_key(s, k) >= 0) { /* the prefix then Alt-1 to Alt-5: tmux's layouts */
-                    flush_keys(m);
-                    m->fl = FL_NONE;
-                    m->prompt = PROMPT_NONE;
-                    m->prompt_pane = NULL;
-                    m->mode = MODE_NONE;
-                    m->help = false;
-                    mux_preset(m, mux_preset_key(s, k));
-                } else if (k == 4 && memcmp(s, "\x1b[5~", 4) == 0) {
-                    flush_keys(m); /* the prefix then PgUp: into the scrollback, a page up */
-                    m->fl = FL_NONE;
-                    m->prompt = PROMPT_NONE;
-                    m->prompt_pane = NULL;
-                    m->mode = MODE_NONE;
-                    if (mux_scroll_on(m, m->active)) (void)mux_scroll_key(m, s, k);
-                    else mux_scroll_enter(m, -1);
-                }
+            if (m->lead || m->help) {
+                rc = shortcut(m, s, k);
                 continue;
             }
             static const char empty[] = "\033[200~\033[201~";
@@ -487,23 +483,17 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             mux_prompt_key(m, s, k);
             continue;
         }
-        if (m->lead) {
-            m->lead = false;
-            m->dirty = true;
-            flush_keys(m);
-            rc = k == 1 ? mux_command(m, b) : 0;
-            continue;
-        }
         /* The prefix works over the Record Manager too, which its command
          * closes: x leaves the terminal there as anywhere. Why: without it,
          * the key after Ctrl-Space was the Record Manager's own (x exported,
          * r launched). backmux manager has no terminal and no prefix. */
-        if (k == 1 && b == m->prefix && !m->panel) {
+        if (!m->lead && k == 1 && b == m->prefix && !m->panel) {
             m->lead = true; /* waits for the next key, however long it takes */
             m->dirty = true;
             continue;
         }
-        key_in(m, s, k);
+        if (m->lead || m->help) rc = shortcut(m, s, k);
+        else key_in(m, s, k);
     }
     flush_keys(m);
     if (m->chat && chat_wants_frame(m->chat)) m->dirty = true;

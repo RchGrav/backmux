@@ -24,4 +24,4 @@ FIND HELP
   backmux help keyboard            Find terminal shortcuts
   backmux help aliases             Find Docker-style process commands
 [inside]
-In an attached terminal, press Ctrl-Space, release it, then press ? for help.
+Press Ctrl-Space then ? for help. Press a shortcut there or ? to close.

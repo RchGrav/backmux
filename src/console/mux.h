@@ -540,6 +540,7 @@ void mux_end_click(struct mux *m, int row, int col);
 void mux_finish_frame(struct mux *m, struct comp_want *want);
 /* mux_help.c */
 void mux_draw_help(struct mux *m);
+bool mux_help_key(struct mux *m, const unsigned char *k, size_t n);
 /* mux_bar.c */
 void mux_draw_bar(struct mux *m, bool effects);
 void mux_bar_click(struct mux *m, enum bar_act act);

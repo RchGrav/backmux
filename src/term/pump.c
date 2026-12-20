@@ -26,6 +26,46 @@ ssize_t backmux_term_pump_master_filtered(int master, char *buf, size_t n,
     return r;
 }
 
+int backmux_term_ctrl_key(const unsigned char *s, size_t n) {
+    if (n == 1) {
+        /* Traditional terminals report Ctrl-M and Ctrl-J as Enter and
+         * Ctrl-[ as Escape. Preserve those keys when indistinguishable. */
+        if (*s == '\r' || *s == '\n') return -1;
+        if (*s >= 1 && *s <= 26) return 'a' + *s - 1;
+        if (*s == 28) return '\\';
+        if (*s == 29) return ']';
+        if (*s == 31) return '/';
+        if (*s == 127) return '?';
+        return -1;
+    }
+    /* CSI u and xterm modifyOtherKeys carry the actual key and modifiers. */
+    size_t first, end;
+    unsigned char mod;
+    if (n >= 6 && !memcmp(s, "\033[", 2) && s[n-3] == ';' && s[n-1] == 'u') {
+        first = 2;
+        end = n - 3;
+        mod = s[n-2];
+    } else if (n >= 9 && !memcmp(s, "\033[27;", 5) && s[6] == ';' && s[n-1] == '~') {
+        first = 7;
+        end = n - 1;
+        mod = s[5];
+    } else return -1;
+    if ((mod != '5' && mod != '6') || end - first > 3) return -1;
+    int code = 0;
+    for (size_t i = first; i < end; i++) {
+        if (s[i] < '0' || s[i] > '9') return -1;
+        code = code * 10 + s[i] - '0';
+    }
+    if (code == ' ') return 0;
+    if (code == '\r' || code == '\n') return code;
+    if (code < 33 || code > 126) return -1;
+    if (mod == '6') {
+        if (code >= 'a' && code <= 'z') return code - 'a' + 'A';
+        if (code == '/') return '?';
+    }
+    return code;
+}
+
 /* ---- THE detach-key FSM (console attach) -----------------------------------
  *
  * pending is always a strict prefix of a chord, so feeding a byte either

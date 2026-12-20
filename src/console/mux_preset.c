@@ -27,12 +27,13 @@ static const struct preset {
     {"tiled", 4, {{A}, {A, B}, {A, B, C}, {A, B, C, D}}, true, true, true},
 };
 
-/* Alt-1 to Alt-5 as 0 to 4: ESC and the digit, or a CSI u report with
- * the Alt modifier (3); -1 for any other key. */
+/* Alt-1 through Alt-5, with Ctrl optionally held after the prefix. */
 int mux_preset_key(const unsigned char *s, size_t n) {
     if (n == 2 && s[0] == 0x1b && s[1] >= '1' && s[1] < '1' + MUX_PRESETS) return s[1] - '1';
-    if (n == 7 && !memcmp(s, "\x1b[49;3u", 7)) return 0;
-    if (n == 7 && !memcmp(s, "\x1b[5", 3) && s[3] >= '0' && s[3] <= '3' && !memcmp(s + 4, ";3u", 3)) return s[3] - '0' + 1;
+    if (n == 7 && !memcmp(s, "\033[", 2) && s[4] == ';' && (s[5] == '3' || s[5] == '7') && s[6] == 'u') {
+        if (s[2] == '4' && s[3] == '9') return 0;
+        if (s[2] == '5' && s[3] >= '0' && s[3] <= '3') return s[3] - '0' + 1;
+    }
     return -1;
 }
 

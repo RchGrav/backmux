@@ -37,7 +37,7 @@ test_end_a_pane() {
 # The prefix waits for the next key, however long: the prefix twice is one
 # Ctrl-Space for the program; the prefix and anything that is not one of
 # backmux's keys is cancelled, both dropped; the prefix then ? shows the
-# keys, any key puts them away, and the screen is plain attach again.
+# keys, ? puts them away, and the screen is plain attach again.
 test_lead_key_commands_and_cancel() {
   "$BACKMUX_TEST_BIN" detach --name kp -- sh -c 'stty raw -echo; echo KP-UP; exec cat -v' >/dev/null || return 1
   start_term term kp 80 24 || return 1
@@ -60,14 +60,88 @@ test_lead_key_commands_and_cancel() {
     out_has "$label" "$BACKMUX_TEST_BIN" screenshot term || { "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   done
   if "$BACKMUX_TEST_BIN" screenshot term | grep -q 'Ctrl-P'; then echo "the keys name Ctrl-P" >&2; return 1; fi
-  "$BACKMUX_TEST_BIN" send term --text z || return 1
+  "$BACKMUX_TEST_BIN" send term --text '?' || return 1
   wait_gone term 'Keys after Ctrl-Space' || return 1
   # back to plain attach: the compositor's mouse reporting is off again, so
   # no movement is typed into the program
   "$BACKMUX_TEST_BIN" wait term --idle 160 --timeout 4000 || return 1
   out_has '"mouse": "none"' "$BACKMUX_TEST_BIN" screenshot term --json || { echo "mouse reporting left on after the keys went" >&2; return 1; }
-  if "$BACKMUX_TEST_BIN" screenshot kp | grep -q 'z'; then echo "the key that put the keys away reached the program" >&2; return 1; fi
+  if "$BACKMUX_TEST_BIN" screenshot kp | grep -qF '?'; then echo "the key that put the keys away reached the program" >&2; return 1; fi
   "$BACKMUX_TEST_BIN" send term --text w || return 1
   "$BACKMUX_TEST_BIN" wait kp --match 'w' --timeout 5000 >/dev/null || { "$BACKMUX_TEST_BIN" screenshot kp >&2; return 1; }
   "$BACKMUX_TEST_BIN" end kp >/dev/null 2>&1 || true
+}
+
+test_modal_shortcuts() {
+  local b="$BACKMUX_TEST_BIN" shortcut second
+  "$b" -dt --name term --size 100 30 -- "$BACKMUX_TEST_REAL_BIN" shell --name first bash --norc || return 1
+  "$b" wait term --match '┥ first ┝' --timeout 5000 || return 1
+  "$b" send term -k C-Space --text '?' || return 1
+  "$b" wait term --match 'Keys after Ctrl-Space' --timeout 5000 || return 1
+  "$b" send term --text $'\033[I\033[200~x\r\033[201~?' || return 1
+  wait_gone term 'Keys after Ctrl-Space' || return 1
+  "$b" send term 'printf "\033[2J\033[H" && echo ACTIVE-$((3+4))' --enter || return 1
+  "$b" wait first --match 'ACTIVE-7' --timeout 5000 || return 1
+
+  # A single key from help, either form of the prefix chord, and enhanced
+  # terminal key reports must all invoke the same Record Manager.
+  for shortcut in '?r' '?[' r $'\022' $'\033[114;5u' $'\033[27;5;114~'; do
+    "$b" send term -k C-Space --text "$shortcut" || return 1
+    "$b" wait term --match 'Record Manager' --timeout 5000 || return 1
+    "$b" send term -k Esc || return 1
+    wait_gone term 'Record Manager' || return 1
+  done
+
+  "$b" send term -k C-Space --text '?w' || return 1
+  "$b" wait term --match 'Window Panel' --timeout 5000 || return 1
+  "$b" send term --text '?' || return 1
+  "$b" wait term --match 'Select a subquad' --timeout 5000 || return 1
+  "$b" send term --text t || return 1
+  "$b" wait term --match 'Terminal zones' --timeout 5000 || return 1
+  "$b" send term --text w || return 1
+  wait_gone term 'Terminal zones' || return 1
+  "$b" send term -k Esc || return 1
+  wait_gone term 'Window Panel' || return 1
+
+  "$b" send term -k C-Space --text '?' -k Enter || return 1
+  "$b" wait term --match '┲' --timeout 5000 || return 1
+  second=$(slot_name 11D)
+  [ -n "$second" ] || return 1
+  "$b" send term 'echo SHELL-$((4+5))' --enter || return 1
+  "$b" wait "$second" --match 'SHELL-9' --timeout 5000 || return 1
+  "$b" send term -k C-Space --text $'\033[1;5D' || return 1
+  "$b" send term 'echo LEFT-$((9+5))' --enter || return 1
+  "$b" wait first --match 'LEFT-14' --timeout 5000 || return 1
+  "$b" send term -k C-Space --text '?' -k Right || return 1
+  "$b" send term 'echo RIGHT-$((9+6))' --enter || return 1
+  "$b" wait "$second" --match 'RIGHT-15' --timeout 5000 || return 1
+  "$b" send term -k C-Space --text '?]' || return 1
+  wait_slots '11A:first ' || return 1
+  "$b" send term 'echo STILL-$((6+5))' --enter || return 1
+  "$b" wait first --match 'STILL-11' --timeout 5000 || { "$b" screenshot term >&2; "$b" screenshot first >&2; return 1; }
+  start_term reconnect "$second" 100 30 || return 1
+  "$b" wait reconnect --match 'SHELL-9' --timeout 5000 || return 1
+}
+
+test_attach_ctrl_shortcuts() {
+  local b="$BACKMUX_TEST_BIN" chord
+  "$b" detach --name raw -- sh -c 'stty raw -echo; echo READY; exec cat -v' || return 1
+  start_term term raw 80 24 || return 1
+  "$b" wait term --match READY --timeout 5000 || return 1
+  "$b" send term --text $'\022' || return 1
+  "$b" wait raw --match '^R' --timeout 5000 || return 1
+  for chord in $'\022' $'\033[114;5u' $'\033[27;5;114~' '?r'; do
+    "$b" send term -k C-Space --text "$chord" || return 1
+    "$b" wait term --match 'Record Manager' --timeout 5000 || return 1
+    "$b" send term -k Esc || return 1
+    wait_gone term 'Record Manager' || return 1
+  done
+  "$b" send term --text $'\033[32;5u?' || return 1
+  "$b" wait term --match 'Keys after Ctrl-Space' --timeout 5000 || return 1
+  "$b" send term --text '?ok' || return 1
+  "$b" wait raw --match '^Rok' --timeout 5000 || return 1
+  "$b" send term -k C-Space --text $'\035' || return 1
+  "$b" wait term --exit --timeout 5000 || return 1
+  start_term again raw 80 24 || return 1
+  "$b" wait again --match '^Rok' --timeout 5000 || return 1
 }
