@@ -375,6 +375,14 @@
       "resolved": false,
       "updated_ms": 1797806329664,
       "workpad": false
+    },
+    {
+      "body": "Mac Studio follow-up: installed wasm32-unknown-unknown target and verified 'cargo build --lib --target wasm32-unknown-unknown' PASS in crates/libth (bc197f5, 3.97s, 0 warnings).",
+      "id": 278,
+      "issue": 17,
+      "resolved": false,
+      "updated_ms": 1797806712534,
+      "workpad": false
     }
   ],
   "events": [
@@ -3424,6 +3432,17 @@
       "seq": 277,
       "state": "Human Review",
       "time_ms": 1797806329730
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 17,
+      "note": "Mac Studio follow-up: installed wasm32-unknown-unknown target and verified 'cargo build --lib --target wasm32-unknown-unknown' PASS in crates/libth (bc197f5, 3.97s, 0 warnings).",
+      "related": null,
+      "revision": 0,
+      "seq": 278,
+      "state": "Human Review",
+      "time_ms": 1797806712534
     }
   ],
   "format": "backmux.tickets.v1",
@@ -3681,7 +3700,7 @@
       "state": "Human Review",
       "ticket": true,
       "title": "Fix undeclared TH_REC_COLOR_RGB breaking cargo test -p libth (ffi_rec.c:137)",
-      "updated_ms": 1797806329708
+      "updated_ms": 1797806712534
     },
     {
       "assignee": null,
