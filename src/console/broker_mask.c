@@ -2,6 +2,7 @@
  * persisted screen snapshots (.screen/.altscreen), and .msgs history. */
 #include "backmux/config.h"
 #include "backmux/console_internal.h"
+#include "backmux/app_pipe.h"
 #include "backmux/output.h"
 #include "backmux/core.h"
 #include "backmux/screen.h"
@@ -275,4 +276,57 @@ void backmux_broker_mask_cleanup(struct bm_masker **masker, struct bm_mask_strea
         bm_masker_free(*masker);
         *masker = NULL;
     }
+}
+
+/* A program on pipes writes bare "\n": a PTY would have turned it into
+ * "\r\n" (onlcr), so the headless screen gets the same - its lines then read
+ * as they do on a terminal, and screenshot and wait work for it too. */
+struct pipe_emit_ctx {
+    struct backmux_recorder **rec;
+    struct backmux_screen *screen;
+};
+
+static void feed_pipe_screen(void *ctx, const char *buf, size_t n) {
+    struct backmux_screen *screen = ctx;
+    size_t from = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i] != '\n') continue;
+        if (i > from) backmux_screen_feed(screen, buf + from, i - from);
+        backmux_screen_feed(screen, "\r\n", 2);
+        from = i + 1;
+    }
+    if (from < n) backmux_screen_feed(screen, buf + from, n - from);
+}
+
+void backmux_broker_feed_screen(struct backmux_screen *screen, bool pty, const char *buf, size_t n) {
+    if (pty) backmux_screen_feed(screen, buf, n);
+    else feed_pipe_screen(screen, buf, n);
+}
+
+static void pipe_emit_cb(void *ctx, unsigned ch, const uint8_t *d, size_t n) {
+    struct pipe_emit_ctx *p = ctx;
+    backmux_recorder_output(p->rec, p->screen, feed_pipe_screen, p->screen, ch, (const char *)d, n);
+}
+
+void backmux_broker_pipe_push(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+                              struct backmux_screen *screen, unsigned channel, const char *buf, size_t n) {
+    if (!*pl) *pl = bm_pipe_lines_new();
+    struct pipe_emit_ctx ctx = {.rec = rec, .screen = screen};
+    bm_pipe_lines_push(*pl, channel, (const uint8_t *)buf, n, pipe_emit_cb, &ctx);
+}
+
+void backmux_broker_pipe_flush(struct bm_pipe_lines *pl, struct backmux_recorder **rec,
+                               struct backmux_screen *screen, unsigned channel) {
+    if (!pl) return;
+    struct pipe_emit_ctx ctx = {.rec = rec, .screen = screen};
+    bm_pipe_lines_flush(pl, channel, pipe_emit_cb, &ctx);
+}
+
+void backmux_broker_pipe_close(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+                               struct backmux_screen *screen) {
+    if (!*pl) return;
+    struct pipe_emit_ctx ctx = {.rec = rec, .screen = screen};
+    bm_pipe_lines_flush_all(*pl, pipe_emit_cb, &ctx);
+    bm_pipe_lines_free(*pl);
+    *pl = NULL;
 }

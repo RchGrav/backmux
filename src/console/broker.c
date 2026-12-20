@@ -125,10 +125,11 @@ struct broker {
     int64_t initial_due_ms;     /* typed by then even if the terminal stays canonical */
     struct bm_masker *secret_masker;
     struct bm_mask_stream *log_mask[2]; /* [0]: stdout/terminal, [1]: stderr */
+    struct bm_pipe_lines *pipe_lines;
 };
-
 static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
+    backmux_broker_pipe_close(&b->pipe_lines, &b->rec, b->screen);
     backmux_broker_mask_cleanup(&b->secret_masker, b->log_mask);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);
     backmux_shell_exec_free(b->shell_exec);
@@ -1259,23 +1260,9 @@ static void keep_alt_frame(void *context) {
     b->last_alt_len = len;
 }
 
-/* A program on pipes writes bare "\n": a PTY would have turned it into
- * "\r\n" (onlcr), so the headless screen gets the same - its lines then read
- * as they do on a terminal, and screenshot and wait work for it too. */
 static void feed_screen(void *context, const char *buf, size_t n) {
     struct broker *b = context;
-    if (b->ep.pty) {
-        backmux_screen_feed(b->screen, buf, n);
-        return;
-    }
-    size_t from = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (buf[i] != '\n') continue;
-        if (i > from) backmux_screen_feed(b->screen, buf + from, i - from);
-        backmux_screen_feed(b->screen, "\r\n", 2);
-        from = i + 1;
-    }
-    if (from < n) backmux_screen_feed(b->screen, buf + from, n - from);
+    backmux_broker_feed_screen(b->screen, b->ep.pty, buf, n);
 }
 
 /* ---- the final frame ----------------------------------------------------- */
@@ -1643,7 +1630,8 @@ static void broker_serve(struct broker *b) {
                 if (b->ep.pty) backmux_recorder_foreground(&b->rec, b->ep.in_fd, b->target, backmux_agent_in_foreground);
                 const char *reset = backmux_shell_restore(b->shell_exec, b->ep.in_fd, b->target, b->screen);
                 if (reset) backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, reset, strlen(reset));
-                backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
+                if (b->ep.pty) backmux_recorder_output(&b->rec, b->screen, feed_screen, b, channel, buf, (size_t)n);
+                else backmux_broker_pipe_push(&b->pipe_lines, &b->rec, b->screen, channel, buf, (size_t)n);
                 char *clip = NULL;
                 size_t clip_len = 0;
                 if (b->chat) {
@@ -1668,6 +1656,7 @@ static void broker_serve(struct broker *b) {
             } else if (n == 0) {
                 backmux_broker_log_flush(b->logfd, b->output_index, &b->capture, &b->log_mask[stream], channel);
                 if (!b->ep.pty) {
+                    backmux_broker_pipe_flush(b->pipe_lines, &b->rec, b->screen, channel);
                     close(pfds[stream].fd);
                     *(stream ? &b->ep.err_fd : &b->ep.out_fd) = -1;
                 }
@@ -1723,6 +1712,7 @@ static void broker_serve(struct broker *b) {
     }
 
     reap_target(b, true);
+    backmux_broker_pipe_close(&b->pipe_lines, &b->rec, b->screen);
     write_final_screen(b);
     backmux_broker_log_flush_all(b->logfd, b->output_index, &b->capture, b->log_mask, b->ep.pty);
     backmux_recorder_close(&b->rec, b->screen, b->target_done, b->target_status);

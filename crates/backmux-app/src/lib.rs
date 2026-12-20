@@ -42,6 +42,7 @@ mod recordings;
 mod script;
 #[cfg(not(test))]
 mod machines;
+mod pipe_lines;
 #[cfg(not(test))]
 mod settings;
 #[cfg(not(test))]

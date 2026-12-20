@@ -240,6 +240,14 @@ void backmux_broker_log_flush(int logfd, int output_index, struct backmux_log_ca
                               struct bm_mask_stream **stream, unsigned channel);
 void backmux_broker_log_flush_all(int logfd, int output_index, struct backmux_log_capture *capture,
                                   struct bm_mask_stream *streams[2], bool pty);
+struct bm_pipe_lines;
+void backmux_broker_feed_screen(struct backmux_screen *screen, bool pty, const char *buf, size_t n);
+void backmux_broker_pipe_push(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+                              struct backmux_screen *screen, unsigned channel, const char *buf, size_t n);
+void backmux_broker_pipe_flush(struct bm_pipe_lines *pl, struct backmux_recorder **rec,
+                               struct backmux_screen *screen, unsigned channel);
+void backmux_broker_pipe_close(struct bm_pipe_lines **pl, struct backmux_recorder **rec,
+                               struct backmux_screen *screen);
 int backmux_broker_replay_pending(int output, bool split_output,
                                   struct bm_mask_stream *const streams[2], bool pty);
 int backmux_broker_serialize_snapshot(struct backmux_snapshot *snap, struct bm_masker *masker,
