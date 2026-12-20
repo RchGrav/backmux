@@ -19,10 +19,13 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+try:
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+except ImportError:
+    x509 = None
 
 BIN = os.path.abspath(os.environ.get("BACKMUX_TEST_BIN", "./backmux"))
 
@@ -43,6 +46,8 @@ def free_port() -> int:
 
 
 def make_ca():
+    if x509 is None:
+        raise RuntimeError('todo_web_acme.py requires the Python cryptography package.')
     key = ec.generate_private_key(ec.SECP256R1())
     subj = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Backmux Test CA")])
     now = datetime.datetime.now(datetime.timezone.utc)

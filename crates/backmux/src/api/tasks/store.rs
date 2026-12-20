@@ -67,30 +67,59 @@ impl Journal {
         if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
             return Err(failure(()));
         }
+        // Resolve OS ancestor symlinks (e.g., macOS /var -> /private/var) after
+        // verifying `dir` itself is a real private directory, without following
+        // the database or lock filename.
+        let file_name = path.file_name().ok_or_else(|| failure(()))?;
+        let real_path = dir.canonicalize().map_err(failure)?.join(file_name);
+        // On BSD/macOS (XNU), flock(2) and SQLite's fcntl(2) byte-range locks
+        // share the same vnode lock table, so holding flock on the .sqlite file
+        // itself blocks SQLite's own write locks with SQLITE_BUSY. Hold flock on
+        // a private sibling .sqlite.lock file and drop the pre-check handle
+        // before SQLite opens the database file.
+        let lock_path = real_path.with_extension("sqlite.lock");
         let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .mode(0o600)
+            .open(&lock_path)
+            .map_err(failure)?;
+        let lock_meta = lock.metadata().map_err(failure)?;
+        if !lock_meta.is_file()
+            || lock_meta.uid() != unsafe { libc::geteuid() }
+            || lock_meta.mode() & 0o077 != 0
+        {
+            return Err(failure(()));
+        }
+        // No SQLite busy retries. Block on the file lock outside transactions.
+        lock.lock().map_err(failure)?;
+        let db_file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(create)
             .truncate(false)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .mode(0o600)
-            .open(path)
+            .open(&real_path)
             .map_err(failure)?;
-        let meta = lock.metadata().map_err(failure)?;
+        let meta = db_file.metadata().map_err(failure)?;
         if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
             return Err(failure(()));
         }
-        // No SQLite busy retries. Block on the file lock outside transactions.
-        lock.lock().map_err(failure)?;
+        let empty = meta.len() == 0;
+        drop(db_file);
         let db = Connection::open_with_flags(
-            path,
+            &real_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(failure)?;
         db.busy_timeout(Duration::ZERO).map_err(failure)?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")
             .map_err(failure)?;
-        if create || meta.len() == 0 {
+        if create || empty {
             db.execute_batch(INIT).map_err(failure)?;
         }
         Ok(Self {

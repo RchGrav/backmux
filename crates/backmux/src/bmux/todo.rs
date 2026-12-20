@@ -34,6 +34,26 @@ pub(super) fn parse(args: &[String]) -> Result<Request> {
                 params,
             });
         }
+        "export" | "import" => {
+            while let Some(k) = words.next() {
+                if op == "import" && k == "--replace" {
+                    params["replace"] = json!(true);
+                } else if k == "--file" {
+                    let v = words.next().ok_or("Provide a value for --file.")?;
+                    if params.get("file").is_some() {
+                        return Err("Specify file only once.".into());
+                    }
+                    params["file"] = json!(v);
+                } else if k.starts_with('-') {
+                    return Err(format!("Unknown option {k}."));
+                } else {
+                    if params.get("file").is_some() {
+                        return Err("Specify file only once.".into());
+                    }
+                    params["file"] = json!(k);
+                }
+            }
+        }
         "init" | "skills" | "deploy" | "run" | "preview" | "status" | "runs" | "stop" => {
             while let Some(k) = words.next() {
                 let key = if let Some(opt) = k.strip_prefix("--") {
@@ -88,7 +108,19 @@ pub(crate) fn lines(result: &Value) -> Vec<String> {
     }
     let mut out = Vec::new();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    if let Some(created) = d["created"].as_str() {
+    if let Some(mode) = d["mode"].as_str() {
+        let (verb, prep) = if mode == "exported" {
+            ("Exported", "to")
+        } else {
+            ("Imported", "from")
+        };
+        out.push(format!(
+            "{verb} {} issues ({} events) {prep} {}",
+            d["issues"],
+            d["events"],
+            text(&d["file"])
+        ));
+    } else if let Some(created) = d["created"].as_str() {
         out.push(format!("Created {created}"));
     } else if let Some(skills) = d["skills"].as_array() {
         if let Some(root) = d["workspace"].as_str() {

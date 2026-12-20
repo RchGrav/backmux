@@ -1,6 +1,6 @@
 usage: backmux todo [<action> [<args>...]]
 
-Track issues and supervise ACP agents with Backmux Todo
+Review work and run ACP agents
 
   init                              Create WORKFLOW.md in this directory.
   status [--since-ms <unix-ms>]     Show proposals, work and supervisor status.
@@ -11,6 +11,8 @@ Track issues and supervise ACP agents with Backmux Todo
   run [<workflow.md>]               Run eligible tickets and approved issues.
   stop                              Stop the supervisor and active jobs.
   web [options]                     Serve the Todo HTTPS/WebSocket web UI.
+  export [<file>]                   Write .backmux/tickets.json snapshot.
+  import [<file>] [--replace]       Load .backmux/tickets.json snapshot.
 
 Run options
   --skills-dir .example/skills      Add a skill directory for deploy or run.

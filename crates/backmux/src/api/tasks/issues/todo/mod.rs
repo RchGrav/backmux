@@ -5,6 +5,7 @@ mod queue;
 mod skills;
 mod snapshot;
 mod supervisor;
+mod sync;
 mod tickets;
 mod tracker;
 mod workflow;
@@ -193,6 +194,32 @@ impl Runner<'_> {
                 j.dashboard(x, &path, &self.tracker(&j)?)?
             }
             "runs" => open(&path, false)?.runs(x)?,
+            "export" => {
+                self.participant()?;
+                let p = project(self)?;
+                let j = open(&path, false)?;
+                sync::export(self, &j, &p, x)?
+            }
+            "import" => {
+                let actor = self.participant()?;
+                if !self.issue_reviewer(&actor) {
+                    return Err(Reply::fail(
+                        "review_required",
+                        "Only a local user can import project tickets.",
+                        name,
+                    ));
+                }
+                if self.operation.is_some_and(|op| !op.admit_effect(name)) {
+                    return Err(Reply::fail(
+                        "cancelled",
+                        "Ticket import cancelled.",
+                        name,
+                    ));
+                }
+                let p = project(self)?;
+                let j = open(&path, true)?;
+                sync::import(&j, &p, x)?
+            }
             "preview" => {
                 let p = project(self)?;
                 if x["workflow"].as_str().is_some_and(|s| {

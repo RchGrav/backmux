@@ -80,6 +80,8 @@ pub fn action_allowed(role: Role, action: &str) -> bool {
                 | "todo.deploy"
                 | "todo.run"
                 | "todo.stop"
+                | "todo.export"
+                | "todo.import"
                 | "issue.list"
                 | "issue.show"
                 | "issue.create"

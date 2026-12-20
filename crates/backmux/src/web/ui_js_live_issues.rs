@@ -111,6 +111,8 @@ function renderOpsDetail() {
     <button id="btn-sup-start" type="button" class="btn btn-primary" ${!canWrite() ? "disabled" : ""}>Start supervisor</button>
     <button id="btn-sup-stop" type="button" class="btn btn-danger" ${!canWrite() ? "disabled" : ""}>Stop supervisor</button>
     <button id="btn-preview-skills" type="button" class="btn">Preview deployed skills</button>
+    <button id="btn-tickets-export" type="button" class="btn" ${!canWrite() ? "disabled" : ""}>Export tickets (.backmux)</button>
+    <button id="btn-tickets-import" type="button" class="btn" ${!canWrite() ? "disabled" : ""}>Import tickets (.backmux)</button>
   </div>
   <div id="ops-preview"></div>`;
   return html;
@@ -130,6 +132,21 @@ function bindOpsHandlers() {
     try {
       await apiAction("todo.stop", {});
       toast("Requested supervisor stop; active attempts will halt.");
+      refreshData(true);
+    } catch (e) { toast(e.message, true); }
+  };
+  const exp = document.getElementById("btn-tickets-export");
+  if (exp) exp.onclick = async () => {
+    try {
+      const res = await apiAction("todo.export", {});
+      toast(`Exported ${res.data.issues} issues (${res.data.events} events) to ${res.data.file}.`);
+    } catch (e) { toast(e.message, true); }
+  };
+  const imp = document.getElementById("btn-tickets-import");
+  if (imp) imp.onclick = async () => {
+    try {
+      const res = await apiAction("todo.import", {});
+      toast(`Imported ${res.data.issues} issues (${res.data.events} events) from ${res.data.file}.`);
       refreshData(true);
     } catch (e) { toast(e.message, true); }
   };

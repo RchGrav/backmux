@@ -212,7 +212,28 @@ def main():
         assert ev["type"] == "change" and ev["seq"] >= hello["seq"], ev
         ws_auth.close()
 
-        print("todo_ui_e2e: PASS (auth, cookie flags, Origin check, viewer 403, stale-rev conflict, rework/merge lifecycle, git diff, live WS DirWatcher push)")
+        # 10. Portable .backmux/tickets.json export and import round-trip.
+        code, exp_res, _ = req_json(f"{base}/api/action", "POST", {"action": "todo.export", "arguments": {}}, oh)
+        assert code == 200 and exp_res["data"]["file"] == ".backmux/tickets.json", exp_res
+        snap_file = os.path.join(proj, ".backmux", "tickets.json")
+        assert os.path.isfile(snap_file), "missing exported .backmux/tickets.json"
+        snap_doc = json.load(open(snap_file))
+        assert snap_doc["format"] == "backmux.tickets.v1" and len(snap_doc["issues"]) == exp_res["data"]["issues"], snap_doc
+
+        proj2 = os.path.join(tmp, "proj2")
+        state2 = os.path.join(tmp, "state2")
+        os.makedirs(os.path.join(proj2, ".backmux"), exist_ok=True)
+        os.makedirs(state2, mode=0o700, exist_ok=True)
+        subprocess.run(["git", "init", "-q"], cwd=proj2, check=True)
+        shutil.copy2(snap_file, os.path.join(proj2, ".backmux", "tickets.json"))
+        env2 = env.copy()
+        env2["XDG_STATE_HOME"] = state2
+        imp_out = subprocess.check_output([BIN, "todo", "import"], cwd=proj2, env=env2, text=True)
+        assert "Imported" in imp_out, imp_out
+        ls2 = json.loads(subprocess.check_output([BIN, "api", "todo.list", json.dumps({"state": "all", "limit": 50})], cwd=proj2, env=env2, text=True))
+        assert len(ls2["data"]["issues"]) == len(snap_doc["issues"]), ls2
+
+        print("todo_ui_e2e: PASS (auth, cookie flags, Origin check, viewer 403, stale-rev conflict, rework/merge lifecycle, git diff, live WS DirWatcher push, export/import)")
     finally:
         if proc and proc.poll() is None:
             proc.terminate()
