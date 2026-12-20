@@ -39,7 +39,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     /* far left: the view's size, " 2x2 " (a click opens the zoom bar);
      * green while the active pane is zoomed. Why always there: the bar
      * never shifts, and a zoom shows where it can be undone. */
-    b = ITEM(0, 11, m->zoom ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_SIZE);
+    b = ITEM(0, 11, mux_is_zoomed(m) ? &ST_BTN_ZOOM : &ST_BTN_OFF, BA_SIZE);
     mux_zoom_size_label(m, b->full, sizeof(b->full));
     /* left: the counters of running terminals, running processes without a
      * terminal, and ended processes (each opens the Record Manager at the

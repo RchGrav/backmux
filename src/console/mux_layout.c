@@ -94,18 +94,19 @@ void mux_relayout(struct mux *m) {
     for (int i = 0; i < MUX_SLOTS; i++)
         if (m->base[i]) m->base[i]->visible = false;
     mux_base_cells(m, m->cell);
-    /* Zoom: the active pane has the whole screen, or, when it is not in
-     * view, the first pane that is. Only Ctrl-Space z and the bar's Zoom
-     * turn zoom off, so it follows the selection from pane to pane; with
-     * one pane left there is nothing to zoom from. */
-    if (m->zoom && mux_pane_total(m) <= 1) m->zoom = false;
-    if (!m->zoom || m->vy * MUX_MAP + m->vx != m->zoom_fit.fitted) m->zoom_fit.valid = false;
-    if (m->zoom) {
+    /* Non-destructive zoom/peek: target pane is resolved from m->base[] (in or
+     * off viewport) without altering (m->vx, m->vy, m->vw_want, m->vh_want). */
+    if (!m->dry && mux_is_zoomed(m)) {
+        const char *zid = bm_zoom_pane_id(m->zoom_peek);
         struct pane *zp = NULL;
-        for (int c = 0; c < cells && !zp; c++)
-            if (m->active && m->cell[c] == m->active) zp = m->active;
-        for (int c = 0; c < cells && !zp; c++) zp = m->cell[c];
-        for (int c = 0; c < cells && zp; c++) m->cell[c] = zp;
+        for (int i = 0; i < MUX_SLOTS && !zp; i++)
+            if (m->base[i] && zid[0] && !strcmp(m->base[i]->id, zid)) zp = m->base[i];
+        if (!zp || mux_pane_total(m) <= 1) {
+            bm_zoom_exit(m->zoom_peek, NULL, 0);
+        } else {
+            m->active = zp;
+            for (int c = 0; c < cells; c++) m->cell[c] = zp;
+        }
     }
     if (cols < 3 || rows < 3) /* too small to split: the active pane alone */
         for (int c = 0; c < cells; c++) m->cell[c] = m->active ? m->active : m->cell[0];
@@ -188,6 +189,8 @@ void mux_view_to(struct mux *m, int nx, int ny) {
  * window its home is in. */
 void mux_set_focus(struct mux *m, struct pane *p) {
     if (!p || mux_base_slot(m, p) < 0) return;
+    if (mux_is_zoomed(m) && strcmp(bm_zoom_pane_id(m->zoom_peek), p->id) != 0)
+        bm_zoom_exit(m->zoom_peek, NULL, 0);
     bool moved = m->active != p;
     if (moved) focus_told(m, p);
     m->active = p;

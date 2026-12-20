@@ -95,7 +95,7 @@ static void cut(struct mux *m) {
 static void resize(struct mux *m, char arrow) {
     int w, h;
     mux_view_wanted(m, &w, &h);
-    if (m->zoom) mux_zoom_toggle(m);
+    if (mux_is_zoomed(m)) mux_zoom_exit(m);
     w += arrow == 'C' ? 1 : arrow == 'D' ? -1 : 0;
     h += arrow == 'B' ? 1 : arrow == 'A' ? -1 : 0;
     mux_view_size_set(m, w, h);

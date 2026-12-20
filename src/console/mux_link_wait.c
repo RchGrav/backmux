@@ -15,7 +15,7 @@ struct mux_link_waits {
     struct attach_wait {
         struct pane *p;
         bool pull;
-        int slot;
+        int slot, target_slot;
         char original[ID_STR_LEN];
         int64_t until, noticed;
     } w[WAITS];
@@ -29,16 +29,21 @@ static void say_connecting(struct mux *m, struct attach_wait *w) {
     w->noticed = m->now;
 }
 
-bool mux_link_wait(struct mux *m, struct pane *p, bool pull, struct pane *replace) {
+bool mux_link_wait_at(struct mux *m, struct pane *p, bool pull, struct pane *replace, int target_slot) {
     if (!m->link_waits && !(m->link_waits = calloc(1, sizeof(*m->link_waits)))) return false;
     struct mux_link_waits *ws = m->link_waits;
     if (ws->n == WAITS) return false;
     struct attach_wait *w = &ws->w[ws->n++];
     *w = (struct attach_wait){.p = p, .pull = pull, .until = m->now + WAIT_MS,
-                              .slot = replace ? mux_base_slot(m, replace) : -1};
+                              .slot = replace ? mux_base_slot(m, replace) : -1,
+                              .target_slot = target_slot};
     if (replace) snprintf(w->original, sizeof(w->original), "%s", replace->id);
     say_connecting(m, w);
     return true;
+}
+
+bool mux_link_wait(struct mux *m, struct pane *p, bool pull, struct pane *replace) {
+    return mux_link_wait_at(m, p, pull, replace, -1);
 }
 
 struct pane *mux_link_waiting(const struct mux *m, const char *id) {
@@ -63,8 +68,8 @@ static void take(struct mux *m, const struct attach_wait *w) {
         mux_pane_free(w->p);
         return;
     }
-    int slot = w->pull ? mux_pull_slot(m) : -1;
-    int result = w->pull ? mux_pull_place(m, w->p, slot) : mux_add_pane(m, w->p);
+    int slot = w->target_slot >= 0 ? w->target_slot : w->pull ? mux_pull_slot(m) : -1;
+    int result = (w->target_slot >= 0 || w->pull) ? mux_pull_place(m, w->p, slot) : mux_add_pane(m, w->p);
     if (result < 0) mux_pane_free(w->p);
     m->dirty = true;
 }

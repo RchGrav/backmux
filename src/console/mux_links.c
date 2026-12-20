@@ -202,27 +202,34 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
     return p;
 }
 
-bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name, bool pull, struct pane *replace) {
+bool mux_links_attach_at(struct mux *m, const char *machine, const char *id, const char *name, bool pull,
+                         struct pane *replace, int target_slot) {
     for (int s = 0; s < MUX_SLOTS; s++)
-        if (m->base[s] && !strcmp(m->base[s]->id, id))
+        if (m->base[s] && !strcmp(m->base[s]->id, id)) {
+            if (target_slot >= 0 && !replace) return mux_pull_place(m, m->base[s], target_slot) == 0;
             return (replace ? mux_replace_pane(m, replace, m->base[s]) : mux_take_place(m, NULL, m->base[s])) == 0;
+        }
     if (!replace && mux_pane_total(m) >= MUX_MAX_PANES) {
         mux_notice(m, MUX_PANES_FULL);
         return false;
     }
-    if (!replace && pull && mux_pull_slot(m) < 0) return false;
+    if (!replace && target_slot < 0 && pull && mux_pull_slot(m) < 0) return false;
     if (mux_link_waiting(m, id)) { /* its stream is connecting already */
         mux_notice(m, "%s is connecting already.", name);
         return true;
     }
     struct pane *np = mux_links_open(m, machine, id, name);
     if (!np) return false;
-    if (!mux_link_wait(m, np, pull, replace)) {
+    if (!mux_link_wait_at(m, np, pull, replace, target_slot)) {
         mux_pane_free(np);
         mux_notice(m, "cannot attach %s: too many attaches are connecting", name);
         return false;
     }
     return true;
+}
+
+bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name, bool pull, struct pane *replace) {
+    return mux_links_attach_at(m, machine, id, name, pull, replace, -1);
 }
 
 bool mux_links_run_apart(const struct mux *m, char *const args[], const char *machine) {

@@ -118,7 +118,9 @@ static bool in_view(int a, int b, int lo, int hi, int *s, int *e) {
 static void view_box(const struct mux *m, int zx, int zy, int *x, int *y, int *w, int *h) {
     int x1 = -1, y1 = -1;
     *x = m->vx - zx, *y = m->vy - zy, *w = mux_view_w(m), *h = mux_view_h(m);
-    if (!m->zoom || !m->active || !m->active->visible) return;
+    if (!mux_is_zoomed(m) || !m->active || !m->active->visible) return;
+    int home = mux_base_slot(m, m->active);
+    if (home < 0 || mux_slot_rank(home) / 36 != mux_view_zone(m)) return;
     int x0 = MUX_ZONE, y0 = MUX_ZONE;
     for (int qy = 0; qy < MUX_ZONE; qy++)
         for (int qx = 0; qx < MUX_ZONE; qx++)
@@ -157,7 +159,7 @@ static void draw_homes(struct mux *m, int zx, int zy) {
 struct grip { int x, y, width, dx, dy; };
 
 static int window_grips(const struct mux *m, struct grip g[5]) {
-    if (m->zoom) return 0;
+    if (mux_is_zoomed(m)) return 0;
     int l = m->vx % MUX_ZONE * (QW + 1), r = l + mux_view_w(m) * (QW + 1);
     int t = m->vy % MUX_ZONE * (QH + 1), b = t + mux_view_h(m) * (QH + 1);
     g[0] = (struct grip){l, t, 2, -1, -1};
@@ -381,10 +383,20 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
     bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
     if (wheel) return;
     if (handle_mouse(m, !motion && !release && (b & 3) == 0, motion, release, row - body_row(m), col - body_col(m))) return;
-    if (!motion && !release && (b & 3) == 2 && !m->pn.drag.on) { /* a right click on a pane: its menu */
-        struct pane *p = pane_at(m, row, col);
+    if (!motion && !release && (b & 3) == 2 && !m->pn.drag.on) { /* right-click: pane or empty-window menu */
+        int y = row - body_row(m), x = col - body_col(m), zx, zy;
+        int zone = zone_origin(m, &zx, &zy);
         m->pn.held = PANEL_NONE; /* the menu takes the release */
-        if (p) mux_pane_menu_open(m, p, row, col);
+        struct pane *p = pane_at(m, row, col);
+        if (p) {
+            int slot = mux_base_slot(m, p);
+            int free_slot = slot >= 0 ? mux_free_in_pane(m, mux_slot_window(slot)) : -1;
+            mux_pane_menu_open_pane(m, p, free_slot, row, col);
+        } else if (y >= 0 && x >= 0 && y < WIN_H && x < WIN_W) {
+            int wi = (y / WROWS < 3 ? y / WROWS : 2) * 3 + (x / WCOLS < 3 ? x / WCOLS : 2);
+            int free_slot = mux_free_in_pane(m, zone * 9 + wi);
+            mux_pane_menu_open_slot(m, wi + 1, free_slot, row, col);
+        }
         return;
     }
     if (!m->pn.drag.on) {
@@ -411,6 +423,10 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
     m->pn.hover = 0;
     m->pn.drag.on = false;
     int y = row - body_row(m), x = col - body_col(m);
-    if (!m->pn.drag.moved) return;
+    if (!m->pn.drag.moved) {
+        if (m->pn.drag.pane && bm_zoom_panel_click(m->zoom_peek, m->pn.drag.pane->id, m->now))
+            mux_zoom_pane(m, m->pn.drag.pane);
+        return;
+    }
     if (y >= 0 && x >= 0 && y < WIN_H && x < WIN_W) drop_on_quad(m, quad_at(m, y, x));
 }

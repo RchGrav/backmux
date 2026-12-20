@@ -168,7 +168,7 @@ struct mux {
     /* the pane being moved a place at a time, and the pane it last pushed
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
-    bool zoom;             /* the active pane fills the screen (Ctrl-Space z) */
+    struct bm_zoom_peek *zoom_peek; /* Rust-owned non-destructive zoom/peek, bar pins, Window Panel menu */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
@@ -177,8 +177,6 @@ struct mux {
      * fewer where the terminal has no room), its top-left place (vx, vy)
      * always in one zone: even = on a window, odd = between two */
     int vw, vh, vw_want, vh_want, vx, vy;
-    /* View origins before and after fitting a zoomed pane to a smaller terminal. */
-    struct { int saved, fitted; bool valid; } zoom_fit;
     /* the screen as laid out last (mux_band.c): the pane on each quad in
      * view (row * vw + column), the screen's parts and its dividers */
     struct pane *cell[MUX_VIEW_CELLS];
@@ -440,7 +438,11 @@ bool mux_layout_load(struct mux *m, const char *machine, const char *name, int z
 void mux_layout_autoload(struct mux *m, struct pane *first);
 bool mux_layout_changed(const struct mux *m, int z); /* zone z differs from its layout */
 int mux_layout_autoload_zone(const struct mux *m, const char *name); /* the zone that loads it at start, 1-9; 0 none */
+static inline bool mux_is_zoomed(const struct mux *m) { return m && bm_zoom_active(m->zoom_peek); }
+void mux_zoom_pane(struct mux *m, struct pane *p);
+void mux_zoom_exit(struct mux *m);
 void mux_manager_open(struct mux *m, const struct pane *here);
+void mux_manager_open_slot(struct mux *m, int slot);
 void mux_manager_select_kind(struct mux *m, int kind);
 void mux_manager_look(struct mux *m);
 bool mux_manager_open_player(struct mux *m, const char *path, uint64_t run);
@@ -488,6 +490,7 @@ int mux_record_look_meta(const struct mux *m, const char *id, char *command, siz
  * in a viewer pane, or start an ended process again. New panes use
  * free subquads. A failed launch returns false with a notice. */
 bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *replace);
+bool mux_launch_pick_at(struct mux *m, const struct pick *p, int cat, struct pane *replace, int target_slot);
 void mux_active_cwd(const struct mux *m, char *cwd, size_t n);
 void mux_new_terminal(struct mux *m, int at); /* at: a free place, -1 where a new pane goes */
 void mux_new_interface(struct mux *m, int at); /* backmux interface, placed as mux_new_terminal */

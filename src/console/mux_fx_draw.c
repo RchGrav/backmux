@@ -119,7 +119,7 @@ static void apply_slot(struct mux *m, struct mux_fx_slot *s, bool scoped, struct
             struct bm_sky sky = f->sky;
             if (s == f->world && s->role == MUX_FX_SCENE && f->fx_rain != BM_RAIN_REPORT) sky.thunder = 1;
             size_t count = 0;
-            for (int i = 0; !m->zoom && i < m->ndiv && count < MUX_VIEW_CELLS; i++) {
+            for (int i = 0; !mux_is_zoomed(m) && i < m->ndiv && count < MUX_VIEW_CELLS; i++) {
                 const struct mux_divider *d = &m->div[i];
                 lines[count++] = (struct bm_divider){d->at, d->from, d->to, d->across};
             }

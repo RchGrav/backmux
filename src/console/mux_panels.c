@@ -138,7 +138,7 @@ void mux_panels_stop(struct mux *m) {
 
 bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     if (m->pn.choice.owner) return mux_zone_panel_key(m, k, n);
-    if (m->pn.menu.on) return mux_pane_menu_key(m, k, n);
+    if (mux_pane_menu_is_open(m)) return mux_pane_menu_key(m, k, n);
     int which = m->pn.keys;
     if (!mux_panel_is_open(m, which)) {
         m->pn.keys = PANEL_NONE;
@@ -182,7 +182,7 @@ bool mux_panels_first(struct mux *m, int b, int row, int col, bool release) {
     (void)b;
     (void)release;
     if (m->fl != FL_NONE || m->prompt != PROMPT_NONE) return false;
-    if (m->pn.menu.on || m->pn.choice.owner || m->pn.held != PANEL_NONE) return true;
+    if (mux_pane_menu_is_open(m) || m->pn.choice.owner || m->pn.held != PANEL_NONE) return true;
     if (m->chat && chat_dragging(m->chat)) return false;
     return panel_at(m, row, col) != PANEL_NONE && !under_chat(m, row, col);
 }
@@ -212,7 +212,7 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
         mux_zone_panel_mouse(m, b, row, col, release);
         return true;
     }
-    if (m->pn.menu.on) return mux_pane_menu_mouse(m, b, row, col, release);
+    if (mux_pane_menu_is_open(m)) return mux_pane_menu_mouse(m, b, row, col, release);
     bool motion = (b & 32) != 0, press = (b & 96) == 0 && !release;
     if (motion && (b & 3) == 3 && m->pn.held != PANEL_NONE) { /* no button held: its release went elsewhere */
         m->pn.f[m->pn.held].grab = FW_NONE;
@@ -250,7 +250,7 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
 }
 
 bool mux_panels_want_motion(const struct mux *m) {
-    return m->fl == FL_NONE && m->pn.menu.on;
+    return m->fl == FL_NONE && mux_pane_menu_is_open(m);
 }
 
 /* ---- drawing --------------------------------------------------------------- */

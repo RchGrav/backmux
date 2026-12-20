@@ -141,6 +141,11 @@ impl BmPtyTyping {
                         };
                     } else if (0x40..=0x7e).contains(&b) {
                         self.esc = EscState::Ground;
+                        // CSI-u plain Enter (\x1b[13u) clears the active line just like \r/\n.
+                        if !private && b == b'u' && param == 13 {
+                            self.clear();
+                            continue;
+                        }
                         // Ignore focus (I/O), mouse (M/m), DSR/DA replies (R/c/n),
                         // and bracketed paste end (201~).
                         let ignored = private && matches!(b, b'M' | b'm' | b'R' | b'c' | b'n')
@@ -297,6 +302,7 @@ pub unsafe extern "C" fn bm_pty_queued_sync(
         .create(true)
         .truncate(true)
         .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(&tmp)
         .and_then(|mut f| std::io::Write::write_all(&mut f, body.as_bytes()))
         .is_ok();
@@ -418,5 +424,15 @@ mod tests {
             assert!(!dir.join("../escape.queued").exists());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn csi_u_plain_enter_clears_dirty() {
+        let mut t = BmPtyTyping::new();
+        t.on_input(b"draft", 1000);
+        assert!(t.dirty);
+        t.on_input(b"\x1b[13u", 1100);
+        assert!(!t.dirty);
+        assert_eq!(t.delay_ms(1100, 15_000), 0);
     }
 }

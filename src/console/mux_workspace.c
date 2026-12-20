@@ -20,8 +20,8 @@ char *bm_workspace_state(struct mux *m) {
     fprintf(f, "{\"zone\":%d,\"primary\":%s,\"shared\":%s,\"view\":{\"left\":%d,\"top\":%d,"
                "\"width\":%d,\"height\":%d,\"grid\":%s,\"zoom\":%s,\"dividers\":[",
             mux_view_zone(m) + 1, boolean(m->bus && bus_role(m->bus) == BUS_PRIMARY), boolean(m->bus),
-            m->vx % MUX_ZONE, m->vy % MUX_ZONE, mux_view_w(m), mux_view_h(m), boolean(m->grid), boolean(m->zoom));
-    for (int i = 0; !m->zoom && i < m->ndiv; i++) {
+            m->vx % MUX_ZONE, m->vy % MUX_ZONE, mux_view_w(m), mux_view_h(m), boolean(m->grid), boolean(mux_is_zoomed(m)));
+    for (int i = 0; !mux_is_zoomed(m) && i < m->ndiv; i++) {
         struct mux_divider *d = &m->div[i];
         fprintf(f, "%s{\"divider\":\"D%d\",\"axis\":\"%s\",\"cell\":%d}", i ? "," : "", i + 1,
                 d->across ? "vertical" : "horizontal", d->at);
@@ -88,7 +88,7 @@ static const char *apply(struct mux *m, const struct bm_workspace_change *c) {
         mux_move_layout(m);
         mux_focus_in_view(m);
     } else if (!strcmp(action, "view.set")) {
-        if (m->zoom && (c->width > 0 || c->height > 0)) mux_zoom_toggle(m);
+        if (mux_is_zoomed(m) && (c->width > 0 || c->height > 0)) mux_zoom_exit(m);
         if (c->width > 0 || c->height > 0)
             mux_view_size_set(m, c->width > 0 ? c->width : mux_view_w(m), c->height > 0 ? c->height : mux_view_h(m));
         if (c->grid >= 0 && m->grid != c->grid) mux_adjust_toggle(m);
@@ -96,7 +96,7 @@ static const char *apply(struct mux *m, const struct bm_workspace_change *c) {
                     c->top < 0 ? m->vy : z / 3 * MUX_ZONE + c->top);
         mux_focus_in_view(m);
     } else if (!strcmp(action, "view.divider")) {
-        if (c->divider < 0 || c->divider >= m->ndiv || m->zoom) return "The divider is unavailable.";
+        if (c->divider < 0 || c->divider >= m->ndiv || mux_is_zoomed(m)) return "The divider is unavailable.";
         if (m->grid) mux_adjust_toggle(m);
         mux_split_ratios(m, m->adj_ratio[0], m->adj_ratio[1]);
         mux_band_drag(m, c->divider, c->cell);
@@ -130,9 +130,11 @@ static const char *apply(struct mux *m, const struct bm_workspace_change *c) {
             if (p->rfd < 0) return "Select the terminal connected to this pane.";
             mux_pane_detach(m, p);
         } else if (!strcmp(action, "pane.zoom")) {
-            mux_set_focus(m, p);
-            if (m->zoom != c->on) mux_zoom_toggle(m);
-            if (m->zoom != c->on) return "This pane cannot zoom.";
+            if (c->on && (!mux_is_zoomed(m) || strcmp(bm_zoom_pane_id(m->zoom_peek), p->id) != 0))
+                mux_zoom_pane(m, p);
+            else if (!c->on && mux_is_zoomed(m))
+                mux_zoom_exit(m);
+            if (mux_is_zoomed(m) != c->on) return "This pane cannot zoom.";
         } else return "Unknown workspace action.";
     }
     m->advertise = m->dirty = true;

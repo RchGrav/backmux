@@ -27,12 +27,14 @@ struct pane *mux_links_open(struct mux *m, const char *machine, const char *id, 
 /* Record Manager pulls prefer visible free homes. CLI opens use the
  * normal new-process placement rules. */
 bool mux_links_attach(struct mux *m, const char *machine, const char *id, const char *name, bool pull, struct pane *replace);
+bool mux_links_attach_at(struct mux *m, const char *machine, const char *id, const char *name, bool pull, struct pane *replace, int target_slot);
 /* An attach waiting for its stream (mux_link_wait.c): p, from
  * mux_links_open, stays off the map until the stream's first bytes come,
  * then checks for space again. False when too many wait.
  * tick looks at the streams; due is how long until the next look, -1 with
  * none waiting; drop lets go of them all. */
 bool mux_link_wait(struct mux *m, struct pane *p, bool pull, struct pane *replace);
+bool mux_link_wait_at(struct mux *m, struct pane *p, bool pull, struct pane *replace, int target_slot);
 struct pane *mux_link_waiting(const struct mux *m, const char *id); /* its pane, or NULL */
 void mux_link_wait_tick(struct mux *m);
 int64_t mux_link_wait_due(const struct mux *m);

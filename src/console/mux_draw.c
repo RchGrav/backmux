@@ -160,7 +160,7 @@ static void draw_name_bar(struct mux *m, struct pane *p, struct comp_want *want,
     }
     if (mux_pane_locked(p)) snprintf(flags[nf++], 40, " LOCKED ");
     if (p->queued_msgs > 0 && nf < 4) snprintf(flags[nf++], 40, " MSG +%d ", p->queued_msgs);
-    if (m->zoom && p == m->active) snprintf(flags[nf++], 40, " ZOOM ");
+    if (mux_is_zoomed(m) && p == m->active) snprintf(flags[nf++], 40, " ZOOM ");
     if (focus && !mux_bar_on(m)) {
         const char *mode = m->mode == MODE_NAV ? "NAVIGATE" : m->mode == MODE_MOVE ? "MOVE" : NULL;
         if (mode && nf < 4) snprintf(flags[nf++], 40, " %s ", mode);
@@ -311,7 +311,7 @@ void mux_draw_travel(struct mux *m, struct mux_part *parts, int count, struct co
 void mux_compose_panes(struct mux *m, struct comp_want *want) {
     comp_begin(m->comp, NULL);
     struct pane *f = m->active && m->active->visible ? m->active : NULL;
-    bool full = m->zoom && f != NULL;
+    bool full = mux_is_zoomed(m) && f != NULL;
     /* the panes in view, each once */
     struct pane *vis[MUX_VIEW_CELLS];
     int n = 0;

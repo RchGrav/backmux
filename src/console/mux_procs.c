@@ -316,14 +316,17 @@ static bool take_id(struct mux *m, const char *id, const char *fallback_name, st
  * logs --view -f (a service), with --rm so it leaves no record once
  * closed. An ended process is started again in the background, and shown
  * as a pane when it has a terminal. */
-bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *replace) {
+bool mux_launch_pick_at(struct mux *m, const struct pick *p, int cat, struct pane *replace, int target_slot) {
     if (replace) {
         struct pane *known = mux_pane_for_record(m, p->id);
         if (known) return mux_replace_pane(m, replace, known) == 0;
     }
     if (cat == PK_TTY)
         for (int s = 0; s < MUX_SLOTS; s++)
-            if (m->base[s] && !strcmp(m->base[s]->id, p->id)) return mux_take_place(m, NULL, m->base[s]) == 0;
+            if (m->base[s] && !strcmp(m->base[s]->id, p->id)) {
+                if (target_slot >= 0) return mux_pull_place(m, m->base[s], target_slot) == 0;
+                return mux_take_place(m, NULL, m->base[s]) == 0;
+            }
     if (!replace && mux_pane_total(m) >= MUX_MAX_PANES && (cat != PK_ENDED || p->tty)) {
         mux_notice(m, MUX_PANES_FULL);
         return false;
@@ -332,8 +335,8 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *
     struct backmux_view view = {0};
     if (cat == PK_TTY) {
         char machine[ALIAS_MAX_LEN + 1], addr[64];
-        bool pull = !replace && mux_links_held(m, p->id, machine, sizeof(machine), addr, sizeof(addr), NULL);
-        int slot = pull ? mux_pull_slot(m) : -1;
+        bool pull = !replace && (target_slot >= 0 || mux_links_held(m, p->id, machine, sizeof(machine), addr, sizeof(addr), NULL));
+        int slot = target_slot >= 0 ? target_slot : pull ? mux_pull_slot(m) : -1;
         if (pull && slot < 0) return false;
         const char *why = NULL;
         struct pane *np = mux_pane_open(p->id, p->name, p->sock, replace ? replace->rows : m->arows,
@@ -353,12 +356,12 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *
     }
     if (cat == PK_SCROLL && p->acp) {
         struct pane *ep = mux_pane_for_record(m, p->id);
-        if (ep) return mux_take_place(m, NULL, ep) == 0;
+        if (ep) return (target_slot >= 0 ? mux_pull_place(m, ep, target_slot) : mux_take_place(m, NULL, ep)) == 0;
         if (backmux_open_agent_view(p->id, &view, err, sizeof(err)) != 0) {
             mux_notice(m, "Cannot open %s. %s", p->name, err);
             return false;
         }
-        bool opened = take_id(m, view.id, p->name, replace);
+        bool opened = target_slot >= 0 ? open_pane_id(m, view.id, p->name, target_slot) : take_id(m, view.id, p->name, replace);
         if (opened) mux_chat_avoid(m, m->active, false);
         backmux_release_view(&view, !opened);
         return opened;
@@ -380,14 +383,18 @@ bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *
             mux_notice(m, "cannot open %s: %s", p->name, err[0] ? err : "the viewer did not start");
             return false;
         }
-        bool opened = take_id(m, view.id, p->name, replace);
+        bool opened = target_slot >= 0 ? open_pane_id(m, view.id, p->name, target_slot) : take_id(m, view.id, p->name, replace);
         backmux_release_view(&view, !opened);
         return opened;
     }
     if (!mux_start_again(m, p->id, p->name)) return false;
-    if (p->tty) return take_id(m, p->id, p->name, replace);
+    if (p->tty) return target_slot >= 0 ? open_pane_id(m, p->id, p->name, target_slot) : take_id(m, p->id, p->name, replace);
     mux_notice(m, "started %s", p->name);
     return true;
+}
+
+bool mux_launch_pick(struct mux *m, const struct pick *p, int cat, struct pane *replace) {
+    return mux_launch_pick_at(m, p, cat, replace, -1);
 }
 
 /* The active pane's working directory now: its foreground program's, else

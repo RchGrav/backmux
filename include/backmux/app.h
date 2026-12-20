@@ -587,3 +587,4 @@ int bm_cli_operation(const char *verb, int argc, char *const *argv);
 
 #include "backmux/app_links.h"
 #include "backmux/app_pty_msg.h"
+#include "backmux/app_zoom.h"

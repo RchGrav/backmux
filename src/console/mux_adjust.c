@@ -20,7 +20,7 @@ void mux_adjust_toggle(struct mux *m) {
 /* The dividers under the pointer: a column line's index + 1 in the low
  * byte, a row line's in the next; 0 for none. */
 static int dividers_at(const struct mux *m, int row, int col) {
-    if (m->zoom || m->arows < 3 || m->tcols < 3) return 0;
+    if (mux_is_zoomed(m) || m->arows < 3 || m->tcols < 3) return 0;
     int across = mux_band_divider_at(m, true, row, col), down = mux_band_divider_at(m, false, row, col);
     return (across + 1) | (down + 1) << 8;
 }

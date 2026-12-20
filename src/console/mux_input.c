@@ -354,7 +354,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
 static bool codex_paste(struct mux *m) {
     struct pane *p = m->active;
     if (!p || !p->visible || p->machine[0] || m->prompt != PROMPT_NONE || m->fl != FL_NONE ||
-        m->help || m->pn.menu.on || m->pn.keys < PANEL_NONE || m->copying.pane ||
+        m->help || mux_pane_menu_is_open(m) || m->pn.keys < PANEL_NONE || m->copying.pane ||
         mux_play_on(m, p) || mux_scroll_on(m, p) || (m->chat && chat_has_keyboard(m->chat))) return false;
     struct backmux_screen_modes modes;
     backmux_screen_modes(p->scr, &modes);

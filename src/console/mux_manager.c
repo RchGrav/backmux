@@ -270,6 +270,7 @@ void mux_manager_open(struct mux *m, const struct pane *here) {
         m->fl = FL_NONE;
         return;
     }
+    m->manager->target_slot = -1;
     if (here) {
         struct mux_manager *g = m->manager;
         g->attach_here = true;
@@ -296,6 +297,13 @@ void mux_manager_open(struct mux *m, const struct pane *here) {
     m->manager->follow = true; /* on the tab that holds the active pane's row */
     const char *active_id = m->active ? (m->active->broker[0] ? m->active->broker : m->active->id) : NULL;
     mux_manager_refresh(m, active_id);
+}
+
+void mux_manager_open_slot(struct mux *m, int slot) {
+    mux_open_floater(m, FL_MANAGER);
+    if (!m->manager) return;
+    m->manager->target_slot = slot;
+    mux_manager_select_kind(m, PK_TTY);
 }
 
 /* Select the first row of a kind (enum pick_cat), on the tab that holds
@@ -427,7 +435,7 @@ static bool open_running(struct mux *m, const char *id, int kind, struct pane *r
     char machine[ALIAS_MAX_LEN + 1], name[ALIAS_MAX_LEN + 1];
     if (mux_links_find(m, id, machine, sizeof(machine), name, sizeof(name)) &&
         !local_record(m, id)) { /* a linked machine's */
-        if (mux_links_attach(m, machine, id, name, true, replace)) return true;
+        if (mux_links_attach_at(m, machine, id, name, true, replace, manager->target_slot)) return true;
         snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
         return false;
     }
@@ -441,7 +449,7 @@ static bool open_running(struct mux *m, const char *id, int kind, struct pane *r
                  "The process has ended. Press Enter to launch it.");
         return false;
     }
-    if (mux_launch_pick(m, &pick, kind, replace)) return true;
+    if (mux_launch_pick_at(m, &pick, kind, replace, manager->target_slot)) return true;
     snprintf(manager->status, sizeof(manager->status), "%s", m->notice);
     return false;
 }

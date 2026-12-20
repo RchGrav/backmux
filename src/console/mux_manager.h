@@ -50,6 +50,7 @@ struct mux_manager {
     size_t count, selected;
     bool attach_here;
     int here_slot;
+    int target_slot; /* >= 0: Window Panel right-click "Attach..." destination */
     char here_id[ID_STR_LEN], here_place[16];
     int column;                 /* enum manager_column under the cursor */
     int tab;                    /* enum manager_tab: the open tab; the rows are its rows */

@@ -13,16 +13,62 @@
 static const char HINT[] = "\xe2\x86\x90\xe2\x86\x92 width  \xe2\x86\x91\xe2\x86\x93 height";
 _Static_assert(ZOOM_PANEL_W >= 1 + 5 + 2 + 21 + 1, "mux_panel.h gives the zoom bar room for its size and its hint");
 
-/* The prefix then z. One pane in view: nothing to zoom from. */
-void mux_zoom_toggle(struct mux *m) {
-    bool zoom = !m->zoom && m->active && m->active->visible && mux_pane_here(m) > 1;
-    if (zoom == m->zoom) return;
+static void restore_focus_id(struct mux *m, const char *id) {
+    if (id && id[0]) {
+        for (int i = 0; i < MUX_SLOTS; i++) {
+            if (m->base[i] && !strcmp(m->base[i]->id, id)) {
+                m->active = m->base[i];
+                if (m->chat && m->active->agent[0]) chat_show_call(m->chat, m->active->id, m->active->name);
+                else if (m->chat) m->app = m->active, chat_set_screen(m->chat, m->active->scr, m->active->name);
+                return;
+            }
+        }
+    }
+    mux_focus_in_view(m);
+}
+
+void mux_zoom_exit(struct mux *m) {
+    char restore[ID_STR_LEN] = "";
+    if (!bm_zoom_exit(m->zoom_peek, restore, sizeof(restore))) return;
     mux_zoom_begin(m);
-    m->zoom = zoom;
+    mux_relayout(m);
+    restore_focus_id(m, restore);
     mux_relayout(m);
 }
 
-/* The view's size as the bar's size box shows it: " 2x2 ". */
+/* Toggle non-destructive full-screen zoom/peek for pane p without mutating
+ * (m->vx, m->vy, m->vw_want, m->vh_want). */
+void mux_zoom_pane(struct mux *m, struct pane *p) {
+    if (!p || !p->id[0] || mux_base_slot(m, p) < 0) return;
+    const char *cur = m->active ? m->active->id : "";
+    bool allow = mux_pane_total(m) > 1;
+    char restore[ID_STR_LEN] = "";
+    if (p->visible && (!mux_is_zoomed(m) || !strcmp(bm_zoom_pane_id(m->zoom_peek), p->id))) mux_zoom_begin(m);
+    int rc = bm_zoom_toggle(m->zoom_peek, p->id, cur, allow, restore, sizeof(restore));
+    if (rc < 0) return;
+    mux_relayout(m);
+    if (rc == 0) {
+        restore_focus_id(m, restore);
+        mux_relayout(m);
+    } else if (m->chat && p->agent[0]) {
+        chat_show_call(m->chat, p->id, p->name);
+    } else if (m->chat) {
+        m->app = p;
+        chat_set_screen(m->chat, p->scr, p->name);
+    }
+    m->dirty = m->advertise = true;
+}
+
+/* The prefix then z. One pane total: nothing to zoom from. */
+void mux_zoom_toggle(struct mux *m) {
+    if (mux_is_zoomed(m)) {
+        mux_zoom_exit(m);
+        return;
+    }
+    if (m->active && m->active->visible && mux_pane_here(m) > 1) mux_zoom_pane(m, m->active);
+}
+
+/* The view's size as the zoom bar shows it: " 2x2 ". */
 void mux_zoom_size_label(const struct mux *m, char *out, size_t size) {
     snprintf(out, size, " %dx%d ", mux_view_w(m), mux_view_h(m));
 }
@@ -40,7 +86,7 @@ bool mux_zoom_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     int modifier, w, h;
     char arrow = mux_arrow_of(k, n, &modifier, false);
     if (!arrow) return false;
-    if (m->zoom) mux_zoom_toggle(m);
+    if (mux_is_zoomed(m)) mux_zoom_exit(m);
     mux_view_wanted(m, &w, &h);
     if (arrow == 'C' || arrow == 'D') w += arrow == 'C' ? 1 : -1;
     else h += arrow == 'B' ? 1 : -1;

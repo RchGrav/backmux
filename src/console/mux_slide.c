@@ -29,7 +29,7 @@ void mux_slide_begin(struct mux *m, int nx, int ny) {
         mux_slide_stop(m);
         return;
     }
-    if (m->cam && m->travel.ready && !m->zoom && (dx || dy)) {
+    if (m->cam && m->travel.ready && !mux_is_zoomed(m) && (dx || dy)) {
         /* Retarget from the last displayed rectangles, including a reversal. */
         memcpy(m->travel.from, m->travel.shown, sizeof(m->travel.from));
         m->travel.ready = false;
@@ -41,7 +41,7 @@ void mux_slide_begin(struct mux *m, int nx, int ny) {
     if (!g_slide || (!dx && !dy) || m->tcols < 20 || m->arows < 6) return; /* on a screen worth it */
     m->slide_dx = dx, m->slide_dy = dy;
     m->cam_fx = m->vx, m->cam_fy = m->vy, m->cam_tx = nx, m->cam_ty = ny;
-    if (!m->zoom) {
+    if (!mux_is_zoomed(m)) {
         mux_travel_begin(m);
         m->cam = true;
         m->slide_pending = true;
@@ -67,7 +67,7 @@ void mux_zoom_begin(struct mux *m) {
     m->slide_pending = true;
     m->slide_dx = m->slide_dy = 0;
     m->glide = p;
-    m->zooming = m->zoom ? -1 : 1;
+    m->zooming = mux_is_zoomed(m) ? -1 : 1;
     m->glide_row = p->row;
     m->glide_col = p->col;
     m->dirty = true;
@@ -101,7 +101,6 @@ static bool window_tile(struct mux *m, int wx, int wy, struct backmux_snapshot *
     struct mux_part part[MUX_VIEW_CELLS];
     struct mux_divider div[MUX_VIEW_CELLS];
     int vx = m->vx, vy = m->vy, nparts = m->nparts, ndiv = m->ndiv;
-    bool zoom = m->zoom;
     memcpy(cell, m->cell, sizeof(cell));
     memcpy(part, m->part, sizeof(part));
     memcpy(div, m->div, sizeof(div));
@@ -111,7 +110,7 @@ static bool window_tile(struct mux *m, int wx, int wy, struct backmux_snapshot *
                                           p->box_col, p->box_w, p->mark_col, p->close_col};
     }
     m->dry = true;
-    m->vx = wx, m->vy = wy, m->zoom = false;
+    m->vx = wx, m->vy = wy;
     mux_relayout(m);
     struct comp_want want;
     mux_compose_panes(m, &want);
@@ -125,7 +124,7 @@ static bool window_tile(struct mux *m, int wx, int wy, struct backmux_snapshot *
         backmux_lines_rect(seam, offset + a->c0 - 1, top, a->c1 - a->c0 + 2, a->r1 - top + 1, weight);
     }
     bool taken = comp_take_frame(m->comp, tile) == 0;
-    m->vx = vx, m->vy = vy, m->zoom = zoom, m->nparts = nparts, m->ndiv = ndiv;
+    m->vx = vx, m->vy = vy, m->nparts = nparts, m->ndiv = ndiv;
     memcpy(m->part, part, sizeof(part));
     memcpy(m->div, div, sizeof(div));
     memcpy(m->cell, cell, sizeof(cell));

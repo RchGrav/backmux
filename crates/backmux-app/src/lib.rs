@@ -44,6 +44,7 @@ mod settings;
 mod workspace;
 mod watermark;
 mod zones;
+mod zoom_peek;
 
 #[no_mangle]
 pub extern "C" fn bm_console_use_fifo() -> bool {

@@ -46,9 +46,6 @@ struct mux_panels {
     /* The last left press in Terminal zones on a window (zone * 9 + window) and
      * when, for a double click */
     struct { int win; int64_t ms; } zclick;
-    /* the Window Panel's menu for a pane (mux_pane_menu.c): open or not,
-     * the pane, the pointer cell it opened at, and the item selected */
-    struct { bool on; struct pane *pane; int row, col, sel; } menu;
     /* Selected subquad in the zone, cut process ID and window drag. */
     int cx, cy;
     char cut[ID_STR_LEN];
@@ -88,8 +85,10 @@ void mux_windows_panel_mouse(struct mux *m, int b, int row, int col, bool releas
 void mux_zoom_size_label(const struct mux *m, char *out, size_t size);
 void mux_zoom_panel_draw(struct mux *m);
 bool mux_zoom_panel_key(struct mux *m, const unsigned char *k, size_t n);
-/* mux_pane_menu.c: the Window Panel's menu for a pane, over everything */
-void mux_pane_menu_open(struct mux *m, struct pane *p, int row, int col);
+/* mux_pane_menu.c: the Window Panel's context menu, state owned by Rust (bm_zoom_peek) */
+bool mux_pane_menu_is_open(const struct mux *m);
+void mux_pane_menu_open_pane(struct mux *m, struct pane *p, int free_slot, int row, int col);
+void mux_pane_menu_open_slot(struct mux *m, int win_num, int free_slot, int row, int col);
 void mux_pane_menu_close(struct mux *m);
 bool mux_pane_menu_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_pane_menu_mouse(struct mux *m, int b, int row, int col, bool release);

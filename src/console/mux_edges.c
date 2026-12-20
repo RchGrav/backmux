@@ -19,7 +19,7 @@ void mux_move_layout(struct mux *m) {
 /* Match panes by identity. Newly visible panes start at their destination. */
 void mux_animate_layout(struct mux *m, const struct mux_part *old, int n) {
     if (mux_sliding(m)) mux_slide_stop(m);
-    if (!g_slide || m->zoom || !n || m->trows < 6 || m->tcols < 20) return;
+    if (!g_slide || mux_is_zoomed(m) || !n || m->trows < 6 || m->tcols < 20) return;
     double duration = 0;
     for (int i = 0; i < m->nparts; i++) {
         struct mux_part b = m->part[i], a = b;
@@ -40,7 +40,7 @@ void mux_animate_layout(struct mux *m, const struct mux_part *old, int n) {
 
 bool mux_edge_frame(struct mux *m, struct comp_want *want) {
     double t = (double)(m->now - m->edges.start) / m->edges.duration;
-    if (t >= 1 || m->nparts != m->edges.count || m->zoom) goto done;
+    if (t >= 1 || m->nparts != m->edges.count || mux_is_zoomed(m)) goto done;
     for (int i = 0; i < m->nparts; i++) {
         struct mux_part a = m->part[i], b = m->edges.to[i];
         if (a.pane != b.pane || a.r0 != b.r0 || a.r1 != b.r1 || a.c0 != b.c0 || a.c1 != b.c1) goto done;
