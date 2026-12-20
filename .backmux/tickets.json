@@ -287,6 +287,38 @@
       "resolved": false,
       "updated_ms": 1797802097469,
       "workpad": false
+    },
+    {
+      "body": "Wave 2B ready for peer review (commits e324057d, d1ff8ac3 on feature/wave2-mux-ergonomics). Non-destructive viewport-preserving zoom/peek & centered 'Add to bar' group-1 terminal buttons moved to crates/backmux-app/src/zoom_peek.rs (tests split to zoom_peek_tests.rs) via include/backmux/app_zoom.h; deleted m->zoom/zoom_fit from mux.h. Also folded in pty_msg.rs polish (O_NOFOLLOW on .queued.tmp + CSI-u plain Enter clears dirty). Verified: make lint, cargo clippy -D warnings, backmux-app 63/63, test_wave2b_ergonomics.sh PASS, test_zoom_bar_and_z PASS.",
+      "id": 230,
+      "issue": 39,
+      "resolved": false,
+      "updated_ms": 1797803577966,
+      "workpad": false
+    },
+    {
+      "body": "Wave 2B ready for peer review (commits e324057d, d1ff8ac3 on feature/wave2-mux-ergonomics). Window Panel 400ms double-click zoom (preserving vx/vy/vw_want/vh_want) & right-click create/attach context menu model moved to crates/backmux-app/src/zoom_peek.rs sharing bm_free_subquad ([0,3,1,2] A->D->B->C); deleted m->pn.menu from mux_panel.h; updated src/cli/help/keys/windows.txt. Verified: make lint, cargo clippy -D warnings, backmux-app 63/63, test_wave2b_ergonomics.sh PASS, test_help.sh PASS.",
+      "id": 232,
+      "issue": 38,
+      "resolved": false,
+      "updated_ms": 1797803578021,
+      "workpad": false
+    },
+    {
+      "body": "Wave 2B ready for peer review (commit d1ff8ac3 on feature/wave2-mux-ergonomics). Bottom-bar layout, shortening/dropping, unified Menu, and Left/Right Button Manager (with inward hide/re-add stacking and bar-layout persistence) moved to crates/backmux-app/src/{bar,bar_menu}.rs via include/backmux/app_bar.h; mux_bar.c is now a thin C blit/click adapter (BM-40 kept cancelled so BA_CHAT retains renameable handle). Note: Menu button uses single-width U+2261 ('≡') instead of East Asian Wide U+2630 ('☰') so screenshot/click columns stay 1:1 across libvterm and test helpers (U+2630 len=118/120 shifted open_windows_panel by -1). Registered bar-layout in config_values.c; placed REC (payload=98) inner-left of Right group so Clock stays far right. Explicit test updates for BM-41: tests/test_screen.sh:92,127,388, tests/test_view_size.sh:148,155, tests/test_console_fx.sh:265-272, tests/test_todo_window.sh:51,139. Verified: make lint, cargo clippy -D warnings, backmux-app 63/63, backmux 14/14, test_help.sh PASS, test_wave2a/2b PASS, test_backmux.sh 6/6 PASS, PNG checks at 80x24 & 120x40 clean. Request Linux check of test_console_fx.sh (macOS bash 3.2 hit line 254 startup timing).",
+      "id": 234,
+      "issue": 41,
+      "resolved": false,
+      "updated_ms": 1797803578061,
+      "workpad": false
+    },
+    {
+      "body": "Wave 2B ready for peer review (commit d1ff8ac3 on feature/wave2-mux-ergonomics). Unified floating-window geometry, per-window Pin (◈/◇), Shelve (−), active-pane obstruction dodging/auto-shelve, and Shelf (N) popup moved to crates/backmux-app/src/{float_mgr,float_shelf}.rs via include/backmux/app_float.h; floatwin.{h,c} and Chat wired as thin adapters. Todo Ctrl-P keeps compact-pin and syncs bm_float_set_pinned(BM_FLOAT_TODO). Kept chat_put_away after mux_links_start so backmux_shell_start_cmd startup stays clean. Updated docs/glossary.md and tests/test_todo_window.sh:76-80 (pin Todo via ◇ before clicking exposed pane). Verified: make lint (mux.c 572/600), cargo clippy -D warnings, backmux-app 63/63, test_todo_window.sh PASS, test_changes_panel.sh PASS, test_wave2a/2b PASS, PNG checks at 80x24 & 120x40 clean.",
+      "id": 236,
+      "issue": 35,
+      "resolved": false,
+      "updated_ms": 1797803578107,
+      "workpad": false
     }
   ],
   "events": [
@@ -2753,6 +2785,138 @@
       "seq": 224,
       "state": "Done",
       "time_ms": 1797802097490
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 39,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 225,
+      "state": "In Progress",
+      "time_ms": 1797802301044
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 38,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 226,
+      "state": "In Progress",
+      "time_ms": 1797802301055
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 41,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 227,
+      "state": "In Progress",
+      "time_ms": 1797802301084
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 35,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 228,
+      "state": "In Progress",
+      "time_ms": 1797802301107
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 39,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 229,
+      "state": "Human Review",
+      "time_ms": 1797803577953
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 39,
+      "note": "Wave 2B ready for peer review (commits e324057d, d1ff8ac3 on feature/wave2-mux-ergonomics). Non-destructive viewport-preserving zoom/peek & centered 'Add to bar' group-1 terminal buttons moved to crates/backmux-app/src/zoom_peek.rs (tests split to zoom_peek_tests.rs) via include/backmux/app_zoom.h; deleted m->zoom/zoom_fit from mux.h. Also folded in pty_msg.rs polish (O_NOFOLLOW on .queued.tmp + CSI-u plain Enter clears dirty). Verified: make lint, cargo clippy -D warnings, backmux-app 63/63, test_wave2b_ergonomics.sh PASS, test_zoom_bar_and_z PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 230,
+      "state": "Human Review",
+      "time_ms": 1797803577966
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 38,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 231,
+      "state": "Human Review",
+      "time_ms": 1797803577997
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 38,
+      "note": "Wave 2B ready for peer review (commits e324057d, d1ff8ac3 on feature/wave2-mux-ergonomics). Window Panel 400ms double-click zoom (preserving vx/vy/vw_want/vh_want) & right-click create/attach context menu model moved to crates/backmux-app/src/zoom_peek.rs sharing bm_free_subquad ([0,3,1,2] A->D->B->C); deleted m->pn.menu from mux_panel.h; updated src/cli/help/keys/windows.txt. Verified: make lint, cargo clippy -D warnings, backmux-app 63/63, test_wave2b_ergonomics.sh PASS, test_help.sh PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 232,
+      "state": "Human Review",
+      "time_ms": 1797803578021
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 41,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 233,
+      "state": "Human Review",
+      "time_ms": 1797803578039
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 41,
+      "note": "Wave 2B ready for peer review (commit d1ff8ac3 on feature/wave2-mux-ergonomics). Bottom-bar layout, shortening/dropping, unified Menu, and Left/Right Button Manager (with inward hide/re-add stacking and bar-layout persistence) moved to crates/backmux-app/src/{bar,bar_menu}.rs via include/backmux/app_bar.h; mux_bar.c is now a thin C blit/click adapter (BM-40 kept cancelled so BA_CHAT retains renameable handle). Note: Menu button uses single-width U+2261 ('≡') instead of East Asian Wide U+2630 ('☰') so screenshot/click columns stay 1:1 across libvterm and test helpers (U+2630 len=118/120 shifted open_windows_panel by -1). Registered bar-layout in config_values.c; placed REC (payload=98) inner-left of Right group so Clock stays far right. Explicit test updates for BM-41: tests/test_screen.sh:92,127,388, tests/test_view_size.sh:148,155, tests/test_console_fx.sh:265-272, tests/test_todo_window.sh:51,139. Verified: make lint, cargo clippy -D warnings, backmux-app 63/63, backmux 14/14, test_help.sh PASS, test_wave2a/2b PASS, test_backmux.sh 6/6 PASS, PNG checks at 80x24 & 120x40 clean. Request Linux check of test_console_fx.sh (macOS bash 3.2 hit line 254 startup timing).",
+      "related": null,
+      "revision": 0,
+      "seq": 234,
+      "state": "Human Review",
+      "time_ms": 1797803578061
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 35,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 235,
+      "state": "Human Review",
+      "time_ms": 1797803578080
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 35,
+      "note": "Wave 2B ready for peer review (commit d1ff8ac3 on feature/wave2-mux-ergonomics). Unified floating-window geometry, per-window Pin (◈/◇), Shelve (−), active-pane obstruction dodging/auto-shelve, and Shelf (N) popup moved to crates/backmux-app/src/{float_mgr,float_shelf}.rs via include/backmux/app_float.h; floatwin.{h,c} and Chat wired as thin adapters. Todo Ctrl-P keeps compact-pin and syncs bm_float_set_pinned(BM_FLOAT_TODO). Kept chat_put_away after mux_links_start so backmux_shell_start_cmd startup stays clean. Updated docs/glossary.md and tests/test_todo_window.sh:76-80 (pin Todo via ◇ before clicking exposed pane). Verified: make lint (mux.c 572/600), cargo clippy -D warnings, backmux-app 63/63, test_todo_window.sh PASS, test_changes_panel.sh PASS, test_wave2a/2b PASS, PNG checks at 80x24 & 120x40 clean.",
+      "related": null,
+      "revision": 0,
+      "seq": 236,
+      "state": "Human Review",
+      "time_ms": 1797803578107
     }
   ],
   "format": "backmux.tickets.v1",
@@ -3299,10 +3463,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Add bottom-bar Shelf and active-pane obstruction dodging for all floating windows",
-      "updated_ms": 1797797109996
+      "updated_ms": 1797803578107
     },
     {
       "assignee": null,
@@ -3355,10 +3519,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Add Window Panel right-click pane create/attach (prefix-Enter subquad order) and double-click viewport-preserving zoom",
-      "updated_ms": 1797797109962
+      "updated_ms": 1797803578021
     },
     {
       "assignee": null,
@@ -3375,10 +3539,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Make pane zoom non-destructive to viewport geometry and add centered \"Add to bar\" quick-peek terminal buttons",
-      "updated_ms": 1797797109973
+      "updated_ms": 1797803577966
     },
     {
       "assignee": null,
@@ -3415,10 +3579,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Human Review",
       "ticket": true,
       "title": "Replace 2x2 bar button with ' ☰ ' menu and add mux-first clean default bar with Button Manager",
-      "updated_ms": 1797797109952
+      "updated_ms": 1797803578061
     },
     {
       "assignee": null,
