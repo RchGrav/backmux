@@ -39,6 +39,174 @@
       "resolved": false,
       "updated_ms": 1797797726300,
       "workpad": false
+    },
+    {
+      "body": "Verified on Mac Studio (dev 53c36901 / feature/wave1-foundation): src/cli/help/commands/todo.txt:3 and src/cli/help/index.txt:34 match word-for-word ('Review work and run ACP agents'). BACKMUX_TEST_BIN=./backmux-test BACKMUX_TEST_JOBS=1 BACKMUX_TEST_ONLY='help' bash tests/test_backmux.sh passed all 3 test_help.sh checks (help stays concise, help is for its reader, friendly names resolve).",
+      "id": 154,
+      "issue": 21,
+      "resolved": false,
+      "updated_ms": 1797798511265,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in f6de563d on feature/wave1-foundation: added backmux_init_current_user_store() honoring absolute XDG_STATE_HOME (with existing-prefix canonicalization for macOS /var -> /private/var symlinks) while preserving sudo invoking-user paths; updated access_picker.rs. Updated tests/test_secret_tty.py:63 assertion to state/backmux/vault (was asserting .local/state/backmux/vault while setting XDG_STATE_HOME=$root/state). Verified: tests/test_xdg_state_home.sh PASS.",
+      "id": 158,
+      "issue": 19,
+      "resolved": false,
+      "updated_ms": 1797799132391,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 04cc1753 on feature/wave1-foundation: restricted Esc-prefixed sequences in esc_len() to 4-byte arrows matching mux_arrow_of(), and split leading Escape from following text when a modal/floater/panel/help/prompt/mode/copy is active. Verified: direct Escape+text and Escape+mouse repro against Effects modal both closed modal and delivered ESC_TEXT / ESC_MOUSE. Added regression check to tests/test_console_fx.sh.",
+      "id": 160,
+      "issue": 18,
+      "resolved": false,
+      "updated_ms": 1797799132426,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in bdc7744b on feature/wave1-foundation: removed duplicated lines 57-105 in src/cli/help/commands/config.txt. Verified: backmux-test help --full config | grep -c 'detach-size <cols> <rows>' == 1 and all 3 test_help.sh checks PASS.",
+      "id": 162,
+      "issue": 22,
+      "resolved": false,
+      "updated_ms": 1797799132469,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in bdc7744b on feature/wave1-foundation: updated reply.txt, messaging.txt, msg.txt, operator.txt, src/cli/main.c (remote-discovery hint on list @<machine>), actions.json (message.send target/targets <name>@<machine>), discovery.rs, added console/<id>.mcp marker lifecycle (mcp/local.rs + mod.rs) and mcp_attached() header switching in src/console/msg_header.c. Verified: mcp::tests (7/7), test_help.sh (3/3), list @mac hint, and test_msg_header_prefers_mcp_when_attached PASS.",
+      "id": 164,
+      "issue": 42,
+      "resolved": false,
+      "updated_ms": 1797799132513,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 5a3b064d on feature/wave1-foundation: excluded rejected issues from todo.status open work (counts preserved), summarized changes[].note to single-line <=60 chars across up to 12 events, returned empty changes[] when after > 0 (docs/todo.md updated). Verified: api::tasks::issues::tests (5/5, compact JSON <9000 bytes for 44 tickets + 1 rejected).",
+      "id": 166,
+      "issue": 44,
+      "resolved": false,
+      "updated_ms": 1797799132551,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 5a3b064d on feature/wave1-foundation: pagination footer now prints 'Next page · repeat with --after <n> (or pass --limit 50)' and bmux/todo.rs omits Recent activity when after > 0. Verified: bmux::todo::tests (1/1) and CLI backmux-test todo status page 1 vs --after 25.",
+      "id": 168,
+      "issue": 45,
+      "resolved": false,
+      "updated_ms": 1797799132588,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in 5a3b064d on feature/wave1-foundation: deduplicated todo.list schema state enum (no Cancelled/Canceled or closed/Closed pairs) while keeping issue_list state filter case-insensitive + Cancelled/Canceled equivalent. Documented .backmux/tickets.json peer-agent sync and issue_reviewer boundary in docs/todo.md. Verified: mcp::tests::todo_list_schema_has_no_duplicate_states and api::tasks::issues::tests::todo_list_matches_legacy_and_title_case_state_aliases PASS.",
+      "id": 170,
+      "issue": 46,
+      "resolved": false,
+      "updated_ms": 1797799132618,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in ad343c45 on feature/wave1-foundation: safe C refactors in broker.c (static attach_client, free(full) on early return) and record_feed.c (null guard) for cppcheck; cleared all strict clippy errors in backmux and backmux-app. Verified on Mac Studio: cargo clippy -p backmux -p backmux-app --all-targets -- -D warnings exits 0, make lint PASS, -Werror build PASS. Needs Linux verification for cppcheck (not installed on Mac Studio).",
+      "id": 172,
+      "issue": 23,
+      "resolved": false,
+      "updated_ms": 1797799132652,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in ad343c45 on feature/wave1-foundation: capped default TEST_JOBS in tests/lib_runner.sh to max(1, fs.inotify.max_user_instances / 32) on Linux while keeping BACKMUX_TEST_JOBS override. Verified: bash -n tests/lib_runner.sh PASS. Needs Linux verification with default 128 inotify instances.",
+      "id": 174,
+      "issue": 24,
+      "resolved": false,
+      "updated_ms": 1797799132680,
+      "workpad": false
+    },
+    {
+      "body": "Fixed in ad343c45 on feature/wave1-foundation: replaced ? with let..else continue inside /proc/self/task scan in crates/backmux/src/oauth/tunnel_tests.rs so exited sibling threads are skipped. Needs Linux verification with repeated parallel cargo test --locked -p backmux --lib.",
+      "id": 176,
+      "issue": 25,
+      "resolved": false,
+      "updated_ms": 1797799132715,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on Linux (WSL) + macOS: backmux_init_current_user_store() passed test_xdg_state_home.sh and test_secret_tty.py (SECRET_TTY=PASS). Merged to dev.",
+      "id": 178,
+      "issue": 19,
+      "resolved": false,
+      "updated_ms": 1797800068626,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS (direct Escape+text & Escape+mouse checks against Effects modal passed) and Linux build/lint/cppcheck. Note: minor Wave 2 follow-up to extend modal_takes_plain_esc() to mux_play_on/mux_scroll_on/chat_has_keyboard. Merged to dev.",
+      "id": 180,
+      "issue": 18,
+      "resolved": false,
+      "updated_ms": 1797800068675,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS + Linux (help suite + msg_sender .mcp header checks passed, cppcheck & lint clean). Merged to dev.",
+      "id": 182,
+      "issue": 42,
+      "resolved": false,
+      "updated_ms": 1797800068722,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on macOS + Linux (help suite passed, duplicated detach-size block removed from config.txt). Merged to dev.",
+      "id": 184,
+      "issue": 22,
+      "resolved": false,
+      "updated_ms": 1797800068771,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified (compact <9 KB todo.status on 44 verbose tickets, rejected #7 excluded, changes omitted on after > 0). Merged to dev.",
+      "id": 186,
+      "issue": 44,
+      "resolved": false,
+      "updated_ms": 1797800068803,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified (--limit 50 pagination footer and omitted Recent activity on todo status --after 25). Merged to dev.",
+      "id": 188,
+      "issue": 45,
+      "resolved": false,
+      "updated_ms": 1797800068849,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified (deduplicated todo.list schema enum with case-insensitive/Cancelled/Canceled alias matching + docs/todo.md peer-agent sync docs). Merged to dev.",
+      "id": 190,
+      "issue": 46,
+      "resolved": false,
+      "updated_ms": 1797800068883,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on Linux: cppcheck (306/306 files, --error-exitcode=1) PASS, cargo clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, make lint PASS. Merged to dev.",
+      "id": 192,
+      "issue": 23,
+      "resolved": false,
+      "updated_ms": 1797800068922,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on Linux (32 cores, 128 fs.inotify.max_user_instances): test_backmux.sh without BACKMUX_TEST_JOBS automatically capped to 4 concurrent jobs (128/32=4). Merged to dev.",
+      "id": 194,
+      "issue": 24,
+      "resolved": false,
+      "updated_ms": 1797800068951,
+      "workpad": false
+    },
+    {
+      "body": "Peer-reviewed & verified on Linux: cargo test --locked -p backmux --lib oauth::tunnel::tests passed 3 consecutive runs (4/4 each). Merged to dev.",
+      "id": 196,
+      "issue": 25,
+      "resolved": false,
+      "updated_ms": 1797800068988,
+      "workpad": false
     }
   ],
   "events": [
@@ -1724,6 +1892,512 @@
       "seq": 153,
       "state": "Todo",
       "time_ms": 1797798436474
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 21,
+      "note": "Verified on Mac Studio (dev 53c36901 / feature/wave1-foundation): src/cli/help/commands/todo.txt:3 and src/cli/help/index.txt:34 match word-for-word ('Review work and run ACP agents'). BACKMUX_TEST_BIN=./backmux-test BACKMUX_TEST_JOBS=1 BACKMUX_TEST_ONLY='help' bash tests/test_backmux.sh passed all 3 test_help.sh checks (help stays concise, help is for its reader, friendly names resolve).",
+      "related": null,
+      "revision": 0,
+      "seq": 154,
+      "state": "In Progress",
+      "time_ms": 1797798511265
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 21,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 155,
+      "state": "Done",
+      "time_ms": 1797798511276
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 19,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 156,
+      "state": "In Progress",
+      "time_ms": 1797798511305
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 18,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 157,
+      "state": "In Progress",
+      "time_ms": 1797798511327
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 19,
+      "note": "Fixed in f6de563d on feature/wave1-foundation: added backmux_init_current_user_store() honoring absolute XDG_STATE_HOME (with existing-prefix canonicalization for macOS /var -> /private/var symlinks) while preserving sudo invoking-user paths; updated access_picker.rs. Updated tests/test_secret_tty.py:63 assertion to state/backmux/vault (was asserting .local/state/backmux/vault while setting XDG_STATE_HOME=$root/state). Verified: tests/test_xdg_state_home.sh PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 158,
+      "state": "In Progress",
+      "time_ms": 1797799132391
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 19,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 159,
+      "state": "Human Review",
+      "time_ms": 1797799132401
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 18,
+      "note": "Fixed in 04cc1753 on feature/wave1-foundation: restricted Esc-prefixed sequences in esc_len() to 4-byte arrows matching mux_arrow_of(), and split leading Escape from following text when a modal/floater/panel/help/prompt/mode/copy is active. Verified: direct Escape+text and Escape+mouse repro against Effects modal both closed modal and delivered ESC_TEXT / ESC_MOUSE. Added regression check to tests/test_console_fx.sh.",
+      "related": null,
+      "revision": 0,
+      "seq": 160,
+      "state": "In Progress",
+      "time_ms": 1797799132426
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 18,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 161,
+      "state": "Human Review",
+      "time_ms": 1797799132452
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 22,
+      "note": "Fixed in bdc7744b on feature/wave1-foundation: removed duplicated lines 57-105 in src/cli/help/commands/config.txt. Verified: backmux-test help --full config | grep -c 'detach-size <cols> <rows>' == 1 and all 3 test_help.sh checks PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 162,
+      "state": "Todo",
+      "time_ms": 1797799132469
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 22,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 163,
+      "state": "Human Review",
+      "time_ms": 1797799132491
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 42,
+      "note": "Fixed in bdc7744b on feature/wave1-foundation: updated reply.txt, messaging.txt, msg.txt, operator.txt, src/cli/main.c (remote-discovery hint on list @<machine>), actions.json (message.send target/targets <name>@<machine>), discovery.rs, added console/<id>.mcp marker lifecycle (mcp/local.rs + mod.rs) and mcp_attached() header switching in src/console/msg_header.c. Verified: mcp::tests (7/7), test_help.sh (3/3), list @mac hint, and test_msg_header_prefers_mcp_when_attached PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 164,
+      "state": "Todo",
+      "time_ms": 1797799132513
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 42,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 165,
+      "state": "Human Review",
+      "time_ms": 1797799132534
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 44,
+      "note": "Fixed in 5a3b064d on feature/wave1-foundation: excluded rejected issues from todo.status open work (counts preserved), summarized changes[].note to single-line <=60 chars across up to 12 events, returned empty changes[] when after > 0 (docs/todo.md updated). Verified: api::tasks::issues::tests (5/5, compact JSON <9000 bytes for 44 tickets + 1 rejected).",
+      "related": null,
+      "revision": 0,
+      "seq": 166,
+      "state": "Todo",
+      "time_ms": 1797799132551
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 44,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 167,
+      "state": "Human Review",
+      "time_ms": 1797799132569
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 45,
+      "note": "Fixed in 5a3b064d on feature/wave1-foundation: pagination footer now prints 'Next page · repeat with --after <n> (or pass --limit 50)' and bmux/todo.rs omits Recent activity when after > 0. Verified: bmux::todo::tests (1/1) and CLI backmux-test todo status page 1 vs --after 25.",
+      "related": null,
+      "revision": 0,
+      "seq": 168,
+      "state": "Todo",
+      "time_ms": 1797799132588
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 45,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 169,
+      "state": "Human Review",
+      "time_ms": 1797799132599
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 46,
+      "note": "Fixed in 5a3b064d on feature/wave1-foundation: deduplicated todo.list schema state enum (no Cancelled/Canceled or closed/Closed pairs) while keeping issue_list state filter case-insensitive + Cancelled/Canceled equivalent. Documented .backmux/tickets.json peer-agent sync and issue_reviewer boundary in docs/todo.md. Verified: mcp::tests::todo_list_schema_has_no_duplicate_states and api::tasks::issues::tests::todo_list_matches_legacy_and_title_case_state_aliases PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 170,
+      "state": "Todo",
+      "time_ms": 1797799132618
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 46,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 171,
+      "state": "Human Review",
+      "time_ms": 1797799132635
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 23,
+      "note": "Fixed in ad343c45 on feature/wave1-foundation: safe C refactors in broker.c (static attach_client, free(full) on early return) and record_feed.c (null guard) for cppcheck; cleared all strict clippy errors in backmux and backmux-app. Verified on Mac Studio: cargo clippy -p backmux -p backmux-app --all-targets -- -D warnings exits 0, make lint PASS, -Werror build PASS. Needs Linux verification for cppcheck (not installed on Mac Studio).",
+      "related": null,
+      "revision": 0,
+      "seq": 172,
+      "state": "Todo",
+      "time_ms": 1797799132652
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 23,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 173,
+      "state": "Human Review",
+      "time_ms": 1797799132664
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 24,
+      "note": "Fixed in ad343c45 on feature/wave1-foundation: capped default TEST_JOBS in tests/lib_runner.sh to max(1, fs.inotify.max_user_instances / 32) on Linux while keeping BACKMUX_TEST_JOBS override. Verified: bash -n tests/lib_runner.sh PASS. Needs Linux verification with default 128 inotify instances.",
+      "related": null,
+      "revision": 0,
+      "seq": 174,
+      "state": "Todo",
+      "time_ms": 1797799132680
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 24,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 175,
+      "state": "Human Review",
+      "time_ms": 1797799132697
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 25,
+      "note": "Fixed in ad343c45 on feature/wave1-foundation: replaced ? with let..else continue inside /proc/self/task scan in crates/backmux/src/oauth/tunnel_tests.rs so exited sibling threads are skipped. Needs Linux verification with repeated parallel cargo test --locked -p backmux --lib.",
+      "related": null,
+      "revision": 0,
+      "seq": 176,
+      "state": "Todo",
+      "time_ms": 1797799132715
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8\",\"kind\":\"process\",\"name\":\"strict_scout\",\"store\":\"cd6151ce96e8b5bb\"}",
+      "issue": 25,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 177,
+      "state": "Human Review",
+      "time_ms": 1797799132733
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 19,
+      "note": "Peer-reviewed & verified on Linux (WSL) + macOS: backmux_init_current_user_store() passed test_xdg_state_home.sh and test_secret_tty.py (SECRET_TTY=PASS). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 178,
+      "state": "Human Review",
+      "time_ms": 1797800068626
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 19,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 179,
+      "state": "Done",
+      "time_ms": 1797800068641
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 18,
+      "note": "Peer-reviewed & verified on macOS (direct Escape+text & Escape+mouse checks against Effects modal passed) and Linux build/lint/cppcheck. Note: minor Wave 2 follow-up to extend modal_takes_plain_esc() to mux_play_on/mux_scroll_on/chat_has_keyboard. Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 180,
+      "state": "Human Review",
+      "time_ms": 1797800068675
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 18,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 181,
+      "state": "Done",
+      "time_ms": 1797800068703
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 42,
+      "note": "Peer-reviewed & verified on macOS + Linux (help suite + msg_sender .mcp header checks passed, cppcheck & lint clean). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 182,
+      "state": "Human Review",
+      "time_ms": 1797800068722
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 42,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 183,
+      "state": "Done",
+      "time_ms": 1797800068747
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 22,
+      "note": "Peer-reviewed & verified on macOS + Linux (help suite passed, duplicated detach-size block removed from config.txt). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 184,
+      "state": "Human Review",
+      "time_ms": 1797800068771
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 22,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 185,
+      "state": "Done",
+      "time_ms": 1797800068788
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 44,
+      "note": "Peer-reviewed & verified (compact <9 KB todo.status on 44 verbose tickets, rejected #7 excluded, changes omitted on after > 0). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 186,
+      "state": "Human Review",
+      "time_ms": 1797800068803
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 44,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 187,
+      "state": "Done",
+      "time_ms": 1797800068828
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 45,
+      "note": "Peer-reviewed & verified (--limit 50 pagination footer and omitted Recent activity on todo status --after 25). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 188,
+      "state": "Human Review",
+      "time_ms": 1797800068849
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 45,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 189,
+      "state": "Done",
+      "time_ms": 1797800068868
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 46,
+      "note": "Peer-reviewed & verified (deduplicated todo.list schema enum with case-insensitive/Cancelled/Canceled alias matching + docs/todo.md peer-agent sync docs). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 190,
+      "state": "Human Review",
+      "time_ms": 1797800068883
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 46,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 191,
+      "state": "Done",
+      "time_ms": 1797800068902
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 23,
+      "note": "Peer-reviewed & verified on Linux: cppcheck (306/306 files, --error-exitcode=1) PASS, cargo clippy -p backmux -p backmux-app --all-targets -- -D warnings PASS, make lint PASS. Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 192,
+      "state": "Human Review",
+      "time_ms": 1797800068922
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 23,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 193,
+      "state": "Done",
+      "time_ms": 1797800068939
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 24,
+      "note": "Peer-reviewed & verified on Linux (32 cores, 128 fs.inotify.max_user_instances): test_backmux.sh without BACKMUX_TEST_JOBS automatically capped to 4 concurrent jobs (128/32=4). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 194,
+      "state": "Human Review",
+      "time_ms": 1797800068951
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 24,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 195,
+      "state": "Done",
+      "time_ms": 1797800068970
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 25,
+      "note": "Peer-reviewed & verified on Linux: cargo test --locked -p backmux --lib oauth::tunnel::tests passed 3 consecutive runs (4/4 each). Merged to dev.",
+      "related": null,
+      "revision": 0,
+      "seq": 196,
+      "state": "Human Review",
+      "time_ms": 1797800068988
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 25,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 197,
+      "state": "Done",
+      "time_ms": 1797800069006
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 50,
+      "note": "Side findings discovered on Mac Studio (macOS arm64, Python 3.15) during Wave 1 verification:\n1. `tests/wait_file.py:15`: `select.kqueue()` does not support the context manager protocol (`AttributeError` / `'enter_context'`) on macOS Python 3.15.\n2. `tests/test_screen.sh:134`: fails with `'agent names are at most 31 characters, the list at most 1023 bytes'` (generates 36 x 31-byte names = 1115 bytes, exceeding the 1023-byte limit — note Linux passed because the fixture string was within config parsing or needs tighter test names).\n3. `tests/test_console_fx.sh`: `Ctrl-Space k` pops up the kill confirmation dialog on Mac Studio when the user's default login shell is `zsh`.\n4. `tests/test_secret_tty.py:49`: macOS `termios` assertion `tcgetattr(slave) == before` failed after vault prompt succeeded (Linux passed).\n\nNote: `tests/todo_ui_e2e.py` line 231 (`todo import` inside an agent-tagged pane) was *correctly* refused by `issue_reviewer` — not a bug.\n\nAcceptance criteria:\n- All 4 test harness issues pass cleanly on macOS `arm64` without weakening assertions or Linux coverage.",
+      "related": null,
+      "revision": 0,
+      "seq": 198,
+      "state": "Todo",
+      "time_ms": 1797800069018
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 50,
+      "note": "ci, macos, tests",
+      "related": null,
+      "revision": 0,
+      "seq": 199,
+      "state": "Todo",
+      "time_ms": 1797800069038
     }
   ],
   "format": "backmux.tickets.v1",
@@ -1993,10 +2667,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Fix Escape coalescing with text/SGR mouse in single PTY read (mux_input.c:218-235)",
-      "updated_ms": 1797765097644
+      "updated_ms": 1797800068703
     },
     {
       "assignee": null,
@@ -2008,10 +2682,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Unify XDG_STATE_HOME store resolution between C runtime and Rust API/providers",
-      "updated_ms": 1797765097667
+      "updated_ms": 1797800068641
     },
     {
       "assignee": null,
@@ -2038,10 +2712,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "In Progress",
+      "state": "Done",
       "ticket": true,
       "title": "Sync todo.txt purpose line with index.txt (fails test_help.sh:196)",
-      "updated_ms": 1797798295923
+      "updated_ms": 1797798511276
     },
     {
       "assignee": null,
@@ -2053,10 +2727,10 @@
       "labels": [],
       "priority": "low",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Remove verbatim duplicated block in src/cli/help/commands/config.txt:57-105",
-      "updated_ms": 1797765097734
+      "updated_ms": 1797800068788
     },
     {
       "assignee": null,
@@ -2068,10 +2742,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Fix cppcheck CI exit-1 false positives and pre-existing backmux clippy errors",
-      "updated_ms": 1797765097756
+      "updated_ms": 1797800068939
     },
     {
       "assignee": null,
@@ -2083,10 +2757,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Bound default TEST_JOBS in lib_runner.sh against fs.inotify.max_user_instances",
-      "updated_ms": 1797765097779
+      "updated_ms": 1797800068970
     },
     {
       "assignee": null,
@@ -2098,10 +2772,10 @@
       "labels": [],
       "priority": "low",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Fix /proc/self/task race in oauth::tunnel::tests (tunnel_tests.rs:68-73)",
-      "updated_ms": 1797765097808
+      "updated_ms": 1797800069006
     },
     {
       "assignee": null,
@@ -2406,10 +3080,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Fix messaging help & MCP schema discoverability for in-pane agents and name@machine remote targets",
-      "updated_ms": 1797797679069
+      "updated_ms": 1797800068747
     },
     {
       "assignee": null,
@@ -2445,10 +3119,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Trim MCP todo.status payload bloat (>10 KB on 41 tickets) and exclude rejected tickets from open work",
-      "updated_ms": 1797797679111
+      "updated_ms": 1797800068828
     },
     {
       "assignee": null,
@@ -2464,10 +3138,10 @@
       ],
       "priority": "low",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Advertise --limit in backmux todo pagination footer (operations.rs:109) and omit repeated Recent activity on todo status --after",
-      "updated_ms": 1797797679007
+      "updated_ms": 1797800068868
     },
     {
       "assignee": null,
@@ -2484,10 +3158,10 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Todo",
+      "state": "Done",
       "ticket": true,
       "title": "Clean up todo.list 26 overlapping mixed-case states and document safe peer-agent .backmux/tickets.json sync",
-      "updated_ms": 1797797679052
+      "updated_ms": 1797800068902
     },
     {
       "assignee": null,
@@ -2552,6 +3226,25 @@
       "ticket": true,
       "title": "Target :user chat messages to the specific machine and fix linked-chat unread relay & replay_log message duplication (mux_chat.c:205-255, linked_chat.c)",
       "updated_ms": 1797798436474
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Side findings discovered on Mac Studio (macOS arm64, Python 3.15) during Wave 1 verification:\n1. `tests/wait_file.py:15`: `select.kqueue()` does not support the context manager protocol (`AttributeError` / `'enter_context'`) on macOS Python 3.15.\n2. `tests/test_screen.sh:134`: fails with `'agent names are at most 31 characters, the list at most 1023 bytes'` (generates 36 x 31-byte names = 1115 bytes, exceeding the 1023-byte limit — note Linux passed because the fixture string was within config parsing or needs tighter test names).\n3. `tests/test_console_fx.sh`: `Ctrl-Space k` pops up the kill confirmation dialog on Mac Studio when the user's default login shell is `zsh`.\n4. `tests/test_secret_tty.py:49`: macOS `termios` assertion `tcgetattr(slave) == before` failed after vault prompt succeeded (Linux passed).\n\nNote: `tests/todo_ui_e2e.py` line 231 (`todo import` inside an agent-tagged pane) was *correctly* refused by `issue_reviewer` — not a bug.\n\nAcceptance criteria:\n- All 4 test harness issues pass cleanly on macOS `arm64` without weakening assertions or Linux coverage.",
+      "duplicate_of": null,
+      "id": 50,
+      "labels": [
+        "ci",
+        "macos",
+        "tests"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Fix 4 cross-platform test harness issues found on macOS (wait_file.py kqueue, test_screen.sh 1023-byte agent list, test_console_fx.sh zsh prompt, test_secret_tty.py termios)",
+      "updated_ms": 1797800069038
     }
   ],
   "relations": [
