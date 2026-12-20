@@ -94,8 +94,8 @@ struct broker {
         bool used;
         char *text; /* the body; the header is built at delivery */
         size_t len;
-        bool submit, safe, has_claim, operator; /* safe: bridge msg, inbox unless harness is foreground */
-        char claim[2 * BACKMUX_AT_MACHINE_MAX]; /* the sender's process: its BACKMUX_ID; hex until decoded */
+        bool submit, safe, has_claim, operator, recorded; /* safe: bridge msg, inbox unless harness is foreground */
+        char claim[2 * BACKMUX_AT_MACHINE_MAX], recorded_id[7]; /* sender BACKMUX_ID (hex until decoded), queued id */
         int64_t start_ms;
         struct control_client *waiter; /* reply here if still the same client */
         uint64_t waiter_gen;
@@ -103,6 +103,7 @@ struct broker {
     int64_t sent_ms[BROKER_MSG_RATE];
     int sent_idx;
     struct bm_terminal_history *msg_history;
+    struct bm_pty_typing *typing; int64_t pty_msg_hold_ms;
     struct bm_agy_delivery *agy_delivery;
     int64_t sender_due; /* the oldest message waits on its sender's record until then (0: it does not) */
     struct backmux_event_watch sender_watch; /* armed while it waits: a record write wakes the loop */
@@ -146,6 +147,7 @@ static void broker_cleanup_and_exit(struct broker *b, int exit_code) {
     if (b->ep.err_fd >= 0) close(b->ep.err_fd);
     bm_agy_update(&b->agy_delivery, NULL);
     bm_terminal_history_free(b->msg_history);
+    if (b->typing && b->store && b->run_id) bm_pty_queued_sync(b->store->console_dir, b->run_id, 0); bm_pty_typing_close(b->typing);
     free(b->inq);
     if (b->logfd >= 0) close(b->logfd);
     if (b->output_index >= 0) close(b->output_index);
@@ -400,6 +402,7 @@ static void drop_attach(struct broker *b, struct attach_client *c) {
         if (c->output != c->fd) close(c->output);
         close(c->fd);
         if (b->chat) chat_detached(b->chat);
+        if (b->typing) bm_pty_typing_on_detach(b->typing);
         /* Nobody is looking at this terminal any more: an attach client
          * running in it would hold its own process's console unseen, with no
          * way for its keys to reach it. It lets go too. */
@@ -433,7 +436,10 @@ static int process_framed(struct broker *b, struct attach_client *c) {
         if (type == CONSOLE_FRAME_DATA) {
             if (len > 0) b->last_attach_ms = now_ms();
             bool stale = c->pane && backmux_shell_stale_mouse(b->shell_exec, b->ep.in_fd, b->target, b->screen, payload, len);
-            if (len && !stale && attach_input(b, payload, len) != 0) return -1;
+            if (len && !stale) {
+                if (b->typing) bm_pty_typing_on_input(b->typing, payload, len, now_ms());
+                if (attach_input(b, payload, len) != 0) return -1;
+            }
         } else if (type == CONSOLE_FRAME_RESIZE) {
             c->pane_start = false;
             if (len == 4) (void)apply_size(b, console_load_be16(payload), console_load_be16(payload + 2), false);
@@ -1011,14 +1017,29 @@ static int record_received(struct broker *b, const struct pending_msg *m, const 
     return err;
 }
 
-/* A queued message has been handed over: its sender's backmux msg returns, and
- * the queue slot is free. */
-static void msg_done(struct pending_msg *m, const char *id, const char *kind) {
+static void reply_msg_waiter(struct pending_msg *m, const char *id, const char *kind) {
     struct control_client *w = m->waiter;
     if (w && w->fd >= 0 && w->gen == m->waiter_gen && w->phase == CTL_MSG)
         control_replyf(w, "ok %s id=%s\n", kind ? kind : "delivered", id);
-    free(m->text);
-    memset(m, 0, sizeof(*m));
+    m->waiter = NULL;
+}
+static void msg_fail(struct pending_msg *m, int err) {
+    struct control_client *w = m->waiter;
+    if (w && w->fd >= 0 && w->gen == m->waiter_gen && w->phase == CTL_MSG)
+        control_replyf(w, "error cannot record message: %s\n", strerror(err));
+    free(m->text); memset(m, 0, sizeof(*m));
+}
+static void sync_queued_badge(const struct broker *b) {
+    if (!b->typing || !b->store || !b->run_id) return;
+    int n = 0;
+    for (int i = 0; i < BROKER_MAX_MSGS; i++) n += b->msgs[i].used && b->msgs[i].recorded;
+    bm_pty_queued_sync(b->store->console_dir, b->run_id, n);
+}
+static void msg_done(struct broker *b, struct pending_msg *m, const char *id, const char *kind) {
+    reply_msg_waiter(m, id, kind); free(m->text); memset(m, 0, sizeof(*m)); sync_queued_badge(b);
+}
+static bool msg_is_inbox(const struct broker *b, const struct pending_msg *m) {
+    return !b->chat && m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target);
 }
 
 static bool foreground_agy(struct broker *b) {
@@ -1038,30 +1059,21 @@ static void agy_redraw(struct broker *b) {
 
 static void deliver_msg(struct broker *b, struct pending_msg *m, const char *from, const char *sender_id) {
     char id[7], header[600];
-    bool inbox = !b->chat && m->safe && !backmux_agent_accepts_input(b->ep.pty ? b->ep.in_fd : -1, b->target);
+    bool inbox = msg_is_inbox(b, m);
     size_t hl = 0;
     char *full = NULL;
     int err = 0;
     if (!b->chat && !inbox) {
         backmux_msg_header(b->store, b->run_id, from, header, sizeof(header));
         hl = strlen(header);
-        full = malloc(hl + m->len + 1);
-        if (!full) err = ENOMEM;
+        if (!(full = malloc(hl + m->len + 1))) err = ENOMEM;
     }
-    if (!err) err = record_received(b, m, from, id);
-    if (err) {
-        struct control_client *w = m->waiter;
-        if (w && w->fd >= 0 && w->gen == m->waiter_gen && w->phase == CTL_MSG)
-            control_replyf(w, "error cannot record message: %s\n", strerror(err));
-        free(full);
-        free(m->text);
-        memset(m, 0, sizeof(*m));
-        return;
-    }
+    if (!err) err = m->recorded ? (memcpy(id, m->recorded_id, sizeof(id)), 0) : record_received(b, m, from, id);
+    if (err) { free(full); msg_fail(m, err); return; }
     if (b->chat || inbox) {
         if (b->chat) chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
         free(full);
-        msg_done(m, id, inbox ? "inbox" : "delivered");
+        msg_done(b, m, id, inbox ? "inbox" : "delivered");
         return;
     }
     memcpy(full, header, hl);
@@ -1085,16 +1097,17 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
         if (text) b->agy_delivery = bm_agy_submit(header, text);
         free(text);
     }
-    msg_done(m, id, "delivered");
+    msg_done(b, m, id, "delivered");
 }
 
-/* The oldest queued message goes in at once - unless its claimed sender's
- * record is not written yet, which gets the grace below. One per
- * pass, so messages arrive whole and in order. */
-static void pump_msgs(struct broker *b, int64_t now) {
+static struct pending_msg *oldest_msg(struct broker *b) {
     struct pending_msg *oldest = NULL;
     for (int i = 0; i < BROKER_MAX_MSGS; i++)
         if (b->msgs[i].used && (!oldest || b->msgs[i].start_ms < oldest->start_ms)) oldest = &b->msgs[i];
+    return oldest;
+}
+static void pump_msgs(struct broker *b, int64_t now) {
+    struct pending_msg *oldest = oldest_msg(b);
     if (!oldest || b->target_done) return;
     /* Name the sender at delivery: by now a just-launched sender's record
      * exists. If it still has none, give it up to 2 s before deciding. */
@@ -1116,21 +1129,27 @@ static void pump_msgs(struct broker *b, int64_t now) {
     if (b->sender_fd >= 0) backmux_event_watch_close(&b->sender_watch);
     b->sender_fd = -1;
     b->sender_due = 0;
+    if (b->typing && !msg_is_inbox(b, oldest) && bm_pty_typing_delay_ms(b->typing, now, b->pty_msg_hold_ms) > 0) {
+        if (!oldest->recorded) {
+            int err = record_received(b, oldest, found == 1 ? label : NULL, oldest->recorded_id);
+            if (!err) oldest->recorded = true, reply_msg_waiter(oldest, oldest->recorded_id, "queued"), sync_queued_badge(b);
+            else msg_fail(oldest, err);
+        }
+        return;
+    }
     deliver_msg(b, oldest, found == 1 ? label : NULL, sender_id);
 }
 
-static int64_t msgs_due_in(const struct broker *b, int64_t now) {
-    for (int i = 0; i < BROKER_MAX_MSGS; i++) {
-        if (!b->msgs[i].used) continue;
-        /* Delivered at once, unless the oldest waits on its sender's record:
-         * then a record write wakes the loop, or the 2 s run out. Where no
-         * watch could be set (out of inotify watches), look every 50 ms. */
-        if (!b->sender_due) return 0;
-        int64_t due = b->sender_due - now;
-        if (b->sender_fd < 0 && due > 50) due = 50;
-        return due < 0 ? 0 : due;
+static int64_t msgs_due_in(struct broker *b, int64_t now) {
+    struct pending_msg *oldest = oldest_msg(b);
+    if (!oldest) return INT64_MAX;
+    if (!b->sender_due) {
+        if (b->typing && !msg_is_inbox(b, oldest)) return bm_pty_typing_delay_ms(b->typing, now, b->pty_msg_hold_ms);
+        return 0;
     }
-    return INT64_MAX;
+    int64_t due = b->sender_due - now;
+    if (b->sender_fd < 0 && due > 50) due = 50;
+    return due < 0 ? 0 : due;
 }
 
 static void dispatch_control(struct broker *b, struct control_client *c) {
@@ -1340,6 +1359,7 @@ static bool console_taken(struct broker *b, struct attach_client *cl) {
     if (cl->output != cl->fd) close(cl->output);
     close(cl->fd);
     if (b->chat) chat_detached(b->chat);
+    if (b->typing) bm_pty_typing_on_detach(b->typing);
     memset(cl, 0, sizeof(*cl));
     cl->fd = -1;
     return false;
@@ -1817,6 +1837,7 @@ void backmux_run_console_broker(int parent_pipe,
         b.shell_exec = backmux_shell_exec_prepare(argc, argv, run_id);
         if (backmux_term_pty_spawn(&spawn, &master, &b.target) != 0) broker_fail_errno(&b, errno);
         b.ep = (struct program_endpoint){.in_fd = master, .out_fd = master, .err_fd = -1, .pty = true};
+        if (!(options && options->chat)) b.typing = bm_pty_typing_open(), b.pty_msg_hold_ms = bm_pty_msg_hold_ms();
         if ((!options || !options->chat) && set_fd_nonblocking(master) != 0) broker_fail_errno(&b, errno);
     }
     backmux_broker_unset_secret_env(options);

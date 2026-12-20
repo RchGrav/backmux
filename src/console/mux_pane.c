@@ -292,8 +292,6 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
     memcpy(prev_agent, p->agent, sizeof(prev_agent));
     p->agent[0] = '\0';
     (void)backmux_agent_of_record(&r, p->agent, sizeof(p->agent));
-    if (!p->agent[0] && r.pid > 0 && !r.has_exit_code)
-        (void)backmux_agent_in_foreground(-1, r.pid, p->agent, sizeof(p->agent));
     if (r.recipe.argc > 0 && r.recipe.argv && r.recipe.argv[0]) {
         const char *b = strrchr(r.recipe.argv[0], '/');
         snprintf(p->program, sizeof(p->program), "%s", b ? b + 1 : r.recipe.argv[0]);
@@ -312,7 +310,21 @@ void mux_pane_identify(struct mux *m, struct pane *p) {
         if (!p->broker[0]) resolve_interface_resume_arg(m, r.recipe.argc, r.recipe.argv, p->broker, sizeof(p->broker));
     }
     if (!p->interface && !p->agent[0] && r.pid > 0 && !r.has_exit_code)
+        (void)backmux_agent_in_foreground(-1, r.pid, p->agent, sizeof(p->agent));
+    if (!p->interface && !p->agent[0] && r.pid > 0 && !r.has_exit_code)
         (void)foreground_program(r.pid, p->program, sizeof(p->program));
+    {
+        char qpath[BACKMUX_PATH_MAX], qraw[16];
+        int queued = 0;
+        if (backmux_checked_snprintf(qpath, sizeof(qpath), "%s/%s.queued", m->store->console_dir, p->id) == 0 &&
+            mux_read_small(qpath, qraw, sizeof(qraw)))
+            queued = atoi(qraw);
+        if (queued < 0) queued = 0;
+        if (queued != p->queued_msgs) {
+            p->queued_msgs = queued;
+            m->dirty = true;
+        }
+    }
     char name[sizeof(p->name)] = "";
     if (r.has_name && r.name[0]) snprintf(name, sizeof(name), "%s", r.name);
     char previous[sizeof(p->view_name)];

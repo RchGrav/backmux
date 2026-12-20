@@ -117,6 +117,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->detach_key = two ? keys[1] : BACKMUX_DETACH_KEY_DEFAULT;
     m->comp = comp_new();
     m->feedback = bm_feedback_new();
+    m->chat_hist = bm_chat_history_open();
     m->fx = mux_fx_new(m);
     m->now = mux_mono_ms();
     m->resident = backmux_console_is_resident();
@@ -182,6 +183,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         mux_share_close(m);
         backmux_term_signals_restore(&console->signals);
         chat_free(m->chat);
+        bm_chat_history_close(m->chat_hist);
         mux_fx_free(m->fx);
         comp_free(m->comp);
         bm_feedback_free(m->feedback);
@@ -515,6 +517,8 @@ void bm_console_close(struct bm_console *console, int result) {
     for (int i = 0; i < MUX_SLOTS; i++) mux_pane_free(m->base[i]);
     mux_chat_release(m);
     chat_free(m->chat);
+    bm_chat_history_close(m->chat_hist);
+    m->chat_hist = NULL;
     mux_approval_free(m);
     mux_fx_free(m->fx);
     backmux_event_watch_close(&m->cfg_watch);

@@ -71,6 +71,7 @@ struct pane {
     uint64_t cpu_prev;
     int64_t cpu_at;
     int cpu_pct;  /* -1 not known */
+    int queued_msgs; /* PTY messages held while user types (console/<id>.queued) */
     uint64_t rss; /* bytes, 0 not known */
     bool visible; /* on screen in the current view */
     bool prompt_empty; /* true while no non-Enter/Ctrl-C input has been sent since prompt */
@@ -281,9 +282,7 @@ struct mux {
     struct mux_approvals *approvals; /* bar-anchored sign-in approval popups (mux_approval.c) */
     struct mux_fx *fx;               /* console visual effects and prefix + e menu (mux_fx.c) */
     struct bm_comp_capture *comp_cap; /* Format 6 compositor recorder/streamer (crates/backmux-app) */
-    bool chat_loaded; /* the conversation log is replayed into it */
-    struct { char id[24]; off_t off; } chat_from[8]; /* linked machines' history read so far (mux_chat.c) */
-    bool chat_looked;                                /* their history was looked at once */
+    struct bm_chat_history *chat_hist; /* linked-machine chat cursor & dedup (crates/backmux-app) */
     struct mux_link_waits *link_waits; /* attaches waiting for a linked machine's stream (mux_link_wait.c) */
     off_t inbox_off;
     struct { char name[ALIAS_MAX_LEN + 1]; off_t off; } was[4]; /* chat names renamed from: read until restart */

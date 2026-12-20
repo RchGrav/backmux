@@ -4,6 +4,7 @@
 #include "backmux/core.h"
 #include "backmux/platform.h"
 #include "backmux/store.h"
+#include "backmux/app.h"
 #include "backmux/remote.h"
 #include "remote_internal.h"
 
@@ -110,16 +111,11 @@ static bool forward(const struct backmux_store *store, const char *verb, int arg
                     const char *chat_person) {
     bool terminal = false, known = linked_verb_forwarded(verb, &terminal);
     int t = known ? target_at(verb, argc, argv) : -1;
-    const char *at = t >= 0 ? strchr(argv[t], '@') : NULL;
-    if (!at) return false;
     char name[ALIAS_MAX_LEN + 1], machine[ALIAS_MAX_LEN + 1];
-    if ((size_t)(at - argv[t]) >= sizeof(name)) return false;
-    snprintf(name, sizeof(name), "%.*s", (int)(at - argv[t]), argv[t]);
-    snprintf(machine, sizeof(machine), "%s", at + 1);
     struct backmux_remote m;
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
-    if (!backmux_valid_alias(machine) || !(backmux_valid_alias(name) || backmux_valid_id(name)) || !home) return false;
+    if (t < 0 || !bm_chat_target_split(argv[t], name, sizeof(name), machine, sizeof(machine)) || !home) return false;
     bool remote = backmux_remote_find(home, machine, &m) == 0;
     char now[ALIAS_MAX_LEN + 1];
     if (!remote && backmux_link_renamed(store, machine, now, sizeof(now))) /* backmux remote rename: the old name */

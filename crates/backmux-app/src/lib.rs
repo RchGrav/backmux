@@ -7,6 +7,7 @@ mod agy;
 mod cell;
 mod changes;
 mod chat;
+mod chat_history;
 #[cfg(not(test))]
 mod comp_capture;
 mod compositor;
@@ -30,6 +31,7 @@ mod log_reader;
 mod pane_launch;
 #[cfg(not(test))]
 mod process;
+mod pty_msg;
 #[cfg(not(test))]
 mod recordings;
 #[cfg(not(test))]

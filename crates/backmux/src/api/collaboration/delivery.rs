@@ -296,6 +296,11 @@ impl Runner<'_> {
                 receipt.note =
                     Some("delivered to inbox (target pane is not an agent harness)".into());
             }
+            (Some("ok"), Some("queued")) => {
+                receipt.status = DeliveryStatus::Queued;
+                receipt.note =
+                    Some("queued until the user finishes typing in the terminal".into());
+            }
             (Some("ok"), Some("delivered")) => {}
             _ => return Err(unknown(&observed.id)),
         }

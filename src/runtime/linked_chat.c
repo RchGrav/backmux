@@ -72,6 +72,17 @@ static struct linked_chat_log *find_log(const struct backmux_store *store, const
     return l;
 }
 
+static bool local_terminal_owns_chat(const struct backmux_store *store, const char *name) {
+    char path[BACKMUX_PATH_MAX], *text = NULL;
+    if (backmux_chat_path(store, name, "active", path, sizeof(path)) != 0 ||
+        backmux_read_owned_file_capped(path, 64, &text, NULL) != 0)
+        return false;
+    int pid = 0;
+    bool live = sscanf(text, "%d", &pid) == 1 && pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
+    free(text);
+    return live;
+}
+
 static size_t collect_log(const struct backmux_store *store, const char *path, const char *name,
                           struct linked_chat_feed *f, char *out, size_t cap) {
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
@@ -106,7 +117,8 @@ static size_t collect_log(const struct backmux_store *store, const char *path, c
         size_t len = (size_t)(nl - buf);
         if (!skip_part) {
             char head[ALIAS_MAX_LEN + 40];
-            int hn = snprintf(head, sizeof(head), "%c %s %lld ", f->live ? 'c' : 'h', l->key, (long long)l->sent);
+            bool owned = f->live && local_terminal_owns_chat(store, name);
+            int hn = snprintf(head, sizeof(head), "%c %s %lld ", f->live && !owned ? 'c' : 'h', l->key, (long long)l->sent);
             if (used + (size_t)hn + len + 1 > cap) {
                 f->pending = true;
                 break;
