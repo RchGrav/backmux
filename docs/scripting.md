@@ -178,8 +178,8 @@ A program's private output pipes are outside this history unless their contents 
 ### Follow a result
 
 Check `status` before reading `data`. Use only links whose required fields exist on the selected row.
-In particular, a screen match can lack a message offset. An overwritten logical line can have both references.
-The offset reads the current line version. The occurrence selects the historical version in its recorded run.
+Recording search provides a message offset when the matched text still occupies that row on the final screen.
+For text that scrolled away or was overwritten, use the occurrence to reconstruct the screen at the recorded operation.
 
 For lists and searches, pass the numeric `data.next` back as `offset` with the same filters.
 For reads, merge the fields of `data.next` into a new `history.read` request with the same session.

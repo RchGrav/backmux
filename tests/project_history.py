@@ -32,9 +32,17 @@ def recording(client):
     assert not reply["data"]["warnings"], reply
     match = reply["data"]["matches"][0]
     assert match["source"] == "recording" and match["process"] == target, match
-    assert match["message"] == 0 and match["kind"] == "logical", match
+    # Format 6 retains this line in scrollback, but the final screen no
+    # longer contains it. The historical occurrence must still reconstruct.
+    assert first["data"]["messages"][0]["message"] == 0, first
+    assert match["kind"] == "screen" and match["line"] == "0", match
+    assert "message" not in match and match["snippet"] == "boundary FIRST", match
     frame = client.linked_action("history.search", reply, "recording.reconstruct", "recording")
     assert "boundary FIRST" in str(frame["data"]["lines"]), frame
+    assert frame["data"]["occurrence"] == match["occurrence"] and not frame["data"]["logical"], frame
+    final = local("history.search", session=session["id"], source="recording", query="boundary LAST")
+    last, = final["matches"]
+    assert last["message"] == 5201 and last["kind"] == "screen", last
     script_host.recording(client, args, frame["data"])
     assert local("history.search", **args) == reply["data"]
     assert local("recording.reconstruct", occurrence=match["occurrence"]) == frame["data"]
