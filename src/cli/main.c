@@ -211,6 +211,7 @@ int backmux_cli_main(int argc, char **argv) {
     if (backmux_detect_invocation(&inv, oo.requested_system) != 0) {
         backmux_die_errno("backmux: failed to resolve invocation context");
     }
+    if (!cli_detach_keys_explicit()) backmux_apply_saved_prefix_key(&inv);
     inv.quiet = oo.quiet;
     /* Foreground launches stream output. Detached launches print the ID. */
     inv.docker_run = !owned;

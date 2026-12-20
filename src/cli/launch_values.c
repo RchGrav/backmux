@@ -91,6 +91,12 @@ static int cli_detach_key_token_value(const char *token, size_t len, unsigned ch
     return -1;
 }
 
+static bool g_detach_keys_explicit = false;
+
+bool cli_detach_keys_explicit(void) {
+    return g_detach_keys_explicit;
+}
+
 int cli_configure_detach_keys_option(const char *value) {
     if (!value || !*value) {
         fprintf(stderr, "backmux: error: --detach-keys requires a key sequence\n");
@@ -114,6 +120,7 @@ int cli_configure_detach_keys_option(const char *value) {
         fprintf(stderr, "backmux: error: invalid --detach-keys sequence '%s'\n", value);
         return BACKMUX_EXIT_USAGE;
     }
+    g_detach_keys_explicit = true;
     return 0;
 }
 

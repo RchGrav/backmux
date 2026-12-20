@@ -124,4 +124,32 @@ sleep 0.2
 send -k C-Space o
 expect 'Todo ·'
 send -k q
+# 12. Configurable prefix-key: validation, Ctrl-G o opens Todo, Ctrl-G Ctrl-G passes literal ^G.
+if "$bm" config set prefix-key ctrl-c >/dev/null 2>&1; then
+    echo "expected ctrl-c prefix-key to be rejected" >&2
+    exit 1
+fi
+if "$bm" config set prefix-key ctrl-m >/dev/null 2>&1; then
+    echo "expected ctrl-m prefix-key to be rejected" >&2
+    exit 1
+fi
+"$bm" config set prefix-key ^G >/dev/null
+[ "$("$bm" config get prefix-key)" = "ctrl-g" ]
+"$bm" detach --name ghost --size 120 40 -- "$bm" shell --name gshell /bin/sh
+"$bm" wait ghost --match 'Todo' --timeout 6000 >/dev/null
+"$bm" send ghost -k C-g o
+"$bm" wait ghost --match 'Resize drops unsaved edits' --timeout 6000 >/dev/null
+"$bm" send ghost -k q
+sleep 0.2
+"$bm" send ghost 'cat -v' -k Enter
+sleep 0.2
+"$bm" send ghost -k C-g -k C-g -k Enter
+"$bm" wait ghost --match '^G' --timeout 6000 >/dev/null || {
+    "$bm" screenshot ghost --ruler >&2
+    exit 1
+}
+"$bm" send ghost -k C-c
+"$bm" kill ghost >/dev/null 2>&1 || true
+"$bm" wait ghost --exit --timeout 5000 >/dev/null 2>&1 || true
+"$bm" config unset prefix-key >/dev/null
 echo "test_todo_window: PASS"

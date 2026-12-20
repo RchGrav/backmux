@@ -55,6 +55,8 @@ ssize_t backmux_term_pump_master_filtered(int master, char *buf, size_t n,
 
 /* Decode a Ctrl shortcut byte or terminal key report. Return -1 for other input. */
 int backmux_term_ctrl_key(const unsigned char *s, size_t n);
+/* Decode a multi-byte CSI-u / modifyOtherKeys Ctrl chord to its control byte (0x00..0x1f), or -1. */
+int backmux_term_ctrl_chord_byte(const unsigned char *s, size_t n);
 
 /* Detach-key state machine (Ctrl-Space ] by default). The prefix is buffered
  * without a timeout. Completing the sequence reports *completed = 1 and

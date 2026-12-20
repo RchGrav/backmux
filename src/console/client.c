@@ -88,8 +88,18 @@ static size_t attach_shortcut(const struct backmux_term_detach *keys, const unsi
         if (len >= n) return 1;
         len++;
     } else if (!lead) return 1;
+    int cb = backmux_term_ctrl_chord_byte(s, len);
+    if (!lead) {
+        if (cb < 0 || (unsigned char)cb != keys->keys[0]) return 1;
+        *key = keys->keys[0];
+        return len;
+    }
+    if (cb >= 0 && (unsigned char)cb == keys->keys[0]) {
+        *key = keys->keys[0];
+        return len;
+    }
     int ctrl = backmux_term_ctrl_key(s, len);
-    if (ctrl < 0 || (!lead && (ctrl != 0 || keys->keys[0] != 0))) return 1;
+    if (ctrl < 0) return 1;
     *key = (unsigned char)ctrl;
     return len;
 }

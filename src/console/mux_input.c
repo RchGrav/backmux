@@ -232,7 +232,10 @@ static int shortcut(struct mux *m, const unsigned char *s, size_t n) {
     m->lead = false;
     m->dirty = true;
     int key = n == 1 ? *s : -1;
-    if (key != m->prefix && key != m->detach_key) {
+    if (n > 1 && m->prefix < 0x20 && m->prefix != 0x1b &&
+        backmux_term_ctrl_chord_byte(s, n) == (int)m->prefix) {
+        key = m->prefix;
+    } else if (key != m->prefix && key != m->detach_key) {
         int ctrl = backmux_term_ctrl_key(s, n);
         if (ctrl >= 0) key = ctrl;
     }
@@ -446,7 +449,8 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             int arrow_mod = 0;
             if (mux_sliding(m) && !(m->cam && mux_arrow_of(s, k, &arrow_mod, false) && arrow_mod == 3))
                 mux_slide_stop(m);
-            if (!m->lead && !m->panel && m->prefix == KEY_PREFIX && backmux_term_ctrl_key(s, k) == KEY_PREFIX) {
+            if (!m->lead && !m->panel && m->prefix < 0x20 && m->prefix != 0x1b &&
+                backmux_term_ctrl_chord_byte(s, k) == (int)m->prefix) {
                 m->lead = true;
                 m->dirty = true;
                 continue;

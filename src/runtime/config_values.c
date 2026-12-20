@@ -28,7 +28,7 @@ const char backmux_config_usage[] =
     "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
     "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
     "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
-    "          record-compositor on|off, todo-key <char>\n";
+    "          record-compositor on|off, prefix-key <key>, todo-key <char>\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 
@@ -407,6 +407,55 @@ static int parse_record_compositor_value(int argc, char **argv, char *out, size_
     return parse_one_of("record-compositor", "on", "off", argc, argv, out, n, diagnostics);
 }
 
+int backmux_parse_prefix_key(const char *token, unsigned char *lead_out, char *canon, size_t canon_n, FILE *diagnostics) {
+    unsigned char lead = 0;
+    bool ok = false;
+    size_t len = token ? strlen(token) : 0;
+    if (len == 10 && !strncasecmp(token, "ctrl-space", 10)) {
+        lead = 0x00;
+        ok = true;
+    } else if (len == 2 && token[0] == '^') {
+        unsigned char c = (unsigned char)token[1];
+        if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+        if (c >= '@' && c <= '_') {
+            lead = (unsigned char)(c - '@');
+            ok = true;
+        }
+    } else if (len == 6 && !strncasecmp(token, "ctrl-", 5)) {
+        unsigned char c = (unsigned char)token[5];
+        if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 'a' + 'A');
+        if (c >= '@' && c <= '_') {
+            lead = (unsigned char)(c - '@');
+            ok = true;
+        }
+    }
+    if (!ok) {
+        if (diagnostics)
+            fprintf(diagnostics, "backmux: error: prefix-key must be ctrl-space, ctrl-a..ctrl-z, ctrl-\\, ctrl-], ctrl-^, or ctrl-_\n");
+        return -1;
+    }
+    if (lead == 0x03 || lead == 0x09 || lead == 0x0a || lead == 0x0d || lead == 0x1b) {
+        if (diagnostics)
+            fprintf(diagnostics, "backmux: error: prefix-key cannot override Ctrl-C, Tab, Enter, or Escape\n");
+        return -1;
+    }
+    if (lead_out) *lead_out = lead;
+    if (canon && canon_n) {
+        if (lead == 0x00) snprintf(canon, canon_n, "ctrl-space");
+        else if (lead >= 1 && lead <= 26) snprintf(canon, canon_n, "ctrl-%c", (char)('a' + lead - 1));
+        else snprintf(canon, canon_n, "ctrl-%c", (char)('\\' + (lead - 0x1c)));
+    }
+    return 0;
+}
+
+static int parse_prefix_key_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1) {
+        fprintf(diagnostics, "backmux: error: prefix-key expects one key name (for example ctrl-g or ctrl-a)\n");
+        return -1;
+    }
+    return backmux_parse_prefix_key(argv[0], NULL, out, n, diagnostics);
+}
+
 static int parse_todo_key_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
     static const char reserved[] = "]/[];\\=?123456789aAbcdefghikmnprRsStvVwxzZ";
     if (argc != 1 || strlen(argv[0]) != 1 || (unsigned char)argv[0][0] < 0x21 || (unsigned char)argv[0][0] > 0x7e) {
@@ -455,6 +504,7 @@ static const struct config_setting settings[] = {
     {"fx-location", parse_location, "fx-location is unset: Weather estimates the location from the public IP address"},
     {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
     {"record-compositor", parse_record_compositor_value, "record-compositor is unset: full-GUI compositor capture (without effects overlay) is off"},
+    {"prefix-key", parse_prefix_key_value, "prefix-key is unset: Ctrl-Space is the terminal prefix key"},
     {"todo-key", parse_todo_key_value, "todo-key is unset: Ctrl-Space o opens Backmux Todo"},
 };
 

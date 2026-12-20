@@ -72,8 +72,27 @@ static int read_setting(struct config_change *c, const char *home, const char *n
             return 3;
         }
     }
+    if (!strcmp(name, "prefix-key")) {
+        unsigned char lead = 0;
+        if (backmux_parse_prefix_key(value, &lead, value, sizeof(c->value), NULL) != 0) {
+            fprintf(c->diagnostics, "backmux: error: saved prefix-key '%s' is invalid\n", value);
+            c->result.error = "invalid_saved_value";
+            return 3;
+        }
+    }
     c->result.value = value;
     return 0;
+}
+
+void backmux_apply_saved_prefix_key(const struct backmux_invocation *inv) {
+    char home_buf[BACKMUX_PATH_MAX], value[32];
+    const char *home = settings_home(inv, home_buf);
+    if (!home || !*home) return;
+    if (backmux_settings_get(home, "prefix-key", value, sizeof(value)) != 0) return;
+    unsigned char lead = 0;
+    if (backmux_parse_prefix_key(value, &lead, NULL, 0, NULL) != 0) return;
+    unsigned char keys[2] = {lead, BACKMUX_DETACH_KEY_DEFAULT};
+    (void)backmux_console_set_detach_keys(keys, 2);
 }
 
 static int apply_setting(struct config_change *c, const struct backmux_invocation *inv,

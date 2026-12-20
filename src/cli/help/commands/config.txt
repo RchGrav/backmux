@@ -14,7 +14,8 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
           fx-drain manual|overflow|open|soil, fx-life on|off,
-          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB, todo-key <c>
+          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,
+          prefix-key <key>, todo-key <c>
 
 Change your defaults
 
@@ -282,6 +283,12 @@ with status 1 and describes the default.
     unset, Backmux asks the terminal. If it does not reply, effects
     use the default Backmux palette and the storm uses dots for clouds.
     Set fx-bg if an effect fades to a different background color.
+
+  prefix-key <key>
+    Persistent terminal prefix key (default: ctrl-space). Accepts
+    ctrl-space, ctrl-a..ctrl-z (except c, i, j, m), ctrl-\, ctrl-],
+    ctrl-^, ctrl-_, or ^X notation. Press the prefix twice to send it to
+    the program. --detach-keys overrides prefix-key for one launch.
 
   todo-key <char>
     Alternate single-character prefix shortcut for toggling the floating

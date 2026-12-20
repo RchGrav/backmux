@@ -137,7 +137,7 @@ static const struct backmux_cli_command_spec command_specs[] = {
      "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
      "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
      "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
-     "          record-compositor on|off"},
+     "          record-compositor on|off, prefix-key KEY, todo-key CHAR"},
     {"vault", NULL, 1, -1, SPEC_OWN_HELP,
      "usage: backmux vault create <name> | update <name> | list | delete <name>"},
     /* cli/main.c parses shell launches; this row provides help. */

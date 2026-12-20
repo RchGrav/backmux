@@ -66,6 +66,18 @@ int backmux_term_ctrl_key(const unsigned char *s, size_t n) {
     return code;
 }
 
+int backmux_term_ctrl_chord_byte(const unsigned char *s, size_t n) {
+    if (n <= 1) return -1;
+    int c = backmux_term_ctrl_key(s, n);
+    if (c == 0) return 0;
+    if (c >= 'a' && c <= 'z') return c - 'a' + 1;
+    if (c == '\\') return 0x1c;
+    if (c == ']') return 0x1d;
+    if (c == '^') return 0x1e;
+    if (c == '_' || c == '/') return 0x1f;
+    return -1;
+}
+
 /* ---- THE detach-key FSM (console attach) -----------------------------------
  *
  * pending is always a strict prefix of a chord, so feeding a byte either

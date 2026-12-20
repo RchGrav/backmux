@@ -306,6 +306,9 @@ void backmux_usage(void);
 /* backmux _run ID.TOKEN, the helper backmux exec types into a shell (src/runtime/shell_run.c). */
 int backmux_shell_run(const char *arg);
 
+int backmux_parse_prefix_key(const char *token, unsigned char *lead_out, char *canon, size_t canon_n, FILE *diagnostics);
+void backmux_apply_saved_prefix_key(const struct backmux_invocation *inv);
+
 int backmux_validate_add_dir(const struct backmux_store *store,
                              const char *dir,
                              char *resolved_out,
