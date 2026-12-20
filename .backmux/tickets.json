@@ -1614,6 +1614,61 @@
       "seq": 143,
       "state": "Todo",
       "time_ms": 1797797995409
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 48,
+      "note": "Motivation (Maiden Voyage, 2026-12-20):\nWhen `:user` steps away from the desktop/terminal, agents need a reliable mobile-friendly way to send `:user` messages, blocker questions, and `backmux todo` review alerts — and receive replies routed directly back to the right agent (`name` or `name@machine`).\n\nArchitecture (Rust in `crates/backmux/src/` — no new C orchestration):\n1. **Bidirectional bridge over Backmux's native messaging bus:**\n   - Mirror/forward `:user` inbox messages (always, or automatically when local Chat/terminal has been idle) and `backmux todo` human-gate notifications to **Discord** and/or **Telegram**, clearly tagged by sender (`[rustic_hatch@wsl]`, `[strict_scout@mac]`, `[Todo BM-xx]`).\n   - Route replies in Discord/Telegram (thread replies, `@agent@machine ...`, or explicit Todo approve/rework actions) back onto the Backmux messaging bus as `:user` without colliding with active terminal PTY input (`BM-43`).\n2. **Credentials & security:**\n   - Store `DISCORD_BOT_TOKEN` / `TELEGRAM_BOT_TOKEN` and authorized operator user/chat ID allowlists in Backmux **Vault**.\n   - Authenticate every inbound message strictly against the operator allowlist (verify webhook signatures where supported; drop/reject unauthorized senders).\n   - Pass all outbound message bodies through the Backmux **Vault masker** so secrets/tokens can never leak to external chat services.\n3. **Event-driven transports (`AGENTS.md`: events, not polling):**\n   - **Direct edge / HTTPS mode:** mount signed Telegram `setWebhook` and Discord Interaction/webhook endpoints on `backmux web`'s pure-Rust HTTPS + ACME server.\n   - **NAT / `--http-only` mode:** maintain outbound event-driven Discord Gateway WebSocket and Telegram `getUpdates` long-poll socket streams (blocking on socket readiness; no periodic polling timer).\n4. **Configuration & UI:**\n   - Expose bridge setup, allowlist, routing policy, and live connection status inside `' ☰ '` Menu -> `Server` / `Chat` (`BM-41`, `BM-26`) and in the `backmux web` UI.\n\nAcceptance criteria:\n- Vault-backed Discord and Telegram tokens never appear in logs, messages, or config dumps.\n- Unauthorized external user/chat IDs are rejected before reaching the Backmux bus; webhook signatures are verified in HTTPS webhook mode.\n- Outbound `:user` messages and `Todo` human-gate alerts deliver tagged with sender/ticket ID; replies route back to the targeted agent (`name` or `name@machine`) or `Todo` action.\n- Works both via `backmux web` HTTPS webhooks and behind NAT via outbound WebSocket/long-poll streams.\n- Covered by unit tests (allowlist, signature validation, vault masking, reply routing) and mocked end-to-end tests.",
+      "related": null,
+      "revision": 0,
+      "seq": 144,
+      "state": "Backlog",
+      "time_ms": 1797798278605
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 48,
+      "note": "bridge, discord, messaging, roadmap, telegram, vault, web",
+      "related": null,
+      "revision": 0,
+      "seq": 145,
+      "state": "Backlog",
+      "time_ms": 1797798278615
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 48,
+      "note": "",
+      "related": 26,
+      "revision": 0,
+      "seq": 146,
+      "state": "Backlog",
+      "time_ms": 1797798278649
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 48,
+      "note": "",
+      "related": 29,
+      "revision": 0,
+      "seq": 147,
+      "state": "Backlog",
+      "time_ms": 1797798278677
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 48,
+      "note": "",
+      "related": 43,
+      "revision": 0,
+      "seq": 148,
+      "state": "Backlog",
+      "time_ms": 1797798278695
     }
   ],
   "format": "backmux.tickets.v1",
@@ -2398,6 +2453,29 @@
       "ticket": true,
       "title": "Propagate agent harness metadata to linked remote panes (and foreground shell children) so watermark logos and harness styling render",
       "updated_ms": 1797797995409
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Motivation (Maiden Voyage, 2026-12-20):\nWhen `:user` steps away from the desktop/terminal, agents need a reliable mobile-friendly way to send `:user` messages, blocker questions, and `backmux todo` review alerts — and receive replies routed directly back to the right agent (`name` or `name@machine`).\n\nArchitecture (Rust in `crates/backmux/src/` — no new C orchestration):\n1. **Bidirectional bridge over Backmux's native messaging bus:**\n   - Mirror/forward `:user` inbox messages (always, or automatically when local Chat/terminal has been idle) and `backmux todo` human-gate notifications to **Discord** and/or **Telegram**, clearly tagged by sender (`[rustic_hatch@wsl]`, `[strict_scout@mac]`, `[Todo BM-xx]`).\n   - Route replies in Discord/Telegram (thread replies, `@agent@machine ...`, or explicit Todo approve/rework actions) back onto the Backmux messaging bus as `:user` without colliding with active terminal PTY input (`BM-43`).\n2. **Credentials & security:**\n   - Store `DISCORD_BOT_TOKEN` / `TELEGRAM_BOT_TOKEN` and authorized operator user/chat ID allowlists in Backmux **Vault**.\n   - Authenticate every inbound message strictly against the operator allowlist (verify webhook signatures where supported; drop/reject unauthorized senders).\n   - Pass all outbound message bodies through the Backmux **Vault masker** so secrets/tokens can never leak to external chat services.\n3. **Event-driven transports (`AGENTS.md`: events, not polling):**\n   - **Direct edge / HTTPS mode:** mount signed Telegram `setWebhook` and Discord Interaction/webhook endpoints on `backmux web`'s pure-Rust HTTPS + ACME server.\n   - **NAT / `--http-only` mode:** maintain outbound event-driven Discord Gateway WebSocket and Telegram `getUpdates` long-poll socket streams (blocking on socket readiness; no periodic polling timer).\n4. **Configuration & UI:**\n   - Expose bridge setup, allowlist, routing policy, and live connection status inside `' ☰ '` Menu -> `Server` / `Chat` (`BM-41`, `BM-26`) and in the `backmux web` UI.\n\nAcceptance criteria:\n- Vault-backed Discord and Telegram tokens never appear in logs, messages, or config dumps.\n- Unauthorized external user/chat IDs are rejected before reaching the Backmux bus; webhook signatures are verified in HTTPS webhook mode.\n- Outbound `:user` messages and `Todo` human-gate alerts deliver tagged with sender/ticket ID; replies route back to the targeted agent (`name` or `name@machine`) or `Todo` action.\n- Works both via `backmux web` HTTPS webhooks and behind NAT via outbound WebSocket/long-poll streams.\n- Covered by unit tests (allowlist, signature validation, vault masking, reply routing) and mocked end-to-end tests.",
+      "duplicate_of": null,
+      "id": 48,
+      "labels": [
+        "bridge",
+        "discord",
+        "messaging",
+        "roadmap",
+        "telegram",
+        "vault",
+        "web"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Backlog",
+      "ticket": true,
+      "title": "Phase 10: Add Vault-backed Discord & Telegram messaging bridge so agents can reach :user and receive replies away from the desk",
+      "updated_ms": 1797798278695
     }
   ],
   "relations": [
@@ -2408,6 +2486,14 @@
     [
       17,
       30
+    ],
+    [
+      26,
+      48
+    ],
+    [
+      29,
+      48
     ],
     [
       35,
@@ -2432,6 +2518,10 @@
     [
       42,
       43
+    ],
+    [
+      43,
+      48
     ],
     [
       44,
