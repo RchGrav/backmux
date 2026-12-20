@@ -18,8 +18,11 @@ The header is one line; it is shown on two here.
 ACP brokers (backmux acp --serve) receive messages as ACP session/prompt
 requests with structured sender metadata. The header shows the message ID
 and whether it arrived directly, from the queue or by steering. When
-Backmux's MCP server is attached to the session, the header directs replies
-through the backmux_msg MCP tool.
+Backmux's MCP server is attached to an ACP broker or terminal pane, the
+header directs replies through the backmux_msg MCP tool.
+
+To reach a process on a linked machine, use <name>@<machine> as the target
+(also supported by backmux_msg); see backmux help remote.
 
 To type text into a program as it is, use backmux send. Messages to an
 outside sender or a person's chat name are stored in that inbox.

@@ -166,3 +166,65 @@ fn registry_examples_match_the_served_schemas() {
         }
     }
 }
+
+#[test]
+fn backmux_msg_schema_and_hint_document_remote_targets() {
+    let msg = catalog::registry()
+        .iter()
+        .find(|a| a["name"] == "message.send")
+        .unwrap();
+    let target_desc = msg["inputSchema"]["properties"]["target"]["description"]
+        .as_str()
+        .unwrap();
+    let targets_desc = msg["inputSchema"]["properties"]["targets"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(target_desc.contains("<name>@<machine>"), "{target_desc}");
+    assert!(targets_desc.contains("<name>@<machine>"), "{targets_desc}");
+    let mut pool = UpstreamPool::new(McpRegistry::default());
+    let masker = crate::vault::mask::SecretMasker::from_pairs(std::iter::empty()).unwrap();
+    let hint = discovery::handle_describe("backmux_msg", &mut pool, None, &masker).unwrap();
+    let text = hint["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("<name>@<machine>"), "{text}");
+}
+
+#[test]
+fn todo_list_schema_has_no_duplicate_states() {
+    let list = catalog::registry()
+        .iter()
+        .find(|a| a["name"] == "todo.list")
+        .unwrap();
+    let states: Vec<String> = list["inputSchema"]["properties"]["state"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_lowercase())
+        .collect();
+    let unique: std::collections::HashSet<&String> = states.iter().collect();
+    assert_eq!(unique.len(), states.len(), "duplicate states in {states:?}");
+    assert!(!(unique.contains(&"cancelled".to_string()) && unique.contains(&"canceled".to_string())));
+}
+
+#[test]
+fn mcp_marker_is_created_and_removed_with_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path();
+    let session_id = "a1b2c3d4e5f6";
+    fs::create_dir_all(store.join("console")).unwrap();
+    fs::write(store.join(format!("{session_id}.json")), "{}").unwrap();
+    let marker = store.join("console").join(format!("{session_id}.mcp"));
+    {
+        let _server = McpServer::open(McpServerConfig {
+            session_id: session_id.into(),
+            registry_path: store.join("mcp.toml"),
+            store_dir: store.to_path_buf(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap().trim(),
+            std::process::id().to_string()
+        );
+    }
+    assert!(!marker.exists(), "marker should be cleaned up on drop");
+}

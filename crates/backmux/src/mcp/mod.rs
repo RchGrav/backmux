@@ -73,6 +73,18 @@ pub struct McpServer {
     expose: Vec<String>,
     pool: UpstreamPool,
     structured: bool,
+    mcp_marker: Option<(PathBuf, u32)>,
+}
+
+impl Drop for McpServer {
+    fn drop(&mut self) {
+        if let Some((path, pid)) = self.mcp_marker.take() {
+            let expected = pid.to_string();
+            if std::fs::read_to_string(&path).is_ok_and(|s| s.trim() == expected) {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
 }
 
 impl McpServer {
@@ -95,6 +107,11 @@ impl McpServer {
                 entry.mode != ServerMode::Disabled && config.expose.contains(name)
             }
         });
+        let mcp_marker = if config.expose.is_empty() {
+            local::write_mcp_marker(&config.store_dir, &config.session_id)
+        } else {
+            None
+        };
         let host = api::Host::open(api::Config {
             upstream_registry: Some(api::upstreams::RegistrySnapshot::new(config.registry_path, registry.clone())),
             session_id: config.session_id,
@@ -111,6 +128,7 @@ impl McpServer {
             expose: config.expose,
             pool: UpstreamPool::new(active),
             structured: false,
+            mcp_marker,
         })
     }
 

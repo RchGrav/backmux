@@ -99,3 +99,37 @@ pub(super) fn content(out: Output) -> Value {
     }
     json!({"content":content,"isError":out.code!=0 || out.truncated})
 }
+
+pub(super) fn write_mcp_marker(store_dir: &std::path::Path, session_id: &str) -> Option<(std::path::PathBuf, u32)> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if session_id.len() != 12 || !session_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    if !store_dir.join(format!("{session_id}.json")).is_file() {
+        return None;
+    }
+    let console = store_dir.join("console");
+    if !console.is_dir() {
+        return None;
+    }
+    let pid = std::process::id();
+    let path = console.join(format!("{session_id}.mcp"));
+    let tmp = console.join(format!(".{session_id}.mcp.{pid}.tmp"));
+    let written = (|| -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)?;
+        f.write_all(format!("{pid}\n").as_bytes())?;
+        std::fs::rename(&tmp, &path)
+    })();
+    if written.is_ok() {
+        Some((path, pid))
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+        None
+    }
+}

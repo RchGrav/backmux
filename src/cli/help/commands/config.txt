@@ -54,57 +54,6 @@ with status 1 and describes the default.
     Launching with --agent adds a name. Setting agents replaces the
     additional names. ACP discovery uses its own registry.
 
-  slide on|off, autokey on|off, agent-features on|off,
-          default-agent <id>|profile:<name>, default-policy <name>,
-          editor <cmd>,
-          start shell|interface,
-          wizard done|skipped, export-crt on|off, export-dest <dir>,
-          export-speed <n>, export-font-size fit|8..128,
-          export-autoplay on|off, export-loop on|off,
-          export-controls 0..127, fx on|off, fx-speed 20..500,
-          fx-attach on|off, fx-detach on|off, fx-kill on|off,
-          fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
-          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
-          fx-drain manual|overflow|open|soil, fx-life on|off,
-          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
-
-Change your defaults
-
-Backmux stores your defaults in
-~/.config/backmux/config.
-If the setting is unset, config get exits
-with status 1 and describes the default.
-
-  detach-size <cols> <rows>
-    Set the default size for new detached
-    terminals. You can also pass the value
-    from config get as one argument, such
-    as "100 30".
-    Precedence: --size, detach-size, invoking terminal size, then 80 24.
-    Foreground launches ignore this setting. Existing processes retain
-    their size; use backmux resize to change it.
-
-  chat-name <name>
-    Your chat name, shared by your terminals. Setting it renames your chat
-    name at once in every open terminal (so does a right-click on it on
-    the bar); messages sent to the old name still arrive until the
-    terminal ends. A name that a process or another chat name has is
-    refused (exit 11). With no chat name yet, this is the name the first
-    one gets; if it is unset or taken then, Backmux generates a name.
-    If saving fails after a rename, the
-    active name stays changed. Run config
-    set chat-name again to save it.
-    Linked machines share one chat name: backmux remote link takes the
-    other machine's, and a rename on one machine is made on the machines
-    linked to it.
-
-  agents NAME...
-    Terminal program names that Backmux treats as chat agent harnesses
-    besides the ones it knows (claude, codex, agy, antigravity, pi, hermes,
-    crush, opencode, gemini, aider, goose, copilot). Chat lists processes
-    that run them; ACP discovery ignores this list. A launch with --agent
-    adds its program's name; set replaces the list.
-
   slide on|off
     Animate pane and view movement within a zone (on by default).
     Zone switches are immediate. Click Slide on the bar to switch modes.
