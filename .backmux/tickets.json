@@ -1397,6 +1397,149 @@
       "seq": 124,
       "state": "Todo",
       "time_ms": 1797797109996
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 42,
+      "note": "Verified source locations:\n- `src/cli/help/tasks/reply.txt:1-31`: `backmux help messaging` inside a pane redirects to `backmux help reply`, which completely omits `<name>@<machine>` remote/linked targets, omits the `backmux_msg` MCP tool, and fails to link `backmux help msg` or `backmux help remote`.\n- `src/cli/help/commands/msg.txt:19-22, 74-80`: `OTHER MACHINES` (`<name>@<machine>`) is buried at line 75 on page 2+; lines 19-22 note only ACP brokers emit `backmux_msg` reply headers while terminal panes always emit CLI `backmux msg --as ...` even when Backmux MCP is attached.\n- `crates/backmux/src/api/actions.json:63`: `message.send` / `backmux_msg` MCP tool schema omits `<name>@<machine>` in `target` and `targets` descriptions.\n- `src/cli/help/operator.txt:12` / operator context: unclear distinction between help topics (e.g. `panes`) and runnable commands (e.g. `backmux list`), and `backmux list @mac` fails with `invalid name '@mac'` instead of explaining remote process discovery.\n\nEvidence (Maiden Voyage, 2026-12-20):\n- When asked to message `strict_scout@mac`, `rustic_hatch` had to read `backmux_msg.json`, `backmux help messaging`, `backmux help reply`, `backmux help remote`, and grep `src/runtime/linked_msgs.c` to discover `<name>@<machine>` syntax and confirm `backmux_msg` supports it.\n- Flagged independently by both `:user` (help system failure) and `strict_scout` (incoming header hints only CLI `backmux msg --as ...`, not MCP `backmux_msg`, despite MCP `instructions.md` preferring MCP).\n\nExpected behavior:\n- `backmux help messaging` / `backmux help reply` immediately document `<name>@<machine>` remote/linked messaging, the `backmux_msg` MCP tool (when attached), and link cleanly to `backmux help msg` and `backmux help remote`.\n- `crates/backmux/src/api/actions.json:63` (`message.send` / `backmux_msg`) documents `<name>@<machine>` syntax in `target` and `targets` descriptions.\n- Incoming message headers for terminal panes with Backmux MCP attached mention or prefer `backmux_msg` (consistent with ACP broker headers and `instructions.md`).\n- Operator help clearly distinguishes help topics from runnable commands and documents how to discover processes on linked machines.\n\nAcceptance criteria:\n- An in-pane agent running `backmux help messaging` or reading `backmux_msg` schema sees local, `:user`, and `<name>@<machine>` syntax without digging into source code or page 2+.\n- Terminal panes with MCP attached get consistent `backmux_msg` reply guidance.\n- `tests/test_help.sh` passes with updated 80-column help pages and `docs/help.md` rules.",
+      "related": null,
+      "revision": 0,
+      "seq": 125,
+      "state": "Todo",
+      "time_ms": 1797797678844
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 42,
+      "note": "help, mcp, messaging, ux",
+      "related": null,
+      "revision": 0,
+      "seq": 126,
+      "state": "Todo",
+      "time_ms": 1797797678855
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 43,
+      "note": "Reproduction (live Maiden Voyage collision, 2026-12-20 15:12:39):\n1. Peer agent `strict_scout@mac` sends a `backmux_msg` reply to `rustic_hatch` (running `agy` TUI in a terminal pane).\n2. At the exact moment the reply arrives, the user is actively typing a prompt into `rustic_hatch`'s `>` input line:\n   `\"I also noticed it took you a while reading help to figure out how to work messaging thats a failure of the help system that needs\"`\n3. Backmux immediately injects `[msg from strict_scout@mac to rustic_hatch; reply: backmux msg --as rustic_hatch strict_scout@mac \"...\"] <text>` + `Enter` directly into the PTY right onto the user's half-typed line.\n4. Observed: the user's sentence is cut off mid-thought and submitted concatenated with the incoming agent message, forcing the user to switch to the Backmux Chat window (`classic_crest`: `\"yeah I need to use chat because a reply will cut me off\"`).\n\nExpected behavior:\n- Incoming PTY `backmux msg` delivery MUST NOT clobber, concatenate onto, or prematurely submit an active user's partial/unsubmitted input line in a terminal pane.\n- Possible mechanisms (verify during implementation):\n  - Detect recent user keystrokes / dirty input buffer on the pane's PTY and hold/queue incoming `backmux msg` deliveries until the user submits or clears input (or goes idle past a safe grace window), surfacing a subtle queued-message indicator on the pane header/bar.\n  - And/or route agent-to-agent messages through a non-destructive inbox/MCP pull/notification path rather than raw PTY keystroke injection while a human is typing.\n\nAcceptance criteria:\n- Automated test simulates a user typing a partial line into a terminal pane while an incoming `backmux msg` arrives: the partial line is NOT concatenated with the message and NOT auto-submitted.\n- Queued messages are delivered cleanly (or visibly accessible) once safe without dropping content.",
+      "related": null,
+      "revision": 0,
+      "seq": 127,
+      "state": "Todo",
+      "time_ms": 1797797678886
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 43,
+      "note": "compositor, messaging, pty, ux",
+      "related": null,
+      "revision": 0,
+      "seq": 128,
+      "state": "Todo",
+      "time_ms": 1797797678915
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 44,
+      "note": "Reported by `strict_scout` during Maiden Voyage onboarding (2026-12-20) on 41 tickets (`BM-1`..`BM-41`):\n1. MCP `todo.status` returned **>10 KB** (causing MCP clients to spill the tool result to a file on disk) because `changes[]` embeds up to 500-char `note` excerpts for 20 events alongside 25 issues.\n2. Rejected ticket `#7` (`BM-7`, state `rejected`, `eligible: false`) leaks into `todo.status`'s open-work list.\n\nExpected behavior:\n- `todo.status` returns a compact summary suitable for MCP context budgets (e.g., short single-line change summaries or opt-in verbosity/details, keeping typical 40-ticket responses comfortably under 10 KB).\n- Rejected/terminal tickets (`rejected`, `eligible: false`) are excluded from `todo.status`'s open-work list unless explicitly requested.\n\nAcceptance criteria:\n- Unit/API test verifies `todo.status` on ~40+ tickets with long notes stays compact (well below 10 KB default).\n- Rejected issues do not appear in the open-work section of `todo.status`.",
+      "related": null,
+      "revision": 0,
+      "seq": 129,
+      "state": "Todo",
+      "time_ms": 1797797678933
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 44,
+      "note": "api, mcp, todo",
+      "related": null,
+      "revision": 0,
+      "seq": 130,
+      "state": "Todo",
+      "time_ms": 1797797678961
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 45,
+      "note": "Verified source locations & observations (Maiden Voyage, 2026-12-20):\n- `crates/backmux/src/bmux/operations.rs:109`: prints `Next page · repeat with --after {next}` without advertising `--limit` (default page size is 25).\n- `backmux todo status --after 25` repeats the full 20-line `Recent activity` block on page 2+.\n\nExpected behavior:\n- Pagination footer clearly hints `--after {next}` (and mentions `--limit` when useful so users/agents can fetch larger pages explicitly).\n- Subsequent pages of `backmux todo status --after <n>` omit the repeated `Recent activity` block already shown on page 1.\n\nAcceptance criteria:\n- CLI output test covers `backmux todo status` page 1 vs `--after 25` (no duplicated Recent activity block on page 2+) and pagination footer wording.",
+      "related": null,
+      "revision": 0,
+      "seq": 131,
+      "state": "Todo",
+      "time_ms": 1797797678985
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 45,
+      "note": "cli, todo, ux",
+      "related": null,
+      "revision": 0,
+      "seq": 132,
+      "state": "Todo",
+      "time_ms": 1797797679007
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 46,
+      "note": "Observations (Maiden Voyage, 2026-12-20):\n1. Reported by `strict_scout`: `todo.list` MCP input schema exposes **26 overlapping mixed-case states** (legacy lowercase issue states + Title Case Todo states, including both `Cancelled`/`Canceled` and `closed`/`Closed`).\n2. Observed by `rustic_hatch`: `backmux todo import` / `todo.import` rejects calls originating inside an agent-tagged pane via `issue_reviewer`, which is right for blocking self-approval of proposals but leaves multi-machine peer agents without a documented, sanctioned workflow for syncing non-privileged `.backmux/tickets.json` updates across machines.\n\nExpected behavior:\n- Consolidate/normalize `todo.list` schema enum states (or clearly separate canonical Todo states from legacy aliases without exposing duplicate spellings like `Cancelled`/`Canceled` and `closed`/`Closed` in the public MCP schema) while preserving backwards compatibility with existing stored records.\n- Document and clearly define the sanctioned cross-machine `.backmux/tickets.json` sync convention (and whether an additive non-approval-bypassing sync mode makes sense) without weakening `issue_reviewer` approval/state gates.\n\nAcceptance criteria:\n- `todo.list` MCP schema lists a clean, unambiguous set of states (no duplicate `Cancelled`/`Canceled` or `closed`/`Closed` pairs).\n- Existing tests and stored records across legacy + Todo states continue to query cleanly.\n- Cross-machine `.backmux/tickets.json` export/import workflow and `issue_reviewer` boundary are clearly documented.",
+      "related": null,
+      "revision": 0,
+      "seq": 133,
+      "state": "Todo",
+      "time_ms": 1797797679030
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 46,
+      "note": "mcp, schema, sync, todo",
+      "related": null,
+      "revision": 0,
+      "seq": 134,
+      "state": "Todo",
+      "time_ms": 1797797679052
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 42,
+      "note": "",
+      "related": 43,
+      "revision": 0,
+      "seq": 135,
+      "state": "Todo",
+      "time_ms": 1797797679069
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 44,
+      "note": "",
+      "related": 45,
+      "revision": 0,
+      "seq": 136,
+      "state": "Todo",
+      "time_ms": 1797797679090
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 44,
+      "note": "",
+      "related": 46,
+      "revision": 0,
+      "seq": 137,
+      "state": "Todo",
+      "time_ms": 1797797679111
     }
   ],
   "format": "backmux.tickets.v1",
@@ -2063,6 +2206,104 @@
       "ticket": true,
       "title": "Replace 2x2 bar button with ' ☰ ' menu and add mux-first clean default bar with Button Manager",
       "updated_ms": 1797797109952
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified source locations:\n- `src/cli/help/tasks/reply.txt:1-31`: `backmux help messaging` inside a pane redirects to `backmux help reply`, which completely omits `<name>@<machine>` remote/linked targets, omits the `backmux_msg` MCP tool, and fails to link `backmux help msg` or `backmux help remote`.\n- `src/cli/help/commands/msg.txt:19-22, 74-80`: `OTHER MACHINES` (`<name>@<machine>`) is buried at line 75 on page 2+; lines 19-22 note only ACP brokers emit `backmux_msg` reply headers while terminal panes always emit CLI `backmux msg --as ...` even when Backmux MCP is attached.\n- `crates/backmux/src/api/actions.json:63`: `message.send` / `backmux_msg` MCP tool schema omits `<name>@<machine>` in `target` and `targets` descriptions.\n- `src/cli/help/operator.txt:12` / operator context: unclear distinction between help topics (e.g. `panes`) and runnable commands (e.g. `backmux list`), and `backmux list @mac` fails with `invalid name '@mac'` instead of explaining remote process discovery.\n\nEvidence (Maiden Voyage, 2026-12-20):\n- When asked to message `strict_scout@mac`, `rustic_hatch` had to read `backmux_msg.json`, `backmux help messaging`, `backmux help reply`, `backmux help remote`, and grep `src/runtime/linked_msgs.c` to discover `<name>@<machine>` syntax and confirm `backmux_msg` supports it.\n- Flagged independently by both `:user` (help system failure) and `strict_scout` (incoming header hints only CLI `backmux msg --as ...`, not MCP `backmux_msg`, despite MCP `instructions.md` preferring MCP).\n\nExpected behavior:\n- `backmux help messaging` / `backmux help reply` immediately document `<name>@<machine>` remote/linked messaging, the `backmux_msg` MCP tool (when attached), and link cleanly to `backmux help msg` and `backmux help remote`.\n- `crates/backmux/src/api/actions.json:63` (`message.send` / `backmux_msg`) documents `<name>@<machine>` syntax in `target` and `targets` descriptions.\n- Incoming message headers for terminal panes with Backmux MCP attached mention or prefer `backmux_msg` (consistent with ACP broker headers and `instructions.md`).\n- Operator help clearly distinguishes help topics from runnable commands and documents how to discover processes on linked machines.\n\nAcceptance criteria:\n- An in-pane agent running `backmux help messaging` or reading `backmux_msg` schema sees local, `:user`, and `<name>@<machine>` syntax without digging into source code or page 2+.\n- Terminal panes with MCP attached get consistent `backmux_msg` reply guidance.\n- `tests/test_help.sh` passes with updated 80-column help pages and `docs/help.md` rules.",
+      "duplicate_of": null,
+      "id": 42,
+      "labels": [
+        "help",
+        "mcp",
+        "messaging",
+        "ux"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Fix messaging help & MCP schema discoverability for in-pane agents and name@machine remote targets",
+      "updated_ms": 1797797679069
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Reproduction (live Maiden Voyage collision, 2026-12-20 15:12:39):\n1. Peer agent `strict_scout@mac` sends a `backmux_msg` reply to `rustic_hatch` (running `agy` TUI in a terminal pane).\n2. At the exact moment the reply arrives, the user is actively typing a prompt into `rustic_hatch`'s `>` input line:\n   `\"I also noticed it took you a while reading help to figure out how to work messaging thats a failure of the help system that needs\"`\n3. Backmux immediately injects `[msg from strict_scout@mac to rustic_hatch; reply: backmux msg --as rustic_hatch strict_scout@mac \"...\"] <text>` + `Enter` directly into the PTY right onto the user's half-typed line.\n4. Observed: the user's sentence is cut off mid-thought and submitted concatenated with the incoming agent message, forcing the user to switch to the Backmux Chat window (`classic_crest`: `\"yeah I need to use chat because a reply will cut me off\"`).\n\nExpected behavior:\n- Incoming PTY `backmux msg` delivery MUST NOT clobber, concatenate onto, or prematurely submit an active user's partial/unsubmitted input line in a terminal pane.\n- Possible mechanisms (verify during implementation):\n  - Detect recent user keystrokes / dirty input buffer on the pane's PTY and hold/queue incoming `backmux msg` deliveries until the user submits or clears input (or goes idle past a safe grace window), surfacing a subtle queued-message indicator on the pane header/bar.\n  - And/or route agent-to-agent messages through a non-destructive inbox/MCP pull/notification path rather than raw PTY keystroke injection while a human is typing.\n\nAcceptance criteria:\n- Automated test simulates a user typing a partial line into a terminal pane while an incoming `backmux msg` arrives: the partial line is NOT concatenated with the message and NOT auto-submitted.\n- Queued messages are delivered cleanly (or visibly accessible) once safe without dropping content.",
+      "duplicate_of": null,
+      "id": 43,
+      "labels": [
+        "compositor",
+        "messaging",
+        "pty",
+        "ux"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Prevent incoming PTY backmux msg delivery from cutting off active user typing in a terminal pane",
+      "updated_ms": 1797797678915
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Reported by `strict_scout` during Maiden Voyage onboarding (2026-12-20) on 41 tickets (`BM-1`..`BM-41`):\n1. MCP `todo.status` returned **>10 KB** (causing MCP clients to spill the tool result to a file on disk) because `changes[]` embeds up to 500-char `note` excerpts for 20 events alongside 25 issues.\n2. Rejected ticket `#7` (`BM-7`, state `rejected`, `eligible: false`) leaks into `todo.status`'s open-work list.\n\nExpected behavior:\n- `todo.status` returns a compact summary suitable for MCP context budgets (e.g., short single-line change summaries or opt-in verbosity/details, keeping typical 40-ticket responses comfortably under 10 KB).\n- Rejected/terminal tickets (`rejected`, `eligible: false`) are excluded from `todo.status`'s open-work list unless explicitly requested.\n\nAcceptance criteria:\n- Unit/API test verifies `todo.status` on ~40+ tickets with long notes stays compact (well below 10 KB default).\n- Rejected issues do not appear in the open-work section of `todo.status`.",
+      "duplicate_of": null,
+      "id": 44,
+      "labels": [
+        "api",
+        "mcp",
+        "todo"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Trim MCP todo.status payload bloat (>10 KB on 41 tickets) and exclude rejected tickets from open work",
+      "updated_ms": 1797797679111
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified source locations & observations (Maiden Voyage, 2026-12-20):\n- `crates/backmux/src/bmux/operations.rs:109`: prints `Next page · repeat with --after {next}` without advertising `--limit` (default page size is 25).\n- `backmux todo status --after 25` repeats the full 20-line `Recent activity` block on page 2+.\n\nExpected behavior:\n- Pagination footer clearly hints `--after {next}` (and mentions `--limit` when useful so users/agents can fetch larger pages explicitly).\n- Subsequent pages of `backmux todo status --after <n>` omit the repeated `Recent activity` block already shown on page 1.\n\nAcceptance criteria:\n- CLI output test covers `backmux todo status` page 1 vs `--after 25` (no duplicated Recent activity block on page 2+) and pagination footer wording.",
+      "duplicate_of": null,
+      "id": 45,
+      "labels": [
+        "cli",
+        "todo",
+        "ux"
+      ],
+      "priority": "low",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Advertise --limit in backmux todo pagination footer (operations.rs:109) and omit repeated Recent activity on todo status --after",
+      "updated_ms": 1797797679007
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Observations (Maiden Voyage, 2026-12-20):\n1. Reported by `strict_scout`: `todo.list` MCP input schema exposes **26 overlapping mixed-case states** (legacy lowercase issue states + Title Case Todo states, including both `Cancelled`/`Canceled` and `closed`/`Closed`).\n2. Observed by `rustic_hatch`: `backmux todo import` / `todo.import` rejects calls originating inside an agent-tagged pane via `issue_reviewer`, which is right for blocking self-approval of proposals but leaves multi-machine peer agents without a documented, sanctioned workflow for syncing non-privileged `.backmux/tickets.json` updates across machines.\n\nExpected behavior:\n- Consolidate/normalize `todo.list` schema enum states (or clearly separate canonical Todo states from legacy aliases without exposing duplicate spellings like `Cancelled`/`Canceled` and `closed`/`Closed` in the public MCP schema) while preserving backwards compatibility with existing stored records.\n- Document and clearly define the sanctioned cross-machine `.backmux/tickets.json` sync convention (and whether an additive non-approval-bypassing sync mode makes sense) without weakening `issue_reviewer` approval/state gates.\n\nAcceptance criteria:\n- `todo.list` MCP schema lists a clean, unambiguous set of states (no duplicate `Cancelled`/`Canceled` or `closed`/`Closed` pairs).\n- Existing tests and stored records across legacy + Todo states continue to query cleanly.\n- Cross-machine `.backmux/tickets.json` export/import workflow and `issue_reviewer` boundary are clearly documented.",
+      "duplicate_of": null,
+      "id": 46,
+      "labels": [
+        "mcp",
+        "schema",
+        "sync",
+        "todo"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Clean up todo.list 26 overlapping mixed-case states and document safe peer-agent .backmux/tickets.json sync",
+      "updated_ms": 1797797679052
     }
   ],
   "relations": [
@@ -2085,6 +2326,18 @@
     [
       40,
       41
+    ],
+    [
+      42,
+      43
+    ],
+    [
+      44,
+      45
+    ],
+    [
+      44,
+      46
     ]
   ]
 }
