@@ -383,6 +383,30 @@
       "resolved": false,
       "updated_ms": 1797806712534,
       "workpad": false
+    },
+    {
+      "body": "Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "id": 285,
+      "issue": 17,
+      "resolved": false,
+      "updated_ms": 1797807639882,
+      "workpad": false
+    },
+    {
+      "body": "Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "id": 287,
+      "issue": 20,
+      "resolved": false,
+      "updated_ms": 1797807639928,
+      "workpad": false
+    },
+    {
+      "body": "Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "id": 289,
+      "issue": 50,
+      "resolved": false,
+      "updated_ms": 1797807639965,
+      "workpad": false
     }
   ],
   "events": [
@@ -3443,6 +3467,160 @@
       "seq": 278,
       "state": "Human Review",
       "time_ms": 1797806712534
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 3,
+      "note": "--note Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 1,
+      "seq": 279,
+      "state": "closed",
+      "time_ms": 1797807639712
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 4,
+      "note": "--note Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 1,
+      "seq": 280,
+      "state": "closed",
+      "time_ms": 1797807639749
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 8,
+      "note": "--note Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 1,
+      "seq": 281,
+      "state": "closed",
+      "time_ms": 1797807639781
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 13,
+      "note": "--note Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 1,
+      "seq": 282,
+      "state": "closed",
+      "time_ms": 1797807639810
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 14,
+      "note": "--note Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 1,
+      "seq": 283,
+      "state": "closed",
+      "time_ms": 1797807639834
+    },
+    {
+      "action": "close",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 15,
+      "note": "--note Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 1,
+      "seq": 284,
+      "state": "closed",
+      "time_ms": 1797807639854
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 17,
+      "note": "Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 0,
+      "seq": 285,
+      "state": "Human Review",
+      "time_ms": 1797807639882
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 17,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 286,
+      "state": "Done",
+      "time_ms": 1797807639900
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 20,
+      "note": "Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 0,
+      "seq": 287,
+      "state": "Human Review",
+      "time_ms": 1797807639928
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 20,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 288,
+      "state": "Done",
+      "time_ms": 1797807639946
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 50,
+      "note": "Merged to dev at e9751a81 (crates/libth a198ab1 pushed on origin/main; installed 0.6.8-e9751a81). Verified on macOS (make lint, clippy -D warnings, libth cargo test + clippy + wasm32-unknown-unknown, test_wave3a_polish.sh, test_console_fx.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, PNG screenshots) and Linux WSL (cppcheck 307/307, lints, libth tests + clippy -D warnings + wasm32-unknown-unknown, backmux-app 66/66, backmux+backmux-app clippy -D warnings, test_wave3a_polish.sh, test_help.sh, test_secret_tty.py, test_console_capture.sh, test_console_fx_zones.sh, test_scroll_selection.sh off/on, test_console_fx.sh, todo_branch.py, full test_project_history.sh, 7/7 targeted test_backmux.sh tests incl. BM-20 Docker log streams and BM-50 4 KiB agent list).",
+      "related": null,
+      "revision": 0,
+      "seq": 289,
+      "state": "Human Review",
+      "time_ms": 1797807639965
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 50,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 290,
+      "state": "Done",
+      "time_ms": 1797807639983
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 51,
+      "note": "Severity: high\nSource locations: crates/backmux-app/src/script/mod.rs:25-43 and crates/backmux/src/api/tasks/issues/todo/skills.rs:34-36\nReproduction: Run python3 tests/todo_branch.py or bash tests/test_project_history.sh (or printf \"1+1\\n\" | backmux api script.run - \"{}\") on macOS arm64.\nObserved: setrlimit(libc::RLIMIT_AS, 512 * 1024 * 1024) fails with EINVAL on Darwin arm64 XNU (shared dyld cache virtual address space exceeds 512 MiB), causing backmux-script-worker-v1 to return Frame::Failed(\"Invalid argument (os error 22)\"); skills.rs:34-36 also masks non-ok Reply status behind \"Check the bundled Backmux Todo skill mapping.\"\nExpected & Acceptance Criteria: Gate RLIMIT_AS off macOS while enforcing Monty ResourceLimits memory/allocation bounds on all OSes alongside RLIMIT_CORE/RLIMIT_CPU; propagate non-ok Reply errors in skills.rs before unpacking data.value; verify tests/todo_branch.py and tests/test_project_history.sh pass natively on both macOS and Linux.",
+      "related": null,
+      "revision": 0,
+      "seq": 291,
+      "state": "Todo",
+      "time_ms": 1797807640028
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 51,
+      "note": "macos, script, todo",
+      "related": null,
+      "revision": 0,
+      "seq": 292,
+      "state": "Todo",
+      "time_ms": 1797807640047
     }
   ],
   "format": "backmux.tickets.v1",
@@ -3487,10 +3665,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Center a subtle registry logo behind the text of each attached agent and scale it with the pane",
-      "updated_ms": 1797806322981
+      "updated_ms": 1797807639712
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -3502,10 +3680,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Let weather interact with agent watermarks without black blocks",
-      "updated_ms": 1797806323012
+      "updated_ms": 1797807639749
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -3562,10 +3740,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Distinguish pane storage from active whole-terminal recording in the status bar",
-      "updated_ms": 1797806322839
+      "updated_ms": 1797807639781
     },
     {
       "assignee": null,
@@ -3637,10 +3815,10 @@
       "labels": [],
       "priority": "low",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Avoid the duplicate error when kill targets an exited process",
-      "updated_ms": 1797806322872
+      "updated_ms": 1797807639810
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -3652,10 +3830,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Explain when purge all keeps an exited ACP service for its message queue",
-      "updated_ms": 1797806322910
+      "updated_ms": 1797807639834
     },
     {
       "assignee": "process:cd6151ce96e8b5bb:d8c0634d4002:933fabff236a461c1db12f47e88cb2b8",
@@ -3667,10 +3845,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 1,
-      "state": "verified",
+      "state": "closed",
       "ticket": false,
       "title": "Show how to stop a program and delete an ended record in main help",
-      "updated_ms": 1797806322943
+      "updated_ms": 1797807639854
     },
     {
       "assignee": null,
@@ -3697,10 +3875,10 @@
       "labels": [],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Fix undeclared TH_REC_COLOR_RGB breaking cargo test -p libth (ffi_rec.c:137)",
-      "updated_ms": 1797806712534
+      "updated_ms": 1797807639900
     },
     {
       "assignee": null,
@@ -3742,10 +3920,10 @@
       "labels": [],
       "priority": "normal",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Pipe recording merges interleaved stdout and stderr in .th6 (test_docker.sh:97)",
-      "updated_ms": 1797806329730
+      "updated_ms": 1797807639946
     },
     {
       "assignee": null,
@@ -4286,10 +4464,29 @@
       ],
       "priority": "normal",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Fix 4 cross-platform test harness issues found on macOS (wait_file.py kqueue, test_screen.sh 1023-byte agent list, test_console_fx.sh zsh prompt, test_secret_tty.py termios)",
-      "updated_ms": 1797806329689
+      "updated_ms": 1797807639983
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Severity: high\nSource locations: crates/backmux-app/src/script/mod.rs:25-43 and crates/backmux/src/api/tasks/issues/todo/skills.rs:34-36\nReproduction: Run python3 tests/todo_branch.py or bash tests/test_project_history.sh (or printf \"1+1\\n\" | backmux api script.run - \"{}\") on macOS arm64.\nObserved: setrlimit(libc::RLIMIT_AS, 512 * 1024 * 1024) fails with EINVAL on Darwin arm64 XNU (shared dyld cache virtual address space exceeds 512 MiB), causing backmux-script-worker-v1 to return Frame::Failed(\"Invalid argument (os error 22)\"); skills.rs:34-36 also masks non-ok Reply status behind \"Check the bundled Backmux Todo skill mapping.\"\nExpected & Acceptance Criteria: Gate RLIMIT_AS off macOS while enforcing Monty ResourceLimits memory/allocation bounds on all OSes alongside RLIMIT_CORE/RLIMIT_CPU; propagate non-ok Reply errors in skills.rs before unpacking data.value; verify tests/todo_branch.py and tests/test_project_history.sh pass natively on both macOS and Linux.",
+      "duplicate_of": null,
+      "id": 51,
+      "labels": [
+        "macos",
+        "script",
+        "todo"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Fix Monty script worker setrlimit(RLIMIT_AS) EINVAL on macOS and surface script failures in todo skills",
+      "updated_ms": 1797807640047
     }
   ],
   "relations": [
