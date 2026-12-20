@@ -276,6 +276,8 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
         mux_prompt_key(m, k, n);
     } else if (m->fl != FL_NONE) {
         mux_floater_key(m, k, n);
+    } else if (m->pn.keys == PANEL_TODO) {
+        mux_todo_key(m, k, n);
     } else if (m->pn.keys == PANEL_AGENTS) {
         mux_changes_key(m, k, n);
     } else if (m->mode != MODE_NONE && mux_mode_key(m, k, n)) {
@@ -337,7 +339,7 @@ static void key_in(struct mux *m, const unsigned char *k, size_t n) {
 static bool codex_paste(struct mux *m) {
     struct pane *p = m->active;
     if (!p || !p->visible || p->machine[0] || m->prompt != PROMPT_NONE || m->fl != FL_NONE ||
-        m->help || m->pn.menu.on || m->pn.keys == PANEL_AGENTS || m->copying.pane ||
+        m->help || m->pn.menu.on || m->pn.keys < PANEL_NONE || m->copying.pane ||
         mux_play_on(m, p) || mux_scroll_on(m, p) || (m->chat && chat_has_keyboard(m->chat))) return false;
     struct backmux_screen_modes modes;
     backmux_screen_modes(p->scr, &modes);
@@ -406,7 +408,16 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
                     /* help is drawn over chat: a press that closes it is not chat's either */
                     if (help_mouse(m, mb, my - 1, mx - 1, release)) continue;
                     if (mux_approval_mouse(m, mb, my - 1, mx - 1, release)) continue;
-                    if (mux_changes_mouse(m, mb, my - 1, mx - 1, release)) continue;
+                    if (m->pn.chat_top && m->fl == FL_NONE && m->prompt == PROMPT_NONE && m->chat &&
+                        (chat_dragging(m->chat) || chat_covers(m->chat, my - 1, mx - 1))) {
+                        if ((mb & 99) == 0 && !release) mux_chat_click(m, my - 1, mx - 1);
+                        chat_input(m->chat, s, k, m->now);
+                        continue;
+                    }
+                    bool taken = m->todo_top
+                        ? (mux_todo_mouse(m, mb, my - 1, mx - 1, release) || mux_changes_mouse(m, mb, my - 1, mx - 1, release))
+                        : (mux_changes_mouse(m, mb, my - 1, mx - 1, release) || mux_todo_mouse(m, mb, my - 1, mx - 1, release));
+                    if (taken) continue;
                     /* the map panels take what is theirs first (mux_panels_first);
                      * chat picks out what is its own (its window, a drag of
                      * it) and hands the rest back. A press on chat brings it
@@ -471,7 +482,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
             /* Only the local editor needs whole characters. A pane's raw
              * input may be binary and must be forwarded immediately. */
             if (m->fl != FL_NONE || m->prompt != PROMPT_NONE || m->pn.choice.owner ||
-                m->pn.keys == PANEL_AGENTS || (m->chat && chat_has_keyboard(m->chat))) {
+                m->pn.keys < PANEL_NONE || (m->chat && chat_has_keyboard(m->chat))) {
                 m->esc_len = total - i;
                 memcpy(m->esc, all + i, m->esc_len);
                 break;

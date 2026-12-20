@@ -29,7 +29,7 @@ or independent approval system. Opening a view must never start work, claim cont
 message.
 
 Read the owner's current server and web contracts first. Inspect the current checkout, applicable project
-instructions, TASTE.md, docs/todo.md, docs/todo-handoff.md, docs/issues.md, WORKFLOW.md,
+instructions, docs/todo.md, docs/todo-handoff.md, docs/issues.md, WORKFLOW.md,
 docs/web-interface-spec.md, docs/agents-panel-spec.md, docs/backmux.md, docs/search/README.md and
 crates/backmux/src/api/actions.json. Distinguish proposed features from implemented ones. Inspect the
 actual Agents panel, Record Manager, chat, compositor, recording player, event handling and tests before

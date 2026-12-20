@@ -141,6 +141,22 @@ backmux api script.run "$(jq -nc --arg id "$id" '{
 Recover a receipt with `request.read`. Reusing an ID cannot repeat the effect.
 Start the supervisor directly with `backmux todo run`.
 
+## Web interface and floating Todo window
+
+Open the floating, movable, resizable **Todo** window inside any Backmux
+terminal session with `Ctrl-Space o` (configurable via
+`backmux config set todo-key <char>`) or by clicking **Todo** on the bottom bar.
+It stays visible while you click into exposed panes, preserves selection, scroll
+and unsent drafts when hidden, supports compact pinned-run mode (`Ctrl-P`),
+expand/restore (`Ctrl-E`), keyboard move/resize (`Alt-arrows` /
+`Alt-Shift-arrows`), and bracketed paste protection.
+
+Serve the responsive Backmux Todo HTTPS, HTTP/2 and WebSocket web interface
+with automatic Let's Encrypt certificates (RFC 8738 `shortlived` IP certs and
+standard FQDN certs) using `backmux web` or `backmux todo web`. Run
+`backmux help web` for listener, ACME, reverse-proxy (`--http-only`),
+`--proxy-protocol`, `--self-signed`, and token options.
+
 ## Workflow and scheduler
 
 Backmux Todo reads issue state from the local project journal. The supervisor

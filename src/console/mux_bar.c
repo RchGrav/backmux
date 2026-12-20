@@ -72,6 +72,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
         struct bm_changes_bar cb = bm_changes_bar(m->changes);
         const struct comp_style *cst = cb.open ? &ST_BTN_ON : cb.unread_agents ? &ST_BTN_UNREAD : &ST_BTN_OFF;
         b = ITEM(0, 9, cst, BA_CHANGES);
+        b->brief_rank = 6;
         if (cb.unread_agents > 0) {
             snprintf(b->full, sizeof(b->full), " Agents \xe2\x97\x8f%zu ", cb.total_files);
             snprintf(b->brief, sizeof(b->brief), " A\xe2\x97\x8f%zu ", cb.total_files);
@@ -81,6 +82,22 @@ static void draw_bar(struct mux *m, bool try_drain) {
         } else {
             snprintf(b->full, sizeof(b->full), " Agents ");
             snprintf(b->brief, sizeof(b->brief), " A ");
+        }
+    }
+    if (m->todo) {
+        struct bm_todo_bar tb = bm_todo_bar(m->todo);
+        const struct comp_style *tst = tb.open ? &ST_BTN_ON : tb.attention_count ? &ST_BTN_UNREAD : &ST_BTN_OFF;
+        b = ITEM(0, 9, tst, BA_TODO);
+        b->brief_rank = 6;
+        if (tb.attention_count > 0) {
+            snprintf(b->full, sizeof(b->full), " Todo \xe2\x97\x8f%zu ", tb.attention_count);
+            snprintf(b->brief, sizeof(b->brief), " T\xe2\x97\x8f%zu ", tb.attention_count);
+        } else if (tb.active_count > 0) {
+            snprintf(b->full, sizeof(b->full), " Todo %zu ", tb.active_count);
+            snprintf(b->brief, sizeof(b->brief), " T%zu ", tb.active_count);
+        } else {
+            snprintf(b->full, sizeof(b->full), " Todo ");
+            snprintf(b->brief, sizeof(b->brief), " T ");
         }
     }
     b = ITEM(0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO);
@@ -294,6 +311,9 @@ void mux_bar_click(struct mux *m, enum bar_act act) {
         return;
     case BA_CHANGES:
         mux_agents_toggle(m);
+        return;
+    case BA_TODO:
+        mux_todo_toggle(m);
         return;
     case BA_STOP_VIEW: (void)mux_command(m, 'V'); return;
     case BA_INFO: (void)mux_command(m, 'i'); return;

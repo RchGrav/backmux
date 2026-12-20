@@ -387,8 +387,16 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     }
     if (m->chat && !m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
     mux_panels_draw(m, want);
+    if (m->fl == FL_NONE) {
+        if (m->todo_top) {
+            mux_changes_draw(m, want);
+            mux_todo_draw(m, want);
+        } else {
+            mux_todo_draw(m, want);
+            mux_changes_draw(m, want);
+        }
+    }
     if (m->chat && m->pn.chat_top) chat_draw(m->chat, m->comp, m->now, want);
-    if (m->fl == FL_NONE) mux_changes_draw(m, want);
     if (m->fl == FL_NONE) mux_pane_menu_draw(m); /* the Window Panel's menu, over all of them */
     if (m->fl == FL_JUMP) {
         draw_jump(m);

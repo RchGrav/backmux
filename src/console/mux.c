@@ -123,7 +123,7 @@ static void on_config_watch_event(struct mux *m) {
 struct bm_console {
     struct mux mux;
     struct backmux_term_signals signals;
-    int input, requests, config, changes_fd, chat_start, chat_count, bus_start, bus_count;
+    int input, requests, config, changes_fd, todo_start, todo_count, chat_start, chat_count, bus_start, bus_count;
     int activity, activity_guard, icons;
 };
 
@@ -222,9 +222,12 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     console->activity = m->bus ? -1 : bus_activity_open(store, &console->activity_guard);
     *out = console;
     m->watermarks = bm_watermarks_new();
-    *fd_cap = 13 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
+    *fd_cap = 15 + CHAT_MAX_OUTBOUND + BUS_POLL_FDS;
     *pane_cap = MUX_MAX_PANES;
     m->changes = bm_changes_open(store->base);
+    char init_cwd[BACKMUX_PATH_MAX] = "";
+    if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
+    m->todo = bm_todo_open(store->base, init_cwd[0] ? init_cwd : NULL);
     m->comp_cap = bm_comp_capture_open(store->base, backmux_console_home(), m->trows, m->tcols);
     (void)mux_add_pane(m, first);
     mux_pane_identify(m, first);
@@ -292,7 +295,7 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
      * here for good (backmux shell). */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !m->zoom && !m->play && !m->scroll && !mux_panels_shown(m) &&
-        !mux_changes_open(m) && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+        !mux_changes_open(m) && !mux_todo_open(m) && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
          * be in the first */
         struct pane *p = NULL;
@@ -378,6 +381,9 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
         console->changes_fd = (int)nf;
         pfds[nf++] = (struct pollfd){.fd = cfd, .events = POLLIN};
     }
+    console->todo_start = (int)nf;
+    console->todo_count = m->todo ? (int)bm_todo_poll_fds(m->todo, pfds + nf, 2) : 0;
+    nf += console->todo_count;
     wait->pane_count = 0;
     for (int i = 0; i < MUX_SLOTS; i++) {
         struct pane *p = m->base[i];
@@ -399,6 +405,10 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     wait->fd_count = nf + console->bus_count;
     bool moving = m->dirty || mux_play_moving(m) || mux_manager_moving(m) || (m->chat && chat_moving(m->chat));
     wait->refresh = moving ? MUX_FRAME_MS : MUX_LOOK_MS;
+    if (m->todo) {
+        int64_t tdue = bm_todo_due_ms(m->todo);
+        if (tdue >= 0 && tdue < wait->refresh) wait->refresh = tdue;
+    }
     wait->scroll = mux_scroll_due(m);
     wait->link = mux_link_wait_due(m);
     wait->flash = mux_zone_panel_due(m);
@@ -446,6 +456,12 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
     }
     if (ready && console->changes_fd >= 0 && (pfds[console->changes_fd].revents & (POLLIN | POLLERR | POLLHUP))) {
         if (m->changes && bm_changes_on_watch_ready(m->changes)) m->dirty = true;
+    }
+    if (ready && console->todo_count > 0 && m->todo) {
+        bool hit = false;
+        for (int ti = 0; ti < console->todo_count; ti++)
+            if (pfds[console->todo_start + ti].revents & (POLLIN | POLLERR | POLLHUP)) hit = true;
+        if (hit && bm_todo_on_ready(m->todo, m->now)) m->dirty = true;
     }
     mux_play_tick(m);
     mux_link_wait_tick(m);
@@ -511,6 +527,10 @@ void bm_console_close(struct bm_console *console, int result) {
     if (m->changes) {
         bm_changes_close(m->changes);
         m->changes = NULL;
+    }
+    if (m->todo) {
+        bm_todo_close(m->todo);
+        m->todo = NULL;
     }
     if (m->comp_cap) {
         bm_comp_capture_close(m->comp_cap);

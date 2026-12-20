@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "backmux/app_todo.h"
 
 struct backmux_store;
 struct backmux_help_view;

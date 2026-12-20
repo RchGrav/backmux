@@ -1,0 +1,39 @@
+usage: backmux web [options]
+       backmux todo web [options]
+
+Serve Todo web UI (HTTPS)
+
+Serves the Backmux Todo HTTPS, HTTP/2, and WebSocket interface with
+automatic Let's Encrypt TLS certificate management (RFC 8738 shortlived
+IP certificates and standard FQDN certificates).
+
+LISTENER OPTIONS
+  --http-addr <addr>          HTTP-01 and redirect bind (default 0.0.0.0:80)
+  --https-addr <addr>         HTTPS + WebSocket bind (default 0.0.0.0:443)
+  --http-only <addr>          Plain HTTP behind a TLS proxy (--no-tls)
+  --external-https-port <n>   External HTTPS port for 308 redirects
+  --no-http-redirect          Return 404 instead of 308 for non-ACME HTTP
+
+ACME & TLS OPTIONS
+  --acme-staging              Use Let's Encrypt staging directory (default)
+  --acme-production           Use Let's Encrypt production directory
+  --acme-dir <url>            Use a custom ACME directory URL
+  --acme-ca-cert <pem>        Trust a custom root CA for ACME server TLS
+  --acme-email <email>        Optional contact email for ACME registration
+  --acme-cache-dir <dir>      Directory for persisted ACME keys and certs
+  --domain <fqdn>             Request/renew an FQDN certificate (repeatable)
+  --public-ip <ip>            Request/renew a shortlived IP cert (RFC 8738)
+  --no-ip-cert                Disable IP certificate issuance and renewal
+  --tls-cert <pem>            Use a manual TLS certificate chain
+  --tls-key <pem>             Use a manual TLS private key
+  --self-signed               Generate a self-signed certificate for testing
+
+PROXY & PROJECT OPTIONS
+  --proxy-protocol            Parse HAProxy PROXY protocol v1/v2 headers
+  --trusted-proxy <ip>        Trust X-Forwarded-For from proxy (repeatable)
+  --project <dir>             Project root directory (default: cwd)
+  --operator-token-secret <n> Read operator token from vault credential
+  --viewer-token-secret <n>   Read viewer token from vault credential
+  --print-token               Print operator and viewer tokens to stdout
+  --open                      Open browser signed in via one-time link
+  --status-file <path>        Write bound listener addresses and PID JSON

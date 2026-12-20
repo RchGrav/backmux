@@ -14,7 +14,7 @@ settings: detach-size <cols> <rows>, chat-name <name>, agents <name>...,
           fx-tui on|off, fx-weather on|off, fx-flow zone|pane|porous,
           fx-rain bands|report|drizzle|light|moderate|heavy|torrent,
           fx-drain manual|overflow|open|soil, fx-life on|off,
-          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB
+          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB, todo-key <c>
 
 Change your defaults
 
@@ -282,6 +282,10 @@ with status 1 and describes the default.
     unset, Backmux asks the terminal. If it does not reply, effects
     use the default Backmux palette and the storm uses dots for clouds.
     Set fx-bg if an effect fades to a different background color.
+
+  todo-key <char>
+    Alternate single-character prefix shortcut for toggling the floating
+    Backmux Todo window (default: o, i.e. Ctrl-Space o).
 
 get prints the saved value and exits 1 if unset. set validates the value
 before saving it. unset removes the saved value. A sudo launch reads the

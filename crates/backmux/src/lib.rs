@@ -28,12 +28,14 @@ pub mod ffi_util;
 pub mod ffi_vault;
 mod history;
 pub mod project;
+pub mod todo_panel;
 pub mod mcp;
 pub mod oauth;
 mod settings;
 pub mod ui;
 mod utf8;
 pub mod vault;
+pub mod web;
 mod weather;
 
 /// Maximum JSON-RPC line length accepted from stdio or child processes (16 MiB).

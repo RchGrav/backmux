@@ -1,7 +1,7 @@
 //! Readiness for in-process consumers. A byte means a source may have
 //! changed. Read the source's state after draining the notification.
 mod directory;
-pub(crate) use directory::DirWatcher;
+pub use directory::DirWatcher;
 use std::{
     io,
     os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},

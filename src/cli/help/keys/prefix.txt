@@ -38,7 +38,7 @@ View, active process, chat and help
   f           Search the recording
   PgUp        Open scrollback
   c           Open, focus, hide chat
-  A           Open Agents panel
-  d           Review ACP file changes
+  A d         Agents panel or changes
+  o           Open Backmux Todo
   a           Authorize sign-in request
   ?           Show Help Screen

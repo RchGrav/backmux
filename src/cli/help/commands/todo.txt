@@ -10,6 +10,7 @@ Track issues and supervise ACP agents with Backmux Todo
   deploy <id>                       Prepare the checkout and skills only.
   run [<workflow.md>]               Run eligible tickets and approved issues.
   stop                              Stop the supervisor and active jobs.
+  web [options]                     Serve the Todo HTTPS/WebSocket web UI.
 
 Run options
   --skills-dir .example/skills      Add a skill directory for deploy or run.

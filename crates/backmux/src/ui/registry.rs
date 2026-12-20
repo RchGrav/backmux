@@ -214,6 +214,7 @@ pub const BACKMUX_COMMANDS: &[SlashCommand] = &[
     cmd("todo", "Review work and run ACP agents", "[<action> [<args>...]]", false),
     cmd("issue", "Track project issues", "[<action> [<args>...]]", false),
     cmd("api", "Run a local API operation or read the next page", "[<operation> [<json>]|next]", false),
+    tty("web", "Serve the Backmux Todo HTTPS and WebSocket interface", "[options]", false),
 ];
 
 /// Looks up a Backmux slash command by name (with or without leading `/`).

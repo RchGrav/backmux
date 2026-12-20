@@ -5,7 +5,7 @@ Control      attach screenshot send wait exec open resize swap layout panes
 Output       logs tail manager playback scrollback windows zones
 Stop         end stop kill rm delete purge
 Agents       agents harnesses interface acp mcp api models provider vault
-Project      issue todo
+Project      issue todo web
 Messages     msg inbox monitor messaging share
 Settings     config set unset remote connect system targets
 Guides       keys keyboard aliases examples install tui service scripting

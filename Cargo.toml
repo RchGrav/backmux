@@ -13,3 +13,7 @@ crossterm = { path = "third_party/crossterm" }
 
 [profile.release]
 panic = "abort" # a static library linked into a C program must not unwind into it
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

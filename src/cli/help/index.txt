@@ -32,7 +32,7 @@ AGENTS                                      remote   Configure remote machines
   acp      Run or attach to an ACP agent    vault    Manage encrypted secrets
   provider  Configure model providers       models   List provider models
   todo     Review work and run ACP agents   issue    Track project issues
-  api       Run a local API operation
+  api      Run a local API operation        web      Serve Todo web UI (HTTPS)
 HELP
   help       Show help on a topic
   interface  Open the Backmux interface

@@ -121,7 +121,7 @@ struct pick {
 };
 
 /* A clickable stretch of the bar, as last drawn. */
-enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_INFO, BA_SIZE, BA_LOCK,
+enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_TODO, BA_INFO, BA_SIZE, BA_LOCK,
                BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_EFFECTS, BA_WEATHER };
 struct bar_hit {
     int x0, x1;
@@ -137,6 +137,10 @@ struct mux {
     struct mux_manager *manager;
     struct bm_changes *changes;
     struct float_win changes_win;
+    struct bm_todo *todo;
+    struct float_win todo_win;
+    bool todo_top, todo_saved_valid;
+    int todo_saved_x, todo_saved_y, todo_saved_w, todo_saved_h;
     int64_t workspace_started;
     struct mux_export_job *export_job;
     const struct backmux_store *store;
@@ -558,6 +562,13 @@ int mux_command(struct mux *m, unsigned char key);
 void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release);
 void mux_to_pane(struct mux *m, const unsigned char *b, size_t n);
 int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n);
+/* mux_todo.c */
+bool mux_todo_open(const struct mux *m);
+void mux_todo_hide(struct mux *m);
+void mux_todo_toggle(struct mux *m);
+void mux_todo_key(struct mux *m, const unsigned char *k, size_t n);
+bool mux_todo_mouse(struct mux *m, int b, int row, int col, bool release);
+void mux_todo_draw(struct mux *m, struct comp_want *want);
 /* mux.c */
 
 #endif

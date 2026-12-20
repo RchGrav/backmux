@@ -32,6 +32,8 @@ SHELLS AND ZONES
   Ctrl-Space t      Open or close Terminal zones: arrows and 1-9 go
                     to a zone
   Ctrl-Space w      Open or close the Window Panel
+  Ctrl-Space o      Open or close the floating Backmux Todo window
+                    (configurable with backmux config set todo-key <char>)
   Ctrl-Space Alt-1 to Alt-5
                     Apply a tmux layout to the current pane. Alt-1 and
                     Alt-2 split two processes horizontally or vertically.

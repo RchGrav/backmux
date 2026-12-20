@@ -62,6 +62,12 @@ pub fn cli(args: &[String]) -> Result<i32> {
         return gateway::harness::relay(&args[1..]);
     }
     let store = providers::store()?;
+    if command == "web" {
+        return crate::web::run_cli(&args[1..], store);
+    }
+    if command == "todo" && args.get(1).is_some_and(|x| x == "web" || x == "serve") {
+        return crate::web::run_cli(&args[2..], store);
+    }
     if command == "acp" && args.get(1).is_some_and(|x| x == "test") {
         return run_tests(&args[2..], &store);
     }

@@ -285,6 +285,7 @@ static void open_floater(struct mux *m, enum floater f, const struct pane *here)
     if (m->chat && f != FL_NONE) chat_put_away(m->chat); /* the list and the Record Manager are up alone */
     mux_panels_stop(m); /* the map panels are hidden while either is up */
     mux_changes_hide(m);
+    mux_todo_hide(m);
     /* The Record Manager takes the whole screen, and attaching from it adds
      * a pane: inline, the terminal goes to the alternate screen before the
      * manager draws, so the person's own screen - their lines above the
@@ -362,6 +363,9 @@ int mux_command(struct mux *m, unsigned char key) {
         return 0;
     case 'A':
         mux_agents_toggle(m);
+        return 0;
+    case 'o':
+        mux_todo_toggle(m);
         return 0;
     case 'a':
         mux_approval_authorize_newest(m);
@@ -461,9 +465,17 @@ int mux_command(struct mux *m, unsigned char key) {
     case 'w': /* the Window Panel on or off, as its map on the bar */
         mux_panel_toggle(m, PANEL_WINDOWS);
         return 0;
-    default:
+    default: {
+        char tk[16] = "";
+        const char *home = backmux_console_home();
+        if (home && home[0] && backmux_settings_get(home, "todo-key", tk, sizeof(tk)) == 0 &&
+            tk[0] && !tk[1] && key == (unsigned char)tk[0]) {
+            mux_todo_toggle(m);
+            return 0;
+        }
         if (window_of_digit(key) >= 0) go_to_window(m, window_of_digit(key));
         else if (key != 27) mux_notice(m, "Unknown key. Press the prefix and ? for help.");
         return 0;
+    }
     }
 }

@@ -63,6 +63,8 @@ bool mux_changes_open(const struct mux *m) {
 static void focus_changes(struct mux *m, bool focus) {
     if (focus) {
         m->pn.keys = PANEL_AGENTS;
+        m->todo_top = false;
+        m->pn.chat_top = false;
         if (m->chat && chat_has_keyboard(m->chat)) chat_toggle(m->chat);
     } else if (m->pn.keys == PANEL_AGENTS) {
         m->pn.keys = PANEL_NONE;

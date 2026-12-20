@@ -28,7 +28,7 @@ const char backmux_config_usage[] =
     "          fx-rain bands|report|drizzle|light|moderate|heavy|torrent,\n"
     "          fx-drain manual|overflow|open|soil, fx-life on|off,\n"
     "          fx-location auto|off|CITY|ZIP|LAT,LON, fx-bg #RRGGBB,\n"
-    "          record-compositor on|off\n";
+    "          record-compositor on|off, todo-key <char>\n";
 
 /* The words after the setting's name -> the one-line form that is saved. */
 
@@ -407,6 +407,20 @@ static int parse_record_compositor_value(int argc, char **argv, char *out, size_
     return parse_one_of("record-compositor", "on", "off", argc, argv, out, n, diagnostics);
 }
 
+static int parse_todo_key_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    static const char reserved[] = "]/[];\\=?123456789aAbcdefghikmnprRsStvVwxzZ";
+    if (argc != 1 || strlen(argv[0]) != 1 || (unsigned char)argv[0][0] < 0x21 || (unsigned char)argv[0][0] > 0x7e) {
+        fprintf(diagnostics, "backmux: error: todo-key must be a single printable ASCII character\n");
+        return -1;
+    }
+    if (strchr(reserved, argv[0][0])) {
+        fprintf(diagnostics, "backmux: error: '%c' is already bound to another prefix command\n", argv[0][0]);
+        return -1;
+    }
+    snprintf(out, n, "%c", argv[0][0]);
+    return 0;
+}
+
 static const struct config_setting settings[] = {
     {"detach-size", parse_size_value,
      "detach-size is unset: detached terminal processes use the invoking terminal's size, or 80 columns by 24 rows without one"},
@@ -441,6 +455,7 @@ static const struct config_setting settings[] = {
     {"fx-location", parse_location, "fx-location is unset: Weather estimates the location from the public IP address"},
     {"fx-bg", parse_fx_bg_value, "fx-bg is unset: effects ask the terminal for its background, and take black when it does not answer"},
     {"record-compositor", parse_record_compositor_value, "record-compositor is unset: full-GUI compositor capture (without effects overlay) is off"},
+    {"todo-key", parse_todo_key_value, "todo-key is unset: Ctrl-Space o opens Backmux Todo"},
 };
 
 const struct config_setting *backmux_config_setting(const char *name) {
