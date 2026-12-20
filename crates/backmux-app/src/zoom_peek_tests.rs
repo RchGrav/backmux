@@ -58,3 +58,21 @@ fn menu_handles_empty_partial_and_full_windows() {
     assert!(z.menu_items.iter().any(|it| it.action == MenuAct::BarToggle && it.label.to_str() == Ok("Remove from bar")));
     assert!(z.menu_items.iter().any(|it| it.action == MenuAct::Edit && !it.usable));
 }
+
+#[test]
+fn follow_zoom_keeps_zoom_and_original_return_focus() {
+    let mut z = BmZoomPeek::new();
+    // No-op when not zoomed.
+    z.follow_zoom("p2");
+    assert!(z.zoomed_id.is_none());
+    // When zoomed on p2 (with original return focus p1), following p3 keeps zoom and return p1.
+    assert_eq!(z.toggle_zoom("p2", "p1", true), (1, None));
+    z.follow_zoom("p3");
+    assert_eq!(z.zoomed_id.as_deref(), Some(c"p3"));
+    // Empty pane_id is ignored.
+    z.follow_zoom("");
+    assert_eq!(z.zoomed_id.as_deref(), Some(c"p3"));
+    // Exiting zoom restores original return_focus_id ("p1").
+    assert_eq!(z.exit_zoom(), Some("p1".into()));
+    assert!(z.zoomed_id.is_none());
+}

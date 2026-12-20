@@ -95,6 +95,12 @@ impl BmZoomPeek {
         self.return_focus_id.take()
     }
 
+    pub(crate) fn follow_zoom(&mut self, pane_id: &str) {
+        if self.zoomed_id.is_some() && !pane_id.is_empty() {
+            self.zoomed_id = CString::new(pane_id).ok();
+        }
+    }
+
     fn on_pane_gone(&mut self, pane_id: &str) -> (bool, Option<String>) {
         self.bar_panes.retain(|p| p.to_str().ok() != Some(pane_id));
         if self.last_click_id == pane_id {
@@ -364,6 +370,13 @@ pub unsafe extern "C" fn bm_zoom_exit(
     let restore = (*z).exit_zoom();
     write_opt_cstr(restore_focus, cap, restore.as_deref());
     was
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_zoom_follow(z: *mut BmZoomPeek, pane_id: *const c_char) {
+    if !z.is_null() {
+        (*z).follow_zoom(cstr_or_empty(pane_id));
+    }
 }
 
 #[no_mangle]

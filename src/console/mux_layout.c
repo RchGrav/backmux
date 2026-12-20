@@ -189,8 +189,8 @@ void mux_view_to(struct mux *m, int nx, int ny) {
  * window its home is in. */
 void mux_set_focus(struct mux *m, struct pane *p) {
     if (!p || mux_base_slot(m, p) < 0) return;
-    if (mux_is_zoomed(m) && strcmp(bm_zoom_pane_id(m->zoom_peek), p->id) != 0)
-        bm_zoom_exit(m->zoom_peek, NULL, 0);
+    if (mux_is_zoomed(m) && p->id[0] && strcmp(bm_zoom_pane_id(m->zoom_peek), p->id) != 0)
+        bm_zoom_follow(m->zoom_peek, p->id);
     bool moved = m->active != p;
     if (moved) focus_told(m, p);
     m->active = p;

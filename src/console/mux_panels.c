@@ -192,16 +192,15 @@ bool mux_panels_first(struct mux *m, int b, int row, int col, bool release) {
     return panel_at(m, row, col) != PANEL_NONE && !under_chat(m, row, col);
 }
 
-/* The help control on a map panel's title bar, left of its close control:
- * "(?) Help", or "(?)" on Terminal zones, which has room for no more.
- * A click on it shows the panel's keys, as ? does (mux_help.c). */
+/* The help control on the Window Panel's title bar, left of its controls.
+ * Terminal zones omits "(?)" so its full title fits; '?' still shows help. */
 static const char *help_label(int which) {
-    return which == PANEL_WINDOWS ? "(?) Help" : which == PANEL_ZONES ? "(?)" : NULL;
+    return which == PANEL_WINDOWS ? "(?) Help" : NULL;
 }
 
 static int help_col(const struct mux *m, int which) {
     const struct float_win *f = &m->pn.f[which];
-    int right = f->mgr && f->w >= 12 ? 10 : 3;
+    int right = (f->mgr && f->w >= 28) ? 10 : (f->mgr && f->w >= 16) ? 7 : 3;
     return f->x + f->w - right - (int)strlen(help_label(which));
 }
 

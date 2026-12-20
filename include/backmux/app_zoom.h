@@ -32,6 +32,7 @@ const char *bm_zoom_pane_id(const struct bm_zoom_peek *z);
 int bm_zoom_toggle(struct bm_zoom_peek *z, const char *target_id, const char *current_focus_id,
                    bool allow_single, char *restore_focus, size_t cap);
 bool bm_zoom_exit(struct bm_zoom_peek *z, char *restore_focus, size_t cap);
+void bm_zoom_follow(struct bm_zoom_peek *z, const char *pane_id);
 /* Removes pane_id from pinned bar buttons and exits zoom if it was zoomed.
  * Returns true if zoom was exited. */
 bool bm_zoom_on_pane_gone(struct bm_zoom_peek *z, const char *pane_id, char *restore_focus, size_t cap);

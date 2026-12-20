@@ -362,7 +362,7 @@ test_view_bands() {
 test_windows_panel_keys() {
   local i
   four_panes || return 1
-  out_has '(?) Help ×' "$BACKMUX_TEST_BIN" screenshot term || { echo "the Window Panel's title bar has no (?) Help" >&2; return 1; }
+  out_has '(?) Help  ◇  −  ×' "$BACKMUX_TEST_BIN" screenshot term || { echo "the Window Panel's title bar has no (?) Help" >&2; return 1; }
   "$BACKMUX_TEST_BIN" send term '?' || return 1
   "$BACKMUX_TEST_BIN" wait term --match 'Paste it at the selected subquad' --timeout 5000 >/dev/null || { echo "? on the Window Panel did not show its keys" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
   if "$BACKMUX_TEST_BIN" screenshot va | grep -qF '?'; then echo "? reached the pane" >&2; return 1; fi

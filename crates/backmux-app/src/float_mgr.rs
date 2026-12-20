@@ -193,12 +193,28 @@ impl FloatWin {
             }
             return FloatPart::Body;
         }
-        if col >= self.x + self.w - 3 {
+        if self.w >= 28 {
+            if col >= self.x + self.w - 3 {
+                FloatPart::Close
+            } else if col >= self.x + self.w - 6 {
+                FloatPart::Shelve
+            } else if col >= self.x + self.w - 9 {
+                FloatPart::Pin
+            } else {
+                FloatPart::Title
+            }
+        } else if self.w >= 16 {
+            if col >= self.x + self.w - 2 {
+                FloatPart::Close
+            } else if col >= self.x + self.w - 4 {
+                FloatPart::Shelve
+            } else if col >= self.x + self.w - 6 {
+                FloatPart::Pin
+            } else {
+                FloatPart::Title
+            }
+        } else if col >= self.x + self.w - 3 {
             FloatPart::Close
-        } else if self.w >= 12 && col >= self.x + self.w - 6 {
-            FloatPart::Shelve
-        } else if self.w >= 12 && col >= self.x + self.w - 9 {
-            FloatPart::Pin
         } else {
             FloatPart::Title
         }

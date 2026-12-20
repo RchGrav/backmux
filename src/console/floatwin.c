@@ -90,12 +90,16 @@ const struct comp_style *float_title_style(bool focused) {
 
 void float_draw_title(const struct float_win *f, struct compositor *comp, const char *title, bool focused) {
     const struct comp_style *st = float_title_style(focused);
-    bool controls = f->mgr && f->w >= 12;
+    bool wide = f->mgr && f->w >= 28;
+    bool compact = f->mgr && !wide && f->w >= 16;
     comp_fill(comp, f->y, f->x, f->w, st);
-    comp_text(comp, f->y, f->x + 1, f->w - (controls ? 11 : 5), title, strlen(title), st);
-    if (controls) {
+    comp_text(comp, f->y, f->x + 1, f->w - (wide ? 11 : compact ? 8 : 5), title, strlen(title), st);
+    if (wide) {
         comp_put(comp, f->y, f->x + f->w - 8, float_is_pinned(f) ? 0x25c8 : 0x25c7, st); /* ◈ pinned / ◇ unpinned */
         comp_put(comp, f->y, f->x + f->w - 5, 0x2212, st); /* − shelve */
+    } else if (compact) {
+        comp_put(comp, f->y, f->x + f->w - 6, float_is_pinned(f) ? 0x25c8 : 0x25c7, st); /* ◈/◇ */
+        comp_put(comp, f->y, f->x + f->w - 4, 0x2212, st); /* − */
     }
     comp_put(comp, f->y, f->x + f->w - 2, 0xd7, st); /* × close */
 }
