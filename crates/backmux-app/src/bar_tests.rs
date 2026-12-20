@@ -101,3 +101,28 @@ fn drops_rank_zero_passive_label_before_shortening_records() {
     let r = out.iter().find(|o| o.slot_index == 1).expect("records kept");
     assert!(!r.use_brief, "Records must remain full when dropping Saved frees enough room");
 }
+
+#[test]
+fn shortens_low_rank_controls_before_dropping_saved_label() {
+    let bar = BmBar::new();
+    let mut mv = mk(4, 2, 5, 6, 0, 1);
+    mv.brief_rank = 5;
+    mv.brief_w = 3;
+    let mut lk = mk(5, 2, 3, 6, 0, 2);
+    lk.brief_rank = 3;
+    lk.brief_w = 3;
+    let mut sl = mk(6, 2, 1, 7, 0, 3);
+    sl.brief_rank = 1;
+    sl.brief_w = 3;
+    let mut rec = mk(3, 2, 6, 9, 0, 4);
+    rec.brief_rank = 8;
+    rec.brief_w = 3;
+    // Full width: 2 + 10 + 6 + 6 + 7 + 9 + 4 = 44. Shortening Move/Lock/Slide frees 10 cols -> 34.
+    let items = [mk(-1, 2, 0, 10, 98, 0), mv, lk, sl, rec];
+    let out = bar.layout(&items, 36);
+    assert!(out.iter().any(|o| o.slot_index == 0), "Saved must remain when shortening Move/Lock/Slide fits");
+    for slot in [1, 2, 3] {
+        assert!(out.iter().find(|o| o.slot_index == slot).unwrap().use_brief);
+    }
+    assert!(!out.iter().find(|o| o.slot_index == 4).unwrap().use_brief, "Records stays full");
+}

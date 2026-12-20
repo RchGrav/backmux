@@ -299,13 +299,13 @@ impl BmBar {
             total
         };
 
-        // Shorten least-important labels first; drop rank-0 passive items
-        // (e.g. "Saved 36K") before shrinking interactive controls like Records.
+        // Shorten low-rank labels (Move/Lock/Slide/Stats) first; drop rank-0
+        // passive items (e.g. "Saved 36K") before shrinking Info/Cap/Records.
         for rank in 0..=12 {
             if width_of(&work) <= tcols {
                 break;
             }
-            if rank == 1 {
+            if rank == 7 {
                 for w in &mut work {
                     if w.item.rank == 0 && !w.gone {
                         w.gone = true;
