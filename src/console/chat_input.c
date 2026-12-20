@@ -160,6 +160,13 @@ static void chat_ctrl(struct chat *c, unsigned char b) {
         if (b == '\r') chat_pick_remove(c);
         return;
     }
+    if (b == 0x10 && c->float_mgr) {
+        bool pinned = bm_float_toggle_pin(c->float_mgr, BM_FLOAT_CHAT);
+        chat_set_notice(c, "%s", pinned ? "Pinned" : "Unpinned");
+        c->notice_tip = true;
+        c->notice_until_ms = c->now + 2000;
+        return;
+    }
     if (b == 0x13) toggle_assist(c);
     if (c->picking) {
         if (c->naming) {
@@ -228,6 +235,14 @@ static bool on_close(const struct chat *c, int row, int col) {
     return row == c->y && col >= c->x + c->w - 3 && col < c->x + c->w;
 }
 
+static bool on_shelve(const struct chat *c, int row, int col) {
+    return c->float_mgr && c->w >= 12 && row == c->y && col >= c->x + c->w - 6 && col < c->x + c->w - 3;
+}
+
+static bool on_pin(const struct chat *c, int row, int col) {
+    return c->float_mgr && c->w >= 12 && row == c->y && col >= c->x + c->w - 9 && col < c->x + c->w - 6;
+}
+
 static void window_press(struct chat *c, int row, int col) {
     struct layout L;
     struct input_view v;
@@ -237,6 +252,8 @@ static void window_press(struct chat *c, int row, int col) {
     c->grab = GRAB_HELD;
     if (row == c->y) {
         if (on_close(c, row, col)) c->grab = GRAB_CLOSE;
+        else if (on_shelve(c, row, col)) c->grab = GRAB_SHELVE;
+        else if (on_pin(c, row, col)) c->grab = GRAB_PIN;
         else {
             c->grab = GRAB_MOVE;
             c->grab_dx = col - c->x;
@@ -270,7 +287,7 @@ static void chat_mouse(struct chat *c, int b, int x, int y, bool release) {
     bool wheel = (b & 64) != 0, motion = (b & 32) != 0;
     enum backmux_mouse_event ev = wheel ? ((b & 1) ? BACKMUX_MOUSE_WHEEL_DOWN : BACKMUX_MOUSE_WHEEL_UP)
                                      : motion ? BACKMUX_MOUSE_MOTION : release ? BACKMUX_MOUSE_RELEASE : BACKMUX_MOUSE_PRESS;
-    bool over = c->visible && chat_inside(c, row, col);
+    bool over = chat_visible(c) && chat_inside(c, row, col);
 
     /* A gesture belongs to whoever it started on until the button is let go,
      * wherever the pointer wanders in between. */
@@ -300,9 +317,24 @@ static void chat_mouse(struct chat *c, int b, int x, int y, bool release) {
             c->uy = c->y;
             c->uw = c->w;
             c->uh = c->h;
+            if (c->float_mgr) bm_float_set_user_rect(c->float_mgr, BM_FLOAT_CHAT, c->ux, c->uy, c->uw, c->uh, CHAT_MIN_W, CHAT_MIN_H);
             c->dirty = true;
         } else if (ev == BACKMUX_MOUSE_RELEASE) {
-            if (c->grab == GRAB_CLOSE && on_close(c, row, col)) chat_hide(c);
+            if (c->grab == GRAB_CLOSE && on_close(c, row, col)) {
+                if (c->float_mgr) bm_float_close(c->float_mgr, BM_FLOAT_CHAT);
+                chat_hide(c);
+            } else if (c->grab == GRAB_SHELVE && on_shelve(c, row, col) && c->float_mgr) {
+                bm_float_open(c->float_mgr, BM_FLOAT_CHAT, c->ux, c->uy, c->uw, c->uh, CHAT_MIN_W, CHAT_MIN_H);
+                bm_float_shelve(c->float_mgr, BM_FLOAT_CHAT);
+                chat_set_focus(c, false);
+                c->dirty = true;
+            } else if (c->grab == GRAB_PIN && on_pin(c, row, col) && c->float_mgr) {
+                bool pinned = bm_float_toggle_pin(c->float_mgr, BM_FLOAT_CHAT);
+                chat_set_notice(c, "%s", pinned ? "Pinned" : "Unpinned");
+                c->notice_tip = true;
+                c->notice_until_ms = c->now + 2000;
+                c->dirty = true;
+            }
             c->grab = GRAB_NONE;
         }
         return;

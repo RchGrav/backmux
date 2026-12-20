@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Wave 2B integration checks for BM-39 (non-destructive zoom + Add to bar),
+# BM-38 (Window Panel right-click create/attach + double-click zoom),
+# BM-41 (mux-first default bar, ' ☰ ' Menu, Button Manager + persistence),
+# and BM-35 (Pin toggle, auto-dodge/shelve into Shelf (N), manual shelve/unshelve).
+set -euo pipefail
+. "$(dirname "$0")/as_test_user.sh"
+if [ "${BACKMUX_CONSOLE_TRANSPORT:-}" = fifo ]; then
+    echo "test_wave2b_ergonomics: SKIP (requires Unix sockets)"
+    exit 0
+fi
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+BM="${BACKMUX_TEST_BIN:-$root/backmux-test}"
+BM="$(cd "$(dirname "$BM")" && pwd)/$(basename "$BM")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/bm-wave2b.XXXXXXXX")"
+export HOME="$tmp" XDG_STATE_HOME="$tmp/.local/state" XDG_CONFIG_HOME="$tmp/.config"
+export BACKMUX_ACP_REGISTRY_FILE="$tmp/registry.json"
+unset BACKMUX_ID BACKMUX_NAME BACKMUX_TOKEN BACKMUX_RUN_ID BACKMUX_PARENT BACKMUX_STORE
+
+cleanup() {
+    local id
+    for id in $("$BM" ps -q 2>/dev/null || true); do
+        "$BM" kill "$id" >/dev/null 2>&1 || true
+        "$BM" wait "$id" --exit --timeout 4000 >/dev/null 2>&1 || true
+    done
+    cd "$root"
+    python3 -c 'import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "$tmp"
+}
+trap cleanup EXIT
+
+fail() { echo "test_wave2b_ergonomics: FAIL: $*" >&2; exit 1; }
+bm() { env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_TOKEN -u BACKMUX_RUN_ID "$BM" "$@"; }
+
+mkdir -p "$tmp/project"
+cd "$tmp/project"
+git init -q
+printf '{"version":"test","agents":[]}\n' > "$BACKMUX_ACP_REGISTRY_FILE"
+bm config set wizard skipped >/dev/null
+bm config set chat-name tester >/dev/null
+
+# Start isolated compositor at 120x40 with 1 shell pane.
+bm detach --name host --size 120 40 -- "$BM" shell --name p1 /bin/sh >/dev/null
+bm wait host --match ' Info ' --timeout 6000 >/dev/null || { bm screenshot host >&2; fail "bar missing"; }
+
+# ---- BM-41: clean mux-first default bar ----------------------------------
+bar="$(bm screenshot host | tail -1)"
+[[ "$bar" == "  ≡  ["* ]] || fail "expected ' ≡ ' far left, got: $bar"
+! [[ "$bar" == *" Todo "* || "$bar" == *" Agents "* || "$bar" == *" Effects "* ]] || fail "default bar should hide Todo/Agents/Effects: $bar"
+
+# Open ' ≡ ' Menu by clicking it, then open Button Manager via 'b'.
+bm send host --mouse click,2,39 >/dev/null
+bm wait host --match 'Buttons...' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Menu did not open"; }
+bm send host --text 'b' >/dev/null
+bm wait host --match 'Button Manager' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Button Manager did not open"; }
+# Move to Todo (index 11) and toggle it visible, then verify bar-layout saved.
+for _ in $(seq 1 11); do bm send host -k Down >/dev/null; done
+bm send host -k Space >/dev/null
+sleep 0.15
+bm send host -k Escape >/dev/null
+bm wait host --match ' Todo ' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Todo button did not appear after enabling"; }
+cfg="$(bm config get bar-layout 2>/dev/null || true)"
+[[ "$cfg" == *"todo"* ]] || fail "bar-layout did not persist todo: '$cfg'"
+# Braille pair stays rightmost in Left group (after Todo and Info).
+bar="$(bm screenshot host | tail -1)"
+python3 - "$bar" <<'PY' || fail "Braille pair must remain rightmost in Left group"
+import sys, re
+bar = sys.argv[1]
+todo_i = bar.find("Todo")
+info_i = bar.find("Info")
+braille = [i for i, ch in enumerate(bar) if 0x2800 <= ord(ch) <= 0x28ff]
+assert todo_i >= 0 and info_i >= 0 and braille, f"missing tokens in {bar!r}"
+assert braille[0] > max(todo_i, info_i), f"braille {braille} not right of Todo({todo_i})/Info({info_i}) in {bar!r}"
+PY
+
+# ---- BM-38 + BM-39: Window Panel right-click create, double-click zoom, Add to bar ----
+bm send host -k C-Space -k w >/dev/null
+bm wait host --match 'Window Panel' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Window Panel did not open"; }
+
+# Right-click empty Window 2 cell (top-middle window inside panel).
+read -r cx cy < <(bm screenshot host | python3 -c '
+import sys
+rows = sys.stdin.read().splitlines()
+for y, r in enumerate(rows):
+    if "Window Panel" in r:
+        x0 = r.index("Window Panel")
+        # Window 2 top-left subquad inside panel body (3x2 grid of 8-col quads, offset 1)
+        print(x0 + 1 + 16 + 3, y + 2)
+        break')
+bm send host --mouse "press,$cx,$cy,right" --mouse "release,$cx,$cy,right" >/dev/null || \
+  bm send host --mouse "click,$cx,$cy" >/dev/null
+# Also verify via right-click button=2 SGR directly in case --mouse parser syntax differs:
+if ! bm screenshot host | grep -q 'New terminal'; then
+  bm send host --text $'\033[<2;'"$((cx + 1));$((cy + 1))M" >/dev/null
+  bm send host --text $'\033[<2;'"$((cx + 1));$((cy + 1))m" >/dev/null
+fi
+bm wait host --match 'New terminal' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "empty window right-click menu missing New terminal"; }
+bm screenshot host | grep -q 'Attach...' || { bm screenshot host >&2; fail "empty window right-click menu missing Attach..."; }
+bm send host -k Enter >/dev/null
+sleep 0.4
+# Confirm a second pane spawned!
+pcount="$(bm ps -q | wc -l | tr -d ' ')"
+[ "$pcount" -ge 2 ] || fail "expected >=2 panes after New terminal in empty window, got $pcount"
+
+# Right-click p1 inside Window Panel (Window 1 top-left subquad) to Add to bar.
+read -r p1x p1y < <(bm screenshot host | python3 -c '
+import sys
+rows = sys.stdin.read().splitlines()
+for y, r in enumerate(rows):
+    if "Window Panel" in r:
+        print(r.index("Window Panel") + 4, y + 2)
+        break')
+bm send host --text $'\033[<2;'"$((p1x + 1));$((p1y + 1))M" >/dev/null
+bm send host --text $'\033[<2;'"$((p1x + 1));$((p1y + 1))m" >/dev/null
+bm wait host --match 'Add to bar' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "pane right-click menu missing Add to bar"; }
+bm send host --text 'b' >/dev/null || true
+bm send host -k Down -k Enter >/dev/null
+sleep 0.2
+bar="$(bm screenshot host | tail -1)"
+[[ "$bar" == *" p1 "* ]] || fail "pinned p1 missing from bar center after Add to bar: $bar"
+
+# ---- BM-35: Pin toggle, manual Shelve (−) -> Shelf (1), and unshelve ------
+# Shelve the open Window Panel using its '−' title-bar control.
+read -r sx sy < <(bm screenshot host | python3 -c '
+import sys
+rows = sys.stdin.read().splitlines()
+for y, r in enumerate(rows):
+    if "Window Panel" in r and "−" in r:
+        print(r.index("−"), y)
+        break')
+[ -n "${sx:-}" ] || { bm screenshot host >&2; fail "Window Panel missing − shelve control"; }
+bm send host --mouse "press,$sx,$sy" --mouse "release,$sx,$sy" >/dev/null
+bm wait host --match 'Shelf (1)' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Shelf (1) did not appear after shelving"; }
+
+# Click Shelf (1) and press Enter to unshelve Window Panel.
+read -r shx shy < <(bm screenshot host | python3 -c '
+import sys
+rows = sys.stdin.read().splitlines()
+for y, r in enumerate(rows):
+    if "Shelf (1)" in r:
+        print(r.index("Shelf (1)") + 2, y)
+        break')
+bm send host --mouse "click,$shx,$shy" >/dev/null
+bm wait host --match 'Shelf' --timeout 4000 >/dev/null || fail "Shelf popup did not open"
+bm send host -k Enter >/dev/null
+bm wait host --match 'Window Panel' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Window Panel did not unshelve"; }
+
+# Pin Window Panel via ◇ title-bar control and verify ◈ appears.
+read -r px py < <(bm screenshot host | python3 -c '
+import sys
+rows = sys.stdin.read().splitlines()
+for y, r in enumerate(rows):
+    if "Window Panel" in r and "◇" in r:
+        print(r.index("◇"), y)
+        break')
+[ -n "${px:-}" ] || { bm screenshot host >&2; fail "Window Panel missing ◇ pin control"; }
+bm send host --mouse "press,$px,$py" --mouse "release,$px,$py" >/dev/null
+bm wait host --match '◈' --timeout 5000 >/dev/null || { bm screenshot host >&2; fail "Pin control did not switch ◇ -> ◈"; }
+
+echo "test_wave2b_ergonomics: PASS"

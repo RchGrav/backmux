@@ -357,9 +357,15 @@ void chat_draw_window(struct chat *c) {
     c->body_rows = L.body_rows;
     for (int r = c->y; r < c->y + c->h; r++) comp_fill(c->comp, r, c->x, c->w, &ST_BODY);
 
-    /* title bar: the handle to drag, and the close control */
+    /* title bar: the handle to drag, Pin (◈/◇), Shelve (−), and Close (×) */
     const struct comp_style *ts = c->focused ? &ST_TITLE : &ST_TITLE_IDLE;
+    bool controls = c->float_mgr && c->w >= 12;
     comp_fill(c->comp, c->y, c->x, c->w, ts);
+    if (controls) {
+        bool pinned = bm_float_is_pinned(c->float_mgr, BM_FLOAT_CHAT);
+        comp_put(c->comp, c->y, c->x + c->w - 8, pinned ? 0x25c8 : 0x25c7, ts);
+        comp_put(c->comp, c->y, c->x + c->w - 5, 0x2212, ts);
+    }
     comp_put(c->comp, c->y, c->x + c->w - 2, 0xd7, ts);
     c->cur_row = -1;
     if (c->removing) {
@@ -375,7 +381,7 @@ void chat_draw_window(struct chat *c) {
     /* "<you> chat -> <them>": both ends of the conversation, and the way
      * your messages go. Why: the title is the one line always in view, and
      * it is where you look to learn your own name (the one others reply to). */
-    int room = c->w - 5, used = 0;
+    int room = c->w - (controls ? 11 : 5), used = 0;
     const char *picker_title = "chat -> Select recipient";
     bool show_self = !c->picking || text_cols(c->self) + 1 + text_cols(picker_title) <= room;
     if (c->picking && room < text_cols(picker_title)) picker_title = "Select recipient";

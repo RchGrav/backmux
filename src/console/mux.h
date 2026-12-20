@@ -86,7 +86,7 @@ static inline const char *mux_pane_harness(const struct pane *p) {
 /* FL_JUMP: the panes by name. FL_MANAGER: the Record Manager, which lists
  * every process record and attaches, starts, plays, and exports them. (The
  * map panels are floating windows of their own: mux_panel.h.) */
-enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER };
+enum floater { FL_NONE, FL_JUMP, FL_MANAGER, FL_FX, FL_WEATHER, FL_MENU, FL_BUTTONS, FL_SHELF };
 #define MUX_LAYOUT_MAX 32 /* layouts listed in the panel */
 /* What a process record is now: a running terminal (a pane can show it), a
  * running process without a terminal (its output opens in a viewer pane),
@@ -122,11 +122,13 @@ struct pick {
 };
 
 /* A clickable stretch of the bar, as last drawn. */
-enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_TODO, BA_INFO, BA_SIZE, BA_LOCK,
-               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_EFFECTS, BA_WEATHER };
+enum bar_act { BA_NONE, BA_STOP_VIEW, BA_TTY, BA_SCROLL, BA_ENDED, BA_CHAT, BA_CHANGES, BA_TODO, BA_INFO, BA_MENU, BA_LOCK,
+               BA_HELP, BA_RECORDS, BA_EQUAL, BA_SLIDE, BA_MOVE, BA_WINMAP, BA_ZONEMAP, BA_DRAIN, BA_EFFECTS, BA_WEATHER,
+               BA_SHELF, BA_PINNED_PANE };
 struct bar_hit {
     int x0, x1;
     enum bar_act act;
+    int payload;
 };
 
 struct mux_copy_buffer {
@@ -169,6 +171,8 @@ struct mux {
      * off its saved home: that one goes back when the mover moves on */
     struct pane *mover, *displaced;
     struct bm_zoom_peek *zoom_peek; /* Rust-owned non-destructive zoom/peek, bar pins, Window Panel menu */
+    struct bm_float_mgr *floats;    /* Rust-owned float geometry, Pin, dodge, Shelf (N) */
+    struct bm_bar *bar;             /* Rust-owned bottom bar layout, Menu, Button Manager */
     /* each window's H or V setting (zone * 9 + window): with H a free quad
      * goes to the pane beside it (full-width rows), with V to the pane above
      * or below it (full-height columns). A window with no panes is V. */
@@ -551,7 +555,8 @@ void mux_draw_help(struct mux *m);
 bool mux_help_key(struct mux *m, const unsigned char *k, size_t n);
 /* mux_bar.c */
 void mux_draw_bar(struct mux *m, bool effects);
-void mux_bar_click(struct mux *m, enum bar_act act);
+void mux_bar_click(struct mux *m, enum bar_act act, int payload);
+#include "mux_bar_menus.h"
 /* mux_keys.c */
 int mux_edit_pane(const struct mux *m, const struct pane *p, char *name, char *message, size_t size);
 void mux_prompt_open(struct mux *m, enum prompt kind);

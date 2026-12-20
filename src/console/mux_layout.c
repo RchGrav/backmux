@@ -205,7 +205,10 @@ void mux_set_focus(struct mux *m, struct pane *p) {
         }
     } else {
         mux_relayout(m);
-        if (moved) mux_chat_avoid(m, p, false); /* the pane in focus is the one being used: chat out of its way */
+        if (moved) {
+            mux_chat_avoid(m, p, false); /* the pane in focus is the one being used: chat out of its way */
+            mux_floats_on_pane_focus(m, p);
+        }
     }
     m->dirty = true;
     m->advertise = true;

@@ -79,8 +79,7 @@ static void focus_todo(struct mux *m, bool focus) {
 
 static void close_todo_win(struct mux *m) {
     focus_todo(m, false);
-    m->todo_win.open = false;
-    m->todo_win.grab = FW_NONE;
+    float_close(&m->todo_win);
     m->dirty = true;
 }
 
@@ -148,6 +147,7 @@ static void apply_todo_geom(struct mux *m, const struct bm_todo_outcome *out) {
                 m->todo_saved_valid = true;
             }
             bm_todo_set_compact(m->todo, true);
+            if (m->floats) bm_float_set_pinned(m->floats, BM_FLOAT_TODO, true);
             f->min_w = 28; f->min_h = 3;
             f->user_w = m->tcols < 50 ? m->tcols : 50;
             f->user_h = m->arows < 4 ? m->arows : 4;
@@ -155,6 +155,7 @@ static void apply_todo_geom(struct mux *m, const struct bm_todo_outcome *out) {
             f->uy = m->arows > f->user_h ? m->arows - f->user_h - 1 : 0;
         } else {
             bm_todo_set_compact(m->todo, false);
+            if (m->floats) bm_float_set_pinned(m->floats, BM_FLOAT_TODO, false);
             f->min_w = 44; f->min_h = 11;
             if (m->todo_saved_valid) {
                 f->ux = m->todo_saved_x; f->uy = m->todo_saved_y;
@@ -170,6 +171,7 @@ static void apply_todo_geom(struct mux *m, const struct bm_todo_outcome *out) {
     }
     int w = 78, h = 20;
     desired_todo_size(m, &w, &h);
+    if (f->mgr) bm_float_set_user_rect(f->mgr, f->bm_id, f->ux, f->uy, f->user_w, f->user_h, f->min_w, f->min_h);
     float_fit(f, w, h, m->arows, m->tcols);
     m->dirty = true;
 }
@@ -211,6 +213,16 @@ bool mux_todo_mouse(struct mux *m, int b, int row, int col, bool release) {
         mux_todo_hide(m);
         return true;
     }
+    if (fe == FE_SHELVED) {
+        focus_todo(m, false);
+        m->dirty = true;
+        return true;
+    }
+    if (fe == FE_PINNED) {
+        mux_notice(m, float_is_pinned(&m->todo_win) ? "Pinned" : "Unpinned");
+        m->dirty = true;
+        return true;
+    }
     if (fe == FE_TOOK) {
         m->dirty = true;
         return true;
@@ -241,7 +253,8 @@ void mux_todo_draw(struct mux *m, struct comp_want *want) {
         size_t rlen = strlen(frame.title_right);
         int max_r = f->w - 22;
         if ((int)rlen <= max_r) {
-            int rx = f->x + f->w - 4 - (int)rlen;
+            int pad = f->mgr && f->w >= 12 ? 10 : 4;
+            int rx = f->x + f->w - pad - (int)rlen;
             if (rx > f->x + 16)
                 comp_text(m->comp, f->y, rx, (int)rlen, frame.title_right, rlen, float_title_style(focused));
         }

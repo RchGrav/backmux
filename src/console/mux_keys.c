@@ -258,6 +258,18 @@ void mux_floater_key(struct mux *m, const unsigned char *seq, size_t n) {
         mux_fx_menu_key(m, seq, n);
         return;
     }
+    if (m->fl == FL_MENU) {
+        mux_menu_key(m, seq, n);
+        return;
+    }
+    if (m->fl == FL_BUTTONS) {
+        mux_buttons_key(m, seq, n);
+        return;
+    }
+    if (m->fl == FL_SHELF) {
+        mux_shelf_key(m, seq, n);
+        return;
+    }
     if (esc) {
         m->fl = FL_NONE;
         return;

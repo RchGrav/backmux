@@ -48,7 +48,7 @@ send() { "$bm" send host "$@"; }
 
 # 1. Start isolated compositor at 120x40.
 "$bm" detach --name host --size 120 40 -- "$bm" shell --name starter /bin/sh
-expect 'Todo'
+expect 'Info'
 
 # 2. Open floating Todo window with Ctrl-Space o.
 send -k C-Space o
@@ -73,7 +73,15 @@ for y, row in enumerate(sys.stdin):
 send --mouse "press,$tx,$ty" --mouse "drag,$((tx + 6)),$((ty + 2))" --mouse "release,$((tx + 6)),$((ty + 2))"
 sleep 0.2
 
-# 5. Click exposed pane to type while Todo stays visible.
+# 5. Pin Todo via ◇ title-bar control so it stays locked, then click exposed pane.
+read -r px py < <("$bm" screenshot host | python3 -c '
+import sys
+for y, row in enumerate(sys.stdin):
+    if "◇" in row:
+        print(row.index("◇"), y)
+        break')
+send --mouse "click,$px,$py"
+sleep 0.1
 send --mouse click,2,2
 send 'echo pane-alive-$((20+22))' -k Enter
 expect 'pane-alive-42'
@@ -136,7 +144,7 @@ fi
 "$bm" config set prefix-key ^G >/dev/null
 [ "$("$bm" config get prefix-key)" = "ctrl-g" ]
 "$bm" detach --name ghost --size 120 40 -- "$bm" shell --name gshell /bin/sh
-"$bm" wait ghost --match 'Todo' --timeout 6000 >/dev/null
+"$bm" wait ghost --match 'Info' --timeout 6000 >/dev/null
 "$bm" send ghost -k C-g o
 "$bm" wait ghost --match 'Resize drops unsaved edits' --timeout 6000 >/dev/null
 "$bm" send ghost -k q

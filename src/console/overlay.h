@@ -156,6 +156,8 @@ size_t chat_draft(const struct chat *c, char *text, size_t cap, char *call_id, s
 void chat_set_draft(struct chat *c, const char *text, size_t len);
 bool chat_visible(const struct chat *c);
 void chat_set_can_quick_focus(struct chat *c, bool yes);
+struct bm_float_mgr;
+void chat_set_float_mgr(struct chat *c, struct bm_float_mgr *mgr);
 /* How many messages are unread, across every conversation. */
 int chat_unread(const struct chat *c);
 bool chat_on_screen(const struct chat *c, int64_t now);

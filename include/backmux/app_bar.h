@@ -1,0 +1,118 @@
+#pragma once
+/* include/backmux/app_bar.h - Rust-owned bottom-bar layout, rank shortening/
+ * dropping, Left/Right Button Manager with inward stacking, and unified
+ * ' ☰ ' Menu model (crates/backmux-app/src/bar.rs, bar_menu.rs). */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+struct bm_bar;
+
+/* Optional button IDs managed by the Button Manager.
+ * Non-optional anchors (' ☰ ' far left, WINMAP + ZONEMAP rightmost in Left
+ * group) are always present and cannot be hidden. */
+enum bm_bar_btn {
+    BM_BTN_COUNTERS = 0,
+    BM_BTN_CHAT = 1,
+    BM_BTN_INFO = 2,
+    BM_BTN_RECORDS = 3,
+    BM_BTN_MOVE = 4,
+    BM_BTN_LOCK = 5,
+    BM_BTN_SLIDE = 6,
+    BM_BTN_EQUAL = 7,
+    BM_BTN_HELP = 8,
+    BM_BTN_STATS = 9,
+    BM_BTN_CLOCK = 10,
+    BM_BTN_TODO = 11,
+    BM_BTN_AGENTS = 12,
+    BM_BTN_EFFECTS = 13,
+    BM_BTN_VAULT = 14,
+    BM_BTN_SERVER = 15,
+    BM_BTN_COUNT = 16
+};
+
+/* Menu actions dispatched when the user selects an item from ' ☰ ' Menu. */
+enum bm_menu_act {
+    BM_MENU_NONE = 0,
+    BM_MENU_CHAT = 1,
+    BM_MENU_RECORDS = 2,
+    BM_MENU_ZOOM_BAR = 3,
+    BM_MENU_BUTTONS = 4,
+    BM_MENU_TODO = 5,
+    BM_MENU_AGENTS = 6,
+    BM_MENU_EFFECTS = 7,
+    BM_MENU_VAULT = 8,
+    BM_MENU_SERVER = 9,
+    BM_MENU_HELP = 10
+};
+
+/* Candidate bar item passed from C runtime into bm_bar_layout(). */
+struct bm_bar_item_in {
+    int btn_id;       /* BM_BTN_* or -1 for anchors/dynamic items */
+    int group;        /* 0 left, 1 center (pinned terminals/hint), 2 right */
+    int rank;         /* higher stays longer before dropping; 99 = never drop */
+    int brief_rank;   /* higher stays in full form longer */
+    int full_w;       /* display columns of full form */
+    int brief_w;      /* display columns of brief form (0 = none) */
+    int action;       /* opaque C enum bar_act */
+    int payload;      /* opaque payload (e.g., pinned bar pane index) */
+    int slot_index;   /* caller's array index returned in out[] */
+};
+
+struct bm_bar_item_out {
+    int slot_index;
+    int x0;
+    int x1;
+    int group;
+    int action;
+    int payload;
+    bool use_brief;
+};
+
+struct bm_bar *bm_bar_open(void);
+void bm_bar_close(struct bm_bar *bar);
+
+/* Persistence using user config value ("bar-layout"). */
+void bm_bar_load(struct bm_bar *bar, const char *value);
+size_t bm_bar_save(const struct bm_bar *bar, char *out, size_t cap);
+void bm_bar_reset(struct bm_bar *bar);
+
+/* Query & edit Button Manager configuration. */
+bool bm_bar_btn_visible(const struct bm_bar *bar, int btn_id);
+/* 0 = Left, 2 = Right. */
+int bm_bar_btn_side(const struct bm_bar *bar, int btn_id);
+/* Toggling on stacks inward: tail of Left (before Braille pair) or head of Right. */
+void bm_bar_btn_toggle(struct bm_bar *bar, int btn_id);
+void bm_bar_btn_switch_side(struct bm_bar *bar, int btn_id);
+/* Position within optional items of that side (-1 if hidden). */
+int bm_bar_btn_order(const struct bm_bar *bar, int btn_id);
+
+/* Lay out visible items inside tcols. Enforces:
+ * - ' ☰ ' far left, optional Left items in order, Braille pair rightmost in Left
+ * - group 1 centered between Left and Right
+ * - Right items in order against right edge (with dynamic Shelf inner-left)
+ * Returns number of placed items written to out (<= out_cap). */
+size_t bm_bar_layout(const struct bm_bar *bar, const struct bm_bar_item_in *items, size_t count,
+                     int tcols, struct bm_bar_item_out *out, size_t out_cap);
+
+/* Unified ' ☰ ' Menu model. */
+void bm_menu_open(struct bm_bar *bar, int anchor_x);
+void bm_menu_close(struct bm_bar *bar);
+bool bm_menu_is_open(const struct bm_bar *bar);
+size_t bm_menu_count(const struct bm_bar *bar);
+const char *bm_menu_label(const struct bm_bar *bar, size_t index);
+int bm_menu_action(const struct bm_bar *bar, size_t index);
+size_t bm_menu_selected(const struct bm_bar *bar);
+void bm_menu_set_selected(struct bm_bar *bar, size_t sel);
+void bm_menu_place(const struct bm_bar *bar, int arows, int tcols, int *y, int *x, int *h, int *w);
+int bm_menu_key(struct bm_bar *bar, const unsigned char *key, size_t len, bool *out_close);
+
+/* Button Manager dialog model. */
+void bm_btns_open(struct bm_bar *bar);
+void bm_btns_close(struct bm_bar *bar);
+bool bm_btns_is_open(const struct bm_bar *bar);
+size_t bm_btns_selected(const struct bm_bar *bar);
+void bm_btns_set_selected(struct bm_bar *bar, size_t sel);
+const char *bm_btns_label(int btn_id);
+/* Returns true if config changed (caller should save bar-layout). Sets *out_close on Esc. */
+bool bm_btns_key(struct bm_bar *bar, const unsigned char *key, size_t len, bool *out_close);

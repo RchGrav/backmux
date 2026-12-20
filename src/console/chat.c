@@ -176,6 +176,7 @@ void chat_inbound(struct chat *c, const char *sender_id, const char *label, bool
 
 void chat_hide(struct chat *c) {
     c->visible = c->focused = false;
+    if (c->float_mgr) bm_float_close(c->float_mgr, BM_FLOAT_CHAT);
     chat_stop_aside(c);
     c->removing = NULL;
     c->picking = false;
@@ -434,6 +435,7 @@ void chat_open_on(struct chat *c, const char *call_id, const char *label) {
 }
 
 void chat_put_away(struct chat *c) {
+    if (c->float_mgr) bm_float_close(c->float_mgr, BM_FLOAT_CHAT);
     if (c->visible) chat_hide(c);
 }
 
@@ -460,11 +462,12 @@ void chat_set_draft(struct chat *c, const char *text, size_t len) {
 }
 
 bool chat_has_keyboard(const struct chat *c) {
-    return c->visible && c->focused;
+    return chat_visible(c) && c->focused;
 }
 
 bool chat_covers(const struct chat *c, int row, int col) {
-    return (c->visible && chat_inside(c, row, col)) || (!c->visible && c->badge_col >= 0 && row == 0 && col >= c->badge_col);
+    bool shown = chat_visible(c);
+    return (shown && chat_inside(c, row, col)) || (!shown && c->badge_col >= 0 && row == 0 && col >= c->badge_col);
 }
 
 bool chat_dragging(const struct chat *c) {
@@ -491,7 +494,8 @@ void chat_draw(struct chat *c, struct compositor *comp, int64_t now, struct comp
     /* the compositor always asks for the pointer: chat picks out what is
      * its own, and hands the rest back */
     c->mouse_on = true;
-    if (c->visible) {
+    bool shown = chat_visible(c);
+    if (shown) {
         chat_move_step(c, now);
         chat_draw_window(c);
         c->badge_col = -1;
@@ -500,14 +504,14 @@ void chat_draw(struct chat *c, struct compositor *comp, int64_t now, struct comp
     } else {
         chat_draw_badge(c);
     }
-    if (c->visible && c->focused) {
+    if (shown && c->focused) {
         want->bracketed_paste = true; /* a paste arrives whole, never as keys */
         want->cursor_visible = c->cur_row >= 0;
         if (c->cur_row >= 0) {
             want->cursor_row = c->cur_row;
             want->cursor_col = c->cur_col;
         }
-    } else if (c->visible && chat_inside(c, want->cursor_row, want->cursor_col)) {
+    } else if (shown && chat_inside(c, want->cursor_row, want->cursor_col)) {
         want->cursor_visible = false;
     }
     c->comp = own;
@@ -515,7 +519,11 @@ void chat_draw(struct chat *c, struct compositor *comp, int64_t now, struct comp
 }
 
 bool chat_visible(const struct chat *c) {
-    return c->visible;
+    return c->visible && !(c->float_mgr && bm_float_is_shelved(c->float_mgr, BM_FLOAT_CHAT));
+}
+
+void chat_set_float_mgr(struct chat *c, struct bm_float_mgr *mgr) {
+    if (c) c->float_mgr = mgr;
 }
 
 int chat_unread(const struct chat *c) {

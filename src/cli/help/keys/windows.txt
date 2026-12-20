@@ -1,6 +1,8 @@
 Window Panel
   Arrows        Select a subquad
   Click         Select a subquad
+  Double-click  Zoom or unzoom pane
+  Right-click   Pane or window menu
   Drag top ███  Move the window
   Drag ██       Resize from any corner
   1-9 a-d       Select a pane, then a subquad (3d)

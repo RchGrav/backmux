@@ -381,10 +381,18 @@ void mux_chat_key_pressed(struct mux *m) {
     m->pn.keys = PANEL_NONE, m->pn.chat_top = true; /* chat comes up over the map panels */
     struct pane *f = m->active;
     /* on the agent in focus, if it is one; chat talks only to agents */
-    if (!chat_visible(m->chat) && f && f->id[0] && f->agent[0]) chat_open_on(m->chat, f->id, f->name);
+    if (m->floats && bm_float_is_shelved(m->floats, BM_FLOAT_CHAT)) {
+        bm_float_unshelve(m->floats, BM_FLOAT_CHAT, m->now);
+        if (!chat_has_keyboard(m->chat)) chat_toggle(m->chat);
+    } else if (!chat_visible(m->chat) && f && f->id[0] && f->agent[0]) chat_open_on(m->chat, f->id, f->name);
     else if (chat_has_keyboard(m->chat)) chat_put_away(m->chat);
     else chat_toggle(m->chat);
     if (chat_has_keyboard(m->chat)) chat_come_back(m->chat, m->now); /* the keyboard back in chat: the window too */
+    if (m->floats && chat_visible(m->chat)) {
+        int cx = 0, cy = 0, cw = 0, ch = 0;
+        chat_rect(m->chat, &cx, &cy, &cw, &ch);
+        bm_float_open(m->floats, BM_FLOAT_CHAT, cx, cy, cw, ch, 28, 6);
+    }
     m->dirty = true;
 }
 
@@ -430,6 +438,7 @@ void mux_advertise(struct mux *m) {
 void mux_chat_avoid(struct mux *m, struct pane *p, bool always) {
     struct chat *c = m->chat;
     if (!c || !chat_visible(c) || !p || !p->visible) return;
+    if (m->floats && bm_float_is_pinned(m->floats, BM_FLOAT_CHAT)) return;
     int cx, cy, cw, ch, top = mux_info_on(m) ? p->brow : p->row;
     chat_rect(c, &cx, &cy, &cw, &ch);
     if (!always && (cx >= p->col + p->cols || cx + cw <= p->col || cy >= p->row + p->rows || cy + ch <= top)) return;

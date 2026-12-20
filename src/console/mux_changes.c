@@ -74,8 +74,7 @@ static void focus_changes(struct mux *m, bool focus) {
 
 static void close_window(struct mux *m) {
     focus_changes(m, false);
-    m->changes_win.open = false;
-    m->changes_win.grab = FW_NONE;
+    float_close(&m->changes_win);
     m->dirty = true;
 }
 
@@ -188,6 +187,12 @@ static void apply_outcome(struct mux *m, struct bm_changes_outcome out) {
 
 void mux_changes_key(struct mux *m, const unsigned char *k, size_t n) {
     if (!mux_changes_open(m)) return;
+    if (n == 1 && k[0] == 0x10) { /* Ctrl-P: pin/unpin */
+        bool pinned = bm_float_toggle_pin(m->floats, BM_FLOAT_AGENTS);
+        mux_notice(m, pinned ? "Pinned" : "Unpinned");
+        m->dirty = true;
+        return;
+    }
     int body_rows = m->changes_win.h > 1 ? m->changes_win.h - 1 : 1;
     struct bm_changes_outcome out = bm_changes_key(m->changes, k, n, body_rows, backmux_console_home());
     apply_outcome(m, out);
@@ -207,6 +212,16 @@ bool mux_changes_mouse(struct mux *m, int b, int row, int col, bool release) {
     enum float_event fe = float_pointer(&m->changes_win, b, row, col, release, m->arows, m->tcols);
     if (fe == FE_CLOSED) {
         mux_changes_hide(m);
+        return true;
+    }
+    if (fe == FE_SHELVED) {
+        focus_changes(m, false);
+        m->dirty = true;
+        return true;
+    }
+    if (fe == FE_PINNED) {
+        mux_notice(m, float_is_pinned(&m->changes_win) ? "Pinned" : "Unpinned");
+        m->dirty = true;
         return true;
     }
     if (fe == FE_TOOK) {

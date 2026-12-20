@@ -1,21 +1,54 @@
-/* console/floatwin.c - a floating window's place, title bar, and moves
- * (floatwin.h). Why one piece: the map panels share it, and any later window
- * over the panes gets the same title bar, close control, and drag. */
+/* console/floatwin.c - thin adapter over Rust-owned bm_float_mgr (app_float.h). */
 #include "backmux/config.h"
+#include "backmux/app.h"
 #include "floatwin.h"
 
 /* chat's title bar colors (chat.c): with the keyboard, and without it */
 static const struct comp_style ST_TITLE = {BACKMUX_ATTR_BOLD, 231, 25};
 static const struct comp_style ST_TITLE_IDLE = {0, 252, 240};
 
+void float_bind(struct float_win *f, struct bm_float_mgr *mgr, int bm_id) {
+    f->mgr = mgr;
+    f->bm_id = bm_id;
+}
+
+void float_sync(struct float_win *f) {
+    if (!f->mgr) return;
+    int x = 0, y = 0, w = 0, h = 0;
+    if (bm_float_rect(f->mgr, f->bm_id, &x, &y, &w, &h)) {
+        f->open = true;
+        f->x = x; f->y = y; f->w = w; f->h = h;
+    } else {
+        f->open = false;
+    }
+}
+
 void float_open(struct float_win *f, int x, int y, int w, int h) {
+    if (f->mgr) {
+        bm_float_open(f->mgr, f->bm_id, x, y, w, h, f->min_w, f->min_h);
+        if (!f->placed) f->ux = x, f->uy = y;
+        f->grab = FW_NONE;
+        float_sync(f);
+        return;
+    }
     if (!f->placed) f->ux = x, f->uy = y;
     f->open = true;
     f->grab = FW_NONE;
     f->x = f->ux, f->y = f->uy, f->w = w, f->h = h;
 }
 
+void float_close(struct float_win *f) {
+    if (f->mgr) bm_float_close(f->mgr, f->bm_id);
+    f->open = false;
+    f->grab = FW_NONE;
+}
+
 void float_fit(struct float_win *f, int w, int h, int rows, int cols) {
+    if (f->mgr) {
+        bm_float_fit(f->mgr, f->bm_id, w, h, rows, cols);
+        float_sync(f);
+        return;
+    }
     if (f->user_w) w = f->user_w < cols ? f->user_w : cols;
     if (f->user_h) h = f->user_h < rows ? f->user_h : rows;
     f->w = w, f->h = h;
@@ -27,9 +60,28 @@ void float_fit(struct float_win *f, int w, int h, int rows, int cols) {
 }
 
 enum float_part float_part_at(const struct float_win *f, int row, int col) {
+    if (f->mgr) {
+        switch (bm_float_part_at(f->mgr, f->bm_id, row, col)) {
+        case BM_FP_TITLE:  return FP_TITLE;
+        case BM_FP_PIN:    return FP_PIN;
+        case BM_FP_SHELVE: return FP_SHELVE;
+        case BM_FP_CLOSE:  return FP_CLOSE;
+        case BM_FP_BODY:
+        case BM_FP_RESIZE: return FP_BODY;
+        default:           return FP_NONE;
+        }
+    }
     if (!f->open || row < f->y || row >= f->y + f->h || col < f->x || col >= f->x + f->w) return FP_NONE;
     if (row > f->y) return FP_BODY;
     return col >= f->x + f->w - 3 ? FP_CLOSE : FP_TITLE;
+}
+
+bool float_is_pinned(const struct float_win *f) {
+    return f && f->mgr && bm_float_is_pinned(f->mgr, f->bm_id);
+}
+
+bool float_is_shelved(const struct float_win *f) {
+    return f && f->mgr && bm_float_is_shelved(f->mgr, f->bm_id);
 }
 
 const struct comp_style *float_title_style(bool focused) {
@@ -38,12 +90,27 @@ const struct comp_style *float_title_style(bool focused) {
 
 void float_draw_title(const struct float_win *f, struct compositor *comp, const char *title, bool focused) {
     const struct comp_style *st = float_title_style(focused);
+    bool controls = f->mgr && f->w >= 12;
     comp_fill(comp, f->y, f->x, f->w, st);
-    comp_text(comp, f->y, f->x + 1, f->w - 5, title, strlen(title), st);
-    comp_put(comp, f->y, f->x + f->w - 2, 0xd7, st); /* x, the close control */
+    comp_text(comp, f->y, f->x + 1, f->w - (controls ? 11 : 5), title, strlen(title), st);
+    if (controls) {
+        comp_put(comp, f->y, f->x + f->w - 8, float_is_pinned(f) ? 0x25c8 : 0x25c7, st); /* ◈ pinned / ◇ unpinned */
+        comp_put(comp, f->y, f->x + f->w - 5, 0x2212, st); /* − shelve */
+    }
+    comp_put(comp, f->y, f->x + f->w - 2, 0xd7, st); /* × close */
 }
 
 enum float_event float_pointer(struct float_win *f, int b, int row, int col, bool release, int rows, int cols) {
+    if (f->mgr) {
+        int ev = bm_float_pointer(f->mgr, f->bm_id, b, row, col, release, rows, cols);
+        float_sync(f);
+        if (ev == BM_FE_NONE) { f->grab = FW_NONE; return FE_NONE; }
+        f->grab = release ? FW_NONE : FW_MOVE;
+        if (ev == BM_FE_CLOSED) { f->open = false; f->grab = FW_NONE; return FE_CLOSED; }
+        if (ev == BM_FE_PINNED) return FE_PINNED;
+        if (ev == BM_FE_SHELVED) { f->open = false; f->grab = FW_NONE; return FE_SHELVED; }
+        return FE_TOOK;
+    }
     bool motion = (b & 32) != 0, wheel = (b & 64) != 0;
     if (wheel) return FE_NONE;
     if (f->grab == FW_NONE) {
@@ -71,7 +138,6 @@ enum float_event float_pointer(struct float_win *f, int b, int row, int col, boo
         f->placed = true;
         float_fit(f, f->user_w, f->user_h, rows, cols);
     } else if (motion && f->grab == FW_MOVE) {
-        /* where it lands (kept on the terminal) is where it now belongs */
         f->ux = col - f->grab_dx, f->uy = row - f->grab_dy;
         float_fit(f, f->w, f->h, rows, cols);
         f->ux = f->x, f->uy = f->y;

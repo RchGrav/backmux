@@ -34,6 +34,7 @@ void mux_zoom_exit(struct mux *m) {
     mux_relayout(m);
     restore_focus_id(m, restore);
     mux_relayout(m);
+    mux_floats_on_pane_focus(m, m->active);
 }
 
 /* Toggle non-destructive full-screen zoom/peek for pane p without mutating
@@ -56,6 +57,7 @@ void mux_zoom_pane(struct mux *m, struct pane *p) {
         m->app = p;
         chat_set_screen(m->chat, p->scr, p->name);
     }
+    mux_floats_on_pane_focus(m, m->active);
     m->dirty = m->advertise = true;
 }
 

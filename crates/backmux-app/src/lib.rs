@@ -4,6 +4,8 @@
 extern crate backmux;
 
 mod agy;
+mod bar;
+mod bar_menu;
 mod cell;
 mod changes;
 mod chat;
@@ -14,6 +16,8 @@ mod compositor;
 mod execution;
 mod feedback;
 mod fill;
+mod float_mgr;
+mod float_shelf;
 mod help;
 mod identity;
 mod links;

@@ -86,7 +86,7 @@ struct outbound {
     int64_t started_ms;
 };
 
-enum grab { GRAB_NONE, GRAB_APP, GRAB_MOVE, GRAB_RESIZE, GRAB_CLOSE, GRAB_HELD };
+enum grab { GRAB_NONE, GRAB_APP, GRAB_MOVE, GRAB_RESIZE, GRAB_PIN, GRAB_SHELVE, GRAB_CLOSE, GRAB_HELD };
 
 struct chat {
     struct chat_host host;
@@ -161,6 +161,7 @@ struct chat {
     int badge_col;        /* the corner badge's first column, -1 = none shown */
     int body_rows;        /* of the last frame, for paging */
     int64_t now;
+    struct bm_float_mgr *float_mgr;
 };
 
 /* chat_window.c */

@@ -122,6 +122,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     m->feedback = bm_feedback_new();
     m->chat_hist = bm_chat_history_open();
     m->zoom_peek = bm_zoom_peek_open();
+    mux_ui_managers_open(m);
     m->fx = mux_fx_new(m);
     m->now = mux_mono_ms();
     m->resident = backmux_console_is_resident();
@@ -147,6 +148,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         m->chat = chat_new(&host);
         if (m->chat) {
             chat_set_on_sent(m->chat, mux_on_sent);
+            chat_set_float_mgr(m->chat, m->floats);
             chat_ready(m->chat, m->trows, m->tcols, m->now);
         }
     }
@@ -189,6 +191,7 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
         chat_free(m->chat);
         bm_chat_history_close(m->chat_hist);
         bm_zoom_peek_close(m->zoom_peek);
+        mux_ui_managers_close(m);
         mux_fx_free(m->fx);
         comp_free(m->comp);
         bm_feedback_free(m->feedback);
@@ -268,12 +271,10 @@ int bm_console_prepare(struct bm_console *console, struct bm_wait *wait, struct 
     drop_ended(m);
     if (mux_fx_detach_ready(m)) return BM_DETACH;
     if (!m->resident && mux_pane_here(m) == 0 && m->fl != FL_MANAGER && !mux_share_keeps_open(m) && !mux_fx_close_holding(m)) return 0;
-    /* One pane left and nothing floating: back to plain attach, the
-     * screen exactly as it is without panes - unless the compositor is
-     * here for good (backmux shell). */
+    /* One pane left and nothing floating: back to plain attach, unless resident. */
     if (!m->resident && !m->export_job && (!m->comp_cap || bm_comp_capture_mode(m->comp_cap) == 0) && mux_pane_here(m) == 1 && !last_is_linked(m) && m->fl == FL_NONE && !m->lead && m->mode == MODE_NONE && !m->help && !m->dismiss_press &&
         m->prompt == PROMPT_NONE && m->now >= m->notice_until && !mux_is_zoomed(m) && !m->play && !m->scroll && !mux_panels_shown(m) &&
-        !mux_changes_open(m) && !mux_todo_open(m) && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
+        !mux_changes_open(m) && !mux_todo_open(m) && bm_float_shelf_count(m->floats) == 0 && !mux_approval_active(m) && !mux_fx_keeps_mux(m) && !(m->chat && chat_on_screen(m->chat, m->now))) {
         /* the one pane left: windows keep their numbers, so it need not
          * be in the first */
         struct pane *p = NULL;
@@ -502,18 +503,9 @@ void bm_console_close(struct bm_console *console, int result) {
     backmux_term_signals_restore(&console->signals);
     mux_play_leave(m);
     mux_manager_close(m);
-    if (m->changes) {
-        bm_changes_close(m->changes);
-        m->changes = NULL;
-    }
-    if (m->todo) {
-        bm_todo_close(m->todo);
-        m->todo = NULL;
-    }
-    if (m->comp_cap) {
-        bm_comp_capture_close(m->comp_cap);
-        m->comp_cap = NULL;
-    }
+    if (m->changes) { bm_changes_close(m->changes); m->changes = NULL; }
+    if (m->todo) { bm_todo_close(m->todo); m->todo = NULL; }
+    if (m->comp_cap) { bm_comp_capture_close(m->comp_cap); m->comp_cap = NULL; }
     mux_export_forget(m);
     mux_slide_stop(m);
     mux_copy_cancel(m);
@@ -526,6 +518,7 @@ void bm_console_close(struct bm_console *console, int result) {
     m->chat_hist = NULL;
     bm_zoom_peek_close(m->zoom_peek);
     m->zoom_peek = NULL;
+    mux_ui_managers_close(m);
     mux_approval_free(m);
     mux_fx_free(m->fx);
     backmux_event_watch_close(&m->cfg_watch);

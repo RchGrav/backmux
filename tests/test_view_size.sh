@@ -145,14 +145,19 @@ wait_zoom() {
 # active pane and leaves the size as it is; a change of size ends zoom.
 test_zoom_bar_and_z() {
   four_panes || return 1
-  out_has '^  2x2  \[' "$BACKMUX_TEST_BIN" screenshot term || { echo "the size box does not show 2x2" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  out_has '^  ≡  \[' "$BACKMUX_TEST_BIN" screenshot term || { echo "the Menu button is missing from the bar" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k Z || return 1
+  "$BACKMUX_TEST_BIN" wait term --match ' 2x2 ' --timeout 5000 >/dev/null || { echo "the zoom bar does not show 2x2" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   zoom_keys Right || return 1
   wait_viewsize "3 2" || return 1
   zoom_keys Down || return 1
   wait_viewsize "3 3" || return 1
   zoom_keys Up Up || return 1
   wait_viewsize "3 1" || return 1
-  "$BACKMUX_TEST_BIN" wait term --regex '^  3x1  \[' --timeout 5000 >/dev/null || { echo "the size box does not show 3x1" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k C-Space -k Z || return 1
+  "$BACKMUX_TEST_BIN" wait term --match ' 3x1 ' --timeout 5000 >/dev/null || { echo "the zoom bar does not show 3x1" >&2; "$BACKMUX_TEST_BIN" screenshot term >&2; return 1; }
+  "$BACKMUX_TEST_BIN" send term -k Escape || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1
   wait_zoom 1 && wait_viewsize "3 1" || return 1
   "$BACKMUX_TEST_BIN" send term -k C-Space -k z || return 1

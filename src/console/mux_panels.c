@@ -105,8 +105,7 @@ bool mux_panel_lit(const struct mux *m, int which) {
 
 void mux_panel_close(struct mux *m, int which) {
     struct float_win *f = &m->pn.f[which];
-    f->open = false;
-    f->grab = FW_NONE;
+    float_close(f);
     m->pn.temp[which] = false;
     if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
     if (m->pn.held == which) m->pn.held = PANEL_NONE;
@@ -146,6 +145,12 @@ bool mux_panel_key(struct mux *m, const unsigned char *k, size_t n) {
     }
     if (n == 1 && k[0] == 0x1b) {
         if (which != PANEL_WINDOWS || !mux_windows_panel_uncut(m)) mux_panel_close(m, which);
+        return true;
+    }
+    if (n == 1 && k[0] == 0x10) { /* Ctrl-P: pin/unpin */
+        bool pinned = bm_float_toggle_pin(m->floats, m->pn.f[which].bm_id);
+        mux_notice(m, pinned ? "Pinned" : "Unpinned");
+        m->dirty = true;
         return true;
     }
     if (n == 1 && k[0] == '?' && which != PANEL_ZOOM) { /* the panel's own keys (mux_help.c) */
@@ -196,7 +201,8 @@ static const char *help_label(int which) {
 
 static int help_col(const struct mux *m, int which) {
     const struct float_win *f = &m->pn.f[which];
-    return f->x + f->w - 3 - (int)strlen(help_label(which));
+    int right = f->mgr && f->w >= 12 ? 10 : 3;
+    return f->x + f->w - right - (int)strlen(help_label(which));
 }
 
 static bool on_help(const struct mux *m, int which, int row, int col) {
@@ -243,7 +249,12 @@ bool mux_panels_mouse(struct mux *m, int b, int row, int col, bool release) {
     m->dirty = true;
     enum float_event ev = float_pointer(&m->pn.f[which], b, row, col, release, m->arows, m->tcols);
     if (ev == FE_CLOSED) mux_panel_close(m, which);
-    else if (ev == FE_NONE && which == PANEL_WINDOWS) mux_windows_panel_mouse(m, b, row, col, release);
+    else if (ev == FE_SHELVED) {
+        if (m->pn.keys == which) m->pn.keys = PANEL_NONE;
+        if (m->pn.held == which) m->pn.held = PANEL_NONE;
+    } else if (ev == FE_PINNED) {
+        mux_notice(m, float_is_pinned(&m->pn.f[which]) ? "Pinned" : "Unpinned");
+    } else if (ev == FE_NONE && which == PANEL_WINDOWS) mux_windows_panel_mouse(m, b, row, col, release);
     else if (ev == FE_NONE && which == PANEL_ZONES) mux_zone_panel_mouse(m, b, row, col, release);
     if (release && m->pn.held == which) m->pn.held = PANEL_NONE;
     return true;

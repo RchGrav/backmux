@@ -470,6 +470,15 @@ static int parse_todo_key_value(int argc, char **argv, char *out, size_t n, FILE
     return 0;
 }
 
+static int parse_bar_layout_value(int argc, char **argv, char *out, size_t n, FILE *diagnostics) {
+    if (argc != 1 || strlen(argv[0]) >= n) {
+        fprintf(diagnostics, "backmux: error: bar-layout must be a single layout string (L:...;R:...)\n");
+        return -1;
+    }
+    snprintf(out, n, "%s", argv[0]);
+    return 0;
+}
+
 static const struct config_setting settings[] = {
     {"detach-size", parse_size_value,
      "detach-size is unset: detached terminal processes use the invoking terminal's size, or 80 columns by 24 rows without one"},
@@ -506,6 +515,7 @@ static const struct config_setting settings[] = {
     {"record-compositor", parse_record_compositor_value, "record-compositor is unset: full-GUI compositor capture (without effects overlay) is off"},
     {"prefix-key", parse_prefix_key_value, "prefix-key is unset: Ctrl-Space is the terminal prefix key"},
     {"todo-key", parse_todo_key_value, "todo-key is unset: Ctrl-Space o opens Backmux Todo"},
+    {"bar-layout", parse_bar_layout_value, "bar-layout is unset: bottom bar uses default mux-first layout"},
 };
 
 const struct config_setting *backmux_config_setting(const char *name) {

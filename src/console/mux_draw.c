@@ -427,6 +427,15 @@ static void draw_gui_chrome(struct mux *m, struct comp_want *want) {
     } else if (m->fl == FL_FX) {
         mux_fx_menu_draw(m);
         want->cursor_visible = false;
+    } else if (m->fl == FL_MENU) {
+        mux_menu_draw(m);
+        want->cursor_visible = false;
+    } else if (m->fl == FL_BUTTONS) {
+        mux_buttons_draw(m);
+        want->cursor_visible = false;
+    } else if (m->fl == FL_SHELF) {
+        mux_shelf_draw(m);
+        want->cursor_visible = false;
     }
     if (m->help) {
         mux_draw_help(m);

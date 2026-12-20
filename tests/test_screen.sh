@@ -89,7 +89,7 @@ test_shell_is_the_persons_screen() {
   if "$BACKMUX_TEST_BIN" screenshot sterm | grep -q 'BEFORE-LINE'; then echo "the shell did not start on a clear screen" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; fi
   out_has '"alt_screen": true' "$BACKMUX_TEST_BIN" screenshot sterm --json || { echo "the shell is not on the alternate screen" >&2; return 1; }
   out_has '^━ 1A ━.*┥ sh1 ┝' "$BACKMUX_TEST_BIN" screenshot sterm || { echo "no name bar, or a [|] where it changes nothing" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
-  out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" screenshot sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
+  out_has '^  ≡  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" screenshot sterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" screenshot sterm >&2; return 1; }
   "$BACKMUX_TEST_BIN" wait sterm --match 'Keyboard shortcuts' --timeout 5000 >/dev/null || return 1
   out_has 'Enter  New shell' "$BACKMUX_TEST_BIN" screenshot sterm || return 1
   # the keyboard is the shell's
@@ -123,7 +123,7 @@ test_shell_is_the_persons_screen() {
 
 # The person's chat name, as the bar shows it (its first button after the counters).
 chat_name_on_bar() {
-  "$BACKMUX_TEST_BIN" screenshot "$1" | tail -1 | sed -n 's/^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\]  \([a-z0-9_-]*\) .*/\1/p'
+  "$BACKMUX_TEST_BIN" screenshot "$1" | tail -1 | sed -n 's/^  ≡  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\]  \([a-z0-9_-]*\) .*/\1/p'
 }
 
 # Chat lists only agent harnesses: one backmux knows by name, and one the
@@ -385,7 +385,7 @@ test_bare_backmux_opens_the_workspace() {
   "$BACKMUX_TEST_BIN" detach --size 120 28 --name bterm -- env -u BACKMUX_ID -u BACKMUX_NAME -u BACKMUX_PARENT SHELL=/bin/sh /bin/sh >/dev/null || return 1
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
   "$BACKMUX_TEST_BIN" wait bterm --match ' Info ' --timeout 5000 >/dev/null || { echo "bare backmux did not open the terminal" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; }
-  out_has '^  [0-9]x[0-9]  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" screenshot bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; }
+  out_has '^  ≡  \[[0-9]*\] \[[0-9]*\] \[[0-9]*\] .* Info ' "$BACKMUX_TEST_BIN" screenshot bterm || { echo "no bar" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; }
   if "$BACKMUX_TEST_BIN" screenshot bterm | grep -q 'chat ->'; then echo "bare backmux opened chat over the shell" >&2; "$BACKMUX_TEST_BIN" screenshot bterm >&2; return 1; fi
   # inside it: help, not panes inside a pane
   "$BACKMUX_TEST_BIN" send bterm "\"$BACKMUX_TEST_REAL_BIN\"" -k Enter || return 1
