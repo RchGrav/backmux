@@ -23,6 +23,14 @@
       "resolved": false,
       "updated_ms": 1797783057908,
       "workpad": false
+    },
+    {
+      "body": "Update (user UX refinement — Pinning + Map Panels):\n- Add a per-window **Pin** toggle (title-bar pin control/indicator + keyboard shortcut) on floating windows (`struct float_win` in `src/console/floatwin.h:12-21`, `src/console/floatwin.c:39-87`; map panels `PANEL_WINDOWS` & `PANEL_ZONES` in `src/console/mux_panels.c:35-83, 258-274`; `m->todo_win` in `src/console/mux_todo.c`; `m->changes_win` in `src/console/mux_changes.c`; and `m->chat` in `src/console/mux_chat.c` / `src/console/chat_window.c`).\n- **Pinned** floating windows stay locked at their user position and MUST NOT auto-dodge, scoot around, or auto-shelve when focus enters an overlapping pane. (Especially important for **Chat**, **Window Panel**, and **Terminal Zones**, which users frequently keep fixed onscreen while managing views.)\n- **Unpinned** floating windows dodge onto an unobstructed non-active pane/region when one fits cleanly (Chat keeps its corner-dodging option), or temporarily collapse into **`Shelf (N)`** on the bottom bar (`Shelf` button + popup list to inspect/unshelve/reposition) and automatically return to their saved rectangle when leaving the obstructed pane.\n- Coordinate Shelf placement on the bottom bar with the Button Manager (`BM-41`) so `Shelf (N)` does not break the left-side anchor invariants (`☰` far left, Braille maps rightmost in the left group).\n- Note: implement new pin/shelf state logic in Rust (`crates/backmux-app` / `include/backmux/app.h`) rather than growing `src/console/mux.c` (currently 597/600 lines).",
+      "id": 112,
+      "issue": 35,
+      "resolved": false,
+      "updated_ms": 1797797109820,
+      "workpad": false
     }
   ],
   "events": [
@@ -1246,6 +1254,149 @@
       "seq": 111,
       "state": "Todo",
       "time_ms": 1797792740487
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 35,
+      "note": "Update (user UX refinement — Pinning + Map Panels):\n- Add a per-window **Pin** toggle (title-bar pin control/indicator + keyboard shortcut) on floating windows (`struct float_win` in `src/console/floatwin.h:12-21`, `src/console/floatwin.c:39-87`; map panels `PANEL_WINDOWS` & `PANEL_ZONES` in `src/console/mux_panels.c:35-83, 258-274`; `m->todo_win` in `src/console/mux_todo.c`; `m->changes_win` in `src/console/mux_changes.c`; and `m->chat` in `src/console/mux_chat.c` / `src/console/chat_window.c`).\n- **Pinned** floating windows stay locked at their user position and MUST NOT auto-dodge, scoot around, or auto-shelve when focus enters an overlapping pane. (Especially important for **Chat**, **Window Panel**, and **Terminal Zones**, which users frequently keep fixed onscreen while managing views.)\n- **Unpinned** floating windows dodge onto an unobstructed non-active pane/region when one fits cleanly (Chat keeps its corner-dodging option), or temporarily collapse into **`Shelf (N)`** on the bottom bar (`Shelf` button + popup list to inspect/unshelve/reposition) and automatically return to their saved rectangle when leaving the obstructed pane.\n- Coordinate Shelf placement on the bottom bar with the Button Manager (`BM-41`) so `Shelf (N)` does not break the left-side anchor invariants (`☰` far left, Braille maps rightmost in the left group).\n- Note: implement new pin/shelf state logic in Rust (`crates/backmux-app` / `include/backmux/app.h`) rather than growing `src/console/mux.c` (currently 597/600 lines).",
+      "related": null,
+      "revision": 0,
+      "seq": 112,
+      "state": "Todo",
+      "time_ms": 1797797109820
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 38,
+      "note": "Verified source locations:\n- `src/console/mux_map_panel.c:377-416` (`mux_windows_panel_mouse`): right-click (`(b & 3) == 2`, lines 380-385) only calls `mux_pane_menu_open(m, p, row, col)` when `pane_at(m, row, col)` returns non-NULL; right-clicking an empty slot/window does nothing, and there is no double-click detection on panes/quads.\n- `src/console/mux_pane_menu.c:21-22` (`item_name`): currently only `Zoom, Info, Edit, Save, Detach, Kill` — no create/attach action into a window's next free subquad.\n- `src/console/mux_shape.c:146-172` (`mux_free_in_pane`, `mux_new_place`) and `crates/backmux-app/src/zones.rs:51-56` (`bm_free_subquad`).\n\nMotivation:\nUsers rely heavily on the Window Panel (`PANEL_WINDOWS`, opened via the left Braille indicator) to manage panes with the mouse, including when prefix/navigation shortcuts are intercepted by host OS applications. Right now, creating/attaching panes into a specific window and jumping straight into a pane in zoom mode via mouse are missing.\n\nRequirements:\n1. **Right-click in Window Panel to create or attach panes (same subquad pattern as `prefix Enter`):**\n   - Right-clicking an empty subquad/window (and/or choosing New/Attach from the Window Panel context menu on a window with free subquads) opens actions for:\n     - **New terminal**: spawns a shell placed in the next free subquad of the clicked window.\n     - **Attach...**: opens the attach picker / Record Manager targeted so the selected process attaches into the next free subquad of the clicked window.\n   - Reuse the single `prefix Enter` placement helper (`mux_free_in_pane` / `bm_free_subquad`) so keyboard and Window Panel right-click are 100% consistent.\n   - **Verification note on subquad order:** `bm_free_subquad` (`crates/backmux-app/src/zones.rs:52`) currently uses `[0, 3, 1, 2]` (`A -> D -> B -> C`), while the user referenced `prefix Enter` as `A -> C -> B -> D`. Reuse the single helper and confirm with the user whether to keep `A -> D -> B -> C` or align `bm_free_subquad` + comments to `A -> C -> B -> D` in both keyboard and mouse paths.\n2. **Double-click any pane in Window Panel for viewport-preserving zoom:**\n   - Double-clicking a pane/cell in `PANEL_WINDOWS` jumps straight into that pane in full-screen zoom **without moving or mutating the user's configured viewport `(m->vx, m->vy, m->vw_want, m->vh_want)`** (depends on / shares the non-destructive zoom mechanism in `BM-39`).\n   - Unzooming returns cleanly to the exact previous viewport and split dimensions.\n3. **Architecture note:** `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling). Put reusable placement/selection state in Rust (`crates/backmux-app` / `include/backmux/app.h`) or dedicated C panel files rather than growing `mux.c`.\n\nAcceptance criteria:\n- Right-clicking an empty slot or window with free subquads in `PANEL_WINDOWS` offers New terminal and Attach... and places the resulting pane into the exact subquad chosen by `bm_free_subquad`.\n- Right-clicking an existing pane keeps its existing menu (`Zoom, Info, Edit, Save, Detach, Kill`) and handles full vs partially occupied windows cleanly.\n- Double-clicking a pane inside or outside the current viewport zooms that pane full-screen without changing `(m->vx, m->vy, m->vw_want, m->vh_want)` or non-zoomed pane dimensions; unzooming restores the exact prior view.\n- Covered by automated compositor/mouse tests and verified in an isolated terminal session.",
+      "related": null,
+      "revision": 0,
+      "seq": 113,
+      "state": "Todo",
+      "time_ms": 1797797109829
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 38,
+      "note": "compositor, mouse, ui, windows-panel",
+      "related": null,
+      "revision": 0,
+      "seq": 114,
+      "state": "Todo",
+      "time_ms": 1797797109854
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 39,
+      "note": "Verified source locations (root cause):\n- `src/console/mux_pane_menu.c:96-99` (`MENU_ZOOM`): calls `mux_set_focus(m, p)` before `mux_command(m, 'z')`. When `p` is outside the current viewport, `mux_set_focus` (`src/console/mux_layout.c:190-209`) calls `mux_view_to(...)`, overwriting `m->vx, m->vy` and reshaping panes across the stolen viewport.\n- `src/console/mux_layout.c:101-107` (`mux_relayout`) and `src/console/mux_zoom_panel.c:16-22` (`mux_zoom_toggle`): currently require the zoomed pane `zp` to be inside `m->cell[]` of `(m->vx, m->vy)` (`m->active->visible`).\n- `src/console/mux_view.c:53-76` (`mux_fit_zoom_on_resize`): also mutates `m->vx, m->vy` while zoomed.\n- `src/console/mux_bar.c:10-18, 255-269`: `struct bar_item` already supports `group = 1` (middle, centered between left `group = 0` and right `group = 2`), currently only used by `first_run_hint`.\n\nMotivation:\nToday, zooming a pane steals/moves the configured viewport to that window in the Window Panel and reshapes pane dimensions — very disruptive when jumping briefly to another terminal. Users also need a fast one-click way to reach frequently visited full-screen panes without reopening the Window Panel.\n\nRequirements:\n1. **Non-destructive, viewport-preserving zoom/peek:**\n   - Decouple the zoomed/peeked pane target (e.g., `zoom_pane` ID/handle, preferably Rust-owned state via `include/backmux/app.h`) from the configured viewport origin and size `(m->vx, m->vy, m->vw_want, m->vh_want)`.\n   - Zooming ANY pane (via `prefix z`, Window Panel double-click, Window Panel `Zoom` menu item, or clicking a centered bar terminal button) renders and focuses that pane full-screen (`m->arows x m->tcols`) while keeping the underlying configured viewport, window split orientations, divider ratios, and non-zoomed pane dimensions completely untouched.\n   - Unzooming restores the exact prior view (viewport coordinates, pane sizes, and previously focused pane when returning from an off-viewport peek).\n   - Handle pane detach/exit cleanly while zoomed (exit zoom back to the preserved viewport).\n   - Ensure `mux_fit_zoom_on_resize` does not corrupt the saved viewport coordinates.\n2. **Centered \"Add to bar\" quick-peek terminal buttons:**\n   - Add an **`\"Add to bar\"`** / **`\"Remove from bar\"`** option on terminal panes (Window Panel right-click menu in `src/console/mux_pane_menu.c`, plus command/menu access).\n   - Render added terminal pane buttons **centered** on the bottom bar (`group = 1` in `src/console/mux_bar.c`).\n   - Clicking a centered terminal bar button brings that pane straight into full-screen peek/zoom (highlighting its bar button); clicking the active terminal bar button again returns to the exact previous view.\n   - Clicking a *different* centered terminal bar button switches directly to that pane while preserving the original underlying view to return to when toggled off.\n   - Clean up the bar entry automatically if the pane is closed/detached (or clearly handle reconnection if persisted).\n3. **Architecture note:** `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling). Put zoom/peek & pinned-bar-terminal state in Rust (`crates/backmux-app` / `include/backmux/app.h`).\n\nAcceptance criteria:\n- Zooming an in-viewport or off-viewport pane never modifies `(m->vx, m->vy, m->vw_want, m->vh_want)`, split orientations, or underlying pane sizes; unzooming restores the exact previous view and focus.\n- `\"Add to bar\"` adds a centered button in `group = 1` of the bottom bar; clicking toggles full-screen peek of that pane and clicking again restores the exact prior view.\n- Switching between two bar terminal buttons preserves the original non-peek view.\n- Covered by unit/compositor tests and verified visually in an isolated session (including narrow terminal widths).",
+      "related": null,
+      "revision": 0,
+      "seq": 115,
+      "state": "Todo",
+      "time_ms": 1797797109872
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 39,
+      "note": "bar, compositor, ui, zoom",
+      "related": null,
+      "revision": 0,
+      "seq": 116,
+      "state": "Todo",
+      "time_ms": 1797797109887
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 40,
+      "note": "Verified source locations:\n- `src/console/mux_bar.c:53-70`: `BA_CHAT` currently formats `m->me` (`\" %s \"` / `\" %s ●%d \"`, brief `\" %.8s \"` / `\" %.8s ●%d \"`) as the button label on the bottom bar instead of `\" Chat \"`.\n\nMotivation:\nDisplaying the user's handle (`m->me`) on the bottom bar makes the button look like a single agent/participant chat rather than Backmux's multi-participant Chat window, and it creates conceptual collisions once real named terminal panes can be added to the bar (`\"Add to bar\"`, `BM-39`).\n\nRequirements:\n- Label `BA_CHAT` clearly as `\" Chat \"` (with unread badge `\" Chat ●%d \"` / brief `\" C●%d \"` or `\" C \"` when shortened).\n- Move chat handle display and rename editing (`PROMPT_CHAT` / `m->me`) into the Chat window header and/or the `' ☰ '` Menu (`BM-41`) instead of disguising the bottom-bar Chat button as a name.\n- Keep `BA_CHAT` click/toggle and unread-highlight behavior intact.\n\nAcceptance criteria:\n- The bottom-bar Chat button reads `Chat` (or `Chat ●N` with unread messages, `C` / `C●N` in brief form) regardless of `m->me`.\n- Renaming the user's chat handle still works cleanly inside Chat / Menu without mutating the Chat bar button label.\n- Tests and help/docs referencing the Chat bar button stay synchronized.",
+      "related": null,
+      "revision": 0,
+      "seq": 117,
+      "state": "Todo",
+      "time_ms": 1797797109899
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 40,
+      "note": "bar, chat, compositor, ui",
+      "related": null,
+      "revision": 0,
+      "seq": 118,
+      "state": "Todo",
+      "time_ms": 1797797109911
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 41,
+      "note": "Verified source locations:\n- `src/console/mux_bar.c:38-199`:\n  - Lines 42-43: `BA_SIZE` (`mux_zoom_size_label`, e.g. `\" 2x2 \"`) at far left — superseded by the Window Panel and viewport grip system.\n  - Lines 53-70: `BA_CHAT`, lines 71-86: `BA_CHANGES` (`\" Agents \"`), lines 87-102: `BA_TODO` (`\" Todo \"`), lines 103-106: `BA_INFO`, lines 116-128: the two 3x3 Braille indicators `BA_WINMAP` and `BA_ZONEMAP`, lines 142-144: `BA_EFFECTS` (`\" Effects \"`), lines 166-199: `BA_RECORDS`, `BA_MOVE`, `BA_LOCK`, `BA_SLIDE`, `BA_EQUAL`, `BA_HELP`, CPU/MEM, clock.\n  - Lines 10-18, 255-269: `struct bar_item` already defines `group = 0` (left), `1` (middle/centered), `2` (right).\n\nMotivation / product positioning:\nBackmux is first and foremost a background process manager and terminal multiplexer — valuable to developers, server admins, and environments where AI is disabled or prohibited. Hardcoding agent orchestration buttons (`Todo`, `Agents`) and Easter-egg features (`Effects`) onto the default bottom bar clutters the bar and overshadows the core mux. Users need a clean mux-first default bar anchored by a `' ☰ '` Menu button and a customizable Button Manager.\n\nRequirements:\n1. **Replace `2x2` (`BA_SIZE`) with `' ☰ '` (`BA_MENU`)** at the far left of the bottom bar:\n   - Clicking `' ☰ '` (or pressing its shortcut) opens a unified Backmux Menu providing clean access to: `Chat`, `Todo`, `Buttons` (Button Manager), `Vault`, `Server` (Web / Remote / ACME), `Agents`, `Records` (Record Manager), `View / Zoom`, `Effects` (discoverable in the menu rather than occupying a permanent bar button), `Help`, etc.\n2. **Non-optional core bar anchors:**\n   - `' ☰ '` (Menu, always far left).\n   - The **two 3x3 Braille indicators** (`BA_WINMAP` for Window Panel and `BA_ZONEMAP` for Terminal Zones).\n3. **Clean mux-first default bar:**\n   - Out of the box, keep the bottom bar minimal and pure-mux (no AI/agent buttons or `Effects` button cluttering the default bar): `' ☰ '` and the two Braille indicators on the left, centered `\"Add to bar\"` terminals (`BM-39`) when added by the user, and essential minimal status/controls on the right.\n4. **Button Manager & deterministic bar layout rules:**\n   - Allow users to choose which optional buttons/indicators appear on the bottom bar (`Chat`, `Todo`, `Agents`, `Records`, `[tty]/[scroll]/[ended]` counters, `Info`, `Move`, `Lock`, `Slide`, `=`, `Help`, `CPU/MEM`, `Clock`, `Effects`, `Vault`, `Server`, etc.) and assign each to **Left** (`group = 0`) or **Right** (`group = 2`).\n   - **Left-side invariant:** `' ☰ '` is always leftmost; user-added Left buttons sit between `' ☰ '` and the Braille maps; **the two Braille indicators (`BA_WINMAP` + `BA_ZONEMAP`) ALWAYS remain rightmost within the Left set.**\n   - **Deterministic stacking rule (\"order added; hide and re-add stacks inward\"):** Items render in the order added. Hiding an item and re-adding it places it **inward** toward the center of the bar (on the Left side: inner/right end of optional Left items, immediately left of the Braille pair; on the Right side: inner/left end of Right items, closest to center).\n   - **Center group (`group = 1`):** Reserved for terminal panes added via **`\"Add to bar\"`** (`BM-39`), centered between Left and Right groups.\n   - Persist Button Manager configuration in user config across restarts.\n   - Handle dynamic `Shelf (N)` (`BM-35`) cleanly without breaking the Left-side Braille anchor invariant.\n5. **Architecture note (`AGENTS.md`):**\n   - Implement Button Manager state, ordering/inward-stacking rules, and config persistence in Rust (`crates/backmux-app` / `crates/backmux`), exposed over `include/backmux/app.h` to a thin rendering/click adapter in `src/console/mux_bar.c`.\n   - `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling) — do not grow `mux.c`.\n\nAcceptance criteria:\n- `2x2` (`BA_SIZE`) is replaced by non-optional `' ☰ '` opening the unified Menu (including `Chat`, `Todo`, `Buttons`, `Vault`, `Server`, `Agents`, `Records`, `Effects`, `View / Zoom`, `Help`).\n- Default bar contains no `Effects`, `Todo`, or `Agents` buttons out of the box (clean pure-mux default for no-AI / sysadmin use).\n- `' ☰ '` and both Braille indicators (`BA_WINMAP`, `BA_ZONEMAP`) cannot be hidden; Left-side Braille pair always stays rightmost in the Left group.\n- Rust unit tests cover Left/Right assignment, order-added persistence, and hide + re-add stacking inward on both sides.\n- Compositor rendering tests verify narrow-terminal shortening/dropping never hides `' ☰ '` or breaks layout invariants, and centered `\"Add to bar\"` terminals remain in `group = 1`.\n- Help pages (`docs/help.md`, `src/cli/help/...`) and `docs/glossary.md` stay synchronized.",
+      "related": null,
+      "revision": 0,
+      "seq": 119,
+      "state": "Todo",
+      "time_ms": 1797797109933
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 41,
+      "note": "bar, compositor, ui, ux",
+      "related": null,
+      "revision": 0,
+      "seq": 120,
+      "state": "Todo",
+      "time_ms": 1797797109952
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 38,
+      "note": "",
+      "related": 39,
+      "revision": 0,
+      "seq": 121,
+      "state": "Todo",
+      "time_ms": 1797797109962
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 39,
+      "note": "",
+      "related": 41,
+      "revision": 0,
+      "seq": 122,
+      "state": "Todo",
+      "time_ms": 1797797109973
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 40,
+      "note": "",
+      "related": 41,
+      "revision": 0,
+      "seq": 123,
+      "state": "Todo",
+      "time_ms": 1797797109986
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 35,
+      "note": "",
+      "related": 41,
+      "revision": 0,
+      "seq": 124,
+      "state": "Todo",
+      "time_ms": 1797797109996
     }
   ],
   "format": "backmux.tickets.v1",
@@ -1795,7 +1946,7 @@
       "state": "Todo",
       "ticket": true,
       "title": "Add bottom-bar Shelf and active-pane obstruction dodging for all floating windows",
-      "updated_ms": 1797792740456
+      "updated_ms": 1797797109996
     },
     {
       "assignee": null,
@@ -1832,12 +1983,108 @@
       "ticket": true,
       "title": "Replace inverted solid-background color fills on remote @machine and pane header badges (mux_links.c:258, mux_draw.c:177-191)",
       "updated_ms": 1797792740487
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified source locations:\n- `src/console/mux_map_panel.c:377-416` (`mux_windows_panel_mouse`): right-click (`(b & 3) == 2`, lines 380-385) only calls `mux_pane_menu_open(m, p, row, col)` when `pane_at(m, row, col)` returns non-NULL; right-clicking an empty slot/window does nothing, and there is no double-click detection on panes/quads.\n- `src/console/mux_pane_menu.c:21-22` (`item_name`): currently only `Zoom, Info, Edit, Save, Detach, Kill` — no create/attach action into a window's next free subquad.\n- `src/console/mux_shape.c:146-172` (`mux_free_in_pane`, `mux_new_place`) and `crates/backmux-app/src/zones.rs:51-56` (`bm_free_subquad`).\n\nMotivation:\nUsers rely heavily on the Window Panel (`PANEL_WINDOWS`, opened via the left Braille indicator) to manage panes with the mouse, including when prefix/navigation shortcuts are intercepted by host OS applications. Right now, creating/attaching panes into a specific window and jumping straight into a pane in zoom mode via mouse are missing.\n\nRequirements:\n1. **Right-click in Window Panel to create or attach panes (same subquad pattern as `prefix Enter`):**\n   - Right-clicking an empty subquad/window (and/or choosing New/Attach from the Window Panel context menu on a window with free subquads) opens actions for:\n     - **New terminal**: spawns a shell placed in the next free subquad of the clicked window.\n     - **Attach...**: opens the attach picker / Record Manager targeted so the selected process attaches into the next free subquad of the clicked window.\n   - Reuse the single `prefix Enter` placement helper (`mux_free_in_pane` / `bm_free_subquad`) so keyboard and Window Panel right-click are 100% consistent.\n   - **Verification note on subquad order:** `bm_free_subquad` (`crates/backmux-app/src/zones.rs:52`) currently uses `[0, 3, 1, 2]` (`A -> D -> B -> C`), while the user referenced `prefix Enter` as `A -> C -> B -> D`. Reuse the single helper and confirm with the user whether to keep `A -> D -> B -> C` or align `bm_free_subquad` + comments to `A -> C -> B -> D` in both keyboard and mouse paths.\n2. **Double-click any pane in Window Panel for viewport-preserving zoom:**\n   - Double-clicking a pane/cell in `PANEL_WINDOWS` jumps straight into that pane in full-screen zoom **without moving or mutating the user's configured viewport `(m->vx, m->vy, m->vw_want, m->vh_want)`** (depends on / shares the non-destructive zoom mechanism in `BM-39`).\n   - Unzooming returns cleanly to the exact previous viewport and split dimensions.\n3. **Architecture note:** `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling). Put reusable placement/selection state in Rust (`crates/backmux-app` / `include/backmux/app.h`) or dedicated C panel files rather than growing `mux.c`.\n\nAcceptance criteria:\n- Right-clicking an empty slot or window with free subquads in `PANEL_WINDOWS` offers New terminal and Attach... and places the resulting pane into the exact subquad chosen by `bm_free_subquad`.\n- Right-clicking an existing pane keeps its existing menu (`Zoom, Info, Edit, Save, Detach, Kill`) and handles full vs partially occupied windows cleanly.\n- Double-clicking a pane inside or outside the current viewport zooms that pane full-screen without changing `(m->vx, m->vy, m->vw_want, m->vh_want)` or non-zoomed pane dimensions; unzooming restores the exact prior view.\n- Covered by automated compositor/mouse tests and verified in an isolated terminal session.",
+      "duplicate_of": null,
+      "id": 38,
+      "labels": [
+        "compositor",
+        "mouse",
+        "ui",
+        "windows-panel"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Add Window Panel right-click pane create/attach (prefix-Enter subquad order) and double-click viewport-preserving zoom",
+      "updated_ms": 1797797109962
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified source locations (root cause):\n- `src/console/mux_pane_menu.c:96-99` (`MENU_ZOOM`): calls `mux_set_focus(m, p)` before `mux_command(m, 'z')`. When `p` is outside the current viewport, `mux_set_focus` (`src/console/mux_layout.c:190-209`) calls `mux_view_to(...)`, overwriting `m->vx, m->vy` and reshaping panes across the stolen viewport.\n- `src/console/mux_layout.c:101-107` (`mux_relayout`) and `src/console/mux_zoom_panel.c:16-22` (`mux_zoom_toggle`): currently require the zoomed pane `zp` to be inside `m->cell[]` of `(m->vx, m->vy)` (`m->active->visible`).\n- `src/console/mux_view.c:53-76` (`mux_fit_zoom_on_resize`): also mutates `m->vx, m->vy` while zoomed.\n- `src/console/mux_bar.c:10-18, 255-269`: `struct bar_item` already supports `group = 1` (middle, centered between left `group = 0` and right `group = 2`), currently only used by `first_run_hint`.\n\nMotivation:\nToday, zooming a pane steals/moves the configured viewport to that window in the Window Panel and reshapes pane dimensions — very disruptive when jumping briefly to another terminal. Users also need a fast one-click way to reach frequently visited full-screen panes without reopening the Window Panel.\n\nRequirements:\n1. **Non-destructive, viewport-preserving zoom/peek:**\n   - Decouple the zoomed/peeked pane target (e.g., `zoom_pane` ID/handle, preferably Rust-owned state via `include/backmux/app.h`) from the configured viewport origin and size `(m->vx, m->vy, m->vw_want, m->vh_want)`.\n   - Zooming ANY pane (via `prefix z`, Window Panel double-click, Window Panel `Zoom` menu item, or clicking a centered bar terminal button) renders and focuses that pane full-screen (`m->arows x m->tcols`) while keeping the underlying configured viewport, window split orientations, divider ratios, and non-zoomed pane dimensions completely untouched.\n   - Unzooming restores the exact prior view (viewport coordinates, pane sizes, and previously focused pane when returning from an off-viewport peek).\n   - Handle pane detach/exit cleanly while zoomed (exit zoom back to the preserved viewport).\n   - Ensure `mux_fit_zoom_on_resize` does not corrupt the saved viewport coordinates.\n2. **Centered \"Add to bar\" quick-peek terminal buttons:**\n   - Add an **`\"Add to bar\"`** / **`\"Remove from bar\"`** option on terminal panes (Window Panel right-click menu in `src/console/mux_pane_menu.c`, plus command/menu access).\n   - Render added terminal pane buttons **centered** on the bottom bar (`group = 1` in `src/console/mux_bar.c`).\n   - Clicking a centered terminal bar button brings that pane straight into full-screen peek/zoom (highlighting its bar button); clicking the active terminal bar button again returns to the exact previous view.\n   - Clicking a *different* centered terminal bar button switches directly to that pane while preserving the original underlying view to return to when toggled off.\n   - Clean up the bar entry automatically if the pane is closed/detached (or clearly handle reconnection if persisted).\n3. **Architecture note:** `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling). Put zoom/peek & pinned-bar-terminal state in Rust (`crates/backmux-app` / `include/backmux/app.h`).\n\nAcceptance criteria:\n- Zooming an in-viewport or off-viewport pane never modifies `(m->vx, m->vy, m->vw_want, m->vh_want)`, split orientations, or underlying pane sizes; unzooming restores the exact previous view and focus.\n- `\"Add to bar\"` adds a centered button in `group = 1` of the bottom bar; clicking toggles full-screen peek of that pane and clicking again restores the exact prior view.\n- Switching between two bar terminal buttons preserves the original non-peek view.\n- Covered by unit/compositor tests and verified visually in an isolated session (including narrow terminal widths).",
+      "duplicate_of": null,
+      "id": 39,
+      "labels": [
+        "bar",
+        "compositor",
+        "ui",
+        "zoom"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Make pane zoom non-destructive to viewport geometry and add centered \"Add to bar\" quick-peek terminal buttons",
+      "updated_ms": 1797797109973
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified source locations:\n- `src/console/mux_bar.c:53-70`: `BA_CHAT` currently formats `m->me` (`\" %s \"` / `\" %s ●%d \"`, brief `\" %.8s \"` / `\" %.8s ●%d \"`) as the button label on the bottom bar instead of `\" Chat \"`.\n\nMotivation:\nDisplaying the user's handle (`m->me`) on the bottom bar makes the button look like a single agent/participant chat rather than Backmux's multi-participant Chat window, and it creates conceptual collisions once real named terminal panes can be added to the bar (`\"Add to bar\"`, `BM-39`).\n\nRequirements:\n- Label `BA_CHAT` clearly as `\" Chat \"` (with unread badge `\" Chat ●%d \"` / brief `\" C●%d \"` or `\" C \"` when shortened).\n- Move chat handle display and rename editing (`PROMPT_CHAT` / `m->me`) into the Chat window header and/or the `' ☰ '` Menu (`BM-41`) instead of disguising the bottom-bar Chat button as a name.\n- Keep `BA_CHAT` click/toggle and unread-highlight behavior intact.\n\nAcceptance criteria:\n- The bottom-bar Chat button reads `Chat` (or `Chat ●N` with unread messages, `C` / `C●N` in brief form) regardless of `m->me`.\n- Renaming the user's chat handle still works cleanly inside Chat / Menu without mutating the Chat bar button label.\n- Tests and help/docs referencing the Chat bar button stay synchronized.",
+      "duplicate_of": null,
+      "id": 40,
+      "labels": [
+        "bar",
+        "chat",
+        "compositor",
+        "ui"
+      ],
+      "priority": "normal",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Label bottom-bar Chat button \"Chat\" instead of user/agent handle (mux_bar.c:53-70)",
+      "updated_ms": 1797797109986
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified source locations:\n- `src/console/mux_bar.c:38-199`:\n  - Lines 42-43: `BA_SIZE` (`mux_zoom_size_label`, e.g. `\" 2x2 \"`) at far left — superseded by the Window Panel and viewport grip system.\n  - Lines 53-70: `BA_CHAT`, lines 71-86: `BA_CHANGES` (`\" Agents \"`), lines 87-102: `BA_TODO` (`\" Todo \"`), lines 103-106: `BA_INFO`, lines 116-128: the two 3x3 Braille indicators `BA_WINMAP` and `BA_ZONEMAP`, lines 142-144: `BA_EFFECTS` (`\" Effects \"`), lines 166-199: `BA_RECORDS`, `BA_MOVE`, `BA_LOCK`, `BA_SLIDE`, `BA_EQUAL`, `BA_HELP`, CPU/MEM, clock.\n  - Lines 10-18, 255-269: `struct bar_item` already defines `group = 0` (left), `1` (middle/centered), `2` (right).\n\nMotivation / product positioning:\nBackmux is first and foremost a background process manager and terminal multiplexer — valuable to developers, server admins, and environments where AI is disabled or prohibited. Hardcoding agent orchestration buttons (`Todo`, `Agents`) and Easter-egg features (`Effects`) onto the default bottom bar clutters the bar and overshadows the core mux. Users need a clean mux-first default bar anchored by a `' ☰ '` Menu button and a customizable Button Manager.\n\nRequirements:\n1. **Replace `2x2` (`BA_SIZE`) with `' ☰ '` (`BA_MENU`)** at the far left of the bottom bar:\n   - Clicking `' ☰ '` (or pressing its shortcut) opens a unified Backmux Menu providing clean access to: `Chat`, `Todo`, `Buttons` (Button Manager), `Vault`, `Server` (Web / Remote / ACME), `Agents`, `Records` (Record Manager), `View / Zoom`, `Effects` (discoverable in the menu rather than occupying a permanent bar button), `Help`, etc.\n2. **Non-optional core bar anchors:**\n   - `' ☰ '` (Menu, always far left).\n   - The **two 3x3 Braille indicators** (`BA_WINMAP` for Window Panel and `BA_ZONEMAP` for Terminal Zones).\n3. **Clean mux-first default bar:**\n   - Out of the box, keep the bottom bar minimal and pure-mux (no AI/agent buttons or `Effects` button cluttering the default bar): `' ☰ '` and the two Braille indicators on the left, centered `\"Add to bar\"` terminals (`BM-39`) when added by the user, and essential minimal status/controls on the right.\n4. **Button Manager & deterministic bar layout rules:**\n   - Allow users to choose which optional buttons/indicators appear on the bottom bar (`Chat`, `Todo`, `Agents`, `Records`, `[tty]/[scroll]/[ended]` counters, `Info`, `Move`, `Lock`, `Slide`, `=`, `Help`, `CPU/MEM`, `Clock`, `Effects`, `Vault`, `Server`, etc.) and assign each to **Left** (`group = 0`) or **Right** (`group = 2`).\n   - **Left-side invariant:** `' ☰ '` is always leftmost; user-added Left buttons sit between `' ☰ '` and the Braille maps; **the two Braille indicators (`BA_WINMAP` + `BA_ZONEMAP`) ALWAYS remain rightmost within the Left set.**\n   - **Deterministic stacking rule (\"order added; hide and re-add stacks inward\"):** Items render in the order added. Hiding an item and re-adding it places it **inward** toward the center of the bar (on the Left side: inner/right end of optional Left items, immediately left of the Braille pair; on the Right side: inner/left end of Right items, closest to center).\n   - **Center group (`group = 1`):** Reserved for terminal panes added via **`\"Add to bar\"`** (`BM-39`), centered between Left and Right groups.\n   - Persist Button Manager configuration in user config across restarts.\n   - Handle dynamic `Shelf (N)` (`BM-35`) cleanly without breaking the Left-side Braille anchor invariant.\n5. **Architecture note (`AGENTS.md`):**\n   - Implement Button Manager state, ordering/inward-stacking rules, and config persistence in Rust (`crates/backmux-app` / `crates/backmux`), exposed over `include/backmux/app.h` to a thin rendering/click adapter in `src/console/mux_bar.c`.\n   - `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling) — do not grow `mux.c`.\n\nAcceptance criteria:\n- `2x2` (`BA_SIZE`) is replaced by non-optional `' ☰ '` opening the unified Menu (including `Chat`, `Todo`, `Buttons`, `Vault`, `Server`, `Agents`, `Records`, `Effects`, `View / Zoom`, `Help`).\n- Default bar contains no `Effects`, `Todo`, or `Agents` buttons out of the box (clean pure-mux default for no-AI / sysadmin use).\n- `' ☰ '` and both Braille indicators (`BA_WINMAP`, `BA_ZONEMAP`) cannot be hidden; Left-side Braille pair always stays rightmost in the Left group.\n- Rust unit tests cover Left/Right assignment, order-added persistence, and hide + re-add stacking inward on both sides.\n- Compositor rendering tests verify narrow-terminal shortening/dropping never hides `' ☰ '` or breaks layout invariants, and centered `\"Add to bar\"` terminals remain in `group = 1`.\n- Help pages (`docs/help.md`, `src/cli/help/...`) and `docs/glossary.md` stay synchronized.",
+      "duplicate_of": null,
+      "id": 41,
+      "labels": [
+        "bar",
+        "compositor",
+        "ui",
+        "ux"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Replace 2x2 bar button with ' ☰ ' menu and add mux-first clean default bar with Button Manager",
+      "updated_ms": 1797797109952
     }
   ],
   "relations": [
     [
       17,
       30
+    ],
+    [
+      35,
+      41
+    ],
+    [
+      38,
+      39
+    ],
+    [
+      39,
+      41
+    ],
+    [
+      40,
+      41
     ]
   ]
 }
