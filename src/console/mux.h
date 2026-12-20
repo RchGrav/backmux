@@ -574,6 +574,7 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n);
 bool mux_todo_open(const struct mux *m);
 void mux_todo_hide(struct mux *m);
 void mux_todo_toggle(struct mux *m);
+void mux_todo_open_review(struct mux *m);
 void mux_todo_key(struct mux *m, const unsigned char *k, size_t n);
 bool mux_todo_mouse(struct mux *m, int b, int row, int col, bool release);
 void mux_todo_draw(struct mux *m, struct comp_want *want);

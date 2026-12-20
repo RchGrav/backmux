@@ -152,7 +152,62 @@ impl TodoPanel {
             }
             b"n" => self.trigger_action("new"),
             b"m" => self.trigger_action("mark_seen"),
-            b"p" => self.trigger_action("preview"),
+            b"p" => {
+                if self.detail_tab == DetailSubTab::Activity {
+                    let latest = self
+                        .selected_id
+                        .and_then(|id| self.runs_cache.get(&id))
+                        .and_then(|rs| rs.last())
+                        .cloned();
+                    if let Some(r) = latest {
+                        self.open_replay_at(
+                            None,
+                            r["run"].as_i64(),
+                            r["finished_ms"].as_i64().or_else(|| r["started_ms"].as_i64()),
+                        )
+                    } else {
+                        self.open_replay_at(None, None, None)
+                    }
+                } else {
+                    self.trigger_action("preview")
+                }
+            }
+            b"P" => {
+                let latest = self
+                    .selected_id
+                    .and_then(|id| self.runs_cache.get(&id))
+                    .and_then(|rs| rs.last())
+                    .cloned();
+                if let Some(r) = latest {
+                    self.open_replay_at(
+                        None,
+                        r["run"].as_i64(),
+                        r["finished_ms"].as_i64().or_else(|| r["started_ms"].as_i64()),
+                    )
+                } else {
+                    self.open_replay_at(None, None, None)
+                }
+            }
+            b"i" => {
+                if self
+                    .selected_id
+                    .is_some_and(|id| self.selected_state(id) == "proposed")
+                {
+                    self.trigger_action("needs-info")
+                } else {
+                    TodoAction::None
+                }
+            }
+            b"R" => {
+                if self
+                    .selected_id
+                    .is_some_and(|id| self.selected_state(id) == "proposed")
+                {
+                    self.trigger_action("reject")
+                } else {
+                    TodoAction::None
+                }
+            }
             b"r" => {
                 self.refresh();
                 TodoAction::Redraw

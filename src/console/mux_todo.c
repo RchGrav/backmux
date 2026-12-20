@@ -114,6 +114,27 @@ void mux_todo_toggle(struct mux *m) {
     focus_todo(m, true);
 }
 
+void mux_todo_open_review(struct mux *m) {
+    if (!m || !m->todo) return;
+    char cwd[BACKMUX_PATH_MAX] = "";
+    mux_active_cwd(m, cwd, sizeof(cwd));
+    const char *broker = (m->active && m->active->broker[0]) ? m->active->broker : NULL;
+    m->fl = FL_NONE;
+    m->help = false;
+    bm_todo_open_review(m->todo, cwd[0] ? cwd : NULL, broker);
+    int w = 78, h = 20;
+    desired_todo_size(m, &w, &h);
+    int x = (m->tcols - w) / 2;
+    int y = (m->arows - h) / 2;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    m->todo_win.min_w = 44;
+    m->todo_win.min_h = 11;
+    float_open(&m->todo_win, x, y, w, h);
+    float_fit(&m->todo_win, w, h, m->arows, m->tcols);
+    focus_todo(m, true);
+}
+
 static void apply_todo_geom(struct mux *m, const struct bm_todo_outcome *out) {
     struct float_win *f = &m->todo_win;
     if (out->geom_op == BM_TODO_GEOM_EXPAND_TOGGLE) {

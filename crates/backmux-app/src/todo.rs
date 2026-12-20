@@ -19,6 +19,7 @@ const BM_TODO_GEOM_NUDGE: c_int = 3;
 #[repr(C)]
 pub struct BmTodoBar {
     pub attention_count: usize,
+    pub proposal_count: usize,
     pub active_count: usize,
     pub supervisor_active: bool,
     pub open: bool,
@@ -210,6 +211,7 @@ pub unsafe extern "C" fn bm_todo_bar(todo: *const BmTodo) -> BmTodoBar {
     if todo.is_null() {
         return BmTodoBar {
             attention_count: 0,
+            proposal_count: 0,
             active_count: 0,
             supervisor_active: false,
             open: false,
@@ -218,10 +220,31 @@ pub unsafe extern "C" fn bm_todo_bar(todo: *const BmTodo) -> BmTodoBar {
     let s = (*todo).panel.bar_summary();
     BmTodoBar {
         attention_count: s.attention_count,
+        proposal_count: s.proposal_count,
         active_count: s.active_count,
         supervisor_active: s.supervisor_active,
         open: s.open,
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_todo_take_notice(
+    todo: *mut BmTodo,
+    out: *mut c_char,
+    cap: usize,
+) -> usize {
+    if todo.is_null() || out.is_null() || cap == 0 {
+        return 0;
+    }
+    let Some(msg) = (*todo).panel.take_notice() else {
+        return 0;
+    };
+    let clean = msg.replace('\0', " ");
+    let bytes = clean.as_bytes();
+    let n = bytes.len().min(cap - 1);
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), out as *mut u8, n);
+    *out.add(n) = 0;
+    n
 }
 
 #[no_mangle]
@@ -260,6 +283,20 @@ pub unsafe extern "C" fn bm_todo_toggle(
     let cwd = opt_path(active_cwd);
     let broker = opt_str(active_broker);
     (*todo).panel.toggle(cwd.as_deref(), broker);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bm_todo_open_review(
+    todo: *mut BmTodo,
+    active_cwd: *const c_char,
+    active_broker: *const c_char,
+) {
+    if todo.is_null() {
+        return;
+    }
+    let cwd = opt_path(active_cwd);
+    let broker = opt_str(active_broker);
+    (*todo).panel.open_review(cwd.as_deref(), broker);
 }
 
 #[no_mangle]

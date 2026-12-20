@@ -3,6 +3,7 @@ mod actions;
 mod data;
 mod input;
 mod pointer;
+mod proposals;
 mod render;
 
 use crate::api::{self, CallerScope};
@@ -97,6 +98,7 @@ pub enum EditorMode {
 #[derive(Clone, Debug, Default)]
 pub struct TodoBarSummary {
     pub attention_count: usize,
+    pub proposal_count: usize,
     pub active_count: usize,
     pub supervisor_active: bool,
     pub open: bool,
@@ -116,6 +118,11 @@ pub enum HitTarget {
     DetailTab(DetailSubTab),
     Issue(i64),
     Action(&'static str),
+    ReplayAt {
+        event_seq: Option<i64>,
+        run: Option<i64>,
+        time_ms: Option<i64>,
+    },
     Back,
 }
 
@@ -149,6 +156,7 @@ pub struct TodoPanel {
     pub(super) store_dir: PathBuf,
     pub(super) project_root: PathBuf,
     pub(super) project_name: String,
+    pub(super) project_scope: String,
     pub(super) integration_branch: String,
     pub(super) host: Option<api::Host>,
     pub(super) db_watch: Option<DirWatcher>,
@@ -187,6 +195,7 @@ pub struct TodoPanel {
     pub(super) message: Option<(String, bool)>, // (text, is_error)
     pub(super) pasting: bool,
     pub(super) pending_updates: usize,
+    pub(in crate::todo_panel) proposals: proposals::ProposalNotifier,
     pub(super) last_hits: Vec<TodoSpan>,
     pub(super) last_cols: usize,
     pub(super) last_rows: usize,
@@ -207,10 +216,15 @@ impl TodoPanel {
             .unwrap_or("project")
             .to_string();
 
+        let project_scope = Project::resolve(&project_root)
+            .map(|p| p.scope)
+            .unwrap_or_else(|| project_root.display().to_string());
+
         let mut panel = Self {
             store_dir,
             project_root,
             project_name,
+            project_scope,
             integration_branch,
             host: None,
             db_watch: None,
@@ -249,6 +263,7 @@ impl TodoPanel {
             message: None,
             pasting: false,
             pending_updates: 0,
+            proposals: proposals::ProposalNotifier::new(),
             last_hits: Vec::new(),
             last_cols: 80,
             last_rows: 22,
@@ -369,13 +384,42 @@ impl TodoPanel {
 
     pub fn bar_summary(&self) -> TodoBarSummary {
         let attention_count = self.review_items().len();
+        let proposal_count = self.proposals.count();
         let active_count = self.status["running"].as_array().map_or(0, Vec::len);
         let supervisor_active = self.status["supervisor"]["active"] == true;
         TodoBarSummary {
             attention_count,
+            proposal_count,
             active_count,
             supervisor_active,
             open: self.open,
+        }
+    }
+
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.proposals.take_notice()
+    }
+
+    pub fn open_review(&mut self, active_cwd: Option<&Path>, active_broker: Option<&str>) {
+        if !self.open {
+            self.toggle(active_cwd, active_broker);
+        } else {
+            self.refresh();
+        }
+        self.tab = ViewTab::Review;
+        self.list_sel = 0;
+        self.list_scroll = 0;
+        self.detail_scroll = 0;
+        self.narrow_detail = false;
+        self.focus = FocusPane::List;
+        let first_prop = self
+            .review_items()
+            .into_iter()
+            .find(|i| i["state"].as_str() == Some("proposed"))
+            .and_then(|i| i["id"].as_i64());
+        if let Some(id) = first_prop {
+            self.selected_id = Some(id);
+            self.load_detail(id);
         }
     }
 

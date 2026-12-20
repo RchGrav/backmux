@@ -75,6 +75,11 @@ impl TodoPanel {
                 self.focus = FocusPane::List;
                 TodoAction::Redraw
             }
+            Some(HitTarget::ReplayAt {
+                event_seq,
+                run,
+                time_ms,
+            }) => self.open_replay_at(event_seq, run, time_ms),
             Some(HitTarget::Action(act)) => self.trigger_action(act),
             None => TodoAction::None,
         }

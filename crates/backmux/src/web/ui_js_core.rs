@@ -5,6 +5,7 @@ pub(super) const JS_CORE: &str = r##"(() => {
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "local";
 const BASELINE_KEY = "backmux_todo_baseline_ms";
 const VIEW_KEY = "backmux_todo_saved_views";
+const SEEN_PROPOSALS_KEY = "backmux_seen_proposals_v1";
 
 const state = {
   authenticated: false,
@@ -98,11 +99,15 @@ function renderDiff(raw) {
   return `<pre class="diff-block">${lines.join("\n")}</pre>`;
 }
 
-function toast(msg, isErr) {
+function toast(msg, isErr, onClick) {
   const root = document.getElementById("toast-root");
   const el = document.createElement("div");
   el.className = `toast ${isErr ? "inline-err" : ""}`;
   el.textContent = msg;
+  if (typeof onClick === "function") {
+    el.style.cursor = "pointer";
+    el.onclick = () => { el.remove(); onClick(); };
+  }
   root.appendChild(el);
   setTimeout(() => el.remove(), 4200);
 }
@@ -208,13 +213,56 @@ function updateChrome() {
     supEl.textContent = "○ Supervisor inactive";
   }
   const revCount = reviewItems().length;
+  const props = proposalItems();
   const liveCount = ((state.status && state.status.running) || []).length;
   const rBadge = document.getElementById("nav-review-count");
   const lBadge = document.getElementById("nav-live-count");
+  const pBadge = document.getElementById("proposal-badge");
   rBadge.textContent = String(revCount);
   rBadge.classList.toggle("hidden", revCount === 0);
   lBadge.textContent = String(liveCount);
   lBadge.classList.toggle("hidden", liveCount === 0);
+  if (pBadge) {
+    pBadge.textContent = `Proposals: ${props.length}`;
+    pBadge.classList.toggle("hidden", props.length === 0);
+    pBadge.onclick = () => openProposalReview(props[0]);
+  }
+  notifyProposalsOnce(props);
+}
+
+function proposalItems() {
+  const list = (state.status && state.status.issues) || [];
+  return list.filter((i) => i.state === "proposed");
+}
+
+function openProposalReview(item) {
+  state.view = "review";
+  document.querySelectorAll(".nav-item").forEach((x) => {
+    x.classList.toggle("active", x.getAttribute("data-view") === "review");
+  });
+  if (item && item.id) selectIssue(item.id, "overview");
+  else if (typeof window.renderAll === "function") window.renderAll();
+}
+
+function notifyProposalsOnce(props) {
+  if (!props.length) return;
+  const scope = state.storeScope || state.project || "default";
+  let seen = {};
+  try { seen = JSON.parse(sessionStorage.getItem(SEEN_PROPOSALS_KEY) || "{}"); } catch (_) {}
+  const fresh = [];
+  for (const p of props) {
+    const key = `${scope}:${p.id}:${p.revision || 0}`;
+    if (!seen[key]) {
+      seen[key] = true;
+      fresh.push(p);
+    }
+  }
+  if (!fresh.length) return;
+  try { sessionStorage.setItem(SEEN_PROPOSALS_KEY, JSON.stringify(seen)); } catch (_) {}
+  const msg = fresh.length === 1
+    ? `Proposal ready: BM-${fresh[0].id} (rev ${fresh[0].revision || 0}) — click to review`
+    : `${fresh.length} proposals ready for review — click to open Review`;
+  toast(msg, false, () => openProposalReview(fresh[0]));
 }
 
 function reviewItems() {
@@ -316,7 +364,7 @@ async function selectIssue(id, tab) {
 window.BM = {
   state, TZ, BASELINE_KEY, VIEW_KEY, esc, safeUrl, fmtTime, fmtElapsed, fmtStateBadge,
   renderDiff, toast, canWrite, readonlyHint, apiAction, refreshData, updateNewUpdatesBar,
-  reviewItems, selectIssue, setConn, showApp, showAuthGate,
+  reviewItems, proposalItems, selectIssue, setConn, showApp, showAuthGate,
 };
 })();
 "##;

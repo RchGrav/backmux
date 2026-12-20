@@ -94,6 +94,12 @@ static void draw_bar(struct mux *m, bool try_drain) {
             strcpy(b->full, " Todo ");
             strcpy(b->brief, " T ");
         }
+        if (tb.proposal_count > 0 && !bm_bar_btn_visible(m->bar, BM_BTN_TODO)) {
+            ITEM(-1, 0, 10, &ST_BTN_UNREAD, BA_TODO, 1);
+            b->brief_rank = 8;
+            snprintf(b->full, sizeof(b->full), " Proposals \xe2\x97\x8f%zu ", tb.proposal_count);
+            snprintf(b->brief, sizeof(b->brief), " P\xe2\x97\x8f%zu ", tb.proposal_count);
+        }
     }
     ITEM(BM_BTN_INFO, 0, 9, g_info ? &ST_BTN_INFO : &ST_BTN_OFF, BA_INFO, 0);
     b->brief_rank = 7;
@@ -180,7 +186,7 @@ static void draw_bar(struct mux *m, bool try_drain) {
     int cap_mode = m->comp_cap ? bm_comp_capture_mode(m->comp_cap) : 0;
     if (cap_mode > 0) {
         ITEM(-1, 2, 11, &ST_BTN_ON, BA_RECORDS, 0);
-        b->brief_rank = 8;
+        b->brief_rank = 7;
         if (cap_mode == 2) {
             strcpy(b->full, " \xe2\x97\x8f" " Cap Full ");
             strcpy(b->brief, " \xe2\x97\x8f" "Full ");
@@ -342,7 +348,8 @@ void mux_bar_click(struct mux *m, enum bar_act act, int payload) {
         mux_agents_toggle(m);
         return;
     case BA_TODO:
-        mux_todo_toggle(m);
+        if (payload == 1) mux_todo_open_review(m);
+        else mux_todo_toggle(m);
         return;
     case BA_STOP_VIEW: (void)mux_command(m, 'V'); return;
     case BA_INFO: (void)mux_command(m, 'i'); return;

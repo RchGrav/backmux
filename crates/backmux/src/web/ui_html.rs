@@ -28,6 +28,7 @@ pub(super) const INDEX_HTML: &str = r##"<!doctype html>
       <span class="brand">Backmux</span>
       <span id="project-badge" class="mono project-badge">loading…</span>
       <span id="supervisor-badge" class="status-pill muted">Checking…</span>
+      <button id="proposal-badge" type="button" class="status-pill pill-warn hidden" title="Review proposals awaiting approval"></button>
     </div>
     <div class="topbar-right">
       <span id="conn-badge" class="status-pill" aria-live="polite">○ Connecting</span>

@@ -269,6 +269,56 @@ impl TodoPanel {
         TodoAction::Redraw
     }
 
+    pub(super) fn open_replay_at(
+        &mut self,
+        event_seq: Option<i64>,
+        run: Option<i64>,
+        time_ms: Option<i64>,
+    ) -> TodoAction {
+        let Some(id) = self.selected_id else {
+            return TodoAction::None;
+        };
+        let mut args = json!({ "id": id, "format": "text", "cols": 80, "rows": 24 });
+        if let Some(seq) = event_seq {
+            args["event_seq"] = json!(seq);
+        }
+        if let Some(r) = run {
+            args["run"] = json!(r);
+        }
+        if let Some(ms) = time_ms {
+            args["time_ms"] = json!(ms);
+        }
+        match self.call_api("todo.replay", args, false) {
+            Ok(d) if d["available"] == true => {
+                let hdr = format!(
+                    "target {} run {} · event {}ms · frame {}ms (elapsed {}ms{})",
+                    d["target"].as_str().unwrap_or("?"),
+                    d["run"].as_u64().unwrap_or(0),
+                    d["event_time_ms"].as_i64().unwrap_or(0),
+                    d["frame_time_ms"].as_i64().unwrap_or(0),
+                    d["elapsed_ms"].as_u64().unwrap_or(0),
+                    if d["clamped"] == true { ", clamped" } else { "" },
+                );
+                let body = d["text"].as_str().unwrap_or("");
+                self.replay_text = format!("{hdr}\n{body}");
+                self.detail_tab = super::DetailSubTab::Replay;
+                self.detail_scroll = 0;
+                self.message = Some((format!("Opened recording for BM-{id}."), false));
+            }
+            Ok(d) => {
+                let reason = d["reason"]
+                    .as_str()
+                    .unwrap_or("Recording unavailable for this event.");
+                self.replay_text = reason.to_string();
+                self.detail_tab = super::DetailSubTab::Replay;
+                self.detail_scroll = 0;
+                self.message = Some((reason.to_string(), true));
+            }
+            Err(e) => self.message = Some((e, true)),
+        }
+        TodoAction::Redraw
+    }
+
     pub(super) fn trigger_action(&mut self, action: &str) -> TodoAction {
         match action {
             "new" => {

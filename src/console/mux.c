@@ -209,6 +209,10 @@ int bm_console_open(struct bm_console **out, struct bm_windows *windows, size_t 
     char init_cwd[BACKMUX_PATH_MAX] = "";
     if (first && first->pid > 0) (void)backmux_proc_cwd(first->pid, init_cwd, sizeof(init_cwd));
     m->todo = bm_todo_open(store->base, init_cwd[0] ? init_cwd : NULL);
+    if (m->todo) {
+        char note[192];
+        if (bm_todo_take_notice(m->todo, note, sizeof(note)) > 0) mux_notice(m, "%s", note);
+    }
     m->comp_cap = bm_comp_capture_open(store->base, backmux_console_home(), m->trows, m->tcols);
     (void)mux_add_pane(m, first);
     mux_pane_identify(m, first);
@@ -440,7 +444,11 @@ int bm_console_dispatch(struct bm_console *console, struct bm_wait *wait, struct
         bool hit = false;
         for (int ti = 0; ti < console->todo_count; ti++)
             if (pfds[console->todo_start + ti].revents & (POLLIN | POLLERR | POLLHUP)) hit = true;
-        if (hit && bm_todo_on_ready(m->todo, m->now)) m->dirty = true;
+        if (hit && bm_todo_on_ready(m->todo, m->now)) {
+            char note[192];
+            if (bm_todo_take_notice(m->todo, note, sizeof(note)) > 0) mux_notice(m, "%s", note);
+            m->dirty = true;
+        }
     }
     mux_play_tick(m);
     mux_link_wait_tick(m);

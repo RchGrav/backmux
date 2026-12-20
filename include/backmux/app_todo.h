@@ -12,6 +12,7 @@ struct bm_todo;
 
 struct bm_todo_bar {
     size_t attention_count;
+    size_t proposal_count;
     size_t active_count;
     bool supervisor_active;
     bool open;
@@ -65,11 +66,13 @@ size_t bm_todo_poll_fds(const struct bm_todo *todo, struct pollfd *fds, size_t c
 bool bm_todo_on_ready(struct bm_todo *todo, int64_t now_ms);
 int64_t bm_todo_due_ms(const struct bm_todo *todo);
 struct bm_todo_bar bm_todo_bar(const struct bm_todo *todo);
+size_t bm_todo_take_notice(struct bm_todo *todo, char *out, size_t cap);
 bool bm_todo_is_compact(const struct bm_todo *todo);
 bool bm_todo_is_expanded(const struct bm_todo *todo);
 void bm_todo_set_compact(struct bm_todo *todo, bool compact);
 void bm_todo_set_expanded(struct bm_todo *todo, bool expanded);
 void bm_todo_toggle(struct bm_todo *todo, const char *active_cwd, const char *active_broker);
+void bm_todo_open_review(struct bm_todo *todo, const char *active_cwd, const char *active_broker);
 void bm_todo_hide(struct bm_todo *todo);
 struct bm_todo_outcome bm_todo_key(struct bm_todo *todo, const unsigned char *key, size_t len,
                                    int body_rows, int body_cols, const char *home);

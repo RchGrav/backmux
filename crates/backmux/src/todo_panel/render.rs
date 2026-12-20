@@ -194,8 +194,8 @@ impl TodoPanel {
             "  /             Search issues (or search recording in Replay tab)",
             "  n             New issue (checks duplicates as you type)",
             "  a             Approve proposal (rev-checked) or Approve merge",
-            "  c             Request changes / Rework (opens feedback editor)",
-            "  p / m         Preview worker prompt / Mark Today baseline seen",
+            "  c / i / R     Request changes / Ask question / Reject proposal",
+            "  p / P         Preview prompt (or Replay @ time in Activity)",
             "  Ctrl-E        Expand / restore floating window",
             "  Ctrl-P        Compact pinned-run mode while typing in a pane",
             "  Alt-Arrows    Move window · Alt-Shift-Arrows resize window",
@@ -331,6 +331,8 @@ impl TodoPanel {
                 if state == "proposed" {
                     out.push(("[a] Approve work".into(), ROLE_ADDED, Some(HitTarget::Action("approve"))));
                     out.push(("[c] Request changes".into(), ROLE_WARN, Some(HitTarget::Action("revise"))));
+                    out.push(("[i] Ask a question".into(), ROLE_KEY, Some(HitTarget::Action("needs-info"))));
+                    out.push(("[R] Reject".into(), ROLE_REMOVED, Some(HitTarget::Action("reject"))));
                 } else if state == "Human Review" {
                     out.push(("[a] Approve merge (Merging)".into(), ROLE_ADDED, Some(HitTarget::Action("approve_merge"))));
                     out.push(("[c] Request rework".into(), ROLE_REMOVED, Some(HitTarget::Action("rework"))));
@@ -356,10 +358,40 @@ impl TodoPanel {
                         r["worker_host"].as_str().unwrap_or("local")
                     );
                     out.push((msg, ROLE_HUNK, None));
+                    out.push((
+                        "  [Replay @ time]".into(),
+                        ROLE_KEY,
+                        Some(HitTarget::ReplayAt {
+                            event_seq: None,
+                            run: r["run"].as_i64(),
+                            time_ms: r["finished_ms"].as_i64().or_else(|| r["started_ms"].as_i64()),
+                        }),
+                    ));
                     if let Some(fm) = r["final_message"].as_str().or_else(|| r["reason"].as_str()) {
                         for line in wrap_text(fm, width).into_iter().take(4) {
                             out.push((line, ROLE_NORMAL, None));
                         }
+                    }
+                }
+                if let Some(evs) = show.and_then(|s| s["events"].as_array()) {
+                    for e in evs.iter().rev().take(12) {
+                        let seq = e["seq"].as_i64();
+                        let tms = e["time_ms"].as_i64();
+                        let line = format!(
+                            "#{} {} {}",
+                            seq.unwrap_or(0),
+                            e["action"].as_str().unwrap_or(""),
+                            e["state"].as_str().unwrap_or("")
+                        );
+                        out.push((
+                            format!("{line} [Replay @ time]"),
+                            ROLE_DIM,
+                            Some(HitTarget::ReplayAt {
+                                event_seq: seq,
+                                run: None,
+                                time_ms: tms,
+                            }),
+                        ));
                     }
                 }
             }

@@ -34,6 +34,11 @@ impl TodoPanel {
         if let Ok(ls) = self.call_api("todo.list", args, false) {
             self.issues = ls["issues"].as_array().cloned().unwrap_or_default();
         }
+        let prop_src = self.status["issues"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(self.issues.as_slice());
+        self.proposals.sync(&self.project_scope, prop_src);
         self.pending_updates = 0;
 
         let visible = self.current_list();
