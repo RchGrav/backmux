@@ -1,9 +1,13 @@
 # Backmux Todo
 
-Todo runs the [OpenAI Symphony workflow](../WORKFLOW.md) with Backmux as the
-issue tracker and ACP as the agent transport. The agent updates the ticket,
-keeps one editable workpad, publishes a PR, checks feedback and waits for
-human review. A human moves the ticket to `Merging` to start the land loop.
+Backmux Todo tracks project issues and supervises agents through the
+Agent Client Protocol (ACP). Run `backmux todo` to see open work,
+pending decisions and supervisor status.
+
+The [bundled workflow](../WORKFLOW.md) directs each agent to update one
+workpad, publish a pull request (PR) and address feedback.
+A human moves the ticket to `Merging` to approve the merge.
+See the [review and execution handoff](todo-handoff.md) for a complete walkthrough.
 
 **Use a trusted repository and workflow.** The supervisor runs configured
 hooks and ACP commands, including changes loaded while it runs. Agents can
@@ -43,10 +47,16 @@ backmux api agent.harnesses
 ```
 
 Substitute your issue number. `Backlog` keeps this example out of dispatch.
-New tickets default to `Todo`. The local `backmux issue` workflow retains its
-separate investigation and proposal states in the same project database.
-To enroll an existing manual issue or an issue from an older Todo build,
-move it to a Symphony state locally. Existing reports remain in the journal.
+New tickets default to `Todo`. A reviewer can file a confirmed defect directly.
+
+For proposals, `backmux issue approve <id> <revision>` makes the approved
+issue eligible under the same routing rules as a new ticket. Starting the
+supervisor also picks up previously approved issues. The supervisor enrolls
+the issue when it claims the work. The worker receives the original report,
+investigation, current proposal and any previous report for that revision.
+A pending proposal alone cannot trigger dispatch.
+
+The next example queues the Backlog ticket and starts the supervisor.
 
 ```sh
 backmux todo state 1 Todo
@@ -133,11 +143,11 @@ Start the supervisor directly with `backmux todo run`.
 
 ## Workflow and scheduler
 
-Backmux adapts [OpenAI Symphony](../third_party/symphony/README.md) under
-Apache-2.0. The full upstream prompt is in
-[elixir/WORKFLOW.md](../third_party/symphony/elixir/WORKFLOW.md). The generated
-file substitutes the tracker, skill paths and ACP launch bindings. Backmux
-creates a ticket directory. The supplied hook shallow-clones the project origin
+Backmux Todo reads issue state from the local project journal. The supervisor
+prepares a directory for each ticket and launches ACP agents. See
+[workflow sources and attribution](../third_party/symphony/README.md).
+
+The supplied creation hook shallow-clones the project origin
 (or the local project when it has no origin) and initializes its submodules.
 The supplied `acp.codex_config` sets GPT-5.5, xhigh effort, inherited environment,
 approval policy `never`, workspace-write and network access through the Codex ACP
@@ -157,7 +167,7 @@ changes. Invalid settings set `supervisor.workflow_error`. The supervisor keeps 
 the last valid settings for active work and new claims.
 
 - Backmux reconciles on journal changes, workflow edits and worker exits.
-  It accepts Symphony's `polling.interval_ms` for compatibility. No timer scans
+  It accepts `polling.interval_ms` for compatibility. No timer scans
   the local queue. The workflow allows ten agents and twenty turns per session. `agent.max_concurrent_agents_by_state` limits each current state
   independently. `tracker.required_labels` requires every listed label.
   Comparisons ignore case and surrounding whitespace.
@@ -203,7 +213,7 @@ the last valid settings for active work and new claims.
 
 ### SSH workers
 
-Omit `worker` to run locally. To use Symphony's SSH extension, add the
+Omit `worker` to run locally. To run agents over SSH, add the
 following to the workflow front matter.
 
 ```yaml
@@ -271,7 +281,7 @@ before comparing timestamps. A supervisor event can occur between frames.
 
 ### Updating the bundled skills
 
-The binary embeds the original seven Symphony skill documents and
+The binary embeds the original seven source skill documents and
 [the Monty mapping](../scripts/symphony_skills.py). It calls `script.run` with no
 application grants. The host validates the plan and writes only inside the checkout,
 before ACP session initialization. The default locations are

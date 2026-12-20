@@ -23,6 +23,7 @@ New to Backmux? [Install it](install.md), then run the
 | Search a recording or region | `backmux help manager` | [Recording search](search/README.md) |
 | Search project conversations and recordings | `backmux api help '{"method":"history.search"}'` | [Project history and scripting design](scripting.md) |
 | Record issues and review proposed work | `backmux issue list --state proposed` | [Project issues](issues.md) |
+| Track issues and supervise ACP agents | `backmux help todo` | [Backmux Todo](todo.md) |
 | Run a program on another machine | `backmux help remote` | [Remote machines](remote.md) |
 
 ## Look up a command

@@ -9,6 +9,7 @@ their exact spelling. Source references identify where to verify each concept.
 | Term | Meaning and usage | Implementation evidence |
 | --- | --- | --- |
 | **Backmux** | Product name in prose. Use `backmux` for the executable. | `crates/backmux-app/src/lib.rs`, `src/cli/main.c`, `Makefile` |
+| **Backmux Todo** | Backmux’s issue tracker and agent supervisor. Use `backmux todo` for the command and `Todo` for the ticket state. | `crates/backmux/src/api/tasks/issues/todo/`, [Backmux Todo](todo.md) |
 | **program** | Executable and arguments selected for a launch. | `src/term/spawn.c`, `src/runtime/start.c` |
 | **managed process** / **process** | Durable identity tracked by Backmux. It can exist before execution starts and after execution ends. Use **process** for an executing program and **process record** for its stored data. | `src/runtime/start.c`, `src/runtime/signal.c`, `include/backmux/types.h` |
 | **process group** | Operating-system group identified by a PGID; the target of group signaling. | `src/runtime/signal.c`, `src/term/spawn.c` |

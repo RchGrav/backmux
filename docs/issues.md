@@ -55,7 +55,15 @@ shell under the same account can act as the user.
 | `wont-fix 1 "Reason"` | Close without claiming a fix. |
 | `duplicate 1 2` | Close issue 1 as a duplicate of issue 2. |
 
-## Verify the result
+A running [Backmux Todo](todo.md) supervisor can claim an approved issue
+immediately. It also checks for approved work at startup. Run `backmux todo`
+to see whether a supervisor is active. After it claims an issue, use
+`backmux todo show <id>` to follow the ticket and `backmux todo runs <id>`
+to see attempts.
+
+## Verify the result manually
+
+Use this path when the supervisor has not claimed the issue.
 
 ```sh
 backmux issue start 1
@@ -98,9 +106,10 @@ does not copy or expose its issues.
 
 Backmux sends the project rule through ACP system prompts where supported.
 For other adapters it includes the rule in the first prompt to the agent.
-It asks agents to record all work and findings, investigate, propose, wait
-for review, verify and record the result. This instruction cannot prevent
-an independent tool from editing files.
+Reviewers search first and use `todo.create` for confirmed defects. They
+include evidence and verification steps in `note`. Use `Backlog` to record
+work for later. Use the proposal path for decisions that require user input.
+See [the review handoff](todo-handoff.md).
 
 Use `issue.create`, `issue.list`, `issue.show` and `issue.update` through
 `backmux_call`. For example, to record an observation on issue 1, submit
