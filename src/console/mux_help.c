@@ -161,7 +161,7 @@ void mux_draw_help(struct mux *m) {
         if (left.key_width > left.width / 2) left.key_width = left.width / 2;
     }
     int x = (m->tcols - w) / 2, y = (m->arows - h) / 2, top = y + 1 + pad, last = y + h - 2 - pad;
-    mux_draw_frame(m, y, x, h, w, title, "Press a shortcut   ? or Esc closes");
+    mux_draw_frame(m, y, x, h, w, title, "Press a shortcut   ?, Esc or click closes");
     draw_help_lines(m, l, split, top, x + 2, left.width, left.key_width, last);
     if (split < n) draw_help_lines(m, l + split, n - split, top, x + left.width + 4, right.width, right.key_width, last);
 }
