@@ -1570,6 +1570,50 @@
       "seq": 139,
       "state": "Cancelled",
       "time_ms": 1797797726334
+    },
+    {
+      "action": "create",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 47,
+      "note": "Verified root cause (observed live across WSL <-> Mac Studio link, 2026-12-20):\n1. **Primary bug — `mux_links.c` drops `l->agent` from linked machine listings:**\n   - `src/runtime/linked_list.c:56-72` already serializes the `AGENT` harness ID in `<store>/links/NAME.list` (`\"p ID KIND SAVED NAME AGENT COMMAND\"`).\n   - `src/console/link_lists.c:44-50` already parses `row.agent`.\n   - `struct mux_link_row` (`src/console/mux_links.h:9-14`) has **no `agent` field**.\n   - `as_row()` (`src/console/mux_links.c:29-39`) discards `l->agent`.\n   - `mux_links_open()` (`src/console/mux_links.c:178-184`) never sets `p->agent`, and live linked panes never refresh `p->agent` / `p->program` when `NAME.list` updates.\n   - Consequence: `mux_pane_harness(p)` (`src/console/mux.h:81-82`) returns `\"\"` for every linked remote pane, so `logo_panes()` (`src/console/mux_draw.c:428`) skips rendering the centered Antigravity/Claude/Codex/Gemini watermark logo (`bm_watermarks_draw` at `src/console/mux_draw.c:469`), and pane headers, Window Panel, Terminal Zones, and Chat agent styling (`mux_draw.c:107, 177`, `mux_map_panel.c:65, 148, 250`, `mux_zone_panel.c:70, 75`, `mux_layout.c:168`) all lose the remote pane's harness identity.\n2. **Secondary gap — agents launched interactively inside a shell (`zsh`/`bash` -> `agy`):**\n   - `src/console/mux_pane.c:292, 310-311` updates `p->program` via `foreground_program(r.pid, ...)` when an agent runs inside a shell, but leaves `p->agent` empty because `backmux_agent_of_record(&r, ...)` only inspects the static launch `r.recipe.argv`.\n   - `src/runtime/linked_list.c:66` likewise only calls `backmux_agent_of_record(r, ...)` and emits `\"-\"`.\n\nExpected behavior:\n- Preserve `agent` across `struct mux_link_row` -> `as_row()` -> `mux_links_open()` (`p->agent`) and refresh live linked panes' `p->agent` / `p->program` when `NAME.list` updates.\n- Resolve foreground agent child processes (via `backmux_agent_in_foreground` / `foreground_program` mapped to canonical harness ID) for both direct and shell-launched agents locally and in `linked_list.c`.\n- Remote panes running Antigravity (`agy`) or other supported harnesses render their centered watermark logo, harness badge, and Window Panel / Terminal Zones harness color identically to local panes.\n- Note: `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling) — keep changes in `mux_links.{h,c}`, `linked_list.c`, `mux_pane.c`, or Rust helpers.\n\nAcceptance criteria:\n- Unit/integration test covers `linked_list.c` -> `link_lists.c` -> `mux_links.c` preserving `agent` (e.g. `agy`, `claude`, `codex`) onto `p->agent` and triggering `logo_panes()` inclusion.\n- Test covers shell-launched foreground agent detection (`zsh -> agy`) populating `p->agent` locally and in `NAME.list`.\n- Live verification across linked machines shows the Antigravity watermark logo and harness badge on the remote pane.",
+      "related": null,
+      "revision": 0,
+      "seq": 140,
+      "state": "Todo",
+      "time_ms": 1797797995336
+    },
+    {
+      "action": "labels",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 47,
+      "note": "compositor, links, remote, watermark",
+      "related": null,
+      "revision": 0,
+      "seq": 141,
+      "state": "Todo",
+      "time_ms": 1797797995347
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 47,
+      "note": "",
+      "related": 3,
+      "revision": 0,
+      "seq": 142,
+      "state": "Todo",
+      "time_ms": 1797797995381
+    },
+    {
+      "action": "related",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 47,
+      "note": "",
+      "related": 37,
+      "revision": 0,
+      "seq": 143,
+      "state": "Todo",
+      "time_ms": 1797797995409
     }
   ],
   "format": "backmux.tickets.v1",
@@ -2334,9 +2378,33 @@
       "ticket": true,
       "title": "Clean up todo.list 26 overlapping mixed-case states and document safe peer-agent .backmux/tickets.json sync",
       "updated_ms": 1797797679052
+    },
+    {
+      "assignee": null,
+      "attachments": [],
+      "blocked_by": [],
+      "description": "Verified root cause (observed live across WSL <-> Mac Studio link, 2026-12-20):\n1. **Primary bug — `mux_links.c` drops `l->agent` from linked machine listings:**\n   - `src/runtime/linked_list.c:56-72` already serializes the `AGENT` harness ID in `<store>/links/NAME.list` (`\"p ID KIND SAVED NAME AGENT COMMAND\"`).\n   - `src/console/link_lists.c:44-50` already parses `row.agent`.\n   - `struct mux_link_row` (`src/console/mux_links.h:9-14`) has **no `agent` field**.\n   - `as_row()` (`src/console/mux_links.c:29-39`) discards `l->agent`.\n   - `mux_links_open()` (`src/console/mux_links.c:178-184`) never sets `p->agent`, and live linked panes never refresh `p->agent` / `p->program` when `NAME.list` updates.\n   - Consequence: `mux_pane_harness(p)` (`src/console/mux.h:81-82`) returns `\"\"` for every linked remote pane, so `logo_panes()` (`src/console/mux_draw.c:428`) skips rendering the centered Antigravity/Claude/Codex/Gemini watermark logo (`bm_watermarks_draw` at `src/console/mux_draw.c:469`), and pane headers, Window Panel, Terminal Zones, and Chat agent styling (`mux_draw.c:107, 177`, `mux_map_panel.c:65, 148, 250`, `mux_zone_panel.c:70, 75`, `mux_layout.c:168`) all lose the remote pane's harness identity.\n2. **Secondary gap — agents launched interactively inside a shell (`zsh`/`bash` -> `agy`):**\n   - `src/console/mux_pane.c:292, 310-311` updates `p->program` via `foreground_program(r.pid, ...)` when an agent runs inside a shell, but leaves `p->agent` empty because `backmux_agent_of_record(&r, ...)` only inspects the static launch `r.recipe.argv`.\n   - `src/runtime/linked_list.c:66` likewise only calls `backmux_agent_of_record(r, ...)` and emits `\"-\"`.\n\nExpected behavior:\n- Preserve `agent` across `struct mux_link_row` -> `as_row()` -> `mux_links_open()` (`p->agent`) and refresh live linked panes' `p->agent` / `p->program` when `NAME.list` updates.\n- Resolve foreground agent child processes (via `backmux_agent_in_foreground` / `foreground_program` mapped to canonical harness ID) for both direct and shell-launched agents locally and in `linked_list.c`.\n- Remote panes running Antigravity (`agy`) or other supported harnesses render their centered watermark logo, harness badge, and Window Panel / Terminal Zones harness color identically to local panes.\n- Note: `src/console/mux.c` is at 597/600 lines (`make lint` hard ceiling) — keep changes in `mux_links.{h,c}`, `linked_list.c`, `mux_pane.c`, or Rust helpers.\n\nAcceptance criteria:\n- Unit/integration test covers `linked_list.c` -> `link_lists.c` -> `mux_links.c` preserving `agent` (e.g. `agy`, `claude`, `codex`) onto `p->agent` and triggering `logo_panes()` inclusion.\n- Test covers shell-launched foreground agent detection (`zsh -> agy`) populating `p->agent` locally and in `NAME.list`.\n- Live verification across linked machines shows the Antigravity watermark logo and harness badge on the remote pane.",
+      "duplicate_of": null,
+      "id": 47,
+      "labels": [
+        "compositor",
+        "links",
+        "remote",
+        "watermark"
+      ],
+      "priority": "high",
+      "revision": 0,
+      "state": "Todo",
+      "ticket": true,
+      "title": "Propagate agent harness metadata to linked remote panes (and foreground shell children) so watermark logos and harness styling render",
+      "updated_ms": 1797797995409
     }
   ],
   "relations": [
+    [
+      3,
+      47
+    ],
     [
       17,
       30
@@ -2344,6 +2412,10 @@
     [
       35,
       41
+    ],
+    [
+      37,
+      47
     ],
     [
       38,
