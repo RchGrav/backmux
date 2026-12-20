@@ -15,12 +15,16 @@ static int mac_kinfo_pid(pid_t pid, struct kinfo_proc *kp) {
     return (sysctl(mib, 4, kp, &len, NULL, 0) != 0 || len == 0) ? -1 : 0;
 }
 
-/* No /proc on macOS: the observation primitives fail or report nothing —
- * never fabricate. */
 int backmux_proc_read_ids(pid_t pid, pid_t *pgid_out, pid_t *sid_out, char *state_out) {
-    (void)pid; (void)pgid_out; (void)sid_out; (void)state_out;
-    errno = ENOSYS;
-    return -1;
+    struct kinfo_proc kp;
+    if (mac_kinfo_pid(pid, &kp) != 0) return -1;
+    if (pgid_out) *pgid_out = kp.kp_eproc.e_pgid;
+    if (sid_out) { pid_t s = getsid(pid); *sid_out = s > 0 ? s : 0; }
+    if (state_out) {
+        unsigned char st = kp.kp_proc.p_stat;
+        *state_out = st == SZOMB ? 'Z' : st == SSTOP ? 'T' : st == SRUN ? 'R' : 'S';
+    }
+    return 0;
 }
 /* CPU time in clock ticks (as /proc gives it, so callers divide by
  * _SC_CLK_TCK alike) and resident memory, from proc_pid_rusage. Its times

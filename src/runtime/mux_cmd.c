@@ -30,7 +30,7 @@ void backmux_remember_agent(const struct backmux_invocation *inv, int argc, char
         return;
     }
     char home[BACKMUX_PATH_MAX] = "";
-    char list[BACKMUX_PATH_MAX] = "";
+    char list[BACKMUX_CONFIG_VALUE_MAX] = "";
     if (backmux_resolve_home(inv, home, sizeof(home)) != 0) return;
     if (backmux_settings_get(home, "agents", list, sizeof(list)) < 0) {
         backmux_sig_note(inv, "backmux: cannot read saved agents: %s\n", strerror(errno));
@@ -38,7 +38,7 @@ void backmux_remember_agent(const struct backmux_invocation *inv, int argc, char
     }
     backmux_agents_set_extra(list);
     if (backmux_agent_input_name(word)) return; /* an agent already: known by name, or listed */
-    char next[BACKMUX_PATH_MAX];
+    char next[BACKMUX_CONFIG_VALUE_MAX];
     if (backmux_checked_snprintf(next, sizeof(next), "%s%s%s", list, list[0] ? " " : "", word) ||
         backmux_settings_put(home, "agents", next) != 0) {
         backmux_sig_note(inv, "backmux: could not remember %s as an agent: %s\n", word, strerror(errno));

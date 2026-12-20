@@ -38,7 +38,7 @@ int backmux_saved_detach_size(const struct backmux_invocation *inv, int *cols, i
 
 struct config_change {
     struct bm_config_result result;
-    char value[BACKMUX_PATH_MAX], previous[ALIAS_MAX_LEN + 1];
+    char value[BACKMUX_CONFIG_VALUE_MAX], previous[ALIAS_MAX_LEN + 1];
     FILE *diagnostics;
     bm_record_admit admit;
     void *context;

@@ -83,6 +83,7 @@ _Static_assert(ID_SCAN_WIDTH == ID_HEX_LEN + 1, "ID_SCAN_WIDTH reads one more th
 #define PATH_MAX 4096
 #endif
 #define BACKMUX_PATH_MAX PATH_MAX
+#define BACKMUX_CONFIG_VALUE_MAX 4096
 #define MAX_RECORD_BYTES (1024 * 1024)
 #define MAX_LAYOUT_BYTES (40u * MAX_RECORD_BYTES)
 /* A saved screen (HSNAP3: 16 bytes a cell, and 4 for each combining

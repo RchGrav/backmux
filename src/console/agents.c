@@ -9,7 +9,7 @@
 #include "backmux/console.h"
 
 #define AGENTS_REREAD_MS 3000
-static char g_extra[BACKMUX_PATH_MAX];
+static char g_extra[BACKMUX_CONFIG_VALUE_MAX];
 static char g_home[BACKMUX_PATH_MAX]; /* whose config to read the list from again */
 static bool g_home_set;
 static int64_t g_read_at;
@@ -39,7 +39,7 @@ static void reread_extra(void) {
     int64_t now = now_ms();
     if (g_read_at && now - g_read_at < AGENTS_REREAD_MS) return;
     g_read_at = now;
-    char list[BACKMUX_PATH_MAX];
+    char list[BACKMUX_CONFIG_VALUE_MAX];
     if (backmux_settings_get(g_home, "agents", list, sizeof(list)) != 0) list[0] = '\0';
     backmux_agents_set_extra(list);
 }

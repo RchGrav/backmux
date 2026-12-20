@@ -96,7 +96,7 @@ pid_t backmux_reader_agent(const char *home, bool capture) {
     if (as && !strcmp(as, "agent")) return getppid();
     if (as && !strcmp(as, "person")) return 0;
 #endif
-    char list[BACKMUX_PATH_MAX] = "";
+    char list[BACKMUX_CONFIG_VALUE_MAX] = "";
     if (home && *home && backmux_settings_get(home, "agents", list, sizeof(list)) == 0) backmux_agents_set_extra(list);
     return agent_ancestor(capture);
 }

@@ -12,7 +12,8 @@ import time
 
 def observe(stack):
     if sys.platform == "darwin":
-        queue = stack.enter_context(select.kqueue())
+        queue = select.kqueue()
+        stack.callback(queue.close)
 
         def watch(path):
             try:

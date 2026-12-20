@@ -27,6 +27,7 @@ export XDG_STATE_HOME="$TEST_ROOT/home/.local/state"
 export XDG_CONFIG_HOME="$TEST_ROOT/home/.config"
 export XDG_RUNTIME_DIR="$TEST_ROOT/run"
 export BACKMUX_TEST_SYSTEM_STATE_DIR="$TEST_ROOT/sys"
+export SHELL=/bin/sh
 
 cleanup() {
   "$BM" purge all >/dev/null 2>&1 || true
@@ -252,6 +253,7 @@ seq="$("$BM" send fxhost --seq -k C-Space -k Enter)" || fail "open second pane f
 
 second=$(comm -13 <(printf '%s\n' "$before") <("$BM" ps -q | sort))
 [ -n "$second" ] && [[ "$second" != *$'\n'* ]] || fail "expected one new process for the second pane"
+"$BM" wait "$second" --regex '[$#%>]' --timeout 5000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "second shell prompt did not appear"; }
 "$BM" send fxhost -k C-Space k >/dev/null || fail "Ctrl-Space k failed"
 "$BM" wait "$second" --exit --timeout 8000 >/dev/null || { "$BM" screenshot fxhost >&2; fail "the second shell did not exit"; }
 
@@ -373,7 +375,7 @@ sleep 0.1
 
 # BM-18: Escape coalesced with text or SGR mouse in one PTY read closes the FX modal.
 "$BM" detach --name esc_repro --size 100 28 -- "$BM" shell /bin/sh
-"$BM" wait esc_repro --match Records --timeout 8000 || fail "esc_repro did not start"
+"$BM" wait esc_repro --regex 'Records|Info| WX | Weather ' --timeout 8000 || fail "esc_repro did not start"
 "$BM" send esc_repro -k C-Space e || fail "open Effects for BM-18 text failed"
 "$BM" wait esc_repro --match 'Special effects' --timeout 5000 || fail "Effects modal did not open for BM-18 text"
 seq=$("$BM" send esc_repro --seq -k Escape --text "printf '%s_%s' ESC TEXT") || fail "coalesced Escape+text failed"

@@ -11,6 +11,13 @@ import termios
 bm = os.path.abspath(sys.argv[1])
 
 
+def normalize_termios(attrs):
+    # Darwin can report PENDIN (0x20000000) in lflag after restoring termios.
+    out = list(attrs)
+    out[3] &= ~getattr(termios, "PENDIN", 0)
+    return out
+
+
 def check_prompt(cancel, name="mask-test", empty=False, operation="create"):
     master, slave = pty.openpty()
     before = termios.tcgetattr(slave)
@@ -30,7 +37,7 @@ def check_prompt(cancel, name="mask-test", empty=False, operation="create"):
             os.write(master, b"\r")
             expect(b"\r\nbackmux: No value entered. Nothing was saved.\r\n")
             assert process.wait(timeout=4) != 0
-            assert termios.tcgetattr(slave) == before
+            assert normalize_termios(termios.tcgetattr(slave)) == normalize_termios(before)
             return
         os.write(master, b"abc")
         expect(b"***")
@@ -46,7 +53,7 @@ def check_prompt(cancel, name="mask-test", empty=False, operation="create"):
             os.write(master, b"\r")
         expect(b"\r\n" if cancel else "\r\nSaved 14 characters · *********t-123\r\n".encode())
         assert (process.wait(timeout=4) != 0) == cancel
-        assert termios.tcgetattr(slave) == before
+        assert normalize_termios(termios.tcgetattr(slave)) == normalize_termios(before)
     finally:
         if process.poll() is None:
             process.kill()
