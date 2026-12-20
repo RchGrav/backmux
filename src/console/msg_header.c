@@ -8,6 +8,24 @@
 #include "backmux/store.h"
 #include "backmux/console_internal.h"
 
+static bool mcp_attached(const struct backmux_store *store, const char *run_id) {
+    if (!store || !store->console_dir[0] || !run_id || !*run_id) return false;
+    char path[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(path, sizeof(path), "%s/%s.mcp", store->console_dir, run_id) != 0)
+        return false;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    char buf[32];
+    ssize_t got = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (got <= 0) return false;
+    buf[got] = '\0';
+    char *end = NULL;
+    long pid = strtol(buf, &end, 10);
+    if (pid <= 0 || (end && *end != '\0' && *end != '\n' && *end != '\r')) return false;
+    return kill((pid_t)pid, 0) == 0 || errno == EPERM;
+}
+
 void backmux_msg_header(const struct backmux_store *store, const char *run_id, const char *from, char *out, size_t n) {
     if (!from) {
         snprintf(out, n, "[msg from outside backmux] ");
@@ -21,7 +39,12 @@ void backmux_msg_header(const struct backmux_store *store, const char *run_id, c
         snprintf(me, sizeof(me), "%s", r.has_name && r.name[0] ? r.name : backmux_run_id_display(r.id, display));
         backmux_free_run_record(&r);
     }
-    if (me[0])
+    bool mcp = mcp_attached(store, run_id);
+    if (mcp && me[0])
+        snprintf(out, n, "[msg from %.130s to %s; reply with the backmux_msg tool to %.130s] ", from, me, from);
+    else if (mcp)
+        snprintf(out, n, "[msg from %.130s; reply with the backmux_msg tool to %.130s] ", from, from);
+    else if (me[0])
         snprintf(out, n, "[msg from %.130s to %s; reply: backmux msg --as %s %.130s \"...\"] ", from, me, me, from);
     else
         snprintf(out, n, "[msg from %.130s; reply: backmux msg %.130s \"...\"] ", from, from);

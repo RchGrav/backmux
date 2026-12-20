@@ -253,7 +253,7 @@ pub(super) fn export(r: &Runner<'_>, j: &Journal, p: &Project, x: &Value) -> Res
         f.sync_all()?;
         Ok(())
     })();
-    if let Err(_) = write_res {
+    if write_res.is_err() {
         let _ = fs::remove_file(&tmp_path);
         return Err(invalid("Cannot write ticket snapshot file."));
     }

@@ -82,9 +82,7 @@ where
         std::env::set_current_dir(parent)?;
         let res = op(Path::new(file_name));
         let restore = std::env::set_current_dir(&prev);
-        if let Err(re) = restore {
-            return Err(re);
-        }
+        restore?;
         res
     }
 }

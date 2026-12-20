@@ -206,3 +206,113 @@ fn concurrent_actors_share_one_history_while_unrelated_folders_stay_separate() {
         json!([])
     );
 }
+
+#[test]
+fn todo_status_is_compact_excludes_rejected_and_omits_changes_on_later_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path(), dir.path(), true);
+    let r = Runner::new(&cfg, None);
+    let long_note = "Line one of a very long note that describes reproduction details and evidence in great verbosity.\n".repeat(12);
+    for i in 1..=44 {
+        let out = r
+            .todo(
+                "todo.create",
+                &json!({"title": format!("Ticket {i}"), "note": long_note}),
+            )
+            .unwrap();
+        assert_eq!(out.body["status"], "ok");
+    }
+    let rej = r
+        .issue("issue.create", &json!({"title": "Rejected proposal"}))
+        .unwrap();
+    let rej_id = rej.body["data"]["issue"]["id"].as_i64().unwrap();
+    r.issue(
+        "issue.update",
+        &json!({"id": rej_id, "action": "investigate", "note": "checked"}),
+    )
+    .unwrap();
+    r.issue(
+        "issue.update",
+        &json!({"id": rej_id, "action": "propose", "note": "plan"}),
+    )
+    .unwrap();
+    r.issue(
+        "issue.update",
+        &json!({"id": rej_id, "action": "reject", "revision": 1, "note": "deferred"}),
+    )
+    .unwrap();
+
+    let status1 = r.todo("todo.status", &json!({})).unwrap().body;
+    let encoded = serde_json::to_string(&status1).unwrap();
+    assert!(
+        encoded.len() < 9000,
+        "todo.status payload too large: {} bytes",
+        encoded.len()
+    );
+    assert_eq!(status1["data"]["counts"]["rejected"], 1);
+    assert!(status1["data"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["state"] != "rejected"));
+    assert!(status1["data"]["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| !c["note"].as_str().unwrap_or("").contains('\n')));
+
+    let status2 = r
+        .todo("todo.status", &json!({"after": 25}))
+        .unwrap()
+        .body;
+    assert_eq!(status2["data"]["after"], 25);
+    assert_eq!(status2["data"]["changes"], json!([]));
+    assert!(status2["data"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["state"] != "rejected"));
+}
+
+#[test]
+fn todo_list_matches_legacy_and_title_case_state_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path(), dir.path(), true);
+    let r = Runner::new(&cfg, None);
+    let id1 = r
+        .todo("todo.create", &json!({"title": "Cancelled spelling"}))
+        .unwrap()
+        .body["data"]["issue"]["id"]
+        .as_i64()
+        .unwrap();
+    r.todo(
+        "todo.update",
+        &json!({"id": id1, "action": "state", "state": "Canceled"}),
+    )
+    .unwrap();
+    let id2 = r
+        .todo("todo.create", &json!({"title": "Closed ticket"}))
+        .unwrap()
+        .body["data"]["issue"]["id"]
+        .as_i64()
+        .unwrap();
+    r.todo(
+        "todo.update",
+        &json!({"id": id2, "action": "state", "state": "Closed"}),
+    )
+    .unwrap();
+    let cancelled = r
+        .todo("todo.list", &json!({"state": "Cancelled"}))
+        .unwrap()
+        .body["data"]["issues"]
+        .clone();
+    assert_eq!(cancelled.as_array().unwrap().len(), 1);
+    assert_eq!(cancelled[0]["id"], id1);
+    let closed_lower = r
+        .todo("todo.list", &json!({"state": "closed"}))
+        .unwrap()
+        .body["data"]["issues"]
+        .clone();
+    assert_eq!(closed_lower.as_array().unwrap().len(), 1);
+    assert_eq!(closed_lower[0]["id"], id2);
+}

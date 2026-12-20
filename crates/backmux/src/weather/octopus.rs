@@ -66,7 +66,7 @@ impl Pool {
             let sea = self.ocean.is_some();
             // Storm visits are rare and require deeper water than Ocean.
             // Use the scene clock so spawning never changes the rain RNG.
-            if sea && self.tick % 90 != 24 || !sea && (self.tick % 911 != 0 || self.rng % 4 != 0) {
+            if sea && self.tick % 90 != 24 || !sea && (!self.tick.is_multiple_of(911) || !self.rng.is_multiple_of(4)) {
                 return;
             }
             let mut found = None;
@@ -283,7 +283,7 @@ impl Octopus {
                 },
                 0,
             ),
-            Action::Chase | Action::Follow | Action::Escape if h % 6 == 0 => {
+            Action::Chase | Action::Follow | Action::Escape if h.is_multiple_of(6) => {
                 if h == 12 {
                     (DIVE[i], 0)
                 } else {

@@ -74,7 +74,8 @@ impl Journal {
             "i.state NOT IN ('closed','duplicate','wont-fix','Closed','Duplicate','Cancelled','Canceled','Done')"
         };
         let sql=format!("SELECT {FIELDS} FROM issues i WHERE i.id>?1
-            AND (?2='all' OR (?2='open' AND {open}) OR i.state=?2)
+            AND (?2='all' OR (?2='open' AND {open}) OR lower(i.state)=lower(?2)
+                 OR (lower(?2) IN ('cancelled','canceled') AND lower(i.state) IN ('cancelled','canceled')))
             AND (?3 IS NULL OR i.priority=?3)
             AND (?4 IS NULL OR instr(lower(i.title),lower(?4))>0 OR EXISTS(
                 SELECT 1 FROM issue_events e WHERE e.issue=i.id AND instr(lower(e.note),lower(?4))>0))

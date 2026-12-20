@@ -228,7 +228,7 @@ fn fill_contour(image: &mut [u8], w: usize, h: usize, points: &[(f32, f32)]) {
     let mut spans = horizontal;
     for (y, line) in scan.iter_mut().enumerate() {
         line.sort_by(f32::total_cmp);
-        for edge in line.chunks_exact(2) {
+        for edge in line.as_chunks::<2>().0 {
             spans.push((y, edge[0].round() as usize, (edge[1] - 0.5).ceil() as usize));
         }
     }

@@ -254,24 +254,21 @@ pub(crate) fn run_with_credentials(
     };
     let mut login = None;
     let mut direct_provider = None;
-    match config.command.first().map(String::as_str) {
-        Some(super::auth::LOGIN | super::auth::KEY) => {
-            let invalid = || AcpError::Protocol("Invalid local sign-in selection.".into());
-            if config.host.is_some() || config.command.len() != 2 {
+    if let Some(super::auth::LOGIN | super::auth::KEY) = config.command.first().map(String::as_str) {
+        let invalid = || AcpError::Protocol("Invalid local sign-in selection.".into());
+        if config.host.is_some() || config.command.len() != 2 {
+            return Err(invalid());
+        }
+        let choice = &config.command[1];
+        if config.command[0] == super::auth::LOGIN {
+            if !refs.is_empty() || choice.is_empty() || choice.chars().any(char::is_control) {
                 return Err(invalid());
             }
-            let choice = &config.command[1];
-            if config.command[0] == super::auth::LOGIN {
-                if !refs.is_empty() || choice.is_empty() || choice.chars().any(char::is_control) {
-                    return Err(invalid());
-                }
-                login = Some(choice.clone());
-            } else {
-                if refs.len() != 1 { return Err(invalid()); }
-                direct_provider = Some(choice);
-            }
+            login = Some(choice.clone());
+        } else {
+            if refs.len() != 1 { return Err(invalid()); }
+            direct_provider = Some(choice);
         }
-        _ => {}
     }
     let (mut argv, mut env_pairs) = if route.is_some() || login.is_some() || direct_provider.is_some() {
         let home = crate::acp::registry::resolve_home_dir().map_err(AcpError::Protocol)?;

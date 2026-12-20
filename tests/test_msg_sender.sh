@@ -108,9 +108,30 @@ test_agy_messages() {
   as_user env BACKMUX_TEST_BIN="$BACKMUX_TEST_REAL_BIN" python3 - <"$(dirname "${BASH_SOURCE[0]}")/test_agy_messages.py"
 }
 
+test_msg_header_prefers_mcp_when_attached() {
+  local rid store dead_pid
+  "$BACKMUX_TEST_BIN" -dt --name recv_p -- sh -c 'echo ready; while IFS= read -r line; do echo "GOT $line"; done' >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" wait recv_p --match ready --timeout 5000 >/dev/null || return 1
+  "$BACKMUX_TEST_BIN" -dt --name sender_p -- /bin/sh >/dev/null || return 1
+  rid=$("$BACKMUX_TEST_BIN" inspect recv_p | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; print(d.get("id") or d.get("Id"))') || return 1
+  store="${XDG_STATE_HOME:-$HOME/.local/state}/backmux"
+  printf '%s\n' "$$" >"$store/console/$rid.mcp" || return 1
+  "$BACKMUX_TEST_BIN" send sender_p --text "'$BACKMUX_TEST_REAL_BIN' msg recv_p via_mcp" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait recv_p --regex '^GOT \[msg from sender_p to recv_p; reply with the backmux_msg tool to sender_p\] via_mcp$' --timeout 5000 >/dev/null ||
+    { echo "missing backmux_msg header with live .mcp marker" >&2; "$BACKMUX_TEST_BIN" screenshot recv_p >&2; return 1; }
+  dead_pid=$(python3 -c 'import subprocess; p=subprocess.Popen(["true"]); p.wait(); print(p.pid)') || return 1
+  printf '%s\n' "$dead_pid" >"$store/console/$rid.mcp" || return 1
+  "$BACKMUX_TEST_BIN" send sender_p --text "'$BACKMUX_TEST_REAL_BIN' msg recv_p via_cli" -k Enter || return 1
+  "$BACKMUX_TEST_BIN" wait recv_p --regex '^GOT \[msg from sender_p to recv_p; reply: backmux msg --as recv_p sender_p "\.\.\."\] via_cli$' --timeout 5000 >/dev/null ||
+    { echo "stale .mcp marker should fall back to CLI header" >&2; "$BACKMUX_TEST_BIN" screenshot recv_p >&2; return 1; }
+  rm -f "$store/console/$rid.mcp"
+  "$BACKMUX_TEST_BIN" end recv_p sender_p >/dev/null 2>&1 || true
+}
+
 register_msg_sender_tests() {
   run_test "Antigravity sends queued Backmux messages during the current turn" test_agy_messages
   run_test "Terminal delivery IDs remain unique after collisions and restarts" test_msg_terminal_delivery_ids
   run_test "msg: from a program several panes share, the sender is the one connected pane, or --as among several" test_msg_sender_shared_program
   run_test "msg: inside a pane, the pane is the sender whatever BACKMUX_ID says" test_msg_sender_inside_a_pane
+  run_test "msg: terminal pane header prefers backmux_msg when a live .mcp marker exists" test_msg_header_prefers_mcp_when_attached
 }

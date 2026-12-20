@@ -1,6 +1,7 @@
 [agent inside]
-Messages to you arrive as input; reply with the command in their header:
-backmux help reply. This page is for senders outside backmux.
+Messages to you arrive as input; reply with backmux_msg (when MCP is attached)
+or the command in the header. Remote/linked targets use NAME@MACHINE.
+See backmux help reply, backmux help msg, and backmux help remote.
 [agent outside]
 backmux help messaging is the walkthrough for people. An agent's tasks:
 backmux help reply (send), replies (get the answers).

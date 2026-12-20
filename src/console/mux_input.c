@@ -215,12 +215,21 @@ static size_t esc_len(const unsigned char *s, size_t n, bool at_end) {
             if (s[i] == 0x07 || (s[i] == '\\' && s[i - 1] == 0x1b)) return i + 1;
         return n >= 64 ? n : 0;
     }
-    if (s[1] == 0x1b && n >= 3 && (s[2] == '[' || s[2] == 'O')) { /* Esc-prefixed arrow: Alt on some terminals */
-        size_t k = esc_len(s + 1, n - 1, at_end);
-        return k ? k + 1 : 0;
+    if (s[1] == 0x1b && n >= 3 && (s[2] == '[' || s[2] == 'O')) {
+        /* Only 4-byte Esc-prefixed arrows are Alt-arrows (mux_arrow_of).
+         * Keep Escape separate from SGR mouse, focus, and paste sequences. */
+        if (n < 4) return at_end ? 1 : 0;
+        if (s[3] >= 'A' && s[3] <= 'D') return 4;
+        return 1;
     }
     if (s[1] == 0x1b) return 1; /* two Esc keys in the same terminal read */
     return 2; /* Alt and a key */
+}
+
+static bool modal_takes_plain_esc(const struct mux *m) {
+    return m->help || m->pn.choice.owner || m->prompt != PROMPT_NONE ||
+           m->fl != FL_NONE || m->pn.keys != PANEL_NONE ||
+           m->mode != MODE_NONE || m->copying.pane != NULL;
 }
 
 /* A key from the help panel follows the same path as a prefix command.
@@ -366,10 +375,12 @@ int mux_handle_input(struct mux *m, const unsigned char *buf, size_t n) {
         unsigned char b = all[i];
         if (b != 0x1b) mux_fx_skip_on_input(m);
         if (b == 0x1b) {
-            /* Esc and the next prefix can arrive in a single PTY read. */
+            /* Esc and the next prefix, text, or sequence can share one PTY read. */
             bool followed_by_prefix = !m->panel && i + 1 < total && all[i + 1] == m->prefix &&
                                       m->prefix < 0x20 && m->prefix != 0x1b;
-            size_t k = followed_by_prefix ? 1 : esc_len(all + i, total - i, true);
+            bool modal_esc_text = !m->lead && modal_takes_plain_esc(m) && i + 1 < total &&
+                                  all[i + 1] != '[' && all[i + 1] != 'O' && all[i + 1] != ']';
+            size_t k = (followed_by_prefix || modal_esc_text) ? 1 : esc_len(all + i, total - i, true);
             if (k == 0) {
                 size_t left = total - i < sizeof(m->esc) ? total - i : sizeof(m->esc);
                 memcpy(m->esc, all + i, left);

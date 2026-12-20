@@ -20,6 +20,7 @@ static bool private_mode(const char *arg, size_t len) {
 }
 
 static bool boundary(struct backmux_recorder *r, unsigned char c) {
+    if (!r) return false;
     if (r->wire.state == ESCAPE) {
         r->wire.state = c == '[' ? CSI : PLAIN;
         r->wire.len = 0;

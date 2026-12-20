@@ -1060,6 +1060,7 @@ static void deliver_msg(struct broker *b, struct pending_msg *m, const char *fro
     }
     if (b->chat || inbox) {
         if (b->chat) chat_inbound(b->chat, from ? sender_id : NULL, from, m->operator, m->text, m->len);
+        free(full);
         msg_done(m, id, inbox ? "inbox" : "delivered");
         return;
     }
@@ -1380,7 +1381,9 @@ static void broker_serve(struct broker *b) {
     /* The serve loop always ends in _exit, so no handler save/restore. */
     signal(SIGPIPE, SIG_IGN);
 
-    struct attach_client cl = {.fd = -1};
+    static struct attach_client cl;
+    memset(&cl, 0, sizeof(cl));
+    cl.fd = -1;
     b->attached = &cl;
     /* Keep control slots stable while operations are pending. */
     static struct control_client ctl[BROKER_MAX_CONTROL];

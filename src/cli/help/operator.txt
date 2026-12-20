@@ -7,10 +7,17 @@ Report back: backmux msg {parent_raw} "..."
 Last message from {last_from} at {last_at}
 Reply: backmux msg {last_from_raw} "..."
 [all]
+Commands
   backmux open -- <program>   Open a program in a visible pane
-  backmux help issue       Record work and review proposals
-  {vault_help}       Use stored credentials safely
+  backmux list                List local processes
+  backmux remote ls           List linked/configured remote machines
+  backmux api process.list '{"machine":"<name>"}'
+                              List processes on a linked machine
+Help topics (read with backmux help <topic>)
+  backmux help issue          Record work and review proposals
+  {vault_help}          Use stored credentials safely
   backmux help panes          Arrange panes
-  backmux help messaging      Reach another process
+  backmux help messaging      Reach local or <name>@<machine> targets
+  backmux help remote         Link machines and remote targets
   backmux help agents         Find an agent task
   backmux help <words>        Search command descriptions

@@ -508,7 +508,9 @@ mod tests {
         assert!(first.iter().all(|c| c.dots == 0));
         for half in [0, 60] {
             assert!(first
-                .chunks_exact(120)
+                .as_chunks::<120>()
+                .0
+                .iter()
                 .any(|row| row[half..half + 60].iter().any(|c| c.light > 20)));
         }
         scene.tick = 0;

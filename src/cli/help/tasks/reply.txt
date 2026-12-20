@@ -4,18 +4,21 @@ backmux help reply - message a person or a process{!name}
 [inside]
 Every message to this process arrives as input, after a header:
   [msg from NAME to YOU; reply: backmux msg --as YOU NAME "..."]
-Reply with that command: --as YOU says which pane you are, for a program
-that several panes share. A reply needs no acknowledgement; sending one
-starts a loop.
+When Backmux MCP is attached, prefer backmux_msg (it accepts :user, local
+names/IDs, and NAME@MACHINE for linked machines). Otherwise reply with the
+command in the header; --as YOU names your pane. A reply needs no
+acknowledgement; sending one starts a loop.
 [outside]
 Replies to your messages wait in your inbox: backmux help replies.
 [all]
 
   backmux msg :user "text"               send to the user's active chat inbox
   backmux msg NAME "text"                send to an inbox, terminal, or broker
+  backmux msg NAME@MACHINE "text"        send to a process on a linked machine
   backmux msg --to A,B "text"            send once to each named recipient
   backmux msg NAME --no-enter "text"     typed in, without Enter
   backmux msg NAME --stdin < notes.txt   the text from a file
+  MCP: backmux_msg(target, text)         accepts :user, NAME, or NAME@MACHINE
 [inside]
   backmux msg --received [ID]            what has arrived here; with an ID,
                                          that message in full
@@ -28,4 +31,4 @@ For process and broker messages, msg prints a delivery ID. Use
 backmux msg NAME --received ID to read that message. Ordinary server
 processes refuse messages.
 
-Next: backmux help look (see what they see)
+Next: backmux help msg, remote, look

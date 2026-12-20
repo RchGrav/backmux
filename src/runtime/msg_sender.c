@@ -127,7 +127,7 @@ bool backmux_managed_agent_id(char id[ID_STR_LEN]) {
     char home_buf[BACKMUX_PATH_MAX];
     const char *home = backmux_home_dir(home_buf, sizeof(home_buf));
     struct backmux_store store;
-    if (!home || backmux_init_user_store_from_home(home, &store)) return false;
+    if (!home || backmux_init_current_user_store(home, &store)) return false;
     uint64_t dev, ino;
     if (backmux_read_proc_exe(getpid(), &dev, &ino)) return false;
     struct sender_scan scan = {.agents_only = true};

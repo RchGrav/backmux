@@ -175,7 +175,7 @@ void backmux_help_reader_view(struct backmux_help_view *view, bool full) {
     view->agent = !view->operator_role && (managed || backmux_reader_agent(home, false) > 0);
     name[0] = parent[0] = from[0] = at[0] = inbox[0] = chat[0] = '\0';
     struct backmux_store s;
-    bool have_store = home && *home && backmux_init_user_store_from_home(home, &s) == 0;
+    bool have_store = home && *home && backmux_init_current_user_store(home, &s) == 0;
     if (view->inside) {
         if (have_store && id && *id) current_name(&s, id, name, sizeof(name));
         if (!name[0] || backmux_valid_id(name)) snprintf(name, sizeof(name), "%s", env_name ? env_name : "");

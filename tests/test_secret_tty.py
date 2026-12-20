@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as root:
                       XDG_CONFIG_HOME=root + "/config",
                       BACKMUX_TEST_SYSTEM_STATE_DIR=root + "/system")
     check_prompt(False)
-    vault = Path(root, ".local/state/backmux/vault")
+    vault = Path(root, "state/backmux/vault")
     original = vault.read_bytes()
     saved = subprocess.run([bm, "vault", "update", "mask-test"], input=b"original-value",
                            check=True, capture_output=True)

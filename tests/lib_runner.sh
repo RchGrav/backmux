@@ -132,6 +132,15 @@ run_test() {
   if [ -n "${BACKMUX_TEST_ONLY:-}" ] && ! [[ "$fn $desc" =~ $BACKMUX_TEST_ONLY ]]; then return 0; fi
   if [ -z "$TEST_JOBS" ]; then
     TEST_JOBS=${BACKMUX_TEST_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)}
+    if [ -z "${BACKMUX_TEST_JOBS:-}" ] && [ -r /proc/sys/fs/inotify/max_user_instances ]; then
+      local inotify_max inotify_cap
+      inotify_max=$(cat /proc/sys/fs/inotify/max_user_instances 2>/dev/null || true)
+      if [[ "$inotify_max" =~ ^[0-9]+$ ]]; then
+        inotify_cap=$((inotify_max / 32))
+        [ "$inotify_cap" -ge 1 ] || inotify_cap=1
+        [ "$TEST_JOBS" -le "$inotify_cap" ] || TEST_JOBS=$inotify_cap
+      fi
+    fi
     [ "$USER_ACTOR_NEEDS_SUDO" -ne 1 ] || TEST_JOBS=1
   fi
   TEST_SEQ=$((TEST_SEQ + 1))

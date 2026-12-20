@@ -295,7 +295,7 @@ impl Routine {
         if t == 62 {
             splash(p, target_x, surface, 1.8);
         }
-        if (80..220).contains(&t) && t % 39 == 0 {
+        if (80..220).contains(&t) && t.is_multiple_of(39) {
             p.spawn_bubble(sx, sy);
         }
         let dir = if t < 170 { 1 } else { -1 };
@@ -345,7 +345,7 @@ mod tests {
             p.step(72, 18, &solid);
             let start = p.fx_kind.iter().position(|v| *v == BALL).unwrap();
             assert_eq!(&p.fx_kind[start..start + 2], &[BALL, BALL]);
-            assert_eq!(&p.fx_dots[start..start + 2], &['⢾' as u8, '⡷' as u8]);
+            assert_eq!(&p.fx_dots[start..start + 2], &[('⢾' as u32) as u8, ('⡷' as u32) as u8]);
             assert_ne!(p.fx_kind[start - 1], BALL);
             assert_ne!(p.fx_kind[start + 2], BALL);
         }

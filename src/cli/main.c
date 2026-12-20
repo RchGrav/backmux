@@ -341,6 +341,11 @@ int backmux_cli_main(int argc, char **argv) {
         if (!list_all && !name_filter) oo.live_only = true;
         if (name_filter && !backmux_valid_alias(name_filter)) {
             fprintf(stderr, "backmux: error: invalid name '%s'\n", name_filter);
+            if (name_filter[0] == '@') {
+                fprintf(stderr, "hint: list linked machines with 'backmux remote ls' or "
+                                "'backmux api process.list \"{\\\"machine\\\":\\\"%s\\\"}\"'\n",
+                        name_filter + 1);
+            }
             rc = 5;
         } else {
             /* list is Backmux's scoped ledger. The scope flags select which stores

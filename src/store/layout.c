@@ -33,6 +33,52 @@ int backmux_init_user_store_from_home(const char *home, struct backmux_store *st
     return backmux_init_user_store_dir(directory, store);
 }
 
+static const char *canonicalize_existing_prefix(const char *path, char *out, size_t out_n) {
+    if (realpath(path, out)) return out;
+    char prefix[BACKMUX_PATH_MAX];
+    if (backmux_checked_snprintf(prefix, sizeof(prefix), "%s", path) != 0) return path;
+    size_t len = strlen(prefix);
+    while (len > 1) {
+        char *slash = strrchr(prefix, '/');
+        if (!slash) break;
+        if (slash == prefix) {
+            prefix[1] = '\0';
+        } else {
+            *slash = '\0';
+        }
+        char resolved[BACKMUX_PATH_MAX];
+        if (realpath(prefix, resolved)) {
+            const char *tail = path + (slash == prefix ? 0 : (size_t)(slash - prefix));
+            if (resolved[0] == '/' && resolved[1] == '\0') {
+                return backmux_checked_snprintf(out, out_n, "%s", tail) == 0 ? out : path;
+            }
+            return backmux_checked_snprintf(out, out_n, "%s%s", resolved, tail) == 0 ? out : path;
+        }
+        len = strlen(prefix);
+    }
+    return path;
+}
+
+int backmux_init_current_user_store(const char *home, struct backmux_store *store) {
+    const char *xdg = getenv("XDG_STATE_HOME");
+    if (xdg && xdg[0] == '/') {
+        char trimmed[BACKMUX_PATH_MAX];
+        if (backmux_checked_snprintf(trimmed, sizeof(trimmed), "%s", xdg) != 0) return -1;
+        size_t len = strlen(trimmed);
+        while (len > 1 && trimmed[len - 1] == '/') trimmed[--len] = '\0';
+        char resolved[BACKMUX_PATH_MAX];
+        const char *base = canonicalize_existing_prefix(trimmed, resolved, sizeof(resolved));
+        char directory[BACKMUX_PATH_MAX];
+        if (base[0] == '/' && base[1] == '\0') {
+            if (backmux_checked_snprintf(directory, sizeof(directory), "/" BACKMUX_DIR_NAME) != 0) return -1;
+        } else if (backmux_checked_snprintf(directory, sizeof(directory), "%s/" BACKMUX_DIR_NAME, base) != 0) {
+            return -1;
+        }
+        return backmux_init_user_store_dir(directory, store);
+    }
+    return backmux_init_user_store_from_home(home, store);
+}
+
 int backmux_init_user_store_dir(const char *directory, struct backmux_store *store) {
     if (!directory || *directory != '/') { errno = EINVAL; return -1; }
     memset(store, 0, sizeof(*store));
@@ -52,7 +98,7 @@ int backmux_ensure_user_store_for_current_user(struct backmux_store *store) {
         errno = EINVAL;
         return -1;
     }
-    if (backmux_init_user_store_from_home(home, store) != 0) return -1;
+    if (backmux_init_current_user_store(home, store) != 0) return -1;
     if (ensure_dir(store->base, 0700, false) != 0) return -1;
     return ensure_dir(store->console_dir, 0700, false);
 }

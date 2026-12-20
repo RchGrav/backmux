@@ -32,9 +32,11 @@ enum AgentsMode {
     Rename { old: String, draft: String },
 }
 
+type CatalogFetchResult = Result<(Vec<crate::bmux::Model>, Option<String>), String>;
+
 struct CatalogFetch {
     provider_id: String,
-    rx: Receiver<Result<(Vec<crate::bmux::Model>, Option<String>), String>>,
+    rx: Receiver<CatalogFetchResult>,
     wake_rx: OwnedFd,
 }
 
