@@ -151,8 +151,11 @@ void mux_handle_mouse(struct mux *m, int b, int x, int y, bool release) {
     bool scrolled = mux_scroll_on(m, p);
     /* The earlier scrollback handler only saw the previously active pane. */
     if (changed_focus && scrolled && mux_scroll_mouse(m, b, row, col, release)) return;
-    bool lock_wheel = mux_pane_locked(p) && !(b & 4) && !scrolled;
-    if (wheel && !lock_wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled) && mux_scroll_wheel(m, p, button == 0)) return;
+    /* Keep wheel events with a Backmux drag even if the modifier was
+     * released. Sending them to the program moves a different viewport. */
+    bool selecting = m->copying.pane == p;
+    bool lock_wheel = mux_pane_locked(p) && !(b & 4) && !scrolled && !selecting;
+    if (wheel && !lock_wheel && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 4) || scrolled || selecting) && mux_scroll_wheel(m, p, button == 0)) return;
     if (!scrolled && (modes.mouse == BACKMUX_MOUSE_NONE || (b & 12)) && mux_copy_mouse(m, p, b, row, col, release)) return;
     if (changed_focus) return;
     if (scrolled || modes.mouse == BACKMUX_MOUSE_NONE) return;

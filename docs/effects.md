@@ -9,8 +9,9 @@ change input routing, selection, clipboard text, scrollback or the pane recordin
   A program that requests mouse events handles a plain drag. Alt-drag selects
   through Backmux. Shift-drag also works when the host terminal forwards it.
 - Backmux freezes the pane cells at the start of a drag and tracks the range
-  in pane coordinates. Scrollback anchors the range to history rows. The
-  clipboard reads those cells on release, including wrapped text.
+  in pane coordinates. Scrollback anchors the range to history rows.
+  Wheel events stay with a Backmux drag until release, even if the user
+  lets go of Alt. The clipboard reads the selected cells, including wrapped text.
 - The compositor paints weather on a copy. After each persistent layer it
   restores borders, the cursor and application reverse video. An application
   can keep its own selection after release. Starting a Backmux selection

@@ -87,6 +87,12 @@ input()
 for n in range(1, 4):
     Timer(0.25 * n, print, args=(f"\033[16;55HFRAME{n}",), kwargs=dict(end="", flush=True)).start()
 input()
+print("\033[?1003h\033[?1006h\033[16;55HMOUSE1", end="", flush=True)
+if input():
+    print("Unexpected mouse input")
+    input()
+print("\033[?1003l\033[?1006l\033[2J\033[6;4H\033[7mLeft mark\033[0m", flush=True)
+input()
 APP
 send "python3 $root/alternate.py" --enter
 see '^START'
@@ -100,4 +106,18 @@ for step in {1..6}; do send --mouse scroll-up,0,5; done
 see ROW045
 send --mouse release,0,5
 check 49 56
+# A fixed-grid application can repaint without producing evicted rows.
+# Alt-drag selects the visible rows. Neither the modified wheel event nor
+# subsequent plain wheel events should reach the application mid-selection.
+see FRAME3
+"$bm" send primary --enter
+see MOUSE1
+send --text $'\033[<8;6;13M\033[<40;1;6M\033[<72;1;6M'
+for step in {1..6}; do send --mouse scroll-up,0,5; done
+send --text $'\033[<8;1;6m'
+check 51 58
+"$bm" send primary --enter
+# The application owns the reverse-video mark on the left. A separate
+# selection on the right must be visible before release and copy its text.
+see 'Left mark'
 echo "Scroll selection passed with effects $effects"
