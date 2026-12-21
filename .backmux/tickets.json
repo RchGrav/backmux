@@ -759,6 +759,30 @@
       "resolved": false,
       "updated_ms": 1797859007833,
       "workpad": false
+    },
+    {
+      "body": "Wave 6B WSL2/Linux verified and merged to dev (9fce78f8): make lint, cppcheck 306/306, libth full+slim, clippy -D warnings (full/mux/slim), backmux 325/325 (3 ignored) + backmux-app 63/63, GCC -Werror builds, fx-test 17/17, screen-test, 8/8 E2E suites (incl. screenshot_files & console_capture), and scale=1 vs scale=2 font PNG visual checks (crisp Unifont/DejaVuSansMono/Noto Emoji/procedural geometry, zero tofu boxes). Debian GPL-2+ packaging stanza stripped from third_party/dejavu/LICENSE; dejavu.LICENSE installed & packaged.",
+      "id": 416,
+      "issue": 58,
+      "resolved": false,
+      "updated_ms": 1797875717543,
+      "workpad": false
+    },
+    {
+      "body": "Wave 6B WSL2/Linux verified and merged to dev (9fce78f8): Makefile VARIANT/FEAT_*, scripts/ci.sh (libth slim + SBOM + mux/slim clippy -D warnings), scripts/release_build.sh passthrough, and 17 crates/backmux/src/ #[cfg] gates clean with zero #[allow(dead_code)]. Linux build_matrix.sh --check PASS (unstripped CGU=16: full 46,419,128 B | mux 40,600,856 B | slim 14,075,880 B; SBOM clean; mux/slim disabled checks PASS; slim<->full cross-attach PASS) + direct make VARIANT=slim backmux-dynamic PASS.",
+      "id": 418,
+      "issue": 64,
+      "resolved": false,
+      "updated_ms": 1797875722452,
+      "workpad": false
+    },
+    {
+      "body": "Section 8 amendment merged to dev (30fe065d / 99206720): specified PNSTRM01 bidirectional PTY wire protocol & return channels (9B handshake + tag/varint envelope, DN_WELCOME/FRAME/DICT/HISTORY/EVENT, UP_TEXT/UP_KEY/UP_PASTE with live child-mode translation & ?2004h bracketed paste safety, fixed 8B UP_MOUSE with subcell_q4 & 3-way routing, CTRL_RESIZE/FOCUS/SIGNAL/SEEK/HISTORY/LIVE/EXPORT, bounded 64 KiB non-blocking PTY master POLLOUT ring, and zero-RTT local DSR/CPR/DA/DECRQM/OSC 10/11 responder). Moving to In Progress for Wave 7A dispatch.",
+      "id": 420,
+      "issue": 63,
+      "resolved": false,
+      "updated_ms": 1797875722481,
+      "workpad": false
     }
   ],
   "events": [
@@ -5326,6 +5350,72 @@
       "seq": 415,
       "state": "Human Review",
       "time_ms": 1797859007890
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 58,
+      "note": "Wave 6B WSL2/Linux verified and merged to dev (9fce78f8): make lint, cppcheck 306/306, libth full+slim, clippy -D warnings (full/mux/slim), backmux 325/325 (3 ignored) + backmux-app 63/63, GCC -Werror builds, fx-test 17/17, screen-test, 8/8 E2E suites (incl. screenshot_files & console_capture), and scale=1 vs scale=2 font PNG visual checks (crisp Unifont/DejaVuSansMono/Noto Emoji/procedural geometry, zero tofu boxes). Debian GPL-2+ packaging stanza stripped from third_party/dejavu/LICENSE; dejavu.LICENSE installed & packaged.",
+      "related": null,
+      "revision": 0,
+      "seq": 416,
+      "state": "Human Review",
+      "time_ms": 1797875717543
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 58,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 417,
+      "state": "Done",
+      "time_ms": 1797875722428
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 64,
+      "note": "Wave 6B WSL2/Linux verified and merged to dev (9fce78f8): Makefile VARIANT/FEAT_*, scripts/ci.sh (libth slim + SBOM + mux/slim clippy -D warnings), scripts/release_build.sh passthrough, and 17 crates/backmux/src/ #[cfg] gates clean with zero #[allow(dead_code)]. Linux build_matrix.sh --check PASS (unstripped CGU=16: full 46,419,128 B | mux 40,600,856 B | slim 14,075,880 B; SBOM clean; mux/slim disabled checks PASS; slim<->full cross-attach PASS) + direct make VARIANT=slim backmux-dynamic PASS.",
+      "related": null,
+      "revision": 0,
+      "seq": 418,
+      "state": "Human Review",
+      "time_ms": 1797875722452
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 64,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 419,
+      "state": "Done",
+      "time_ms": 1797875722468
+    },
+    {
+      "action": "comment",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "Section 8 amendment merged to dev (30fe065d / 99206720): specified PNSTRM01 bidirectional PTY wire protocol & return channels (9B handshake + tag/varint envelope, DN_WELCOME/FRAME/DICT/HISTORY/EVENT, UP_TEXT/UP_KEY/UP_PASTE with live child-mode translation & ?2004h bracketed paste safety, fixed 8B UP_MOUSE with subcell_q4 & 3-way routing, CTRL_RESIZE/FOCUS/SIGNAL/SEEK/HISTORY/LIVE/EXPORT, bounded 64 KiB non-blocking PTY master POLLOUT ring, and zero-RTT local DSR/CPR/DA/DECRQM/OSC 10/11 responder). Moving to In Progress for Wave 7A dispatch.",
+      "related": null,
+      "revision": 0,
+      "seq": 420,
+      "state": "Backlog",
+      "time_ms": 1797875722481
+    },
+    {
+      "action": "state",
+      "actor": "{\"id\":\"account:501\",\"kind\":\"account\"}",
+      "issue": 63,
+      "note": "",
+      "related": null,
+      "revision": 0,
+      "seq": 421,
+      "state": "In Progress",
+      "time_ms": 1797875722494
     }
   ],
   "format": "backmux.tickets.v1",
@@ -6326,10 +6416,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Consolidate single Zstd-packed font asset, drop duplicate resvg font engine & 983 KB static BSS, and deduplicate overlapping crates",
-      "updated_ms": 1797859007865
+      "updated_ms": 1797875722428
     },
     {
       "assignee": null,
@@ -6433,10 +6523,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Backlog",
+      "state": "In Progress",
       "ticket": true,
       "title": "Build pinotcord (16fps planar-XOR 2-tier radix-16 infinite-seek recorder, corridor-Bezier mouse, Unix socket & zero-Tokio WebGL cord) per docs/pinotcord-spec.md",
-      "updated_ms": 1797851803070
+      "updated_ms": 1797875722494
     },
     {
       "assignee": null,
@@ -6455,10 +6545,10 @@
       ],
       "priority": "high",
       "revision": 0,
-      "state": "Human Review",
+      "state": "Done",
       "ticket": true,
       "title": "Replicate and improve full-matrix build, release, and CI scripts across backmux and crates/libth (pinotcord) with modular feature switches",
-      "updated_ms": 1797859007890
+      "updated_ms": 1797875722468
     }
   ],
   "relations": [
